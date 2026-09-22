@@ -1,10 +1,10 @@
-# Earendel 0.1.0
+# Earendel 0.1.1
 
 Local chat on one Mac. The assistant is Arc. Ollama runs on the Mac, outside Docker, so it can use the GPU. Postgres, Qdrant, and Open WebUI run in Docker.
 
 This copy runs on a MacBook Pro with an M2 Max and 64 GB of memory. What you keep when you move machines is `data/` and the Docker volume `earendel_qdrant`, not the inference runtime.
 
-Versioning is local git. There is no GitHub remote. The current tag is `v0.1.0`.
+Versioning is local git. There is no GitHub remote. The current tag is `v0.1.1`.
 
 ## What 0.1.0 does
 
@@ -12,17 +12,29 @@ One admin can sign in, chat with `qwen3:4b`, and keep that history across a rest
 
 ## First start
 
-On a Mac that already has Docker, this downloads Ollama if it is missing, downloads the two models this version uses, and starts the containers:
+Build the file you send:
+
+```bash
+./scripts/build-mac-app.sh
+```
+
+That writes `dist/Earendel-0.1.1.zip`. On the other Mac, open the zip and double-click Earendel. The first time, macOS may refuse an app that arrived by AirDrop or Messages: right-click Earendel, then Open. `ISTRUZIONI.txt` inside the zip says the same thing, in Italian.
+
+The double-click installs Docker and Ollama if they are missing, downloads the two models, starts the chat, and opens the browser. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`.
+
+On this Mac, where the chat is already running, the same double-click only opens it.
+
+From this folder, the same installer is:
 
 ```bash
 ./scripts/first-run.sh
 ```
 
-Ollama and its models are the only pieces installed by hand. The container images come down with that same command. Later starts are `docker compose up -d`. Stop with `docker compose down`.
+Later starts are `docker compose up -d`. Stop with `docker compose down`.
 
 Chat: [http://127.0.0.1:3000](http://127.0.0.1:3000)
 
-The first account comes from `.env` (`WEBUI_ADMIN_EMAIL` / `WEBUI_ADMIN_PASSWORD`). Signup then closes. Add the second person from Admin, Users. `.env` is mode `600` and is not in git.
+The first account comes from `.env` (`WEBUI_ADMIN_EMAIL` / `WEBUI_ADMIN_PASSWORD`). Signup then closes. Add the second person from Admin, Users. `.env` is mode `600` and is not in git. A brand-new install also writes `primo-accesso.txt` beside it, and shows the same password in a window.
 
 Postgres and Qdrant have no published port. Open WebUI listens only on this Mac.
 
@@ -62,3 +74,5 @@ To update: copy `data/`, change the tag, then `docker compose up -d`.
 Jev (TypeSafe, September 2026) is a cloud classifier. Revisit it only if a short piece of text is allowed to leave the machine.
 
 SearXNG, Continue, backups, and remote access come in later versions, each one shippable on its own.
+
+A native Mac app, where the window is the chat, comes after this. This version still opens the browser. Ollama stays on the Mac either way.
