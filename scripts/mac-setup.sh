@@ -263,12 +263,42 @@ containers_exist() {
   [ -n "$(docker ps -a --filter 'name=^earendel-open-webui$' --format '{{.Names}}')" ]
 }
 
+ensure_searxng_settings() {
+  local dest="${ROOT}/searxng/settings.yml"
+  local template=""
+  local secret
+  if [ -f "${ROOT}/searxng/settings.yml.template" ]; then
+    template="${ROOT}/searxng/settings.yml.template"
+  elif [ -f "${SCRIPT_DIR}/searxng-settings.yml" ]; then
+    template="${SCRIPT_DIR}/searxng-settings.yml"
+  fi
+  if [ -f "$dest" ]; then
+    return 0
+  fi
+  if [ -z "$template" ]; then
+    note "Manca la configurazione della ricerca web."
+    exit 1
+  fi
+  mkdir -p "${ROOT}/searxng"
+  secret="$(openssl rand -hex 32)"
+  sed "s/__SECRET__/${secret}/" "$template" > "$dest"
+  chmod 600 "$dest"
+}
+
 start_existing() {
   note "Earendel c'è già. Lo riaccendo."
   ensure_ollama
   pull_model qwen3:4b
   pull_model qwen3-embedding:4b
-  docker start earendel-postgres earendel-qdrant earendel-open-webui >/dev/null
+  if [ -f "${ROOT}/docker-compose.yml" ]; then
+    ensure_searxng_settings
+    docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
+  else
+    docker start earendel-postgres earendel-qdrant earendel-open-webui >/dev/null
+    if [ -n "$(docker ps -a --filter 'name=^earendel-searxng$' --format '{{.Names}}')" ]; then
+      docker start earendel-searxng >/dev/null
+    fi
+  fi
   ensure_database
   wait_for_chat
   open_chat
@@ -400,6 +430,7 @@ else
 fi
 
 note "Avvio la chat."
+ensure_searxng_settings
 docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
 ensure_database
 wait_for_chat

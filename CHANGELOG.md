@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2 - 2026-09-22
+
+Documents can be asked about, and web search stays on this Mac.
+
+- An attached file is embedded with `qwen3-embedding:4b` into Qdrant. A one-page PDF was asked for a code that exists only in that file, and the answer cited it.
+- SearXNG runs beside the other containers, with no published port and no external API key.
+- Search uses the short results, so a question does not download and embed every page.
+- `scripts/check-web.sh` checks that a search returns links.
+
 ## 0.1.1 - 2026-09-22
 
 One file to send to another Mac. Double-click installs what is missing and opens the chat.

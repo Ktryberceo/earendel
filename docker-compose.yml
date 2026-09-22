@@ -83,6 +83,12 @@ services:
       ENABLE_VERSION_UPDATE_CHECK: "false"
       WEBUI_AUTH: "true"
       DEFAULT_MODELS: qwen3:4b
+      ENABLE_WEB_SEARCH: "true"
+      WEB_SEARCH_ENGINE: searxng
+      SEARXNG_QUERY_URL: http://searxng:8080/search
+      SEARXNG_LANGUAGE: it
+      BYPASS_WEB_SEARCH_WEB_LOADER: "true"
+      BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL: "true"
     volumes:
       - ./data/open-webui:/app/backend/data
     depends_on:
@@ -90,6 +96,27 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_healthy
+      searxng:
+        condition: service_healthy
+
+  searxng:
+    <<: *guard
+    image: searxng/searxng:2026.9.21-df67eb6c2
+    container_name: earendel-searxng
+    restart: unless-stopped
+    mem_limit: 512m
+    pids_limit: 128
+    stop_grace_period: 20s
+    environment:
+      SEARXNG_BASE_URL: http://searxng:8080/
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
 
 volumes:
   qdrant:

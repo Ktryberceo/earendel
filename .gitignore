@@ -4,6 +4,7 @@
 data/
 dist/
 primo-accesso.txt
+searxng/settings.yml
 .DS_Store
 *.pem
 *.key
