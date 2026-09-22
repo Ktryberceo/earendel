@@ -4,7 +4,12 @@
 data/
 dist/
 primo-accesso.txt
+utente-accesso.txt
 searxng/settings.yml
 .DS_Store
+backups/
+backup.key
+*.tar.gpg
+__pycache__/
 *.pem
 *.key

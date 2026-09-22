@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.3 - 2026-09-22
+
+Chats, documents, and the database can be backed up and restored on this Mac.
+
+- The chat menu is `qwen3.5:4b`, `qwen3.8:27b`, and `qwen3.6:35b-coding`. Continue uses the same models through Ollama on this Mac.
+- `scripts/backup.sh` pauses the chat, writes one encrypted archive, and opens the chat again. The archive holds a Postgres dump, a JSON export of the chats, the uploaded files, and the Qdrant volume.
+- Ollama's models stay where they are. The archive stays on this Mac.
+- `scripts/restore.sh --yes` puts an archive back, after a safety copy.
+- `scripts/check-backup.sh` restores an archive onto empty Postgres and Qdrant and checks accounts, chats, files, and vectors.
+- `scripts/install-backup.sh` repeats the backup every night at 03:15, when the Mac is awake, and keeps fourteen archives.
+
 ## 0.1.2 - 2026-09-22
 
 Documents can be asked about, and web search stays on this Mac.

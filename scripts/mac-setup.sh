@@ -288,7 +288,9 @@ ensure_searxng_settings() {
 start_existing() {
   note "Earendel c'è già. Lo riaccendo."
   ensure_ollama
-  pull_model qwen3:4b
+  pull_model qwen3.5:4b
+  pull_model qwen3.8:27b
+  pull_model qwen3.6:35b-coding
   pull_model qwen3-embedding:4b
   if [ -f "${ROOT}/docker-compose.yml" ]; then
     ensure_searxng_settings
@@ -301,6 +303,7 @@ start_existing() {
   fi
   ensure_database
   wait_for_chat
+  pin_chat_models
   open_chat
   note "Ho aperto la chat nel browser. Puoi chiudere questa finestra."
 }
@@ -374,24 +377,22 @@ EOF
   note "${ROOT}/primo-accesso.txt"
 }
 
-cap_context() {
-  local token
-  token="$(curl -s --max-time 20 "${CHAT_URL}/api/v1/auths/signin" \
-    -H 'Content-Type: application/json' \
-    -d "{\"email\":\"${email}\",\"password\":\"${admin}\"}" \
-    | sed -n 's/.*"token":"\([^"]*\)".*/\1/p' || true)"
-  if [ -z "$token" ]; then
+pin_chat_models() {
+  if [ ! -f "${ROOT}/.env" ] || [ ! -f "${SCRIPT_DIR}/pin-chat-models.py" ]; then
     return 0
   fi
-  curl -s --max-time 20 -o /dev/null -X POST "${CHAT_URL}/api/v1/configs/models" \
-    -H "Authorization: Bearer ${token}" \
-    -H 'Content-Type: application/json' \
-    -d '{"DEFAULT_MODELS":"qwen3:4b","DEFAULT_PINNED_MODELS":"qwen3:4b","MODEL_ORDER_LIST":["qwen3:4b"],"DEFAULT_MODEL_METADATA":{},"DEFAULT_MODEL_PARAMS":{"num_ctx":8192}}' \
-    || true
+  load_login
+  if [ -z "$email" ] || [ -z "$admin" ]; then
+    return 0
+  fi
+  CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" \
+    python3 "${SCRIPT_DIR}/pin-chat-models.py" || true
+  unset EARENDEL_PASSWORD
 }
 
 if chat_is_up; then
   note "Earendel è già acceso. Apro la chat."
+  pin_chat_models
   open_chat
   note "Puoi chiudere questa finestra."
   exit 0
@@ -420,7 +421,9 @@ if [ ! -f "${ROOT}/docker-compose.yml" ]; then
 fi
 
 ensure_ollama
-pull_model qwen3:4b
+pull_model qwen3.5:4b
+pull_model qwen3.8:27b
+pull_model qwen3.6:35b-coding
 pull_model qwen3-embedding:4b
 
 if [ ! -f "${ROOT}/.env" ]; then
@@ -434,8 +437,8 @@ ensure_searxng_settings
 docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
 ensure_database
 wait_for_chat
+pin_chat_models
 if [ "$CREATED_ENV" -eq 1 ] || [ ! -f "${ROOT}/primo-accesso.txt" ]; then
-  cap_context
   show_login
 fi
 open_chat

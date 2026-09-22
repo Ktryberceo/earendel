@@ -12,6 +12,7 @@ mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 
 cp docker-compose.yml "${APP}/Contents/Resources/docker-compose.yml"
 cp scripts/mac-setup.sh "${APP}/Contents/Resources/mac-setup.sh"
+cp scripts/pin-chat-models.py "${APP}/Contents/Resources/pin-chat-models.py"
 cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-limits.sh"
 cp searxng/settings.yml.template "${APP}/Contents/Resources/searxng-settings.yml"
 cp packaging/launcher.sh "${APP}/Contents/MacOS/earendel"

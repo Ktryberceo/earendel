@@ -82,7 +82,8 @@ services:
       ENABLE_OPENAI_API: "false"
       ENABLE_VERSION_UPDATE_CHECK: "false"
       WEBUI_AUTH: "true"
-      DEFAULT_MODELS: qwen3:4b
+      DEFAULT_MODELS: qwen3.5:4b
+      ENABLE_EVALUATION_ARENA_MODELS: "false"
       ENABLE_WEB_SEARCH: "true"
       WEB_SEARCH_ENGINE: searxng
       SEARXNG_QUERY_URL: http://searxng:8080/search
