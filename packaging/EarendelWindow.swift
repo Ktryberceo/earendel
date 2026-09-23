@@ -1,6 +1,7 @@
 import Cocoa
 import WebKit
 
+private let windowSessionID = UUID().uuidString
 private let chatURL = URL(string: "http://127.0.0.1:47321")!
 
 @main
@@ -27,6 +28,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/stop")!)
+        request.httpMethod = "POST"
+        request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
+        request.timeoutInterval = 10
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            if error != nil || (response as? HTTPURLResponse)?.statusCode != 200 {
+                NSLog("Earendel: cancellation was not acknowledged on quit")
+            }
+            DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) }
+        }.resume()
+        return .terminateLater
     }
 }
 
@@ -527,6 +542,17 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       var port = location.port || (location.protocol === 'https:' ? '443' : '80');
       var local = (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]') && port === '47321';
       if (!local) return;
+      const originalFetch = window.fetch;
+      window.fetch = function(input, init) {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        if (url.origin === location.origin && url.pathname.includes('/chat/completions')) {
+          const request = new Request(input, init);
+          const headers = new Headers(request.headers);
+          headers.set('X-Earendel-Window', '\(windowSessionID)');
+          return originalFetch.call(this, new Request(request, { headers }));
+        }
+        return originalFetch.call(this, input, init);
+      };
       \(tokenLine)
       if (!localStorage.getItem('locale')) localStorage.setItem('locale', '\(preferredLocale())');
     })();

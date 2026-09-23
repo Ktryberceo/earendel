@@ -267,6 +267,34 @@ def ensure_budget_filter(token):
     return True
 
 
+def ensure_retrieval_config(token):
+    """Prefer full file text over embedding retrieval on this Mac.
+
+    qwen3-embedding:4b plus the chat model together thrash unified memory.
+    Full context keeps document questions on the chat model alone.
+    """
+    status, cfg = request("GET", f"{CHAT_URL}/api/v1/retrieval/config", token=token)
+    if status != 200 or not isinstance(cfg, dict):
+        print("Non sono riuscito a leggere la configurazione dei documenti.", file=sys.stderr)
+        return False
+    if cfg.get("RAG_FULL_CONTEXT") and cfg.get("BYPASS_EMBEDDING_AND_RETRIEVAL"):
+        return True
+    body = dict(cfg)
+    body["RAG_FULL_CONTEXT"] = True
+    body["BYPASS_EMBEDDING_AND_RETRIEVAL"] = True
+    status, payload = request(
+        "POST",
+        f"{CHAT_URL}/api/v1/retrieval/config/update",
+        body,
+        token,
+        timeout=30,
+    )
+    if status != 200 or not isinstance(payload, dict):
+        print("Non sono riuscito a impostare il contesto pieno per i documenti.", file=sys.stderr)
+        return False
+    return True
+
+
 def ensure(token, existing, model_id, active, with_files):
     body = model_body(model_id, active, with_files)
     if model_id in existing:
@@ -454,6 +482,8 @@ def main():
     if not ensure_vision_filter(token):
         failed = True
     if not ensure_budget_filter(token):
+        failed = True
+    if not ensure_retrieval_config(token):
         failed = True
     names = ollama_names()
     for name in CHAT_MODELS:

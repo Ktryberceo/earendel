@@ -9,6 +9,7 @@ written on this Mac. There is a ceiling.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -27,11 +28,13 @@ COMPLETION_TIMEOUT = 300
 HEALTH_TIMEOUT = 2
 POLL_FIRST = 0.4
 POLL_MAX = 2.0
-MODULE_VERSION = "2026-09-23.3"
+MODULE_VERSION = "2026-09-23.5"
+MODULE_REVISION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
 MODULE_PATH = "/earendel/task-loop"
 ACTIVE = {}
+WINDOW_HEADER = "x-earendel-window"
 
 HOP = {
     "connection",
@@ -474,6 +477,7 @@ async def recall(body, headers, chat_id, message_id, model, turn):
         if name in ("authorization", "cookie", "content-type")
     }
     previous = None
+    completed = False
     started = time.monotonic()
 
     def line(step, view, action):
@@ -499,6 +503,7 @@ async def recall(body, headers, chat_id, message_id, model, turn):
                 return
             view = assess(message)
             if view["finished"]:
+                completed = True
                 line(step, view, "fine")
                 return
             if step == STEP_CEILING:
@@ -530,6 +535,11 @@ async def recall(body, headers, chat_id, message_id, model, turn):
     except asyncio.CancelledError:
         line(0, empty_view(), "stop")
         raise
+    finally:
+        if not completed and not turn.get("cancelled"):
+            # A watcher timeout/error must not abandon a running provider task.
+            turn["cancelled"] = True
+            await stop_provider(turn)
 
 
 def empty_view():
@@ -545,7 +555,17 @@ def turn_busy(turn):
     return task is not None and not task.done()
 
 
-def begin_turn(message_id, chat_id):
+def auth_from(headers):
+    if not isinstance(headers, dict):
+        return {}
+    return {
+        name: value
+        for name, value in headers.items()
+        if name in ("authorization", "cookie")
+    }
+
+
+def begin_turn(message_id, chat_id, headers=None):
     """Claim a message before any generation is forwarded. One owner, no await."""
     if not message_id:
         return True, None
@@ -560,6 +580,9 @@ def begin_turn(message_id, chat_id):
         "chat_id": chat_id or "",
         "forward_event": asyncio.Event(),
         "forward_result": None,
+        "auth": auth_from(headers),
+        "window_id": (headers or {}).get(WINDOW_HEADER, ""),
+        "stopped_event": asyncio.Event(),
     }
     ACTIVE[message_id] = turn
     return True, turn
@@ -613,6 +636,8 @@ def schedule(body, headers, chat_id, message_id, model, task_ids):
     turn["provider_tasks"].update(incoming)
     if chat_id:
         turn["chat_id"] = chat_id
+    turn["auth"] = auth_from(headers) or turn.get("auth") or {}
+    turn["window_id"] = (headers or {}).get(WINDOW_HEADER, turn.get("window_id", ""))
     task = asyncio.create_task(recall(body, headers, chat_id, message_id, model, turn))
     turn["task"] = task
     ACTIVE[message_id] = turn
@@ -642,6 +667,54 @@ def stop_target(method, path):
         chat_id = urllib.parse.unquote(parsed[len(marker) : -len("/stop")])
         return ("chat", chat_id) if chat_id else None
     return None
+
+
+async def stop_provider(turn):
+    """Stop only the upstream tasks claimed by this turn; never the user's other work."""
+    auth = turn.get("auth") or {}
+    tasks = list(turn.get("provider_tasks") or [])
+    chat_id = turn.get("chat_id") or ""
+    paths = ([f"/api/tasks/chat/{urllib.parse.quote(chat_id, safe='')}/stop"]
+             if chat_id else [f"/api/tasks/stop/{urllib.parse.quote(t, safe='')}" for t in tasks])
+    if not paths or not auth:
+        return False
+    async def stop(path):
+        try:
+            status, _, raw = await exchange("POST", path, auth, b"{}", timeout=5)
+            payload = json.loads(raw) if raw else {}
+            return status == 200 and payload.get("status") is True
+        except (OSError, ValueError, asyncio.TimeoutError):
+            return False
+    result = all(await asyncio.gather(*(stop(path) for path in paths)))
+    turn["stop_ok"] = result
+    if turn.get("stopped_event"):
+        turn["stopped_event"].set()
+    return result
+
+
+async def stop_window(window_id):
+    """Cancel this window, including a completion still waiting for its task IDs."""
+    turns = [turn for turn in list(ACTIVE.values()) if turn.get("window_id") == window_id]
+    for turn in turns:
+        turn["cancelled"] = True
+        task = turn.get("task")
+        if task and not task.done():
+            task.cancel()
+
+    async def finish(turn):
+        if turn.get("pending_forward"):
+            # single_forward will stop the provider after its late acknowledgement.
+            try:
+                await asyncio.wait_for(turn["stopped_event"].wait(), 7)
+            except asyncio.TimeoutError:
+                return False
+            return turn.get("stop_ok", False)
+        return await stop_provider(turn)
+
+    results = await asyncio.gather(*(finish(turn) for turn in turns))
+    ok = all(results)
+    record(step_line("-", "-", 0, empty_view(), "stop" if ok else "stop-failed"))
+    return {"stopped": ok, "turns": len(turns)}
 
 
 def cancel_turns(kind, value):
@@ -688,7 +761,7 @@ def pin_chat_model(raw):
 async def single_forward(raw, sender, headers=None, watch=True):
     """Forward one generation for a message. A second caller waits and does not send."""
     message_id, chat_id, body = ids_of(raw)
-    owned, turn = begin_turn(message_id, chat_id)
+    owned, turn = begin_turn(message_id, chat_id, headers)
     if not owned:
         await turn["forward_event"].wait()
         return turn["forward_result"], False
@@ -724,6 +797,13 @@ async def single_forward(raw, sender, headers=None, watch=True):
     if turn and response_chat:
         turn["chat_id"] = response_chat
     if turn:
+        turn["provider_tasks"].update(t for t in task_ids if isinstance(t, str))
+        if turn.get("cancelled"):
+            if status < 400:
+                await stop_provider(turn)
+            else:
+                turn["stop_ok"] = True
+                turn["stopped_event"].set()
         publish_forward(
             message_id,
             turn,
@@ -859,6 +939,15 @@ async def handle(reader, writer):
             return
         method, path = request_target(head)
         headers = header_map(head)
+        if method == "POST" and urllib.parse.urlparse(path).path == "/earendel/stop":
+            window_id = headers.get(WINDOW_HEADER, "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", window_id):
+                writer.write(reply(403, json.dumps({"detail": "Missing window identity"})))
+            else:
+                result = await stop_window(window_id)
+                writer.write(reply(200 if result["stopped"] else 502, json.dumps(result)))
+            await writer.drain()
+            return
         if method == "GET" and urllib.parse.urlparse(path).path == MODULE_PATH:
             upstream_status, _, _ = await exchange(
                 "GET",
@@ -933,6 +1022,7 @@ def health_payload(upstream_ok):
         "steps": STEP_CEILING,
         "upstream": bool(upstream_ok),
         "version": MODULE_VERSION,
+        "revision": MODULE_REVISION,
     }
 
 
@@ -1052,7 +1142,7 @@ def check():
     assert health_payload(True)[0] == 200
     assert health_payload(False) == (
         503,
-        {"steps": STEP_CEILING, "upstream": False, "version": MODULE_VERSION},
+        {"steps": STEP_CEILING, "upstream": False, "version": MODULE_VERSION, "revision": MODULE_REVISION},
     )
 
     async def exercise():

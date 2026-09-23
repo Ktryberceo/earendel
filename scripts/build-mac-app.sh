@@ -4,10 +4,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 VERSION="$(tr -d '[:space:]' < VERSION)"
-APP="dist/Earendel.app"
-STAGE="dist/Earendel-${VERSION}"
-
-rm -rf dist
+DIST="${EARENDEL_DIST_DIR:-dist}"
+mkdir -p "$DIST"
+BUILD="$(mktemp -d "${DIST}/.build-XXXXXX")"
+trap 'rm -rf "$BUILD"' EXIT
+APP="${BUILD}/Earendel.app"
+STAGE="${BUILD}/Earendel-${VERSION}"
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 
 cp docker-compose.yml "${APP}/Contents/Resources/docker-compose.yml"
@@ -93,7 +95,12 @@ fi
 mkdir -p "$STAGE"
 cp -R "$APP" "${STAGE}/Earendel.app"
 cp packaging/ISTRUZIONI.txt "${STAGE}/ISTRUZIONI.txt"
-ditto -c -k --keepParent "$STAGE" "dist/Earendel-${VERSION}.zip"
+ditto -c -k --keepParent "$STAGE" "${BUILD}/Earendel-${VERSION}.zip"
 rm -rf "$STAGE"
 
-printf '%s\n' "dist/Earendel-${VERSION}.zip"
+if [ -d "${DIST}/Earendel.app" ]; then
+  mv "${DIST}/Earendel.app" "${DIST}/Earendel-previous-$(date +%Y%m%d-%H%M%S).app"
+fi
+mv "$APP" "${DIST}/Earendel.app"
+mv "${BUILD}/Earendel-${VERSION}.zip" "${DIST}/Earendel-${VERSION}.zip"
+printf '%s\n' "${DIST}/Earendel-${VERSION}.zip"

@@ -68,51 +68,51 @@ raise SystemExit(0 if isinstance(data, dict) and data.get("upstream") is True el
 }
 
 ensure_task_loop() {
-  if module_is_up; then
+  local script="${ROOT}/scripts/task_loop.py"
+  if [ ! -f "$script" ]; then
+    script="${SCRIPT_DIR}/task_loop.py"
+  fi
+  if [ ! -f "$script" ]; then
+    note "Manca il giro del compito."
+    return 1
+  fi
+  local expected live
+  expected="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$script")"
+  live="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
+  if printf '%s' "$live" | python3 -c 'import json,sys
+try: value=json.load(sys.stdin)
+except ValueError: raise SystemExit(1)
+raise SystemExit(0 if value.get("revision")==sys.argv[1] else 1)' "$expected"; then
     return 0
   fi
-  local script=""
-  if [ -f "${SCRIPT_DIR}/task_loop.py" ]; then
-    script="${SCRIPT_DIR}/task_loop.py"
-  elif [ -f "${ROOT}/scripts/task_loop.py" ]; then
-    script="${ROOT}/scripts/task_loop.py"
-  fi
-  if [ -z "$script" ]; then
-    note "Manca il giro del compito."
-    exit 1
-  fi
-  note "Avvio il giro del compito."
+  # Only replace the known Earendel listener; never kill an unrelated port user.
+  local pid command
+  for pid in $(lsof -nP -t -iTCP:47321 -sTCP:LISTEN 2>/dev/null || true); do
+    command="$(ps -p "$pid" -o args=)"
+    case "$command" in
+      *task_loop.py*) kill -TERM "$pid" ;;
+      *) note "La porta della chat è usata da un altro processo."; return 1 ;;
+    esac
+  done
   local support="${HOME}/Library/Application Support/Earendel"
-  local log="${support}/task-loop.log"
-  local pidfile="${support}/task-loop.pid"
   mkdir -p "$support"
-  local old=""
-  if [ -f "$pidfile" ]; then
-    old="$(cat "$pidfile" 2>/dev/null || true)"
-  fi
-  if [ -z "$old" ] || ! kill -0 "$old" 2>/dev/null; then
-  (
-    echo $$ >"$pidfile"
-    while true; do
-      EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322" \
-        python3 "$script" >>"$log" 2>&1 || true
-      sleep 1
-      if [ ! -f "$pidfile" ]; then
-        exit 0
-      fi
-    done
-  ) &
-  fi
+  python3 - "$script" "$support" <<'PYLAUNCH'
+import os, pathlib, subprocess, sys
+script, support = sys.argv[1], pathlib.Path(sys.argv[2])
+env = dict(os.environ, EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322")
+with (support / 'task-loop.log').open('ab') as log:
+    child = subprocess.Popen([sys.executable, script], stdin=subprocess.DEVNULL,
+        stdout=log, stderr=log, env=env, start_new_session=True)
+(support / 'task-loop.pid').write_text(str(child.pid) + '\n')
+PYLAUNCH
   local i=0
   while [ "$i" -lt 40 ]; do
-    if module_is_up; then
-      return 0
-    fi
+    if module_is_up; then return 0; fi
     i=$((i + 1))
     sleep 0.25
   done
   note "Il giro del compito non risponde."
-  exit 1
+  return 1
 }
 
 ensure_resident() {
@@ -563,6 +563,7 @@ install_support_scripts() {
 if stack_ready; then
   note "Earendel è già acceso. Apro la chat."
   install_support_scripts
+  ensure_task_loop
   ensure_resident
   pin_chat_models || true
   chat_ready
