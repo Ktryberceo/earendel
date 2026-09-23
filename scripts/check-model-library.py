@@ -4,7 +4,7 @@
 import json
 import urllib.request
 
-CHOSEN = ("qwen3.5:4b", "qwen3.8:27b", "qwen3.6:35b-coding")
+CHOSEN = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
 WATCH = (
     "qwen3.5",
     "qwen3.6",

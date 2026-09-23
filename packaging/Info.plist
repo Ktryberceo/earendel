@@ -5,7 +5,14 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>it</string>
   <key>CFBundleExecutable</key>
-  <string>earendel</string>
+  <string>Earendel</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
   <key>CFBundleIdentifier</key>
   <string>com.formray.earendel</string>
   <key>CFBundleInfoDictionaryVersion</key>

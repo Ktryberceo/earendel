@@ -1,9 +1,17 @@
 #!/bin/bash
-# Same installer as Earendel.app, pointed at this folder.
+# Same installer as Earendel.app, pointed at this folder. Opens the chat window.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-EARENDEL_ROOT="$(pwd)"
-export EARENDEL_ROOT
-export EARENDEL_IN_TERMINAL=1
-exec /bin/bash "${EARENDEL_ROOT}/scripts/mac-setup.sh"
+ROOT="$(pwd)"
+APP="${ROOT}/dist/Earendel.app"
+BIN="${APP}/Contents/MacOS/Earendel"
+
+if [ ! -x "$BIN" ] \
+  || [ packaging/EarendelWindow.swift -nt "$BIN" ] \
+  || [ scripts/mac-setup.sh -nt "$BIN" ] \
+  || [ packaging/loader.js -nt "$BIN" ]; then
+  ./scripts/build-mac-app.sh
+fi
+
+open "$APP" --env EARENDEL_ROOT="$ROOT"

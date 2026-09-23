@@ -1,6 +1,6 @@
 #!/bin/sh
-# Keep Ollama from filling the Mac. One chat model at a time, released after
-# five quiet minutes, context capped at 8192 tokens.
+# Keep Ollama from filling the Mac. Two models at a time: the chat model and,
+# briefly, the one that reads a photo. Context capped at 32768 tokens.
 # These values apply to the next launch of the Ollama app, including after reboot.
 set -eu
 
@@ -22,7 +22,7 @@ cat >"${PLIST}" <<'EOF'
   <array>
     <string>/bin/sh</string>
     <string>-c</string>
-    <string>launchctl setenv OLLAMA_CONTEXT_LENGTH 8192; launchctl setenv OLLAMA_MAX_LOADED_MODELS 1; launchctl setenv OLLAMA_KEEP_ALIVE 5m</string>
+    <string>launchctl setenv OLLAMA_CONTEXT_LENGTH 32768; launchctl setenv OLLAMA_MAX_LOADED_MODELS 2; launchctl setenv OLLAMA_KEEP_ALIVE 5m</string>
   </array>
 </dict>
 </plist>
@@ -31,8 +31,8 @@ EOF
 launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "${PLIST}"
 launchctl kickstart -k "gui/$(id -u)/${LABEL}"
-launchctl setenv OLLAMA_CONTEXT_LENGTH 8192
-launchctl setenv OLLAMA_MAX_LOADED_MODELS 1
+launchctl setenv OLLAMA_CONTEXT_LENGTH 32768
+launchctl setenv OLLAMA_MAX_LOADED_MODELS 2
 launchctl setenv OLLAMA_KEEP_ALIVE 5m
 
 echo "Ollama limits are set for the next launch of the app."

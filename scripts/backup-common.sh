@@ -78,13 +78,26 @@ earendel_encrypt() {
 }
 
 earendel_decrypt() {
-  local src="$1" dest="$2"
+  local src="$1" dest="$2" spool
+  if ! command -v gpg >/dev/null 2>&1; then
+    echo "GnuPG is not installed, so the archive cannot be opened." >&2
+    return 1
+  fi
   mkdir -p "$dest"
   chmod 700 "$dest"
-  gpg --batch --yes --quiet --pinentry-mode loopback --no-symkey-cache \
+  spool="$(mktemp)"
+  chmod 600 "$spool"
+  if ! gpg --batch --yes --quiet --pinentry-mode loopback --no-symkey-cache \
     --passphrase-file "$(earendel_key_file)" \
-    --decrypt "$src" \
-    | tar -x -C "$dest"
+    --decrypt "$src" >"$spool"; then
+    rm -f "$spool"
+    return 1
+  fi
+  if ! python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" extract "$spool" "$dest" --outer; then
+    rm -f "$spool"
+    return 1
+  fi
+  rm -f "$spool"
 }
 
 earendel_latest_archive() {

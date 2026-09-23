@@ -1,0 +1,464 @@
+"""
+title: Scrivi un file
+author: Earendel
+description: Crea un file nella chat, pronto da scaricare.
+version: 0.1.0
+"""
+
+import asyncio
+import csv
+import hashlib
+import io
+import mimetypes
+import threading
+import uuid
+import zipfile
+from xml.sax.saxutils import escape as xml_escape
+
+MAX_CHARS = 1_500_000
+WRITTEN = {}
+IN_FLIGHT = {}
+WRITE_GUARD = threading.Lock()
+
+
+class Tools:
+    async def write_file(
+        self,
+        path: str,
+        content: str,
+        __user__=None,
+        __metadata__=None,
+        __event_emitter__=None,
+    ) -> str:
+        """
+        Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
+        :param path: Nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py
+        :param content: Il contenuto completo. Per pdf, docx e xlsx passa il testo del documento: il file che esce si apre davvero.
+        """
+        try:
+            name, payload = prepare(path, content)
+        except ValueError as error:
+            return str(error)
+        user_id = field(__user__, "id")
+        if not user_id:
+            return "Non ho creato il file: manca l'utente della chat."
+        message_id = ""
+        if isinstance(__metadata__, dict):
+            message_id = str(__metadata__.get("message_id") or __metadata__.get("assistant_message_id") or "")
+        key = file_key(user_id, message_id, name, payload)
+        state, info = reserve_write(key)
+        if state == "done":
+            return f"File nella chat, pronto da scaricare: {name}"
+        if state == "wait":
+            file_id = await info
+            if not file_id:
+                return "Non ho creato il file: il salvataggio nella chat non è riuscito."
+            return f"File nella chat, pronto da scaricare: {name}"
+        try:
+            file_id = await store(name, payload, __user__)
+        except asyncio.CancelledError:
+            fail_write(key)
+            raise
+        except Exception:
+            fail_write(key)
+            return "Non ho creato il file: il salvataggio nella chat non è riuscito."
+        finish_write(key, file_id)
+        card = {
+            "type": "file",
+            "id": file_id,
+            "name": name,
+            "size": len(payload),
+            "content_type": mimetypes.guess_type(name)[0] or "application/octet-stream",
+        }
+        if __event_emitter__:
+            await __event_emitter__({"type": "files", "data": {"files": [card]}})
+        return f"File nella chat, pronto da scaricare: {name}"
+
+
+def file_key(user_id: str, message_id: str, name: str, payload: bytes) -> tuple:
+    return (user_id, message_id, name, hashlib.sha256(payload).hexdigest())
+
+
+def reserve_write(key):
+    with WRITE_GUARD:
+        if key in WRITTEN:
+            return "done", WRITTEN[key]
+        if key in IN_FLIGHT:
+            future = asyncio.get_running_loop().create_future()
+            IN_FLIGHT[key].append(future)
+            return "wait", future
+        IN_FLIGHT[key] = []
+        return "own", None
+
+
+def finish_write(key, file_id):
+    with WRITE_GUARD:
+        WRITTEN[key] = file_id
+        waiters = IN_FLIGHT.pop(key, [])
+    for future in waiters:
+        if not future.done():
+            future.set_result(file_id)
+
+
+def fail_write(key):
+    with WRITE_GUARD:
+        waiters = IN_FLIGHT.pop(key, [])
+    for future in waiters:
+        if not future.done():
+            future.set_result(None)
+
+
+def field(value, key: str) -> str:
+    if isinstance(value, dict):
+        return str(value.get(key) or "")
+    return str(getattr(value, key, "") or "")
+
+
+def prepare(path: str, content: str) -> tuple[str, bytes]:
+    name = path.strip().replace("\\", "/").split("/")[-1].strip()
+    if not name or name in (".", "..") or "\x00" in name or len(name) > 180:
+        raise ValueError("Non ho creato niente: serve un nome di file, per esempio nota.txt.")
+    if len(content) > MAX_CHARS:
+        raise ValueError("Non ho creato niente: il testo è troppo lungo.")
+    suffix = name[name.rfind(".") :].lower() if "." in name else ""
+    payload = render(suffix, content)
+    if not payload:
+        payload = b"\n"
+    return name, payload
+
+
+async def store(name: str, payload: bytes, user) -> str:
+    from open_webui.models.files import FileForm, Files
+    from open_webui.storage.provider import Storage
+
+    file_id = str(uuid.uuid4())
+    stored_name = f"{file_id}_{name}"
+    _contents, file_path = Storage.upload_file(
+        io.BytesIO(payload),
+        stored_name,
+        {
+            "OpenWebUI-User-Email": field(user, "email"),
+            "OpenWebUI-User-Id": field(user, "id"),
+            "OpenWebUI-User-Name": field(user, "name"),
+            "OpenWebUI-File-Id": file_id,
+        },
+    )
+    await Files.insert_new_file(
+        field(user, "id"),
+        FileForm(
+            id=file_id,
+            filename=name,
+            path=file_path,
+            data={},
+            meta={
+                "name": name,
+                "content_type": mimetypes.guess_type(name)[0],
+                "size": len(payload),
+            },
+        ),
+    )
+    return file_id
+
+
+def render(suffix: str, content: str) -> bytes:
+    if suffix == ".pdf":
+        return pdf_bytes(content)
+    if suffix == ".docx":
+        return docx_bytes(content)
+    if suffix == ".xlsx":
+        return xlsx_bytes(content)
+    return content.encode("utf-8")
+
+
+def pdf_bytes(text: str) -> bytes:
+    lines = []
+    for paragraph in text.splitlines() or [""]:
+        wrapped = wrap(paragraph, 90)
+        lines.extend(wrapped or [""])
+    pages = [lines[index : index + 48] for index in range(0, len(lines), 48)] or [[""]]
+    font_id = 3 + 2 * len(pages)
+    kids = " ".join(f"{3 + 2 * index} 0 R" for index in range(len(pages)))
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode(),
+        font_id: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    }
+    for index, page in enumerate(pages):
+        page_id = 3 + 2 * index
+        stream_id = page_id + 1
+        stream = page_stream(page)
+        objects[stream_id] = (
+            f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"
+        )
+        objects[page_id] = (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            f"/Contents {stream_id} 0 R /Resources << /Font << /F1 {font_id} 0 R >> >> >>"
+        ).encode()
+    return assemble(objects)
+
+
+def page_stream(lines: list[str]) -> bytes:
+    commands = ["BT", "/F1 11 Tf", "50 800 Td", "14 TL"]
+    for line in lines:
+        commands.append(f"({pdf_escape(line)}) Tj")
+        commands.append("T*")
+    commands.append("ET")
+    return "\n".join(commands).encode("latin-1", "replace")
+
+
+def pdf_escape(text: str) -> str:
+    encoded = text.encode("latin-1", "replace").decode("latin-1")
+    return encoded.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def wrap(text: str, width: int) -> list[str]:
+    if text == "":
+        return [""]
+    words = text.split(" ")
+    lines = []
+    current = ""
+    for word in words:
+        while len(word) > width:
+            piece = word[:width]
+            word = word[width:]
+            if current:
+                lines.append(current)
+                current = ""
+            lines.append(piece)
+        candidate = word if current == "" else f"{current} {word}"
+        if len(candidate) <= width:
+            current = candidate
+        else:
+            lines.append(current)
+            current = word
+    if current or not lines:
+        lines.append(current)
+    return lines
+
+
+def assemble(objects: dict[int, bytes]) -> bytes:
+    chunks = [b"%PDF-1.4\n"]
+    offsets = {}
+    for number in sorted(objects):
+        offsets[number] = sum(len(chunk) for chunk in chunks)
+        chunks.append(f"{number} 0 obj\n".encode())
+        chunks.append(objects[number])
+        chunks.append(b"\nendobj\n")
+    startxref = sum(len(chunk) for chunk in chunks)
+    size = max(objects) + 1
+    xref = [f"xref\n0 {size}\n", "0000000000 65535 f \n"]
+    for number in range(1, size):
+        xref.append(f"{offsets.get(number, 0):010d} 00000 n \n")
+    chunks.append("".join(xref).encode())
+    chunks.append(
+        f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{startxref}\n%%EOF\n".encode()
+    )
+    return b"".join(chunks)
+
+
+def docx_bytes(text: str) -> bytes:
+    paragraphs = []
+    for line in text.splitlines() or [""]:
+        paragraphs.append(
+            f"<w:p><w:r><w:t xml:space=\"preserve\">{xml_escape(line)}</w:t></w:r></w:p>"
+        )
+    document = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{''.join(paragraphs)}"
+        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>'
+        "</w:body></w:document>"
+    )
+    content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"""
+    rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"""
+    return zip_bytes(
+        {
+            "[Content_Types].xml": content_types,
+            "_rels/.rels": rels,
+            "word/document.xml": document,
+        }
+    )
+
+
+def xlsx_bytes(text: str) -> bytes:
+    rows = list(csv.reader(io.StringIO(text if text.strip() else "")))
+    if not rows:
+        rows = [[""]]
+    sheet_rows = []
+    for row_index, row in enumerate(rows, start=1):
+        cells = []
+        for column_index, value in enumerate(row):
+            ref = f"{column_name(column_index)}{row_index}"
+            cells.append(
+                f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{xml_escape(value)}</t></is></c>'
+            )
+        sheet_rows.append(f'<row r="{row_index}">{"".join(cells)}</row>')
+    last_column = column_name(max(len(row) for row in rows) - 1)
+    sheet = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<dimension ref="A1:{last_column}{len(rows)}"/>'
+        f"<sheetData>{''.join(sheet_rows)}</sheetData>"
+        "</worksheet>"
+    )
+    content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>"""
+    root_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"""
+    workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets><sheet name="Foglio" sheetId="1" r:id="rId1"/></sheets>
+</workbook>"""
+    workbook_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"""
+    styles = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>
+</styleSheet>"""
+    return zip_bytes(
+        {
+            "[Content_Types].xml": content_types,
+            "_rels/.rels": root_rels,
+            "xl/workbook.xml": workbook,
+            "xl/_rels/workbook.xml.rels": workbook_rels,
+            "xl/styles.xml": styles,
+            "xl/worksheets/sheet1.xml": sheet,
+        }
+    )
+
+
+def column_name(index: int) -> str:
+    name = ""
+    index += 1
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        name = chr(65 + remainder) + name
+    return name
+
+
+def zip_bytes(parts: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, body in parts.items():
+            archive.writestr(name, body.encode("utf-8"))
+    return buffer.getvalue()
+
+
+if __name__ == "__main__":
+    name, payload = prepare("note/ciao.txt", "ciao àèé\n")
+    assert name == "ciao.txt"
+    assert payload == "ciao àèé\n".encode()
+    _name, pdf = prepare("relazione.pdf", "Titolo\n\nUna riga con àèéìòù.")
+    assert pdf.startswith(b"%PDF-1.4") and b"%%EOF" in pdf
+    _name, docx = prepare("lettera.docx", "Ciao Utente\nSeconda riga")
+    with zipfile.ZipFile(io.BytesIO(docx)) as archive:
+        assert "Ciao Utente" in archive.read("word/document.xml").decode()
+    _name, sheet = prepare("dati.xlsx", "nome,città\nAda,Torino")
+    with zipfile.ZipFile(io.BytesIO(sheet)) as archive:
+        assert "Torino" in archive.read("xl/worksheets/sheet1.xml").decode()
+    assert prepare("../segreto.txt", "no")[0] == "segreto.txt"
+    try:
+        prepare("..", "no")
+    except ValueError as error:
+        assert "nome di file" in str(error)
+    else:
+        raise SystemExit("path was accepted")
+    import asyncio
+
+    calls = {"n": 0}
+
+    async def fake_store(name, payload, user):
+        calls["n"] += 1
+        await asyncio.sleep(0.05)
+        return "file-1"
+
+    original = store
+    store = fake_store
+    WRITTEN.clear()
+    IN_FLIGHT.clear()
+    try:
+        tool = Tools()
+        meta = {"message_id": "msg"}
+        user = {"id": "user", "email": "a@earendel.local", "name": "Ada"}
+
+        async def both():
+            return await asyncio.gather(
+                tool.write_file("ciao.txt", "ciao àèé\n", __user__=user, __metadata__=meta),
+                tool.write_file("ciao.txt", "ciao àèé\n", __user__=user, __metadata__=meta),
+            )
+
+        first, second = asyncio.run(both())
+        assert first == second
+        assert calls["n"] == 1
+
+        calls["n"] = 0
+        WRITTEN.clear()
+        IN_FLIGHT.clear()
+        started = asyncio.Event()
+
+        async def blocking_store(name, payload, user):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                started.set()
+                await asyncio.sleep(30)
+            return "file-2"
+
+        store = blocking_store
+
+        async def cancelled_owner():
+            owner = asyncio.create_task(
+                tool.write_file("ciao.txt", "ciao àèé\n", __user__=user, __metadata__=meta)
+            )
+            await started.wait()
+            waiter = asyncio.create_task(
+                tool.write_file("ciao.txt", "ciao àèé\n", __user__=user, __metadata__=meta)
+            )
+            for _ in range(20):
+                await asyncio.sleep(0)
+                if any(IN_FLIGHT.values()):
+                    break
+            else:
+                raise SystemExit("nessuno attende il salvataggio")
+            owner.cancel()
+            try:
+                await owner
+            except asyncio.CancelledError:
+                pass
+            else:
+                raise SystemExit("la cancellazione non è uscita")
+            waited = await asyncio.wait_for(waiter, 1)
+            assert "non è riuscito" in waited
+            assert not IN_FLIGHT
+            again = await tool.write_file(
+                "ciao.txt", "ciao àèé\n", __user__=user, __metadata__=meta
+            )
+            assert again.startswith("File nella chat")
+            assert calls["n"] == 2
+
+        asyncio.run(cancelled_owner())
+    finally:
+        store = original
+    print("ok")

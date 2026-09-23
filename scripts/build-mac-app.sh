@@ -13,17 +13,82 @@ mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 cp docker-compose.yml "${APP}/Contents/Resources/docker-compose.yml"
 cp scripts/mac-setup.sh "${APP}/Contents/Resources/mac-setup.sh"
 cp scripts/pin-chat-models.py "${APP}/Contents/Resources/pin-chat-models.py"
+cp scripts/write_file_tool.py "${APP}/Contents/Resources/write_file_tool.py"
+cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"
+cp scripts/task_loop.py "${APP}/Contents/Resources/task_loop.py"
+cp scripts/resident_model.py "${APP}/Contents/Resources/resident_model.py"
+cp scripts/chat_context.py "${APP}/Contents/Resources/chat_context.py"
+cp scripts/context_budget.py "${APP}/Contents/Resources/context_budget.py"
+cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
+cp scripts/backup-common.sh "${APP}/Contents/Resources/backup-common.sh"
+cp scripts/backup-state.py "${APP}/Contents/Resources/backup-state.py"
+cp scripts/backup-extract.py "${APP}/Contents/Resources/backup-extract.py"
+cp scripts/restore.sh "${APP}/Contents/Resources/restore.sh"
 cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-limits.sh"
 cp searxng/settings.yml.template "${APP}/Contents/Resources/searxng-settings.yml"
-cp packaging/launcher.sh "${APP}/Contents/MacOS/earendel"
+cp packaging/loader.js "${APP}/Contents/Resources/loader.js"
+mkdir -p "${APP}/Contents/Resources/brand"
+cp packaging/brand/* "${APP}/Contents/Resources/brand/"
 sed "s/VERSION_PLACEHOLDER/${VERSION}/g" packaging/Info.plist > "${APP}/Contents/Info.plist"
 printf 'APPL????' > "${APP}/Contents/PkgInfo"
 
-chmod 755 "${APP}/Contents/MacOS/earendel" \
+ICON_SRC="assets/brand/final/earendel-app-icon-1024.png"
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+mkdir -p "$ICONSET"
+sips -z 16 16 "$ICON_SRC" --out "$ICONSET/icon_16x16.png" >/dev/null
+sips -z 32 32 "$ICON_SRC" --out "$ICONSET/icon_16x16@2x.png" >/dev/null
+sips -z 32 32 "$ICON_SRC" --out "$ICONSET/icon_32x32.png" >/dev/null
+sips -z 64 64 "$ICON_SRC" --out "$ICONSET/icon_32x32@2x.png" >/dev/null
+sips -z 128 128 "$ICON_SRC" --out "$ICONSET/icon_128x128.png" >/dev/null
+sips -z 256 256 "$ICON_SRC" --out "$ICONSET/icon_128x128@2x.png" >/dev/null
+sips -z 256 256 "$ICON_SRC" --out "$ICONSET/icon_256x256.png" >/dev/null
+sips -z 512 512 "$ICON_SRC" --out "$ICONSET/icon_256x256@2x.png" >/dev/null
+sips -z 512 512 "$ICON_SRC" --out "$ICONSET/icon_512x512.png" >/dev/null
+sips -z 1024 1024 "$ICON_SRC" --out "$ICONSET/icon_512x512@2x.png" >/dev/null
+iconutil -c icns "$ICONSET" -o "${APP}/Contents/Resources/AppIcon.icns"
+rm -rf "$(dirname "$ICONSET")"
+
+swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
+  -o "${APP}/Contents/MacOS/Earendel" \
+  packaging/ChatPolicy.swift \
+  packaging/EarendelWindow.swift \
+  -framework Cocoa -framework WebKit
+
+required=(
+  resident_model.py
+  chat_context.py
+  context_budget.py
+  backup.sh
+  backup-common.sh
+  backup-state.py
+  backup-extract.py
+  restore.sh
+  task_loop.py
+  mac-setup.sh
+  pin-chat-models.py
+  write_file_tool.py
+  see_image_filter.py
+  loader.js
+  docker-compose.yml
+  AppIcon.icns
+)
+for name in "${required[@]}"; do
+  if [ ! -f "${APP}/Contents/Resources/${name}" ]; then
+    printf '%s\n' "Manca ${name} nel pacchetto." >&2
+    exit 1
+  fi
+done
+
+chmod 755 "${APP}/Contents/MacOS/Earendel" \
   "${APP}/Contents/Resources/mac-setup.sh" \
   "${APP}/Contents/Resources/install-ollama-limits.sh"
 
-codesign --force --deep --sign - "${APP}"
+IDENTITY="Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)"
+if security find-identity -v -p codesigning | grep -F -q "$IDENTITY"; then
+  codesign --force --options runtime --sign "$IDENTITY" "${APP}"
+else
+  codesign --force --deep --sign - "${APP}"
+fi
 
 mkdir -p "$STAGE"
 cp -R "$APP" "${STAGE}/Earendel.app"

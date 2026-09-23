@@ -4,9 +4,13 @@
 set -euo pipefail
 export COPYFILE_DISABLE=1
 
-cd "$(dirname "$0")/.."
-EARENDEL_ROOT="$(pwd)"
-export EARENDEL_ROOT
+if [[ -z "${EARENDEL_ROOT:-}" ]]; then
+  cd "$(dirname "$0")/.."
+  EARENDEL_ROOT="$(pwd)"
+  export EARENDEL_ROOT
+else
+  cd "$EARENDEL_ROOT"
+fi
 # shellcheck source=backup-common.sh
 source "${EARENDEL_ROOT}/scripts/backup-common.sh"
 
@@ -42,6 +46,15 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+
+if ! command -v gpg >/dev/null 2>&1; then
+  echo "GnuPG is not installed, so the archive cannot be written." >&2
+  exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "Python 3 is not installed, so the archive cannot be written." >&2
+  exit 1
+fi
 
 earendel_require_stack
 earendel_ensure_key

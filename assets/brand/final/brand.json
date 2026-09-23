@@ -1,0 +1,16 @@
+{
+  "name": "Earendel",
+  "revision": "final-1",
+  "date": "2026-09-23",
+  "status": "final identity delivered",
+  "scope": "Earendel product identity",
+  "palette": {
+    "night": "#081321",
+    "ice": "#C7E6F3",
+    "paper": "#F2F5F7"
+  },
+  "default": "earendel-logo-night.svg",
+  "light_background": "earendel-logo-light.svg",
+  "source": "scripts/build-brand-final.py",
+  "predecessor": "assets/brand/pre-beta/"
+}

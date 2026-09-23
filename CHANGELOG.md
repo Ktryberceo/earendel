@@ -1,5 +1,73 @@
 # Changelog
 
+## [Unreleased]
+
+## 0.1.8 - 2026-09-23
+
+A long chat answers without spending the turn on a summary.
+
+- The model is no longer asked to compress the history. On a synthetic chat of about 110,000 characters that pass took 28 seconds, and the whole turn 62 seconds, to reply `NORD-17`.
+- The request keeps the current question, short earlier turns, and lines that carry a code, a number, a link, or a constraint. The saved chat stays whole. The count is one token per three characters, an overestimate. Ollama on this Mac has no tokenize endpoint.
+- The same history then answered `NORD-17` in 2.2, 2.3, and 5.5 seconds.
+- Unused tool schemas are not sent. A short reply's prompt dropped from about 5,400 tokens to 623. The first prefill of that shorter prompt was 1.3 seconds.
+- A profile that still named `qwen3.5:4b` is moved to `qwen3.5:9b`.
+- The completion request through the local module is no longer cut off at 20 seconds.
+
+- A ready chat is recognized from the status JSON, including when the boolean is written with a space. Two identical sends start one generation. Two simultaneous saves of the same file store it once. Cancelling the save releases the reservation, so the next attempt can create the file.
+- The task module ends a turn when there is a visible answer and no tool call still open. "42" and "Sì." finish. A sentence is not treated as proof that a tool succeeded. One recall runs per chat message. Stop cancels that recall and is still forwarded to the chat. Each chat read and completion has its own timeout. The status page reports whether the chat behind the module is up.
+- Startup no longer treats a live module as a ready chat. It also checks the chat and Ollama, and it says so when the model menu could not be updated. The task module is restarted if it crashes.
+- The Mac package now includes the resident model and the backup scripts. The window does not place the session token on any page except the local chat, and it does not follow a redirect or a scripted navigation away from that chat.
+- Photo reading no longer blocks the chat's event loop. The same image is sent once, the question goes with it, and a failure says whether time ran out, the vision model did not answer, or the answer was empty.
+- The resident model is loaded with an empty request. It is not asked to generate a token every minute. Closing the window returns chat models to the five-minute idle timer.
+- A repeated `write_file` for the same message, name, and bytes stores the file once.
+- Backup archives are checked for links and unsafe paths before they are extracted. GnuPG and Python 3 are required and reported when they are missing.
+- The compose default model name is `qwen3.5:9b`.
+- The Mac app icon is the final wave: ice on night.
+- Deliver the final Earendel identity (`final-1`): refined asymmetric wave, fixed vector lettering and proportions, Night/Ice/Paper palette, one-color alternatives, app-icon artwork and a downloadable kit. Preserve the initial pre-beta integration; final runtime asset adoption is pending.
+- Designate the asymmetric wave as Earendel's pre-beta logo, and show that mark in the chat. Light surfaces use the black symbol. Dark surfaces, including the dark sidebar and the dark loading screen, use the white symbol. The name beside it is `earendel`. Formray's company mark is separate.
+- The chat context is 32768 tokens. 8192 rejected a turn that carried a photo and web search results. The cap stays well under the 256k window that reserved about 42 GB. The photo reader and the editor keep a smaller window.
+- Opening the window warms `qwen3.5:9b` and keeps that model loaded until the window closes. A photo uses a second slot, so the chat model stays. Choosing another chat model replaces it. `qwen3.5:4b` is no longer a chat model.
+
+## 0.1.7 - 2026-09-23
+
+The chat finishes the turn on this Mac, without a click in the page.
+
+- A module on this Mac sits in front of the chat, on port 47321. The window talks to it, and it talks to the local chat. Port 3000 stays free.
+- The chat can show its own name. Open WebUI's license allows that while fewer than fifty people use it.
+- It recalls the model until the reply has a sentence for the user and no tool left to run. A stop inside the thought, or after a tool such as web search, is not the end of the turn.
+- Each step is written to a log on this Mac. There is a ceiling.
+- The page no longer clicks Continue while that module is running.
+
+## 0.1.6 - 2026-09-23
+
+The window signs in on its own, speaks English and Italian, can back up the chat, can look at a photo, remembers a few things, and asks where to save a file.
+
+- The window does not read the browser's cookies. It signs in with the account already stored on this Mac, and keeps that session.
+- The menu offers English and Italiano. Arc answers in the language of the message. The three suggestions under the greeting follow that language.
+- Backup, in the menu, pauses the chat, writes one archive, and opens the chat again. The latest archive is named before it starts.
+- An attached photo is read by `qwen3-vl:8b` through Ollama, then the chat model answers. The vision model is not in the menu, and it is released as soon as the photo is read. Context stays at 8192. One model is loaded at a time.
+- Web search asks five engines, not the whole default list.
+- Web search starts on in every chat. It can be turned off there.
+- Arc can keep a few memories in Postgres on this Mac.
+- Scarica asks where to save the file.
+- The app is signed with the Developer ID of the Disctale team (`G82L8GHKMW`). Apple prints that certificate as Giuseppe Albrizio.
+- Apple accepted the notarization and the ticket is stapled to the app. Gatekeeper accepts it.
+
+## 0.1.5 - 2026-09-23
+
+Double-click opens the chat in an Earendel window.
+
+- The window is the same local chat. Accounts, documents, and vectors stay where they are. Ollama stays on the Mac, outside Docker, with context capped at 8192 and one chat model loaded.
+- A file asked of Arc is downloaded from that window. Scarica, beside the file, saves it.
+
+## 0.1.4 - 2026-09-22
+
+Arc can create a file in the chat.
+
+- Asking for a file puts it on the reply. It can be opened there and downloaded.
+- Scarica sits beside the file. That saves it. Opening a PDF only shows it.
+- Text, Markdown, CSV, HTML, code, and JSON are the text itself. PDF, Word, and spreadsheets are real files, built from the text Arc passes in.
+
 ## 0.1.3 - 2026-09-22
 
 Chats, documents, and the database can be backed up and restored on this Mac.

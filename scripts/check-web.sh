@@ -20,7 +20,7 @@ sign_in = json.dumps(
     {"email": env["WEBUI_ADMIN_EMAIL"], "password": env["WEBUI_ADMIN_PASSWORD"]}
 ).encode()
 request = urllib.request.Request(
-    "http://127.0.0.1:3000/api/v1/auths/signin",
+    "http://127.0.0.1:47321/api/v1/auths/signin",
     data=sign_in,
     headers={"Content-Type": "application/json"},
 )
@@ -29,7 +29,7 @@ with urllib.request.urlopen(request, timeout=20) as response:
 
 body = json.dumps({"queries": ["sito ufficiale Duomo di Milano"]}).encode()
 request = urllib.request.Request(
-    "http://127.0.0.1:3000/api/v1/retrieval/process/web/search",
+    "http://127.0.0.1:47321/api/v1/retrieval/process/web/search",
     data=body,
     headers={
         "Authorization": f"Bearer {token}",

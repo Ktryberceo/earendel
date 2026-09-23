@@ -1,0 +1,7 @@
+/* The product mark file is black. On a dark surface it is shown white. */
+html.dark img.sidebar-new-chat-icon,
+html.dark img[src*="/models/model/profile/image"],
+html.dark img[src*="/static/favicon"],
+html.dark img[src$="/favicon.png"] {
+	filter: invert(1);
+}
