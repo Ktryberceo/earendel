@@ -88,6 +88,56 @@ def compact_repetitions(text):
     return compacted if len(compacted) < len(text) else text
 
 
+def file_groups(body):
+    groups = []
+    files = body.get("files")
+    if isinstance(files, list):
+        groups.append(files)
+    metadata = body.get("metadata")
+    if isinstance(metadata, dict) and isinstance(metadata.get("files"), list):
+        groups.append(metadata["files"])
+    for message in body.get("messages") or []:
+        if isinstance(message, dict) and isinstance(message.get("files"), list):
+            groups.append(message["files"])
+    return groups
+
+
+def mark_full_file_context(body):
+    """Attached files are already extracted. Do not spend a generation searching them.
+
+    The window's default upload mode is focused, which asks the chat model for
+    retrieval queries before it answers. Earendel keeps the extracted text, so
+    every file is marked full context. Images are left alone.
+    """
+    marked = False
+    for group in file_groups(body):
+        for item in group:
+            if isinstance(item, dict) and item.get("type") == "file":
+                item["context"] = "full"
+                marked = True
+    return marked
+
+
+def answer_documents_directly(body):
+    """A document question should return the number, not an open-ended thought.
+
+    qwen3 thinks by default. On an attached file that thought runs for minutes
+    and the visible answer stays empty. Ollama honors think=false on the request.
+    Open WebUI only forwards it when it sits in options.
+    """
+    if not any(
+        isinstance(item, dict) and item.get("type") == "file"
+        for group in file_groups(body)
+        for item in group
+    ):
+        return
+    options = body.get("options")
+    if not isinstance(options, dict):
+        options = {}
+        body["options"] = options
+    options["think"] = False
+
+
 def fit_messages(messages, extra_tokens=0):
     if estimate_messages(messages) + extra_tokens <= WORKING:
         return messages, "ok"
@@ -112,6 +162,8 @@ class Filter:
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
             return body
+        mark_full_file_context(body)
+        answer_documents_directly(body)
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))
         fitted, action = fit_messages(messages, extra)
         if action != "ok":
@@ -130,6 +182,15 @@ def _check():
     assert "Ora scelgo il caffè." in fitted[0]["content"]
     assert original[0]["content"].count("nota senza cifre") == 2000
     assert fitted[-1] == original[-1]
+    attached = {"files": [{"type": "file", "id": "a", "name": "cassetta.pdf"}], "messages": [{"role": "user", "content": "codice?", "files": [{"type": "file", "id": "a"}]}]}
+    assert mark_full_file_context(attached) is True
+    answer_documents_directly(attached)
+    assert attached["files"][0]["context"] == "full"
+    assert attached["messages"][0]["files"][0]["context"] == "full"
+    assert attached["options"]["think"] is False
+    plain = {"messages": [{"role": "user", "content": "42"}]}
+    answer_documents_directly(plain)
+    assert "options" not in plain
     print("ok")
 
 

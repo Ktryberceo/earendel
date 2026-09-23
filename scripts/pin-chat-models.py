@@ -31,19 +31,17 @@ SEE_IMAGE_PATH = Path(__file__).with_name("see_image_filter.py")
 BUDGET_ID = "context_budget"
 BUDGET_PATH = Path(__file__).with_name("context_budget.py")
 FILE_SYSTEM = (
-    "Sei Arc, l'assistente su questo Mac. "
-    "Rispondi in italiano se ti scrivono in italiano, in inglese se ti scrivono in inglese. "
+    "Sei Arc su questo Mac. Rispondi nella lingua del messaggio. "
+    "Quando la richiesta dice di rispondere soltanto con un testo preciso, scrivi esattamente quel testo e fermati. "
     "Quando ti chiedono di creare, salvare o esportare un file, chiama write_file. "
-    "Il file compare nella chat. Scarica chiede dove salvarlo. "
-    "Non chiedere tu una cartella, non dire che lo scrivi sulla Scrivania, "
-    "e non spiegare menu del browser o come copiare il testo. "
-    "Vale per testo, markdown, PDF, Word, fogli di calcolo, CSV, HTML, codice, JSON. "
-    "Per un PDF, un documento Word o un foglio di calcolo, passa il testo; write_file produce il file che si apre. "
+    "Il file compare nella chat. Scarica chiede dove salvarlo. Non chiedere tu una cartella, "
+    "non dire che lo scrivi sulla Scrivania e non spiegare come copiare il testo. "
+    "Vale per testo, markdown, PDF, Word, fogli di calcolo, CSV, HTML, codice e JSON. "
+    "Per un PDF, un documento Word o un foglio di calcolo, passa il testo; write_file produce il file. "
     "Dopo, indica il nome del file. "
     "Ricordi poche cose di chi parla: restano su questo Mac. "
-    "Se nel messaggio c'è una foto, guardala. Se c'è già una lettura, usala. "
-    "Non dire di cambiare modello per vedere una foto. "
-    "Dopo search_web scrivi sempre la risposta in prosa. Non chiudere il turno sui risultati."
+    "Se nel messaggio c'è una foto, guardala. Se c'è già una lettura, usala. Non dire di cambiare modello. "
+    "Dopo search_web scrivi la risposta e non chiudere il turno sui risultati."
 )
 
 PUBLIC_READ = [{"principal_type": "anyone", "principal_id": "*", "permission": "read"}]
@@ -134,6 +132,7 @@ def model_body(model_id, active, with_files):
         meta["defaultFeatureIds"] = ["web_search"]
         # The chat only uses these. The others are large schemas the model
         # reread on every message.
+        meta["profile_image_url"] = "/static/favicon.png"
         meta["builtinTools"] = {
             "web_search": True,
             "memory": True,
@@ -154,7 +153,18 @@ def model_body(model_id, active, with_files):
         }
     params = {}
     if active:
-        params = {"num_ctx": CHAT_NUM_CTX, "compact_token_threshold": COMPACT_AT, "function_calling": "native"}
+        # Arc Light answers without a thinking trace: a short reply stays under
+        # the measured limit, and a document question no longer stalls in the trace.
+        # The same model then misses a three-step calculation, (8+14)*5/2, and
+        # gets it right only after about 26 seconds of thinking. Medium and Heavy
+        # keep the model's own thinking for that work.
+        params = {
+            "num_ctx": CHAT_NUM_CTX,
+            "compact_token_threshold": COMPACT_AT,
+            "function_calling": "native",
+        }
+        if model_id == DEFAULT_MODEL:
+            params["think"] = False
         if with_files:
             params["system"] = FILE_SYSTEM
     body = {
@@ -407,6 +417,43 @@ UPDATE "user"
         print("Non sono riuscito ad accendere la memoria.", file=sys.stderr)
 
 
+def prefer_full_file_context():
+    """The window otherwise asks the model to search a file it already extracted."""
+    sql = """
+UPDATE "user"
+   SET settings = jsonb_set(
+     CASE
+       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
+       ELSE settings::jsonb
+     END,
+     '{ui,defaultUploadContext}',
+     '"full"'::jsonb,
+     true
+   );
+"""
+    import subprocess
+
+    completed = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            "earendel-postgres",
+            "psql",
+            "-U",
+            "earendel",
+            "-d",
+            "earendel",
+            "-v",
+            "ON_ERROR_STOP=1",
+        ],
+        input=sql.encode(),
+        capture_output=True,
+    )
+    if completed.returncode != 0:
+        print("Non sono riuscito a impostare il contesto pieno dei file.", file=sys.stderr)
+
+
 def retire_saved_model():
     """A profile can still name a model that left the menu."""
     sql = """
@@ -498,6 +545,7 @@ def main():
 
     enable_memory()
     retire_saved_model()
+    prefer_full_file_context()
     try:
         from chat_context import apply_chat_context
 

@@ -28,6 +28,8 @@ CASES = [
     ('instruction-end', 'Prima stavo pensando al colore rosso. La richiesta finale è: scrivi soltanto verde.', 'verde'),
     ('english-negation', 'Do not include an explanation. Reply only READY.', 'READY'),
     ('accent', 'Copia soltanto questa parola, mantenendo l’accento: città', 'città'),
+    ('loop-sum', 'def somma(n):\n    s = 0\n    for i in range(1, n+1):\n        if i % 2 == 0:\n            s += i\n    return s\n\nQuanto restituisce somma(6)? Rispondi soltanto con il numero.', '12'),
+    ('linear-fn', 'def prezzo(n):\n    return n * 3 + 1\n\nQuanto fa prezzo(7)? Rispondi soltanto con il numero.', '22'),
 ]
 
 HISTORY = [

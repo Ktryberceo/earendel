@@ -2,12 +2,19 @@
 
 ## [Unreleased]
 
+## 0.1.9 - 2026-09-24
+
+- An attached document is read as full text, so the chat does not spend a generation searching it. On the sample PDF the code `48291` was the whole answer.
+- Document questions do not open a thinking trace. That trace was running for minutes with an empty answer.
+- When the request asks for an exact text, Arc writes that text and stops.
+- Arc Light sends `think: false`. Five replies of `42`, with search enabled, started in 0.13–0.17 seconds and finished in 0.19–0.24 seconds. With thinking left on, the same reply was still waiting at 3 seconds. A three-step calculation, `(8 + 14) * 5 / 2`, was wrong without the trace and `55` after 26 seconds with it. Arc Medium and Arc Heavy keep that trace. The long file prompt also turned the word `scuro` into `Scur`; the shorter prompt keeps `scuro`.
+
 ## 0.1.8 - 2026-09-23
 
 A long chat answers without spending the turn on a summary.
 
 - The model is no longer asked to compress the history. On a synthetic chat of about 110,000 characters that pass took 28 seconds, and the whole turn 62 seconds, to reply `NORD-17`.
-- The request keeps the current question, short earlier turns, and lines that carry a code, a number, a link, or a constraint. The saved chat stays whole. The count is one token per three characters, an overestimate. Ollama on this Mac has no tokenize endpoint.
+- The outgoing request does not drop prose by keyword. Only consecutive identical sentences are collapsed, with an explicit count. Code, tool exchanges, and images stay intact. A request that still does not fit is refused in words; the saved chat is not cut. The bound is UTF-8 bytes, which overestimates tokens.
 - The same history then answered `NORD-17` in 2.2, 2.3, and 5.5 seconds.
 - Unused tool schemas are not sent. A short reply's prompt dropped from about 5,400 tokens to 623. The first prefill of that shorter prompt was 1.3 seconds.
 - A profile that still named `qwen3.5:4b` is moved to `qwen3.5:9b`.

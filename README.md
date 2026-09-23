@@ -1,14 +1,18 @@
-# Earendel 0.1.8
+# Earendel 0.1.9
 
 Local chat on one Mac. The assistant is Arc. Ollama runs on the Mac, outside Docker, so it can use the GPU. Postgres, Qdrant, Open WebUI, and SearXNG run in Docker.
 
 This copy runs on a MacBook Pro with an M2 Max and 64 GB of memory. What you keep when you move machines is `data/` and the Docker volume `earendel_qdrant`, not the inference runtime.
 
-Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.7.
+Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.9.
 
 ## Earendel identity
 
 Earendel's final logo is the **asymmetric wave**, with a lowercase `earendel` wordmark and a Night/Ice/Paper palette. The [final identity kit](assets/brand/final/README.md), revision `final-1`, contains SVG masters, transparent PNGs, one-color alternatives, app-icon artwork and usage guidance. The [initial pre-beta kit](assets/brand/pre-beta/README.md) records the earlier app integration. The final kit is delivered separately; `packaging/brand/` has not been regenerated from it yet. Formray's company identity remains distinct from Earendel's product identity.
+
+## What 0.1.9 does
+
+The chat models are Arc Light (`qwen3.5:9b`), Arc Medium (`qwen3.8:27b`), and Arc Heavy (`qwen3.6:35b-coding`). `qwen3.5:4b` is not in the menu. Arc Light answers without a thinking trace, so a short reply stays quick. Medium and Heavy keep the trace: on Light, `(8 + 14) * 5 / 2` came back wrong, and the same question was `55` only after the trace. An attached document is read as the extracted text. The sample PDF answered `48291`. A request that still does not fit is refused in words. The saved chat is not cut.
 
 ## What 0.1.7 does
 
@@ -28,7 +32,7 @@ Build the file you send:
 ./scripts/build-mac-app.sh
 ```
 
-That writes `dist/Earendel-0.1.7.zip`. The app is signed with the Developer ID of the Disctale team (`G82L8GHKMW`). Apple prints that certificate as Giuseppe Albrizio. On the other Mac, open the zip and double-click Earendel. The first time, macOS may refuse an app that arrived by AirDrop or Messages: right-click Earendel, then Open. `ISTRUZIONI.txt` inside the zip says the same thing, in Italian.
+That writes `dist/Earendel-0.1.9.zip`. The app is signed with the Developer ID of the Disctale team (`G82L8GHKMW`). Apple prints that certificate as Giuseppe Albrizio. On the other Mac, open the zip and double-click Earendel. The first time, macOS may refuse an app that arrived by AirDrop or Messages: right-click Earendel, then Open. `ISTRUZIONI.txt` inside the zip says the same thing, in Italian.
 
 The double-click installs Docker and Ollama if they are missing, downloads the chat models and `qwen3-embedding:4b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
 
@@ -61,7 +65,7 @@ Postgres, Qdrant, and SearXNG have no published port. Open WebUI listens only on
 
 ## Memory
 
-Opening the window loads `qwen3.5:9b` with an empty request and keeps it loaded while the window is open. It does not generate a token on a timer. A photo can sit beside it. Choosing `qwen3.8:27b` or `qwen3.6:35b-coding` stops renewing the previous chat model. Closing the window returns those models to the five-minute idle timer, so a model still in use by Continue is not forced out. Context for the chat is 32768 tokens. A long history is shortened only in the request: the question stays, and so do short turns and lines with a code, a number, a link, or a constraint. The saved chat is not rewritten, and the model is not asked to summarize it. Without a cap, a small Qwen model loaded a 256k window and reserved about 42 GB on this Mac.
+Opening the window loads `qwen3.5:9b` with an empty request and keeps it loaded while the window is open. It does not generate a token on a timer. A photo can sit beside it. Choosing `qwen3.8:27b` or `qwen3.6:35b-coding` stops renewing the previous chat model. Closing the window returns those models to the five-minute idle timer, so a model still in use by Continue is not forced out. Context for the chat is 32768 tokens. A long history is not summarized and is not cut by guessed keywords. Only consecutive identical prose is collapsed, and the request says how many times it repeated. Code, tool exchanges, and images stay as they are. If the request still does not fit, Earendel refuses it in words and leaves the saved chat whole. Without a cap, a small Qwen model loaded a 256k window and reserved about 42 GB on this Mac.
 
 ```bash
 ./scripts/install-ollama-limits.sh
