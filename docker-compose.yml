@@ -67,8 +67,10 @@ services:
     env_file: .env
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # The window talks to the task module on 127.0.0.1:47321.
+    # This port is only the chat, on this Mac. 3000 stays free.
     ports:
-      - "127.0.0.1:3000:8080"
+      - "127.0.0.1:47322:8080"
     environment:
       OLLAMA_BASE_URL: http://host.docker.internal:11434
       DATABASE_URL: postgresql://earendel:${POSTGRES_PASSWORD}@postgres:5432/earendel
@@ -81,8 +83,9 @@ services:
       RAG_EMBEDDING_MODEL_AUTO_UPDATE: "false"
       ENABLE_OPENAI_API: "false"
       ENABLE_VERSION_UPDATE_CHECK: "false"
+      WEBUI_NAME: earendel
       WEBUI_AUTH: "true"
-      DEFAULT_MODELS: qwen3.5:4b
+      DEFAULT_MODELS: qwen3.5:9b
       ENABLE_EVALUATION_ARENA_MODELS: "false"
       ENABLE_WEB_SEARCH: "true"
       WEB_SEARCH_ENGINE: searxng
@@ -92,6 +95,17 @@ services:
       BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL: "true"
     volumes:
       - ./data/open-webui:/app/backend/data
+      - ./packaging/loader.js:/app/backend/open_webui/static/loader.js:ro
+      - ./packaging/brand/chat.css:/app/backend/open_webui/static/custom.css:ro
+      - ./packaging/brand/favicon.png:/app/backend/open_webui/static/favicon.png:ro
+      - ./packaging/brand/favicon.svg:/app/backend/open_webui/static/favicon.svg:ro
+      - ./packaging/brand/favicon-96x96.png:/app/backend/open_webui/static/favicon-96x96.png:ro
+      - ./packaging/brand/splash.png:/app/backend/open_webui/static/splash.png:ro
+      - ./packaging/brand/splash-dark.png:/app/backend/open_webui/static/splash-dark.png:ro
+      - ./packaging/brand/logo.png:/app/backend/open_webui/static/logo.png:ro
+      - ./packaging/brand/apple-touch-icon.png:/app/backend/open_webui/static/apple-touch-icon.png:ro
+      - ./packaging/brand/web-app-manifest-192x192.png:/app/backend/open_webui/static/web-app-manifest-192x192.png:ro
+      - ./packaging/brand/web-app-manifest-512x512.png:/app/backend/open_webui/static/web-app-manifest-512x512.png:ro
     depends_on:
       postgres:
         condition: service_healthy

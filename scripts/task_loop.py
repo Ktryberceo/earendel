@@ -1,0 +1,1136 @@
+#!/usr/bin/env python3
+"""The window talks to this module. The module talks to the local chat.
+
+A turn ends when the assistant message is done, a visible answer is present,
+and no tool call is still open. A stop inside the thought, or after a tool
+with nothing shown to the user, is not the end of the turn. Tool success is
+only a completed tool result, never the wording of the reply. Each step is
+written on this Mac. There is a ceiling.
+"""
+
+import asyncio
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+
+LISTEN = ("127.0.0.1", 47321)
+STEP_CEILING = int(os.environ.get("EARENDEL_TASK_STEPS", "6"))
+STEP_WAIT = 300
+RECALL_BUDGET = int(os.environ.get("EARENDEL_RECALL_BUDGET", "900"))
+CONNECT_TIMEOUT = 5
+CHAT_TIMEOUT = 20
+COMPLETION_TIMEOUT = 300
+HEALTH_TIMEOUT = 2
+POLL_FIRST = 0.4
+POLL_MAX = 2.0
+MODULE_VERSION = "2026-09-23.3"
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
+MODULE_PATH = "/earendel/task-loop"
+ACTIVE = {}
+
+HOP = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+    "accept-encoding",
+}
+
+
+def upstream():
+    raw = os.environ.get("EARENDEL_CHAT_UPSTREAM", "http://127.0.0.1:47322")
+    parsed = urllib.parse.urlparse(raw)
+    host = parsed.hostname or "127.0.0.1"
+    if host not in LOCAL_HOSTS:
+        raise SystemExit("Il modulo parla solo con la chat su questo Mac.")
+    return host, parsed.port or 47322
+
+
+def log_path():
+    override = os.environ.get("EARENDEL_TASK_LOOP_LOG")
+    if override:
+        return Path(override)
+    return Path.home() / "Library/Application Support/Earendel/task-loop.log"
+
+
+def record(line):
+    path = log_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = not path.exists()
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(line.rstrip() + "\n")
+    if fresh:
+        path.chmod(0o600)
+
+
+def visible(text):
+    if not isinstance(text, str) or not text:
+        return "", False
+    work = re.sub(r"<think>.*?</think>", " ", text, flags=re.I | re.S)
+    work = re.sub(r"<details\b[^>]*>.*?</details>", " ", work, flags=re.I | re.S)
+    closed = False
+    lowered = work.lower()
+    for mark in ("<think>", "<details"):
+        index = lowered.rfind(mark)
+        if index != -1:
+            work = work[:index]
+            lowered = work.lower()
+            closed = True
+    return re.sub(r"\s+", " ", work).strip(), closed
+
+
+def prose_of(message):
+    chunks = []
+    content = message.get("content")
+    if isinstance(content, str):
+        chunks.append(content)
+    for item in message.get("output") or []:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        for part in item.get("content") or []:
+            if isinstance(part, dict) and part.get("type") in ("output_text", "text"):
+                chunks.append(part.get("text") or "")
+    best = ""
+    closed = False
+    for chunk in chunks:
+        prose, inside = visible(chunk)
+        if inside:
+            closed = True
+        if len(prose) > len(best):
+            best = prose
+    return best, closed
+
+
+def tool_state(message):
+    output = [item for item in (message.get("output") or []) if isinstance(item, dict)]
+    finished = {}
+    for item in output:
+        if item.get("type") != "function_call_output" or not item.get("call_id"):
+            continue
+        if item.get("status") in ("completed", "failed"):
+            finished[item.get("call_id")] = item.get("status")
+    pending = []
+    ran = []
+    for item in output:
+        if item.get("type") != "function_call":
+            continue
+        name = item.get("name") or "tool"
+        ran.append(name)
+        if item.get("status") == "in_progress" or item.get("call_id") not in finished:
+            pending.append(name)
+    verified = [
+        name
+        for item in output
+        if item.get("type") == "function_call"
+        and finished.get(item.get("call_id")) == "completed"
+        for name in [item.get("name") or "tool"]
+    ]
+    return ran, pending, verified
+
+
+def thought_only(message, prose):
+    if prose:
+        return False
+    content = message.get("content") or ""
+    if isinstance(content, str) and ("<think" in content.lower() or "<details" in content.lower()):
+        return True
+    return any(
+        isinstance(item, dict) and item.get("type") == "reasoning" for item in (message.get("output") or [])
+    )
+
+
+def assess(message):
+    """Technical end is structured. A sentence is not proof a tool succeeded."""
+    prose, closed = prose_of(message or {})
+    visible_answer = bool(prose)
+    ran, pending, verified = tool_state(message or {})
+    if pending:
+        reason = "strumento"
+    elif ran and not visible_answer:
+        reason = "dopo " + ran[-1]
+    elif not visible_answer and (closed or thought_only(message or {}, prose)):
+        reason = "pensiero"
+    elif not visible_answer:
+        reason = "vuota"
+    else:
+        reason = "risposta"
+    return {
+        "visible": visible_answer,
+        "pending": pending,
+        "tools": ran,
+        "verified": verified,
+        "reason": reason,
+        "finished": visible_answer and not pending,
+    }
+
+
+def messages_of(payload):
+    if not isinstance(payload, dict):
+        return {}
+    chat = payload.get("chat")
+    if isinstance(chat, dict):
+        history = chat.get("history") or {}
+        if isinstance(history, dict):
+            return history.get("messages") or {}
+    history = payload.get("history")
+    if isinstance(history, dict):
+        return history.get("messages") or {}
+    return {}
+
+
+def snapshot(message):
+    output = message.get("output") or []
+    items = []
+    if isinstance(output, list):
+        for item in output:
+            if not isinstance(item, dict):
+                items.append(("raw", repr(item)))
+                continue
+            items.append(
+                (
+                    item.get("type"),
+                    item.get("call_id"),
+                    item.get("name"),
+                    item.get("status"),
+                    item.get("done"),
+                    json.dumps(item.get("output"), sort_keys=True, default=str),
+                    json.dumps(item.get("content"), sort_keys=True, default=str),
+                )
+            )
+    return (
+        message.get("content") or "",
+        message.get("done"),
+        json.dumps(message.get("error"), sort_keys=True, default=str),
+        tuple(items),
+    )
+
+
+def header_map(head):
+    found = {}
+    for line in head.split("\r\n")[1:]:
+        if ":" not in line:
+            continue
+        name, value = line.split(":", 1)
+        found[name.strip().lower()] = value.strip()
+    return found
+
+
+def request_target(head):
+    first = head.split("\r\n", 1)[0]
+    parts = first.split(" ")
+    if len(parts) < 2:
+        return "GET", "/"
+    path = parts[1]
+    if path.startswith("http://") or path.startswith("https://"):
+        path = urllib.parse.urlparse(path).path or "/"
+    return parts[0].upper(), path
+
+
+def content_length(headers):
+    try:
+        return int(headers.get("content-length", "0"))
+    except ValueError:
+        return 0
+
+
+def is_upgrade(headers):
+    return "upgrade" in headers.get("connection", "").lower() or headers.get("upgrade", "").lower() == "websocket"
+
+
+def completion_path(path):
+    return urllib.parse.urlparse(path).path in COMPLETIONS
+
+
+def shown_name(payload):
+    try:
+        data = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return payload
+    if isinstance(data, dict) and isinstance(data.get("name"), str):
+        data["name"] = "earendel"
+        return json.dumps(data).encode("utf-8")
+    return payload
+
+
+async def read_head(reader):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = await reader.read(4096)
+        if not chunk:
+            return data, b""
+        data += chunk
+        if len(data) > 1024 * 1024:
+            raise ValueError("header troppo lungo")
+    head, rest = data.split(b"\r\n\r\n", 1)
+    return head.decode("iso-8859-1"), rest
+
+
+async def read_body(reader, headers, rest):
+    if "chunked" in headers.get("transfer-encoding", "").lower():
+        return await read_chunked(reader, rest)
+    length = content_length(headers)
+    if length > 32 * 1024 * 1024:
+        raise ValueError("corpo troppo lungo")
+    while len(rest) < length:
+        chunk = await reader.read(length - len(rest))
+        if not chunk:
+            break
+        rest += chunk
+    return rest[:length]
+
+
+def encode_request(method, path, headers, body, host):
+    kept = []
+    for name, value in headers.items():
+        if name in HOP or name in ("host", "content-length"):
+            continue
+        kept.append(f"{name}: {value}")
+    kept.append(f"Host: {host}")
+    kept.append("Connection: close")
+    if body is not None:
+        kept.append(f"Content-Length: {len(body)}")
+    lines = [f"{method} {path} HTTP/1.1", *kept, "", ""]
+    return "\r\n".join(lines).encode("iso-8859-1") + (body or b"")
+
+
+async def exchange(method, path, headers, body, timeout=CHAT_TIMEOUT):
+    host, port = upstream()
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port),
+            CONNECT_TIMEOUT,
+        )
+    except (asyncio.TimeoutError, OSError):
+        return 504, {}, b""
+    try:
+        writer.write(encode_request(method, path, headers, body, f"{host}:{port}"))
+        await asyncio.wait_for(writer.drain(), timeout)
+        head, rest = await asyncio.wait_for(read_head(reader), timeout)
+        if not head:
+            return 502, {}, b""
+        status = int(head.split(" ", 2)[1])
+        response_headers = header_map(head)
+        payload = await asyncio.wait_for(
+            read_response_body(reader, response_headers, rest),
+            timeout,
+        )
+        return status, response_headers, payload
+    except asyncio.TimeoutError:
+        return 504, {}, b""
+    finally:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+
+
+async def read_response_body(reader, headers, rest):
+    if "chunked" in headers.get("transfer-encoding", "").lower():
+        return await read_chunked(reader, rest)
+    if "content-length" in headers:
+        length = content_length(headers)
+        while len(rest) < length:
+            chunk = await reader.read(length - len(rest))
+            if not chunk:
+                break
+            rest += chunk
+        return rest[:length]
+    while True:
+        chunk = await reader.read(65536)
+        if not chunk:
+            return rest
+        rest += chunk
+
+
+async def read_chunked(reader, data):
+    out = b""
+    while True:
+        while b"\r\n" not in data:
+            chunk = await reader.read(4096)
+            if not chunk:
+                return out
+            data += chunk
+        line, data = data.split(b"\r\n", 1)
+        size = int(line.split(b";", 1)[0] or b"0", 16)
+        if size == 0:
+            return out
+        while len(data) < size + 2:
+            chunk = await reader.read(size + 2 - len(data))
+            if not chunk:
+                return out + data
+            data += chunk
+        out += data[:size]
+        data = data[size + 2 :]
+        if len(out) > 32 * 1024 * 1024:
+            raise ValueError("risposta troppo lunga")
+
+
+def reply(status, body, content_type="application/json"):
+    payload = body if isinstance(body, bytes) else body.encode("utf-8")
+    head = (
+        f"HTTP/1.1 {status}\r\n"
+        f"Content-Type: {content_type}\r\n"
+        f"Content-Length: {len(payload)}\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+    )
+    return head.encode("ascii") + payload
+
+
+def forward_response(status, headers, payload, length=None):
+    kept = []
+    for name, value in headers.items():
+        if name in HOP or name == "content-length":
+            continue
+        kept.append(f"{name}: {value}")
+    kept.append(f"Content-Length: {len(payload) if length is None else length}")
+    kept.append("Connection: close")
+    reason = "OK" if status < 400 else "Error"
+    text = f"HTTP/1.1 {status} {reason}\r\n" + "\r\n".join(kept) + "\r\n\r\n"
+    return text.encode("iso-8859-1") + payload
+
+
+async def fetch_message(chat_id, message_id, headers):
+    status, _response_headers, payload = await exchange(
+        "GET",
+        f"/api/v1/chats/{chat_id}",
+        headers,
+        None,
+        timeout=CHAT_TIMEOUT,
+    )
+    if status != 200:
+        return None
+    try:
+        parsed = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    message = messages_of(parsed).get(message_id)
+    return message if isinstance(message, dict) else None
+
+
+async def wait_message(chat_id, message_id, headers, previous, turn):
+    saw_change = previous is None
+    deadline = time.monotonic() + STEP_WAIT
+    pause = POLL_FIRST
+    while time.monotonic() < deadline:
+        if turn.get("cancelled"):
+            return None
+        message = await fetch_message(chat_id, message_id, headers)
+        if message:
+            if message.get("error"):
+                return message
+            current = snapshot(message)
+            if previous is not None and current != previous:
+                saw_change = True
+                pause = POLL_FIRST
+            if saw_change and message.get("done") is True:
+                return message
+        await asyncio.sleep(pause)
+        pause = min(POLL_MAX, pause * 1.5)
+    return None
+
+
+def step_line(chat_id, model, step, view, action, message_id="", started=None, images=0, image_bytes=0):
+    tools = ",".join(view["tools"]) or "none"
+    pending = ",".join(view["pending"]) or "none"
+    verified = ",".join(view.get("verified") or []) or "none"
+    elapsed = ""
+    if started is not None:
+        elapsed = f" ms={int((time.monotonic() - started) * 1000)}"
+    return (
+        f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} "
+        f"chat={chat_id} msg={message_id or '-'} model={model} step={step}/{STEP_CEILING} "
+        f"visible={'yes' if view.get('visible') else 'no'} "
+        f"pending={pending} tools={tools} verified={verified} "
+        f"reason={view['reason']} action={action} "
+        f"images={images} image_bytes={image_bytes}{elapsed}"
+    )
+
+
+def continuation_body(body, chat_id, message_id):
+    """Keep the identifiers Open WebUI uses to reload tool results."""
+    follow = dict(body)
+    follow["chat_id"] = chat_id
+    follow["assistant_message_id"] = message_id
+    if not follow.get("id"):
+        follow["id"] = message_id
+    return follow
+
+
+async def recall(body, headers, chat_id, message_id, model, turn):
+    auth = {
+        name: value
+        for name, value in headers.items()
+        if name in ("authorization", "cookie", "content-type")
+    }
+    previous = None
+    started = time.monotonic()
+
+    def line(step, view, action):
+        record(step_line(chat_id, model, step, view, action, message_id, started))
+
+    try:
+        for step in range(1, STEP_CEILING + 1):
+            if turn.get("cancelled"):
+                line(step, empty_view(), "stop")
+                return
+            if time.monotonic() - started > RECALL_BUDGET:
+                line(step, empty_view(), "tempo")
+                return
+            message = await wait_message(chat_id, message_id, auth, previous, turn)
+            if turn.get("cancelled"):
+                line(step, empty_view(), "stop")
+                return
+            if not message:
+                line(step, empty_view(), "attesa")
+                return
+            if message.get("error"):
+                line(step, empty_view(), "errore")
+                return
+            view = assess(message)
+            if view["finished"]:
+                line(step, view, "fine")
+                return
+            if step == STEP_CEILING:
+                line(step, view, "tetto")
+                return
+            line(step, view, "continua")
+            previous = snapshot(message)
+            payload = json.dumps(continuation_body(body, chat_id, message_id)).encode("utf-8")
+            status, _response_headers, raw = await exchange(
+                "POST",
+                "/api/chat/completions",
+                {**auth, "content-type": "application/json"},
+                payload,
+                timeout=COMPLETION_TIMEOUT,
+            )
+            if status >= 400:
+                line(step, view, "errore")
+                return
+            try:
+                parsed = json.loads(raw.decode("utf-8")) if raw else {}
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                parsed = {}
+            if isinstance(parsed, dict) and parsed.get("chat_id"):
+                chat_id = parsed["chat_id"]
+            if isinstance(parsed, dict):
+                for task_id in parsed.get("task_ids") or []:
+                    if isinstance(task_id, str):
+                        turn["provider_tasks"].add(task_id)
+    except asyncio.CancelledError:
+        line(0, empty_view(), "stop")
+        raise
+
+
+def empty_view():
+    return {"visible": False, "pending": [], "tools": [], "verified": [], "reason": "attesa"}
+
+
+def turn_busy(turn):
+    if not turn or turn.get("cancelled"):
+        return False
+    if turn.get("pending_forward"):
+        return True
+    task = turn.get("task")
+    return task is not None and not task.done()
+
+
+def begin_turn(message_id, chat_id):
+    """Claim a message before any generation is forwarded. One owner, no await."""
+    if not message_id:
+        return True, None
+    current = ACTIVE.get(message_id)
+    if turn_busy(current):
+        return False, current
+    turn = {
+        "cancelled": False,
+        "provider_tasks": set(),
+        "task": None,
+        "pending_forward": True,
+        "chat_id": chat_id or "",
+        "forward_event": asyncio.Event(),
+        "forward_result": None,
+    }
+    ACTIVE[message_id] = turn
+    return True, turn
+
+
+def publish_forward(message_id, turn, result, keep):
+    turn["forward_result"] = result
+    turn["pending_forward"] = False
+    turn["forward_event"].set()
+    if not keep and ACTIVE.get(message_id) is turn and turn.get("task") is None:
+        ACTIVE.pop(message_id, None)
+
+
+def ids_of(raw):
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        return "", "", None
+    if not isinstance(body, dict):
+        return "", "", None
+    message_id = body.get("assistant_message_id") or body.get("id") or ""
+    chat_id = body.get("chat_id") or ""
+    if not isinstance(message_id, str):
+        message_id = ""
+    if not isinstance(chat_id, str):
+        chat_id = ""
+    return message_id, chat_id, body
+
+
+def schedule(body, headers, chat_id, message_id, model, task_ids):
+    if not message_id:
+        return
+    incoming = {task_id for task_id in task_ids if isinstance(task_id, str)}
+    current = ACTIVE.get(message_id)
+    if current and current.get("task") and not current["task"].done():
+        current["provider_tasks"].update(incoming)
+        if chat_id:
+            current["chat_id"] = chat_id
+        record(step_line(chat_id, model, 0, empty_view(), "gia"))
+        return
+    turn = current or {
+        "cancelled": False,
+        "provider_tasks": set(),
+        "task": None,
+        "pending_forward": False,
+        "chat_id": chat_id or "",
+        "forward_event": asyncio.Event(),
+        "forward_result": None,
+    }
+    turn["pending_forward"] = False
+    turn["provider_tasks"].update(incoming)
+    if chat_id:
+        turn["chat_id"] = chat_id
+    task = asyncio.create_task(recall(body, headers, chat_id, message_id, model, turn))
+    turn["task"] = task
+    ACTIVE[message_id] = turn
+
+    def finished(done):
+        turn["pending_forward"] = False
+        if ACTIVE.get(message_id) is turn:
+            ACTIVE.pop(message_id, None)
+        if done.cancelled():
+            return
+        error = done.exception()
+        if error:
+            record(step_line(chat_id, model, 0, empty_view(), type(error).__name__))
+
+    task.add_done_callback(finished)
+
+
+def stop_target(method, path):
+    if method != "POST":
+        return None
+    parsed = urllib.parse.urlparse(path).path
+    if parsed.startswith("/api/tasks/stop/"):
+        task_id = urllib.parse.unquote(parsed.rsplit("/", 1)[-1])
+        return ("task", task_id) if task_id else None
+    marker = "/api/tasks/chat/"
+    if parsed.startswith(marker) and parsed.endswith("/stop"):
+        chat_id = urllib.parse.unquote(parsed[len(marker) : -len("/stop")])
+        return ("chat", chat_id) if chat_id else None
+    return None
+
+
+def cancel_turns(kind, value):
+    stopped = []
+    for key, turn in list(ACTIVE.items()):
+        matched = (kind == "chat" and turn.get("chat_id") == value) or (
+            kind == "task" and value in turn["provider_tasks"]
+        )
+        if not matched:
+            continue
+        turn["cancelled"] = True
+        task = turn.get("task")
+        if task and not task.done():
+            task.cancel()
+        stopped.append(key)
+    return stopped
+
+
+def pin_chat_model(raw):
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return
+    model = body.get("model") if isinstance(body, dict) else ""
+    if not isinstance(model, str) or not model:
+        return
+    script = Path(__file__).with_name("resident_model.py")
+    if not script.is_file():
+        return
+    try:
+        import subprocess
+
+        subprocess.Popen(
+            [sys.executable, str(script), "note", model],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        record(
+            step_line("-", "-", 0, empty_view(), "errore")
+        )
+
+
+async def single_forward(raw, sender, headers=None, watch=True):
+    """Forward one generation for a message. A second caller waits and does not send."""
+    message_id, chat_id, body = ids_of(raw)
+    owned, turn = begin_turn(message_id, chat_id)
+    if not owned:
+        await turn["forward_event"].wait()
+        return turn["forward_result"], False
+    try:
+        status, response_headers, payload = await sender()
+    except Exception:
+        if turn:
+            publish_forward(message_id, turn, (502, {}, b""), False)
+        raise
+    parsed = {}
+    decoded = True
+    try:
+        parsed = json.loads(payload.decode("utf-8")) if payload else {}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        decoded = False
+        parsed = {}
+    if not isinstance(parsed, dict):
+        parsed = {}
+    response_chat = parsed.get("chat_id") or ""
+    if not response_chat and isinstance(body, dict):
+        response_chat = body.get("chat_id") or ""
+    task_ids = parsed.get("task_ids") or []
+    if not isinstance(task_ids, list):
+        task_ids = []
+    keep = (
+        watch
+        and status < 400
+        and bool(message_id)
+        and bool(response_chat)
+        and bool(task_ids)
+        and not (turn and turn.get("cancelled"))
+    )
+    if turn and response_chat:
+        turn["chat_id"] = response_chat
+    if turn:
+        publish_forward(
+            message_id,
+            turn,
+            (status, response_headers, payload),
+            keep,
+        )
+    if keep and isinstance(body, dict):
+        schedule(
+            body,
+            headers or {},
+            response_chat,
+            message_id,
+            body.get("model") or "",
+            task_ids,
+        )
+    elif status < 400 and not decoded:
+        record(step_line("-", "-", 0, empty_view(), "diretto"))
+    return (status, response_headers, payload), True
+
+
+def image_facts(raw):
+    """Counts attached images. Does not keep their bytes."""
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        return 0, 0
+    if not isinstance(body, dict):
+        return 0, 0
+    count = 0
+    size = 0
+    for message in body.get("messages") or []:
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, list):
+            for item in content:
+                if not isinstance(item, dict) or item.get("type") not in ("image_url", "input_image"):
+                    continue
+                image = item.get("image_url")
+                url = image.get("url") if isinstance(image, dict) else image if isinstance(image, str) else ""
+                count += 1
+                size += len(url or "")
+        for file in message.get("files") or []:
+            if not isinstance(file, dict):
+                continue
+            if file.get("type") == "image" or str(file.get("content_type") or "").startswith("image/"):
+                count += 1
+                size += len(str(file.get("url") or ""))
+    return count, size
+
+
+async def handle_completion(writer, path, headers, raw):
+    pin_chat_model(raw)
+    message_id, chat_id, body = ids_of(raw)
+    images, image_bytes = image_facts(raw)
+    model = body.get("model") if isinstance(body, dict) else "-"
+    started = time.monotonic()
+    record(
+        step_line(
+            chat_id or "-",
+            model or "-",
+            0,
+            empty_view(),
+            "inoltro",
+            message_id,
+            started,
+            images,
+            image_bytes,
+        )
+    )
+
+    async def sender():
+        return await exchange("POST", path, headers, raw, timeout=COMPLETION_TIMEOUT)
+
+    result, _owned = await single_forward(raw, sender, headers)
+    status, response_headers, payload = result
+    record(
+        step_line(
+            chat_id or "-",
+            model or "-",
+            0,
+            empty_view(),
+            "accettato",
+            message_id,
+            started,
+            images,
+            image_bytes,
+        )
+    )
+    writer.write(forward_response(status, response_headers, payload))
+    await writer.drain()
+
+
+def rewrite_host(head, host, port):
+    lines = []
+    for line in head.split("\r\n"):
+        if line.lower().startswith("host:"):
+            lines.append(f"Host: {host}:{port}")
+        else:
+            lines.append(line)
+    return "\r\n".join(lines)
+
+
+async def tunnel(client_reader, client_writer, head, rest):
+    host, port = upstream()
+    up_reader, up_writer = await asyncio.open_connection(host, port)
+    forwarded = rewrite_host(head, host, port)
+    up_writer.write(forwarded.encode("iso-8859-1") + b"\r\n\r\n" + rest)
+    await up_writer.drain()
+
+    async def pipe(source, dest):
+        try:
+            while True:
+                chunk = await source.read(65536)
+                if not chunk:
+                    break
+                dest.write(chunk)
+                await dest.drain()
+        except Exception:
+            pass
+        try:
+            dest.close()
+        except Exception:
+            pass
+
+    await asyncio.gather(pipe(client_reader, up_writer), pipe(up_reader, client_writer))
+
+
+async def handle(reader, writer):
+    try:
+        head, rest = await read_head(reader)
+        if not head:
+            return
+        method, path = request_target(head)
+        headers = header_map(head)
+        if method == "GET" and urllib.parse.urlparse(path).path == MODULE_PATH:
+            upstream_status, _, _ = await exchange(
+                "GET",
+                "/api/version",
+                {},
+                None,
+                timeout=HEALTH_TIMEOUT,
+            )
+            code, payload = health_payload(upstream_status == 200)
+            writer.write(reply(code, json.dumps(payload)))
+            await writer.drain()
+            return
+        if is_upgrade(headers):
+            await tunnel(reader, writer, head, rest)
+            return
+        body = await read_body(reader, headers, rest)
+        stopped = stop_target(method, path)
+        if stopped:
+            cancel_turns(*stopped)
+            record(step_line(stopped[1], "-", 0, empty_view(), "stop"))
+        if method == "POST" and completion_path(path):
+            await handle_completion(writer, path, headers, body)
+            return
+        status, response_headers, payload = await exchange(method, path, headers, body if body else None)
+        if method == "GET" and urllib.parse.urlparse(path).path == "/api/config":
+            payload = shown_name(payload)
+        elif "text/html" in response_headers.get("content-type", ""):
+            payload = payload.replace(b"<title>Open WebUI</title>", b"<title>earendel</title>")
+        length = None
+        if method == "HEAD":
+            length = response_headers.get("content-length", "0")
+        writer.write(forward_response(status, response_headers, payload, length))
+        await writer.drain()
+    except Exception as error:
+        record(
+            step_line("-", "-", 0, empty_view(), type(error).__name__)
+        )
+        try:
+            writer.write(reply(502, json.dumps({"detail": "Il modulo non ha raggiunto la chat."})))
+            await writer.drain()
+        except Exception:
+            pass
+    finally:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+
+
+async def serve():
+    last_error = None
+    server = None
+    for _ in range(50):
+        try:
+            server = await asyncio.start_server(handle, LISTEN[0], LISTEN[1])
+            break
+        except OSError as error:
+            last_error = error
+            await asyncio.sleep(0.2)
+    if server is None:
+        raise SystemExit(f"La porta {LISTEN[1]} è occupata. {last_error}")
+    record(
+        step_line("-", "-", 0, empty_view(), "ascolto")
+    )
+    async with server:
+        await server.serve_forever()
+
+
+def health_payload(upstream_ok):
+    return (200 if upstream_ok else 503), {
+        "steps": STEP_CEILING,
+        "upstream": bool(upstream_ok),
+        "version": MODULE_VERSION,
+    }
+
+
+def check():
+    import tempfile
+
+    os.environ["EARENDEL_TASK_LOOP_LOG"] = str(Path(tempfile.mkdtemp()) / "task-loop.log")
+    sentence = {
+        "role": "assistant",
+        "content": "Il casco è quello di Daft Punk.",
+        "done": True,
+        "output": [],
+    }
+    assert assess(sentence)["finished"]
+    assert assess(sentence)["verified"] == []
+
+    for short in ("42", "Sì."):
+        view = assess({"role": "assistant", "content": short, "done": True, "output": []})
+        assert view["finished"], short
+        assert view["verified"] == []
+
+    promise = {
+        "role": "assistant",
+        "content": "Adesso cerco le informazioni e preparo il file.",
+        "done": True,
+        "output": [],
+    }
+    view = assess(promise)
+    assert view["finished"]
+    assert view["tools"] == []
+    assert view["verified"] == []
+
+    thought = {"role": "assistant", "content": "<think>cerco il casco</think>", "done": True}
+    view = assess(thought)
+    assert not view["finished"]
+    assert view["reason"] == "pensiero"
+
+    open_thought = {"role": "assistant", "content": "<think>non chiudo", "done": True}
+    assert assess(open_thought)["reason"] == "pensiero"
+
+    after_search = {
+        "role": "assistant",
+        "content": "",
+        "done": True,
+        "output": [
+            {
+                "type": "function_call",
+                "name": "search_web",
+                "call_id": "a",
+                "status": "completed",
+            },
+            {
+                "type": "function_call_output",
+                "call_id": "a",
+                "status": "completed",
+                "output": [{"type": "input_text", "text": "risultati"}],
+            },
+        ],
+    }
+    view = assess(after_search)
+    assert not view["finished"]
+    assert view["reason"] == "dopo search_web"
+    assert view["pending"] == []
+
+    pending = {
+        "role": "assistant",
+        "content": "",
+        "done": True,
+        "output": [
+            {"type": "function_call", "name": "write_file", "call_id": "b", "status": "in_progress"}
+        ],
+    }
+    view = assess(pending)
+    assert not view["finished"]
+    assert view["pending"] == ["write_file"]
+
+    both = dict(after_search)
+    both["content"] = "Il casco bianco è quello di Daft Punk."
+    assert assess(both)["finished"]
+
+    details = {
+        "role": "assistant",
+        "content": "<details><summary>Thought</summary>solo pensiero</details>",
+        "done": True,
+    }
+    assert assess(details)["reason"] == "pensiero"
+
+    same = {
+        "content": "stesso",
+        "done": True,
+        "output": [
+            {"type": "function_call", "name": "search_web", "call_id": "a", "status": "completed"}
+        ],
+    }
+    changed = dict(same)
+    changed["output"] = [
+        {"type": "function_call", "name": "search_web", "call_id": "a", "status": "in_progress"}
+    ]
+    assert snapshot(same) != snapshot(changed)
+
+    body = {
+        "id": "asst",
+        "model": "qwen3.5:9b",
+        "user_message": {"id": "user-1", "role": "user", "content": "ciao"},
+        "session_id": "sess",
+    }
+    follow = continuation_body(body, "chat-1", "asst")
+    assert follow["chat_id"] == "chat-1"
+    assert follow["assistant_message_id"] == "asst"
+    assert follow["id"] == "asst"
+    assert follow["user_message"]["id"] == "user-1"
+    assert follow["session_id"] == "sess"
+
+    assert stop_target("POST", "/api/tasks/chat/chat-1/stop") == ("chat", "chat-1")
+    assert stop_target("POST", "/api/tasks/stop/task-9") == ("task", "task-9")
+    assert stop_target("GET", "/api/tasks/stop/task-9") is None
+    assert health_payload(True)[0] == 200
+    assert health_payload(False) == (
+        503,
+        {"steps": STEP_CEILING, "upstream": False, "version": MODULE_VERSION},
+    )
+
+    async def exercise():
+        first = asyncio.create_task(asyncio.sleep(30))
+        turn = {
+            "cancelled": False,
+            "provider_tasks": {"task-9"},
+            "task": first,
+            "chat_id": "chat-1",
+            "pending_forward": False,
+        }
+        ACTIVE["asst"] = turn
+        schedule(
+            {"id": "asst", "model": "qwen3.5:9b"},
+            {},
+            "chat-1",
+            "asst",
+            "qwen3.5:9b",
+            ["task-9"],
+        )
+        assert ACTIVE["asst"] is turn
+        started = time.monotonic()
+        assert cancel_turns("chat", "chat-1") == ["asst"]
+        await asyncio.wait({first}, timeout=1)
+        assert first.cancelled() or first.done()
+        assert time.monotonic() - started < 1
+        ACTIVE.clear()
+
+        second = asyncio.create_task(asyncio.sleep(30))
+        other = {
+            "cancelled": False,
+            "provider_tasks": {"task-9"},
+            "task": second,
+            "chat_id": "chat-2",
+            "pending_forward": False,
+        }
+        ACTIVE["asst-2"] = other
+        assert cancel_turns("task", "task-9") == ["asst-2"]
+        await asyncio.wait({second}, timeout=1)
+        assert second.cancelled() or second.done()
+        ACTIVE.clear()
+
+        calls = {"n": 0}
+        started_send = asyncio.Event()
+        release_send = asyncio.Event()
+
+        async def sender():
+            calls["n"] += 1
+            started_send.set()
+            await release_send.wait()
+            return (
+                200,
+                {"content-type": "application/json"},
+                b'{"task_ids":["t"],"chat_id":"c"}',
+            )
+
+        raw = json.dumps({"id": "same", "chat_id": "c", "model": "qwen3.5:9b"}).encode()
+        first_call = asyncio.create_task(single_forward(raw, sender, watch=False))
+        await started_send.wait()
+        second_call = asyncio.create_task(single_forward(raw, sender, watch=False))
+        await asyncio.sleep(0)
+        assert calls["n"] == 1
+        release_send.set()
+        first_result, first_owned = await first_call
+        second_result, second_owned = await second_call
+        assert calls["n"] == 1
+        assert first_owned is True
+        assert second_owned is False
+        assert first_result[0] == 200
+        assert second_result[0] == 200
+        ACTIVE.clear()
+
+    asyncio.run(exercise())
+    print("ok")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "check":
+        check()
+    else:
+        asyncio.run(serve())

@@ -1,0 +1,725 @@
+import Cocoa
+import WebKit
+
+private let chatURL = URL(string: "http://127.0.0.1:47321")!
+
+@main
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let chat = ChatWindow()
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if focusExistingCopy() {
+            NSApp.terminate(nil)
+            return
+        }
+        NSApp.setActivationPolicy(.regular)
+        installMenus()
+        chat.open()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+}
+
+private func focusExistingCopy() -> Bool {
+    let bundleID = Bundle.main.bundleIdentifier ?? "com.formray.earendel"
+    let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+    guard !others.isEmpty else { return false }
+    others.forEach { $0.activate(options: [.activateAllWindows]) }
+    return true
+}
+
+private func installMenus() {
+    let italian = Locale.current.language.languageCode?.identifier == "it"
+    let main = NSMenu()
+    let appItem = NSMenuItem()
+    main.addItem(appItem)
+    let appMenu = NSMenu()
+    let languageItem = NSMenuItem(title: italian ? "Lingua" : "Language", action: nil, keyEquivalent: "")
+    let languageMenu = NSMenu()
+    languageMenu.addItem(withTitle: "English", action: #selector(ChatWindow.useEnglish(_:)), keyEquivalent: "")
+        .target = ChatWindow.current
+    languageMenu.addItem(withTitle: "Italiano", action: #selector(ChatWindow.useItalian(_:)), keyEquivalent: "")
+        .target = ChatWindow.current
+    languageItem.submenu = languageMenu
+    appMenu.addItem(languageItem)
+    appMenu.addItem(
+        withTitle: italian ? "Copia di sicurezza" : "Backup",
+        action: #selector(ChatWindow.makeBackup(_:)),
+        keyEquivalent: ""
+    ).target = ChatWindow.current
+    appMenu.addItem(NSMenuItem.separator())
+    appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(NSMenuItem.separator())
+    appMenu.addItem(withTitle: italian ? "Esci da Earendel" : "Quit Earendel", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appItem.submenu = appMenu
+
+    let editItem = NSMenuItem()
+    main.addItem(editItem)
+    let edit = NSMenu(title: "Modifica")
+    edit.addItem(withTitle: "Annulla", action: Selector(("undo:")), keyEquivalent: "z")
+    edit.addItem(withTitle: "Ripristina", action: Selector(("redo:")), keyEquivalent: "Z")
+    edit.addItem(NSMenuItem.separator())
+    edit.addItem(withTitle: "Taglia", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: "Copia", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Incolla", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.addItem(withTitle: "Seleziona tutto", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editItem.submenu = edit
+
+    NSApp.mainMenu = main
+}
+
+final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    static weak var current: ChatWindow?
+    private let window: NSWindow
+    private let status = NSTextField(wrappingLabelWithString: "Ciao.\nPreparo Earendel su questo Mac.")
+    private var webView: WKWebView?
+    private var fileWebView: WKWebView?
+    private var filePanel: NSView?
+    private var chatBesideFile: NSLayoutConstraint?
+    private var chatAtEdge: NSLayoutConstraint?
+    private let root = NSView()
+    private var lines: [String] = ["Ciao.", "Preparo Earendel su questo Mac."]
+    private var navigationFailures = 0
+
+    override init() {
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        super.init()
+        ChatWindow.current = self
+        window.title = "Earendel"
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 720, height: 480)
+        window.setFrameAutosaveName("EarendelChat")
+        window.center()
+        status.font = .systemFont(ofSize: 16)
+        status.alignment = .left
+        status.translatesAutoresizingMaskIntoConstraints = false
+        let view = NSView()
+        view.addSubview(status)
+        NSLayoutConstraint.activate([
+            status.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
+            status.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
+            status.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+        window.contentView = view
+    }
+
+    func open() {
+        window.makeKeyAndOrderFront(nil)
+        Task { await prepare() }
+    }
+
+    private func prepare() async {
+        if await chatIsUp() {
+            let session = await localSession()
+            await MainActor.run { showChat(session: session) }
+        }
+        let code = await runSetup()
+        let waiting = await MainActor.run { webView == nil }
+        guard waiting else { return }
+        if code == 0, await chatIsUp() {
+            let session = await localSession()
+            await MainActor.run { showChat(session: session) }
+        } else if code != 0 {
+            await MainActor.run {
+                add("La preparazione non è finita. Chiudi la finestra e fai di nuovo doppio clic.")
+            }
+        }
+    }
+
+    private func chatIsUp() async -> Bool {
+        var request = URLRequest(url: chatURL)
+        request.timeoutInterval = 3
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+
+    private func runSetup() async -> Int32 {
+        guard let script = Bundle.main.url(forResource: "mac-setup", withExtension: "sh") else {
+            add("Manca il programma di preparazione.")
+            return 1
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [script.path]
+        var environment = ProcessInfo.processInfo.environment
+        environment["EARENDEL_WINDOW"] = "1"
+        if environment["EARENDEL_ROOT"] == nil {
+            environment["EARENDEL_ROOT"] = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/Earendel").path
+        }
+        process.environment = environment
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            let rows = text.split(whereSeparator: \.isNewline).map(String.init)
+            DispatchQueue.main.async {
+                rows.forEach { self?.add($0) }
+            }
+        }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    pipe.fileHandleForReading.readabilityHandler = nil
+                    continuation.resume(returning: process.terminationStatus)
+                } catch {
+                    DispatchQueue.main.async {
+                        self.add("Non riesco a preparare Earendel.")
+                    }
+                    continuation.resume(returning: 1)
+                }
+            }
+        }
+    }
+
+    private func add(_ line: String) {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        lines.append(trimmed)
+        if lines.count > 8 {
+            lines.removeFirst(lines.count - 8)
+        }
+        status.stringValue = lines.joined(separator: "\n")
+    }
+
+    private func showChat(session: LocalSession?) {
+        guard webView == nil else { return }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.userContentController.addUserScript(startupScript(session: session))
+        let view = WKWebView(frame: root.bounds, configuration: configuration)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        view.allowsBackForwardNavigationGestures = false
+        root.addSubview(view)
+        let atEdge = view.trailingAnchor.constraint(equalTo: root.trailingAnchor)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            view.topAnchor.constraint(equalTo: root.topAnchor),
+            view.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            atEdge,
+        ])
+        chatAtEdge = atEdge
+        window.contentView = root
+        webView = view
+        view.load(URLRequest(url: chatURL))
+    }
+
+    private func showFile(_ url: URL) {
+        let panel = ensureFilePanel()
+        panel.isHidden = false
+        chatAtEdge?.isActive = false
+        chatBesideFile?.isActive = true
+        fileWebView?.load(URLRequest(url: url))
+    }
+
+    private func hideFile() {
+        fileWebView?.stopLoading()
+        fileWebView?.load(URLRequest(url: URL(string: "about:blank")!))
+        filePanel?.isHidden = true
+        chatBesideFile?.isActive = false
+        chatAtEdge?.isActive = true
+    }
+
+    private func ensureFilePanel() -> NSView {
+        if let filePanel {
+            return filePanel
+        }
+        let panel = NSView()
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        let close = NSButton(title: "Chiudi", target: self, action: #selector(closeFile(_:)))
+        close.bezelStyle = .rounded
+        close.translatesAutoresizingMaskIntoConstraints = false
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        let page = WKWebView(frame: .zero, configuration: configuration)
+        page.translatesAutoresizingMaskIntoConstraints = false
+        page.navigationDelegate = self
+        page.uiDelegate = self
+        panel.addSubview(close)
+        panel.addSubview(page)
+        root.addSubview(panel)
+        let beside = webView?.trailingAnchor.constraint(equalTo: panel.leadingAnchor)
+        chatBesideFile = beside
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: root.topAnchor),
+            panel.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            panel.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            panel.widthAnchor.constraint(equalToConstant: 440),
+            close.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
+            close.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -12),
+            page.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+            page.topAnchor.constraint(equalTo: close.bottomAnchor, constant: 8),
+            page.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+        ])
+        filePanel = panel
+        fileWebView = page
+        panel.isHidden = true
+        return panel
+    }
+
+    @objc private func closeFile(_ sender: Any?) {
+        hideFile()
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+    ) {
+        let url = navigationAction.request.url
+        if webView === fileWebView {
+            let decision = chatNavigationDecision(
+                scheme: url?.scheme,
+                host: url?.host,
+                port: url?.port,
+                mainFrame: true,
+                userActivated: navigationAction.navigationType == .linkActivated,
+                wantsDownload: navigationAction.shouldPerformDownload,
+                path: url?.path,
+                query: url?.query
+            )
+            switch decision {
+            case .allow, .preview:
+                decisionHandler(.allow, preferences)
+            case .download:
+                decisionHandler(.download, preferences)
+            case .external:
+                if let url {
+                    NSWorkspace.shared.open(url)
+                }
+                decisionHandler(.cancel, preferences)
+            case .deny:
+                decisionHandler(.cancel, preferences)
+            }
+            return
+        }
+        let decision = chatNavigationDecision(
+            scheme: url?.scheme,
+            host: url?.host,
+            port: url?.port,
+            mainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+            userActivated: navigationAction.navigationType == .linkActivated,
+            wantsDownload: navigationAction.shouldPerformDownload,
+            path: url?.path,
+            query: url?.query
+        )
+        switch decision {
+        case .download:
+            decisionHandler(.download, preferences)
+        case .preview:
+            if let url, webView === self.webView {
+                showFile(url)
+            }
+            decisionHandler(.cancel, preferences)
+        case .allow:
+            decisionHandler(.allow, preferences)
+        case .external:
+            if let url {
+                NSWorkspace.shared.open(url)
+            }
+            decisionHandler(.cancel, preferences)
+        case .deny:
+            decisionHandler(.cancel, preferences)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        if disposition.contains("attachment") || !navigationResponse.canShowMIMEType {
+            decisionHandler(.download)
+        } else {
+            decisionHandler(.allow)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navigationFailures = 0
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        recover(from: error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        recover(from: error)
+    }
+
+    private func recover(from error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled {
+            return
+        }
+        navigationFailures += 1
+        if navigationFailures > 3 {
+            add(Locale.current.language.languageCode?.identifier == "it"
+                ? "La chat non risponde. Chiudi la finestra e riaprila."
+                : "The chat is not responding. Close the window and open it again.")
+            return
+        }
+        add(Locale.current.language.languageCode?.identifier == "it"
+            ? "La chat non risponde. Riprovo."
+            : "The chat is not responding. Trying again.")
+        Task {
+            let session = await localSession()
+            await MainActor.run {
+                guard let view = self.webView else { return }
+                let controller = view.configuration.userContentController
+                controller.removeAllUserScripts()
+                controller.addUserScript(startupScript(session: session))
+                view.load(URLRequest(url: chatURL))
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping (URL?) -> Void
+    ) {
+        let name = suggestedFilename.isEmpty ? "download" : suggestedFilename
+        DispatchQueue.main.async {
+            let panel = NSSavePanel()
+            panel.canCreateDirectories = true
+            panel.nameFieldStringValue = name
+            panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            panel.message = Locale.current.language.languageCode?.identifier == "it"
+                ? "Scegli dove salvare il file."
+                : "Choose where to save the file."
+            guard panel.runModal() == .OK, let url = panel.url else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(url)
+        }
+    }
+
+    @objc func useEnglish(_ sender: Any?) {
+        webView?.evaluateJavaScript("localStorage.setItem('locale', 'en-US'); location.reload();")
+    }
+
+    @objc func useItalian(_ sender: Any?) {
+        webView?.evaluateJavaScript("localStorage.setItem('locale', 'it-IT'); location.reload();")
+    }
+
+    @objc func makeBackup(_ sender: Any?) {
+        let italian = Locale.current.language.languageCode?.identifier == "it"
+        let ask = NSAlert()
+        ask.messageText = italian ? "Faccio una copia." : "Making a backup."
+        var detail = italian
+            ? "La chat si ferma un attimo, poi torna. I modelli restano dove sono."
+            : "The chat pauses briefly, then returns. The models stay where they are."
+        if let latest = latestBackup() {
+            detail += italian ? "\n\nUltima copia: \(latest)" : "\n\nLatest backup: \(latest)"
+        }
+        ask.informativeText = detail
+        ask.addButton(withTitle: italian ? "Continua" : "Continue")
+        ask.addButton(withTitle: italian ? "Annulla" : "Cancel")
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = runBackup()
+            DispatchQueue.main.async {
+                let done = NSAlert()
+                done.messageText = result
+                done.runModal()
+            }
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            if isPreviewFileURL(url) {
+                showFile(url)
+            } else if isChat(url) {
+                webView.load(navigationAction.request)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        return nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
+        completionHandler()
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "Ok")
+        alert.addButton(withTitle: "Annulla")
+        completionHandler(alert.runModal() == .alertFirstButtonReturn)
+    }
+}
+
+private struct LocalSession {
+    var token: String
+    var locale: String
+}
+
+private func preferredLocale() -> String {
+    Locale.current.language.languageCode?.identifier == "it" ? "it-IT" : "en-US"
+}
+
+private func startupScript(session: LocalSession?) -> WKUserScript {
+    let tokenLine = session.map { "localStorage.setItem('token', '\(jsString($0.token))');" } ?? ""
+    let source = """
+    (function() {
+      var host = location.hostname;
+      var port = location.port || (location.protocol === 'https:' ? '443' : '80');
+      var local = (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]') && port === '47321';
+      if (!local) return;
+      \(tokenLine)
+      if (!localStorage.getItem('locale')) localStorage.setItem('locale', '\(preferredLocale())');
+    })();
+    """
+    return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+}
+
+private func jsString(_ value: String) -> String {
+    value
+        .replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "'", with: "\\'")
+        .replacingOccurrences(of: "\n", with: "")
+}
+
+private func localSession() async -> LocalSession? {
+    guard let account = localAccount() else { return nil }
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/api/v1/auths/signin")!)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try? JSONSerialization.data(withJSONObject: [
+        "email": account.email,
+        "password": account.password,
+    ])
+    do {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let token = json["token"] as? String,
+              !token.isEmpty
+        else { return nil }
+        if let cookie = HTTPCookie(properties: [
+            .domain: "127.0.0.1",
+            .path: "/",
+            .name: "token",
+            .value: token,
+            .expires: Date().addingTimeInterval(60 * 60 * 24 * 28),
+        ]) {
+            await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
+        }
+        return LocalSession(token: token, locale: preferredLocale())
+    } catch {
+        return nil
+    }
+}
+
+private struct LocalAccount {
+    var email: String
+    var password: String
+}
+
+private func localAccount() -> LocalAccount? {
+    var roots: [String] = []
+    if let env = ProcessInfo.processInfo.environment["EARENDEL_ROOT"], !env.isEmpty {
+        roots.append(env)
+    }
+    if let stack = stackRoot() {
+        roots.append(stack)
+    }
+    roots.append(
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Earendel").path
+    )
+    for root in roots {
+        let values = envFile(URL(fileURLWithPath: root).appendingPathComponent(".env"))
+        if let email = values["WEBUI_ADMIN_EMAIL"], let password = values["WEBUI_ADMIN_PASSWORD"],
+           !email.isEmpty, !password.isEmpty {
+            return LocalAccount(email: email, password: password)
+        }
+    }
+    return nil
+}
+
+private func envFile(_ url: URL) -> [String: String] {
+    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+    var values: [String: String] = [:]
+    for line in text.split(whereSeparator: \.isNewline) {
+        let row = String(line)
+        if row.isEmpty || row.hasPrefix("#") || !row.contains("=") { continue }
+        let parts = row.split(separator: "=", maxSplits: 1).map(String.init)
+        values[parts[0]] = parts.count > 1 ? parts[1] : ""
+    }
+    return values
+}
+
+private func stackRoot() -> String? {
+    let candidates = [
+        "/opt/homebrew/bin/docker",
+        "/usr/local/bin/docker",
+        "/Applications/Docker.app/Contents/Resources/bin/docker",
+    ]
+    guard let bin = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+        return nil
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: bin)
+    process.arguments = [
+        "inspect", "-f",
+        "{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}",
+        "earendel-open-webui",
+    ]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = Pipe()
+    do { try process.run() } catch { return nil }
+    process.waitUntilExit()
+    let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if text.isEmpty || text == "<no value>" { return nil }
+    return text
+}
+
+private func latestBackup() -> String? {
+    let folder = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Earendel/backups")
+    let files = (try? FileManager.default.contentsOfDirectory(
+        at: folder,
+        includingPropertiesForKeys: [.contentModificationDateKey]
+    )) ?? []
+    return files
+        .filter { $0.pathExtension == "gpg" }
+        .max { left, right in
+            let leftDate = (try? left.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let rightDate = (try? right.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return leftDate < rightDate
+        }?
+        .lastPathComponent
+}
+
+private func runBackup() -> String {
+    let italian = Locale.current.language.languageCode?.identifier == "it"
+    guard let root = stackRoot() else {
+        return italian ? "Non trovo la chat da copiare." : "I cannot find the chat to copy."
+    }
+    let script = URL(fileURLWithPath: root).appendingPathComponent("scripts/backup.sh")
+    guard FileManager.default.fileExists(atPath: script.path) else {
+        return italian ? "Manca il programma della copia." : "The backup program is missing."
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/bash")
+    process.arguments = [script.path]
+    var environment = ProcessInfo.processInfo.environment
+    environment["EARENDEL_ROOT"] = root
+    environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (environment["PATH"] ?? "")
+    process.environment = environment
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = pipe
+    do { try process.run() } catch {
+        return italian ? "Non riesco a fare la copia." : "I cannot make the backup."
+    }
+    process.waitUntilExit()
+    let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    if process.terminationStatus != 0 {
+        let last = text.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
+        return last.isEmpty ? (italian ? "La copia non è riuscita." : "The backup did not finish.") : last
+    }
+    if let line = text.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("backup:") }) {
+        return String(line)
+    }
+    return italian ? "Copia fatta." : "Backup finished."
+}
+
+private func isChat(_ url: URL) -> Bool {
+    isLocalChat(host: url.host, port: url.port)
+}
+
+private func isPreviewFileURL(_ url: URL) -> Bool {
+    chatNavigationDecision(
+        scheme: url.scheme,
+        host: url.host,
+        port: url.port,
+        mainFrame: true,
+        userActivated: true,
+        wantsDownload: false,
+        path: url.path,
+        query: url.query
+    ) == .preview
+}
+
+private func uniqueURL(in folder: URL, name: String) -> URL {
+    let first = folder.appendingPathComponent(name)
+    if !FileManager.default.fileExists(atPath: first.path) {
+        return first
+    }
+    let stem = (name as NSString).deletingPathExtension
+    let ext = (name as NSString).pathExtension
+    var index = 2
+    while true {
+        let candidate = ext.isEmpty ? "\(stem) \(index)" : "\(stem) \(index).\(ext)"
+        let url = folder.appendingPathComponent(candidate)
+        if !FileManager.default.fileExists(atPath: url.path) {
+            return url
+        }
+        index += 1
+    }
+}

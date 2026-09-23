@@ -1,14 +1,24 @@
-# Earendel 0.1.3
+# Earendel 0.1.8
 
 Local chat on one Mac. The assistant is Arc. Ollama runs on the Mac, outside Docker, so it can use the GPU. Postgres, Qdrant, Open WebUI, and SearXNG run in Docker.
 
 This copy runs on a MacBook Pro with an M2 Max and 64 GB of memory. What you keep when you move machines is `data/` and the Docker volume `earendel_qdrant`, not the inference runtime.
 
-Versioning is local git. There is no GitHub remote. The current tag is `v0.1.3`.
+Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.7.
 
-## What 0.1.3 does
+## Earendel identity
 
-One admin can sign in and keep that history across a restart. The chat models are `qwen3.5:4b` (quick), `qwen3.8:27b` (everyday), and `qwen3.6:35b-coding` (code). The quick one opens by itself. A file attached in the chat is embedded with `qwen3-embedding:4b` into Qdrant. Web search runs through SearXNG on this Mac, with no external API key. Chats, documents, and the database can be backed up and restored on this Mac.
+Earendel's final logo is the **asymmetric wave**, with a lowercase `earendel` wordmark and a Night/Ice/Paper palette. The [final identity kit](assets/brand/final/README.md), revision `final-1`, contains SVG masters, transparent PNGs, one-color alternatives, app-icon artwork and usage guidance. The [initial pre-beta kit](assets/brand/pre-beta/README.md) records the earlier app integration. The final kit is delivered separately; `packaging/brand/` has not been regenerated from it yet. Formray's company identity remains distinct from Earendel's product identity.
+
+## What 0.1.7 does
+
+The window talks to a module on this Mac, at [http://127.0.0.1:47321](http://127.0.0.1:47321). Port 3000 stays free. The module talks to the local chat. It recalls the model until the reply has a visible answer and no tool call left open. A stop inside the thought, or after a tool with nothing shown yet, is not the end of the turn. Wording is not treated as proof that a tool succeeded. Stop cancels the recall on this Mac as well as the chat task. Each step is written to `~/Library/Application Support/Earendel/task-loop.log`. The page does not click Continue while the module is running.
+
+Inference, embeddings, documents, and chat history stay on this Mac. Web search is different: SearXNG runs locally and has no API key, but the query itself is sent to external search engines.
+
+## What 0.1.6 does
+
+One admin can sign in and keep that history across a restart. The chat models are `qwen3.5:4b` (quick), `qwen3.8:27b` (everyday), and `qwen3.6:35b-coding` (code). The quick one opens by itself. A file attached in the chat is embedded with `qwen3-embedding:4b` into Qdrant. Web search runs through SearXNG on this Mac, with no external API key. Chats, documents, and the database can be backed up and restored on this Mac. Double-click opens an Earendel window. The window is the chat. It signs in with the account stored on this Mac and keeps that session. The menu switches the interface between English and Italiano; Arc answers in the language you write. The three suggestions under the greeting follow that language. Backup, in the menu, copies the chat on this Mac. An attached photo is read by `qwen3-vl:8b` on this Mac, then the selected chat model answers. The vision model is not in the menu. Arc can remember a few things in Postgres. When you ask for a file, it appears in the chat. Scarica asks where to save it. Opening a PDF only shows it. Text, Markdown, PDF, Word, spreadsheets, CSV, HTML, code, and JSON all work that way.
 
 ## First start
 
@@ -18,9 +28,9 @@ Build the file you send:
 ./scripts/build-mac-app.sh
 ```
 
-That writes `dist/Earendel-0.1.3.zip`. On the other Mac, open the zip and double-click Earendel. The first time, macOS may refuse an app that arrived by AirDrop or Messages: right-click Earendel, then Open. `ISTRUZIONI.txt` inside the zip says the same thing, in Italian.
+That writes `dist/Earendel-0.1.7.zip`. The app is signed with the Developer ID of the Disctale team (`G82L8GHKMW`). Apple prints that certificate as Giuseppe Albrizio. On the other Mac, open the zip and double-click Earendel. The first time, macOS may refuse an app that arrived by AirDrop or Messages: right-click Earendel, then Open. `ISTRUZIONI.txt` inside the zip says the same thing, in Italian.
 
-The double-click installs Docker and Ollama if they are missing, downloads the chat models and `qwen3-embedding:4b`, starts the chat, and opens the browser. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`.
+The double-click installs Docker and Ollama if they are missing, downloads the chat models and `qwen3-embedding:4b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
 
 On this Mac, where the chat is already running, the same double-click only opens it.
 
@@ -32,7 +42,7 @@ From this folder, the same installer is:
 
 Later starts are `docker compose up -d`. Stop with `docker compose down`.
 
-Chat: [http://127.0.0.1:3000](http://127.0.0.1:3000)
+Chat: [http://127.0.0.1:47321](http://127.0.0.1:47321)
 
 The first account comes from `.env` (`WEBUI_ADMIN_EMAIL` / `WEBUI_ADMIN_PASSWORD`). Signup then closes. Utente's account is `utente@earendel.local`; the password is in `utente-accesso.txt`, mode `600`, and is not in git.
 
@@ -44,14 +54,14 @@ Postgres, Qdrant, and SearXNG have no published port. Open WebUI listens only on
 |---|---|
 | `data/postgres` | Accounts, chats, profiles |
 | Docker volume `earendel_qdrant` | Document vectors. A Mac folder mount can corrupt Qdrant's files, so this stays inside Docker. |
-| `data/open-webui` | Uploaded files and the WebUI secret |
+| `data/open-webui` | Uploaded files, files Arc creates in the chat, and the WebUI secret |
 | `~/.ollama` | Models, managed by Ollama |
 | `~/Library/Application Support/Earendel/backups` | Encrypted archives of chats, documents, and the database |
 | `~/Library/Application Support/Earendel/backup.key` | Key for those archives, mode 600 |
 
 ## Memory
 
-One chat model at a time, released after five quiet minutes, context capped at 8192 tokens. Without that cap, a small Qwen model loaded a 256k window and reserved about 42 GB on this Mac.
+Opening the window loads `qwen3.5:9b` with an empty request and keeps it loaded while the window is open. It does not generate a token on a timer. A photo can sit beside it. Choosing `qwen3.8:27b` or `qwen3.6:35b-coding` stops renewing the previous chat model. Closing the window returns those models to the five-minute idle timer, so a model still in use by Continue is not forced out. Context for the chat is 32768 tokens. A long history is shortened only in the request: the question stays, and so do short turns and lines with a code, a number, a link, or a constraint. The saved chat is not rewritten, and the model is not asked to summarize it. Without a cap, a small Qwen model loaded a 256k window and reserved about 42 GB on this Mac.
 
 ```bash
 ./scripts/install-ollama-limits.sh
@@ -84,9 +94,9 @@ That copies `continue/config.yaml` to `~/.continue/config.yaml` when that file d
 
 ## Backup
 
-`./scripts/backup.sh` pauses the chat, copies it, and opens it again. The archive holds a Postgres dump, a JSON export of the chats, the uploaded files, and the Qdrant volume. Ollama's models stay in `~/.ollama`. `.env` stays in this folder.
+`./scripts/backup.sh` pauses the chat, copies it, and opens it again. The archive holds a Postgres dump, a JSON export of the chats, the uploaded files, and the Qdrant volume. Ollama's models stay in `~/.ollama`. `.env` stays in this folder. The archive is checked for links and unsafe paths before it is unpacked.
 
-Archives go to `~/Library/Application Support/Earendel/backups`. The key is `backup.key` in the parent of that folder, mode 600. Both stay out of git. Fourteen archives are kept.
+Archives go to `~/Library/Application Support/Earendel/backups`. The key is `backup.key` in the parent of that folder, mode 600. Both stay out of git. Fourteen archives are kept. GnuPG writes the archive; Python 3 runs the task module and the checks. Neither is bundled in the app. On another Mac, copy the archive and the key yourself. Earendel does not export the key. Losing the Mac without a copy of both means the archive cannot be opened.
 
 `./scripts/restore.sh --yes` replaces the chat, the documents, and the database with an archive. With no path, it uses the newest one. It takes a safety copy first.
 
@@ -99,5 +109,3 @@ Archives go to `~/Library/Application Support/Earendel/backups`. The key is `bac
 Jev (TypeSafe, September 2026) is a cloud classifier. Revisit it only if a short piece of text is allowed to leave the machine.
 
 Remote access comes in a later version.
-
-A native Mac app, where the window is the chat, comes after this. This version still opens the browser. Ollama stays on the Mac either way.

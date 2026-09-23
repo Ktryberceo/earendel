@@ -109,14 +109,9 @@ allowed = {
 found = {path.name for path in stage.iterdir() if path.name != "."}
 if found != allowed:
     raise SystemExit("archive contents are not an Earendel backup")
-import tarfile
-for name in ("open-webui.tar", "qdrant.tar"):
-    with tarfile.open(stage / name) as bundle:
-        for member in bundle.getmembers():
-            parts = member.name.split("/")
-            if member.name.startswith("/") or ".." in parts:
-                raise SystemExit("archive contains an unsafe path")
 PY
+  python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" check "$dest/open-webui.tar" || return 1
+  python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" check "$dest/qdrant.tar" || return 1
   if ! (cd "$dest" && shasum -a 256 -c checksums.sha256 >/dev/null); then
     echo "Archive checksum failed." >&2
     return 1

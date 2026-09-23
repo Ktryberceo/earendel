@@ -53,7 +53,7 @@ if ! (cd "${WORK}/stage" && shasum -a 256 -c checksums.sha256 >/dev/null); then
 fi
 
 python3 - "${WORK}/stage" <<'PY'
-import pathlib, sys, tarfile
+import pathlib, sys
 stage = pathlib.Path(sys.argv[1])
 allowed = {
     "manifest.json",
@@ -66,16 +66,10 @@ allowed = {
 found = {path.name for path in stage.iterdir()}
 if found != allowed:
     raise SystemExit("archive contents are not an Earendel backup")
-for name in ("open-webui.tar", "qdrant.tar"):
-    with tarfile.open(stage / name) as bundle:
-        for member in bundle.getmembers():
-            parts = member.name.split("/")
-            if member.name.startswith("/") or ".." in parts:
-                raise SystemExit("archive contains an unsafe path")
 PY
-
-mkdir -p "${WORK}/files"
-tar -C "${WORK}/files" -xf "${WORK}/stage/open-webui.tar"
+python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" check "${WORK}/stage/open-webui.tar"
+python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" check "${WORK}/stage/qdrant.tar"
+python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" extract "${WORK}/stage/open-webui.tar" "${WORK}/files"
 
 pg_image="$(docker inspect -f '{{.Config.Image}}' earendel-postgres)"
 qd_image="$(docker inspect -f '{{.Config.Image}}' earendel-qdrant)"

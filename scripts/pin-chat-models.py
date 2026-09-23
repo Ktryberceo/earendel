@@ -6,15 +6,76 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-CHAT_URL = os.environ.get("CHAT_URL", "http://127.0.0.1:3000").rstrip("/")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chat_context import CHAT_NUM_CTX, COMPACT_AT
+
+CHAT_URL = os.environ.get("CHAT_URL", "http://127.0.0.1:47321").rstrip("/")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 EMAIL = os.environ.get("EARENDEL_EMAIL", "")
 PASSWORD = os.environ.get("EARENDEL_PASSWORD", "")
-CHAT_MODELS = ("qwen3.5:4b", "qwen3.8:27b", "qwen3.6:35b-coding")
+CHAT_MODELS = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
+# Menu labels. The id stays the Ollama model, so the weights stay recognizable.
+VISIBLE_NAMES = {
+    "qwen3.5:9b": "Arc Light",
+    "qwen3.8:27b": "Arc Medium",
+    "qwen3.6:35b-coding": "Arc Heavy",
+}
+RETIRED_MODELS = ("qwen3.5:4b",)
 DEFAULT_MODEL = CHAT_MODELS[0]
+FILE_TOOL_ID = "write_file"
+FILE_TOOL_PATH = Path(__file__).with_name("write_file_tool.py")
+SEE_IMAGE_ID = "see_image"
+SEE_IMAGE_PATH = Path(__file__).with_name("see_image_filter.py")
+BUDGET_ID = "context_budget"
+BUDGET_PATH = Path(__file__).with_name("context_budget.py")
+FILE_SYSTEM = (
+    "Sei Arc, l'assistente su questo Mac. "
+    "Rispondi in italiano se ti scrivono in italiano, in inglese se ti scrivono in inglese. "
+    "Quando ti chiedono di creare, salvare o esportare un file, chiama write_file. "
+    "Il file compare nella chat. Scarica chiede dove salvarlo. "
+    "Non chiedere tu una cartella, non dire che lo scrivi sulla Scrivania, "
+    "e non spiegare menu del browser o come copiare il testo. "
+    "Vale per testo, markdown, PDF, Word, fogli di calcolo, CSV, HTML, codice, JSON. "
+    "Per un PDF, un documento Word o un foglio di calcolo, passa il testo; write_file produce il file che si apre. "
+    "Dopo, indica il nome del file. "
+    "Ricordi poche cose di chi parla: restano su questo Mac. "
+    "Se nel messaggio c'è una foto, guardala. Se c'è già una lettura, usala. "
+    "Non dire di cambiare modello per vedere una foto. "
+    "Dopo search_web scrivi sempre la risposta in prosa. Non chiudere il turno sui risultati."
+)
 
 PUBLIC_READ = [{"principal_type": "anyone", "principal_id": "*", "permission": "read"}]
+
+ITALIAN_PROMPTS = [
+    {
+        "title": ["Riassumi un testo", "in poche frasi"],
+        "content": "Riassumi in poche frasi quello che ti incollo.",
+    },
+    {
+        "title": ["Cerca sul web", "e dimmi solo il punto"],
+        "content": "Cerca sul web e dimmi solo il punto, in una frase.",
+    },
+    {
+        "title": ["Fammi una nota", "da scaricare"],
+        "content": "Crea una nota breve, con un titolo e tre righe.",
+    },
+]
+ENGLISH_PROMPTS = [
+    {
+        "title": ["Summarize a text", "in a few sentences"],
+        "content": "Summarize, in a few sentences, whatever I paste.",
+    },
+    {
+        "title": ["Search the web", "and give me the point"],
+        "content": "Search the web and give me only the point, in one sentence.",
+    },
+    {
+        "title": ["Make a note", "I can download"],
+        "content": "Create a short note, with a title and three lines.",
+    },
+]
 
 
 def request(method, url, body=None, token=None, timeout=20):
@@ -60,21 +121,154 @@ def ollama_names():
     return names
 
 
-def model_body(model_id, active):
+def model_body(model_id, active, with_files):
+    meta = {}
+    if active and with_files:
+        meta["toolIds"] = [FILE_TOOL_ID]
+    if active:
+        meta["capabilities"] = {
+            "web_search": True,
+            "file_upload": True,
+            "vision": True,
+        }
+        meta["defaultFeatureIds"] = ["web_search"]
+        # The chat only uses these. The others are large schemas the model
+        # reread on every message.
+        meta["builtinTools"] = {
+            "web_search": True,
+            "memory": True,
+            "files": True,
+            "time": False,
+            "user_input": False,
+            "knowledge": False,
+            "chats": False,
+            "subagents": False,
+            "image_generation": False,
+            "code_interpreter": False,
+            "notes": False,
+            "channels": False,
+            "tasks": False,
+            "automations": False,
+            "calendar": False,
+            "notifications": False,
+        }
+    params = {}
+    if active:
+        params = {"num_ctx": CHAT_NUM_CTX, "compact_token_threshold": COMPACT_AT, "function_calling": "native"}
+        if with_files:
+            params["system"] = FILE_SYSTEM
     body = {
         "id": model_id,
-        "name": model_id,
+        "name": VISIBLE_NAMES.get(model_id, model_id),
         "base_model_id": None,
-        "meta": {},
-        "params": {"num_ctx": 8192} if active else {},
+        "meta": meta,
+        "params": params,
         "is_active": active,
         "access_grants": PUBLIC_READ if active else [],
     }
     return body
 
 
-def ensure(token, existing, model_id, active):
-    body = model_body(model_id, active)
+def ensure_file_tool(token):
+    if not FILE_TOOL_PATH.is_file():
+        print("Manca lo strumento che scrive i file.", file=sys.stderr)
+        return False
+    body = {
+        "id": FILE_TOOL_ID,
+        "name": "Scrivi un file",
+        "content": FILE_TOOL_PATH.read_text(encoding="utf-8"),
+        "meta": {
+            "description": "Crea un file nella chat, pronto da scaricare.",
+        },
+        "access_grants": PUBLIC_READ,
+    }
+    status, _payload = request(
+        "GET",
+        f"{CHAT_URL}/api/v1/tools/id/{FILE_TOOL_ID}",
+        token=token,
+    )
+    if status == 200:
+        status, payload = request(
+            "POST",
+            f"{CHAT_URL}/api/v1/tools/id/{FILE_TOOL_ID}/update",
+            body,
+            token,
+        )
+    else:
+        status, payload = request(
+            "POST",
+            f"{CHAT_URL}/api/v1/tools/create",
+            body,
+            token,
+        )
+    if status != 200 or not isinstance(payload, dict):
+        print("Non sono riuscito a installare lo strumento che scrive i file.", file=sys.stderr)
+        return False
+    return True
+
+
+def ensure_vision_filter(token):
+    if not SEE_IMAGE_PATH.is_file():
+        print("Manca il filtro che legge le foto.", file=sys.stderr)
+        return False
+    body = {
+        "id": SEE_IMAGE_ID,
+        "name": "Vede le foto",
+        "content": SEE_IMAGE_PATH.read_text(encoding="utf-8"),
+        "meta": {"description": "Legge le foto allegate e le passa al modello della chat."},
+    }
+    status, _payload = request("GET", f"{CHAT_URL}/api/v1/functions/id/{SEE_IMAGE_ID}", token=token)
+    if status == 200:
+        status, payload = request(
+            "POST",
+            f"{CHAT_URL}/api/v1/functions/id/{SEE_IMAGE_ID}/update",
+            body,
+            token,
+        )
+    else:
+        status, payload = request("POST", f"{CHAT_URL}/api/v1/functions/create", body, token)
+    if status != 200 or not isinstance(payload, dict):
+        print("Non sono riuscito a installare il filtro che legge le foto.", file=sys.stderr)
+        return False
+    if not payload.get("is_active"):
+        request("POST", f"{CHAT_URL}/api/v1/functions/id/{SEE_IMAGE_ID}/toggle", token=token)
+    if not payload.get("is_global"):
+        request("POST", f"{CHAT_URL}/api/v1/functions/id/{SEE_IMAGE_ID}/toggle/global", token=token)
+    return True
+
+
+def ensure_budget_filter(token):
+    if not BUDGET_PATH.is_file():
+        print("Manca il filtro che tiene il prompt nella finestra.", file=sys.stderr)
+        return False
+    body = {
+        "id": BUDGET_ID,
+        "name": "Tiene il prompt nella finestra",
+        "content": BUDGET_PATH.read_text(encoding="utf-8"),
+        "meta": {"description": "Accorcia solo la richiesta inviata al modello. La chat salvata resta intera."},
+    }
+    status, _payload = request("GET", f"{CHAT_URL}/api/v1/functions/id/{BUDGET_ID}", token=token)
+    if status == 200:
+        status, payload = request(
+            "POST",
+            f"{CHAT_URL}/api/v1/functions/id/{BUDGET_ID}/update",
+            body,
+            token,
+        )
+    else:
+        status, payload = request("POST", f"{CHAT_URL}/api/v1/functions/create", body, token)
+    if status != 200 or not isinstance(payload, dict):
+        print("Non sono riuscito a installare il filtro del contesto.", file=sys.stderr)
+        return False
+    if not payload.get("is_active"):
+        request("POST", f"{CHAT_URL}/api/v1/functions/id/{BUDGET_ID}/toggle", token=token)
+    if not payload.get("is_global"):
+        request("POST", f"{CHAT_URL}/api/v1/functions/id/{BUDGET_ID}/toggle/global", token=token)
+    return True
+
+
+def ensure(token, existing, model_id, active, with_files):
+    body = model_body(model_id, active, with_files)
     if model_id in existing:
         status, payload = request(
             "POST",
@@ -96,12 +290,139 @@ def ensure(token, existing, model_id, active):
         print(f"Menu: {model_id} non è nello stato atteso.", file=sys.stderr)
 
 
+TITLE_PROMPT = """### Task:
+Give this chat a short title in the same language as the user.
+### Rules:
+- The title comes from what the user actually wrote.
+- A greeting stays a greeting. Ciao stays Ciao. Hello stays Hello.
+- Do not invent a topic that is not in the message.
+- Two to five words.
+- No emojis and no quotation marks.
+- Reply with only this JSON object: {"title":"..."}
+### Chat History:
+<chat_history>
+{{MESSAGES:END:2}}
+</chat_history>"""
+
+
+def ensure_titles(token):
+    status, current = request("GET", f"{CHAT_URL}/api/v1/tasks/config", token=token)
+    if status != 200 or not isinstance(current, dict):
+        print("Non sono riuscito a leggere i titoli.", file=sys.stderr)
+        return
+    current["TITLE_GENERATION_PROMPT_TEMPLATE"] = TITLE_PROMPT
+    current["ENABLE_TITLE_GENERATION"] = True
+    status, _payload = request(
+        "POST",
+        f"{CHAT_URL}/api/v1/tasks/config/update",
+        current,
+        token,
+    )
+    if status != 200:
+        print("Non sono riuscito a scrivere i titoli.", file=sys.stderr)
+
+
+def ensure_suggestions(token):
+    status, payload = request(
+        "POST",
+        f"{CHAT_URL}/api/v1/configs/suggestions",
+        {
+            "suggestions": ENGLISH_PROMPTS,
+            "i18n": {
+                "en-US": ENGLISH_PROMPTS,
+                "en": ENGLISH_PROMPTS,
+                "it-IT": ITALIAN_PROMPTS,
+                "it": ITALIAN_PROMPTS,
+            },
+        },
+        token,
+    )
+    if status != 200 or not isinstance(payload, dict):
+        print("Non sono riuscito a scrivere i suggerimenti.", file=sys.stderr)
+
+
+def enable_memory():
+    sql = """
+UPDATE config SET value = 'true'::json WHERE key = 'memories.enable';
+UPDATE config SET value = 'true'::json WHERE key = 'memories.background_review.enable';
+UPDATE config SET value = '5'::json WHERE key = 'memories.review_interval_turns';
+UPDATE "user"
+   SET settings = jsonb_set(
+     CASE
+       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
+       ELSE settings::jsonb
+     END,
+     '{memory}',
+     'true'::jsonb
+   );
+"""
+    import subprocess
+
+    completed = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            "earendel-postgres",
+            "psql",
+            "-U",
+            "earendel",
+            "-d",
+            "earendel",
+            "-v",
+            "ON_ERROR_STOP=1",
+        ],
+        input=sql.encode(),
+        capture_output=True,
+    )
+    if completed.returncode != 0:
+        print("Non sono riuscito ad accendere la memoria.", file=sys.stderr)
+
+
+def retire_saved_model():
+    """A profile can still name a model that left the menu."""
+    sql = """
+UPDATE "user"
+   SET settings = jsonb_set(
+     CASE
+       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
+       ELSE settings::jsonb
+     END,
+     '{ui,models}',
+     '["qwen3.5:9b"]'::jsonb
+   )
+ WHERE settings::jsonb #>> '{ui,models,0}' = 'qwen3.5:4b';
+"""
+    import subprocess
+
+    completed = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            "earendel-postgres",
+            "psql",
+            "-U",
+            "earendel",
+            "-d",
+            "earendel",
+            "-v",
+            "ON_ERROR_STOP=1",
+        ],
+        input=sql.encode(),
+        capture_output=True,
+    )
+    if completed.returncode != 0:
+        print("Non sono riuscito a togliere il modello ritirato dal profilo.", file=sys.stderr)
+
+
 def main():
     if not EMAIL or not PASSWORD:
         return 0
     token = sign_in()
     if not token:
-        return 0
+        return 1
+    failed = False
 
     request(
         "POST",
@@ -117,7 +438,7 @@ def main():
             "DEFAULT_PINNED_MODELS": ",".join(CHAT_MODELS),
             "MODEL_ORDER_LIST": list(CHAT_MODELS),
             "DEFAULT_MODEL_METADATA": {},
-            "DEFAULT_MODEL_PARAMS": {"num_ctx": 8192},
+            "DEFAULT_MODEL_PARAMS": {"num_ctx": CHAT_NUM_CTX, "compact_token_threshold": COMPACT_AT},
         },
         token,
     )
@@ -127,19 +448,43 @@ def main():
     if status == 200 and isinstance(records, list):
         existing = {item.get("id"): item for item in records if isinstance(item, dict)}
 
+    with_files = ensure_file_tool(token)
+    if not with_files:
+        failed = True
+    if not ensure_vision_filter(token):
+        failed = True
+    if not ensure_budget_filter(token):
+        failed = True
     names = ollama_names()
     for name in CHAT_MODELS:
         if name not in names:
             names.append(name)
     chosen = set(CHAT_MODELS)
     for name in names:
-        ensure(token, existing, name, name in chosen)
+        ensure(token, existing, name, name in chosen, with_files)
+    for name in RETIRED_MODELS:
+        if name in existing:
+            ensure(token, existing, name, False, False)
+
+    enable_memory()
+    retire_saved_model()
+    try:
+        from chat_context import apply_chat_context
+
+        apply_chat_context()
+    except SystemExit:
+        print("Non sono riuscito a fissare la finestra di contesto.", file=sys.stderr)
+        failed = True
+    ensure_titles(token)
+    ensure_suggestions(token)
 
     status, listed = request("GET", f"{CHAT_URL}/api/models?refresh=true", token=token)
     if status == 200 and isinstance(listed, dict):
         ids = [item.get("id") for item in listed.get("data") or [] if isinstance(item, dict)]
         print("Nel menu: " + (", ".join(ids) if ids else "(vuoto)"), file=sys.stderr)
-    return 0
+    else:
+        failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

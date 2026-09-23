@@ -15,7 +15,7 @@ if [ -z "$ROOT" ]; then
   fi
 fi
 
-CHAT_URL="http://127.0.0.1:3000"
+CHAT_URL="http://127.0.0.1:47321"
 CACHE="${HOME}/Library/Caches/Earendel"
 CREATED_ENV=0
 email=""
@@ -32,6 +32,11 @@ if [ "$(uname -s)" != "Darwin" ]; then
   exit 1
 fi
 
+if ! command -v python3 >/dev/null 2>&1; then
+  note "Manca Python 3. La chat su questo Mac ne ha bisogno."
+  exit 1
+fi
+
 note "Ciao."
 note "Preparo Earendel su questo Mac. La prima volta può volerci un po'."
 note "Lascia questa finestra aperta."
@@ -40,8 +45,111 @@ chat_is_up() {
   curl -sf -o /dev/null --max-time 3 "${CHAT_URL}/"
 }
 
+module_is_up() {
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
+  [ "$code" = "200" ] || [ "$code" = "503" ]
+}
+
+ollama_is_up() {
+  curl -sf -o /dev/null --max-time 3 http://127.0.0.1:11434/api/version
+}
+
+stack_ready() {
+  local body
+  body="$(curl -sS --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
+  printf '%s' "$body" | python3 -c 'import json,sys
+try:
+    data = json.loads(sys.stdin.read())
+except json.JSONDecodeError:
+    raise SystemExit(1)
+raise SystemExit(0 if isinstance(data, dict) and data.get("upstream") is True else 1)' || return 1
+  ollama_is_up
+}
+
+ensure_task_loop() {
+  if module_is_up; then
+    return 0
+  fi
+  local script=""
+  if [ -f "${SCRIPT_DIR}/task_loop.py" ]; then
+    script="${SCRIPT_DIR}/task_loop.py"
+  elif [ -f "${ROOT}/scripts/task_loop.py" ]; then
+    script="${ROOT}/scripts/task_loop.py"
+  fi
+  if [ -z "$script" ]; then
+    note "Manca il giro del compito."
+    exit 1
+  fi
+  note "Avvio il giro del compito."
+  local support="${HOME}/Library/Application Support/Earendel"
+  local log="${support}/task-loop.log"
+  local pidfile="${support}/task-loop.pid"
+  mkdir -p "$support"
+  local old=""
+  if [ -f "$pidfile" ]; then
+    old="$(cat "$pidfile" 2>/dev/null || true)"
+  fi
+  if [ -z "$old" ] || ! kill -0 "$old" 2>/dev/null; then
+  (
+    echo $$ >"$pidfile"
+    while true; do
+      EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322" \
+        python3 "$script" >>"$log" 2>&1 || true
+      sleep 1
+      if [ ! -f "$pidfile" ]; then
+        exit 0
+      fi
+    done
+  ) &
+  fi
+  local i=0
+  while [ "$i" -lt 40 ]; do
+    if module_is_up; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 0.25
+  done
+  note "Il giro del compito non risponde."
+  exit 1
+}
+
+ensure_resident() {
+  if [ -z "${EARENDEL_WINDOW:-}" ]; then
+    return 0
+  fi
+  if pgrep -f "resident_model.py hold" >/dev/null 2>&1; then
+    return 0
+  fi
+  local script=""
+  if [ -f "${SCRIPT_DIR}/resident_model.py" ]; then
+    script="${SCRIPT_DIR}/resident_model.py"
+  elif [ -f "${ROOT}/scripts/resident_model.py" ]; then
+    script="${ROOT}/scripts/resident_model.py"
+  fi
+  if [ -z "$script" ]; then
+    return 0
+  fi
+  local log="${HOME}/Library/Application Support/Earendel/resident-model.log"
+  mkdir -p "$(dirname "$log")"
+  python3 "$script" hold >>"$log" 2>&1 &
+}
+
 open_chat() {
+  if [ -n "${EARENDEL_WINDOW:-}" ]; then
+    return 0
+  fi
   open "${CHAT_URL}"
+}
+
+chat_ready() {
+  open_chat
+  if [ -n "${EARENDEL_WINDOW:-}" ]; then
+    note "La chat è pronta."
+  else
+    note "Ho aperto la chat nel browser. Puoi chiudere questa finestra."
+  fi
 }
 
 as_admin() {
@@ -197,8 +305,8 @@ ensure_ollama() {
     bash "$limits" >/dev/null
     note "Ho messo un limite alla memoria, così il Mac resta usabile."
   fi
-  export OLLAMA_CONTEXT_LENGTH=8192
-  export OLLAMA_MAX_LOADED_MODELS=1
+  export OLLAMA_CONTEXT_LENGTH=32768
+  export OLLAMA_MAX_LOADED_MODELS=2
   export OLLAMA_KEEP_ALIVE=5m
   if curl -sf --max-time 3 http://127.0.0.1:11434/api/version >/dev/null; then
     return 0
@@ -263,6 +371,36 @@ containers_exist() {
   [ -n "$(docker ps -a --filter 'name=^earendel-open-webui$' --format '{{.Names}}')" ]
 }
 
+install_brand() {
+  local src=""
+  if [ -d "${SCRIPT_DIR}/brand" ]; then
+    src="${SCRIPT_DIR}/brand"
+  elif [ -d "${SCRIPT_DIR}/../packaging/brand" ]; then
+    src="${SCRIPT_DIR}/../packaging/brand"
+  fi
+  if [ -z "$src" ]; then
+    return 0
+  fi
+  mkdir -p "${ROOT}/packaging/brand"
+  cp -R "$src/." "${ROOT}/packaging/brand/"
+}
+
+install_chat_download() {
+  local src=""
+  if [ -f "${SCRIPT_DIR}/loader.js" ]; then
+    src="${SCRIPT_DIR}/loader.js"
+  elif [ -f "${SCRIPT_DIR}/../packaging/loader.js" ]; then
+    src="${SCRIPT_DIR}/../packaging/loader.js"
+  fi
+  if [ -z "$src" ]; then
+    return 0
+  fi
+  mkdir -p "${ROOT}/packaging"
+  if [ "$src" != "${ROOT}/packaging/loader.js" ]; then
+    cp "$src" "${ROOT}/packaging/loader.js"
+  fi
+}
+
 ensure_searxng_settings() {
   local dest="${ROOT}/searxng/settings.yml"
   local template=""
@@ -288,24 +426,30 @@ ensure_searxng_settings() {
 start_existing() {
   note "Earendel c'è già. Lo riaccendo."
   ensure_ollama
-  pull_model qwen3.5:4b
+  pull_model qwen3.5:9b
   pull_model qwen3.8:27b
   pull_model qwen3.6:35b-coding
   pull_model qwen3-embedding:4b
+  pull_model qwen3-vl:8b
   if [ -f "${ROOT}/docker-compose.yml" ]; then
     ensure_searxng_settings
+    install_brand
+    install_chat_download
+    install_support_scripts
     docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
+    ensure_task_loop
   else
     docker start earendel-postgres earendel-qdrant earendel-open-webui >/dev/null
     if [ -n "$(docker ps -a --filter 'name=^earendel-searxng$' --format '{{.Names}}')" ]; then
       docker start earendel-searxng >/dev/null
     fi
   fi
+  ensure_task_loop
+  ensure_resident
   ensure_database
   wait_for_chat
   pin_chat_models
-  open_chat
-  note "Ho aperto la chat nel browser. Puoi chiudere questa finestra."
+  chat_ready
 }
 
 ask_name() {
@@ -386,16 +530,47 @@ pin_chat_models() {
     return 0
   fi
   CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" \
-    python3 "${SCRIPT_DIR}/pin-chat-models.py" || true
+    python3 "${SCRIPT_DIR}/pin-chat-models.py"
+  local status=$?
   unset EARENDEL_PASSWORD
+  if [ "$status" -ne 0 ]; then
+    note "Il menu dei modelli non è stato aggiornato. La chat si apre lo stesso."
+    return 1
+  fi
 }
 
-if chat_is_up; then
+install_support_scripts() {
+  local dest="${ROOT}/scripts"
+  local name source
+  mkdir -p "$dest"
+  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py resident_model.py chat_context.py context_budget.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
+    source=""
+    if [ -f "${SCRIPT_DIR}/${name}" ]; then
+      source="${SCRIPT_DIR}/${name}"
+    elif [ -f "${SCRIPT_DIR}/../scripts/${name}" ]; then
+      source="${SCRIPT_DIR}/../scripts/${name}"
+    fi
+    if [ -z "$source" ]; then
+      continue
+    fi
+    if [ "$source" != "${dest}/${name}" ]; then
+      cp "$source" "${dest}/${name}"
+    fi
+  done
+  chmod 755 "${dest}/backup.sh" "${dest}/restore.sh" 2>/dev/null || true
+}
+
+if stack_ready; then
   note "Earendel è già acceso. Apro la chat."
-  pin_chat_models
-  open_chat
-  note "Puoi chiudere questa finestra."
+  install_support_scripts
+  ensure_resident
+  pin_chat_models || true
+  chat_ready
   exit 0
+fi
+
+if module_is_up; then
+  note "Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi."
 fi
 
 ensure_docker
@@ -421,10 +596,11 @@ if [ ! -f "${ROOT}/docker-compose.yml" ]; then
 fi
 
 ensure_ollama
-pull_model qwen3.5:4b
+pull_model qwen3.5:9b
 pull_model qwen3.8:27b
 pull_model qwen3.6:35b-coding
 pull_model qwen3-embedding:4b
+pull_model qwen3-vl:8b
 
 if [ ! -f "${ROOT}/.env" ]; then
   write_env "$name"
@@ -434,12 +610,16 @@ fi
 
 note "Avvio la chat."
 ensure_searxng_settings
+install_brand
+install_chat_download
+install_support_scripts
 docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
+ensure_task_loop
+ensure_resident
 ensure_database
 wait_for_chat
 pin_chat_models
 if [ "$CREATED_ENV" -eq 1 ] || [ ! -f "${ROOT}/primo-accesso.txt" ]; then
   show_login
 fi
-open_chat
-note "Ho aperto la chat nel browser. Puoi chiudere questa finestra."
+chat_ready
