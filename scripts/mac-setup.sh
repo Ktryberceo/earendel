@@ -4,6 +4,9 @@
 set -euo pipefail
 
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+# Python must not write __pycache__ beside the scripts inside the signed app.
+# A new file there breaks the notarized seal on the first launch.
+export PYTHONDONTWRITEBYTECODE=1
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${EARENDEL_ROOT:-}"

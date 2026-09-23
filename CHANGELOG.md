@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## 0.1.10 - 2026-09-24
+
+- The signed app no longer writes Python bytecode inside its own bundle. On 0.1.9 the first launch added `__pycache__` and Gatekeeper then reported a sealed resource missing or invalid.
+
 ## 0.1.9 - 2026-09-24
 
 - An attached document is read as full text, so the chat does not spend a generation searching it. On the sample PDF the code `48291` was the whole answer.

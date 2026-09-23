@@ -178,6 +178,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         process.arguments = [script.path]
         var environment = ProcessInfo.processInfo.environment
         environment["EARENDEL_WINDOW"] = "1"
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
         if environment["EARENDEL_ROOT"] == nil {
             environment["EARENDEL_ROOT"] = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/Earendel").path
