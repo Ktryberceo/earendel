@@ -19,6 +19,9 @@ mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 
 cp docker-compose.yml "${APP}/Contents/Resources/docker-compose.yml"
 cp scripts/mac-setup.sh "${APP}/Contents/Resources/mac-setup.sh"
+cp scripts/setup_diagnostics.py "${APP}/Contents/Resources/setup_diagnostics.py"
+cp scripts/installer_io.py "${APP}/Contents/Resources/installer_io.py"
+cp assets/brand/final/earendel-symbol-white-1024.png "${APP}/Contents/Resources/SetupSymbol.png"
 cp scripts/setup-runner.py "${APP}/Contents/Resources/setup-runner.py"
 bash scripts/bundle-python.sh "${APP}/Contents/Resources" "$IDENTITY"
 cp scripts/pin-chat-models.py "${APP}/Contents/Resources/pin-chat-models.py"
@@ -63,6 +66,7 @@ rm -rf "$(dirname "$ICONSET")"
 swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   -o "${APP}/Contents/MacOS/Earendel" \
   packaging/ChatPolicy.swift \
+  packaging/SetupView.swift \
   packaging/EarendelWindow.swift \
   -framework Cocoa -framework WebKit
 
@@ -85,6 +89,9 @@ required=(
   see_image_filter.py
   loader.js
   setup-runner.py
+  setup_diagnostics.py
+  installer_io.py
+  SetupSymbol.png
   python/bin/python3
   docker-compose.yml
   AppIcon.icns

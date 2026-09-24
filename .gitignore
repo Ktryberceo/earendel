@@ -14,3 +14,7 @@ __pycache__/
 *.pem
 *.key
 /output/second-mac/
+
+# Installer regression downloads and native development preview
+/output/setup-dmg/
+/output/setup-preview/

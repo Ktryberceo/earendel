@@ -31,23 +31,34 @@ note() {
   printf '%s\n' "$1" >&2
 }
 
+phase() {
+  export EARENDEL_STAGE="$1"
+  printf 'EARENDEL_STAGE\t%s\t%s\n' "$1" "$2" >&2
+}
+
+failure() {
+  printf 'EARENDEL_FAILURE\t%s\n' "$1" >&2
+}
+
+phase check "Controllo questo Mac."
+
 trap 'note "Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato."' ERR
 
 if [ "$(uname -s)" != "Darwin" ]; then
-  note "Earendel, in questa versione, si installa su un Mac."
+  failure "Earendel, in questa versione, si installa su un Mac."
   exit 1
 fi
 if [ "$(uname -m)" != "arm64" ]; then
-  note "Questa versione di Earendel richiede un Mac con chip Apple Silicon."
+  failure "Questa versione di Earendel richiede un Mac con chip Apple Silicon."
   exit 1
 fi
 if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 14 ]; then
-  note "Questa versione richiede macOS 14 o successivo e una versione compatibile di Docker Desktop."
+  failure "Questa versione richiede macOS 14 o successivo e una versione compatibile di Docker Desktop."
   exit 1
 fi
 
 if ! python3 -B -c 'import asyncio, ssl; import sys; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; then
-  note "Manca Python 3. La chat su questo Mac ne ha bisogno."
+  failure "Manca Python 3. La chat su questo Mac ne ha bisogno."
   exit 1
 fi
 
@@ -94,7 +105,7 @@ ensure_task_loop() {
     script="${ROOT}/scripts/task_loop.py"
   fi
   if [ ! -f "$script" ]; then
-    note "Manca il giro del compito."
+    failure "Manca il giro del compito."
     return 1
   fi
   local expected live
@@ -132,7 +143,7 @@ PYLAUNCH
     i=$((i + 1))
     sleep 0.25
   done
-  note "Il giro del compito non risponde."
+  failure "Il giro del compito non risponde."
   return 1
 }
 
@@ -170,6 +181,7 @@ open_chat() {
 }
 
 chat_ready() {
+  phase ready "Earendel è pronto."
   open_chat
   if [ -n "${EARENDEL_WINDOW:-}" ]; then
     note "La chat è pronta."
@@ -187,34 +199,19 @@ EOF
 }
 
 download() {
-  local url="$1"
-  local dest="$2"
-  if [ -f "$dest" ]; then
-    return 0
-  fi
-  mkdir -p "$(dirname "$dest")"
-  if ! curl -fL --retry 3 --retry-delay 2 -C - --progress-bar -o "${dest}.partial" "$url"; then
-    rm -f "${dest}.partial"
-    curl -fL --retry 3 --retry-delay 2 --progress-bar -o "${dest}.partial" "$url"
-  fi
-  mv "${dest}.partial" "$dest"
+  python3 -B "${SCRIPT_DIR}/installer_io.py" download "$1" "$2"
 }
 
 detach_mount() {
   local mount="$1"
   if [ -n "$mount" ]; then
     hdiutil detach "$mount" >/dev/null 2>&1 || hdiutil detach -force "$mount" >/dev/null 2>&1 || true
+    case "$mount" in */Earendel-mount-*) rmdir "$mount" 2>/dev/null || true ;; esac
   fi
 }
 
 mount_dmg() {
-  local dmg="$1"
-  local mount
-  mount="$(hdiutil attach -nobrowse -readonly -plist "$dmg" | python3 -c 'import plistlib,sys; d=plistlib.load(sys.stdin.buffer); print(next((e["mount-point"] for e in d.get("system-entities",[]) if "mount-point" in e), ""))')"
-  if [ -z "$mount" ] || [ ! -d "$mount" ]; then
-    return 1
-  fi
-  printf '%s\n' "$mount"
+  python3 -B "${SCRIPT_DIR}/installer_io.py" mount "$1"
 }
 
 install_docker() {
@@ -223,7 +220,7 @@ install_docker() {
     arm64) arch="arm64" ;;
     x86_64) arch="amd64" ;;
     *)
-      note "Questo Mac non è supportato."
+      failure "Questo Mac non è supportato."
       exit 1
       ;;
   esac
@@ -233,19 +230,18 @@ install_docker() {
   note "Il Mac ti chiederà la password del computer: è quella che usi per installare i programmi."
   download "$url" "$dmg"
   if ! mount="$(mount_dmg "$dmg")"; then
-    rm -f "$dmg"
-    note "Non sono riuscito ad aprire il file scaricato. Al prossimo tentativo lo scarico di nuovo."
+    failure "Non riesco ad aprire il pacchetto. Il file scaricato è conservato e il rapporto contiene il dettaglio."
     exit 1
   fi
   install_bin="$(find "$mount" -maxdepth 4 -type f -path '*/MacOS/install' -print -quit || true)"
   if [ -z "$install_bin" ]; then
     detach_mount "$mount"
-    note "Il file di Docker non è quello che mi aspettavo."
+    failure "Il file di Docker non è quello che mi aspettavo."
     exit 1
   fi
   if ! as_admin "$(printf '%q' "$install_bin") --user $(printf '%q' "$(id -un)")"; then
     detach_mount "$mount"
-    note "Senza la password del computer non posso installare Docker."
+    failure "Senza la password del computer non posso installare Docker."
     exit 1
   fi
   detach_mount "$mount"
@@ -253,11 +249,12 @@ install_docker() {
 }
 
 ensure_docker() {
+  phase docker "Preparo i servizi locali."
   if ! command -v docker >/dev/null 2>&1; then
     if [ -d /Applications/Docker.app ]; then
       note "Finisco l'installazione di Docker."
       if ! as_admin "/Applications/Docker.app/Contents/MacOS/install --user $(printf '%q' "$(id -un)")"; then
-        note "Senza la password del computer non posso finire l'installazione di Docker."
+        failure "Senza la password del computer non posso finire l'installazione di Docker."
         exit 1
       fi
     else
@@ -281,7 +278,7 @@ ensure_docker() {
     fi
     sleep 2
   done
-  note "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel."
+  failure "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel."
   exit 1
 }
 
@@ -291,19 +288,18 @@ install_ollama() {
   note "Manca Ollama. Lo scarico."
   download "https://ollama.com/download/Ollama.dmg" "$dmg"
   if ! mount="$(mount_dmg "$dmg")"; then
-    rm -f "$dmg"
-    note "Non sono riuscito ad aprire il file scaricato. Al prossimo tentativo lo scarico di nuovo."
+    failure "Non riesco ad aprire il pacchetto. Il file scaricato è conservato e il rapporto contiene il dettaglio."
     exit 1
   fi
   app="$(find "$mount" -maxdepth 2 -type d -name 'Ollama.app' -print -quit || true)"
   if [ -z "$app" ]; then
     detach_mount "$mount"
-    note "Il file di Ollama non è quello che mi aspettavo."
+    failure "Il file di Ollama non è quello che mi aspettavo."
     exit 1
   fi
   if ! as_admin "cp -R $(printf '%q' "$app") /Applications/Ollama.app"; then
     detach_mount "$mount"
-    note "Senza la password del computer non posso installare Ollama."
+    failure "Senza la password del computer non posso installare Ollama."
     exit 1
   fi
   detach_mount "$mount"
@@ -323,6 +319,7 @@ ollama_bin() {
 }
 
 ensure_ollama() {
+  phase ollama "Preparo il motore dei modelli."
   if [ ! -d /Applications/Ollama.app ]; then
     install_ollama
   fi
@@ -347,11 +344,12 @@ ensure_ollama() {
     i=$((i + 1))
     sleep 2
   done
-  note "Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel."
+  failure "Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel."
   exit 1
 }
 
 prepare_models() {
+  phase models "Preparo Light e Medium."
   # Retire the old timer before warming: older releases could reload a model
   # while the user was chatting. Match only Python resident monitors.
   python3 -B - <<'PYMONITOR'
@@ -391,7 +389,7 @@ wait_for_chat() {
     fi
     sleep 2
   done
-  note "La chat non si è aperta. Fai di nuovo doppio clic su Earendel."
+  failure "La chat non si è aperta. Fai di nuovo doppio clic su Earendel."
   exit 1
 }
 
@@ -443,7 +441,7 @@ ensure_searxng_settings() {
     return 0
   fi
   if [ -z "$template" ]; then
-    note "Manca la configurazione della ricerca web."
+    failure "Manca la configurazione della ricerca web."
     exit 1
   fi
   mkdir -p "${ROOT}/searxng"
@@ -456,6 +454,7 @@ start_existing() {
   note "Earendel c'è già. Lo riaccendo."
   ensure_ollama
   prepare_models
+  phase chat "Avvio la chat."
   if [ -f "${ROOT}/docker-compose.yml" ]; then
     ensure_searxng_settings
     install_brand
@@ -547,6 +546,7 @@ EOF
 }
 
 pin_chat_models() {
+  phase chat "Configuro la chat e verifico i collegamenti."
   if [ ! -f "${ROOT}/.env" ] || [ ! -f "${SCRIPT_DIR}/pin-chat-models.py" ]; then
     return 0
   fi
@@ -556,7 +556,7 @@ pin_chat_models() {
   fi
   if ! CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" \
     python3 "${SCRIPT_DIR}/pin-chat-models.py"; then
-    note "La configurazione della chat non è completa. Riapri Earendel per riprovare."
+    failure "La configurazione della chat non è completa. Riapri Earendel per riprovare."
     return 1
   fi
 }
@@ -599,7 +599,7 @@ fi
 
 if [ "${1:-}" = "--install-heavy" ]; then
   if ! stack_ready; then
-    note "Apri la chat prima di installare Arc Heavy."
+    failure "Apri la chat prima di installare Arc Heavy."
     exit 1
   fi
   python3 -B "${SCRIPT_DIR}/prepare_models.py" heavy
@@ -609,6 +609,8 @@ if [ "${1:-}" = "--install-heavy" ]; then
 fi
 
 if stack_ready; then
+  phase docker "Servizi locali disponibili."
+  phase ollama "Motore dei modelli disponibile."
   prepare_models
   note "Earendel è già acceso. Apro la chat."
   install_support_scripts
@@ -654,7 +656,7 @@ else
   load_login
 fi
 
-note "Avvio la chat."
+phase chat "Avvio la chat."
 ensure_searxng_settings
 install_brand
 install_chat_download

@@ -136,7 +136,9 @@ class FirstLaunchTests(unittest.TestCase):
             script = directory / 'setup.sh'
             pidfile = directory / 'pid'
             script.write_text(f'sleep 60 &\necho $! > "{pidfile}"\nwait\n')
-            runner = subprocess.Popen([sys.executable, str(ROOT / 'scripts/setup-runner.py'), str(script)])
+            runner = subprocess.Popen([sys.executable, str(ROOT / 'scripts/setup-runner.py'), str(script)],
+                env=dict(os.environ, EARENDEL_DIAGNOSTIC_ROOT=str(directory / 'logs'),
+                         EARENDEL_DIAGNOSTIC_EXPORT_DIR=str(directory / 'exports')))
             try:
                 deadline = time.monotonic() + 5
                 while not pidfile.exists() and time.monotonic() < deadline:

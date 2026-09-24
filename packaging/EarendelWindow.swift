@@ -100,14 +100,13 @@ private func installMenus() {
 final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     static weak var current: ChatWindow?
     private let window: NSWindow
-    private let status = NSTextField(wrappingLabelWithString: "Ciao.\nPreparo Earendel su questo Mac.")
+    private let setupView = SetupView(frame: .zero)
     private var webView: WKWebView?
     private var fileWebView: WKWebView?
     private var filePanel: NSView?
     private var chatBesideFile: NSLayoutConstraint?
     private var chatAtEdge: NSLayoutConstraint?
     private let root = NSView()
-    private var lines: [String] = ["Ciao.", "Preparo Earendel su questo Mac."]
     private var navigationFailures = 0
     private var setupProcess: Process?
     private var heavyProcess: Process?
@@ -117,8 +116,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var heavyAction: NSButton?
     private var heavyBusy = false
     private var heavyComplete = false
-    private let progress = NSProgressIndicator()
-    private let retry = NSButton(title: "Riprova", target: nil, action: nil)
+    private var heavyReportURL: URL?
+    private var heavyReportButton: NSButton?
 
     func stopSetup() {
         if let process = setupProcess, process.isRunning { process.terminate() }
@@ -134,37 +133,14 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         )
         super.init()
         ChatWindow.current = self
+        window.appearance = NSAppearance(named: .darkAqua)
         window.title = "Earendel"
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 720, height: 480)
+        window.minSize = NSSize(width: 760, height: 650)
         window.setFrameAutosaveName("EarendelChat")
         window.center()
-        status.font = .systemFont(ofSize: 16)
-        status.alignment = .left
-        status.translatesAutoresizingMaskIntoConstraints = false
-        let view = NSView()
-        view.addSubview(status)
-        progress.style = .bar
-        progress.isIndeterminate = true
-        progress.translatesAutoresizingMaskIntoConstraints = false
-        progress.startAnimation(nil)
-        view.addSubview(progress)
-        retry.target = self
-        retry.action = #selector(retrySetup(_:))
-        retry.isHidden = true
-        retry.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(retry)
-        NSLayoutConstraint.activate([
-            status.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
-            status.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
-            status.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            progress.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 24),
-            progress.leadingAnchor.constraint(equalTo: status.leadingAnchor),
-            progress.trailingAnchor.constraint(equalTo: status.trailingAnchor),
-            retry.topAnchor.constraint(equalTo: progress.bottomAnchor, constant: 16),
-            retry.leadingAnchor.constraint(equalTo: status.leadingAnchor),
-        ])
-        window.contentView = view
+        setupView.onRetry = { [weak self] in self?.retrySetup(nil) }
+        window.contentView = setupView
     }
 
     func open() {
@@ -182,9 +158,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             await MainActor.run { showChat(session: session) }
         } else {
             await MainActor.run {
-                add("La preparazione non è finita. Premi Riprova: i download completati vengono conservati.")
-                progress.stopAnimation(nil)
-                retry.isHidden = false
+                setupView.fail()
             }
         }
     }
@@ -202,9 +176,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     @objc private func retrySetup(_ sender: Any?) {
         guard setupProcess?.isRunning != true else { return }
-        retry.isHidden = true
-        progress.isIndeterminate = true
-        progress.startAnimation(nil)
+        setupView.reset()
         Task { await prepare() }
     }
 
@@ -222,6 +194,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if heavy { heavyProcess = process } else { setupProcess = process }
         var environment = ProcessInfo.processInfo.environment
         environment["EARENDEL_WINDOW"] = "1"
+        environment["EARENDEL_APP_VERSION"] = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         environment["PATH"] = resources.appendingPathComponent("python/bin").path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
         if environment["EARENDEL_ROOT"] == nil {
@@ -264,22 +237,37 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     private func preparationLine(_ line: String, heavy: Bool) {
-        let prefix = "EARENDEL_MODEL "
-        if line.hasPrefix(prefix),
-           let data = String(line.dropFirst(prefix.count)).data(using: .utf8),
-           let event = try? JSONDecoder().decode(ModelProgress.self, from: data) {
-            let text = event.message + (event.detail.isEmpty ? "" : "\n\n" + event.detail)
-            if heavy { heavyStatus?.stringValue = text } else {
-                lines = [text]
-                status.stringValue = text
+        if !heavy { setupView.receive(line); return }
+        let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let data = parts[1].data(using: .utf8),
+              let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            if !heavy { setupView.appendDetail(line) }
+            return
+        }
+        switch parts[0] {
+        case "EARENDEL_SETUP", "EARENDEL_MODEL":
+            if heavy {
+                if let message = event["message"] as? String {
+                    heavyStatus?.stringValue = message + "\n\n" + (event["detail"] as? String ?? "")
+                }
+                heavyProgress?.isIndeterminate = event["percent"] as? Double == nil
+                if let percent = event["percent"] as? Double {
+                    heavyProgress?.stopAnimation(nil); heavyProgress?.doubleValue = percent
+                } else { heavyProgress?.startAnimation(nil) }
+            } else { setupView.apply(event) }
+        case "EARENDEL_HEARTBEAT":
+            if !heavy { setupView.heartbeat(elapsed: event["elapsed_s"] as? Int ?? 0, quiet: event["quiet_s"] as? Int ?? 0) }
+        case "EARENDEL_DETAIL":
+            if !heavy { setupView.appendDetail(event["text"] as? String ?? "") }
+        case "EARENDEL_DIAGNOSTIC":
+            if let path = event["path"] as? String {
+                let url = URL(fileURLWithPath: path)
+                if heavy { heavyReportURL = url; heavyReportButton?.isHidden = false } else {
+                    setupView.setReport(url, uncompressed: event["uncompressed"] as? Bool ?? false)
+                }
             }
-            let indicator = heavy ? heavyProgress : progress
-            indicator?.isIndeterminate = event.percent == nil
-            if let percent = event.percent {
-                indicator?.stopAnimation(nil)
-                indicator?.doubleValue = percent
-            } else { indicator?.startAnimation(nil) }
-        } else if !heavy { add(line) }
+        default: break
+        }
     }
 
     @objc func installHeavy(_ sender: Any?) {
@@ -305,10 +293,19 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             panel.contentView?.addSubview(label)
             panel.contentView?.addSubview(bar)
             panel.contentView?.addSubview(button)
+            let report = NSButton(title: "Mostra rapporto", target: self, action: #selector(showHeavyReport(_:)))
+            report.frame = NSRect(x: 220, y: 20, width: 180, height: 32)
+            report.isHidden = true
+            panel.contentView?.addSubview(report)
+            heavyReportButton = report
             heavyPanel = panel; heavyStatus = label; heavyProgress = bar; heavyAction = button
             panel.center()
         }
         heavyPanel?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func showHeavyReport(_ sender: Any?) {
+        if let url = heavyReportURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
     @objc private func heavyActionPressed(_ sender: Any?) {
@@ -321,6 +318,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             heavyPanel?.close()
             return
         }
+        heavyReportURL = nil; heavyReportButton?.isHidden = true
         heavyBusy = true
         heavyAction?.title = "Interrompi"
         heavyProgress?.isIndeterminate = true
@@ -340,13 +338,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     private func add(_ line: String) {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        lines.append(trimmed)
-        if lines.count > 8 {
-            lines.removeFirst(lines.count - 8)
-        }
-        status.stringValue = lines.joined(separator: "\n")
+        setupView.appendDetail(line)
     }
 
     private func showChat(session: LocalSession?) {
@@ -651,13 +643,6 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         alert.addButton(withTitle: "Annulla")
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
-}
-
-private struct ModelProgress: Decodable {
-    let phase: String
-    let message: String
-    let detail: String
-    let percent: Double?
 }
 
 private struct LocalSession {

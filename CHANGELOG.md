@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## 0.1.13 - 2026-09-24
+
+- Fix first installation on macOS when hdiutil returns a binary plist: parse captured bytes rather than a non-seekable pipe. Mount into an owned temporary directory, preserve downloaded installers on mount failure, and resume HTTP downloads where supported.
+- Replace the setup console with a native Night/Ice preparation view: five phases, actual download percentages and rates, animated unknown-duration loading, elapsed time, expandable technical details and retry.
+- Record local setup events and service state; automatically export a redacted diagnostic ZIP on setup failure with a Show report action. No telemetry is sent off the Mac.
+- Verify 48 tests on host and final bundled Python, the official Ollama DMG mount/signature, native error-report recovery and the notarized final app. Receiving-Mac acceptance remains pending.
+
 ## 0.1.12 - 2026-09-24
 
 - Download Light and Medium automatically, with document/image models, on both fresh installs and launches with services already running. Heavy stays optional and can be downloaded from the native app menu, interrupted, and retried.

@@ -9,6 +9,7 @@
 - [x] Stop the setup process group when the window closes; retain resumable downloads.
 - [x] Verify the final signed/notarized 0.1.11 ZIP outside the repository, including three reopenings and no post-answer tasks.
 - [x] Verify the signed/notarized 0.1.12 ZIP outside the repository, including bundled-script tests, native Stop, three reopenings and real Light/Medium responses.
+- [x] Fix binary-plist mounting, add native phased preparation and automatic local failure reports; validate 0.1.13 from its final ZIP.
 - [ ] On the receiving Mac: first install, first answer, Stop, history and three reopenings.
 - [ ] Next bounded task: PDF, image and real file download on the receiving Mac.
 

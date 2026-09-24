@@ -1,12 +1,14 @@
-# Earendel 0.1.12
+# Earendel 0.1.13
 
 Local chat on one Mac. The assistant is Arc. Ollama runs on the Mac, outside Docker, so it can use the GPU. Postgres, Qdrant, Open WebUI, and SearXNG run in Docker.
 
 This copy runs on a MacBook Pro with an M2 Max and 64 GB of memory. What you keep when you move machines is `data/` and the Docker volume `earendel_qdrant`, not the inference runtime.
 
-Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.12.
+Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.13.
 
-## First-launch delivery, 0.1.12
+## First-launch delivery, 0.1.13
+
+The native preparation screen uses the Earendel Night/Ice palette and five explicit phases. Download percentages and transfer rates come from actual bytes; unknown-duration work uses an animated indicator and elapsed time. Technical output is expandable. Failed setup automatically exports a redacted diagnostic ZIP to Downloads (with a private Application Support fallback), with Retry and Show report actions. Diagnostics stay local and are never transmitted automatically. The binary-plist DMG mounting failure reported on the receiving Mac is fixed and the downloaded installer is retained on mount failure.
 
 The Apple Silicon app includes a pinned, signed CPython 3.12.14 runtime from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20260901), including its licenses. The receiving Mac does not need Python, Homebrew, Xcode, or this repository. The archive is checked against a pinned SHA-256 before packaging.
 
@@ -16,7 +18,7 @@ The preparation window distinguishes downloading, loading into memory, readiness
 
 The app finishes setup before exposing the chat and reports failed configuration. Closing the window terminates the setup process group; completed components and Ollama's partial model downloads remain reusable. Docker authorization or installation already in progress may still require attention in macOS. Docker terms are accepted by the recipient in Docker's own window.
 
-Exact-calculation results update both saved content and the structured output displayed by the native window. The filter no longer prefills the answer while model tokens are still arriving. Calculations bypass web search, memory retrieval and tools; provider shutdown precedes the final saved and visible result. Titles use the question without an additional model generation. Automatic follow-up suggestions, tags and background memory review are disabled so they cannot occupy Ollama after the visible answer. Existing memories remain stored and readable; chat history is unchanged. Release evidence and remaining second-Mac checks are in [the delivery record](docs/release-0.1.12.md).
+Exact-calculation results update both saved content and the structured output displayed by the native window. The filter no longer prefills the answer while model tokens are still arriving. Calculations bypass web search, memory retrieval and tools; provider shutdown precedes the final saved and visible result. Titles use the question without an additional model generation. Automatic follow-up suggestions, tags and background memory review are disabled so they cannot occupy Ollama after the visible answer. Existing memories remain stored and readable; chat history is unchanged. Release evidence and remaining second-Mac checks are in [the delivery record](docs/release-0.1.13.md).
 
 ## Earendel identity
 
@@ -44,7 +46,7 @@ Build the file you send:
 ./scripts/build-mac-app.sh
 ```
 
-That writes `dist/Earendel-0.1.12.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `ISTRUZIONI.txt` contains the first test in Italian. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
+That writes `dist/Earendel-0.1.13.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `ISTRUZIONI.txt` contains the first test in Italian. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
 
 The double-click installs Docker and Ollama if they are missing, downloads Arc Light, Arc Medium, `qwen3-embedding:4b` and `qwen3-vl:8b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
 
