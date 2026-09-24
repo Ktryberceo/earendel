@@ -11,8 +11,8 @@ FILE_INSTRUCTION = (
 )
 _FORMAT = re.compile(r'\b(pdf|csv|txt|md|json|html|docx|xlsx|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b', re.I)
 _ACTION = re.compile(
-    r'\b(?:crea(?:re|mi|lo)?|genera(?:re|mi|lo)?|prepara(?:re|mi|lo)?|fammi|fai|fallo|'
-    r'salva(?:re|mi|lo)?|esporta(?:re|mi|lo)?|converti(?:re|lo)?|trasforma(?:re|lo)?|'
+    r'\b(?:crea(?:re|rmi|mi|lo)?|genera(?:re|rmi|mi|lo)?|prepara(?:re|rmi|mi|lo)?|fammi|farmi|fai|fallo|'
+    r'salva(?:re|rmi|mi|lo)?|esporta(?:re|rmi|mi|lo)?|converti(?:re|mi|lo)?|trasforma(?:re|mi|lo)?|'
     r'dammi|vorrei|voglio|create|generate|make|save|export|convert|prepare|give me|i want)\b', re.I)
 _DISCUSSION = re.compile(
     r"\b(?:non\s+(?:\w+\s+){0,2}(?:crea\w*|genera\w*|salva\w*|esporta\w*|voglio)|"

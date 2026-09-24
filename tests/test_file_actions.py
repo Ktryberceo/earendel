@@ -43,6 +43,7 @@ class IntentTests(unittest.TestCase):
     def test_action_variants_and_followup(self):
         for prompt in [PROMPT, 'Fammi un PDF con questi passaggi.', 'Puoi creare un PDF?',
                        'Vorrei un pdf del procedimento.', 'Converti il testo in PDF.',
+                       'Puoi farmi un PDF?', 'Potresti crearmi un PDF?', 'Puoi generarmi un PDF?',
                        'Make a PDF with the procedure.', 'Export it as PDF.', 'Salvalo in pdf.']:
             with self.subTest(prompt=prompt):
                 self.assertEqual(contract.requested_file(body(prompt))['suffix'], '.pdf')
