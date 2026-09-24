@@ -74,6 +74,8 @@ private func installMenus() {
         action: #selector(ChatWindow.makeBackup(_:)),
         keyEquivalent: ""
     ).target = ChatWindow.current
+    appMenu.addItem(withTitle: italian ? "Scarica Arc Heavy…" : "Download Arc Heavy…",
+        action: #selector(ChatWindow.installHeavy(_:)), keyEquivalent: "").target = ChatWindow.current
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(NSMenuItem.separator())
@@ -108,9 +110,19 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var lines: [String] = ["Ciao.", "Preparo Earendel su questo Mac."]
     private var navigationFailures = 0
     private var setupProcess: Process?
+    private var heavyProcess: Process?
+    private var heavyPanel: NSPanel?
+    private var heavyStatus: NSTextField?
+    private var heavyProgress: NSProgressIndicator?
+    private var heavyAction: NSButton?
+    private var heavyBusy = false
+    private var heavyComplete = false
+    private let progress = NSProgressIndicator()
+    private let retry = NSButton(title: "Riprova", target: nil, action: nil)
 
     func stopSetup() {
         if let process = setupProcess, process.isRunning { process.terminate() }
+        if let process = heavyProcess, process.isRunning { process.terminate() }
     }
 
     override init() {
@@ -132,10 +144,25 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         status.translatesAutoresizingMaskIntoConstraints = false
         let view = NSView()
         view.addSubview(status)
+        progress.style = .bar
+        progress.isIndeterminate = true
+        progress.translatesAutoresizingMaskIntoConstraints = false
+        progress.startAnimation(nil)
+        view.addSubview(progress)
+        retry.target = self
+        retry.action = #selector(retrySetup(_:))
+        retry.isHidden = true
+        retry.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(retry)
         NSLayoutConstraint.activate([
             status.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
             status.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
             status.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            progress.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 24),
+            progress.leadingAnchor.constraint(equalTo: status.leadingAnchor),
+            progress.trailingAnchor.constraint(equalTo: status.trailingAnchor),
+            retry.topAnchor.constraint(equalTo: progress.bottomAnchor, constant: 16),
+            retry.leadingAnchor.constraint(equalTo: status.leadingAnchor),
         ])
         window.contentView = view
     }
@@ -153,9 +180,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if code == 0, await chatIsUp() {
             let session = await localSession()
             await MainActor.run { showChat(session: session) }
-        } else if code != 0 {
+        } else {
             await MainActor.run {
-                add("La preparazione non è finita. Chiudi la finestra e fai di nuovo doppio clic.")
+                add("La preparazione non è finita. Premi Riprova: i download completati vengono conservati.")
+                progress.stopAnimation(nil)
+                retry.isHidden = false
             }
         }
     }
@@ -171,16 +200,26 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
     }
 
+    @objc private func retrySetup(_ sender: Any?) {
+        guard setupProcess?.isRunning != true else { return }
+        retry.isHidden = true
+        progress.isIndeterminate = true
+        progress.startAnimation(nil)
+        Task { await prepare() }
+    }
+
     private func runSetup() async -> Int32 {
-        guard let script = Bundle.main.url(forResource: "mac-setup", withExtension: "sh") else {
-            add("Manca il programma di preparazione.")
-            return 1
-        }
+        await runPreparation(heavy: false)
+    }
+
+    private func runPreparation(heavy: Bool) async -> Int32 {
+        guard let script = Bundle.main.url(forResource: "mac-setup", withExtension: "sh"),
+              let resources = Bundle.main.resourceURL else { return 1 }
         let process = Process()
-        guard let resources = Bundle.main.resourceURL else { return 1 }
         process.executableURL = resources.appendingPathComponent("python/bin/python3")
         process.arguments = ["-I", "-B", resources.appendingPathComponent("setup-runner.py").path, script.path]
-        setupProcess = process
+            + (heavy ? ["--install-heavy"] : [])
+        if heavy { heavyProcess = process } else { setupProcess = process }
         var environment = ProcessInfo.processInfo.environment
         environment["EARENDEL_WINDOW"] = "1"
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -193,26 +232,108 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            let rows = text.split(whereSeparator: \.isNewline).map(String.init)
-            DispatchQueue.main.async {
-                rows.forEach { self?.add($0) }
-            }
-        }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     try process.run()
+                    // Pipe reads can split both a JSON line and a UTF-8 character.
+                    // Decode complete lines only, including the last unterminated one.
+                    var pending = Data()
+                    while true {
+                        let data = pipe.fileHandleForReading.availableData
+                        if data.isEmpty { break }
+                        pending.append(data)
+                        while let end = pending.firstIndex(of: 10) {
+                            let line = String(decoding: pending[..<end], as: UTF8.self)
+                            pending.removeSubrange(...end)
+                            DispatchQueue.main.async { self.preparationLine(line, heavy: heavy) }
+                        }
+                    }
+                    if !pending.isEmpty {
+                        let line = String(decoding: pending, as: UTF8.self)
+                        DispatchQueue.main.async { self.preparationLine(line, heavy: heavy) }
+                    }
                     process.waitUntilExit()
-                    pipe.fileHandleForReading.readabilityHandler = nil
                     continuation.resume(returning: process.terminationStatus)
                 } catch {
-                    DispatchQueue.main.async {
-                        self.add("Non riesco a preparare Earendel.")
-                    }
+                    DispatchQueue.main.async { self.preparationLine("Non riesco ad avviare la preparazione.", heavy: heavy) }
                     continuation.resume(returning: 1)
+                }
+            }
+        }
+    }
+
+    private func preparationLine(_ line: String, heavy: Bool) {
+        let prefix = "EARENDEL_MODEL "
+        if line.hasPrefix(prefix),
+           let data = String(line.dropFirst(prefix.count)).data(using: .utf8),
+           let event = try? JSONDecoder().decode(ModelProgress.self, from: data) {
+            let text = event.message + (event.detail.isEmpty ? "" : "\n\n" + event.detail)
+            if heavy { heavyStatus?.stringValue = text } else {
+                lines = [text]
+                status.stringValue = text
+            }
+            let indicator = heavy ? heavyProgress : progress
+            indicator?.isIndeterminate = event.percent == nil
+            if let percent = event.percent {
+                indicator?.stopAnimation(nil)
+                indicator?.doubleValue = percent
+            } else { indicator?.startAnimation(nil) }
+        } else if !heavy { add(line) }
+    }
+
+    @objc func installHeavy(_ sender: Any?) {
+        guard webView != nil else {
+            let alert = NSAlert()
+            alert.messageText = "Completa prima la preparazione di Earendel."
+            alert.runModal()
+            return
+        }
+        if heavyPanel == nil {
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
+                                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            panel.title = "Arc Heavy"
+            panel.isReleasedWhenClosed = false
+            let label = NSTextField(wrappingLabelWithString: "Arc Heavy è opzionale.\nIl download richiede circa 23 GB, oltre allo spazio di lavoro. Verrà caricato in memoria solo quando lo scegli.")
+            label.font = .systemFont(ofSize: 15)
+            label.frame = NSRect(x: 24, y: 90, width: 452, height: 120)
+            let bar = NSProgressIndicator(frame: NSRect(x: 24, y: 70, width: 452, height: 12))
+            bar.style = .bar
+            bar.isIndeterminate = false
+            let button = NSButton(title: "Scarica", target: self, action: #selector(heavyActionPressed(_:)))
+            button.frame = NSRect(x: 24, y: 20, width: 180, height: 32)
+            panel.contentView?.addSubview(label)
+            panel.contentView?.addSubview(bar)
+            panel.contentView?.addSubview(button)
+            heavyPanel = panel; heavyStatus = label; heavyProgress = bar; heavyAction = button
+            panel.center()
+        }
+        heavyPanel?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func heavyActionPressed(_ sender: Any?) {
+        if heavyBusy {
+            heavyProcess?.terminate()
+            return
+        }
+        if heavyComplete {
+            webView?.reload()
+            heavyPanel?.close()
+            return
+        }
+        heavyBusy = true
+        heavyAction?.title = "Interrompi"
+        heavyProgress?.isIndeterminate = true
+        heavyProgress?.startAnimation(nil)
+        Task {
+            let code = await runPreparation(heavy: true)
+            await MainActor.run {
+                heavyBusy = false
+                heavyComplete = code == 0
+                heavyProgress?.stopAnimation(nil)
+                heavyAction?.title = code == 0 ? "Aggiorna chat" : "Riprova"
+                if code != 0 {
+                    heavyStatus?.stringValue += "\n\nOperazione non completata. Premi Riprova: i file scaricati vengono conservati."
                 }
             }
         }
@@ -530,6 +651,13 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         alert.addButton(withTitle: "Annulla")
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
+}
+
+private struct ModelProgress: Decodable {
+    let phase: String
+    let message: String
+    let detail: String
+    let percent: Double?
 }
 
 private struct LocalSession {

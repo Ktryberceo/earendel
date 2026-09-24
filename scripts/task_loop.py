@@ -40,7 +40,7 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-24.7"
 MODULE_REVISION = hashlib.sha256(b"".join(
     Path(__file__).with_name(name).read_bytes()
-    for name in ("task_loop.py", "reasoning.py", "calculator.py")
+    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}

@@ -1,0 +1,7 @@
+EARENDEL_MODEL {"phase": "downloaded", "message": "Arc Light già scaricato.", "detail": "", "percent": null}
+EARENDEL_MODEL {"phase": "downloaded", "message": "Arc Medium già scaricato.", "detail": "", "percent": null}
+EARENDEL_MODEL {"phase": "downloaded", "message": "Documenti già scaricato.", "detail": "", "percent": null}
+EARENDEL_MODEL {"phase": "downloaded", "message": "Immagini già scaricato.", "detail": "", "percent": null}
+EARENDEL_MODEL {"phase": "loading", "message": "Carico Arc Medium in memoria…", "detail": "I download sono terminati. Preparo la prima risposta; non sto generando testo.", "percent": null}
+EARENDEL_MODEL {"phase": "loading", "message": "Carico Arc Light in memoria…", "detail": "I download sono terminati. Preparo la prima risposta; non sto generando testo.", "percent": null}
+EARENDEL_MODEL {"phase": "ready", "message": "Arc Light pronto. Arc Medium scaricato.", "detail": "Per contenere l’uso della memoria, Medium verrà caricato quando lo scegli.", "percent": 100}

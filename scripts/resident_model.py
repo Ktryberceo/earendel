@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Keep one chat model ready while the Earendel window is open.
+"""Remember selections and release pinned models when Earendel closes.
 
-The small model is loaded at open, with an empty request and no token.
-A photo uses the second slot, so the chat model stays. Choosing another
-chat model stops renewing the previous one. Closing the window returns
-the chat models to the normal five-minute idle timer instead of unloading
-a model Continue may still be using.
+Preloading is exclusively performed by first-launch preparation. Never reload
+an evicted model from a timer: that can queue behind a user's active generation.
 """
 
+import fcntl
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -110,26 +109,35 @@ def loaded_names():
     return [item.get("name") for item in payload.get("models") or [] if item.get("name")]
 
 
-def release_others(active):
-    """Drop the other chat models from the resident slot. Leave embedding and vision alone."""
+def dual_residency():
+    import subprocess
     try:
-        present = set(loaded_names())
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-        return
-    for model in others(active):
-        if model not in present:
-            continue
-        try:
-            soften(model)
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-            record(f"release failed {model}")
+        memory = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], timeout=5))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    if memory < 64 * 1024 ** 3 or os.environ.get("EARENDEL_MODEL_SLOTS", "2") == "1":
+        return False
+    # Avoid evicting Light to load Medium only to immediately evict Medium again.
+    # Free/inactive/speculative pages plus the existing model allocation estimate
+    # what startup can reuse. Ollama still makes the final admission decision.
+    try:
+        stats = subprocess.check_output(["vm_stat"], text=True, timeout=5)
+        page_size = int(re.search(r"page size of (\d+) bytes", stats).group(1))
+        pages = sum(int(re.search(r"Pages " + name + r":\s+(\d+)", stats).group(1))
+                    for name in ("free", "inactive", "speculative"))
+        with urllib.request.urlopen(OLLAMA_URL + "/api/ps", timeout=3) as response:
+            models = json.load(response).get("models", [])
+        reusable = sum(item.get("size", 0) for item in models
+                       if item.get("name") in CHAT_MODELS[:2])
+        return pages * page_size + reusable >= 34 * 1024 ** 3
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return False
 
 
 def note(model):
     if model not in CHAT_MODELS:
         return
     remember(model)
-    release_others(model)
     record(f"resident {model}")
 
 
@@ -160,33 +168,23 @@ def ensure_resident(model):
 
 
 def hold():
-    model = remembered()
-    try:
-        ensure_resident(model)
-        record(f"warm {model}")
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
-        record(f"warm failed {model} {type(error).__name__}")
-    missing = 0
-    while True:
-        time.sleep(HOLD_SECONDS)
-        if window_open():
-            missing = 0
-        else:
-            missing += 1
-            if missing >= 2:
-                break
-        model = remembered()
+    # A second window/setup must not start another lifecycle monitor.
+    with (support_dir() / "resident.lock").open("a") as lock:
         try:
-            ensure_resident(model)
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-            record(f"warm failed {model}")
-    for model in CHAT_MODELS:
-        try:
-            if model in set(loaded_names()):
-                soften(model)
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-            pass
-    record("released")
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        missing = 0
+        while missing < 2:
+            time.sleep(HOLD_SECONDS)
+            missing = 0 if window_open() else missing + 1
+        for model in CHAT_MODELS:
+            try:
+                if model in set(loaded_names()):
+                    soften(model)
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+                pass
+        record("released")
 
 
 def check():

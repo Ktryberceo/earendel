@@ -98,7 +98,7 @@ ensure_task_loop() {
     return 1
   fi
   local expected live
-  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join(p.with_name(n).read_bytes() for n in ("task_loop.py","reasoning.py","calculator.py"))).hexdigest())' "$script")"
+  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join(p.with_name(n).read_bytes() for n in ("task_loop.py","reasoning.py","calculator.py","resident_model.py"))).hexdigest())' "$script")"
   live="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
   if printf '%s' "$live" | python3 -c 'import json,sys
 try: value=json.load(sys.stdin)
@@ -351,22 +351,18 @@ ensure_ollama() {
   exit 1
 }
 
-pull_model() {
-  local name="$1"
-  local bin
-  bin="$(ollama_bin)"
-  if "$bin" show "$name" >/dev/null 2>&1; then
-    note "Già presente: ${name}"
-    return 0
-  fi
-  local free_kb
-  free_kb="$(df -Pk "$HOME" | awk 'END {print $4}')"
-  if [ "$free_kb" -lt 10485760 ]; then
-    note "Spazio insufficiente per ${name}: libera almeno 10 GB e riapri Earendel. Il download riprende."
-    return 1
-  fi
-  note "Scarico ${name}. È un file grande."
-  "$bin" pull "$name"
+prepare_models() {
+  # Retire the old timer before warming: older releases could reload a model
+  # while the user was chatting. Match only Python resident monitors.
+  python3 -B - <<'PYMONITOR'
+import os, signal, subprocess
+for line in subprocess.check_output(['ps', '-axo', 'pid=,command='], text=True).splitlines():
+    pid, _, command = line.strip().partition(' ')
+    if command.rstrip().endswith('/resident_model.py hold') and 'python' in command.lower():
+        try: os.kill(int(pid), signal.SIGTERM)
+        except ProcessLookupError: pass
+PYMONITOR
+  python3 -B "${SCRIPT_DIR}/prepare_models.py" startup
 }
 
 ensure_database() {
@@ -459,9 +455,7 @@ ensure_searxng_settings() {
 start_existing() {
   note "Earendel c'è già. Lo riaccendo."
   ensure_ollama
-  pull_model qwen3.5:9b
-  pull_model qwen3-embedding:4b
-  pull_model qwen3-vl:8b
+  prepare_models
   if [ -f "${ROOT}/docker-compose.yml" ]; then
     ensure_searxng_settings
     install_brand
@@ -576,7 +570,7 @@ install_support_scripts() {
   local dest="${ROOT}/scripts"
   local name source
   mkdir -p "$dest"
-  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py resident_model.py chat_context.py context_budget.py calculator.py reasoning.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
+  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py resident_model.py prepare_models.py chat_context.py context_budget.py calculator.py reasoning.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
     source=""
     if [ -f "${SCRIPT_DIR}/${name}" ]; then
       source="${SCRIPT_DIR}/${name}"
@@ -603,7 +597,19 @@ if [ ! -f "${ROOT}/.env" ] && command -v docker >/dev/null 2>&1; then
   fi
 fi
 
+if [ "${1:-}" = "--install-heavy" ]; then
+  if ! stack_ready; then
+    note "Apri la chat prima di installare Arc Heavy."
+    exit 1
+  fi
+  python3 -B "${SCRIPT_DIR}/prepare_models.py" heavy
+  pin_chat_models
+  note "EARENDEL_MODEL {\"phase\":\"ready\",\"message\":\"Arc Heavy disponibile.\",\"detail\":\"Premi Aggiorna chat per visualizzarlo nel menu dei modelli.\",\"percent\":100}"
+  exit 0
+fi
+
 if stack_ready; then
+  prepare_models
   note "Earendel è già acceso. Apro la chat."
   install_support_scripts
   ensure_task_loop
@@ -640,9 +646,7 @@ if [ ! -f "${ROOT}/docker-compose.yml" ]; then
 fi
 
 ensure_ollama
-pull_model qwen3.5:9b
-pull_model qwen3-embedding:4b
-pull_model qwen3-vl:8b
+prepare_models
 
 if [ ! -f "${ROOT}/.env" ]; then
   write_env "$name"

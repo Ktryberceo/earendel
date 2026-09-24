@@ -1,20 +1,22 @@
-# Earendel 0.1.11
+# Earendel 0.1.12
 
 Local chat on one Mac. The assistant is Arc. Ollama runs on the Mac, outside Docker, so it can use the GPU. Postgres, Qdrant, Open WebUI, and SearXNG run in Docker.
 
 This copy runs on a MacBook Pro with an M2 Max and 64 GB of memory. What you keep when you move machines is `data/` and the Docker volume `earendel_qdrant`, not the inference runtime.
 
-Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.11.
+Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.12.
 
-## First-launch delivery, 0.1.11
+## First-launch delivery, 0.1.12
 
 The Apple Silicon app includes a pinned, signed CPython 3.12.14 runtime from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20260901), including its licenses. The receiving Mac does not need Python, Homebrew, Xcode, or this repository. The archive is checked against a pinned SHA-256 before packaging.
 
-Setup downloads Light, embedding and vision models. Medium and Heavy are not mandatory downloads; existing installed models remain in the menu. The three initial weights observed here total 15.2 GB, excluding Docker, container images and data. Below 32 GiB RAM, setup requests an 8192-token context and one Ollama model slot; otherwise it keeps 32768 tokens and two slots. These are conservative configuration choices, not performance certification on every Mac. The chat filter uses the same context ceiling. An already running Ollama process keeps its startup limits until it is restarted; Earendel does not interrupt another application's inference to apply them.
+Setup checks and downloads Light, Medium, embedding and vision on every launch, including when the local services already respond. The four current weights total approximately 33 GB, excluding Docker images and data. Heavy is optional: choose **Earendel → Scarica Arc Heavy…** to download it with progress, interruption and retry. It is not preloaded by installation. Existing model files are reused.
+
+The preparation window distinguishes downloading, loading into memory, readiness and failure, with a retry button. Light and Medium are preloaded before chat on Macs with at least 64 GiB RAM and an estimated 34 GiB reusable for models; actual Ollama residency is checked before reporting both ready. Otherwise Light is kept ready and Medium loads when chosen. Below 32 GiB RAM, setup requests an 8192-token context and one model slot; otherwise 32768 tokens and two slots. These are conservative policies, not performance certification on every Mac. Ollama may evict a model for an image, Heavy, or other applications. No background timer reloads it during chat; the next explicit request can load it. An already running Ollama retains its startup limits until restarted.
 
 The app finishes setup before exposing the chat and reports failed configuration. Closing the window terminates the setup process group; completed components and Ollama's partial model downloads remain reusable. Docker authorization or installation already in progress may still require attention in macOS. Docker terms are accepted by the recipient in Docker's own window.
 
-Exact-calculation results update both saved content and the structured output displayed by the native window. The filter no longer prefills the answer while model tokens are still arriving. Calculations bypass web search, memory retrieval and tools; provider shutdown precedes the final saved and visible result. Titles use the question without an additional model generation. Automatic follow-up suggestions, tags and background memory review are disabled so they cannot occupy Ollama after the visible answer. Existing memories remain stored and readable; chat history is unchanged. Release evidence and remaining second-Mac checks are in [the delivery record](docs/release-0.1.11.md).
+Exact-calculation results update both saved content and the structured output displayed by the native window. The filter no longer prefills the answer while model tokens are still arriving. Calculations bypass web search, memory retrieval and tools; provider shutdown precedes the final saved and visible result. Titles use the question without an additional model generation. Automatic follow-up suggestions, tags and background memory review are disabled so they cannot occupy Ollama after the visible answer. Existing memories remain stored and readable; chat history is unchanged. Release evidence and remaining second-Mac checks are in [the delivery record](docs/release-0.1.12.md).
 
 ## Earendel identity
 
@@ -42,9 +44,9 @@ Build the file you send:
 ./scripts/build-mac-app.sh
 ```
 
-That writes `dist/Earendel-0.1.11.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `ISTRUZIONI.txt` contains the first test in Italian. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
+That writes `dist/Earendel-0.1.12.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `ISTRUZIONI.txt` contains the first test in Italian. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
 
-The double-click installs Docker and Ollama if they are missing, downloads Arc Light, `qwen3-embedding:4b` and `qwen3-vl:8b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
+The double-click installs Docker and Ollama if they are missing, downloads Arc Light, Arc Medium, `qwen3-embedding:4b` and `qwen3-vl:8b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
 
 On this Mac, where the chat is already running, the same double-click only opens it.
 
@@ -75,7 +77,7 @@ Postgres, Qdrant, and SearXNG have no published port. Open WebUI listens only on
 
 ## Memory
 
-Opening the window loads `qwen3.5:9b` with an empty request and keeps it loaded while the window is open. It does not generate a token on a timer. A photo can sit beside it. Choosing `qwen3.8:27b` or `qwen3.6:35b-coding` stops renewing the previous chat model. Closing the window returns those models to the five-minute idle timer, so a model still in use by Continue is not forced out. Context for the chat is 32768 tokens. A long history is not summarized and is not cut by guessed keywords. Only consecutive identical prose is collapsed, and the request says how many times it repeated. Code, tool exchanges, and images stay as they are. If the request still does not fit, Earendel refuses it in words and leaves the saved chat whole. Without a cap, a small Qwen model loaded a 256k window and reserved about 42 GB on this Mac.
+Opening the window preloads Light and, when the memory check permits, Medium with empty requests. Actual residency is checked before the preparation screen reports success. Chat requests pin their model while the window is open, but Ollama can evict it when other models need memory. No timer reloads an evicted model during conversation. The lifecycle monitor returns loaded chat models to the five-minute idle timer after the window closes. Context follows the 8192/32768 startup profile. A long history is not summarized and is not cut by guessed keywords. Only consecutive identical prose is collapsed, and the request says how many times it repeated. Code, tool exchanges, and images stay as they are. If the request still does not fit, Earendel refuses it in words and leaves the saved chat whole. Without a cap, a small Qwen model loaded a 256k window and reserved about 42 GB on this Mac.
 
 ```bash
 ./scripts/install-ollama-limits.sh

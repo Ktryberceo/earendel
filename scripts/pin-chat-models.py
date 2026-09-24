@@ -160,6 +160,7 @@ def model_body(model_id, active, with_files):
         # every attached file.
         params = {
             "num_ctx": CHAT_NUM_CTX,
+            "keep_alive": -1,
             "compact_token_threshold": COMPACT_AT,
             "function_calling": "native",
         }

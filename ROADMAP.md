@@ -3,10 +3,12 @@
 ## First launch on a second Mac
 
 - [x] Bundle Python and stop requiring a developer environment.
-- [x] Make Medium and Heavy optional at first launch, with installed models kept available.
+- [x] Download Light and Medium automatically; provide an optional Heavy download in the native menu.
+- [x] Show download/loading/readiness/errors; adapt dual residency to available memory without background preloads.
 - [x] Match the prompt budget to the startup memory profile.
 - [x] Stop the setup process group when the window closes; retain resumable downloads.
 - [x] Verify the final signed/notarized 0.1.11 ZIP outside the repository, including three reopenings and no post-answer tasks.
+- [x] Verify the signed/notarized 0.1.12 ZIP outside the repository, including bundled-script tests, native Stop, three reopenings and real Light/Medium responses.
 - [ ] On the receiving Mac: first install, first answer, Stop, history and three reopenings.
 - [ ] Next bounded task: PDF, image and real file download on the receiving Mac.
 

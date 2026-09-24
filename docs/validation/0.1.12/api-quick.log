@@ -1,0 +1,13 @@
+{"case": "it-number", "passed": true, "total_s": 1.566, "first_text_s": 1.52, "content": "42"}
+{"case": "en-word", "passed": true, "total_s": 1.323, "first_text_s": 1.301, "content": "BLUE"}
+{"case": "arithmetic", "passed": true, "total_s": 0.866, "first_text_s": 0.797, "content": "391"}
+{"case": "json", "passed": true, "total_s": 1.888, "first_text_s": 1.835, "content": "{\"ok\":true}"}
+{"case": "unknown", "passed": true, "total_s": 1.518, "first_text_s": 1.403, "content": "NON DISPONIBILE"}
+{"case": "negation", "passed": true, "total_s": 1.386, "first_text_s": 1.363, "content": "OK"}
+{"case": "code", "passed": true, "total_s": 1.739, "first_text_s": 1.693, "content": "ovest"}
+{"case": "instruction-end", "passed": true, "total_s": 1.417, "first_text_s": 1.4, "content": "verde"}
+{"case": "english-negation", "passed": true, "total_s": 1.802, "first_text_s": 1.78, "content": "READY"}
+{"case": "accent", "passed": true, "total_s": 1.423, "first_text_s": 1.351, "content": "città"}
+{"case": "loop-sum", "passed": true, "total_s": 1.447, "first_text_s": 1.409, "content": "12"}
+{"case": "linear-fn", "passed": true, "total_s": 0.791, "first_text_s": 0.738, "content": "22"}
+{"cases": 12, "passed": 12, "median_s": 1.435}

@@ -1,0 +1,111 @@
+"""Download the first-launch models and report honest, machine-readable progress.
+
+Ollama owns partial blobs and resumes them on the next pull. Only startup warms
+models; optional Heavy installation never competes with a chat for inference.
+"""
+import json
+import shutil
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import resident_model as resident
+
+LIGHT, MEDIUM, HEAVY = resident.CHAT_MODELS
+REQUIRED = (LIGHT, MEDIUM, "qwen3-embedding:4b", "qwen3-vl:8b")
+LABELS = {LIGHT: "Arc Light", MEDIUM: "Arc Medium", HEAVY: "Arc Heavy",
+          REQUIRED[2]: "Documenti", REQUIRED[3]: "Immagini"}
+# Rounded-up sizes of the current weights, plus a separate working-space reserve.
+SIZES = dict(zip((*REQUIRED, HEAVY), (6.7, 17.8, 2.6, 6.2, 22.7)))
+
+
+def report(phase, message, detail="", percent=None):
+    print("EARENDEL_MODEL " + json.dumps(dict(phase=phase, message=message,
+          detail=detail, percent=percent), ensure_ascii=False), flush=True)
+
+
+def installed():
+    with urllib.request.urlopen(resident.OLLAMA_URL + "/api/tags", timeout=10) as response:
+        return {item.get("name") for item in json.load(response).get("models", [])}
+
+
+def pull(model):
+    label = LABELS[model]
+    if model in installed():
+        report("downloaded", f"Download già completato: {label}.")
+        return
+    # Re-evaluate each model, including after a failed or interrupted installation.
+    needed = int((SIZES[model] + 5) * 1_000_000_000)
+    if shutil.disk_usage(Path.home()).free < needed:
+        raise RuntimeError(f"Spazio insufficiente per {label}. Servono circa {needed / 1e9:.0f} GB liberi; "
+                           "libera spazio e premi Riprova. I dati già scaricati vengono riutilizzati.")
+    report("downloading", f"Scarico {label}…", "La prima preparazione richiede Internet. Il tempo dipende dalla connessione.")
+    request = urllib.request.Request(resident.OLLAMA_URL + "/api/pull",
+        data=json.dumps({"model": model, "stream": True}).encode(),
+        headers={"Content-Type": "application/json"})
+    success, last = False, 0.0
+    with urllib.request.urlopen(request, timeout=120) as response:
+        for line in response:
+            event = json.loads(line)
+            if event.get("error"):
+                raise RuntimeError(f"Download di {label} non riuscito: {event['error']}")
+            if event.get("status") == "success":
+                success = True
+            total, completed = event.get("total", 0), event.get("completed", 0)
+            now = time.monotonic()
+            if now - last >= 0.5 or success:
+                percent = min(100, max(0, 100 * completed / total)) if total else None
+                detail = (f"Parte corrente: {completed / 1e9:.2f} / {total / 1e9:.2f} GB"
+                          if total else "Verifica e installazione dei file scaricati…")
+                report("downloading", f"Scarico {label}…", detail, percent)
+                last = now
+    if not success or model not in installed():
+        raise RuntimeError(f"Download di {label} incompleto. Premi Riprova per riprenderlo.")
+    report("downloaded", f"Download completato: {label}.")
+
+
+def prepare():
+    for model in REQUIRED:
+        pull(model)
+    dual = resident.dual_residency()
+    medium_error = False
+    # Light is last: if Ollama only has one usable slot, the default chat wins.
+    for model in ((MEDIUM, LIGHT) if dual else (LIGHT,)):
+        report("loading", f"Carico {LABELS[model]} in memoria…",
+               "I download sono terminati. Preparo la prima risposta; non sto generando testo.")
+        try:
+            resident.warm(model)
+        except Exception:
+            if model == LIGHT:
+                raise RuntimeError("Arc Light non si è caricato. Controlla Ollama e premi Riprova.") from None
+            medium_error = True
+    loaded = set(resident.loaded_names())
+    if LIGHT not in loaded:
+        raise RuntimeError("Arc Light non risulta pronto. Controlla Ollama e premi Riprova.")
+    if dual and not medium_error and MEDIUM in loaded:
+        report("ready", "Arc Light e Arc Medium pronti.", "Entrambi sono scaricati e caricati in memoria.", 100)
+    else:
+        report("ready", "Arc Light pronto. Arc Medium scaricato.",
+               ("Medium non è pronto in questo avvio. Verrà caricato quando lo scegli." if medium_error else
+                "La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli."), 100)
+
+
+def main():
+    try:
+        if sys.argv[1:] == ["heavy"]:
+            pull(HEAVY)
+            report("installed", "Arc Heavy scaricato.", "Aggiorno il menu dei modelli. Non lo carico in memoria.")
+        elif sys.argv[1:] == ["startup"]:
+            prepare()
+        else:
+            raise RuntimeError("Uso: prepare_models.py startup|heavy")
+        return 0
+    except Exception as error:
+        report("error", "Preparazione dei modelli interrotta.", str(error))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

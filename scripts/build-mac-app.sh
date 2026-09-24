@@ -25,6 +25,7 @@ cp scripts/pin-chat-models.py "${APP}/Contents/Resources/pin-chat-models.py"
 cp scripts/write_file_tool.py "${APP}/Contents/Resources/write_file_tool.py"
 cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"
 cp scripts/task_loop.py "${APP}/Contents/Resources/task_loop.py"
+cp scripts/prepare_models.py "${APP}/Contents/Resources/prepare_models.py"
 cp scripts/resident_model.py "${APP}/Contents/Resources/resident_model.py"
 cp scripts/chat_context.py "${APP}/Contents/Resources/chat_context.py"
 cp scripts/context_budget.py "${APP}/Contents/Resources/context_budget.py"
@@ -67,6 +68,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
 
 required=(
   resident_model.py
+  prepare_models.py
   chat_context.py
   context_budget.py
   calculator.py

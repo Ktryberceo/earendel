@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## 0.1.12 - 2026-09-24
+
+- Download Light and Medium automatically, with document/image models, on both fresh installs and launches with services already running. Heavy stays optional and can be downloaded from the native app menu, interrupted, and retried.
+- Show structured download progress, memory loading, actual readiness and recoverable errors. Preserve partial model downloads and verify installed state before continuing.
+- Preload Light and Medium where memory permits, verify real Ollama residency, and fall back visibly to Light when it does not. Keep chat models resident with explicit request parameters. Remove periodic preloads and model-switch side requests that could compete with chat inference.
+- Include the resident policy in the module revision so upgrades do not keep running the old policy from an earlier bundle.
+
 ## 0.1.11 - 2026-09-24
 
 - Include a pinned and signed CPython runtime; a receiving Mac no longer needs a developer Python installation.
