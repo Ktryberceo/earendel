@@ -250,8 +250,9 @@ def budget_source():
     calculator = CALCULATOR_PATH.read_text(encoding="utf-8")
     reasoning = REASONING_PATH.read_text(encoding="utf-8")
     budget = BUDGET_PATH.read_text(encoding="utf-8")
+    budget = budget.replace("CHAT_NUM_CTX = 32768", f"CHAT_NUM_CTX = {CHAT_NUM_CTX}", 1)
     reasoning = reasoning.replace("from calculator import answer_matches, extract\n", "", 1)
-    budget = budget.replace("from reasoning import apply_request\n", "", 1)
+    budget = budget.replace("from reasoning import _text_of, apply_request, choose\n", "", 1)
     return calculator + "\n" + reasoning + "\n" + budget
 
 
@@ -390,7 +391,7 @@ def ensure_suggestions(token):
 def enable_memory():
     sql = """
 UPDATE config SET value = 'true'::json WHERE key = 'memories.enable';
-UPDATE config SET value = 'true'::json WHERE key = 'memories.background_review.enable';
+UPDATE config SET value = 'false'::json WHERE key = 'memories.background_review.enable';
 UPDATE config SET value = '5'::json WHERE key = 'memories.review_interval_turns';
 UPDATE "user"
    SET settings = jsonb_set(
@@ -506,6 +507,11 @@ def main():
     if not token:
         return 1
     failed = False
+    names = ollama_names()
+    available = [name for name in CHAT_MODELS if name in names]
+    if not available:
+        print("Nessun modello della chat è installato. Riapri Earendel per completare il download.", file=sys.stderr)
+        return 1
 
     request(
         "POST",
@@ -517,9 +523,9 @@ def main():
         "POST",
         f"{CHAT_URL}/api/v1/configs/models",
         {
-            "DEFAULT_MODELS": DEFAULT_MODEL,
-            "DEFAULT_PINNED_MODELS": ",".join(CHAT_MODELS),
-            "MODEL_ORDER_LIST": list(CHAT_MODELS),
+            "DEFAULT_MODELS": available[0],
+            "DEFAULT_PINNED_MODELS": ",".join(available),
+            "MODEL_ORDER_LIST": available,
             "DEFAULT_MODEL_METADATA": {},
             "DEFAULT_MODEL_PARAMS": {"num_ctx": CHAT_NUM_CTX, "compact_token_threshold": COMPACT_AT},
         },
@@ -540,12 +546,8 @@ def main():
         failed = True
     if not ensure_retrieval_config(token):
         failed = True
-    names = ollama_names()
-    for name in CHAT_MODELS:
-        if name not in names:
-            names.append(name)
-    chosen = set(CHAT_MODELS)
-    for name in names:
+    chosen = set(available)
+    for name in dict.fromkeys([*names, *CHAT_MODELS]):
         ensure(token, existing, name, name in chosen, with_files)
     for name in RETIRED_MODELS:
         if name in existing:

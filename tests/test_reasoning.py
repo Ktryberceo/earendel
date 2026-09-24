@@ -60,6 +60,15 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(model_answer_passes(MEASURED_EXPRESSION, "55"))
         self.assertFalse(model_answer_passes("Calcola il totale.", "10"))
         self.assertFalse(model_answer_passes("1 / 0", "0"))
+        sent = {
+            "messages": [{"role": "system", "content": "Sei Arc su questo Mac."}],
+            "user_message": {"role": "user", "content": "17 × 23?"},
+        }
+        from reasoning import latest_user_text
+
+        question = latest_user_text(sent)
+        self.assertEqual(choose(question).verified, "391")
+        self.assertFalse(model_answer_passes(question, "403"))
         late = resolution(
             {"kind": "calculation", "verified": "55", "deadline": time.monotonic() - 1},
             "",
@@ -68,6 +77,14 @@ class PolicyTests(unittest.TestCase):
         )
         self.assertEqual(late["text"], "55")
         self.assertFalse(late["accept"])
+        early = resolution(
+            {"kind": "calculation", "verified": "24", "deadline": time.monotonic() + 20},
+            "",
+            False,
+            time.monotonic(),
+        )
+        self.assertEqual(early["text"], "")
+        self.assertTrue(early["wait"])
 
     def test_unverified_calculation_is_a_failure(self):
         turn = {"kind": "calculation", "verified": "", "deadline": time.monotonic() + 20}
@@ -125,6 +142,8 @@ class OutcomeTests(unittest.IsolatedAsyncioTestCase):
                 return 200, {}, json.dumps(self.chat(content, done)).encode()
             if str(path).endswith("/stop"):
                 return 200, {}, b'{"status": true}'
+            if str(path).endswith("/event"):
+                return 200, {}, b'true'
             if method == "POST" and "/api/v1/chats/" in path:
                 return 200, {}, b'{"status": true}'
             return 200, {}, b'{"status": true}'

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## 0.1.11 - 2026-09-24
+
+- Include a pinned and signed CPython runtime; a receiving Mac no longer needs a developer Python installation.
+- Download only Light, embedding and vision at first launch; show installed chat models only. Use a smaller context and one model slot below 32 GiB RAM.
+- Finish setup before showing the chat, preserve developer checkouts when reusing a running stack, and stop setup downloads on window close. Reopening retries incomplete setup. Parse DMG mount paths with spaces correctly. Leave Docker terms to the recipient.
+- Correct the empty/duplicated arithmetic response: keep visible structured output and saved text consistent, publish completed results to the window, and avoid pre-filling an active stream. Serialize provider shutdown before the final result, bypass unnecessary search/memory/tool work for arithmetic, and use the question as the initial title.
+- Disable automatic follow-up, tag and title generations and background memory review. A native reopening test found a post-answer generation occupying Ollama for nearly three minutes and causing the next short request to time out. Existing memories and chat history are retained.
+- Add a repeatable notarization/stapling and final-ZIP packaging command. Never silently fall back to ad-hoc signing for a distributable build.
+
+- Record which creative capabilities are already on this Mac and which are still absent from the running chat. Homebrew FFmpeg 9.0.2 can edit and encode, including VideoToolbox, and cannot draw text; `rsvg-convert` can. A four-second proof reel decoded cleanly. Stopping FFmpeg left a playable file shorter than the request. Open WebUI 0.11.4 is the newest release and was not upgraded. No media job was added to the installed app.
+
 - Choose reasoning from the request. Extraction and a tool action do not open a trace; analysis does, with a time limit, a progress line, and a cancellation that stops the work. Exact arithmetic is evaluated by a deterministic calculator, and a number that does not match that result is not accepted. A failed or expired request is reported as such.
 
 - Add an Italian product plan for eight prioritized creative capabilities, including prerequisites, proposed tools/skills, completion criteria and compatibility checks for replacing Light/Medium/Heavy chat models. Link the plan from the README and roadmap; implementation remains pending.

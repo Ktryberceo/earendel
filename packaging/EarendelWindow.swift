@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        chat.stopSetup()
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/stop")!)
         request.httpMethod = "POST"
         request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
@@ -106,6 +107,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let root = NSView()
     private var lines: [String] = ["Ciao.", "Preparo Earendel su questo Mac."]
     private var navigationFailures = 0
+    private var setupProcess: Process?
+
+    func stopSetup() {
+        if let process = setupProcess, process.isRunning { process.terminate() }
+    }
 
     override init() {
         window = NSWindow(
@@ -140,10 +146,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     private func prepare() async {
-        if await chatIsUp() {
-            let session = await localSession()
-            await MainActor.run { showChat(session: session) }
-        }
+        // Finish setup before showing a chat that may still carry old filters.
         let code = await runSetup()
         let waiting = await MainActor.run { webView == nil }
         guard waiting else { return }
@@ -174,11 +177,14 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             return 1
         }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = [script.path]
+        guard let resources = Bundle.main.resourceURL else { return 1 }
+        process.executableURL = resources.appendingPathComponent("python/bin/python3")
+        process.arguments = ["-I", "-B", resources.appendingPathComponent("setup-runner.py").path, script.path]
+        setupProcess = process
         var environment = ProcessInfo.processInfo.environment
         environment["EARENDEL_WINDOW"] = "1"
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        environment["PATH"] = resources.appendingPathComponent("python/bin").path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
         if environment["EARENDEL_ROOT"] == nil {
             environment["EARENDEL_ROOT"] = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/Earendel").path
@@ -697,6 +703,10 @@ private func runBackup() -> String {
     var environment = ProcessInfo.processInfo.environment
     environment["EARENDEL_ROOT"] = root
     environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (environment["PATH"] ?? "")
+    if let resources = Bundle.main.resourceURL {
+        environment["PATH"] = resources.appendingPathComponent("python/bin").path + ":" + environment["PATH"]!
+    }
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
     process.environment = environment
     let pipe = Pipe()
     process.standardOutput = pipe

@@ -37,8 +37,11 @@ COMPLETION_TIMEOUT = 300
 HEALTH_TIMEOUT = 2
 POLL_FIRST = 0.4
 POLL_MAX = 2.0
-MODULE_VERSION = "2026-09-24.6"
-MODULE_REVISION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+MODULE_VERSION = "2026-09-24.7"
+MODULE_REVISION = hashlib.sha256(b"".join(
+    Path(__file__).with_name(name).read_bytes()
+    for name in ("task_loop.py", "reasoning.py", "calculator.py")
+)).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
 MODULE_PATH = "/earendel/task-loop"
@@ -445,6 +448,14 @@ def prepare_completion(raw):
         return raw
     if not isinstance(body, dict):
         return raw
+    # Auxiliary generations can continue for minutes after the visible answer,
+    # occupying Ollama's single generation slot across window reopenings.
+    background = body.get("background_tasks")
+    body["background_tasks"] = {
+        **(background if isinstance(background, dict) else {}),
+        "title_generation": False, "follow_up_generation": False,
+        "tags_generation": False,
+    }
     apply_request(body)
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
@@ -476,6 +487,9 @@ async def declare_message(chat_id, message_id, headers, text):
     message["content"] = text
     message["done"] = True
     message["error"] = None
+    output = [{"id": message_id, "type": "message", "role": "assistant",
+               "status": "completed", "content": [{"type": "output_text", "text": text}]}]
+    message["output"] = output
     body = json.dumps({"chat": chat}, ensure_ascii=False).encode("utf-8")
     status, _response_headers, _raw = await exchange(
         "POST",
@@ -484,7 +498,21 @@ async def declare_message(chat_id, message_id, headers, text):
         body,
         timeout=CHAT_TIMEOUT,
     )
-    return status == 200
+    if status != 200:
+        return False
+    # A database update alone never reaches the open WKWebView. Publish the
+    # authoritative result through Open WebUI's authenticated event endpoint.
+    event = {"type": "chat:completion", "data": {
+        "content": text, "output": output, "done": True,
+    }}
+    status, _, result = await exchange(
+        "POST",
+        f"/api/v1/chats/{urllib.parse.quote(chat_id, safe='')}/messages/{urllib.parse.quote(message_id, safe='')}/event",
+        {**headers, "content-type": "application/json"},
+        json.dumps(event, ensure_ascii=False).encode(),
+        timeout=CHAT_TIMEOUT,
+    )
+    return status == 200 and result.strip() == b"true"
 
 
 async def apply_decision(turn, headers, chat_id, message_id, message, decided):
@@ -493,12 +521,16 @@ async def apply_decision(turn, headers, chat_id, message_id, message, decided):
         prose, _closed = prose_of(message)
     text = decided.get("text") or ""
     outcome = decided.get("outcome") or ""
-    replace = bool(decided.get("replaced")) or outcome in ("scaduta", "fallita", "annullata")
-    if outcome == "risposta" and decided.get("accept") and prose == text:
+    calculation = turn.get("kind") == "calculation"
+    replace = calculation or bool(decided.get("replaced")) or outcome in ("scaduta", "fallita", "annullata")
+    if not calculation and outcome == "risposta" and decided.get("accept") and prose == text:
         replace = False
     if replace or (text and prose != text and not decided.get("accept")):
-        await stop_provider(turn)
-        await declare_message(chat_id, message_id, headers, text)
+        stopped = await stop_provider(turn)
+        published = stopped and await declare_message(chat_id, message_id, headers, text)
+        if not published:
+            outcome = "fallita"
+            text = "Non sono riuscito ad aggiornare la risposta. Riprova in una nuova chat."
         if outcome != "risposta":
             turn["cancelled"] = True
     turn["outcome"] = outcome
@@ -506,7 +538,7 @@ async def apply_decision(turn, headers, chat_id, message_id, message, decided):
     turn["notice"] = "" if outcome == "risposta" else text
     turn["settled"] = True
     remember(turn)
-    return True
+    return outcome == decided.get("outcome")
 
 
 def note_phase(turn, message, prose):
@@ -596,11 +628,6 @@ async def recall(body, headers, chat_id, message_id, model, turn):
         record(step_line(chat_id, model, step, view, action, message_id, started))
 
     try:
-        if turn.get("kind") == "calculation" and not turn.get("verified"):
-            decided = resolution(turn, "", False, time.monotonic())
-            await apply_decision(turn, auth, chat_id, message_id, None, decided)
-            line(1, empty_view(), "fallita")
-            return
         for step in range(1, STEP_CEILING + 1):
             if turn.get("cancelled"):
                 line(step, empty_view(), "stop")

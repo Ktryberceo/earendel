@@ -4,6 +4,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 VERSION="$(tr -d '[:space:]' < VERSION)"
+IDENTITY="Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)"
+if ! security find-identity -v -p codesigning | grep -F -q "$IDENTITY"; then
+  echo "Developer ID signing identity missing; no distributable package was created." >&2
+  exit 1
+fi
 DIST="${EARENDEL_DIST_DIR:-dist}"
 mkdir -p "$DIST"
 BUILD="$(mktemp -d "${DIST}/.build-XXXXXX")"
@@ -14,6 +19,8 @@ mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 
 cp docker-compose.yml "${APP}/Contents/Resources/docker-compose.yml"
 cp scripts/mac-setup.sh "${APP}/Contents/Resources/mac-setup.sh"
+cp scripts/setup-runner.py "${APP}/Contents/Resources/setup-runner.py"
+bash scripts/bundle-python.sh "${APP}/Contents/Resources" "$IDENTITY"
 cp scripts/pin-chat-models.py "${APP}/Contents/Resources/pin-chat-models.py"
 cp scripts/write_file_tool.py "${APP}/Contents/Resources/write_file_tool.py"
 cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"
@@ -75,6 +82,8 @@ required=(
   write_file_tool.py
   see_image_filter.py
   loader.js
+  setup-runner.py
+  python/bin/python3
   docker-compose.yml
   AppIcon.icns
 )
@@ -89,12 +98,8 @@ chmod 755 "${APP}/Contents/MacOS/Earendel" \
   "${APP}/Contents/Resources/mac-setup.sh" \
   "${APP}/Contents/Resources/install-ollama-limits.sh"
 
-IDENTITY="Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)"
-if security find-identity -v -p codesigning | grep -F -q "$IDENTITY"; then
-  codesign --force --options runtime --sign "$IDENTITY" "${APP}"
-else
-  codesign --force --deep --sign - "${APP}"
-fi
+codesign --force --timestamp --options runtime --sign "$IDENTITY" "${APP}"
+codesign --verify --deep --strict "$APP"
 
 mkdir -p "$STAGE"
 cp -R "$APP" "${STAGE}/Earendel.app"

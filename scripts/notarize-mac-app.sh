@@ -1,0 +1,32 @@
+#!/bin/bash
+# Notarize the built app, staple it, and regenerate the ZIP users receive.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dist="${1:-dist}"
+version="$(tr -d '[:space:]' < VERSION)"
+profile="${EARENDEL_NOTARY_PROFILE:-aegis-notary}"
+app="${dist}/Earendel.app"
+codesign --verify --deep --strict "$app"
+work="$(mktemp -d "${dist}/.notary-XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+ditto -c -k --keepParent "$app" "$work/submit.zip"
+xcrun notarytool submit "$work/submit.zip" --keychain-profile "$profile" --wait --output-format json > "${dist}/notarization-${version}.json"
+python3 - "${dist}/notarization-${version}.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    result = json.load(f)
+print(result)
+if result.get('status') != 'Accepted':
+    raise SystemExit('Notarization was not accepted; no delivery ZIP regenerated')
+PY
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+codesign --verify --deep --strict "$app"
+spctl --assess --type execute --verbose=2 "$app"
+mkdir "$work/Earendel-${version}"
+ditto "$app" "$work/Earendel-${version}/Earendel.app"
+cp packaging/ISTRUZIONI.txt "$work/Earendel-${version}/"
+ditto -c -k --keepParent "$work/Earendel-${version}" "$work/Earendel-${version}.zip"
+mv "$work/Earendel-${version}.zip" "${dist}/Earendel-${version}.zip"
+shasum -a 256 "${dist}/Earendel-${version}.zip" > "${dist}/Earendel-${version}.zip.sha256"
+echo "${dist}/Earendel-${version}.zip"

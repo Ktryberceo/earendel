@@ -1,16 +1,26 @@
-# Earendel 0.1.10
+# Earendel 0.1.11
 
 Local chat on one Mac. The assistant is Arc. Ollama runs on the Mac, outside Docker, so it can use the GPU. Postgres, Qdrant, Open WebUI, and SearXNG run in Docker.
 
 This copy runs on a MacBook Pro with an M2 Max and 64 GB of memory. What you keep when you move machines is `data/` and the Docker volume `earendel_qdrant`, not the inference runtime.
 
-Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.10.
+Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.11.
+
+## First-launch delivery, 0.1.11
+
+The Apple Silicon app includes a pinned, signed CPython 3.12.14 runtime from [Astral python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20260901), including its licenses. The receiving Mac does not need Python, Homebrew, Xcode, or this repository. The archive is checked against a pinned SHA-256 before packaging.
+
+Setup downloads Light, embedding and vision models. Medium and Heavy are not mandatory downloads; existing installed models remain in the menu. The three initial weights observed here total 15.2 GB, excluding Docker, container images and data. Below 32 GiB RAM, setup requests an 8192-token context and one Ollama model slot; otherwise it keeps 32768 tokens and two slots. These are conservative configuration choices, not performance certification on every Mac. The chat filter uses the same context ceiling. An already running Ollama process keeps its startup limits until it is restarted; Earendel does not interrupt another application's inference to apply them.
+
+The app finishes setup before exposing the chat and reports failed configuration. Closing the window terminates the setup process group; completed components and Ollama's partial model downloads remain reusable. Docker authorization or installation already in progress may still require attention in macOS. Docker terms are accepted by the recipient in Docker's own window.
+
+Exact-calculation results update both saved content and the structured output displayed by the native window. The filter no longer prefills the answer while model tokens are still arriving. Calculations bypass web search, memory retrieval and tools; provider shutdown precedes the final saved and visible result. Titles use the question without an additional model generation. Automatic follow-up suggestions, tags and background memory review are disabled so they cannot occupy Ollama after the visible answer. Existing memories remain stored and readable; chat history is unchanged. Release evidence and remaining second-Mac checks are in [the delivery record](docs/release-0.1.11.md).
 
 ## Earendel identity
 
 Earendel's final logo is the **asymmetric wave**, with a lowercase `earendel` wordmark and a Night/Ice/Paper palette. The [final identity kit](assets/brand/final/README.md), revision `final-1`, contains SVG masters, transparent PNGs, one-color alternatives, app-icon artwork and usage guidance. The [initial pre-beta kit](assets/brand/pre-beta/README.md) records the earlier app integration. The final kit is delivered separately; `packaging/brand/` has not been regenerated from it yet. Formray's company identity remains distinct from Earendel's product identity.
 
-## What 0.1.9 does
+## Historical behavior in 0.1.9
 
 The chat models are Arc Light (`qwen3.5:9b`), Arc Medium (`qwen3.8:27b`), and Arc Heavy (`qwen3.6:35b-coding`). `qwen3.5:4b` is not in the menu. Arc Light answers without a thinking trace, so a short reply stays quick. Medium and Heavy keep the trace: on Light, `(8 + 14) * 5 / 2` came back wrong, and the same question was `55` only after the trace. An attached document is read as the extracted text. The sample PDF answered `48291`. A request that still does not fit is refused in words. The saved chat is not cut.
 
@@ -32,9 +42,9 @@ Build the file you send:
 ./scripts/build-mac-app.sh
 ```
 
-That writes `dist/Earendel-0.1.10.zip`. The app is signed with the Developer ID of the Disctale team (`G82L8GHKMW`). Apple prints that certificate as Giuseppe Albrizio. On the other Mac, open the zip and double-click Earendel. The first time, macOS may refuse an app that arrived by AirDrop or Messages: right-click Earendel, then Open. `ISTRUZIONI.txt` inside the zip says the same thing, in Italian.
+That writes `dist/Earendel-0.1.11.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `ISTRUZIONI.txt` contains the first test in Italian. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
 
-The double-click installs Docker and Ollama if they are missing, downloads the chat models and `qwen3-embedding:4b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
+The double-click installs Docker and Ollama if they are missing, downloads Arc Light, `qwen3-embedding:4b` and `qwen3-vl:8b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
 
 On this Mac, where the chat is already running, the same double-click only opens it.
 
@@ -100,7 +110,7 @@ That copies `continue/config.yaml` to `~/.continue/config.yaml` when that file d
 
 `./scripts/backup.sh` pauses the chat, copies it, and opens it again. The archive holds a Postgres dump, a JSON export of the chats, the uploaded files, and the Qdrant volume. Ollama's models stay in `~/.ollama`. `.env` stays in this folder. The archive is checked for links and unsafe paths before it is unpacked.
 
-Archives go to `~/Library/Application Support/Earendel/backups`. The key is `backup.key` in the parent of that folder, mode 600. Both stay out of git. Fourteen archives are kept. GnuPG writes the archive; Python 3 runs the task module and the checks. Neither is bundled in the app. On another Mac, copy the archive and the key yourself. Earendel does not export the key. Losing the Mac without a copy of both means the archive cannot be opened.
+Archives go to `~/Library/Application Support/Earendel/backups`. The key is `backup.key` in the parent of that folder, mode 600. Both stay out of git. Fourteen archives are kept. GnuPG writes the archive and remains a separate dependency. Python 3 runs the task module and the checks; it is now bundled in the app. On another Mac, copy the archive and the key yourself. Earendel does not export the key. Losing the Mac without a copy of both means the archive cannot be opened.
 
 `./scripts/restore.sh --yes` replaces the chat, the documents, and the database with an archive. With no path, it uses the newest one. It takes a safety copy first.
 
@@ -112,7 +122,7 @@ Archives go to `~/Library/Application Support/Earendel/backups`. The key is `bac
 
 The [creative capability plan](docs/creative-capabilities.md) defines eight future capabilities in delivery order, from editing existing materials to generating new scenes, with shared infrastructure and compatibility checks when replacing Arc's chat models.
 
-Video creation is planned in two stages: local editing and animation of existing photos/clips with text and music, then optional generation of new scenes with a dedicated video model. Editing does not require a generative video model. See the [video capability design and skill specifications](docs/video-capabilities.md) and [roadmap](ROADMAP.md). These documents do not install tools or enable video creation in Arc.
+Video creation is planned in two stages: local editing and animation of existing photos/clips with text and music, then optional generation of new scenes with a dedicated video model. Editing does not require a generative video model. A 24 September 2026 audit found FFmpeg and `rsvg-convert` already on this Mac, and found no media project in the running chat. See the [capability audit](docs/capability-audit.md), the [video capability design](docs/video-capabilities.md) and the [roadmap](ROADMAP.md). These documents do not enable video creation in Arc.
 
 Jev (TypeSafe, September 2026) is a cloud classifier. Revisit it only if a short piece of text is allowed to leave the machine.
 

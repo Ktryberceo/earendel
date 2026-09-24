@@ -9,6 +9,9 @@ export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PA
 export PYTHONDONTWRITEBYTECODE=1
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -x "${SCRIPT_DIR}/python/bin/python3" ]; then
+  export PATH="${SCRIPT_DIR}/python/bin:${PATH}"
+fi
 ROOT="${EARENDEL_ROOT:-}"
 if [ -z "$ROOT" ]; then
   if [ -f "${SCRIPT_DIR}/../docker-compose.yml" ]; then
@@ -34,8 +37,16 @@ if [ "$(uname -s)" != "Darwin" ]; then
   note "Earendel, in questa versione, si installa su un Mac."
   exit 1
 fi
+if [ "$(uname -m)" != "arm64" ]; then
+  note "Questa versione di Earendel richiede un Mac con chip Apple Silicon."
+  exit 1
+fi
+if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 14 ]; then
+  note "Questa versione richiede macOS 14 o successivo e una versione compatibile di Docker Desktop."
+  exit 1
+fi
 
-if ! command -v python3 >/dev/null 2>&1; then
+if ! python3 -B -c 'import asyncio, ssl; import sys; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; then
   note "Manca Python 3. La chat su questo Mac ne ha bisogno."
   exit 1
 fi
@@ -43,6 +54,13 @@ fi
 note "Ciao."
 note "Preparo Earendel su questo Mac. La prima volta può volerci un po'."
 note "Lascia questa finestra aperta."
+memory_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+if [ "$memory_gb" -lt 32 ]; then
+  export EARENDEL_NUM_CTX=8192 EARENDEL_MODEL_SLOTS=1
+  note "Uso un contesto più breve e un modello alla volta per contenere la memoria."
+else
+  export EARENDEL_NUM_CTX=32768 EARENDEL_MODEL_SLOTS=2
+fi
 
 chat_is_up() {
   curl -sf -o /dev/null --max-time 3 "${CHAT_URL}/"
@@ -60,7 +78,7 @@ ollama_is_up() {
 
 stack_ready() {
   local body
-  body="$(curl -sS --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
+  body="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
   printf '%s' "$body" | python3 -c 'import json,sys
 try:
     data = json.loads(sys.stdin.read())
@@ -71,16 +89,16 @@ raise SystemExit(0 if isinstance(data, dict) and data.get("upstream") is True el
 }
 
 ensure_task_loop() {
-  local script="${ROOT}/scripts/task_loop.py"
+  local script="${SCRIPT_DIR}/task_loop.py"
   if [ ! -f "$script" ]; then
-    script="${SCRIPT_DIR}/task_loop.py"
+    script="${ROOT}/scripts/task_loop.py"
   fi
   if [ ! -f "$script" ]; then
     note "Manca il giro del compito."
     return 1
   fi
   local expected live
-  expected="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$script")"
+  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join(p.with_name(n).read_bytes() for n in ("task_loop.py","reasoning.py","calculator.py"))).hexdigest())' "$script")"
   live="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
   if printf '%s' "$live" | python3 -c 'import json,sys
 try: value=json.load(sys.stdin)
@@ -136,7 +154,12 @@ ensure_resident() {
   fi
   local log="${HOME}/Library/Application Support/Earendel/resident-model.log"
   mkdir -p "$(dirname "$log")"
-  python3 "$script" hold >>"$log" 2>&1 &
+  python3 - "$script" "$log" <<'PYRESIDENT'
+import subprocess, sys
+with open(sys.argv[2], 'ab') as log:
+    subprocess.Popen([sys.executable, sys.argv[1], 'hold'], stdin=subprocess.DEVNULL,
+                     stdout=log, stderr=log, start_new_session=True)
+PYRESIDENT
 }
 
 open_chat() {
@@ -187,7 +210,7 @@ detach_mount() {
 mount_dmg() {
   local dmg="$1"
   local mount
-  mount="$(hdiutil attach -nobrowse -readonly "$dmg" | awk '/\/Volumes\// { found=$NF } END { print found }')"
+  mount="$(hdiutil attach -nobrowse -readonly -plist "$dmg" | python3 -c 'import plistlib,sys; d=plistlib.load(sys.stdin.buffer); print(next((e["mount-point"] for e in d.get("system-entities",[]) if "mount-point" in e), ""))')"
   if [ -z "$mount" ] || [ ! -d "$mount" ]; then
     return 1
   fi
@@ -220,7 +243,7 @@ install_docker() {
     note "Il file di Docker non è quello che mi aspettavo."
     exit 1
   fi
-  if ! as_admin "$(printf '%q' "$install_bin") --accept-license --user $(printf '%q' "$(id -un)")"; then
+  if ! as_admin "$(printf '%q' "$install_bin") --user $(printf '%q' "$(id -un)")"; then
     detach_mount "$mount"
     note "Senza la password del computer non posso installare Docker."
     exit 1
@@ -233,7 +256,7 @@ ensure_docker() {
   if ! command -v docker >/dev/null 2>&1; then
     if [ -d /Applications/Docker.app ]; then
       note "Finisco l'installazione di Docker."
-      if ! as_admin "/Applications/Docker.app/Contents/MacOS/install --accept-license --user $(printf '%q' "$(id -un)")"; then
+      if ! as_admin "/Applications/Docker.app/Contents/MacOS/install --user $(printf '%q' "$(id -un)")"; then
         note "Senza la password del computer non posso finire l'installazione di Docker."
         exit 1
       fi
@@ -278,7 +301,7 @@ install_ollama() {
     note "Il file di Ollama non è quello che mi aspettavo."
     exit 1
   fi
-  if ! as_admin "rm -rf /Applications/Ollama.app && cp -R $(printf '%q' "$app") /Applications/Ollama.app && xattr -dr com.apple.quarantine /Applications/Ollama.app"; then
+  if ! as_admin "cp -R $(printf '%q' "$app") /Applications/Ollama.app"; then
     detach_mount "$mount"
     note "Senza la password del computer non posso installare Ollama."
     exit 1
@@ -308,8 +331,8 @@ ensure_ollama() {
     bash "$limits" >/dev/null
     note "Ho messo un limite alla memoria, così il Mac resta usabile."
   fi
-  export OLLAMA_CONTEXT_LENGTH=32768
-  export OLLAMA_MAX_LOADED_MODELS=2
+  export OLLAMA_CONTEXT_LENGTH="$EARENDEL_NUM_CTX"
+  export OLLAMA_MAX_LOADED_MODELS="$EARENDEL_MODEL_SLOTS"
   export OLLAMA_KEEP_ALIVE=5m
   if curl -sf --max-time 3 http://127.0.0.1:11434/api/version >/dev/null; then
     return 0
@@ -335,6 +358,12 @@ pull_model() {
   if "$bin" show "$name" >/dev/null 2>&1; then
     note "Già presente: ${name}"
     return 0
+  fi
+  local free_kb
+  free_kb="$(df -Pk "$HOME" | awk 'END {print $4}')"
+  if [ "$free_kb" -lt 10485760 ]; then
+    note "Spazio insufficiente per ${name}: libera almeno 10 GB e riapri Earendel. Il download riprende."
+    return 1
   fi
   note "Scarico ${name}. È un file grande."
   "$bin" pull "$name"
@@ -385,6 +414,7 @@ install_brand() {
     return 0
   fi
   mkdir -p "${ROOT}/packaging/brand"
+  [ "$(cd "$src" && pwd -P)" = "$(cd "${ROOT}/packaging/brand" && pwd -P)" ] && return 0
   cp -R "$src/." "${ROOT}/packaging/brand/"
 }
 
@@ -430,8 +460,6 @@ start_existing() {
   note "Earendel c'è già. Lo riaccendo."
   ensure_ollama
   pull_model qwen3.5:9b
-  pull_model qwen3.8:27b
-  pull_model qwen3.6:35b-coding
   pull_model qwen3-embedding:4b
   pull_model qwen3-vl:8b
   if [ -f "${ROOT}/docker-compose.yml" ]; then
@@ -532,17 +560,19 @@ pin_chat_models() {
   if [ -z "$email" ] || [ -z "$admin" ]; then
     return 0
   fi
-  CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" \
-    python3 "${SCRIPT_DIR}/pin-chat-models.py"
-  local status=$?
-  unset EARENDEL_PASSWORD
-  if [ "$status" -ne 0 ]; then
-    note "Il menu dei modelli non è stato aggiornato. La chat si apre lo stesso."
+  if ! CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" \
+    python3 "${SCRIPT_DIR}/pin-chat-models.py"; then
+    note "La configurazione della chat non è completa. Riapri Earendel per riprovare."
     return 1
   fi
 }
 
 install_support_scripts() {
+  # An installed app may reuse a developer's running stack. Do not overwrite
+  # that checkout with bundled source files.
+  if [ "$ROOT" != "${HOME}/Library/Application Support/Earendel" ] && [ "$SCRIPT_DIR" != "${ROOT}/scripts" ]; then
+    return 0
+  fi
   local dest="${ROOT}/scripts"
   local name source
   mkdir -p "$dest"
@@ -563,12 +593,22 @@ install_support_scripts() {
   chmod 755 "${dest}/backup.sh" "${dest}/restore.sh" 2>/dev/null || true
 }
 
+# Reuse the data belonging to the running singleton stack, including on this
+# development Mac. Otherwise setup silently skips filters because .env is elsewhere.
+if [ ! -f "${ROOT}/.env" ] && command -v docker >/dev/null 2>&1; then
+  existing_root="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' earendel-open-webui 2>/dev/null || true)"
+  if [ -n "$existing_root" ] && [ -f "${existing_root}/.env" ]; then
+    ROOT="$existing_root"
+    export EARENDEL_ROOT="$ROOT"
+  fi
+fi
+
 if stack_ready; then
   note "Earendel è già acceso. Apro la chat."
   install_support_scripts
   ensure_task_loop
   ensure_resident
-  pin_chat_models || true
+  pin_chat_models
   chat_ready
   exit 0
 fi
@@ -601,8 +641,6 @@ fi
 
 ensure_ollama
 pull_model qwen3.5:9b
-pull_model qwen3.8:27b
-pull_model qwen3.6:35b-coding
 pull_model qwen3-embedding:4b
 pull_model qwen3-vl:8b
 

@@ -194,7 +194,10 @@ def verify(expression):
 
 
 def _prepare(text):
-    work = (text or "").casefold().replace("×", "*").replace("÷", "/").replace("−", "-")
+    work = (text or "").casefold()
+    for sign, symbol in (("×", "*"), ("✕", "*"), ("✖", "*"), ("⋅", "*"), ("·", "*"), ("÷", "/"), ("−", "-")):
+        work = work.replace(sign, symbol)
+    work = re.sub(r"(?<=\d)\s*x\s*(?=\d)", " * ", work)
     work = re.sub(r"(?<=\d),(?=\d)", ".", work)
     for word, symbol in WORD_OPS:
         work = re.sub(
@@ -290,6 +293,8 @@ def answer_matches(prose, verified_text):
 def _check():
     assert verify("(3 + 9) * 4 / 2").text == "24"
     assert verify("17 * 23").text == "391"
+    assert extract("17 × 23?").text == "391"
+    assert extract("17 x 23?").text == "391"
     assert verify("1 / 0").reason == "zero"
     assert verify("__import__('os').system('id')").reason in ("syntax", "unsafe")
     assert verify("importo + 2").reason == "unsafe"

@@ -127,24 +127,42 @@ def choose(text, has_files=False):
     return Decision(EXTRACTION)
 
 
+def _text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict) and part.get("type") in ("text", "input_text"):
+                parts.append(str(part.get("text") or ""))
+        return "\n".join(part for part in parts if part)
+    return ""
+
+
 def latest_user_text(body):
-    messages = body.get("messages") if isinstance(body, dict) else None
+    """The question this turn is answering.
+
+    The window often sends that question as user_message and puts only the
+    standing instructions in messages. Reading messages alone misses it.
+    """
+    if not isinstance(body, dict):
+        return ""
+    direct = body.get("user_message")
+    if isinstance(direct, str) and direct.strip():
+        return direct
+    if isinstance(direct, dict):
+        text = _text_of(direct.get("content"))
+        if text.strip():
+            return text
+    messages = body.get("messages")
     if not isinstance(messages, list):
         return ""
     for message in reversed(messages):
         if not isinstance(message, dict) or message.get("role") != "user":
             continue
-        content = message.get("content")
-        if isinstance(content, str):
-            return content
-        if isinstance(content, list):
-            parts = []
-            for part in content:
-                if isinstance(part, str):
-                    parts.append(part)
-                elif isinstance(part, dict) and part.get("type") in ("text", "input_text"):
-                    parts.append(str(part.get("text") or ""))
-            return "\n".join(parts)
+        return _text_of(message.get("content"))
     return ""
 
 
@@ -157,6 +175,9 @@ def has_files(body):
     metadata = body.get("metadata")
     if isinstance(metadata, dict) and isinstance(metadata.get("files"), list):
         groups.append(metadata["files"])
+    direct = body.get("user_message")
+    if isinstance(direct, dict) and isinstance(direct.get("files"), list):
+        groups.append(direct["files"])
     for message in body.get("messages") or []:
         if isinstance(message, dict) and isinstance(message.get("files"), list):
             groups.append(message["files"])
@@ -191,6 +212,13 @@ def apply_request(body):
         body["options"] = options
     options["think"] = decision.think
     body["think"] = decision.think
+    if decision.kind == CALCULATION:
+        # Exact local arithmetic needs neither search-query generation nor tools.
+        # Those pre-generation tasks delay the result and can swallow cancellation.
+        features = body.get("features")
+        if isinstance(features, dict):
+            body["features"] = {**features, "web_search": False, "memory": False}
+        body["tool_ids"] = []
     if decision.verified:
         _ensure_system(
             body,
@@ -222,13 +250,15 @@ def resolution(turn, prose, finished, now):
     verified = turn.get("verified") or ""
 
     if kind == CALCULATION:
+        if not finished and not expired:
+            return {"outcome": "", "text": "", "accept": False, "wait": True, "replaced": False}
         if not verified:
             return {"outcome": "fallita", "text": UNVERIFIED, "accept": False, "wait": False, "replaced": True}
         if answer_matches(prose, verified):
             return {"outcome": "risposta", "text": verified, "accept": True, "wait": False, "replaced": False}
-        if prose or expired:
-            return {"outcome": "risposta", "text": verified, "accept": False, "wait": False, "replaced": True}
-        return {"outcome": "", "text": "", "accept": False, "wait": True, "replaced": False}
+        # Never cancel the provider during first-chat initialization. Once it
+        # finishes (or the deadline expires), publish the authoritative result.
+        return {"outcome": "risposta", "text": verified, "accept": False, "wait": False, "replaced": True}
 
     if expired:
         return {"outcome": "scaduta", "text": EXPIRED, "accept": False, "wait": False, "replaced": True}

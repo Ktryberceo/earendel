@@ -7,16 +7,19 @@ fallback and other programs on this Mac are separate requests.
 """
 
 import json
+import os
 import subprocess
 
-CHAT_NUM_CTX = 32768
+CHAT_NUM_CTX = int(os.environ.get("EARENDEL_NUM_CTX", "32768"))
+if CHAT_NUM_CTX not in (8192, 32768):
+    raise ValueError("Unsupported Earendel context profile")
 # The chat no longer asks the model to summarize old turns. That pass took
 # about half a minute on a long synthetic history and the answer still had
 # to read the result. scripts/context_budget.py keeps the question and the
 # short facts instead. The threshold stays recorded so a later build can
 # see what was tried.
-COMPACT_AT = 24000
-COMPACT_CAP = 28000
+COMPACT_AT = min(24000, CHAT_NUM_CTX - 4096)
+COMPACT_CAP = min(28000, CHAT_NUM_CTX - 1024)
 CHAT_MODELS = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
 
 SUMMARY_PROMPT = """### Task:

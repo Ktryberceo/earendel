@@ -10,13 +10,13 @@ change. UTF-8 bytes are a conservative text-token bound, not a tokenizer.
 import json
 import re
 
-from reasoning import apply_request
+from reasoning import _text_of, apply_request, choose
 
 CHAT_NUM_CTX = 32768
-REPLY_RESERVE = 4096
+REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
 # Additional room for the model's chat template and provider-added metadata.
 PROMPT_BUDGET = CHAT_NUM_CTX - REPLY_RESERVE - 1024
-WORKING = 6000
+WORKING = min(6000, PROMPT_BUDGET)
 IMAGE_RESERVE = 4096
 TOO_LONG = (
     "Questa richiesta supera il contesto disponibile. La conversazione originale "
@@ -148,19 +148,56 @@ def fit_messages(messages, extra_tokens=0):
     return fitted, "ripetizioni" if changed else "ok"
 
 
+async def _show(emitter, content):
+    """The open window listens for this. Writing the database does not move it."""
+    if emitter is None or not content:
+        return
+    result = emitter({"type": "chat:completion", "data": {
+        "content": content,
+        "output": [{"type": "message", "role": "assistant", "status": "completed",
+                    "content": [{"type": "output_text", "text": content}]}],
+        "done": True,
+    }})
+    if hasattr(result, "__await__"):
+        await result
+
+
 class Filter:
-    async def inlet(self, body, __user__=None, __metadata__=None, __chat_id__=None, __message_id__=None):
+    async def inlet(self, body, __user__=None, __metadata__=None, __chat_id__=None, __message_id__=None, __event_emitter__=None):
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
             return body
         mark_full_file_context(body)
-        answer_documents_directly(body)
+        decision = apply_request(body)
+        # Do not prefill the response: provider deltas would append to it (55 -> 5555).
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))
         fitted, action = fit_messages(messages, extra)
         if action != "ok":
             body["messages"] = fitted
             print(f"earendel-budget action={action} before={estimate_messages(messages)} "
                   f"after={estimate_messages(fitted)} reserve={extra} budget={PROMPT_BUDGET}", flush=True)
+        return body
+
+    async def outlet(self, body, __event_emitter__=None):
+        messages = body.get("messages") if isinstance(body, dict) else None
+        if not isinstance(messages, list):
+            return body
+        question = ""
+        assistant = None
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            if message.get("role") == "user":
+                question = _text_of(message.get("content")) or question
+            elif message.get("role") == "assistant":
+                assistant = message
+        decision = choose(question)
+        if decision.kind == "calculation" and isinstance(assistant, dict):
+            text = decision.verified or "Non ho un calcolo verificato per questa richiesta. Non invento il numero."
+            assistant["content"] = text
+            assistant["output"] = [{"type": "message", "role": "assistant", "status": "completed",
+                                    "content": [{"type": "output_text", "text": text}]}]
+            await _show(__event_emitter__, text)
         return body
 
 

@@ -13,3 +13,4 @@ backup.key
 __pycache__/
 *.pem
 *.key
+/output/second-mac/
