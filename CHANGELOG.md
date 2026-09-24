@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Add an Italian product plan for eight prioritized creative capabilities, including prerequisites, proposed tools/skills, completion criteria and compatibility checks for replacing Light/Medium/Heavy chat models. Link the plan from the README and roadmap; implementation remains pending.
+
+- Document the planned video capabilities and two repository skill specifications: local editing/animation of existing materials first, optional model-generated scenes later. Define runtime responsibilities and delivery checks; no video runtime or chat integration is enabled by this documentation change.
+
 ## 0.1.10 - 2026-09-24
 
 - The signed app no longer writes Python bytecode inside its own bundle. On 0.1.9 the first launch added `__pycache__` and Gatekeeper then reported a sealed resource missing or invalid.

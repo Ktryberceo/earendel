@@ -110,6 +110,10 @@ Archives go to `~/Library/Application Support/Earendel/backups`. The key is `bac
 
 ## Not in this version
 
+The [creative capability plan](docs/creative-capabilities.md) defines eight future capabilities in delivery order, from editing existing materials to generating new scenes, with shared infrastructure and compatibility checks when replacing Arc's chat models.
+
+Video creation is planned in two stages: local editing and animation of existing photos/clips with text and music, then optional generation of new scenes with a dedicated video model. Editing does not require a generative video model. See the [video capability design and skill specifications](docs/video-capabilities.md) and [roadmap](ROADMAP.md). These documents do not install tools or enable video creation in Arc.
+
 Jev (TypeSafe, September 2026) is a cloud classifier. Revisit it only if a short piece of text is allowed to leave the machine.
 
 Remote access comes in a later version.
