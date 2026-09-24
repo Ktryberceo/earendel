@@ -1,0 +1,79 @@
+test_authorized_download_metadata_hash_and_pdf_required (test_file_actions.FileTests.test_authorized_download_metadata_hash_and_pdf_required) ... ok
+test_concurrent_and_changed_retry_produce_one_artifact (test_file_actions.FileTests.test_concurrent_and_changed_retry_produce_one_artifact) ... ok
+test_failed_attachment_event_reuses_stored_file (test_file_actions.FileTests.test_failed_attachment_event_reuses_stored_file) ... ok
+test_failed_store_and_cancel_can_retry (test_file_actions.FileTests.test_failed_store_and_cancel_can_retry) ... ok
+test_missing_tool_recovers_once_same_turn_and_publishes_verified_attachment (test_file_actions.FileTests.test_missing_tool_recovers_once_same_turn_and_publishes_verified_attachment) ... ok
+test_native_elliptical_request_reads_only_its_branch (test_file_actions.FileTests.test_native_elliptical_request_reads_only_its_branch) ... ok
+test_replay_after_completion_does_not_forward_or_write_again (test_file_actions.FileTests.test_replay_after_completion_does_not_forward_or_write_again) ... ok
+test_stream_hides_claim_but_preserves_tool_call (test_file_actions.FileTests.test_stream_hides_claim_but_preserves_tool_call) ... ok
+test_two_missing_results_end_with_honest_error (test_file_actions.FileTests.test_two_missing_results_end_with_honest_error) ... ok
+test_action_variants_and_followup (test_file_actions.IntentTests.test_action_variants_and_followup) ... ok
+test_discussion_negation_quoted_and_existing_file_are_not_actions (test_file_actions.IntentTests.test_discussion_negation_quoted_and_existing_file_are_not_actions) ... ok
+test_prose_and_old_attachment_cannot_complete_file_action (test_file_actions.IntentTests.test_prose_and_old_attachment_cannot_complete_file_action) ... ok
+test_auxiliary_generations_stay_off_on_existing_chats (test_first_launch.DeliveryTests.test_auxiliary_generations_stay_off_on_existing_chats) ... ok
+test_calculation_does_not_start_search_or_memory (test_first_launch.DeliveryTests.test_calculation_does_not_start_search_or_memory) ... ok
+test_correct_calculation_is_published_after_provider_shutdown (test_first_launch.DeliveryTests.test_correct_calculation_is_published_after_provider_shutdown) ... ok
+test_filter_never_prefills_a_stream_and_finishes_with_matching_output (test_first_launch.DeliveryTests.test_filter_never_prefills_a_stream_and_finishes_with_matching_output) ... ok
+test_refused_save_does_not_emit_success (test_first_launch.DeliveryTests.test_refused_save_does_not_emit_success) ... ok
+test_replacement_is_saved_and_sent_to_the_window (test_first_launch.DeliveryTests.test_replacement_is_saved_and_sent_to_the_window) ... ok
+test_cancel_setup_stops_its_child_processes (test_first_launch.FirstLaunchTests.test_cancel_setup_stops_its_child_processes) ... EARENDEL_SESSION {"run_id": "20260925-013552-bea2831f", "path": "/var/folders/1b/fcbg654s1bg8cpg3h73k_6bc0000gn/T/tmp0z592qkm/logs/20260925-013552-bea2831f"}
+EARENDEL_HEARTBEAT {"elapsed_s": 0, "quiet_s": 0}
+EARENDEL_DIAGNOSTIC {"path": "/var/folders/1b/fcbg654s1bg8cpg3h73k_6bc0000gn/T/tmp0z592qkm/exports/Earendel-diagnostica-20260925-013552-bea2831f.zip", "run_id": "20260925-013552-bea2831f", "stage": "check", "exit_code": 130}
+ok
+test_only_installed_chat_models_are_enabled (test_first_launch.FirstLaunchTests.test_only_installed_chat_models_are_enabled) ... Nel menu: qwen3.5:9b
+ok
+test_small_context_rejects_unique_oversized_prompt (test_first_launch.FirstLaunchTests.test_small_context_rejects_unique_oversized_prompt) ... ok
+test_each_retry_has_a_distinct_report (test_installer_diagnostics.DiagnosticsTests.test_each_retry_has_a_distinct_report) ... ok
+test_export_is_local_redacted_and_has_exact_files (test_installer_diagnostics.DiagnosticsTests.test_export_is_local_redacted_and_has_exact_files) ... ok
+test_runner_failure_exports_and_streams_heartbeat (test_installer_diagnostics.DiagnosticsTests.test_runner_failure_exports_and_streams_heartbeat) ... ok
+test_binary_and_xml_plists_from_pipe (test_installer_diagnostics.InstallerTests.test_binary_and_xml_plists_from_pipe) ... ok
+test_download_resumes_partial_file_with_range (test_installer_diagnostics.InstallerTests.test_download_resumes_partial_file_with_range) ... ok
+test_mount_parse_failure_detaches_only_owned_mount (test_installer_diagnostics.InstallerTests.test_mount_parse_failure_detaches_only_owned_mount) ... ok
+test_chat_selection_never_sends_an_extra_inference_request (test_model_preparation.PreparationTests.test_chat_selection_never_sends_an_extra_inference_request) ... ok
+test_download_does_not_start_without_disk_space (test_model_preparation.PreparationTests.test_download_does_not_start_without_disk_space) ... ok
+test_dual_readiness_is_verified_and_light_is_loaded_last (test_model_preparation.PreparationTests.test_dual_readiness_is_verified_and_light_is_loaded_last) ... ok
+test_evicted_medium_is_never_reported_as_ready (test_model_preparation.PreparationTests.test_evicted_medium_is_never_reported_as_ready) ... ok
+test_failed_medium_still_allows_light (test_model_preparation.PreparationTests.test_failed_medium_still_allows_light) ... ok
+test_heavy_download_never_preloads (test_model_preparation.PreparationTests.test_heavy_download_never_preloads) ... ok
+test_installed_models_are_not_pulled_again (test_model_preparation.PreparationTests.test_installed_models_are_not_pulled_again) ... ok
+test_memory_policy_accounts_for_other_applications (test_model_preparation.PreparationTests.test_memory_policy_accounts_for_other_applications) ... ok
+test_memory_policy_allows_dual_loading_with_headroom (test_model_preparation.PreparationTests.test_memory_policy_allows_dual_loading_with_headroom) ... ok
+test_missing_light_is_a_failure (test_model_preparation.PreparationTests.test_missing_light_is_a_failure) ... ok
+test_monitor_never_reloads_an_evicted_model (test_model_preparation.PreparationTests.test_monitor_never_reloads_an_evicted_model) ... ok
+test_small_memory_downloads_both_but_only_warms_light (test_model_preparation.PreparationTests.test_small_memory_downloads_both_but_only_warms_light) ... ok
+test_stream_failure_then_retry_checks_installed_state (test_model_preparation.PreparationTests.test_stream_failure_then_retry_checks_installed_state) ... ok
+test_cancel_stops_the_wait (test_reasoning.OutcomeTests.test_cancel_stops_the_wait) ... ok
+test_expired_request_is_declared_and_stops (test_reasoning.OutcomeTests.test_expired_request_is_declared_and_stops) ... ok
+test_progress_has_kind_and_limit_without_the_question (test_reasoning.OutcomeTests.test_progress_has_kind_and_limit_without_the_question) ... ok
+test_wrong_number_is_replaced_by_the_calculator (test_reasoning.OutcomeTests.test_wrong_number_is_replaced_by_the_calculator) ... ok
+test_attached_file_is_not_one_policy (test_reasoning.PolicyTests.test_attached_file_is_not_one_policy) ... ok
+test_copy_instructions_share_one_choice (test_reasoning.PolicyTests.test_copy_instructions_share_one_choice) ... ok
+test_expired_analysis_is_declared (test_reasoning.PolicyTests.test_expired_analysis_is_declared) ... ok
+test_fast_wrong_answer_does_not_pass (test_reasoning.PolicyTests.test_fast_wrong_answer_does_not_pass) ... ok
+test_filter_bundle_chooses_without_a_sibling_import (test_reasoning.PolicyTests.test_filter_bundle_chooses_without_a_sibling_import) ... ok
+test_representative_set (test_reasoning.PolicyTests.test_representative_set) ... ok
+test_rules_are_not_the_measured_sentences (test_reasoning.PolicyTests.test_rules_are_not_the_measured_sentences) ... ok
+test_unverified_calculation_is_a_failure (test_reasoning.PolicyTests.test_unverified_calculation_is_a_failure) ... ok
+test_duplicate_and_partial_export_during_request (test_runtime_diagnostics.IntegrationTests.test_duplicate_and_partial_export_during_request) ... ok
+test_error_then_success_and_cancel_then_success (test_runtime_diagnostics.IntegrationTests.test_error_then_success_and_cancel_then_success) ... ok
+test_age_size_and_idle_rotation (test_runtime_diagnostics.StoreTests.test_age_size_and_idle_rotation) ... ok
+test_corrupt_oversized_and_export_resanitizes (test_runtime_diagnostics.StoreTests.test_corrupt_oversized_and_export_resanitizes) ... ok
+test_empty_and_validation_filter (test_runtime_diagnostics.StoreTests.test_empty_and_validation_filter) ... ok
+test_failure_isolated_and_destination_preserved (test_runtime_diagnostics.StoreTests.test_failure_isolated_and_destination_preserved) ... ok
+test_privacy_ingestion_and_export (test_runtime_diagnostics.StoreTests.test_privacy_ingestion_and_export) ... ok
+test_service_not_residency_or_response (test_runtime_diagnostics.StoreTests.test_service_not_residency_or_response) ... ok
+test_trace_timing_tools_terminal_once (test_runtime_diagnostics.StoreTests.test_trace_timing_tools_terminal_once) ... ok
+test_close_before_ack_cancels_late_provider_task (test_stability.CancelTests.test_close_before_ack_cancels_late_provider_task) ... ok
+test_other_windows_are_not_stopped (test_stability.CancelTests.test_other_windows_are_not_stopped) ... ok
+test_provider_failure_is_not_success (test_stability.CancelTests.test_provider_failure_is_not_success) ... ok
+test_code_tool_pairs_images_never_rewritten (test_stability.ContextTests.test_code_tool_pairs_images_never_rewritten) ... ok
+test_prose_and_corrections_in_middle_survive (test_stability.ContextTests.test_prose_and_corrections_in_middle_survive) ... ok
+test_schemas_are_budgeted (test_stability.ContextTests.test_schemas_are_budgeted) ... ok
+test_unicode_and_system_are_budgeted (test_stability.ContextTests.test_unicode_and_system_are_budgeted) ... ok
+test_unique_oversized_request_is_explicit_error (test_stability.ContextTests.test_unique_oversized_request_is_explicit_error) ... ok
+
+----------------------------------------------------------------------
+Ran 69 tests in 3.032s
+
+OK
+ok

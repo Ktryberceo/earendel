@@ -140,6 +140,8 @@ Remote access comes in a later version.
 
 ### Diagnostica runtime locale
 
+Disponibile nel codice/candidato 0.1.15, **non ancora distribuito**: la baseline resta 0.1.14 finché i controlli nativi indicati in [ROADMAP.md](ROADMAP.md) non passano.
+
 Dal menu **Earendel → Esporta diagnostica runtime (24 ore)…** scegli dove salvare un archivio ZIP, anche durante una richiesta o quando la chat non è disponibile. Annullare la finestra non crea file. Il salvataggio riuscito è confermato dall'app; in caso di errore scegli una cartella scrivibile e riprova.
 
 L'archivio contiene eventi JSON/CSV, richieste correlate e un riepilogo leggibile. Conserva al massimo 24 ore e 4 MiB di eventi locali; la rotazione può rendere parziali le richieste. Non include prompt, risposte, documenti, percorsi personali, account, credenziali o vecchi log. Non viene inviato automaticamente. I file esportati sono tuoi e restano finché non li rimuovi.

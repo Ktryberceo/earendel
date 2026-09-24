@@ -5,7 +5,7 @@
 - Added private, correlated runtime lifecycle/tool/timing events with 24-hour / 4 MiB retention.
 - Added native local diagnostics export with JSON/CSV and readable summary, including partial and cancelled requests. No conversation contents or automatic transmission.
 - Separated service availability, downloaded/resident model and response-policy verification; unsupported metrics remain unobservable.
-- Release gates pending; distributed baseline remains 0.1.14 until ROADMAP.md records delivery.
+- Candidate unshipped: native ordinary-response rendering gate failed (also reproduced on preserved 0.1.14); root cause unestablished. Automated/export/signing gates passed. Distributed baseline remains 0.1.14; see docs/validation/ear-002/observations.md.
 
 ## [Unreleased]
 

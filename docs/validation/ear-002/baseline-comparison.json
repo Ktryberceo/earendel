@@ -1,0 +1,10 @@
+{
+  "baseline_version": "0.1.14",
+  "module_version": "2026-09-24.7",
+  "chat_id": "1a778a01-a6d0-4eba-8dd8-c7e2a2aec7f2",
+  "backend_content": "BASELINE-TEST",
+  "backend_done": true,
+  "native_observation": "Assistant message has action buttons but no visible response; notification contains BASELINE-TEST. Same shape observed on candidate after fresh reopen.",
+  "root_cause": "not established",
+  "active_turns": 0
+}
