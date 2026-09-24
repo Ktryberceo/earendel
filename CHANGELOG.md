@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Record the user-confirmed second-Mac installation/first answer and the PDF false-completion report. Define the next bounded work: portable verification, local runtime diagnostics, verified file actions and visible optional Heavy. Keep updates manual; centralized updates and fine-tuning remain later work. This entry documents the plan, not shipped runtime changes.
+
 ## 0.1.13 - 2026-09-24
 
 - Fix first installation on macOS when hdiutil returns a binary plist: parse captured bytes rather than a non-seekable pipe. Mount into an owned temporary directory, preserve downloaded installers on mount failure, and resume HTTP downloads where supported.

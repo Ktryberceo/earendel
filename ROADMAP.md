@@ -10,8 +10,21 @@
 - [x] Verify the final signed/notarized 0.1.11 ZIP outside the repository, including three reopenings and no post-answer tasks.
 - [x] Verify the signed/notarized 0.1.12 ZIP outside the repository, including bundled-script tests, native Stop, three reopenings and real Light/Medium responses.
 - [x] Fix binary-plist mounting, add native phased preparation and automatic local failure reports; validate 0.1.13 from its final ZIP.
-- [ ] On the receiving Mac: first install, first answer, Stop, history and three reopenings.
+- [x] Receiving-Mac first installation and first answer: confirmed by the user on 2026-09-24 (not independently observed).
+- [ ] On the receiving Mac: Stop, history and three reopenings.
 - [ ] Next bounded task: PDF, image and real file download on the receiving Mac.
+
+## Next bounded reliability work
+
+Scope and acceptance gates: [Portable reliability and product adaptation plan](docs/reliability-plan.md). These items are planned, not shipped in 0.1.13.
+
+- [ ] A: bounded local runtime diagnostics; export the last 24 hours and individual test-run evidence without private conversation content.
+- [ ] B: portable “Verifica Earendel” runner, quick/extended profiles, cancellation, deterministic checks and automatic final/partial report. Run the extended profile here before distribution.
+- [ ] C: require a real downloadable artifact before declaring file creation successful; reproduce the user's PDF follow-up failure with varied test cases.
+- [ ] C: keep optional Heavy visible with download/state controls without making an absent model selectable for inference.
+- [ ] D: evaluate application/tool contracts, instructions and examples on a versioned test set before considering fine-tuning.
+- Manual updates remain ZIP replacement in Applications; preserve data and installed models.
+- [ ] Later, separate task: centralized signed updates through Sparkle or equivalent, including service/data migration checks. Not part of the current reliability work.
 
 ## Reasoning and exact calculation
 

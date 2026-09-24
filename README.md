@@ -20,6 +20,8 @@ The app finishes setup before exposing the chat and reports failed configuration
 
 Exact-calculation results update both saved content and the structured output displayed by the native window. The filter no longer prefills the answer while model tokens are still arriving. Calculations bypass web search, memory retrieval and tools; provider shutdown precedes the final saved and visible result. Titles use the question without an additional model generation. Automatic follow-up suggestions, tags and background memory review are disabled so they cannot occupy Ollama after the visible answer. Existing memories remain stored and readable; chat history is unchanged. Release evidence and remaining second-Mac checks are in [the delivery record](docs/release-0.1.13.md).
 
+Next development scope: [Portable reliability and product adaptation](docs/reliability-plan.md). Runtime diagnostics, the portable verification runner and the PDF/Heavy improvements described there are planned; the current release remains 0.1.13. Updates remain manual ZIP replacement.
+
 ## Earendel identity
 
 Earendel's final logo is the **asymmetric wave**, with a lowercase `earendel` wordmark and a Night/Ice/Paper palette. The [final identity kit](assets/brand/final/README.md), revision `final-1`, contains SVG masters, transparent PNGs, one-color alternatives, app-icon artwork and usage guidance. The [initial pre-beta kit](assets/brand/pre-beta/README.md) records the earlier app integration. The final kit is delivered separately; `packaging/brand/` has not been regenerated from it yet. Formray's company identity remains distinct from Earendel's product identity.
