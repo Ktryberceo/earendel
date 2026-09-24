@@ -2,7 +2,20 @@
 
 ## [Unreleased]
 
+- Require a ROADMAP.md update in the same change set before every task closure, including status, date, evidence, delivery state and next task; incomplete work remains the next task.
+
+- Record the product purpose: useful everyday, technical and creative work without internet after local preparation. Preserve hardware/engineering and transferable offline-resource requirements as future work; no runtime capability or offline certification added.
+
+- Make ROADMAP.md the authoritative ordered backlog and session handoff; add stable task IDs and repository agent instructions. Split reliability work into bounded outcomes, put the observed PDF defect first, and subordinate creative/reliability specifications. Preserve exact prior plans, map every prior workstream to stable IDs and record skill-system/role requirements. Deferred work remains planned, not discarded. Documentation-only change; no new app release.
+
 - Record the user-confirmed second-Mac installation/first answer and the PDF false-completion report. Define the next bounded work: portable verification, local runtime diagnostics, verified file actions and visible optional Heavy. Keep updates manual; centralized updates and fine-tuning remain later work. This entry documents the plan, not shipped runtime changes.
+
+## 0.1.14 - 2026-09-24
+
+- Require an explicit file-action contract and a structured write_file receipt, authorized download, matching metadata and byte hash before publishing a successful conclusion. Hide unverified model prose while the file action runs.
+- Recover a missing tool once in the same user turn; report a truthful failure if no artifact can be verified. Reuse the artifact across duplicate calls and completed-message replays. Preserve receipts when publishing or repairing attachment metadata.
+- Resolve follow-up file requests from their conversation branch, distinguish explanations/negations from creation, and keep saving to the Mac explicit through Scarica.
+- EAR-001 validation and delivery status: see ROADMAP.md and docs/validation/ear-001/observations.md.
 
 ## 0.1.13 - 2026-09-24
 

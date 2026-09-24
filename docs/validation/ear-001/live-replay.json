@@ -1,0 +1,17 @@
+{
+  "same_file_id": "9ee4a329-add1-49af-a471-160c6c938a45",
+  "files_in_message": 1,
+  "ack": {
+    "status": true,
+    "chat_id": "9f22cb3b-5c3c-4b1c-aa52-913f2e46c9fa",
+    "task_ids": []
+  },
+  "file_count_before": [
+    200,
+    39
+  ],
+  "file_count_after": [
+    200,
+    39
+  ]
+}

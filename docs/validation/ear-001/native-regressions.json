@@ -1,0 +1,74 @@
+{
+  "chat_id": "f520a412-fe98-4ad7-94bd-b759f25ac562",
+  "answers": [
+    {
+      "id": "82fa43e5-eec9-48f1-a446-af0a52ad1044",
+      "parentId": "dd2b4ffb-06f6-4ecc-96a6-0e89d8edc0e3",
+      "content": "Procedura EAR-001. Scalda 200 ml di acqua. Lascia il tè in infusione per tre minuti. Codice TE-314.",
+      "done": true,
+      "files": []
+    },
+    {
+      "id": "4902d6a9-15c4-4c6e-802b-1f573ed54ccb",
+      "parentId": "37775f90-7daa-45a8-82ec-077e5e9c9e20",
+      "content": "Creato nella chat: Procedura_Infusione_Tè.pdf. Usa Scarica per scegliere dove salvarlo sul Mac.",
+      "done": true,
+      "files": [
+        {
+          "type": "file",
+          "id": "07ee8c97-427f-4de2-9b98-efeb3b0fcdc8",
+          "name": "Procedura_Infusione_Tè.pdf",
+          "size": 1681,
+          "content_type": "application/pdf"
+        }
+      ]
+    },
+    {
+      "id": "bf0f4e45-1c68-4641-bb84-457cb6cbd30a",
+      "parentId": "b0ac6534-0eb5-47f9-ab9b-6d10bdc6d5a8",
+      "content": "391",
+      "done": true,
+      "files": []
+    },
+    {
+      "id": "69d787cb-b391-46c3-89fd-e28a326ea9f5",
+      "parentId": "fbb4ba4b-417f-4fd7-afae-f79b59b6858b",
+      "content": "",
+      "done": true,
+      "files": []
+    },
+    {
+      "id": "eb6e2c45-b9fe-4408-98d8-7da2da1004f9",
+      "parentId": "637450c3-d70a-407d-b7db-36dae813ff4b",
+      "content": "RIPARTITO",
+      "done": true,
+      "files": []
+    },
+    {
+      "id": "d318e535-8766-4518-955a-abfef2f92c33",
+      "parentId": "8aa68338-6a32-4a96-8882-b133df5e7137",
+      "content": "Creato nella chat: EAR001-ripresa.pdf. Usa Scarica per scegliere dove salvarlo sul Mac.",
+      "done": true,
+      "files": [
+        {
+          "type": "file",
+          "id": "81eb154a-2fd6-4f9a-9805-d64329876024",
+          "name": "EAR001-ripresa.pdf",
+          "size": 621,
+          "content_type": "application/pdf"
+        }
+      ]
+    },
+    {
+      "id": "115d118c-4766-44a8-8122-a057aef7032f",
+      "parentId": "9a976af3-4332-44e9-919e-d1ed97eb9518",
+      "content": "Non posso spiegare come creare un PDF \"senza creare alcun file\" con gli strumenti attuali: la funzione write_file che ho a disposizione genera sempre un file nella chat (o per download) e non esiste una modalità di output puro senza creare il file sottostante nel sistema. Se vuoi ottenere un testo in formato PDF, devo generarne uno.",
+      "done": true,
+      "files": []
+    }
+  ],
+  "provider_tasks": {
+    "task_ids": []
+  },
+  "negative_no_artifact": true
+}

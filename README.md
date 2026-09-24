@@ -1,5 +1,9 @@
 # Earendel 0.1.13
 
+Development starts at **[ROADMAP.md](ROADMAP.md)**: the only source for priorities, active task, delivered baseline and session handoff. [AGENTS.md](AGENTS.md) defines working rules.
+
+Product direction: a dependable local workshop for everyday, technical and creative work that remains useful when internet is unavailable. This is a development objective, not a claim that every planned capability or a fresh offline installation is supported today. See [product purpose and roadmap](ROADMAP.md#product-purpose--autonomy-when-the-network-disappears).
+
 Local chat on one Mac. The assistant is Arc. Ollama runs on the Mac, outside Docker, so it can use the GPU. Postgres, Qdrant, Open WebUI, and SearXNG run in Docker.
 
 This copy runs on a MacBook Pro with an M2 Max and 64 GB of memory. What you keep when you move machines is `data/` and the Docker volume `earendel_qdrant`, not the inference runtime.
@@ -20,7 +24,7 @@ The app finishes setup before exposing the chat and reports failed configuration
 
 Exact-calculation results update both saved content and the structured output displayed by the native window. The filter no longer prefills the answer while model tokens are still arriving. Calculations bypass web search, memory retrieval and tools; provider shutdown precedes the final saved and visible result. Titles use the question without an additional model generation. Automatic follow-up suggestions, tags and background memory review are disabled so they cannot occupy Ollama after the visible answer. Existing memories remain stored and readable; chat history is unchanged. Release evidence and remaining second-Mac checks are in [the delivery record](docs/release-0.1.13.md).
 
-Next development scope: [Portable reliability and product adaptation](docs/reliability-plan.md). Runtime diagnostics, the portable verification runner and the PDF/Heavy improvements described there are planned; the current release remains 0.1.13. Updates remain manual ZIP replacement.
+Next task and scope: [ROADMAP.md](ROADMAP.md). Supporting technical requirements: [Reliability specification](docs/reliability-plan.md). Runtime diagnostics, the portable verification runner and the PDF/Heavy improvements described there are planned; the current release remains 0.1.13. Updates remain manual ZIP replacement.
 
 ## Earendel identity
 
@@ -38,7 +42,7 @@ Inference, embeddings, documents, and chat history stay on this Mac. Web search 
 
 ## What 0.1.6 does
 
-One admin can sign in and keep that history across a restart. The chat models are `qwen3.5:4b` (quick), `qwen3.8:27b` (everyday), and `qwen3.6:35b-coding` (code). The quick one opens by itself. A file attached in the chat is embedded with `qwen3-embedding:4b` into Qdrant. Web search runs through SearXNG on this Mac, with no external API key. Chats, documents, and the database can be backed up and restored on this Mac. Double-click opens an Earendel window. The window is the chat. It signs in with the account stored on this Mac and keeps that session. The menu switches the interface between English and Italiano; Arc answers in the language you write. The three suggestions under the greeting follow that language. Backup, in the menu, copies the chat on this Mac. An attached photo is read by `qwen3-vl:8b` on this Mac, then the selected chat model answers. The vision model is not in the menu. Arc can remember a few things in Postgres. When you ask for a file, it appears in the chat. Scarica asks where to save it. Opening a PDF only shows it. Text, Markdown, PDF, Word, spreadsheets, CSV, HTML, code, and JSON all work that way.
+One admin can sign in and keep that history across a restart. The chat models are `qwen3.5:4b` (quick), `qwen3.8:27b` (everyday), and `qwen3.6:35b-coding` (code). The quick one opens by itself. A file attached in the chat is embedded with `qwen3-embedding:4b` into Qdrant. Web search runs through SearXNG on this Mac, with no external API key. Chats, documents, and the database can be backed up and restored on this Mac. Double-click opens an Earendel window. The window is the chat. It signs in with the account stored on this Mac and keeps that session. The menu switches the interface between English and Italiano; Arc answers in the language you write. The three suggestions under the greeting follow that language. Backup, in the menu, copies the chat on this Mac. An attached photo is read by `qwen3-vl:8b` on this Mac, then the selected chat model answers. The vision model is not in the menu. Arc can remember a few things in Postgres. For an explicit file request, Earendel verifies the created attachment and its download before confirming success. If verification fails after bounded recovery, it shows an error. Scarica asks where to save it; creation in chat does not automatically save to Desktop. Opening a PDF only shows it. Text, Markdown, PDF, Word, spreadsheets, CSV, HTML, code, and JSON all work that way.
 
 ## First start
 
@@ -48,7 +52,7 @@ Build the file you send:
 ./scripts/build-mac-app.sh
 ```
 
-That writes `dist/Earendel-0.1.13.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `ISTRUZIONI.txt` contains the first test in Italian. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
+That writes `dist/Earendel-0.1.14.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `ISTRUZIONI.txt` contains the first test in Italian. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
 
 The double-click installs Docker and Ollama if they are missing, downloads Arc Light, Arc Medium, `qwen3-embedding:4b` and `qwen3-vl:8b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
 

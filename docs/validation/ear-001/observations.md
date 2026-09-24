@@ -1,0 +1,37 @@
+# EAR-001 validation — 2026-09-24
+
+Scope: first-action file/PDF creation, truthful completion, artifact retrieval, idempotency and native saving. No other roadmap feature was started. Initial branch was `codex/earendel-first-launch` at `73c5971`, with uncommitted planning documents and unrelated output directories; those were preserved. Implementation branch: `codex/ear-001-first-request-pdf`.
+
+## Reproduction and implementation
+
+`baseline.txt` reproduces the reported shape using a synthetic prior tea procedure and the follow-up “generami un pdf con il procedimento spiegato prima e mettilo sul desktop”. The old policy classified it as extraction and accepted “Ho creato il PDF sulla Scrivania” with neither tool output nor attachment. This reproduces the identified completion-policy defect; receiving-Mac logs were not available to prove its entire original execution path.
+
+The file contract distinguishes explicit actions from explanations, negations, quoted examples and ambiguous inputs; elliptical requests can use their saved conversation branch. It selects the existing write_file tool and suppresses unverified model prose in the streaming filter. write_file returns a structured receipt with file metadata and SHA-256. Before publishing a successful conclusion, the module retrieves metadata and bytes with the user's authorization and checks filename, MIME type, size, hash and PDF envelope. One missing-tool recovery is allowed inside the same user turn. Successful writes with failed verification are never rewritten by recovery. Tool calls within a file-action message reuse one result; completed-message replays recover the saved receipt. Saving on the Mac remains a separate native destination dialog.
+
+## Automated checks
+
+- `tests-host.log`: 60 tests passed on host Python, including 12 new EAR-001 tests. Existing calculation, timeout, cancellation, late-ack, other-window isolation, context preservation, preparation and installer regressions pass.
+- New cases include Italian/English paraphrases and polite requests; historical/pronoun context; negation, explanation and quoted examples; old attachments; suppression of prose while retaining tool calls; concurrent and changed retries; failed storage and cancellation/retry; lost attachment events; unauthorized/corrupt/mismatched downloads; bounded recovery and honest failure; completed-message replay without forwarding.
+- Existing `write_file_tool.py` and `task_loop.py check` self-checks pass.
+- Live checks use the existing `output/delivery/probe_live.py` socket/API helper and synthetic chats. The temporary module listens on 47323, sharing the already-running authenticated WebUI and native Ollama; no Docker/Ollama restart or model removal. The prior tool/filter sources were backed up in `output/ear-001-backup` before updating them while idle.
+- `live-pdf.json`, `live-events.json`, `live-run.log`, and `task-loop-final.log` record live first-action generation and delivery through the module. `live-procedure.pdf` is the actual authenticated download, parsed with Poppler and visually rendered. Expected content: 200 ml, three minutes and TE-314.
+
+## Native and final-ZIP gates
+
+- Final artifact: `dist/ear-001-final/Earendel-0.1.14.zip`; source commit `cbf532dc1b2a12d244b06df28bf5cfeb96c8f57a`; SHA-256 `24945f76f62205f4673673722eaa38424b46bfceb789f9d3ba76902d47e7f00e`. `artifact.json` also proves the bundled implementation files match source.
+- Apple notarization Accepted: `eee9444f-5df8-4bb5-9110-9c96fd3bdfdb`. Ticket stapled and validated; Gatekeeper reports Notarized Developer ID. Logs: `notarization-final.log`, `signature-after-use.log`.
+- Extracted outside the repository to `~/Library/Application Support/Earendel/validation-pdf-final-0.1.14/Earendel-0.1.14/Earendel.app`. 60 tests passed against its bundled scripts and CPython 3.12.14 from a separate suite directory, with both `-B` and `PYTHONDONTWRITEBYTECODE=1`; strict signature remained valid. `tests-bundled.log`.
+- Harness correction: an earlier extraction at `validation-pdf-0.1.14` used a mistyped bytecode environment variable; child test processes created bytecode and invalidated that extraction's seal. That copy was not used for native acceptance. A fresh extraction of the unchanged final ZIP was tested with the correct variable and passed its seal checks. No re-signing of test-mutated contents.
+- Initial background launch briefly showed an empty window after setup. Reopened and raised the same app; the chat loaded. The subsequent interactive checks used that extracted app. This is recorded as an observation, not a diagnosed new defect or a fresh-install proof.
+- Native synthetic chat `f520a412-fe98-4ad7-94bd-b759f25ac562`: a prior procedure followed by one PDF request produced exactly one card, Scarica and the canonical creation-in-chat confirmation. `native-download.json` identifies the message/file and hash.
+- Clicked the file card, then its filename; the native PDF side panel visibly rendered the actual one-page document. Its accessible page text included TE-314, 200 ml and the infusion time. The WebUI Content tab initially showed No content (no extracted text), which is distinct from the working PDF viewer.
+- Scarica opened the native destination chooser. Cancel returned to chat and created no matching file in Downloads or Desktop. Retrying Scarica and explicitly choosing Desktop saved `~/Desktop/EAR-001-native-procedure.pdf`. Its bytes exactly match the authenticated attachment, SHA-256 `a8062c10324b4f9a482dcd888590195bb13c76cd11774be2bccb5282a79376cf`. `native-procedure.pdf`/`.txt` retain the result and parsed text.
+- In the same native chat, 17 × 23 returned 391. Stop interrupted a long PDF request, displayed Richiesta annullata and left no artifact for that request. A subsequent reply returned RIPARTITO; a further polite request created one `EAR001-ripresa.pdf`, whose parsed content is exactly RIPRESA-OK. `native-regressions.json`, `recovery.pdf`, `recovery.txt`.
+- A native explanation/negation request produced no new attachment. The model's prose was unhelpful (it described inability to create without a file rather than giving the explanation); the no-write requirement passed, but response quality is not claimed as improved. The text is retained in `native-regressions.json`.
+- Live replay of a completed message returned no provider task and reused the same attachment: one card, unchanged file ID and total authorized file count 39 before/after. `live-replay.json`. The live socket emitted only the verified canonical success prose; `stream-assertions.txt`.
+- Strict signature, stapled ticket and Gatekeeper passed after native use. No active provider tasks remained. The temporary 47323 fixture module was stopped; native Ollama/Docker were not restarted. `/Applications/Earendel.app` and the prior 0.1.13 ZIP were preserved.
+- Preliminary notarized build `dist/ear-001` is not delivered: it predates the additional polite-request variants. Only `dist/ear-001-final` is the release artifact.
+
+## Boundaries
+
+Synthetic local fixtures and this Mac's native use do not establish receiving-Mac behavior, a fresh offline installation, sleep/wake or system-restart behavior. No runtime migration, diagnostics framework, portable runner, Heavy UI, updater, skills engine or other feature was implemented. No claim of universal natural-language intent recognition or document typography improvements.

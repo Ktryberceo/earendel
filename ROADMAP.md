@@ -1,68 +1,161 @@
-# Earendel roadmap
+# Earendel — authoritative product roadmap
 
-## First launch on a second Mac
+Updated: 2026-09-24. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
 
-- [x] Bundle Python and stop requiring a developer environment.
-- [x] Download Light and Medium automatically; provide an optional Heavy download in the native menu.
-- [x] Show download/loading/readiness/errors; adapt dual residency to available memory without background preloads.
-- [x] Match the prompt budget to the startup memory profile.
-- [x] Stop the setup process group when the window closes; retain resumable downloads.
-- [x] Verify the final signed/notarized 0.1.11 ZIP outside the repository, including three reopenings and no post-answer tasks.
-- [x] Verify the signed/notarized 0.1.12 ZIP outside the repository, including bundled-script tests, native Stop, three reopenings and real Light/Medium responses.
-- [x] Fix binary-plist mounting, add native phased preparation and automatic local failure reports; validate 0.1.13 from its final ZIP.
-- [x] Receiving-Mac first installation and first answer: confirmed by the user on 2026-09-24 (not independently observed).
-- [ ] On the receiving Mac: Stop, history and three reopenings.
-- [ ] Next bounded task: PDF, image and real file download on the receiving Mac.
+## Product purpose — autonomy when the network disappears
 
-## Next bounded reliability work
+User direction, 2026-09-24: **“Domani sparisce internet”**. Earendel should remain a useful personal workshop for everyday life, learning, complex software, hardware design, interfaces, engineering and creative work with images, audio and video. The aim is to help people understand, design and produce usable results on their own Mac, without requiring them to become system administrators.
 
-Scope and acceptance gates: [Portable reliability and product adaptation plan](docs/reliability-plan.md). These items are planned, not shipped in 0.1.13.
+This is the product direction, not a claim that all of these capabilities or offline guarantees exist in 0.1.14. Apply it as a decision criterion across the roadmap; it does not expand the current session or change EAR-001.
 
-- [ ] A: bounded local runtime diagnostics; export the last 24 hours and individual test-run evidence without private conversation content.
-- [ ] B: portable “Verifica Earendel” runner, quick/extended profiles, cancellation, deterministic checks and automatic final/partial report. Run the extended profile here before distribution.
-- [ ] C: require a real downloadable artifact before declaring file creation successful; reproduce the user's PDF follow-up failure with varied test cases.
-- [ ] C: keep optional Heavy visible with download/state controls without making an absent model selectable for inference.
-- [ ] D: evaluate application/tool contracts, instructions and examples on a versioned test set before considering fine-tuning.
-- Manual updates remain ZIP replacement in Applications; preserve data and installed models.
-- [ ] Later, separate task: centralized signed updates through Sparkle or equivalent, including service/data migration checks. Not part of the current reliability work.
+- Core implemented capabilities should continue to work without internet once their required models, tools and resources are installed locally. Verify this behavior explicitly; local inference alone does not prove that an entire workflow is offline.
+- Account for the preparation phase: a fresh Mac cannot fetch absent models, dependencies or knowledge without a source. Retain a future requirement for transferable offline installation/resource packs, version checks and local recovery. Do not claim offline fresh installation is currently supported.
+- Prefer local execution and portable, user-owned files, knowledge and project state. Online search, external integrations and optional cloud services should be clearly identified enhancements, with truthful behavior when unavailable; no silent cloud fallback for a local task.
+- Offline knowledge must be deliberate: installed documentation/reference collections and personal materials can supplement model knowledge. Do not imply live/current knowledge or the contents of the entire internet are built into a model.
+- Treat technical and creative workflows as equal parts of the product. Preserve software/hardware/engineering, interface design, everyday document work and image/audio/video creation in future scope.
+- Every capability needs real tools, observable progress, usable outputs, cancellation/recovery and explicit limitations. A convincing description is not a completed artifact or a verified engineering result.
 
-## Reasoning and exact calculation
+## Current checkpoint
 
-Included in 0.1.11. See docs/release-0.1.11.md for the verification boundary.
+| Field | Value |
+|---|---|
+| Product objective | A dependable local workshop for everyday, technical and creative work, useful when internet is unavailable; see product purpose above |
+| Distributed baseline | **0.1.14**, source commit `cbf532d`; [release evidence](docs/release-0.1.14.md) |
+| Baseline artifact | `dist/ear-001-final/Earendel-0.1.14.zip`; SHA-256 `24945f76f62205f4673673722eaa38424b46bfceb789f9d3ba76902d47e7f00e`; prior 0.1.13 ZIP preserved |
+| Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14 receiving-Mac verification pending** |
+| Known priorities | Missing portable runtime diagnostics; Heavy discoverability; EAR-001 locally verified and delivered |
+| Active implementation task | **None**; EAR-001 delivered after local release gates |
+| Owner / branch for active task | No active owner; completed by Codex on `codex/ear-001-first-request-pdf` (2026-09-24) |
+| Next task | **EAR-002 — export local runtime diagnostics for the last 24 hours** |
+| Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
-- [x] Separate information extraction, analysis, calculation, and tool actions.
-- [x] Exact calculation goes through a deterministic calculator that checks the expression.
-- [x] Choose reasoning on a representative set of requests.
-- [x] Time limit, visible progress, and cancellation that stops the work.
-- [x] A failed or expired request is reported as such. A fast wrong answer does not pass.
+Do not confuse repository HEAD with a distributed release. The baseline stays here until a replacement artifact passes its release gates and is delivered. Preserve prior ZIPs and evidence. Application rollback alone may not reverse a data migration; any migration requires a separate compatibility/recovery plan.
 
-## Creative capabilities — priority order
+## Document authority
 
-Product plan in Italian: [Earendel — Piano delle capacità creative](docs/creative-capabilities.md). Evidence and the reuse decision: [Capability audit](docs/capability-audit.md) (24 September 2026). This is the delivery order; shared project/job infrastructure is a prerequisite. Existing video specifications below provide detailed acceptance criteria.
+- **ROADMAP.md:** the only ordered backlog, current task/status and session handoff.
+- **AGENTS.md:** instructions for working on the repository; points here for priorities.
+- **docs/reliability-plan.md:** technical requirements referenced by task ID; section order is not a second roadmap.
+- **docs/creative-capabilities.md**, **docs/video-capabilities.md**, **docs/skills/**: designs/specifications, not authorization to start or proof of implementation.
+- **docs/release-*.md**, **docs/validation/**: historical release/test evidence with its limits.
+- **README.md:** product usage and navigation. **CHANGELOG.md:** history of actual changes.
+- The parent project registry is an index that links here, not a duplicate task queue.
 
-The audit found the Mac render tools already installed and found no media project in the running chat. It did not enable tools, download a model, or replace the installed app.
+## Session contract
 
-- [x] Document all eight capabilities, their dependencies, acceptance criteria and chat-model independence.
-- [x] Audit installed Open WebUI 0.11.4, the running services, and the Mac media tools before adding a runtime.
-- [ ] Deliver shared project storage, job management, capability discovery, preview, cancellation and recovery.
-- [ ] 1. Video editing and animation of existing materials.
-- [ ] 2. Reusable brand kits.
-- [ ] 3. Image preparation, covers and carousels.
-- [ ] 4. Transcription and editable subtitles.
-- [ ] 5. Audio processing and mixing.
-- [ ] 6. Content adaptation into multiple formats.
-- [ ] 7. Generated voiceover.
-- [ ] 8. Generation of new video scenes.
+1. Read this checkpoint, the selected task and linked specification; inspect Git changes, relevant processes and prior evidence. Preserve unrelated work. Record ownership before changing implementation. One implementation task in progress across sessions; do not modify the same files/services from parallel sessions.
+2. State one observable outcome, exclusions and closure criteria. Use the queued scope without repeatedly asking the user to approve routine implementation decisions. A new request can reprioritize work; record it here explicitly.
+3. Implement the smallest complete change that reaches that outcome. New ideas and unrelated defects go into this backlog; only a real dependency joins the current task. If the scope is too large, split it here before expanding implementation.
+4. Reproduce the defect or establish the baseline, then validate the change with appropriate automated checks and the actual app path. Use narrow native UI checks when the result is visual or interactive. Do not substitute API success for a visible/usable app outcome.
+5. Run relevant existing regressions. Preserve chat, history, cancellation, subsequent-request recovery, preparation and signature validity. If a required check fails, fix it or leave the candidate unshipped with the failure recorded. Never call a failing or incomplete candidate an improvement merely because new code exists.
+6. For app delivery: build/sign/notarize, extract the final ZIP outside the repo, exercise bundled code and the affected native flow, and verify signature/Gatekeeper after use. Record artifact hash, source commit, tests, limits and receiving-Mac verification separately. Use existing validation until the portable runner is implemented; do not require a future feature to ship an earlier fix.
+7. Close this task's row and this file's handoff: outcome, changed scope, evidence paths, commit/branch when available, release/not shipped, remaining blockers and exactly one next task. A session may leave a task unfinished; the following session resumes it instead of starting another feature. No automatic chain into the next task just because time remains.
 
-## Video capabilities — recorded 2026-09-24
+**Mandatory closure gate:** a roadmap task is not closed until this file has been updated in the same change set as the work, before the final session report. Update its row/state, completion date and evidence links; clear or retain active ownership correctly; update the distributed baseline only if a new artifact was actually delivered; refresh the handoff and exactly one next task. A chat message, CHANGELOG entry, passing test or code commit alone never replaces this update. Apply this rule to every task, including future deferred tasks when activated. If work remains incomplete, record the remaining work here and keep the same task as next.
 
-This section records planned video work. It does not replace the current release acceptance criteria or claim release completion.
+A task is bounded by an outcome, not a guaranteed number of hours. One session targets one task; a difficult task can span sessions. Planning and research are recorded as such, never as shipped product improvements. No promise of zero regressions: use explicit release gates and preserved baselines to reduce and contain them.
 
-- [x] Document the distinction between editing existing materials and generating new scenes.
-- [x] Write repository skill specifications and acceptance criteria for both workflows.
-- [ ] Stage 1: connect the Mac FFmpeg and `rsvg-convert` already measured in the audit to a local job, including project storage, preview, revision, cancellation and MP4 delivery. The Mac Homebrew build has no `drawtext` or subtitle filter.
-- [ ] Validate Stage 1 end to end in the installed app with a representative photo/text/music workflow.
-- [ ] Stage 2: benchmark a dedicated local video generator separately from the release/stability work; record quality, elapsed time, memory and cancellation behavior.
-- [ ] Integrate model-generated scenes only after the benchmark and resource-management checks pass. Cloud generation remains an explicit optional route.
+## State definitions
 
-Design, ownership and completion criteria: [Video capabilities](docs/video-capabilities.md).
+`ready`: next actionable task, with explicit scope. `queued`: ordered but not started. `in_progress`: exactly one owner. `blocked`: concrete dependency recorded. `verified`: implementation passed its specified local checks; not yet distributed. `delivered`: artifact and release evidence available, with remote-device limits stated. `deferred`: planned work retained for a later phase, not discarded or cancelled. Do not mark a task delivered because a plan or test stub exists.
+
+## Ordered implementation queue
+
+| Order / ID | State | One product outcome | Closure evidence | Specification |
+|---|---|---|---|---|
+| 1 · **EAR-001** | delivered · 2026-09-24 | A file request yields a real PDF attachment on the first action turn, or an honest error; no unsupported success claim | Reproduced fixture defect; 60 host/bundled tests; real first-action PDF, native open/save/cancel, exact download bytes, duplicate replay, arithmetic and Stop/recovery passed. [Evidence](docs/validation/ear-001/observations.md), [0.1.14 delivery](docs/release-0.1.14.md); receiving-Mac check pending | [File action regression](docs/reliability-plan.md#file-action-regression) |
+| 2 · **EAR-002** | ready | Export useful local diagnostics of normal chat use for the last 24 hours | Correlated lifecycle/timing/outcome events; bounded retention; privacy/export tests; real ZIP from the packaged app; errors remain diagnosable without conversation content | [Runtime diagnostics](docs/reliability-plan.md#runtime-diagnostics-ear-002) |
+| 3 · **EAR-003** | queued | Start/stop a quick portable “Verifica Earendel” check and obtain a report | Deterministic core cases through the actual app backend, progress, cancellation/recovery, final/partial export; unavailable cases are skipped, not passed; UI coverage explicitly distinguished | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
+| 4 · **EAR-004** | queued | Run the extended 60-minute validation profile and collect comparable evidence | Repeated operations, idle/recovery and model-switch cases; completed local extended run with raw results, resource samples, counts and timing spread; no concurrent user inference or shared-service interruption | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
+| 5 · **EAR-005** | queued | Discover and download optional Heavy directly from the model area | Visible absent/downloading/installed states, real progress and retry; no inference to an absent model; no automatic Heavy preload; Light/Medium remain usable | [Heavy discovery](docs/reliability-plan.md#heavy-discovery) |
+| 6 · **EAR-006** | queued | Improve one measured behavior using instructions/examples or tool logic, backed by comparative evaluation | Versioned representative cases plus unseen variants; repeated before/after measurements; a concrete improvement without regressions on required cases; no fine-tuning | [Model behavior evaluation](docs/reliability-plan.md#model-behavior-evaluation-ear-006) |
+
+Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 uses EAR-002; EAR-004 extends EAR-003. EAR-005 does not require a model/runtime migration. EAR-006 uses accumulated failures and evaluation infrastructure. No session implements the entire table.
+
+### Completed task card — EAR-001 (2026-09-24)
+
+- **Goal:** fix the user-observed PDF false-completion path.
+- **Scope:** file intent, required tool/artifact proof, bounded recovery, attachment consistency and truthful user feedback; regression fixtures and native save flow.
+- **Excluded:** runtime telemetry redesign, stress runner, Heavy UI, model replacement, skills framework, new RAG, fine-tuning and updater.
+- **Success:** a representative follow-up request produces a valid downloadable PDF without the user asking again; tool failure is explicit; retries do not duplicate artifacts; ordinary discussion about PDFs does not create files accidentally. Existing chat/calculation/cancellation checks pass.
+- **Important distinction:** current Scarica opens a save destination dialog. Do not claim a file was saved to Desktop until native saving succeeds. Automatic Desktop writing is not part of this task.
+- **Delivery outcome:** signed/notarized 0.1.14 ZIP delivered after the final-bundle and native checks; 0.1.13 preserved for rollback. Receiving-Mac acceptance remains separate.
+- **User effort:** no new brief needed. Use synthetic materials and the screenshot as a regression description; ask only if an essential product ambiguity remains after inspection.
+
+### Next-session card — EAR-002
+
+- **Goal:** export useful local diagnostics of normal chat use for the last 24 hours.
+- **Start:** claim EAR-002 on a feature branch; follow [its specification](docs/reliability-plan.md#runtime-diagnostics-ear-002).
+- **Closure:** correlated lifecycle/timing/outcome events, bounded retention and privacy/export tests, plus a real diagnostics ZIP from the packaged app. No conversation content in telemetry.
+- **Boundary:** EAR-003 portable runner and all other features remain unstarted. This card does not authorize starting EAR-002 during EAR-001 closure.
+
+## Deferred backlog — not concurrent work
+
+These are retained product requirements and planned future work, not discarded ideas. Their implementation is postponed, not removed; technical experiments such as model training still require their stated feasibility/evaluation gates. They are not yet session-sized commitments. Before activating one, give it a bounded task card and acceptance criteria here. Reliability queue above takes precedence. The ordering of the creative items is the preferred sequence within that future area, not permission to start now.
+
+| ID | State | Direction / source |
+|---|---|---|
+| EAR-101 | deferred | Minimal skill routing, tool permissions and result verification for one existing document capability; [preserved skill-system requirements](docs/skill-system.md) |
+| EAR-102 | deferred | Frontend engineer, backend engineer, UI/UX designer, media manager and media editor role packs; [role/skill specification](docs/skill-system.md), with controlled project/file/tool execution and verification |
+| EAR-103 | deferred | Hardware design and engineering workflows with local reference material, appropriate design/simulation tools and verifiable deliverables; scope individual tasks before implementation |
+| EAR-110 | deferred | Shared media project/job storage, progress, cancellation and recovery only as needed for the first complete media workflow |
+| EAR-111 | deferred | Editing existing photos/clips into a verified MP4; [video specification](docs/video-capabilities.md) |
+| EAR-112 | deferred | Reusable brand kits |
+| EAR-113 | deferred | Image preparation, covers and carousels |
+| EAR-114 | deferred | Transcription and editable subtitles |
+| EAR-115 | deferred | Audio editing and mixing |
+| EAR-116 | deferred | Content adaptation into multiple formats |
+| EAR-117 | deferred | Generated voiceover |
+| EAR-118 | deferred | Model-generated video scenes; separate runtime/resource/quality evaluation |
+| EAR-120 | deferred | Targeted RAG improvement for document collections, only from measured full-context/retrieval limitations |
+| EAR-121 | deferred | LoRA/QLoRA pilot on a narrow recurring failure with curated data and held-out evaluation; no training on private chats by default |
+| EAR-122 | deferred | Ollama/llmster or MLX experiments; existing separate comparison remains research and cannot migrate the active runtime implicitly |
+| EAR-130 | deferred | Centralized signed updater, Sparkle or equivalent, with hosting, service coordination, migration/recovery and a real upgrade test; manual ZIP updates continue |
+| EAR-140 | deferred | Transferable offline installation/resource packs, local knowledge/tool availability checks and recovery; distinguish offline operation after preparation from fresh offline installation |
+
+Creative details: [capability specification](docs/creative-capabilities.md). Local tool observations: [historical capability audit](docs/capability-audit.md), to be refreshed when relevant.
+
+## Preservation and traceability
+
+No accepted requirement is silently deleted or marked cancelled when sessions are narrowed. Keep its ID, specification and dependency here; cancellation requires an explicit user decision recorded with date/reason. Merging tasks must retain an old-to-new ID mapping. An unavailable tool or failed experiment is a blocker/negative result, not permission to erase the product requirement.
+
+Exact pre-consolidation snapshots from commit `73c5971` are retained as historical text, **not active roadmaps**: [old roadmap](docs/planning-history/roadmap-before-consolidation-2026-09-24.txt), [old reliability plan](docs/planning-history/reliability-plan-before-consolidation-2026-09-24.txt).
+
+| Previous information | Current destination |
+|---|---|
+| First-launch packaging, downloads, residency, context and setup cancellation | Delivered release records below; preserved regression obligations and baseline |
+| Receiving-Mac Stop/history/reopen and PDF/image/download checks | Outstanding device evidence below; EAR-001 and portable coverage EAR-003/EAR-004; remote checks remain open until actually performed |
+| Reliability Task A | EAR-002, unchanged technical requirements in reliability specification |
+| Reliability Task B | EAR-003 quick profile + EAR-004 extended profile; both export evidence |
+| Reliability Task C, PDF and Heavy | EAR-001 + EAR-005, separate outcomes; technical requirements retained |
+| Reliability Task D, prompts/examples/parameters | EAR-006; RAG and fine-tuning evaluation retained as EAR-120/EAR-121 |
+| Centralized updates | EAR-130; manual ZIP distribution remains current policy |
+| Exact calculation, reasoning selection, timeouts and cancellation | 0.1.11 record and mandatory relevant regression checks |
+| Shared media foundations and all eight creative capabilities | EAR-110 through EAR-118; complete original creative specification retained |
+| Video editing/generation stages and detailed acceptance checks | EAR-111/EAR-118 and unchanged video/skill specification bodies |
+| Professional roles and executable skill design discussed in chat | EAR-101/EAR-102 and skill-system specification |
+| Local engine comparison | EAR-122, isolated research; no implied runtime migration |
+| Product purpose: useful without internet, for everyday, technical and creative work | Product purpose above; EAR-103 engineering/hardware, EAR-140 offline preparation/recovery and offline acceptance of each implemented workflow |
+
+## Delivered foundations and outstanding device evidence
+
+- **0.1.11:** bundled Python; arithmetic/cancellation and auxiliary-generation fixes; native/bundled validation. [Record](docs/release-0.1.11.md).
+- **0.1.12:** automatic Light/Medium plus document/image downloads, memory-aware preparation, optional Heavy menu download and no periodic chat-time preload. [Record](docs/release-0.1.12.md).
+- **0.1.14:** EAR-001 verified file actions, first-action native PDF/open/save, bounded recovery and idempotency; 60 host/bundled tests and signing/notarization/Gatekeeper after use. [Record](docs/release-0.1.14.md).
+- **0.1.13:** fixed binary-plist DMG mounting; native phased setup and automatic local setup-failure reports; 48 tests on host/bundled Python and native smoke evidence. [Record](docs/release-0.1.13.md).
+- **Receiving Mac:** first installation and first answer confirmed by the user. Stop/recovery, history across three full reopenings, image behavior, login, sleep/wake and system restart are not established by that report. The PDF screenshot was the EAR-001 regression description. First-action behavior is now verified locally in 0.1.14; no receiving-Mac confirmation of that fix is claimed.
+- Canonical identity `final-1` and capability/skill specifications exist; specification completion does not mean runtime integration. Preserve existing model/context and local-data policies unless the selected task explicitly changes them.
+
+## Session handoff
+
+| Field | Latest record |
+|---|---|
+| Date / scope | 2026-09-24 — EAR-001 only: PDF available on the first action turn |
+| Result | Reproduced prose-only false success; added explicit file contract, structured receipts, authorized metadata/byte verification, hidden unverified prose, one recovery and idempotent retries/replays |
+| Runtime change / new release | **0.1.14 delivered** as the signed/notarized ZIP above, source `cbf532d`; 0.1.13 artifact preserved. No active implementation owner |
+| Validation | 60 host and final-bundled tests; real PDF content/download, live stream/replay checks, native attachment/open/save/cancel, arithmetic and Stop followed by chat/PDF success; signature/ticket/Gatekeeper valid after use. [Evidence and limitations](docs/validation/ear-001/observations.md) |
+| Outstanding limits | 0.1.14 receiving-Mac verification pending. Native PDF-discussion case made no file but gave an unhelpful explanation; model answer quality is not claimed as improved. No other feature started |
+| Next action | **EAR-002 only** — export local runtime diagnostics for the last 24 hours |
+
+
+Future session closure replaces this compact handoff and updates the relevant task row; detailed test history stays in release/validation evidence. Git history preserves prior roadmap checkpoints.

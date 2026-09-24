@@ -1,0 +1,41 @@
+{
+  "fixture": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "Come preparo il tè?"
+      },
+      {
+        "role": "assistant",
+        "content": "Scalda 200 ml di acqua. Lascia il tè in infusione per tre minuti."
+      },
+      {
+        "role": "user",
+        "content": "generami un pdf con il procedimento spiegato prima e mettilo sul desktop"
+      }
+    ]
+  },
+  "message": {
+    "content": "Ho creato il PDF sulla Scrivania.",
+    "done": true,
+    "output": [],
+    "files": []
+  },
+  "kind": "extraction",
+  "assessment": {
+    "visible": true,
+    "pending": [],
+    "tools": [],
+    "verified": [],
+    "reason": "risposta",
+    "finished": true
+  },
+  "resolution": {
+    "outcome": "risposta",
+    "text": "Ho creato il PDF sulla Scrivania.",
+    "accept": true,
+    "wait": false,
+    "replaced": false
+  }
+}
+REPRODUCED: unsupported success accepted without tool or attachment

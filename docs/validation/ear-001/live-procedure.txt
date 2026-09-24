@@ -1,0 +1,19 @@
+Procedimento di Prova TE-314
+Scopo:
+Descrivere il procedimento per la preparazione del tè secondo il codice TE-314.
+Materiali Necessari:
+- 200 ml di acqua
+- Tè (quantità non specificata nel testo originale)
+- Vaso o tazza adatta per l'infusione
+- Tempo di infusione: 3 minuti
+Procedimento:
+1. Scalda 200 ml di acqua fino alla temperatura desiderata per l'infusione del tè.
+2. Versa l'acqua calda sul tè nel vaso o nella tazza.
+3. Lascia il tè in infusione per esattamente tre minuti.
+4. Filtra il tè (se necessario) e servi.
+Note:
+- Assicurati che l'acqua sia a una temperatura appropriata per il tipo di tè utilizzato.
+- Il tempo di infusione è fondamentale per ottenere il sapore ottimale.
+Codice Prova: TE-314
+
+
