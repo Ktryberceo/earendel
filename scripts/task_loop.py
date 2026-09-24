@@ -18,6 +18,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from file_contract import requested_file, receipts, FILE_FAILURE, FILE_INSTRUCTION
+
 from reasoning import (
     CANCELLED,
     FAILED,
@@ -40,7 +42,7 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-24.7"
 MODULE_REVISION = hashlib.sha256(b"".join(
     Path(__file__).with_name(name).read_bytes()
-    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py")
+    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -460,7 +462,7 @@ def prepare_completion(raw):
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
-async def declare_message(chat_id, message_id, headers, text):
+async def declare_message(chat_id, message_id, headers, text, files=None):
     """Write the outcome into the saved reply. A wrong or partial text does not stay."""
     if not chat_id or not message_id or not text:
         return False
@@ -489,6 +491,11 @@ async def declare_message(chat_id, message_id, headers, text):
     message["error"] = None
     output = [{"id": message_id, "type": "message", "role": "assistant",
                "status": "completed", "content": [{"type": "output_text", "text": text}]}]
+    if files is not None:
+        # Keep proof in history. Replacing a conclusion must not erase tool receipts.
+        output = [item for item in message.get('output') or []
+                  if item.get('type') in ('function_call', 'function_call_output')] + output
+        message['files'] = files
     message["output"] = output
     body = json.dumps({"chat": chat}, ensure_ascii=False).encode("utf-8")
     status, _response_headers, _raw = await exchange(
@@ -505,6 +512,8 @@ async def declare_message(chat_id, message_id, headers, text):
     event = {"type": "chat:completion", "data": {
         "content": text, "output": output, "done": True,
     }}
+    if files is not None:
+        event['data']['files'] = files
     status, _, result = await exchange(
         "POST",
         f"/api/v1/chats/{urllib.parse.quote(chat_id, safe='')}/messages/{urllib.parse.quote(message_id, safe='')}/event",
@@ -570,6 +579,9 @@ async def wait_message(chat_id, message_id, headers, previous, turn):
                 return message
             prose, _closed = prose_of(message)
             view = note_phase(turn, message, prose)
+            if turn.get('file_contract') and message.get('done') is True and not view['pending']:
+                if previous is None or snapshot(message) != previous:
+                    return message
             ready = view["finished"] and message.get("done") is True
             decided = resolution(turn, prose, ready, time.monotonic())
             if decided and not decided["wait"]:
@@ -612,6 +624,56 @@ def continuation_body(body, chat_id, message_id):
     if not follow.get("id"):
         follow["id"] = message_id
     return follow
+
+
+async def verify_file_message(message, contract, headers):
+    """Receipt + authorized bytes + metadata. Old attachments and prose are not proof."""
+    proofs = receipts(message)
+    if not proofs:
+        return None
+    cards = []
+    for proof in proofs:
+        card = proof['file']
+        name = card.get('name') or ''
+        if not name.lower().endswith(contract['suffix']):
+            return None
+        file_id = urllib.parse.quote(str(card['id']), safe='')
+        status, _, raw = await exchange('GET', f'/api/v1/files/{file_id}', headers, None)
+        if status != 200:
+            return None
+        try:
+            metadata = json.loads(raw)
+        except ValueError:
+            return None
+        meta = metadata.get('meta') or {}
+        if metadata.get('filename') != name or meta.get('size') != card.get('size'):
+            return None
+        if meta.get('content_type') != card.get('content_type'):
+            return None
+        status, _, payload = await exchange('GET', f'/api/v1/files/{file_id}/content', headers, None)
+        if (status != 200 or len(payload) != card.get('size')
+                or hashlib.sha256(payload).hexdigest() != proof['sha256']):
+            return None
+        if contract['suffix'] == '.pdf' and not (payload.startswith(b'%PDF-') and payload.rstrip().endswith(b'%%EOF')):
+            return None
+        cards.append(card)
+    # This action contract is one artifact; a retry may not add another.
+    return cards if len(cards) == 1 else None
+
+
+async def finish_file(turn, headers, chat_id, message_id, message):
+    cards = await verify_file_message(message, turn['file_contract'], headers)
+    if cards is None:
+        return False
+    if turn.get('cancelled'):
+        return True
+    text = f"Creato nella chat: {cards[0]['name']}. Usa Scarica per scegliere dove salvarlo sul Mac."
+    stopped = await stop_provider(turn)
+    published = stopped and await declare_message(chat_id, message_id, headers, text, files=cards)
+    turn.update(outcome='risposta' if published else 'fallita', settled=True,
+                phase='risposta' if published else 'fallita', notice='' if published else FILE_FAILURE)
+    remember(turn)
+    return True
 
 
 async def recall(body, headers, chat_id, message_id, model, turn):
@@ -659,6 +721,34 @@ async def recall(body, headers, chat_id, message_id, model, turn):
                 await apply_decision(turn, auth, chat_id, message_id, message, decided)
                 line(step, empty_view(), "errore")
                 return
+            if turn.get('file_contract'):
+                if await finish_file(turn, auth, chat_id, message_id, message):
+                    line(step, assess(message), turn['outcome'])
+                    return
+                # A successful write with a broken attachment must never be written again.
+                if receipts(message) or step >= 2:
+                    decided = {'outcome': 'fallita', 'text': FILE_FAILURE, 'accept': False,
+                               'wait': False, 'replaced': True}
+                    await apply_decision(turn, auth, chat_id, message_id, message, decided)
+                    line(step, assess(message), 'file-non-verificato')
+                    return
+                # One recovery in the same user turn, with the same message ID/idempotency key.
+                previous = snapshot(message)
+                follow = continuation_body(body, chat_id, message_id)
+                follow['messages'] = list(follow.get('messages') or []) + [
+                    {'role': 'system', 'content': FILE_INSTRUCTION.format(**turn['file_contract'])}]
+                status, _, raw = await exchange('POST', '/api/chat/completions',
+                    {**auth, 'content-type': 'application/json'}, json.dumps(follow).encode(),
+                    timeout=max(1, int(turn['deadline'] - time.monotonic())))
+                if status >= 400:
+                    turn['error'] = True
+                    await apply_decision(turn, auth, chat_id, message_id, message,
+                        resolution(turn, '', False, time.monotonic()))
+                    return
+                parsed = json.loads(raw)
+                turn['provider_tasks'].update(parsed.get('task_ids') or [])
+                line(step, assess(message), 'file-riprova')
+                continue
             decided = message.pop("_earendel", None)
             view = assess(message)
             if decided and not decided["wait"]:
@@ -1077,13 +1167,51 @@ def image_facts(raw):
     return count, size
 
 
+async def file_context(raw, headers):
+    """Resolve elliptical requests from the saved branch used by the native client."""
+    message_id, chat_id, body = ids_of(raw)
+    if not body or not chat_id or not isinstance(body.get('user_message'), dict):
+        return raw
+    direct = body['user_message']
+    text = str(direct.get('content') or '')
+    if not re.search(r'\b(?:salvalo|esportalo|crealo|fallo|save it|export it|create it)\b', text, re.I):
+        return raw
+    status, _, payload = await exchange('GET', f'/api/v1/chats/{urllib.parse.quote(chat_id, safe="")}', headers, None)
+    if status != 200:
+        return raw
+    try:
+        saved = messages_of(json.loads(payload))
+    except ValueError:
+        return raw
+    branch, visited = [], set()
+    parent = direct.get('parentId')
+    while parent and parent not in visited and parent in saved:
+        visited.add(parent)
+        item = saved[parent]
+        branch.append({'role': item.get('role'), 'content': item.get('content') or ''})
+        parent = item.get('parentId')
+    body['messages'] = [m for m in body.get('messages') or [] if m.get('role') == 'system'] + list(reversed(branch))
+    return json.dumps(body, ensure_ascii=False).encode()
+
+
 async def handle_completion(writer, path, headers, raw):
-    raw = prepare_completion(raw)
+    raw = prepare_completion(await file_context(raw, headers))
     pin_chat_model(raw)
     message_id, chat_id, body = ids_of(raw)
     images, image_bytes = image_facts(raw)
     model = body.get("model") if isinstance(body, dict) else "-"
     started = time.monotonic()
+    contract = requested_file(body or {})
+    if contract and message_id and chat_id and not turn_busy(ACTIVE.get(message_id)):
+        saved = await fetch_message(chat_id, message_id, headers)
+        if saved and receipts(saved):
+            cards = await verify_file_message(saved, contract, headers)
+            text = (f"Creato nella chat: {cards[0]['name']}. Usa Scarica per scegliere dove salvarlo sul Mac."
+                    if cards else FILE_FAILURE)
+            await declare_message(chat_id, message_id, headers, text, files=cards or [])
+            writer.write(reply(200, json.dumps({'status': True, 'chat_id': chat_id, 'task_ids': []})))
+            await writer.drain()
+            return
     record(
         step_line(
             chat_id or "-",

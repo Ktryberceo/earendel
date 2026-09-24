@@ -8,6 +8,7 @@ The measured replies are not special cases of this choice.
 import re
 
 from calculator import answer_matches, extract
+from file_contract import requested_file, FILE_INSTRUCTION, FILE_FAILURE
 
 EXTRACTION = "extraction"
 ANALYSIS = "analysis"
@@ -205,13 +206,19 @@ def apply_request(body):
     """Set thinking on this request and name a verified value when there is one."""
     if not isinstance(body, dict):
         return choose("")
-    decision = choose(latest_user_text(body), has_files=has_files(body))
+    contract = requested_file(body)
+    decision = Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
     options = body.get("options")
     if not isinstance(options, dict):
         options = {}
         body["options"] = options
     options["think"] = decision.think
     body["think"] = decision.think
+    if contract:
+        body['tool_ids'] = ['write_file']
+        features = body.get('features') or {}
+        body['features'] = {**features, 'web_search': False, 'memory': False}
+        _ensure_system(body, FILE_INSTRUCTION.format(**contract))
     if decision.kind == CALCULATION:
         # Exact local arithmetic needs neither search-query generation nor tools.
         # Those pre-generation tasks delay the result and can swallow cancellation.
@@ -260,6 +267,10 @@ def resolution(turn, prose, finished, now):
         # finishes (or the deadline expires), publish the authoritative result.
         return {"outcome": "risposta", "text": verified, "accept": False, "wait": False, "replaced": True}
 
+    if turn.get('file_contract'):
+        if expired or turn.get('error'):
+            return {'outcome': 'fallita', 'text': FILE_FAILURE, 'accept': False, 'wait': False, 'replaced': True}
+        return {'outcome': '', 'text': '', 'accept': False, 'wait': True, 'replaced': False}
     if expired:
         return {"outcome": "scaduta", "text": EXPIRED, "accept": False, "wait": False, "replaced": True}
     if finished and prose:
@@ -270,7 +281,9 @@ def resolution(turn, prose, finished, now):
 
 
 def attach_decision(turn, body, now):
-    decision = choose(latest_user_text(body), has_files=has_files(body))
+    contract = requested_file(body)
+    decision = Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
+    turn["file_contract"] = contract
     turn["kind"] = decision.kind
     turn["think"] = decision.think
     turn["limit_s"] = decision.limit_s

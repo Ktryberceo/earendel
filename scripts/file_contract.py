@@ -1,0 +1,85 @@
+"""Conservative file-action intent and verifiable tool receipts; no model verdicts."""
+import json
+import re
+
+FILE_FAILURE = 'Non sono riuscito a creare un allegato verificato. Nessun file è stato salvato sulla Scrivania.'
+FILE_INSTRUCTION = (
+    'Questa richiesta richiede un allegato reale. Chiama write_file adesso con il contenuto completo '
+    'richiesto e un nome con estensione {suffix}. Usa il contesto della conversazione. '
+    'Non sostituire lo strumento con istruzioni o dichiarazioni di successo. '
+    'Il salvataggio sul Mac avviene solo quando la persona usa Scarica.'
+)
+_FORMAT = re.compile(r'\b(pdf|csv|txt|md|json|html|docx|xlsx|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b', re.I)
+_ACTION = re.compile(
+    r'\b(?:crea(?:re|mi|lo)?|genera(?:re|mi|lo)?|prepara(?:re|mi|lo)?|fammi|fai|fallo|'
+    r'salva(?:re|mi|lo)?|esporta(?:re|mi|lo)?|converti(?:re|lo)?|trasforma(?:re|lo)?|'
+    r'dammi|vorrei|voglio|create|generate|make|save|export|convert|prepare|give me|i want)\b', re.I)
+_DISCUSSION = re.compile(
+    r"\b(?:non\s+(?:\w+\s+){0,2}(?:crea\w*|genera\w*|salva\w*|esporta\w*|voglio)|"
+    r"senza\s+(?:creare|generare|salvare)|do not|don['’]t|without\s+(?:creating|saving)|"
+    r"come\s+(?:(?:si|posso|faccio\s+a)\s+)?(?:creare|crea|generare|salvare|esportare)|"
+    r"how\s+(?:to|do|can)|spiega|spiegami|explain|tutorial|istruzioni|instructions|"
+    r"cosa significa|what does)\b", re.I)
+
+
+def _file_text(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return '\n'.join(str(p.get('text') or '') for p in value if isinstance(p, dict))
+    return ''
+
+
+def requested_file(body):
+    """Only action turns. Historical mentions alone never authorize a write."""
+    messages = body.get('messages') or []
+    direct = body.get('user_message')
+    text = _file_text(direct.get('content')) if isinstance(direct, dict) else _file_text(direct)
+    if not text:
+        text = next((_file_text(m.get('content')) for m in reversed(messages)
+                     if isinstance(m, dict) and m.get('role') == 'user'), '')
+    # Quoted examples and code are data, not imperative requests.
+    intent = re.sub(r'```.*?```|["“].*?["”]', '', text, flags=re.S)
+    if _DISCUSSION.search(intent) or not _ACTION.search(intent):
+        return None
+    formats = _FORMAT.findall(intent)
+    suffix = '.' + formats[-1].lower() if formats else ''
+    if not suffix and re.search(r'\b(?:salvalo|esportalo|crealo|fallo|save it|export it|create it)\b', intent, re.I):
+        for message in reversed(messages):
+            if not isinstance(message, dict) or message.get('role') not in ('user', 'assistant'):
+                continue
+            prior = _file_text(message.get('content'))
+            if prior == text:
+                continue
+            formats = _FORMAT.findall(prior)
+            if formats:
+                suffix = '.' + formats[-1].lower()
+                break
+    if not suffix and re.search(r'\b(?:file|nota|documento|note|document)\b', intent, re.I):
+        suffix = '.txt'
+    return {'operation': 'write_file', 'suffix': suffix} if suffix else None
+
+
+def receipts(message):
+    """Pair structured successful receipts with their actual write_file call."""
+    output = message.get('output') or []
+    calls = {item.get('call_id') for item in output if isinstance(item, dict)
+             and item.get('type') == 'function_call' and item.get('name') == 'write_file'}
+    found = {}
+    for item in output:
+        if not isinstance(item, dict) or item.get('type') != 'function_call_output':
+            continue
+        if item.get('call_id') not in calls or item.get('status') != 'completed':
+            continue
+        value = item.get('output')
+        if isinstance(value, list):
+            value = '\n'.join(str(p.get('text') or '') for p in value if isinstance(p, dict))
+        try:
+            value = json.loads(value) if isinstance(value, str) else value
+        except (ValueError, TypeError):
+            continue
+        if isinstance(value, dict) and value.get('ok') is True and value.get('operation') == 'write_file':
+            card = value.get('file')
+            if isinstance(card, dict) and card.get('id') and value.get('sha256'):
+                found[card['id']] = value
+    return list(found.values())

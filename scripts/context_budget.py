@@ -11,6 +11,7 @@ import json
 import re
 
 from reasoning import _text_of, apply_request, choose
+from file_contract import requested_file
 
 CHAT_NUM_CTX = 32768
 REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
@@ -163,10 +164,24 @@ async def _show(emitter, content):
 
 
 class Filter:
+    async def stream(self, event, __body__=None, __metadata__=None):
+        # Tool arguments/results still flow. Only the module can conclude a file action.
+        if requested_file(__body__ or {}):
+            for choice in event.get('choices') or []:
+                for key in ('delta', 'message'):
+                    delta = choice.get(key)
+                    if isinstance(delta, dict):
+                        for field in ('content', 'reasoning', 'reasoning_content'):
+                            delta.pop(field, None)
+        return event
+
     async def inlet(self, body, __user__=None, __metadata__=None, __chat_id__=None, __message_id__=None, __event_emitter__=None):
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
             return body
+        contract = requested_file(body)
+        if isinstance(__metadata__, dict):
+            __metadata__['earendel_file_contract'] = contract
         mark_full_file_context(body)
         decision = apply_request(body)
         # Do not prefill the response: provider deltas would append to it (55 -> 5555).

@@ -248,13 +248,16 @@ def ensure_vision_filter(token):
 
 def budget_source():
     """The chat runs this filter by itself. The choice and the calculator go with it."""
+    contract = Path(__file__).with_name("file_contract.py").read_text(encoding="utf-8")
     calculator = CALCULATOR_PATH.read_text(encoding="utf-8")
     reasoning = REASONING_PATH.read_text(encoding="utf-8")
     budget = BUDGET_PATH.read_text(encoding="utf-8")
     budget = budget.replace("CHAT_NUM_CTX = 32768", f"CHAT_NUM_CTX = {CHAT_NUM_CTX}", 1)
     reasoning = reasoning.replace("from calculator import answer_matches, extract\n", "", 1)
+    reasoning = reasoning.replace("from file_contract import requested_file, FILE_INSTRUCTION, FILE_FAILURE\n", "", 1)
     budget = budget.replace("from reasoning import _text_of, apply_request, choose\n", "", 1)
-    return calculator + "\n" + reasoning + "\n" + budget
+    budget = budget.replace("from file_contract import requested_file\n", "", 1)
+    return contract + "\n" + calculator + "\n" + reasoning + "\n" + budget
 
 
 def ensure_budget_filter(token):

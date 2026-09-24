@@ -9,6 +9,7 @@ import asyncio
 import csv
 import hashlib
 import io
+import json
 import mimetypes
 import threading
 import uuid
@@ -35,6 +36,8 @@ class Tools:
         :param path: Nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py
         :param content: Il contenuto completo. Per pdf, docx e xlsx passa il testo del documento: il file che esce si apre davvero.
         """
+        if isinstance(__metadata__, dict) and 'earendel_file_contract' in __metadata__ and not __metadata__['earendel_file_contract']:
+            return 'Non ho creato il file: questo turno non richiede una creazione esplicita.'
         try:
             name, payload = prepare(path, content)
         except ValueError as error:
@@ -46,14 +49,16 @@ class Tools:
         if isinstance(__metadata__, dict):
             message_id = str(__metadata__.get("message_id") or __metadata__.get("assistant_message_id") or "")
         key = file_key(user_id, message_id, name, payload)
+        if message_id and (__metadata__ or {}).get('earendel_file_contract'):
+            key = (user_id, message_id, 'file-action')
         state, info = reserve_write(key)
         if state == "done":
-            return f"File nella chat, pronto da scaricare: {name}"
+            return info
         if state == "wait":
-            file_id = await info
-            if not file_id:
+            result = await info
+            if not result:
                 return "Non ho creato il file: il salvataggio nella chat non è riuscito."
-            return f"File nella chat, pronto da scaricare: {name}"
+            return result
         try:
             file_id = await store(name, payload, __user__)
         except asyncio.CancelledError:
@@ -62,7 +67,6 @@ class Tools:
         except Exception:
             fail_write(key)
             return "Non ho creato il file: il salvataggio nella chat non è riuscito."
-        finish_write(key, file_id)
         card = {
             "type": "file",
             "id": file_id,
@@ -70,9 +74,12 @@ class Tools:
             "size": len(payload),
             "content_type": mimetypes.guess_type(name)[0] or "application/octet-stream",
         }
+        result = json.dumps({'ok': True, 'operation': 'write_file', 'file': card,
+                             'sha256': hashlib.sha256(payload).hexdigest()}, ensure_ascii=False)
+        finish_write(key, result)
         if __event_emitter__:
             await __event_emitter__({"type": "files", "data": {"files": [card]}})
-        return f"File nella chat, pronto da scaricare: {name}"
+        return result
 
 
 def file_key(user_id: str, message_id: str, name: str, payload: bytes) -> tuple:
@@ -143,7 +150,7 @@ async def store(name: str, payload: bytes, user) -> str:
             "OpenWebUI-File-Id": file_id,
         },
     )
-    await Files.insert_new_file(
+    inserted = await Files.insert_new_file(
         field(user, "id"),
         FileForm(
             id=file_id,
@@ -157,6 +164,8 @@ async def store(name: str, payload: bytes, user) -> str:
             },
         ),
     )
+    if not inserted:
+        raise RuntimeError("File registration failed")
     return file_id
 
 
@@ -455,7 +464,7 @@ if __name__ == "__main__":
             again = await tool.write_file(
                 "ciao.txt", "ciao àèé\n", __user__=user, __metadata__=meta
             )
-            assert again.startswith("File nella chat")
+            assert json.loads(again)["ok"] is True
             assert calls["n"] == 2
 
         asyncio.run(cancelled_owner())
