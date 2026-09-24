@@ -18,6 +18,15 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from reasoning import (
+    CANCELLED,
+    FAILED,
+    apply_request,
+    attach_decision,
+    progress_of,
+    resolution,
+)
+
 LISTEN = ("127.0.0.1", 47321)
 STEP_CEILING = int(os.environ.get("EARENDEL_TASK_STEPS", "6"))
 STEP_WAIT = 300
@@ -28,12 +37,13 @@ COMPLETION_TIMEOUT = 300
 HEALTH_TIMEOUT = 2
 POLL_FIRST = 0.4
 POLL_MAX = 2.0
-MODULE_VERSION = "2026-09-23.5"
+MODULE_VERSION = "2026-09-24.6"
 MODULE_REVISION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
 MODULE_PATH = "/earendel/task-loop"
 ACTIVE = {}
+LAST = {"notice": "", "outcome": "", "at": 0.0}
 WINDOW_HEADER = "x-earendel-window"
 
 HOP = {
@@ -421,9 +431,102 @@ async def fetch_message(chat_id, message_id, headers):
     return message if isinstance(message, dict) else None
 
 
+def remember(turn):
+    LAST["notice"] = turn.get("notice") or ""
+    LAST["outcome"] = turn.get("outcome") or ""
+    LAST["at"] = time.monotonic()
+
+
+def prepare_completion(raw):
+    """Choose reasoning before the chat sees the request."""
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        return raw
+    if not isinstance(body, dict):
+        return raw
+    apply_request(body)
+    return json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+
+async def declare_message(chat_id, message_id, headers, text):
+    """Write the outcome into the saved reply. A wrong or partial text does not stay."""
+    if not chat_id or not message_id or not text:
+        return False
+    status, _response_headers, payload = await exchange(
+        "GET",
+        f"/api/v1/chats/{urllib.parse.quote(chat_id, safe='')}",
+        headers,
+        None,
+        timeout=CHAT_TIMEOUT,
+    )
+    if status != 200 or not payload:
+        return False
+    try:
+        parsed = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    chat = parsed.get("chat") if isinstance(parsed, dict) else None
+    if not isinstance(chat, dict):
+        return False
+    messages = (chat.get("history") or {}).get("messages") or {}
+    message = messages.get(message_id)
+    if not isinstance(message, dict):
+        return False
+    message["content"] = text
+    message["done"] = True
+    message["error"] = None
+    body = json.dumps({"chat": chat}, ensure_ascii=False).encode("utf-8")
+    status, _response_headers, _raw = await exchange(
+        "POST",
+        f"/api/v1/chats/{urllib.parse.quote(chat_id, safe='')}",
+        {**headers, "content-type": "application/json"},
+        body,
+        timeout=CHAT_TIMEOUT,
+    )
+    return status == 200
+
+
+async def apply_decision(turn, headers, chat_id, message_id, message, decided):
+    prose = ""
+    if message:
+        prose, _closed = prose_of(message)
+    text = decided.get("text") or ""
+    outcome = decided.get("outcome") or ""
+    replace = bool(decided.get("replaced")) or outcome in ("scaduta", "fallita", "annullata")
+    if outcome == "risposta" and decided.get("accept") and prose == text:
+        replace = False
+    if replace or (text and prose != text and not decided.get("accept")):
+        await stop_provider(turn)
+        await declare_message(chat_id, message_id, headers, text)
+        if outcome != "risposta":
+            turn["cancelled"] = True
+    turn["outcome"] = outcome
+    turn["phase"] = outcome or turn.get("phase") or ""
+    turn["notice"] = "" if outcome == "risposta" else text
+    turn["settled"] = True
+    remember(turn)
+    return True
+
+
+def note_phase(turn, message, prose):
+    view = assess(message) if message else empty_view()
+    if view["pending"]:
+        turn["phase"] = "strumento"
+    elif message and not prose and thought_only(message, prose):
+        turn["phase"] = "pensiero"
+    elif turn.get("kind") == "calculation":
+        turn["phase"] = "calcolo"
+    elif turn.get("phase") not in ("scaduta", "annullata", "fallita", "risposta"):
+        turn["phase"] = "attesa"
+    return view
+
+
 async def wait_message(chat_id, message_id, headers, previous, turn):
     saw_change = previous is None
-    deadline = time.monotonic() + STEP_WAIT
+    deadline = turn.get("deadline")
+    if deadline is None:
+        deadline = time.monotonic() + STEP_WAIT
     pause = POLL_FIRST
     while time.monotonic() < deadline:
         if turn.get("cancelled"):
@@ -431,12 +534,21 @@ async def wait_message(chat_id, message_id, headers, previous, turn):
         message = await fetch_message(chat_id, message_id, headers)
         if message:
             if message.get("error"):
+                turn["error"] = True
+                return message
+            prose, _closed = prose_of(message)
+            view = note_phase(turn, message, prose)
+            ready = view["finished"] and message.get("done") is True
+            decided = resolution(turn, prose, ready, time.monotonic())
+            if decided and not decided["wait"]:
+                message["_earendel"] = decided
                 return message
             current = snapshot(message)
             if previous is not None and current != previous:
                 saw_change = True
                 pause = POLL_FIRST
-            if saw_change and message.get("done") is True:
+            if saw_change and message.get("done") is True and decided and decided.get("accept"):
+                message["_earendel"] = decided
                 return message
         await asyncio.sleep(pause)
         pause = min(POLL_MAX, pause * 1.5)
@@ -484,42 +596,82 @@ async def recall(body, headers, chat_id, message_id, model, turn):
         record(step_line(chat_id, model, step, view, action, message_id, started))
 
     try:
+        if turn.get("kind") == "calculation" and not turn.get("verified"):
+            decided = resolution(turn, "", False, time.monotonic())
+            await apply_decision(turn, auth, chat_id, message_id, None, decided)
+            line(1, empty_view(), "fallita")
+            return
         for step in range(1, STEP_CEILING + 1):
             if turn.get("cancelled"):
                 line(step, empty_view(), "stop")
                 return
-            if time.monotonic() - started > RECALL_BUDGET:
-                line(step, empty_view(), "tempo")
+            now = time.monotonic()
+            if now >= turn.get("deadline", started + RECALL_BUDGET) or now - started > RECALL_BUDGET:
+                decided = resolution(turn, "", False, max(now, turn.get("deadline", now)))
+                await apply_decision(turn, auth, chat_id, message_id, None, decided)
+                line(step, empty_view(), turn.get("outcome") or "scaduta")
                 return
             message = await wait_message(chat_id, message_id, auth, previous, turn)
             if turn.get("cancelled"):
                 line(step, empty_view(), "stop")
                 return
             if not message:
-                line(step, empty_view(), "attesa")
+                decided = resolution(turn, "", False, time.monotonic())
+                if not decided.get("wait"):
+                    await apply_decision(turn, auth, chat_id, message_id, None, decided)
+                    line(step, empty_view(), turn.get("outcome") or "scaduta")
+                else:
+                    line(step, empty_view(), "attesa")
                 return
             if message.get("error"):
+                turn["error"] = True
+                prose, _closed = prose_of(message)
+                decided = resolution(turn, prose, False, time.monotonic())
+                if decided.get("wait"):
+                    decided = {"outcome": "fallita", "text": FAILED, "accept": False, "wait": False, "replaced": True}
+                await apply_decision(turn, auth, chat_id, message_id, message, decided)
                 line(step, empty_view(), "errore")
                 return
+            decided = message.pop("_earendel", None)
             view = assess(message)
+            if decided and not decided["wait"]:
+                await apply_decision(turn, auth, chat_id, message_id, message, decided)
+                completed = decided.get("accept") and decided.get("outcome") == "risposta"
+                line(step, view, turn.get("outcome") or "fine")
+                return
             if view["finished"]:
                 completed = True
+                turn["settled"] = True
+                turn["outcome"] = "risposta"
+                turn["phase"] = "risposta"
+                turn["notice"] = ""
+                remember(turn)
                 line(step, view, "fine")
                 return
             if step == STEP_CEILING:
-                line(step, view, "tetto")
+                prose, _closed = prose_of(message)
+                when = turn.get("deadline", time.monotonic())
+                decided = resolution(turn, prose, False, when)
+                await apply_decision(turn, auth, chat_id, message_id, message, decided)
+                line(step, view, turn.get("outcome") or "tetto")
                 return
             line(step, view, "continua")
             previous = snapshot(message)
-            payload = json.dumps(continuation_body(body, chat_id, message_id)).encode("utf-8")
+            payload = json.dumps(continuation_body(body, chat_id, message_id), ensure_ascii=False).encode("utf-8")
             status, _response_headers, raw = await exchange(
                 "POST",
                 "/api/chat/completions",
                 {**auth, "content-type": "application/json"},
                 payload,
-                timeout=COMPLETION_TIMEOUT,
+                timeout=min(COMPLETION_TIMEOUT, max(1, int(turn.get("deadline", time.monotonic() + COMPLETION_TIMEOUT) - time.monotonic()))),
             )
             if status >= 400:
+                turn["error"] = True
+                prose, _closed = prose_of(message)
+                decided = resolution(turn, prose, False, time.monotonic())
+                if decided.get("wait"):
+                    decided = {"outcome": "fallita", "text": FAILED, "accept": False, "wait": False, "replaced": True}
+                await apply_decision(turn, auth, chat_id, message_id, message, decided)
                 line(step, view, "errore")
                 return
             try:
@@ -528,17 +680,29 @@ async def recall(body, headers, chat_id, message_id, model, turn):
                 parsed = {}
             if isinstance(parsed, dict) and parsed.get("chat_id"):
                 chat_id = parsed["chat_id"]
+                turn["chat_id"] = chat_id
             if isinstance(parsed, dict):
                 for task_id in parsed.get("task_ids") or []:
                     if isinstance(task_id, str):
                         turn["provider_tasks"].add(task_id)
     except asyncio.CancelledError:
+        if turn.get("outcome") != "risposta":
+            turn["outcome"] = "annullata"
+            turn["phase"] = "annullata"
+            turn["notice"] = CANCELLED
+            remember(turn)
+        turn["settled"] = True
         line(0, empty_view(), "stop")
         raise
     finally:
-        if not completed and not turn.get("cancelled"):
-            # A watcher timeout/error must not abandon a running provider task.
+        if not turn.get("settled") and not turn.get("cancelled"):
+            # A watcher timeout must stop the provider and say so.
             turn["cancelled"] = True
+            turn["outcome"] = turn.get("outcome") or "fallita"
+            turn["phase"] = turn.get("phase") or "fallita"
+            if not turn.get("notice"):
+                turn["notice"] = resolution(turn, "", False, time.monotonic()).get("text") or ""
+            remember(turn)
             await stop_provider(turn)
 
 
@@ -578,11 +742,19 @@ def begin_turn(message_id, chat_id, headers=None):
         "task": None,
         "pending_forward": True,
         "chat_id": chat_id or "",
+        "message_id": message_id,
         "forward_event": asyncio.Event(),
         "forward_result": None,
         "auth": auth_from(headers),
         "window_id": (headers or {}).get(WINDOW_HEADER, ""),
         "stopped_event": asyncio.Event(),
+        "started_at": time.monotonic(),
+        "phase": "inoltro",
+        "outcome": "",
+        "notice": "",
+        "kind": "",
+        "verified": "",
+        "settled": False,
     }
     ACTIVE[message_id] = turn
     return True, turn
@@ -636,8 +808,11 @@ def schedule(body, headers, chat_id, message_id, model, task_ids):
     turn["provider_tasks"].update(incoming)
     if chat_id:
         turn["chat_id"] = chat_id
+    turn["message_id"] = message_id
     turn["auth"] = auth_from(headers) or turn.get("auth") or {}
     turn["window_id"] = (headers or {}).get(WINDOW_HEADER, turn.get("window_id", ""))
+    if isinstance(body, dict) and not turn.get("deadline"):
+        attach_decision(turn, body, time.monotonic())
     task = asyncio.create_task(recall(body, headers, chat_id, message_id, model, turn))
     turn["task"] = task
     ACTIVE[message_id] = turn
@@ -697,6 +872,11 @@ async def stop_window(window_id):
     turns = [turn for turn in list(ACTIVE.values()) if turn.get("window_id") == window_id]
     for turn in turns:
         turn["cancelled"] = True
+        if turn.get("outcome") != "risposta":
+            turn["outcome"] = "annullata"
+            turn["phase"] = "annullata"
+            turn["notice"] = CANCELLED
+            remember(turn)
         task = turn.get("task")
         if task and not task.done():
             task.cancel()
@@ -709,7 +889,15 @@ async def stop_window(window_id):
             except asyncio.TimeoutError:
                 return False
             return turn.get("stop_ok", False)
-        return await stop_provider(turn)
+        stopped = await stop_provider(turn)
+        if turn.get("outcome") == "annullata":
+            await declare_message(
+                turn.get("chat_id") or "",
+                turn.get("message_id") or "",
+                turn.get("auth") or {},
+                CANCELLED,
+            )
+        return stopped
 
     results = await asyncio.gather(*(finish(turn) for turn in turns))
     ok = all(results)
@@ -726,6 +914,11 @@ def cancel_turns(kind, value):
         if not matched:
             continue
         turn["cancelled"] = True
+        if turn.get("outcome") != "risposta":
+            turn["outcome"] = "annullata"
+            turn["phase"] = "annullata"
+            turn["notice"] = CANCELLED
+            remember(turn)
         task = turn.get("task")
         if task and not task.done():
             task.cancel()
@@ -762,6 +955,8 @@ async def single_forward(raw, sender, headers=None, watch=True):
     """Forward one generation for a message. A second caller waits and does not send."""
     message_id, chat_id, body = ids_of(raw)
     owned, turn = begin_turn(message_id, chat_id, headers)
+    if owned and turn is not None and isinstance(body, dict) and not turn.get("deadline"):
+        attach_decision(turn, body, time.monotonic())
     if not owned:
         await turn["forward_event"].wait()
         return turn["forward_result"], False
@@ -856,6 +1051,7 @@ def image_facts(raw):
 
 
 async def handle_completion(writer, path, headers, raw):
+    raw = prepare_completion(raw)
     pin_chat_model(raw)
     message_id, chat_id, body = ids_of(raw)
     images, image_bytes = image_facts(raw)
@@ -1018,11 +1214,17 @@ async def serve():
 
 
 def health_payload(upstream_ok):
+    now = time.monotonic()
+    notice = ""
+    if LAST["notice"] and now - LAST["at"] < 45:
+        notice = LAST["notice"]
     return (200 if upstream_ok else 503), {
         "steps": STEP_CEILING,
         "upstream": bool(upstream_ok),
         "version": MODULE_VERSION,
         "revision": MODULE_REVISION,
+        "turns": [progress_of(turn, now) for turn in ACTIVE.values()],
+        "notice": notice,
     }
 
 
@@ -1142,7 +1344,14 @@ def check():
     assert health_payload(True)[0] == 200
     assert health_payload(False) == (
         503,
-        {"steps": STEP_CEILING, "upstream": False, "version": MODULE_VERSION, "revision": MODULE_REVISION},
+        {
+            "steps": STEP_CEILING,
+            "upstream": False,
+            "version": MODULE_VERSION,
+            "revision": MODULE_REVISION,
+            "turns": [],
+            "notice": "",
+        },
     )
 
     async def exercise():

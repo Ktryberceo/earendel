@@ -1,0 +1,348 @@
+"""Choose reasoning from the kind of request, not from the model name.
+
+Extraction reads a fact that is already present. Analysis has to connect or
+explain. Calculation is a verified expression. A tool action is the tool.
+The measured replies are not special cases of this choice.
+"""
+
+import re
+
+from calculator import answer_matches, extract
+
+EXTRACTION = "extraction"
+ANALYSIS = "analysis"
+CALCULATION = "calculation"
+TOOL = "tool"
+
+LIMIT_S = {
+    EXTRACTION: 45,
+    CALCULATION: 20,
+    ANALYSIS: 120,
+    TOOL: 90,
+}
+
+THINK = {
+    EXTRACTION: False,
+    CALCULATION: False,
+    ANALYSIS: True,
+    TOOL: False,
+}
+
+EXPIRED = "Questa richiesta è scaduta. Non uso una risposta parziale."
+CANCELLED = "Richiesta annullata."
+UNVERIFIED = "Non ho un calcolo verificato per questa richiesta. Non invento il numero."
+FAILED = "La richiesta non è riuscita."
+MARKER = "Calcolo verificato da Earendel:"
+UNVERIFIED_MARK = "Calcolo non verificato da Earendel."
+
+PHASE_LABEL = {
+    "inoltro": "Invio la richiesta.",
+    "attesa": "In attesa della risposta.",
+    "calcolo": "Verifico il calcolo.",
+    "strumento": "Eseguo l'azione.",
+    "pensiero": "Sto ragionando.",
+    "risposta": "",
+    "scaduta": EXPIRED,
+    "annullata": CANCELLED,
+    "fallita": FAILED,
+}
+
+TOOL_REQUEST = re.compile(
+    r"(?i)(?:"
+    r"\b(?:crea|creare|salva|salvare|esporta|esportare)\b.{0,48}\b(?:file|nota|pdf|documento|csv|foglio)\b|"
+    r"\b(?:create|save|export)\b.{0,48}\b(?:file|note|pdf|document|csv|sheet)\b|"
+    r"\b(?:cerca(?:re)?(?:\s+sul)?\s+web|cerca(?:re)?\s+online|search\s+the\s+web|search\s+online)\b"
+    r")"
+)
+ANALYSIS_REQUEST = re.compile(
+    r"(?i)(?:"
+    r"\b(?:spiega|spiegami|riassumi|riassumere|confronta|paragona|analizza|perch[eé]|motiva|valuta)\b|"
+    r"\b(?:explain|summarize|summarise|compare|analyze|analyse|why|discuss)\b"
+    r")"
+)
+COPY_REQUEST = re.compile(
+    r"(?i)(?:"
+    r"rispondi\s+(?:soltanto|solo|esclusivamente)|"
+    r"scrivi\s+(?:soltanto|solo|esattamente)|"
+    r"copia\s+(?:soltanto|solo)|"
+    r"reply\s+(?:with\s+)?only|"
+    r"respond\s+(?:with\s+)?only|"
+    r"answer\s+(?:with\s+)?only|"
+    r"write\s+only"
+    r")"
+)
+LOOKUP = re.compile(
+    r"(?i)\b(?:codice|code|nome|name|data|date|titolo|title|quantit[aà]|citt[aà]|city|parola|word|numero|number|cifra)\b"
+)
+IN_SOURCE = re.compile(
+    r"(?i)(?:nel documento|nel file|nel testo|nell['’]allegato|in the (?:file|document|attachment|text)|on the page)"
+)
+CALC_INTENT = re.compile(
+    r"(?i)\b(?:calcola|calculate|compute|quanto\s+fa|quanto\s+vale)\b"
+)
+QUESTION = re.compile(
+    r"(?i)\?|\b(?:perch[eé]|come\s+mai|why|how|quale|qual\s+[eè]|what|which)\b"
+)
+
+
+class Decision:
+    def __init__(self, kind, verified="", expression=""):
+        self.kind = kind
+        self.think = THINK[kind]
+        self.limit_s = LIMIT_S[kind]
+        self.verified = verified or ""
+        self.expression = expression or ""
+
+    @property
+    def calculation_ok(self):
+        return self.kind == CALCULATION and bool(self.verified)
+
+
+def choose(text, has_files=False):
+    """One kind for this request. Thinking follows the kind."""
+    body = text or ""
+    found = extract(body)
+    embedded = extract(body, embedded=True)
+    if TOOL_REQUEST.search(body):
+        verified = ""
+        expression = ""
+        if embedded and embedded.ok and len(body) <= 240:
+            verified = embedded.text
+            expression = embedded.expression
+        return Decision(TOOL, verified, expression)
+    if found and found.ok:
+        return Decision(CALCULATION, found.text, found.expression)
+    if found and not found.ok:
+        return Decision(CALCULATION, "", found.expression)
+    if CALC_INTENT.search(body):
+        return Decision(CALCULATION)
+    if ANALYSIS_REQUEST.search(body):
+        return Decision(ANALYSIS)
+    if COPY_REQUEST.search(body):
+        return Decision(EXTRACTION)
+    if has_files and (LOOKUP.search(body) or IN_SOURCE.search(body)):
+        return Decision(EXTRACTION)
+    if QUESTION.search(body):
+        return Decision(ANALYSIS)
+    return Decision(EXTRACTION)
+
+
+def latest_user_text(body):
+    messages = body.get("messages") if isinstance(body, dict) else None
+    if not isinstance(messages, list):
+        return ""
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, str):
+                    parts.append(part)
+                elif isinstance(part, dict) and part.get("type") in ("text", "input_text"):
+                    parts.append(str(part.get("text") or ""))
+            return "\n".join(parts)
+    return ""
+
+
+def has_files(body):
+    if not isinstance(body, dict):
+        return False
+    groups = []
+    if isinstance(body.get("files"), list):
+        groups.append(body["files"])
+    metadata = body.get("metadata")
+    if isinstance(metadata, dict) and isinstance(metadata.get("files"), list):
+        groups.append(metadata["files"])
+    for message in body.get("messages") or []:
+        if isinstance(message, dict) and isinstance(message.get("files"), list):
+            groups.append(message["files"])
+    return any(isinstance(item, dict) and item.get("type") == "file" for group in groups for item in group)
+
+
+def _ensure_system(body, text):
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return
+    for message in messages:
+        if isinstance(message, dict) and text[:28] in str(message.get("content") or ""):
+            return
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if message.get("role") == "system" and isinstance(content, str):
+            if MARKER in content or UNVERIFIED_MARK in content:
+                return
+            message["content"] = content.rstrip() + "\n" + text
+            return
+    messages.insert(0, {"role": "system", "content": text})
+
+
+def apply_request(body):
+    """Set thinking on this request and name a verified value when there is one."""
+    if not isinstance(body, dict):
+        return choose("")
+    decision = choose(latest_user_text(body), has_files=has_files(body))
+    options = body.get("options")
+    if not isinstance(options, dict):
+        options = {}
+        body["options"] = options
+    options["think"] = decision.think
+    body["think"] = decision.think
+    if decision.verified:
+        _ensure_system(
+            body,
+            f"{MARKER} {decision.verified}. Scrivi soltanto quel valore, senza ricalcolarlo.",
+        )
+    elif decision.kind == CALCULATION:
+        _ensure_system(body, f"{UNVERIFIED_MARK} {UNVERIFIED}")
+    return decision
+
+
+def model_answer_passes(user_text, answer, has_files=False):
+    """A fast reply is not accepted unless the calculator verified that number."""
+    decision = choose(user_text, has_files=has_files)
+    if decision.kind != CALCULATION or not decision.verified:
+        return False
+    return answer_matches(answer, decision.verified)
+
+
+def resolution(turn, prose, finished, now):
+    """What may be shown. A wrong number, a timeout, and a failure stay declared."""
+    if turn.get("outcome") == "annullata" or (
+        turn.get("cancelled") and turn.get("phase") == "annullata"
+    ):
+        return {"outcome": "annullata", "text": CANCELLED, "accept": False, "wait": False, "replaced": False}
+
+    kind = turn.get("kind")
+    deadline = turn.get("deadline")
+    expired = deadline is not None and now >= deadline
+    verified = turn.get("verified") or ""
+
+    if kind == CALCULATION:
+        if not verified:
+            return {"outcome": "fallita", "text": UNVERIFIED, "accept": False, "wait": False, "replaced": True}
+        if answer_matches(prose, verified):
+            return {"outcome": "risposta", "text": verified, "accept": True, "wait": False, "replaced": False}
+        if prose or expired:
+            return {"outcome": "risposta", "text": verified, "accept": False, "wait": False, "replaced": True}
+        return {"outcome": "", "text": "", "accept": False, "wait": True, "replaced": False}
+
+    if expired:
+        return {"outcome": "scaduta", "text": EXPIRED, "accept": False, "wait": False, "replaced": True}
+    if finished and prose:
+        return {"outcome": "risposta", "text": prose, "accept": True, "wait": False, "replaced": False}
+    if turn.get("error"):
+        return {"outcome": "fallita", "text": FAILED, "accept": False, "wait": False, "replaced": True}
+    return {"outcome": "", "text": "", "accept": False, "wait": True, "replaced": False}
+
+
+def attach_decision(turn, body, now):
+    decision = choose(latest_user_text(body), has_files=has_files(body))
+    turn["kind"] = decision.kind
+    turn["think"] = decision.think
+    turn["limit_s"] = decision.limit_s
+    turn["deadline"] = now + decision.limit_s
+    turn["started_at"] = now
+    turn["phase"] = "calcolo" if decision.kind == CALCULATION else "inoltro"
+    turn["verified"] = decision.verified
+    turn["outcome"] = ""
+    turn["notice"] = ""
+    turn["settled"] = False
+    return decision
+
+
+def progress_of(turn, now):
+    started = turn.get("started_at") or now
+    phase = turn.get("phase") or ""
+    notice = turn.get("notice") or ""
+    return {
+        "kind": turn.get("kind") or "",
+        "phase": phase,
+        "outcome": turn.get("outcome") or "",
+        "label": "" if notice else PHASE_LABEL.get(phase, ""),
+        "notice": notice,
+        "elapsed_ms": max(0, int((now - started) * 1000)),
+        "limit_s": int(turn.get("limit_s") or 0),
+    }
+
+
+# Requests of each kind. The choice is the kind, not one measured sentence.
+CASES = [
+    ("Rispondi soltanto con 7.", False, EXTRACTION, False),
+    ("Reply with only the word NORTH.", False, EXTRACTION, False),
+    ("Copia soltanto questa parola, mantenendo l'accento: città", False, EXTRACTION, False),
+    ('Rispondi esclusivamente con questo JSON: {"ok":true}', False, EXTRACTION, False),
+    ("Quale bevanda scelgo di sera? Rispondi soltanto con il nome.", False, EXTRACTION, False),
+    ("What is the current delivery city? Reply with only the city.", False, EXTRACTION, False),
+    ("Qual è il codice riportato nel documento?", True, EXTRACTION, False),
+    ("What date is written on the first page?", True, EXTRACTION, False),
+    ("Nel testo c'è un identificativo. Scrivilo e basta.", True, EXTRACTION, False),
+    ("Ciao", False, EXTRACTION, False),
+    ("Spiega perché una somma non diventa esatta solo perché la risposta arriva prima.", False, ANALYSIS, True),
+    ("Confronta questi due approcci e dimmi quale tiene il fatto distinto dall'ipotesi.", False, ANALYSIS, True),
+    ("Riassumi in poche frasi il passaggio che ti incollo, e indica che cosa resta incerto.", False, ANALYSIS, True),
+    ("Explain why a reply can be quick and still unusable.", False, ANALYSIS, True),
+    ("Riassumi il contratto e spiega quale clausola pesa di più.", True, ANALYSIS, True),
+    ("Compare the two proposals in the attachment and say which one to keep, and why.", True, ANALYSIS, True),
+    ("Discuss the difference between copying a value and computing it.", False, ANALYSIS, True),
+    ("Qual è la capitale di questo ragionamento?", False, ANALYSIS, True),
+    ("(3 + 9) * 4 / 2", False, CALCULATION, False),
+    ("Quanto fa 18 più 30? Rispondi soltanto con il numero.", False, CALCULATION, False),
+    ("What is 20 divided by 4?", False, CALCULATION, False),
+    ("Calcola 100 meno 37.", False, CALCULATION, False),
+    ("2 più 3 più 4", False, CALCULATION, False),
+    ("(2 * 3) + (4 * 5)", False, CALCULATION, False),
+    ("9 times 8", False, CALCULATION, False),
+    ("1 / 0", False, CALCULATION, False),
+    ("Calcola il totale.", False, CALCULATION, False),
+    ("Crea una nota breve, con un titolo e tre righe.", False, TOOL, False),
+    ("Search the web and give me only the point, in one sentence.", False, TOOL, False),
+    ("Esporta un PDF con il verbale di oggi.", False, TOOL, False),
+    ("Salva questo elenco in un file csv.", False, TOOL, False),
+    ("Cerca sul web il prezzo del biglietto e dimmi solo la cifra che trovi.", False, TOOL, False),
+]
+
+VALUES = {
+    "(3 + 9) * 4 / 2": "24",
+    "Quanto fa 18 più 30? Rispondi soltanto con il numero.": "48",
+    "What is 20 divided by 4?": "5",
+    "Calcola 100 meno 37.": "63",
+    "2 più 3 più 4": "9",
+    "(2 * 3) + (4 * 5)": "26",
+    "9 times 8": "72",
+}
+
+
+def check():
+    for text, files, kind, think in CASES:
+        decision = choose(text, has_files=files)
+        assert decision.kind == kind, (text, decision.kind, kind)
+        assert decision.think is think, (text, decision.think)
+        assert decision.limit_s == LIMIT_S[kind]
+    for text, value in VALUES.items():
+        decision = choose(text)
+        assert decision.verified == value, (text, decision.verified, value)
+        assert model_answer_passes(text, value)
+        assert model_answer_passes(text, str(int(value) + 50) if value.isdigit() else "no") is False
+    assert choose("1 / 0").verified == ""
+    assert choose("Calcola il totale.").verified == ""
+    assert model_answer_passes("1 / 0", "0") is False
+    assert model_answer_passes("Calcola il totale.", "10") is False
+    file_lookup = choose("Qual è il codice riportato nel documento?", has_files=True)
+    file_analysis = choose("Riassumi il contratto e spiega quale clausola pesa di più.", has_files=True)
+    assert file_lookup.think is False and file_analysis.think is True
+    sample = {"messages": [{"role": "user", "content": "(3 + 9) * 4 / 2"}]}
+    apply_request(sample)
+    apply_request(sample)
+    assert sample["options"]["think"] is False
+    assert sample["think"] is False
+    systems = [item["content"] for item in sample["messages"] if item["role"] == "system"]
+    assert len(systems) == 1 and "24" in systems[0]
+    print("ok")
+
+
+if __name__ == "__main__":
+    check()

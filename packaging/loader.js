@@ -184,6 +184,58 @@
 })();
 
 (function () {
+  var node = null;
+
+  function show(text) {
+    if (!text) {
+      if (node) node.remove();
+      node = null;
+      return;
+    }
+    if (!document.body) return;
+    if (!node) {
+      node = document.createElement("div");
+      node.id = "earendel-progress";
+      node.setAttribute("role", "status");
+      node.style.cssText = [
+        "position:fixed",
+        "left:16px",
+        "bottom:16px",
+        "z-index:10001",
+        "max-width:min(420px, calc(100vw - 32px))",
+        "padding:10px 14px",
+        "border-radius:12px",
+        "background:#1c1c1e",
+        "color:#f5f5f7",
+        "font:500 13px/1.4 system-ui,sans-serif",
+        "border:1px solid rgba(255,255,255,.14)",
+      ].join(";");
+      document.body.appendChild(node);
+    }
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function tick() {
+    fetch("/earendel/task-loop", { credentials: "same-origin" })
+      .then(function (response) {
+        return response.json();
+      })
+      .then(function (data) {
+        var turns = (data && data.turns) || [];
+        var live = turns[0];
+        var text = live ? live.notice || live.label || "" : "";
+        if (!text && data && data.notice) text = data.notice;
+        show(text);
+      })
+      .catch(function () {
+        show("");
+      });
+  }
+
+  setInterval(tick, 1000);
+})();
+
+(function () {
   fetch("/earendel/task-loop", { credentials: "same-origin" })
     .then(function (response) {
       if (!response.ok) clicker();

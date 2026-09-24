@@ -546,7 +546,7 @@ install_support_scripts() {
   local dest="${ROOT}/scripts"
   local name source
   mkdir -p "$dest"
-  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py resident_model.py chat_context.py context_budget.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
+  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py resident_model.py chat_context.py context_budget.py calculator.py reasoning.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
     source=""
     if [ -f "${SCRIPT_DIR}/${name}" ]; then
       source="${SCRIPT_DIR}/${name}"

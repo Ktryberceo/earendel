@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Choose reasoning from the request. Extraction and a tool action do not open a trace; analysis does, with a time limit, a progress line, and a cancellation that stops the work. Exact arithmetic is evaluated by a deterministic calculator, and a number that does not match that result is not accepted. A failed or expired request is reported as such.
+
 - Add an Italian product plan for eight prioritized creative capabilities, including prerequisites, proposed tools/skills, completion criteria and compatibility checks for replacing Light/Medium/Heavy chat models. Link the plan from the README and roadmap; implementation remains pending.
 
 - Document the planned video capabilities and two repository skill specifications: local editing/animation of existing materials first, optional model-generated scenes later. Define runtime responsibilities and delivery checks; no video runtime or chat integration is enabled by this documentation change.

@@ -21,6 +21,8 @@ cp scripts/task_loop.py "${APP}/Contents/Resources/task_loop.py"
 cp scripts/resident_model.py "${APP}/Contents/Resources/resident_model.py"
 cp scripts/chat_context.py "${APP}/Contents/Resources/chat_context.py"
 cp scripts/context_budget.py "${APP}/Contents/Resources/context_budget.py"
+cp scripts/calculator.py "${APP}/Contents/Resources/calculator.py"
+cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
 cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
 cp scripts/backup-common.sh "${APP}/Contents/Resources/backup-common.sh"
 cp scripts/backup-state.py "${APP}/Contents/Resources/backup-state.py"
@@ -60,6 +62,8 @@ required=(
   resident_model.py
   chat_context.py
   context_budget.py
+  calculator.py
+  reasoning.py
   backup.sh
   backup-common.sh
   backup-state.py

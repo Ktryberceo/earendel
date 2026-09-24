@@ -10,6 +10,8 @@ change. UTF-8 bytes are a conservative text-token bound, not a tokenizer.
 import json
 import re
 
+from reasoning import apply_request
+
 CHAT_NUM_CTX = 32768
 REPLY_RESERVE = 4096
 # Additional room for the model's chat template and provider-added metadata.
@@ -119,23 +121,12 @@ def mark_full_file_context(body):
 
 
 def answer_documents_directly(body):
-    """A document question should return the number, not an open-ended thought.
+    """Thinking follows the request. A file stays full context either way.
 
-    qwen3 thinks by default. On an attached file that thought runs for minutes
-    and the visible answer stays empty. Ollama honors think=false on the request.
-    Open WebUI only forwards it when it sits in options.
+    A lookup in an attached file does not open a trace. A summary or a
+    comparison does. The choice is not "every document" and not the model name.
     """
-    if not any(
-        isinstance(item, dict) and item.get("type") == "file"
-        for group in file_groups(body)
-        for item in group
-    ):
-        return
-    options = body.get("options")
-    if not isinstance(options, dict):
-        options = {}
-        body["options"] = options
-    options["think"] = False
+    apply_request(body)
 
 
 def fit_messages(messages, extra_tokens=0):
@@ -182,15 +173,18 @@ def _check():
     assert "Ora scelgo il caffè." in fitted[0]["content"]
     assert original[0]["content"].count("nota senza cifre") == 2000
     assert fitted[-1] == original[-1]
-    attached = {"files": [{"type": "file", "id": "a", "name": "cassetta.pdf"}], "messages": [{"role": "user", "content": "codice?", "files": [{"type": "file", "id": "a"}]}]}
+    attached = {"files": [{"type": "file", "id": "a", "name": "cassetta.pdf"}], "messages": [{"role": "user", "content": "Qual è il codice riportato nel documento?", "files": [{"type": "file", "id": "a"}]}]}
     assert mark_full_file_context(attached) is True
     answer_documents_directly(attached)
     assert attached["files"][0]["context"] == "full"
     assert attached["messages"][0]["files"][0]["context"] == "full"
     assert attached["options"]["think"] is False
-    plain = {"messages": [{"role": "user", "content": "42"}]}
+    summary = {"files": [{"type": "file", "id": "a"}], "messages": [{"role": "user", "content": "Riassumi il contratto e spiega quale clausola pesa di più."}]}
+    answer_documents_directly(summary)
+    assert summary["options"]["think"] is True
+    plain = {"messages": [{"role": "user", "content": "Ciao"}]}
     answer_documents_directly(plain)
-    assert "options" not in plain
+    assert plain["options"]["think"] is False
     print("ok")
 
 

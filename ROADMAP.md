@@ -1,5 +1,16 @@
 # Earendel roadmap
 
+## Reasoning and exact calculation
+
+In the repository, after the 0.1.10 delivery record. The installed app is still that build.
+
+- [x] Separate information extraction, analysis, calculation, and tool actions.
+- [x] Exact calculation goes through a deterministic calculator that checks the expression.
+- [x] Choose reasoning on a representative set of requests.
+- [x] Time limit, visible progress, and cancellation that stops the work.
+- [x] A failed or expired request is reported as such. A fast wrong answer does not pass.
+
+
 ## Creative capabilities — priority order
 
 Product plan in Italian: [Earendel — Piano delle capacità creative](docs/creative-capabilities.md). This is the delivery order; shared project/job infrastructure is a prerequisite. Existing video specifications below provide detailed acceptance criteria.

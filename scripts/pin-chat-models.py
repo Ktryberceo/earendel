@@ -30,6 +30,8 @@ SEE_IMAGE_ID = "see_image"
 SEE_IMAGE_PATH = Path(__file__).with_name("see_image_filter.py")
 BUDGET_ID = "context_budget"
 BUDGET_PATH = Path(__file__).with_name("context_budget.py")
+CALCULATOR_PATH = Path(__file__).with_name("calculator.py")
+REASONING_PATH = Path(__file__).with_name("reasoning.py")
 FILE_SYSTEM = (
     "Sei Arc su questo Mac. Rispondi nella lingua del messaggio. "
     "Quando la richiesta dice di rispondere soltanto con un testo preciso, scrivi esattamente quel testo e fermati. "
@@ -153,18 +155,14 @@ def model_body(model_id, active, with_files):
         }
     params = {}
     if active:
-        # Arc Light answers without a thinking trace: a short reply stays under
-        # the measured limit, and a document question no longer stalls in the trace.
-        # The same model then misses a three-step calculation, (8+14)*5/2, and
-        # gets it right only after about 26 seconds of thinking. Medium and Heavy
-        # keep the model's own thinking for that work.
+        # Thinking is chosen per request by the context filter. It is not a
+        # property of Arc Light, Medium, or Heavy, and it is not "off" for
+        # every attached file.
         params = {
             "num_ctx": CHAT_NUM_CTX,
             "compact_token_threshold": COMPACT_AT,
             "function_calling": "native",
         }
-        if model_id == DEFAULT_MODEL:
-            params["think"] = False
         if with_files:
             params["system"] = FILE_SYSTEM
     body = {
@@ -247,6 +245,16 @@ def ensure_vision_filter(token):
     return True
 
 
+def budget_source():
+    """The chat runs this filter by itself. The choice and the calculator go with it."""
+    calculator = CALCULATOR_PATH.read_text(encoding="utf-8")
+    reasoning = REASONING_PATH.read_text(encoding="utf-8")
+    budget = BUDGET_PATH.read_text(encoding="utf-8")
+    reasoning = reasoning.replace("from calculator import answer_matches, extract\n", "", 1)
+    budget = budget.replace("from reasoning import apply_request\n", "", 1)
+    return calculator + "\n" + reasoning + "\n" + budget
+
+
 def ensure_budget_filter(token):
     if not BUDGET_PATH.is_file():
         print("Manca il filtro che tiene il prompt nella finestra.", file=sys.stderr)
@@ -254,7 +262,7 @@ def ensure_budget_filter(token):
     body = {
         "id": BUDGET_ID,
         "name": "Tiene il prompt nella finestra",
-        "content": BUDGET_PATH.read_text(encoding="utf-8"),
+        "content": budget_source(),
         "meta": {"description": "Accorcia solo la richiesta inviata al modello. La chat salvata resta intera."},
     }
     status, _payload = request("GET", f"{CHAT_URL}/api/v1/functions/id/{BUDGET_ID}", token=token)
