@@ -109,7 +109,7 @@ ensure_task_loop() {
     return 1
   fi
   local expected live
-  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join(p.with_name(n).read_bytes() for n in ("task_loop.py","reasoning.py","calculator.py","resident_model.py","file_contract.py"))).hexdigest())' "$script")"
+  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join(p.with_name(n).read_bytes() for n in ("task_loop.py","reasoning.py","calculator.py","resident_model.py","file_contract.py","runtime_diagnostics.py","chat_context.py"))).hexdigest())' "$script")"
   live="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
   if printf '%s' "$live" | python3 -c 'import json,sys
 try: value=json.load(sys.stdin)
@@ -570,7 +570,7 @@ install_support_scripts() {
   local dest="${ROOT}/scripts"
   local name source
   mkdir -p "$dest"
-  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py resident_model.py prepare_models.py chat_context.py context_budget.py calculator.py reasoning.py file_contract.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
+  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py resident_model.py prepare_models.py chat_context.py context_budget.py calculator.py reasoning.py file_contract.py runtime_diagnostics.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
     source=""
     if [ -f "${SCRIPT_DIR}/${name}" ]; then
       source="${SCRIPT_DIR}/${name}"

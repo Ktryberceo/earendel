@@ -18,6 +18,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import runtime_diagnostics as diagnostics
+
 from file_contract import requested_file, receipts, FILE_FAILURE, FILE_INSTRUCTION
 
 from reasoning import (
@@ -39,10 +41,10 @@ COMPLETION_TIMEOUT = 300
 HEALTH_TIMEOUT = 2
 POLL_FIRST = 0.4
 POLL_MAX = 2.0
-MODULE_VERSION = "2026-09-24.7"
+MODULE_VERSION = "2026-09-25.1"
 MODULE_REVISION = hashlib.sha256(b"".join(
     Path(__file__).with_name(name).read_bytes()
-    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py")
+    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "runtime_diagnostics.py", "chat_context.py")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -81,13 +83,16 @@ def log_path():
 
 
 def record(line):
-    path = log_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fresh = not path.exists()
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(line.rstrip() + "\n")
-    if fresh:
-        path.chmod(0o600)
+    # Legacy callers now emit only fixed enums/counts into the bounded store.
+    # Never persist raw chat/message IDs, model names, exceptions or tool prose.
+    diagnostics.STORE.emit(line if isinstance(line, dict) else {'event': 'error', 'error': 'internal'})
+
+
+def trace_finish(turn):
+    trace = turn.get('diagnostics')
+    if trace:
+        trace.finish({'risposta': 'succeeded', 'annullata': 'cancelled',
+                      'scaduta': 'timed_out', 'fallita': 'failed'}.get(turn.get('outcome'), 'partial'))
 
 
 def visible(text):
@@ -437,6 +442,7 @@ async def fetch_message(chat_id, message_id, headers):
 
 
 def remember(turn):
+    trace_finish(turn)
     LAST["notice"] = turn.get("notice") or ""
     LAST["outcome"] = turn.get("outcome") or ""
     LAST["at"] = time.monotonic()
@@ -560,6 +566,8 @@ def note_phase(turn, message, prose):
         turn["phase"] = "calcolo"
     elif turn.get("phase") not in ("scaduta", "annullata", "fallita", "risposta"):
         turn["phase"] = "attesa"
+    if turn.get('diagnostics'):
+        turn['diagnostics'].observe(turn['phase'], message or {}, prose)
     return view
 
 
@@ -600,20 +608,11 @@ async def wait_message(chat_id, message_id, headers, previous, turn):
 
 
 def step_line(chat_id, model, step, view, action, message_id="", started=None, images=0, image_bytes=0):
-    tools = ",".join(view["tools"]) or "none"
-    pending = ",".join(view["pending"]) or "none"
-    verified = ",".join(view.get("verified") or []) or "none"
-    elapsed = ""
-    if started is not None:
-        elapsed = f" ms={int((time.monotonic() - started) * 1000)}"
-    return (
-        f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} "
-        f"chat={chat_id} msg={message_id or '-'} model={model} step={step}/{STEP_CEILING} "
-        f"visible={'yes' if view.get('visible') else 'no'} "
-        f"pending={pending} tools={tools} verified={verified} "
-        f"reason={view['reason']} action={action} "
-        f"images={images} image_bytes={image_bytes}{elapsed}"
-    )
+    # Keep the compatibility call sites but discard all caller-supplied strings.
+    event = {'event': 'step', 'step': step}
+    if action in ('TimeoutError', 'CancelledError', 'errore', 'stop-failed') or action.endswith('Error'):
+        event.update(event='error', error='timeout' if action == 'TimeoutError' else 'upstream')
+    return event
 
 
 def continuation_body(body, chat_id, message_id):
@@ -663,6 +662,8 @@ async def verify_file_message(message, contract, headers):
 
 async def finish_file(turn, headers, chat_id, message_id, message):
     cards = await verify_file_message(message, turn['file_contract'], headers)
+    if turn.get('diagnostics'):
+        turn['diagnostics'].emit('artifact', tool='write_file', tool_outcome='verified' if cards is not None else 'failed')
     if cards is None:
         return False
     if turn.get('cancelled'):
@@ -687,7 +688,8 @@ async def recall(body, headers, chat_id, message_id, model, turn):
     started = time.monotonic()
 
     def line(step, view, action):
-        record(step_line(chat_id, model, step, view, action, message_id, started))
+        if turn.get('diagnostics'):
+            turn['diagnostics'].emit('step', step=step)
 
     try:
         for step in range(1, STEP_CEILING + 1):
@@ -935,6 +937,7 @@ def schedule(body, headers, chat_id, message_id, model, task_ids):
     ACTIVE[message_id] = turn
 
     def finished(done):
+        trace_finish(turn)
         turn["pending_forward"] = False
         if ACTIVE.get(message_id) is turn:
             ACTIVE.pop(message_id, None)
@@ -978,6 +981,8 @@ async def stop_provider(turn):
         except (OSError, ValueError, asyncio.TimeoutError):
             return False
     result = all(await asyncio.gather(*(stop(path) for path in paths)))
+    if turn.get('diagnostics'):
+        turn['diagnostics'].emit('stop', stop_acknowledged=result)
     turn["stop_ok"] = result
     if turn.get("stopped_event"):
         turn["stopped_event"].set()
@@ -1068,18 +1073,33 @@ def pin_chat_model(raw):
         )
 
 
-async def single_forward(raw, sender, headers=None, watch=True):
+async def single_forward(raw, sender, headers=None, watch=True, trace=None):
     """Forward one generation for a message. A second caller waits and does not send."""
     message_id, chat_id, body = ids_of(raw)
     owned, turn = begin_turn(message_id, chat_id, headers)
+    trace = trace or diagnostics.Trace(body)
+    if owned and turn is not None:
+        turn['diagnostics'] = trace
     if owned and turn is not None and isinstance(body, dict) and not turn.get("deadline"):
         attach_decision(turn, body, time.monotonic())
     if not owned:
+        trace.emit('duplicate')
+        trace.finish('replayed')
         await turn["forward_event"].wait()
         return turn["forward_result"], False
+    operation = 'file' if turn and turn.get('file_contract') else (turn or {}).get('kind', 'unknown')
+    trace.emit('phase', phase='forwarding', operation=operation)
     try:
         status, response_headers, payload = await sender()
-    except Exception:
+        trace.emit('forward', http_status=status)
+    except asyncio.CancelledError:
+        trace.finish('cancelled')
+        if turn:
+            publish_forward(message_id, turn, (502, {}, b''), False)
+        raise
+    except Exception as error:
+        trace.emit('error', error='timeout' if isinstance(error, TimeoutError) else 'upstream')
+        trace.finish('timed_out' if isinstance(error, TimeoutError) else 'failed')
         if turn:
             publish_forward(message_id, turn, (502, {}, b""), False)
         raise
@@ -1133,6 +1153,11 @@ async def single_forward(raw, sender, headers=None, watch=True):
         )
     elif status < 400 and not decoded:
         record(step_line("-", "-", 0, empty_view(), "diretto"))
+    if not keep:
+        if turn and turn.get('cancelled'):
+            trace.finish('cancelled')
+        else:
+            trace.finish('failed' if status >= 400 else 'unobservable')
     return (status, response_headers, payload), True
 
 
@@ -1195,6 +1220,25 @@ async def file_context(raw, headers):
 
 
 async def handle_completion(writer, path, headers, raw):
+    _, _, body = ids_of(raw)
+    trace = diagnostics.Trace(body)
+    async def sampled():
+        data = await asyncio.to_thread(diagnostics.sample, trace.model)
+        data.pop('event', None)
+        trace.emit('sample', **data)
+    asyncio.create_task(sampled())
+    try:
+        await complete_traced(writer, path, headers, raw, trace)
+    except asyncio.CancelledError:
+        trace.finish('cancelled')
+        raise
+    except Exception as error:
+        trace.emit('error', error='timeout' if isinstance(error, TimeoutError) else 'upstream')
+        trace.finish('timed_out' if isinstance(error, TimeoutError) else 'failed')
+        raise
+
+
+async def complete_traced(writer, path, headers, raw, trace):
     raw = prepare_completion(await file_context(raw, headers))
     pin_chat_model(raw)
     message_id, chat_id, body = ids_of(raw)
@@ -1208,7 +1252,10 @@ async def handle_completion(writer, path, headers, raw):
             cards = await verify_file_message(saved, contract, headers)
             text = (f"Creato nella chat: {cards[0]['name']}. Usa Scarica per scegliere dove salvarlo sul Mac."
                     if cards else FILE_FAILURE)
-            await declare_message(chat_id, message_id, headers, text, files=cards or [])
+            published = await declare_message(chat_id, message_id, headers, text, files=cards or [])
+            trace.emit('duplicate')
+            trace.emit('artifact', tool='write_file', tool_outcome='verified' if cards else 'failed')
+            trace.finish('replayed' if cards and published else 'failed')
             writer.write(reply(200, json.dumps({'status': True, 'chat_id': chat_id, 'task_ids': []})))
             await writer.drain()
             return
@@ -1229,7 +1276,7 @@ async def handle_completion(writer, path, headers, raw):
     async def sender():
         return await exchange("POST", path, headers, raw, timeout=COMPLETION_TIMEOUT)
 
-    result, _owned = await single_forward(raw, sender, headers)
+    result, _owned = await single_forward(raw, sender, headers, trace=trace)
     status, response_headers, payload = result
     record(
         step_line(
@@ -1364,8 +1411,17 @@ async def serve():
     record(
         step_line("-", "-", 0, empty_view(), "ascolto")
     )
-    async with server:
-        await server.serve_forever()
+    async def maintenance():
+        while True:
+            await asyncio.to_thread(diagnostics.STORE.prune)
+            await asyncio.sleep(60)
+    diagnostics.STORE.emit({'event': 'runtime', 'session_id': diagnostics.SESSION, **diagnostics.identifiers()})
+    maintenance_task = asyncio.create_task(maintenance())
+    try:
+        async with server:
+            await server.serve_forever()
+    finally:
+        maintenance_task.cancel()
 
 
 def health_payload(upstream_ok):
@@ -1378,6 +1434,7 @@ def health_payload(upstream_ok):
         "upstream": bool(upstream_ok),
         "version": MODULE_VERSION,
         "revision": MODULE_REVISION,
+        "diagnostics_storage_errors": diagnostics.STORE.errors,
         "turns": [progress_of(turn, now) for turn in ACTIVE.values()],
         "notice": notice,
     }
@@ -1504,6 +1561,7 @@ def check():
             "upstream": False,
             "version": MODULE_VERSION,
             "revision": MODULE_REVISION,
+            "diagnostics_storage_errors": diagnostics.STORE.errors,
             "turns": [],
             "notice": "",
         },

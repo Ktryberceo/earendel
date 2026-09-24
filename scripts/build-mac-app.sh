@@ -27,6 +27,7 @@ bash scripts/bundle-python.sh "${APP}/Contents/Resources" "$IDENTITY"
 cp scripts/pin-chat-models.py "${APP}/Contents/Resources/pin-chat-models.py"
 cp scripts/write_file_tool.py "${APP}/Contents/Resources/write_file_tool.py"
 cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"
+cp scripts/runtime_diagnostics.py "${APP}/Contents/Resources/runtime_diagnostics.py"
 cp scripts/task_loop.py "${APP}/Contents/Resources/task_loop.py"
 cp scripts/prepare_models.py "${APP}/Contents/Resources/prepare_models.py"
 cp scripts/resident_model.py "${APP}/Contents/Resources/resident_model.py"
@@ -85,6 +86,7 @@ required=(
   backup-extract.py
   restore.sh
   task_loop.py
+  runtime_diagnostics.py
   mac-setup.sh
   pin-chat-models.py
   write_file_tool.py

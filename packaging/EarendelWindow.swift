@@ -76,6 +76,9 @@ private func installMenus() {
     ).target = ChatWindow.current
     appMenu.addItem(withTitle: italian ? "Scarica Arc Heavy…" : "Download Arc Heavy…",
         action: #selector(ChatWindow.installHeavy(_:)), keyEquivalent: "").target = ChatWindow.current
+    appMenu.addItem(withTitle: italian ? "Esporta diagnostica runtime (24 ore)…" : "Export runtime diagnostics (24 hours)…",
+                    action: #selector(ChatWindow.exportRuntimeDiagnostics(_:)), keyEquivalent: "")
+    appMenu.items.last?.target = ChatWindow.current
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(NSMenuItem.separator())
@@ -118,6 +121,38 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var heavyComplete = false
     private var heavyReportURL: URL?
     private var heavyReportButton: NSButton?
+
+    private var diagnosticsExporting = false
+
+    @objc func exportRuntimeDiagnostics(_ sender: Any?) {
+        guard !diagnosticsExporting else { return }
+        let italian = Locale.current.language.languageCode?.identifier == "it"
+        let panel = NSSavePanel()
+        panel.title = italian ? "Esporta diagnostica runtime" : "Export runtime diagnostics"
+        panel.message = italian
+            ? "Ultime 24 ore, incluse richieste parziali o annullate. Senza conversazioni o documenti. Nessun invio automatico."
+            : "Last 24 hours, including partial or cancelled requests. No conversations or documents. No automatic upload."
+        panel.nameFieldStringValue = "Earendel-runtime-\(ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-" )).zip"
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard result == .OK, let destination = panel.url, let self = self else { return }
+            self.diagnosticsExporting = true
+            DispatchQueue.global(qos: .utility).async {
+                let success = exportRuntimeArchive(to: destination)
+                DispatchQueue.main.async {
+                    self.diagnosticsExporting = false
+                    let alert = NSAlert()
+                    alert.messageText = success
+                        ? (italian ? "Diagnostica esportata" : "Diagnostics exported")
+                        : (italian ? "Esportazione non riuscita" : "Export failed")
+                    alert.informativeText = success
+                        ? (italian ? "Archivio locale salvato. Puoi ispezionarlo prima di condividerlo." : "Local archive saved. You can inspect it before sharing.")
+                        : (italian ? "Controlla lo spazio e i permessi della cartella, poi riprova. Il file precedente non è stato sostituito." : "Check free space and folder permissions, then retry. The previous file was not replaced.")
+                    alert.beginSheetModal(for: self.window)
+                }
+            }
+        }
+    }
 
     func stopSetup() {
         if let process = setupProcess, process.isRunning { process.terminate() }
@@ -872,4 +907,20 @@ private func uniqueURL(in folder: URL, name: String) -> URL {
         }
         index += 1
     }
+}
+
+private func exportRuntimeArchive(to destination: URL) -> Bool {
+    guard let resources = Bundle.main.resourceURL else { return false }
+    let process = Process()
+    process.executableURL = resources.appendingPathComponent("python/bin/python3")
+    process.arguments = ["-B", resources.appendingPathComponent("runtime_diagnostics.py").path,
+                         "export", "--destination", destination.path]
+    var environment = ProcessInfo.processInfo.environment
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    process.environment = environment
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return false }
+    process.waitUntilExit()
+    return process.terminationStatus == 0
 }

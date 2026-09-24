@@ -137,3 +137,11 @@ Video creation is planned in two stages: local editing and animation of existing
 Jev (TypeSafe, September 2026) is a cloud classifier. Revisit it only if a short piece of text is allowed to leave the machine.
 
 Remote access comes in a later version.
+
+### Diagnostica runtime locale
+
+Dal menu **Earendel → Esporta diagnostica runtime (24 ore)…** scegli dove salvare un archivio ZIP, anche durante una richiesta o quando la chat non è disponibile. Annullare la finestra non crea file. Il salvataggio riuscito è confermato dall'app; in caso di errore scegli una cartella scrivibile e riprova.
+
+L'archivio contiene eventi JSON/CSV, richieste correlate e un riepilogo leggibile. Conserva al massimo 24 ore e 4 MiB di eventi locali; la rotazione può rendere parziali le richieste. Non include prompt, risposte, documenti, percorsi personali, account, credenziali o vecchi log. Non viene inviato automaticamente. I file esportati sono tuoi e restano finché non li rimuovi.
+
+Disponibilità di Ollama, modello scaricato/residente e risposta verificata sono osservazioni distinte. Il primo contenuto è misurato al polling del backend, non al rendering della finestra. Conteggi dei token, tempo di rendering e correttezza semantica generale non sono misurati. Esportare non esegue una suite di verifica. Dettagli: [diagnostica runtime](docs/runtime-diagnostics.md).

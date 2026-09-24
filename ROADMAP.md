@@ -1,6 +1,6 @@
 # Earendel — authoritative product roadmap
 
-Updated: 2026-09-24. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
+Updated: 2026-09-25. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
 
 ## Product purpose — autonomy when the network disappears
 
@@ -24,8 +24,8 @@ This is the product direction, not a claim that all of these capabilities or off
 | Baseline artifact | `dist/ear-001-final/Earendel-0.1.14.zip`; SHA-256 `24945f76f62205f4673673722eaa38424b46bfceb789f9d3ba76902d47e7f00e`; prior 0.1.13 ZIP preserved |
 | Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14 receiving-Mac verification pending** |
 | Known priorities | Missing portable runtime diagnostics; Heavy discoverability; EAR-001 locally verified and delivered |
-| Active implementation task | **None**; EAR-001 delivered after local release gates |
-| Owner / branch for active task | No active owner; completed by Codex on `codex/ear-001-first-request-pdf` (2026-09-24) |
+| Active implementation task | **EAR-002** — local runtime diagnostics; in progress |
+| Owner / branch for active task | Codex / `codex/ear-002-runtime-diagnostics` — claimed 2026-09-25 |
 | Next task | **EAR-002 — export local runtime diagnostics for the last 24 hours** |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
@@ -64,7 +64,7 @@ A task is bounded by an outcome, not a guaranteed number of hours. One session t
 | Order / ID | State | One product outcome | Closure evidence | Specification |
 |---|---|---|---|---|
 | 1 · **EAR-001** | delivered · 2026-09-24 | A file request yields a real PDF attachment on the first action turn, or an honest error; no unsupported success claim | Reproduced fixture defect; 60 host/bundled tests; real first-action PDF, native open/save/cancel, exact download bytes, duplicate replay, arithmetic and Stop/recovery passed. [Evidence](docs/validation/ear-001/observations.md), [0.1.14 delivery](docs/release-0.1.14.md); receiving-Mac check pending | [File action regression](docs/reliability-plan.md#file-action-regression) |
-| 2 · **EAR-002** | ready | Export useful local diagnostics of normal chat use for the last 24 hours | Correlated lifecycle/timing/outcome events; bounded retention; privacy/export tests; real ZIP from the packaged app; errors remain diagnosable without conversation content | [Runtime diagnostics](docs/reliability-plan.md#runtime-diagnostics-ear-002) |
+| 2 · **EAR-002** | in_progress | Export useful local diagnostics of normal chat use for the last 24 hours | Correlated lifecycle/timing/outcome events; bounded retention; privacy/export tests; real ZIP from the packaged app; errors remain diagnosable without conversation content | [Runtime diagnostics](docs/reliability-plan.md#runtime-diagnostics-ear-002) |
 | 3 · **EAR-003** | queued | Start/stop a quick portable “Verifica Earendel” check and obtain a report | Deterministic core cases through the actual app backend, progress, cancellation/recovery, final/partial export; unavailable cases are skipped, not passed; UI coverage explicitly distinguished | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 4 · **EAR-004** | queued | Run the extended 60-minute validation profile and collect comparable evidence | Repeated operations, idle/recovery and model-switch cases; completed local extended run with raw results, resource samples, counts and timing spread; no concurrent user inference or shared-service interruption | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 5 · **EAR-005** | queued | Discover and download optional Heavy directly from the model area | Visible absent/downloading/installed states, real progress and retry; no inference to an absent model; no automatic Heavy preload; Light/Medium remain usable | [Heavy discovery](docs/reliability-plan.md#heavy-discovery) |
@@ -150,12 +150,13 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 | Field | Latest record |
 |---|---|
-| Date / scope | 2026-09-24 — EAR-001 only: PDF available on the first action turn |
-| Result | Reproduced prose-only false success; added explicit file contract, structured receipts, authorized metadata/byte verification, hidden unverified prose, one recovery and idempotent retries/replays |
-| Runtime change / new release | **0.1.14 delivered** as the signed/notarized ZIP above, source `cbf532d`; 0.1.13 artifact preserved. No active implementation owner |
-| Validation | 60 host and final-bundled tests; real PDF content/download, live stream/replay checks, native attachment/open/save/cancel, arithmetic and Stop followed by chat/PDF success; signature/ticket/Gatekeeper valid after use. [Evidence and limitations](docs/validation/ear-001/observations.md) |
-| Outstanding limits | 0.1.14 receiving-Mac verification pending. Native PDF-discussion case made no file but gave an unhelpful explanation; model answer quality is not claimed as improved. No other feature started |
-| Next action | **EAR-002 only** — export local runtime diagnostics for the last 24 hours |
+| Date / scope | 2026-09-25 — EAR-002 only: local runtime diagnostics |
+| Result | Implemented allowlisted lifecycle/tool/resource events, bounded retention and native export. Release candidate validation in progress; [technical documentation](docs/runtime-diagnostics.md) |
+| Runtime change / new release | Candidate **0.1.15 not delivered**. Distributed baseline remains **0.1.14** and its ZIP is preserved. Owner Codex, branch `codex/ear-002-runtime-diagnostics` |
+| Validation | 69 host tests and task module self-check pass. Packaged native flow, final bundled tests, notarization and after-use Gatekeeper remain required |
+| Outstanding limits | Candidate unshipped until final gates. Receiving-Mac evidence separate. Existing planning changes and output directories preserved; no EAR-003 or other feature started |
+| Next action | **EAR-002 only** — complete final candidate/native/export/regression gates and record delivery or remaining blocker |
+
 
 
 Future session closure replaces this compact handoff and updates the relevant task row; detailed test history stays in release/validation evidence. Git history preserves prior roadmap checkpoints.

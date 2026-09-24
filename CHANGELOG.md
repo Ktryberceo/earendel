@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.15 — EAR-002 (candidate)
+
+- Added private, correlated runtime lifecycle/tool/timing events with 24-hour / 4 MiB retention.
+- Added native local diagnostics export with JSON/CSV and readable summary, including partial and cancelled requests. No conversation contents or automatic transmission.
+- Separated service availability, downloaded/resident model and response-policy verification; unsupported metrics remain unobservable.
+- Release gates pending; distributed baseline remains 0.1.14 until ROADMAP.md records delivery.
+
 ## [Unreleased]
 
 - Require a ROADMAP.md update in the same change set before every task closure, including status, date, evidence, delivery state and next task; incomplete work remains the next task.
