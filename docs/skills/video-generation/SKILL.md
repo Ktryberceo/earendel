@@ -5,7 +5,7 @@ description: Generate new moving scenes from text or reference images using an a
 
 # Video generation
 
-Status: future repository workflow specification; no video generator is integrated by this file. Read the [capability design](../../video-capabilities.md) for prerequisites, resource ownership and Stage 2 acceptance criteria.
+Status: future repository workflow specification; no video generator is integrated by this file. The [capability audit](../../capability-audit.md) found no video model in Ollama and no configured generation runtime. Read the [capability design](../../video-capabilities.md) for prerequisites, resource ownership and Stage 2 acceptance criteria.
 
 ## Workflow
 

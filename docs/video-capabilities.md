@@ -1,6 +1,6 @@
 # Video capabilities
 
-Status: planned; specification recorded on 2026-09-24. No video service, renderer, model download or automatic skill loading is delivered by these documents.
+Status: planned. Specification recorded on 2026-09-24. The [capability audit](capability-audit.md) on the same day measured the media tools already on this Mac and did not enable a video path in the app. No video service, model download, or automatic skill loading was added.
 
 The broader [creative capability plan](creative-capabilities.md) places these video stages within the eight-capability delivery order and defines chat-model independence.
 
@@ -14,7 +14,7 @@ This first capability is **editing and animation of existing materials**. It doe
 
 | Stage | Capability | Execution | Skill specification |
 |---|---|---|---|
-| 1 — first priority | Arrange photos/clips, pan/zoom, transitions, exact text/logo overlays, music, optional supplied captions, export | Local media tools on macOS, with FFmpeg/ffprobe as initial candidates; verify actual availability and supported filters/codecs | [video-editing](skills/video-editing/SKILL.md) |
+| 1 — first priority | Arrange photos/clips, pan/zoom, transitions, exact text/logo overlays, music, optional supplied captions, export | Mac Homebrew FFmpeg 9.0.2 and ffprobe, plus `rsvg-convert` 2.63.2 for text. That FFmpeg has zoompan, overlay, AAC, libx264 and VideoToolbox; it has no drawtext or subtitle filter. The container FFmpeg is a different build and is not the product path | [video-editing](skills/video-editing/SKILL.md) |
 | 2 — later feature | Generate new scenes from text or reference images, then use Stage 1 for assembly | Dedicated video inference service on the Mac, or an explicitly selected cloud provider | [video-generation](skills/video-generation/SKILL.md) |
 
 Speech transcription and synthesized voice are separate optional dependencies. Do not imply that FFmpeg itself understands speech or generates music. Stage 1 can use supplied text and audio without either dependency.
@@ -39,9 +39,9 @@ Responsibilities:
 
 - Arc interprets the brief, prepares a structured scene plan and invokes narrow tools. Model text is not evidence of a completed render.
 - Earendel owns capability discovery, dependency/version checks, project files, job IDs, queueing, progress, cancellation, timeouts and recovery. Load the relevant skill/tool schemas only when needed.
-- A local editing worker executes validated render operations. Pass arguments as structured process arguments; do not interpolate user text into shell commands. Keep source materials intact and store outputs in the project's directory.
+- A local editing worker executes validated render operations on the Mac, not in the Open WebUI container. Pass arguments as structured process arguments; do not interpolate user text into shell commands. Keep source materials intact and store outputs in the project's directory. Render each scene, then concatenate: one `zoompan`+`concat` graph in the audit kept the first scene for the whole file. A playable MP4 after Stop can be shorter than the plan; duration has to be checked.
 - A separate generation worker owns model loading, inference and unloading. Model files on disk are different from weights loaded into GPU memory. Use a supported native Apple GPU runtime for the chosen model; do not assume an arbitrary Linux container can use Metal/MPS.
-- Docker can continue to host supporting services. A skill, MCP server or plugin packages instructions/connectivity; it does not itself supply a working renderer or model runtime.
+- Docker can continue to host the chat and its supporting services. The container has FFmpeg 5.1 with drawtext, only DejaVu fonts, a 2 GiB cap, and no Metal. Open Terminal is the documented shell companion for this Open WebUI version and is not configured; it is not a substitute for the Mac render tools. A skill, MCP server or plugin packages instructions or connectivity. The skill table on this install is empty.
 - The proposed LTX family is a candidate, not a pinned dependency or a measured performance promise. Select a specific version and review model terms, disk requirements and native runtime support during Stage 2. Model availability on Hugging Face does not establish Ollama compatibility.
 
 Use persistent job states such as queued, running, succeeded, failed and cancelled. A successful job requires a validated output file. After a restart, reconcile interrupted work before retrying; do not launch duplicate renders or duplicate paid requests. Preserve completed clips and the scene plan so that recovery can restart only incomplete work; resuming an inference mid-step depends on the engine.
@@ -52,7 +52,7 @@ Run one heavy local media job at a time initially. Measure memory pressure and c
 
 Use a representative fixture: five photos, a logo, Italian text with accents, and a supplied music track, producing a 20-second vertical reel. This is an acceptance example, not a fixed output format for all requests.
 
-- Discover the actual media tools, fonts, filters and codecs on the target Mac. Report missing requirements precisely; a skill file is not proof that tools are installed.
+- The 24 September 2026 audit already recorded the tools, fonts, filters and codecs on this Mac. Repeat that check on another machine. Report missing requirements precisely; a skill file is not proof that tools are installed.
 - Deliver a playable MP4 and a saved scene plan referencing durable source assets, with order, durations, crop/fit choices, overlays and audio settings.
 - Check duration against the requested duration within one output frame, dimensions, codecs, frame rate, video decoding and audio presence. Visually inspect every scene and transition; listen to the audio for clipping, abrupt cuts and synchronization problems. Metadata alone is insufficient.
 - Preserve exact requested words and the supplied logo. Keep important subjects and text in frame; do not stretch images or silently truncate captions.

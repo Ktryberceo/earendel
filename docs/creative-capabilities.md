@@ -1,8 +1,8 @@
 # Earendel — Piano delle capacità creative
 
-Data: 24 settembre 2026. Stato: proposta di prodotto e sequenza di integrazione.
+Data: 24 settembre 2026. Stato: proposta di prodotto. La verifica sullo stesso giorno è in [capability-audit.md](capability-audit.md).
 
-Questo documento definisce le otto capacità creative per Earendel, ordinate per utilità generale e per progressione delle dipendenze tecniche. Sono implementazioni di prodotto da sviluppare indipendentemente da una persona o da uno specifico caso d’uso; gli esempi illustrano i flussi e non ne limitano il perimetro. Non certifica che siano già disponibili nell'app. Sono state scritte le specifiche delle skill di montaggio e generazione video; le altre skill e le integrazioni restano da realizzare e verificare.
+Questo documento definisce le otto capacità creative per Earendel, ordinate per utilità generale e per progressione delle dipendenze tecniche. Sono risultati di prodotto, non un obbligo di costruire ogni componente. Gli esempi illustrano i flussi e non ne limitano il perimetro. L'audit ha trovato gli strumenti di montaggio già installati su questo Mac e ha trovato, nell'app in esecuzione, nessun progetto multimediale. Non ha acceso funzioni, scaricato modelli né sostituito l'app. Le specifiche delle skill di montaggio e generazione restano documenti del repository: la tabella `skill` di Open WebUI è vuota.
 
 ## Obiettivo
 
@@ -53,9 +53,9 @@ Queste sono parti dell'applicazione, infrastrutture condivise a supporto di tutt
 
 **Prima versione.** Importazione di foto e clip, ordinamento, durata delle scene, adattamento dell'inquadratura, zoom e panoramiche, transizioni semplici, testi esatti, logo e musica fornita. Anteprima ed esportazione MP4 nel formato richiesto; il verticale è un caso d'uso, non un vincolo universale.
 
-**Strumenti.** Motore locale di montaggio, inizialmente FFmpeg/ffprobe come candidati; font e filtri effettivamente disponibili sul Mac. Non occorre un modello generativo video. Il movimento applicato a una foto è un effetto di montaggio: non fa camminare la persona raffigurata.
+**Strumenti.** Sul Mac di questa verifica: Homebrew FFmpeg 9.0.2, con `zoompan`, `overlay` e `h264_videotoolbox`, senza `drawtext` né filtro sottotitoli; il testo passa da `rsvg-convert` 2.63.2. Il FFmpeg nel container di Open WebUI è un'altra build e non è il percorso di prodotto. Non occorre un modello generativo video. Il movimento applicato a una foto è un effetto di montaggio: non fa camminare la persona raffigurata. Un grafo unico `zoompan` + `concat` ha tenuto solo la prima scena; le scene vanno renderizzate e poi unite, e un file che si apre dopo Stop può essere un export interrotto.
 
-**Skill.** [video-editing](skills/video-editing/SKILL.md), già specificata nel repository, ancora da collegare ad Arc.
+**Skill.** [video-editing](skills/video-editing/SKILL.md), già specificata nel repository, ancora da collegare ad Arc. Open WebUI 0.11.4 sa caricare una skill solo se è nel suo archivio e la richiesta ne porta l'id.
 
 **Criterio di completamento.** Da cinque foto, logo, testo italiano e musica si ottiene un reel di esempio di 20 secondi, con testi leggibili, audio ascoltato e nessun ritaglio involontario dei soggetti. L’utente può modificare la seconda scena, riaprire il progetto ed esportare il file dall'app installata. Anche Stop e il lavoro successivo devono funzionare.
 
@@ -65,7 +65,7 @@ Queste sono parti dell'applicazione, infrastrutture condivise a supporto di tutt
 
 **Prima versione.** Profilo selezionabile per brand o progetto con logo originale, varianti ammesse, palette, font, posizionamenti, tono dei testi ed esempi approvati. Un progetto salva la versione del kit utilizzata; un aggiornamento del kit non modifica retroattivamente le esportazioni approvate.
 
-**Strumenti.** Archivio locale strutturato e renderer di testo/grafica. Non serve addestrare un modello. Gli asset di un brand non devono essere confusi con quelli di un altro.
+**Strumenti.** I file di `assets/brand/final/` sono il kit di identità già consegnato, non un profilo selezionabile nella chat. Il renderer di testo già presente è `rsvg-convert`. Non serve addestrare un modello. Gli asset di un brand non devono essere confusi con quelli di un altro. Nell'audit il simbolo chiaro sul fotogramma scuro diventa quasi invisibile: la regola del kit notturno va applicata dal profilo, non riscoperta a ogni export.
 
 **Skill da scrivere.** `brand-kit`: seleziona i materiali approvati, applica regole e registra eventuali eccezioni richieste dall'utente.
 
@@ -79,7 +79,7 @@ Queste sono parti dell'applicazione, infrastrutture condivise a supporto di tutt
 
 **Prima versione.** Ridimensionamento, ritaglio controllabile, orientamento, composizione di immagini e testo, numerazione delle slide e applicazione del kit del brand. Esportazione PNG/JPEG e conservazione della composizione modificabile.
 
-**Strumenti.** Libreria locale di elaborazione immagini e renderer grafico da scegliere e verificare. Rimozione dello sfondo e generazione di immagini restano estensioni distinte, con requisiti propri.
+**Strumenti.** `rsvg-convert` e la scala di FFmpeg sul Mac coprono composizione e dimensioni. Pillow è nel container e in Pyodide, non nel Python del Mac, e il code interpreter non è assegnato ai modelli. La generazione immagini di Open WebUI (`openai`, `gemini`, `comfyui`, `automatic1111`) è spenta: una richiesta API ha ricevuto 403 e non ha prodotto un file. Quei motori dipingono pixel nuovi; non impaginano un carosello. Rimozione dello sfondo e generazione restano estensioni distinte.
 
 **Skill da scrivere.** `image-preparation`: prepara i formati richiesti, preserva i soggetti e verifica leggibilità e coerenza tra le slide.
 
@@ -93,7 +93,7 @@ Queste sono parti dell'applicazione, infrastrutture condivise a supporto di tutt
 
 **Prima versione.** Estrazione del parlato, trascrizione correggibile, segmenti con tempi, esportazione SRT/VTT e sottotitoli impressi nel video quando richiesti. Le correzioni editoriali devono aggiornare l'anteprima senza alterare l'audio originale.
 
-**Strumenti.** Un motore di riconoscimento vocale locale; whisper.cpp è un candidato con supporto Apple Silicon documentato. FFmpeg può preparare l'audio e comporre i sottotitoli, ma non sostituisce il riconoscimento vocale. Per l'italiano va scelto e provato un modello multilingue.
+**Strumenti.** Open WebUI 0.11.4 include già `faster-whisper` e, con il motore vuoto, lo userebbe in locale. Il modello configurato si chiama `base`, i file non sono nella cache, il device nel container è `cpu` e la risposta installata tiene solo il testo, senza i tempi dei segmenti. Accendere quel motore non produce SRT. Il FFmpeg Homebrew non ha il filtro `subtitles`; quello nel container sì, con i soli font DejaVu. whisper.cpp resta un candidato solo se un adattatore che conserva i tempi non basta. La prova di trascrizione non è stata eseguita: scaricare il modello nel container da 2 GiB non faceva parte dell'inventario.
 
 **Skill da scrivere.** `transcription-subtitles`: distingue la trascrizione fedele dalla riscrittura, conserva i tempi e segnala i passaggi incerti. La separazione automatica dei parlanti non è inclusa nella prima versione.
 
@@ -107,7 +107,7 @@ Queste sono parti dell'applicazione, infrastrutture condivise a supporto di tutt
 
 **Prima versione.** Taglio, volume, normalizzazione, dissolvenze e abbassamento della musica durante il parlato. Riduzione del rumore solo quando migliora il campione senza deteriorare sensibilmente la voce; mantenere sempre l'originale.
 
-**Strumenti.** Filtri audio locali, con FFmpeg come candidato. Queste operazioni non richiedono un modello generativo; restauro avanzato e separazione di voce/strumenti vanno valutati separatamente.
+**Strumenti.** `afade`, `loudnorm` e `sidechaincompress` sono compilati sia nel FFmpeg del Mac sia in quello del container. La dissolvenza è stata usata sul tono di prova; loudnorm e il ducking non sono stati applicati a una voce. Queste operazioni non richiedono un modello generativo; restauro avanzato e separazione di voce/strumenti vanno valutati separatamente.
 
 **Skill da scrivere.** `audio-processing`: sceglie le regolazioni rispetto all'obiettivo, confronta prima/dopo e controlla il mix mediante misure e ascolto.
 
@@ -135,7 +135,7 @@ Queste sono parti dell'applicazione, infrastrutture condivise a supporto di tutt
 
 **Prima versione.** Sintesi di un testo approvato con una voce disponibile, anteprima, correzioni di pronuncia e rigenerazione dei segmenti modificati. Montaggio della traccia con musica e immagini.
 
-**Strumenti.** Motore text-to-speech da selezionare tramite prove in italiano: pronuncia, numeri, nomi propri, espressività, tempi e consumo di memoria. La scelta locale o cloud deve essere esplicita; non è ancora fissato un modello.
+**Strumenti.** `say` di macOS ha voci `it_IT`, tra cui Alice. Una prova diretta ha scritto un WAV non silenzioso; la pronuncia non è stata ascoltata, quindi il criterio di qualità resta aperto. Il TTS di Open WebUI ha il motore vuoto e l'API ha risposto 404. I motori cloud e `transformers` non vanno accesi per completare l'inventario.
 
 **Skill da scrivere.** `voiceover`: conserva il testo approvato, prepara segmenti e pronunce e verifica il risultato mediante ascolto. Non include clonazione della voce nella prima versione.
 
@@ -149,7 +149,7 @@ Queste sono parti dell'applicazione, infrastrutture condivise a supporto di tutt
 
 **Prima versione.** Generazione di una breve clip da testo o immagine di riferimento, anteprima e inserimento nella sequenza. L'esempio iniziale è una scena di circa cinque secondi, se supportata dal motore scelto; la durata non è una promessa di tempo di elaborazione.
 
-**Strumenti.** Motore video dedicato, con la famiglia LTX come candidato locale da misurare. Eventuale servizio cloud come opzione esplicita. Hugging Face può fornire i pesi; un runtime compatibile deve caricarli ed eseguirli. La scelta non si deduce dal nome del modello o dalla presenza di Ollama.
+**Strumenti.** Nessun generatore video è installato. Ollama su questa macchina non ha un modello video. La generazione immagini di Open WebUI è un'API di immagini ferme ed è spenta. La famiglia LTX resta un candidato locale da misurare, non una dipendenza. Eventuale servizio cloud come opzione esplicita. Hugging Face può fornire i pesi; un runtime compatibile deve caricarli ed eseguirli. La scelta non si deduce dal nome del modello o dalla presenza di Ollama.
 
 **Skill.** [video-generation](skills/video-generation/SKILL.md), già specificata nel repository, ancora da integrare.
 
@@ -183,10 +183,11 @@ Indipendenza non significa compatibilità automatica. Prima di abilitare un nuov
 
 Per ogni consegna sono richiesti il percorso completo nell'app installata, file verificati, progetto riapribile e controlli di errore/cancellazione pertinenti. Le soglie prestazionali vanno concordate sulla base di misure rappresentative prima del collaudo, non scelte dopo aver visto i risultati. Questo piano non modifica i criteri della stabilizzazione e della release in corso.
 
-Le capacità 2–7 non hanno ancora un file `SKILL.md`: i nomi riportati sono proposte. Scrivere una skill, installare uno strumento e consegnare una funzione nell'app sono tre stati distinti.
+Le capacità 2–7 non hanno ancora un file `SKILL.md`: i nomi riportati sono proposte. Scrivere una skill, installare uno strumento e consegnare una funzione nell'app sono tre stati distinti. L'[audit](capability-audit.md) è la prova di quei tre stati su questa macchina.
 
 ## Riferimenti
 
+- [Audit delle capacità già presenti](capability-audit.md)
 - [Roadmap del progetto](../ROADMAP.md)
 - [Architettura e criteri video dettagliati](video-capabilities.md)
 - [FFmpeg: filtri audio e video](https://ffmpeg.org/ffmpeg-filters.html)
