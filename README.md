@@ -26,9 +26,9 @@ Exact-calculation results update both saved content and the structured output di
 
 Next task and scope: [ROADMAP.md](ROADMAP.md). Supporting technical requirements: [Reliability specification](docs/reliability-plan.md). Runtime diagnostics and first-action PDF verification are implemented; current delivery evidence is linked from the roadmap. Updates remain manual ZIP replacement.
 
-## Quick verification
+## Portable verification
 
-Choose **Earendel → Verifica Earendel… → Avvia verifica**. The native panel shows the active case, progress, elapsed time and **Stop**. **Mostra report** and **Esporta report…** work for final and partial results. The quick suite has a roughly ten-minute maximum dispatch budget, uses synthetic fixtures and its own archived test chat/workspace, and compares actual structured results and file bytes. No Accessibility permission or automatic remote upload is needed.
+Choose **Earendel → Verifica Earendel…**, select **Rapido** or **Esteso**, then **Avvia verifica**. The native panel shows the active case, progress, elapsed time and **Stop**. **Mostra report** and **Esporta report…** work for final and partial results. The quick suite has a ten-minute maximum dispatch budget; the extended suite repeats the cases three times with 30/90/180-second idle periods and recovery, within a sixty-minute maximum. Each run uses synthetic fixtures and its own archived test chat/workspace, and compares actual structured results and file bytes. No Accessibility permission or automatic remote upload is needed.
 
 Verification refuses to start while the local runtime is busy or memory conditions are unsafe/unobservable. Typing or submitting a chat request interrupts the runner. Missing capabilities are skipped, never counted as passed. The report separates backend coverage from native rendering/download dialogs and other-Mac evidence. Read the [verification guide](docs/portable-verification.md) for cases, outcomes, local storage and limits. Delivery status remains in [ROADMAP.md](ROADMAP.md).
 

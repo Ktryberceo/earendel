@@ -1,4 +1,4 @@
-"""EAR-003 quick runner. Synthetic inputs only; no automatic remote transfer.
+"""EAR-003/004 portable runner. Synthetic inputs only; no automatic remote transfer.
 
 Owned by the task-loop event loop. Backend uses the production completion,
 context, tool, artifact and cancellation path, never a separate inference API.
@@ -14,6 +14,7 @@ import io
 import json
 import math
 import os
+import platform
 from pathlib import Path
 import re
 import statistics
@@ -31,11 +32,12 @@ from chat_context import CHAT_MODELS
 
 FIXTURES = Path(__file__).with_name('verification-fixtures')
 SUITE = json.loads((FIXTURES / 'quick-v1.json').read_text())
+SUITES = {'quick': SUITE, 'extended': json.loads((FIXTURES / 'extended-v1.json').read_text())}
 OUTCOMES = ('passed', 'failed', 'skipped', 'cancelled', 'timed_out', 'unobservable')
 LIMITS = ['backend integration only', 'native rendering unobservable',
           'native download dialogs unobservable', 'other Mac unobservable',
           'background startup blank window not diagnosed', 'sleep/restart/login not tested',
-          'quick idle samples do not establish long-term residency',
+          'idle samples establish only the observed intervals, not sleep/wake',
           'external Ollama clients are not observable by the Earendel task registry']
 
 
@@ -130,9 +132,34 @@ def timing(values):
             'stdev_ms': statistics.stdev(values) if len(values) > 1 else None}
 
 
+def suite_for(raw):
+    return next((s for s in SUITES.values() if s['version'] == raw.get('suite')), SUITE)
+
+
+def plan(suite):
+    return {'total_cases': len(suite['cases']), 'repetitions': suite.get('repetitions', 1),
+            'timeout_sum_seconds': sum(c['timeout'] for c in suite['cases']),
+            'idle_seconds': [c.get('idle_seconds', 3) for c in suite['cases'] if c.get('idle')],
+            'suite_sha256': hashlib.sha256(json.dumps(suite, sort_keys=True).encode()).hexdigest()}
+
+
+def grouped_timings(rows):
+    # Never combine unlike cases, models or outcomes. Each group retains raw samples.
+    groups = {}
+    for r in rows:
+        key = (r.get('case_id', r['id']), r.get('model', 'unobservable'), r['outcome'], r.get('planned_idle_seconds',0))
+        group = groups.setdefault(key, {'case_id':key[0], 'model':key[1], 'outcome':key[2],
+                                       'planned_idle_seconds':key[3], 'samples':[]})
+        if r.get('elapsed_ms') is not None:
+            group['samples'].append({'repetition':r.get('repetition',1), 'elapsed_ms':r['elapsed_ms']})
+    return [{**g, **timing([s['elapsed_ms'] for s in g['samples']])} for g in groups.values()]
+
+
 def clean_report(raw):
     """Second privacy boundary on export: never trust extra fields in a saved file."""
-    allowed_ids = {c['id'] for c in SUITE['cases']}
+    suite = suite_for(raw)
+    definitions = {c['id']:c for c in suite['cases']}
+    allowed_ids = set(definitions)
     reasons = {'deterministic_match','stop','user_activity','window_closed','run_budget','case_timeout',
         'backend_error','runner_error','cleanup_error','stop_unacknowledged','interrupted',
         'not_completed_at_export','memory_unavailable','model_unavailable','tool_unavailable',
@@ -141,25 +168,34 @@ def clean_report(raw):
         'duplicate_replay','deterministic_mismatch','resource_release_failed'}
     def number(value):
         return value if type(value) in (int,float) and math.isfinite(value) and 0 <= value < 1e18 else None
-    def stats(value):
-        return {k:number(value.get(k)) for k in ('n','median_ms','min_ms','max_ms','stdev_ms')}
     run = raw.get('run_id')
     if not isinstance(run,str) or not re.fullmatch('[a-f0-9]{32}',run): raise ValueError('run')
-    result = {'schema':1,'suite':SUITE['version'],'run_id':run,
+    result = {'schema':2,'suite':suite['version'], 'profile':suite.get('profile','quick'), 'plan':plan(suite),'run_id':run,
         'state':raw.get('state') if raw.get('state') in ('running','finished','cancelled','error') else 'error',
         'coverage':LIMITS, 'configuration':diagnostics.clean(raw.get('configuration',{})),
-        'budget_seconds':600,'active_case':raw.get('active_case') if raw.get('active_case') in allowed_ids else None,
-        'timings':stats(raw.get('timings',{})), 'cases':[]}
+        'budget_seconds':suite['budget_seconds'],'active_case':raw.get('active_case') if raw.get('active_case') in allowed_ids else None,
+        'cases':[], 'total_cases':len(suite['cases'])}
     for key in ('started_at','finished_at','elapsed_ms'): result[key] = number(raw.get(key))
     memory = raw.get('memory_admission',{})
     result['memory_admission'] = {k:number(memory.get(k)) for k in ('pressure_level','reclaimable_bytes')}
     result['memory_admission']['allowed'] = memory.get('allowed') is True
     result['cleanup'] = raw.get('cleanup') if raw.get('cleanup') in ('released','runner_error','cleanup_error','stop_unacknowledged','resource_release_failed') else 'unobservable'
+    comparison = raw.get('comparison', {})
+    result['comparison'] = {k:v for k,v in comparison.items() if
+        (k == 'architecture' and v in ('arm64','x86_64')) or
+        (k in ('physical_memory_bytes','cpu_count') and number(v) is not None) or
+        (k == 'ollama_version' and isinstance(v,str) and re.fullmatch(r'\d+(?:\.\d+){1,3}',v))}
+    result['comparison']['model_digests'] = {k:v for k,v in comparison.get('model_digests',{}).items()
+        if k in CHAT_MODELS[:2] and isinstance(v,str) and re.fullmatch(r'(?:sha256:)?[a-f0-9]{64}',v)}
     for row in raw.get('cases',[]):
         case = {'id':row.get('id') if row.get('id') in allowed_ids else 'unknown',
             'outcome':row.get('outcome') if row.get('outcome') in OUTCOMES else 'unobservable',
             'reason':row.get('reason') if row.get('reason') in reasons else 'interrupted',
             'elapsed_ms':number(row.get('elapsed_ms')), 'timeout_seconds':number(row.get('timeout_seconds'))}
+        definition = definitions.get(case['id'], {})
+        case.update(case_id=definition.get('case_id',case['id']), repetition=definition.get('repetition',1),
+                    planned_idle_seconds=definition.get('idle_seconds',3) if definition.get('idle') else 0,
+                    model=CHAT_MODELS[1] if definition.get('medium') else CHAT_MODELS[0])
         evidence = row.get('evidence',{}); clean = {}
         for key in ('bytes','artifacts','fixture_bytes','sample_count','idle_seconds','stop_ms'):
             if number(evidence.get(key)) is not None: clean[key] = number(evidence[key])
@@ -168,9 +204,12 @@ def clean_report(raw):
         for key,size in (('sha256',64),('fixture_sha256',64),('request_id',32)):
             if isinstance(evidence.get(key),str) and re.fullmatch('[a-f0-9]{'+str(size)+'}',evidence[key]): clean[key] = evidence[key]
         if evidence.get('model') in CHAT_MODELS[:2]: clean['model'] = evidence['model']
-        case['evidence'] = clean; result['cases'].append(case)
-    result['timings']['scope'] = 'heterogeneous case wall times, not native rendering'
-    result['case_timings'] = {r['id']:timing([r['elapsed_ms']] if r['elapsed_ms'] is not None else []) for r in result['cases']}
+        case['evidence'] = clean
+        case['resource_samples'] = [diagnostics.clean(sample) for sample in row.get('resource_samples', [])[:100]]
+        result['cases'].append(case)
+    result['active_resource_samples'] = [diagnostics.clean(s) for s in raw.get('active_resource_samples',[])[:100]]
+    result['active_repetition'] = number(raw.get('active_repetition'))
+    result['timing_groups'] = grouped_timings(result['cases'])
     result['counts'] = dict(Counter(r['outcome'] for r in result['cases']))
     return result
 
@@ -182,10 +221,11 @@ def export_run(run_id, destination, root=None, store=None):
     if source.is_symlink(): raise OSError('unsafe report')
     report = clean_report(json.loads(source.read_text()))
     seen = {r['id'] for r in report['cases']}
-    for case in SUITE['cases']:
+    for case in suite_for(report)['cases']:
         if case['id'] not in seen:
             report['cases'].append(Runner.row(case, 'unobservable', 'not_completed_at_export'))
     report['counts'] = dict(Counter(r['outcome'] for r in report['cases']))
+    report['timing_groups'] = grouped_timings(report['cases'])
     # Export only the generated allowlisted report and EAR-002's filtered events.
     # Synthetic artifacts stay in the test workspace, never in diagnostics exports.
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -196,7 +236,7 @@ def export_run(run_id, destination, root=None, store=None):
             with zipfile.ZipFile(diag) as incoming:
                 for name in incoming.namelist(): archive.writestr('diagnostics/'+name, incoming.read(name))
             archive.writestr('report.json', json.dumps(report, indent=2))
-            rows = io.StringIO(); writer = csv.DictWriter(rows, fieldnames=['id','outcome','reason','elapsed_ms','timeout_seconds'])
+            rows = io.StringIO(); writer = csv.DictWriter(rows, fieldnames=['id','case_id','model','repetition','planned_idle_seconds','outcome','reason','elapsed_ms','timeout_seconds'])
             writer.writeheader(); writer.writerows({k:r.get(k) for k in writer.fieldnames} for r in report['cases'])
             archive.writestr('cases.csv', rows.getvalue())
             archive.writestr('LEGGIMI.txt', readable(report))
@@ -204,10 +244,10 @@ def export_run(run_id, destination, root=None, store=None):
 
 
 def readable(report):
-    return ('Verifica Earendel — profilo rapido\n' + report['suite'] + '\n' +
+    return ('Verifica Earendel — profilo ' + report.get('profile','quick') + '\n' + report['suite'] + '\n' +
             f"Stato: {report['state']}; run: {report['run_id']}\n" +
             '\n'.join(f"{r['id']}: {r['outcome']} ({r['reason']}); ms={r.get('elapsed_ms')}" for r in report['cases']) +
-            '\n\nTempi osservati (n, mediana, min, max, deviazione campionaria):\n' + json.dumps(report['timings']) +
+            '\n\nTempi osservati (n, mediana, min, max, deviazione campionaria):\n' + json.dumps(report.get('timing_groups', []), indent=2) +
             '\n\n' + '\n'.join(LIMITS) + '\nNessun invio automatico. Nessun testo di chat o documento nel report.\n')
 
 
@@ -226,8 +266,10 @@ class Runner:
     @property
     def busy(self): return self.starting or (self.task is not None and not self.task.done())
 
-    async def start(self, auth, owner):
+    async def start(self, auth, owner, profile=None):
+        if profile is not None and (not isinstance(profile, str) or profile not in SUITES): return 400, {'reason':'invalid_profile'}
         if self.busy or self.backend.busy(): return 409, {'reason':'runtime_busy'}
+        if profile is not None: self.suite = SUITES[profile]
         self.starting = True
         self.stop_reason = None
         try:
@@ -240,11 +282,13 @@ class Runner:
             self.root.chmod(0o700)
             self.owner = owner; self.stop_reason = None
             run_id = uuid.uuid4().hex
-            self.report = {'schema':1, 'suite':self.suite['version'], 'run_id':run_id,
+            self.report = {'schema':2, 'suite':self.suite['version'], 'run_id':run_id,
+                           'profile':self.suite.get('profile','quick'), 'plan':plan(self.suite),
+                           'total_cases':len(self.suite['cases']), 'active_repetition':None,
                            'state':'running', 'started_at':time.time(), 'elapsed_ms':0,
                            'active_case':None, 'budget_seconds':self.suite['budget_seconds'],
                            'configuration':diagnostics.identifiers(), 'memory_admission':memory,
-                           'coverage':LIMITS, 'cases':[], 'timings':timing([])}
+                           'coverage':LIMITS, 'cases':[], 'timing_groups':[]}
             self.started = time.monotonic()
             self.save()
             self.backend.defer_lease = False
@@ -262,12 +306,16 @@ class Runner:
     def save(self):
         self.report['elapsed_ms'] = round((time.monotonic()-self.started)*1000, 3)
         self.report['counts'] = dict(Counter(r['outcome'] for r in self.report['cases']))
-        self.report['timings'] = timing([r['elapsed_ms'] for r in self.report['cases'] if r.get('elapsed_ms') is not None])
-        self.report['timings']['scope'] = 'heterogeneous case wall times including admission and retrieval; not native rendering'
-        self.report['case_timings'] = {r['id']:timing([r['elapsed_ms']] if r.get('elapsed_ms') is not None else []) for r in self.report['cases']}
+        self.report['timing_groups'] = grouped_timings(self.report['cases'])
         folder = self.root / self.report['run_id']
         atomic(folder / 'report.json', json.dumps(self.report, indent=2).encode())
         atomic(folder / 'LEGGIMI.txt', readable(self.report).encode())
+
+    def sample(self, observation):
+        self.samples.append({**diagnostics.clean(observation), 'elapsed_ms':round((time.monotonic()-self.started)*1000,3)})
+        diagnostics.STORE.emit({**observation, 'validation_run_id':self.report['run_id'], 'session_id':diagnostics.SESSION})
+        self.report['active_resource_samples'] = self.samples
+        self.save()
 
     async def stop(self, reason='stop'):
         if not self.busy:
@@ -280,6 +328,8 @@ class Runner:
     async def run(self, auth):
         failure = None
         try:
+            if hasattr(self.backend, 'comparison'):
+                self.report['comparison'] = await asyncio.to_thread(self.backend.comparison)
             await self.backend.open(auth, self.report['run_id'])
             deadline = self.started + self.suite['budget_seconds']
             for case in self.suite['cases']:
@@ -288,7 +338,9 @@ class Runner:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     self.report['cases'].append(self.row(case, 'timed_out', 'run_budget')); continue
-                self.report['active_case'] = case['id']; self.save()
+                self.report['active_case'] = case['id']
+                self.report['active_repetition'] = case.get('repetition',1)
+                self.samples = []; self.report['active_resource_samples'] = []; self.save()
                 started = time.monotonic(); evidence = {}
                 try:
                     evidence = await asyncio.wait_for(self.backend.execute(case, self), min(case['timeout'], remaining))
@@ -316,6 +368,7 @@ class Runner:
                 if self.stop_reason and not failure: outcome, reason = 'cancelled', self.stop_reason
                 row = self.row(case, outcome, reason, round((time.monotonic()-started)*1000, 3))
                 row['evidence'] = evidence
+                row['resource_samples'] = self.samples
                 self.report['cases'].append(row); self.save()
         except Exception:
             failure = 'runner_error'
@@ -328,6 +381,7 @@ class Runner:
             for case in self.suite['cases']:
                 if case['id'] not in seen: self.report['cases'].append(self.row(case, 'cancelled' if self.stop_reason else 'unobservable', self.stop_reason or failure or 'interrupted'))
             self.report['active_case'] = None
+            self.report['active_repetition'] = None
             self.report['state'] = 'error' if failure else ('cancelled' if self.stop_reason else 'finished')
             self.report['cleanup'] = failure or 'released'
             self.report['finished_at'] = time.time()
@@ -336,7 +390,9 @@ class Runner:
 
     @staticmethod
     def row(case, outcome, reason, elapsed=None):
-        return {'id':case['id'], 'outcome':outcome, 'reason':reason, 'elapsed_ms':elapsed, 'timeout_seconds':case['timeout']}
+        return {'id':case['id'], 'case_id':case.get('case_id',case['id']), 'repetition':case.get('repetition',1),
+                'planned_idle_seconds':case.get('idle_seconds',3) if case.get('idle') else 0,
+                'model':CHAT_MODELS[1] if case.get('medium') else CHAT_MODELS[0], 'outcome':outcome, 'reason':reason, 'elapsed_ms':elapsed, 'timeout_seconds':case['timeout']}
 
 
 class LocalSocket:
@@ -412,6 +468,23 @@ class Backend:
 
     def busy(self):
         return self.unsafe or any(self.loop.turn_busy(t) for t in self.loop.ACTIVE.values())
+
+    @staticmethod
+    def comparison():
+        result = {'architecture':platform.machine(), 'cpu_count':os.cpu_count(), 'model_digests':{}}
+        try: result['physical_memory_bytes'] = int(subprocess.check_output(['sysctl','-n','hw.memsize'], timeout=2))
+        except (OSError, ValueError, subprocess.SubprocessError): pass
+        for endpoint in ('version','tags'):
+            try:
+                with urllib.request.urlopen('http://127.0.0.1:11434/api/'+endpoint, timeout=2) as response: data=json.load(response)
+                if endpoint == 'version':
+                    version=data.get('version','')
+                    if re.fullmatch(r'\d+(?:\.\d+){1,3}', version): result['ollama_version']=version
+                else:
+                    result['model_digests']={m['name']:m['digest'] for m in data.get('models',[]) if m.get('name') in CHAT_MODELS[:2]
+                        and re.fullmatch(r'(?:sha256:)?[a-f0-9]{64}',m.get('digest',''))}
+            except (OSError, ValueError, KeyError, TypeError): pass
+        return result
 
     async def request(self, method, path, body=None):
         status, _, data = await self.loop.exchange(method, path, self.headers,
@@ -538,14 +611,24 @@ class Backend:
             raise CaseResult('cancelled', 'user_activity')
         model = CHAT_MODELS[1] if case.get('medium') else CHAT_MODELS[0]
         observation = await asyncio.to_thread(diagnostics.sample, model)
-        diagnostics.STORE.emit({**observation, 'validation_run_id':self.run_id, 'session_id':diagnostics.SESSION})
+        runner.sample(observation)
         if case.get('idle'):
-            await asyncio.sleep(3)
-            after = await asyncio.to_thread(diagnostics.sample, model)
-            diagnostics.STORE.emit({**after, 'validation_run_id':self.run_id, 'session_id':diagnostics.SESSION})
-            if observation.get('model_resident') is None or after.get('model_resident') is None:
+            idle = case.get('idle_seconds',3); interval = case.get('sample_interval_seconds',3)
+            until = time.monotonic() + idle
+            after = observation; count = 1
+            while time.monotonic() < until:
+                next_sample = min(until, time.monotonic() + interval)
+                while time.monotonic() < next_sample:
+                    if runner.stop_reason: raise CaseResult('cancelled',runner.stop_reason)
+                    await asyncio.sleep(min(.2, max(0,next_sample-time.monotonic())))
+                if not await self.available(self.headers):
+                    runner.stop_reason = 'user_activity'
+                    raise CaseResult('cancelled','user_activity')
+                after = await asyncio.to_thread(diagnostics.sample, model)
+                runner.sample(after); count += 1
+            if any(s.get('model_resident') is None for s in runner.samples):
                 raise CaseResult('unobservable', 'residency_unavailable')
-            return {'sample_count':2, 'resident_before':observation['model_resident'], 'resident_after':after['model_resident'], 'idle_seconds':3}
+            return {'sample_count':count, 'resident_before':observation['model_resident'], 'resident_after':after['model_resident'], 'idle_seconds':idle}
         if observation.get('model_downloaded') is not True: raise CaseResult('skipped', 'model_unavailable')
         if case.get('artifact'):
             tools = await self.request('GET', '/api/v1/tools/')
@@ -583,6 +666,7 @@ class Backend:
             started = time.monotonic()
             if not await self.stop(): raise CaseResult('failed', 'stop_unacknowledged')
             if self.turn.get('outcome') != 'annullata': raise CaseResult('unobservable', 'completed_before_stop')
+            runner.sample(await asyncio.to_thread(diagnostics.sample, model))
             return {'request_id':trace.request_id, 'stop_acknowledged':True, 'stop_ms':round((time.monotonic()-started)*1000,3)}
         while self.turn and self.loop.turn_busy(self.turn):
             if runner.stop_reason: raise CaseResult('cancelled', runner.stop_reason)
@@ -626,6 +710,7 @@ class Backend:
             except ValueError: actual = None
             if actual != expected: raise CaseResult('failed', 'deterministic_mismatch')
             evidence['matched'] = True
+        runner.sample(await asyncio.to_thread(diagnostics.sample, model))
         return evidence
 
 

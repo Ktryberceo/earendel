@@ -4,7 +4,8 @@ import Cocoa
 final class VerificationWindow: NSObject {
     private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 450),
                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    private let status = NSTextField(wrappingLabelWithString: "Profilo rapido · budget circa 10 minuti. Solo dati sintetici; nessun invio automatico.")
+    private let status = NSTextField(wrappingLabelWithString: "Rapido: massimo 10 minuti. Esteso: massimo 60 minuti, tre ripetizioni e pause. Solo dati sintetici; nessun invio automatico.")
+    private let profile = NSPopUpButton(frame: .zero, pullsDown: false)
     private let progress = NSProgressIndicator()
     private let details = NSTextView()
     private let start = NSButton(title: "Avvia verifica", target: nil, action: nil)
@@ -33,7 +34,9 @@ final class VerificationWindow: NSObject {
         scroll.documentView = details; scroll.hasVerticalScroller = true
         let buttons = NSStackView(views: [start, stop, report, export])
         buttons.orientation = .horizontal; buttons.spacing = 10
-        let stack = NSStackView(views: [status, progress, scroll, buttons])
+        profile.addItems(withTitles: ["Rapido · massimo 10 minuti", "Esteso · massimo 60 minuti"])
+        profile.setAccessibilityLabel("Profilo di verifica")
+        let stack = NSStackView(views: [profile, status, progress, scroll, buttons])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 18
         stack.translatesAutoresizingMaskIntoConstraints = false
         panel.contentView!.addSubview(stack)
@@ -66,6 +69,10 @@ final class VerificationWindow: NSObject {
     private func request(_ suffix: String, method: String = "GET", completion: @escaping (Int, [String: Any]) -> Void) {
         var req = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/verification" + suffix)!)
         req.httpMethod = method; req.timeoutInterval = 25
+        if suffix == "/start" {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["profile": profile.indexOfSelectedItem == 1 ? "extended" : "quick"])
+        }
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         req.setValue(windowID, forHTTPHeaderField: "X-Earendel-Window")
         URLSession.shared.dataTask(with: req) { data, response, _ in
@@ -75,7 +82,7 @@ final class VerificationWindow: NSObject {
     }
 
     @objc private func begin() {
-        start.isEnabled = false
+        start.isEnabled = false; profile.isEnabled = false
         notice = nil
         request("/start", method: "POST") { [weak self] code, value in
             guard let self = self else { return }
@@ -85,7 +92,7 @@ final class VerificationWindow: NSObject {
                 let messages = ["runtime_busy": "il runtime è occupato", "runtime_busy_or_unobservable": "il runtime è occupato o il suo stato non è verificabile", "memory_unavailable": "memoria insufficiente o pressione di memoria elevata", "authentication_required": "accesso alla chat non disponibile"]
                 self.notice = "Verifica non avviata: " + (messages[reason] ?? "backend non disponibile") + "."
                 self.status.stringValue = self.notice!
-                self.start.isEnabled = true
+                self.start.isEnabled = true; self.profile.isEnabled = true
             }
         }
     }
@@ -117,15 +124,21 @@ final class VerificationWindow: NSObject {
         runID = value["run_id"] as? String
         let state = value["state"] as? String ?? "unobservable"
         running = state == "running"
+        if running { profile.selectItem(at: value["profile"] as? String == "extended" ? 1 : 0) }
         let cases = value["cases"] as? [[String: Any]] ?? []
         let elapsed = (value["elapsed_ms"] as? Double ?? 0) / 1000
         let active = value["active_case"] as? String ?? "—"
-        status.stringValue = (notice.map { $0 + "\n" } ?? "") + "\(state) · \(cases.count)/15 · caso: \(active) · \(Int(elapsed)) s"
+        let total = value["total_cases"] as? Int ?? 15
+        let repetition = value["active_repetition"] as? Int ?? 0
+        let profileName = value["profile"] as? String == "extended" ? "Esteso" : "Rapido"
+        progress.maxValue = Double(total)
+        status.stringValue = (notice.map { $0 + "\n" } ?? "") + "\(profileName) · \(state) · \(cases.count)/\(total) · caso: \(active) · ripetizione \(repetition) · \(Int(elapsed)) s"
         progress.doubleValue = Double(cases.count)
         details.string = cases.map { "\($0["id"] ?? ""): \($0["outcome"] ?? "") · \($0["reason"] ?? "")" }.joined(separator: "\n")
             + "\n\nBackend: risultati per caso. Rendering nativo, download e altro Mac: non osservabili dal runner."
         let pendingCleanup = value["cleanup_pending"] as? Bool ?? false
         start.isEnabled = !running && !pendingCleanup; stop.isEnabled = running || pendingCleanup
+        profile.isEnabled = start.isEnabled
         report.isEnabled = runID != nil; export.isEnabled = runID != nil
     }
 

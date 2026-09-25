@@ -42,10 +42,10 @@ COMPLETION_TIMEOUT = 300
 HEALTH_TIMEOUT = 2
 POLL_FIRST = 0.4
 POLL_MAX = 2.0
-MODULE_VERSION = "2026-09-25.3"
+MODULE_VERSION = "2026-09-26.1"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json")
+    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -1390,7 +1390,10 @@ async def handle(reader, writer):
                 if method == 'GET' and route == '/earendel/verification':
                     writer.write(reply(200, json.dumps(runner.status())))
                 elif method == 'POST' and route == '/earendel/verification/start' and re.fullmatch(r'[0-9a-fA-F-]{36}', window):
-                    code, result = await runner.start(auth, window)
+                    body = await read_body(reader, headers, rest)
+                    try: profile = json.loads(body or b'{}').get('profile', 'quick')
+                    except (ValueError, AttributeError): profile = 'invalid'
+                    code, result = await runner.start(auth, window, profile)
                     writer.write(reply(code, json.dumps(result)))
                 elif method == 'POST' and route in ('/earendel/verification/stop', '/earendel/verification/activity'):
                     permitted = route.endswith('/activity') or window == runner.owner or not runner.busy

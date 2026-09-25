@@ -109,7 +109,7 @@ ensure_task_loop() {
     return 1
   fi
   local expected live
-  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join((p.parent / n).read_bytes() for n in ("task_loop.py","reasoning.py","calculator.py","resident_model.py","file_contract.py","runtime_diagnostics.py","chat_context.py","portable_verification.py","verification-fixtures/quick-v1.json"))).hexdigest())' "$script")"
+  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join((p.parent / n).read_bytes() for n in ("task_loop.py","reasoning.py","calculator.py","resident_model.py","file_contract.py","runtime_diagnostics.py","chat_context.py","portable_verification.py","verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json"))).hexdigest())' "$script")"
   live="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
   if printf '%s' "$live" | python3 -c 'import json,sys
 try: value=json.load(sys.stdin)

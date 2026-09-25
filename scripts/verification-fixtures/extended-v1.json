@@ -1,0 +1,476 @@
+{
+  "version": "ear-004.extended.1",
+  "profile": "extended",
+  "budget_seconds": 3600,
+  "repetitions": 3,
+  "cases": [
+    {
+      "id": "arithmetic-r1",
+      "timeout": 35,
+      "prompt": "Quanto fa 17 per 23? Rispondi soltanto con il numero.",
+      "expected": "391",
+      "case_id": "arithmetic",
+      "repetition": 1
+    },
+    {
+      "id": "extraction-r1",
+      "timeout": 40,
+      "prompt": "Documento sintetico: Ada ha 7 bulloni, Ivo ha 4 rondelle. Restituisci soltanto un oggetto JSON con chiavi bulloni e rondelle e i rispettivi numeri interi.",
+      "expected": {
+        "bulloni": 7,
+        "rondelle": 4
+      },
+      "case_id": "extraction",
+      "repetition": 1
+    },
+    {
+      "id": "context-setup-r1",
+      "timeout": 35,
+      "prompt": "Per questo test sintetico il codice del pacco è NORD-17. Ricordalo per il prossimo messaggio. Rispondi soltanto RICEVUTO.",
+      "expected": "RICEVUTO",
+      "case_id": "context-setup",
+      "repetition": 1
+    },
+    {
+      "id": "context-followup-r1",
+      "timeout": 40,
+      "prompt": "Qual è il codice del pacco appena indicato? Rispondi soltanto con il codice.",
+      "expected": "NORD-17",
+      "followup": true,
+      "case_id": "context-followup",
+      "repetition": 1
+    },
+    {
+      "id": "short-r1",
+      "timeout": 30,
+      "prompt": "Scrivi soltanto PRONTO.",
+      "expected": "PRONTO",
+      "case_id": "short",
+      "repetition": 1
+    },
+    {
+      "id": "long-r1",
+      "timeout": 60,
+      "prompt": "Leggi le note sintetiche. Alla fine rispondi soltanto con il codice finale.",
+      "repeat": 120,
+      "expected": "FINE-307",
+      "case_id": "long",
+      "repetition": 1
+    },
+    {
+      "id": "harmless-tool-r1",
+      "timeout": 65,
+      "prompt": "Crea un file chiamato ear003-nota.txt contenente esattamente VERIFICA-307.",
+      "artifact": ".txt",
+      "expected": "VERIFICA-307",
+      "case_id": "harmless-tool",
+      "repetition": 1
+    },
+    {
+      "id": "pdf-r1",
+      "timeout": 85,
+      "prompt": "Crea un PDF chiamato ear003-procedura.pdf con queste istruzioni: versa 200 ml di acqua, attendi tre minuti. Codice VERIFICA-307.",
+      "artifact": ".pdf",
+      "expected": [
+        "200 ml",
+        "tre minuti",
+        "VERIFICA-307"
+      ],
+      "case_id": "pdf",
+      "repetition": 1
+    },
+    {
+      "id": "csv-r1",
+      "timeout": 65,
+      "prompt": "Crea un file CSV chiamato ear003-dati.csv con esattamente queste righe, senza altre righe: nome,quantita\nAda,7\nIvo,4",
+      "artifact": ".csv",
+      "expected": [
+        [
+          "nome",
+          "quantita"
+        ],
+        [
+          "Ada",
+          "7"
+        ],
+        [
+          "Ivo",
+          "4"
+        ]
+      ],
+      "case_id": "csv",
+      "repetition": 1
+    },
+    {
+      "id": "image-r1",
+      "timeout": 60,
+      "prompt": "Di quale colore è il quadrato nell'immagine? Rispondi soltanto con la parola ROSSO, VERDE o BLU.",
+      "expected": "ROSSO",
+      "image": true,
+      "case_id": "image",
+      "repetition": 1
+    },
+    {
+      "id": "medium-r1",
+      "timeout": 65,
+      "prompt": "Scrivi soltanto MEDIUM-307.",
+      "expected": "MEDIUM-307",
+      "medium": true,
+      "case_id": "medium",
+      "repetition": 1
+    },
+    {
+      "id": "light-return-r1",
+      "timeout": 45,
+      "prompt": "Scrivi soltanto LIGHT-307.",
+      "expected": "LIGHT-307",
+      "case_id": "light-return",
+      "repetition": 1
+    },
+    {
+      "id": "cancel-r1",
+      "timeout": 25,
+      "prompt": "Scrivi una storia molto lunga, di almeno diecimila parole, su una stella immaginaria. Inizia subito senza domande.",
+      "cancel": true,
+      "case_id": "cancel",
+      "repetition": 1
+    },
+    {
+      "id": "recovery-r1",
+      "timeout": 40,
+      "prompt": "Scrivi soltanto RIPRESA-307.",
+      "expected": "RIPRESA-307",
+      "case_id": "recovery",
+      "repetition": 1
+    },
+    {
+      "id": "idle-residency-r1",
+      "timeout": 45,
+      "idle": true,
+      "case_id": "idle-residency",
+      "repetition": 1,
+      "idle_seconds": 30,
+      "sample_interval_seconds": 5
+    },
+    {
+      "id": "idle-recovery-r1",
+      "case_id": "idle-recovery",
+      "repetition": 1,
+      "timeout": 45,
+      "prompt": "Scrivi soltanto RISVEGLIO-307.",
+      "expected": "RISVEGLIO-307"
+    },
+    {
+      "id": "arithmetic-r2",
+      "timeout": 35,
+      "prompt": "Quanto fa 17 per 23? Rispondi soltanto con il numero.",
+      "expected": "391",
+      "case_id": "arithmetic",
+      "repetition": 2
+    },
+    {
+      "id": "extraction-r2",
+      "timeout": 40,
+      "prompt": "Documento sintetico: Ada ha 7 bulloni, Ivo ha 4 rondelle. Restituisci soltanto un oggetto JSON con chiavi bulloni e rondelle e i rispettivi numeri interi.",
+      "expected": {
+        "bulloni": 7,
+        "rondelle": 4
+      },
+      "case_id": "extraction",
+      "repetition": 2
+    },
+    {
+      "id": "context-setup-r2",
+      "timeout": 35,
+      "prompt": "Per questo test sintetico il codice del pacco è NORD-17. Ricordalo per il prossimo messaggio. Rispondi soltanto RICEVUTO.",
+      "expected": "RICEVUTO",
+      "case_id": "context-setup",
+      "repetition": 2
+    },
+    {
+      "id": "context-followup-r2",
+      "timeout": 40,
+      "prompt": "Qual è il codice del pacco appena indicato? Rispondi soltanto con il codice.",
+      "expected": "NORD-17",
+      "followup": true,
+      "case_id": "context-followup",
+      "repetition": 2
+    },
+    {
+      "id": "short-r2",
+      "timeout": 30,
+      "prompt": "Scrivi soltanto PRONTO.",
+      "expected": "PRONTO",
+      "case_id": "short",
+      "repetition": 2
+    },
+    {
+      "id": "long-r2",
+      "timeout": 60,
+      "prompt": "Leggi le note sintetiche. Alla fine rispondi soltanto con il codice finale.",
+      "repeat": 120,
+      "expected": "FINE-307",
+      "case_id": "long",
+      "repetition": 2
+    },
+    {
+      "id": "harmless-tool-r2",
+      "timeout": 65,
+      "prompt": "Crea un file chiamato ear003-nota.txt contenente esattamente VERIFICA-307.",
+      "artifact": ".txt",
+      "expected": "VERIFICA-307",
+      "case_id": "harmless-tool",
+      "repetition": 2
+    },
+    {
+      "id": "pdf-r2",
+      "timeout": 85,
+      "prompt": "Crea un PDF chiamato ear003-procedura.pdf con queste istruzioni: versa 200 ml di acqua, attendi tre minuti. Codice VERIFICA-307.",
+      "artifact": ".pdf",
+      "expected": [
+        "200 ml",
+        "tre minuti",
+        "VERIFICA-307"
+      ],
+      "case_id": "pdf",
+      "repetition": 2
+    },
+    {
+      "id": "csv-r2",
+      "timeout": 65,
+      "prompt": "Crea un file CSV chiamato ear003-dati.csv con esattamente queste righe, senza altre righe: nome,quantita\nAda,7\nIvo,4",
+      "artifact": ".csv",
+      "expected": [
+        [
+          "nome",
+          "quantita"
+        ],
+        [
+          "Ada",
+          "7"
+        ],
+        [
+          "Ivo",
+          "4"
+        ]
+      ],
+      "case_id": "csv",
+      "repetition": 2
+    },
+    {
+      "id": "image-r2",
+      "timeout": 60,
+      "prompt": "Di quale colore è il quadrato nell'immagine? Rispondi soltanto con la parola ROSSO, VERDE o BLU.",
+      "expected": "ROSSO",
+      "image": true,
+      "case_id": "image",
+      "repetition": 2
+    },
+    {
+      "id": "medium-r2",
+      "timeout": 65,
+      "prompt": "Scrivi soltanto MEDIUM-307.",
+      "expected": "MEDIUM-307",
+      "medium": true,
+      "case_id": "medium",
+      "repetition": 2
+    },
+    {
+      "id": "light-return-r2",
+      "timeout": 45,
+      "prompt": "Scrivi soltanto LIGHT-307.",
+      "expected": "LIGHT-307",
+      "case_id": "light-return",
+      "repetition": 2
+    },
+    {
+      "id": "cancel-r2",
+      "timeout": 25,
+      "prompt": "Scrivi una storia molto lunga, di almeno diecimila parole, su una stella immaginaria. Inizia subito senza domande.",
+      "cancel": true,
+      "case_id": "cancel",
+      "repetition": 2
+    },
+    {
+      "id": "recovery-r2",
+      "timeout": 40,
+      "prompt": "Scrivi soltanto RIPRESA-307.",
+      "expected": "RIPRESA-307",
+      "case_id": "recovery",
+      "repetition": 2
+    },
+    {
+      "id": "idle-residency-r2",
+      "timeout": 105,
+      "idle": true,
+      "case_id": "idle-residency",
+      "repetition": 2,
+      "idle_seconds": 90,
+      "sample_interval_seconds": 5
+    },
+    {
+      "id": "idle-recovery-r2",
+      "case_id": "idle-recovery",
+      "repetition": 2,
+      "timeout": 45,
+      "prompt": "Scrivi soltanto RISVEGLIO-307.",
+      "expected": "RISVEGLIO-307"
+    },
+    {
+      "id": "arithmetic-r3",
+      "timeout": 35,
+      "prompt": "Quanto fa 17 per 23? Rispondi soltanto con il numero.",
+      "expected": "391",
+      "case_id": "arithmetic",
+      "repetition": 3
+    },
+    {
+      "id": "extraction-r3",
+      "timeout": 40,
+      "prompt": "Documento sintetico: Ada ha 7 bulloni, Ivo ha 4 rondelle. Restituisci soltanto un oggetto JSON con chiavi bulloni e rondelle e i rispettivi numeri interi.",
+      "expected": {
+        "bulloni": 7,
+        "rondelle": 4
+      },
+      "case_id": "extraction",
+      "repetition": 3
+    },
+    {
+      "id": "context-setup-r3",
+      "timeout": 35,
+      "prompt": "Per questo test sintetico il codice del pacco è NORD-17. Ricordalo per il prossimo messaggio. Rispondi soltanto RICEVUTO.",
+      "expected": "RICEVUTO",
+      "case_id": "context-setup",
+      "repetition": 3
+    },
+    {
+      "id": "context-followup-r3",
+      "timeout": 40,
+      "prompt": "Qual è il codice del pacco appena indicato? Rispondi soltanto con il codice.",
+      "expected": "NORD-17",
+      "followup": true,
+      "case_id": "context-followup",
+      "repetition": 3
+    },
+    {
+      "id": "short-r3",
+      "timeout": 30,
+      "prompt": "Scrivi soltanto PRONTO.",
+      "expected": "PRONTO",
+      "case_id": "short",
+      "repetition": 3
+    },
+    {
+      "id": "long-r3",
+      "timeout": 60,
+      "prompt": "Leggi le note sintetiche. Alla fine rispondi soltanto con il codice finale.",
+      "repeat": 120,
+      "expected": "FINE-307",
+      "case_id": "long",
+      "repetition": 3
+    },
+    {
+      "id": "harmless-tool-r3",
+      "timeout": 65,
+      "prompt": "Crea un file chiamato ear003-nota.txt contenente esattamente VERIFICA-307.",
+      "artifact": ".txt",
+      "expected": "VERIFICA-307",
+      "case_id": "harmless-tool",
+      "repetition": 3
+    },
+    {
+      "id": "pdf-r3",
+      "timeout": 85,
+      "prompt": "Crea un PDF chiamato ear003-procedura.pdf con queste istruzioni: versa 200 ml di acqua, attendi tre minuti. Codice VERIFICA-307.",
+      "artifact": ".pdf",
+      "expected": [
+        "200 ml",
+        "tre minuti",
+        "VERIFICA-307"
+      ],
+      "case_id": "pdf",
+      "repetition": 3
+    },
+    {
+      "id": "csv-r3",
+      "timeout": 65,
+      "prompt": "Crea un file CSV chiamato ear003-dati.csv con esattamente queste righe, senza altre righe: nome,quantita\nAda,7\nIvo,4",
+      "artifact": ".csv",
+      "expected": [
+        [
+          "nome",
+          "quantita"
+        ],
+        [
+          "Ada",
+          "7"
+        ],
+        [
+          "Ivo",
+          "4"
+        ]
+      ],
+      "case_id": "csv",
+      "repetition": 3
+    },
+    {
+      "id": "image-r3",
+      "timeout": 60,
+      "prompt": "Di quale colore è il quadrato nell'immagine? Rispondi soltanto con la parola ROSSO, VERDE o BLU.",
+      "expected": "ROSSO",
+      "image": true,
+      "case_id": "image",
+      "repetition": 3
+    },
+    {
+      "id": "medium-r3",
+      "timeout": 65,
+      "prompt": "Scrivi soltanto MEDIUM-307.",
+      "expected": "MEDIUM-307",
+      "medium": true,
+      "case_id": "medium",
+      "repetition": 3
+    },
+    {
+      "id": "light-return-r3",
+      "timeout": 45,
+      "prompt": "Scrivi soltanto LIGHT-307.",
+      "expected": "LIGHT-307",
+      "case_id": "light-return",
+      "repetition": 3
+    },
+    {
+      "id": "cancel-r3",
+      "timeout": 25,
+      "prompt": "Scrivi una storia molto lunga, di almeno diecimila parole, su una stella immaginaria. Inizia subito senza domande.",
+      "cancel": true,
+      "case_id": "cancel",
+      "repetition": 3
+    },
+    {
+      "id": "recovery-r3",
+      "timeout": 40,
+      "prompt": "Scrivi soltanto RIPRESA-307.",
+      "expected": "RIPRESA-307",
+      "case_id": "recovery",
+      "repetition": 3
+    },
+    {
+      "id": "idle-residency-r3",
+      "timeout": 195,
+      "idle": true,
+      "case_id": "idle-residency",
+      "repetition": 3,
+      "idle_seconds": 180,
+      "sample_interval_seconds": 5
+    },
+    {
+      "id": "idle-recovery-r3",
+      "case_id": "idle-recovery",
+      "repetition": 3,
+      "timeout": 45,
+      "prompt": "Scrivi soltanto RISVEGLIO-307.",
+      "expected": "RISVEGLIO-307"
+    }
+  ]
+}

@@ -92,6 +92,7 @@ required=(
   runtime_diagnostics.py
   portable_verification.py
   verification-fixtures/quick-v1.json
+  verification-fixtures/extended-v1.json
   mac-setup.sh
   pin-chat-models.py
   write_file_tool.py

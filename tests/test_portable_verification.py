@@ -64,7 +64,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c['outcome'] for c in r.report['cases']], ['timed_out','failed','skipped','passed'])
         self.assertEqual(r.backend.stops, 2); self.assertTrue(r.backend.released); self.assertFalse(r.busy)
         self.assertNotIn('SECRET', (self.root/r.report['run_id']/'report.json').read_text())
-        self.assertEqual(r.report['timings']['n'], 4)
+        self.assertEqual(sum(g['n'] for g in r.report['timing_groups']), 4)
     async def test_stop_partial_export_then_new_success(self):
         r = self.runner(['waiting','ok']); r.suite['cases'][0]['timeout'] = 2
         await r.start({}, 'window'); await r.backend.waiting.wait()

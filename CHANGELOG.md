@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — EAR-004
+
+- Add native quick/extended selection, 48-case versioned extended schedule with three repetitions, bounded idle/resume observations and existing scoped Stop protections.
+- Export per-case/model/outcome timing samples, counts and spread, suite/configuration fingerprints and allowlisted resource observations, including partial runs. Different idle durations are kept separate; no pooled heterogeneous benchmark.
+- Delivery remains gated by ROADMAP.md; 0.1.17 remains the distributed baseline until final-package acceptance.
+
+
 ## 0.1.17 — 2026-09-25 · EAR-003 completed
 
 - Add native “Verifica Earendel” quick-run controls, active case/progress/elapsed time, scoped Stop, readable report and partial/final ZIP export.
