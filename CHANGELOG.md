@@ -1,10 +1,12 @@
 # Changelog
 
-## 0.1.16 — EAR-002 closure candidate
+## 0.1.16 — 2026-09-25 · EAR-002 completed
 
 - Publish accepted ordinary replies after provider shutdown with deterministic final text-block identities, so the native chat remounts blocks left empty during streaming. Preserve reasoning, tool receipts, attachments and usage without another generation or duplicate message.
-- Check cancellation before publishing and surface publication failures as failed requests. Added regression coverage for preservation, stable replay, cancellation and failed publication; release status remains in ROADMAP.md.
+- Check cancellation before publishing and surface publication failures as failed requests. Added regression coverage for preservation, stable replay, cancellation and failed publication; 71 host and 71 final-bundled tests passed.
 - Recognize explicit PDF creation with “con queste istruzioni” / “with the following instructions” as a file action, preserving negated and how-to discussion guards. Found during the mandatory native first-action PDF check.
+
+- Delivered signed/notarized ZIP after native first-action PDF/download, ordinary chat, Stop/recovery, local diagnostic archive inspection and signature/Gatekeeper after use. Prior ZIPs preserved; receiving-Mac verification remains separate. See docs/release-0.1.16.md.
 
 ## 0.1.15 — EAR-002 (delivered with known limitation)
 

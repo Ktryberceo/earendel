@@ -140,7 +140,7 @@ Remote access comes in a later version.
 
 ### Diagnostica runtime locale
 
-Disponibile nella **0.1.15**, consegnata su richiesta esplicita con un limite noto: alcune risposte risultano salvate/notificate ma vuote nella chat nativa, comportamento riprodotto anche sulla 0.1.14. La verifica resta aperta in [ROADMAP.md](ROADMAP.md).
+Disponibile nella **0.1.16**, con EAR-002 completato: diagnostica locale e correzione delle risposte ordinarie che restavano vuote dopo lo streaming. Chat, PDF reale alla prima richiesta, download e annullamento/ripresa verificati nel pacchetto finale. Prove e limiti: [release 0.1.16](docs/release-0.1.16.md), [ROADMAP.md](ROADMAP.md).
 
 Dal menu **Earendel → Esporta diagnostica runtime (24 ore)…** scegli dove salvare un archivio ZIP, anche durante una richiesta o quando la chat non è disponibile. Annullare la finestra non crea file. Il salvataggio riuscito è confermato dall'app; in caso di errore scegli una cartella scrivibile e riprova.
 

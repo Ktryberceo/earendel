@@ -1,0 +1,49 @@
+{
+  "archive": "native-runtime-partial.zip",
+  "sha256": "70b0e2c07e881417a17336611718aab67f71057d25469a8f50c643c9919e874e",
+  "members": [
+    "events.json",
+    "requests.json",
+    "summary.json",
+    "events.csv",
+    "LEGGIMI.txt"
+  ],
+  "summary": {
+    "schema": 1,
+    "exported_at": 1790336017.535986,
+    "window_hours": 24,
+    "retention_bytes": 4194304,
+    "configuration": {
+      "app_version": "0.1.16",
+      "build": "9f54f37ef49c7ead55c9520b11c63fc3e786db7e4a0ba8d1f91afa33fba21b01",
+      "runtime": "python",
+      "python_version": "3.12.14",
+      "os_version": "27.0",
+      "context_tokens": 32768
+    },
+    "event_count": 138,
+    "request_count": 12,
+    "sample_count": 12,
+    "outcomes": {
+      "succeeded": 9,
+      "cancelled": 1,
+      "replayed": 1,
+      "partial": 1
+    },
+    "invalid_records": 0,
+    "exporter_storage_errors": 0,
+    "validation_run_id": null,
+    "coverage": "Observed runtime events only; no automated validation suite was executed by export.",
+    "unobservable": [
+      "native_rendered_content_ms",
+      "token_count",
+      "reasoning_tokens",
+      "tokens_per_second",
+      "semantic_answer_correctness"
+    ],
+    "limits": "Size/age rotation or interrupted sessions can omit starts/ends. Partial is not success. Empty is not a passed test. Legacy/setup logs excluded."
+  },
+  "privacy_forbidden_values_absent": true,
+  "age_window_valid": true,
+  "one_terminal_per_request": true
+}

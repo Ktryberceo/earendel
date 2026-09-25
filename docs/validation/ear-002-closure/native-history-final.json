@@ -1,0 +1,498 @@
+[
+  {
+    "currentId": "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace",
+    "messages": {
+      "4629cc39-0cc2-4151-b94c-9b316fea03e4": {
+        "id": "4629cc39-0cc2-4151-b94c-9b316fea03e4",
+        "parentId": null,
+        "childrenIds": [
+          "5431de53-c37c-4b60-9f92-03ee22c9408a"
+        ],
+        "role": "user",
+        "content": "Crea un PDF chiamato EAR002-chiusura.pdf con queste istruzioni: Versa 200 ml di acqua nella tazza. Attendi tre minuti. Codice controllo CHIUSURA-816. Allega il PDF reale.",
+        "timestamp": 1790335867,
+        "models": [
+          "qwen3.5:9b"
+        ]
+      },
+      "5431de53-c37c-4b60-9f92-03ee22c9408a": {
+        "id": "5431de53-c37c-4b60-9f92-03ee22c9408a",
+        "parentId": "4629cc39-0cc2-4151-b94c-9b316fea03e4",
+        "childrenIds": [
+          "354040b9-e318-4c67-8607-01871863b4b7"
+        ],
+        "role": "assistant",
+        "content": "Creato nella chat: EAR002-chiusura.pdf. Usa Scarica per scegliere dove salvarlo sul Mac.",
+        "done": true,
+        "model": "qwen3.5:9b",
+        "timestamp": 1790335867,
+        "modelIdx": 0,
+        "files": [
+          {
+            "type": "file",
+            "id": "8b3afb46-27c8-4eaf-910c-ca311fdffd6e",
+            "name": "EAR002-chiusura.pdf",
+            "size": 718,
+            "content_type": "application/pdf"
+          }
+        ],
+        "output": [
+          {
+            "type": "function_call",
+            "id": "call_8j23zifw",
+            "call_id": "call_8j23zifw",
+            "name": "write_file",
+            "arguments": "{\"path\": \"EAR002-chiusura.pdf\", \"content\": \"Istruzioni: Versa 200 ml di acqua nella tazza. Attendi tre minuti. Codice controllo: CHIUSURA-816.\"}",
+            "status": "completed"
+          },
+          {
+            "type": "function_call_output",
+            "id": "fco_feb62732a29f4ef29bec0e78",
+            "call_id": "call_8j23zifw",
+            "output": [
+              {
+                "type": "input_text",
+                "text": "{\"ok\": true, \"operation\": \"write_file\", \"file\": {\"type\": \"file\", \"id\": \"8b3afb46-27c8-4eaf-910c-ca311fdffd6e\", \"name\": \"EAR002-chiusura.pdf\", \"size\": 718, \"content_type\": \"application/pdf\"}, \"sha256\": \"0b1e60d1afe104dd3973d618d7630976018e3474e8ba451bbff1a04d042a6c6d\"}"
+              }
+            ],
+            "status": "completed"
+          },
+          {
+            "id": "5431de53-c37c-4b60-9f92-03ee22c9408a",
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Creato nella chat: EAR002-chiusura.pdf. Usa Scarica per scegliere dove salvarlo sul Mac."
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 1405,
+          "output_tokens": 130,
+          "total_tokens": 1535,
+          "prompt_tokens": 718,
+          "completion_tokens": 33,
+          "response_token/s": 43.02,
+          "prompt_token/s": 570.31,
+          "total_duration": 2102489959,
+          "load_duration": 4049750,
+          "prompt_eval_count": 718,
+          "prompt_eval_duration": 1258962000,
+          "eval_count": 33,
+          "eval_duration": 767119000,
+          "approximate_total": "0h0m2s",
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "error": null
+      },
+      "354040b9-e318-4c67-8607-01871863b4b7": {
+        "id": "354040b9-e318-4c67-8607-01871863b4b7",
+        "parentId": "5431de53-c37c-4b60-9f92-03ee22c9408a",
+        "childrenIds": [
+          "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb"
+        ],
+        "role": "user",
+        "content": "Rispondi soltanto con VISIBILE-816.",
+        "timestamp": 1790335970,
+        "models": [
+          "qwen3.5:9b"
+        ]
+      },
+      "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb": {
+        "id": "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb",
+        "parentId": "354040b9-e318-4c67-8607-01871863b4b7",
+        "childrenIds": [
+          "4d4bd901-367c-4901-91e5-7b49c3a9bd30"
+        ],
+        "role": "assistant",
+        "content": "VISIBILE-816",
+        "done": true,
+        "model": "qwen3.5:9b",
+        "timestamp": 1790335970,
+        "modelIdx": 0,
+        "output": [
+          {
+            "type": "message",
+            "id": "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb:final:0",
+            "status": "completed",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "VISIBILE-816"
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 2261,
+          "output_tokens": 8,
+          "total_tokens": 2269,
+          "prompt_tokens": 2261,
+          "completion_tokens": 8,
+          "response_token/s": 53.7,
+          "prompt_token/s": 1263.51,
+          "total_duration": 2019179708,
+          "load_duration": 7360458,
+          "prompt_eval_count": 2261,
+          "prompt_eval_duration": 1789463000,
+          "eval_count": 8,
+          "eval_duration": 148978000,
+          "approximate_total": "0h0m2s",
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "error": null
+      },
+      "4d4bd901-367c-4901-91e5-7b49c3a9bd30": {
+        "id": "4d4bd901-367c-4901-91e5-7b49c3a9bd30",
+        "parentId": "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb",
+        "childrenIds": [
+          "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace"
+        ],
+        "role": "user",
+        "content": "Crea un PDF chiamato EAR002-interrotto.pdf con un racconto originale di diecimila parole diviso in venti capitoli, ognuno con dialoghi e descrizioni dettagliate. Scrivi tutto il contenuto nello strumento.",
+        "timestamp": 1790336006,
+        "models": [
+          "qwen3.5:9b"
+        ]
+      },
+      "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace": {
+        "id": "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace",
+        "parentId": "4d4bd901-367c-4901-91e5-7b49c3a9bd30",
+        "childrenIds": [],
+        "role": "assistant",
+        "content": "Richiesta annullata.",
+        "done": true,
+        "model": "qwen3.5:9b",
+        "timestamp": 1790336006,
+        "modelIdx": 0,
+        "output": [
+          {
+            "id": "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace",
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Richiesta annullata."
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 1036,
+          "output_tokens": 169,
+          "total_tokens": 1205,
+          "prompt_tokens": 1036,
+          "completion_tokens": 169,
+          "response_token/s": 44.69,
+          "prompt_token/s": 1481.74,
+          "total_duration": 4639932125,
+          "load_duration": 2540042,
+          "prompt_eval_count": 1036,
+          "prompt_eval_duration": 699177000,
+          "eval_count": 169,
+          "eval_duration": 3781791000,
+          "approximate_total": "0h0m4s",
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "error": null
+      }
+    }
+  },
+  {
+    "currentId": "9e47d959-270e-4e07-840e-74684db197b8",
+    "messages": {
+      "c2243bf9-38bb-4d5f-9dce-508c27ba609b": {
+        "id": "c2243bf9-38bb-4d5f-9dce-508c27ba609b",
+        "parentId": null,
+        "childrenIds": [
+          "7f209abc-603a-49fb-a3a5-1bc49452c40c"
+        ],
+        "role": "user",
+        "content": "Rispondi soltanto con RIPRESA-816.",
+        "timestamp": 1790336090,
+        "models": [
+          "qwen3.5:9b"
+        ]
+      },
+      "7f209abc-603a-49fb-a3a5-1bc49452c40c": {
+        "id": "7f209abc-603a-49fb-a3a5-1bc49452c40c",
+        "parentId": "c2243bf9-38bb-4d5f-9dce-508c27ba609b",
+        "childrenIds": [
+          "59fa4080-dc38-4c5a-9628-6ad13a30f168"
+        ],
+        "role": "assistant",
+        "content": "RIPRESA-816",
+        "done": true,
+        "model": "qwen3.5:9b",
+        "timestamp": 1790336091,
+        "modelIdx": 0,
+        "output": [
+          {
+            "type": "message",
+            "id": "7f209abc-603a-49fb-a3a5-1bc49452c40c:final:0",
+            "status": "completed",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "RIPRESA-816"
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 1936,
+          "output_tokens": 9,
+          "total_tokens": 1945,
+          "prompt_tokens": 1936,
+          "completion_tokens": 9,
+          "response_token/s": 52.64,
+          "prompt_token/s": 1658.4,
+          "total_duration": 1438588625,
+          "load_duration": 3482750,
+          "prompt_eval_count": 1936,
+          "prompt_eval_duration": 1167392000,
+          "eval_count": 9,
+          "eval_duration": 170964000,
+          "approximate_total": "0h0m1s",
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "error": null
+      },
+      "59fa4080-dc38-4c5a-9628-6ad13a30f168": {
+        "id": "59fa4080-dc38-4c5a-9628-6ad13a30f168",
+        "parentId": "7f209abc-603a-49fb-a3a5-1bc49452c40c",
+        "childrenIds": [
+          "55f5e784-ae67-48c3-8cf4-54d4d8f245b0"
+        ],
+        "role": "user",
+        "content": "Scrivi qui in chat un racconto originale di diecimila parole, in venti capitoli, sulla costruzione di una citt\u00e0 lunare. Non creare file.",
+        "timestamp": 1790336115,
+        "models": [
+          "qwen3.5:9b"
+        ]
+      },
+      "55f5e784-ae67-48c3-8cf4-54d4d8f245b0": {
+        "id": "55f5e784-ae67-48c3-8cf4-54d4d8f245b0",
+        "parentId": "59fa4080-dc38-4c5a-9628-6ad13a30f168",
+        "childrenIds": [
+          "bc046672-7a69-453d-973e-aeef84ec0187"
+        ],
+        "role": "assistant",
+        "content": "Scrivere un racconto di 10.000 parole in 20 capitoli \u00e8 un compito molto lungo e articolato che potrebbe non essere adatto a un'unica risposta in chat. Inoltre, non c'\u00e8 un tool specifico per generare testi lunghi di questo tipo direttamente qui, sebbene `write_file` possa salvare il file finale. Tuttavia, posso provare a scrivere un primo capitolo (o pi\u00f9) per iniziare la narrazione. Se vuoi, posso continuare a sviluppare la storia capitolo per capitolo nel corso delle nostre conversazioni successive. Oppure, possiamo decidere di salvare il contenuto completo in un file una volta che ho scritto tutto o parte del testo. Vuoi che inizi scrivendo il **Capitolo 1**?",
+        "done": true,
+        "model": "qwen3.5:9b",
+        "timestamp": 1790336115,
+        "modelIdx": 0,
+        "output": [
+          {
+            "type": "message",
+            "id": "55f5e784-ae67-48c3-8cf4-54d4d8f245b0:final:0",
+            "status": "completed",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Scrivere un racconto di 10.000 parole in 20 capitoli \u00e8 un compito molto lungo e articolato che potrebbe non essere adatto a un'unica risposta in chat. Inoltre, non c'\u00e8 un tool specifico per generare testi lunghi di questo tipo direttamente qui, sebbene `write_file` possa salvare il file finale.\n\nTuttavia, posso provare a scrivere un primo capitolo (o pi\u00f9) per iniziare la narrazione. Se vuoi, posso continuare a sviluppare la storia capitolo per capitolo nel corso delle nostre conversazioni successive. Oppure, possiamo decidere di salvare il contenuto completo in un file una volta che ho scritto tutto o parte del testo.\n\nVuoi che inizi scrivendo il **Capitolo 1**?"
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 1985,
+          "output_tokens": 157,
+          "total_tokens": 2142,
+          "prompt_tokens": 1985,
+          "completion_tokens": 157,
+          "response_token/s": 29.75,
+          "prompt_token/s": 8859.0,
+          "total_duration": 5532888708,
+          "load_duration": 4594083,
+          "prompt_eval_count": 1985,
+          "prompt_eval_duration": 224066000,
+          "eval_count": 157,
+          "eval_duration": 5277927000,
+          "approximate_total": "0h0m5s",
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "error": null
+      },
+      "bc046672-7a69-453d-973e-aeef84ec0187": {
+        "id": "bc046672-7a69-453d-973e-aeef84ec0187",
+        "parentId": "55f5e784-ae67-48c3-8cf4-54d4d8f245b0",
+        "childrenIds": [
+          "fd286af9-82be-4ca5-833c-e5e74686ff27"
+        ],
+        "role": "user",
+        "content": "S\u00ec, scrivi adesso il primo capitolo di 1500 parole, senza ulteriori domande.",
+        "timestamp": 1790336151,
+        "models": [
+          "qwen3.5:9b"
+        ]
+      },
+      "fd286af9-82be-4ca5-833c-e5e74686ff27": {
+        "id": "fd286af9-82be-4ca5-833c-e5e74686ff27",
+        "parentId": "bc046672-7a69-453d-973e-aeef84ec0187",
+        "childrenIds": [
+          "c441adcc-be08-4b02-be66-9f2e98c38c06"
+        ],
+        "role": "assistant",
+        "content": "",
+        "done": true,
+        "model": "qwen3.5:9b",
+        "timestamp": 1790336151,
+        "modelIdx": 0
+      },
+      "c441adcc-be08-4b02-be66-9f2e98c38c06": {
+        "id": "c441adcc-be08-4b02-be66-9f2e98c38c06",
+        "parentId": "fd286af9-82be-4ca5-833c-e5e74686ff27",
+        "childrenIds": [
+          "741e19ae-c58e-4e3a-ad19-267a38b1b8d9"
+        ],
+        "role": "user",
+        "content": "Rispondi soltanto con DOPO-STOP-816.",
+        "timestamp": 1790336171,
+        "models": [
+          "qwen3.5:9b"
+        ]
+      },
+      "741e19ae-c58e-4e3a-ad19-267a38b1b8d9": {
+        "id": "741e19ae-c58e-4e3a-ad19-267a38b1b8d9",
+        "parentId": "c441adcc-be08-4b02-be66-9f2e98c38c06",
+        "childrenIds": [
+          "e064de52-6d5b-4e30-a073-968f2fbdccd8"
+        ],
+        "role": "assistant",
+        "content": "DOPO-STOP-816",
+        "done": true,
+        "model": "qwen3.5:9b",
+        "timestamp": 1790336171,
+        "modelIdx": 0,
+        "output": [
+          {
+            "type": "message",
+            "id": "741e19ae-c58e-4e3a-ad19-267a38b1b8d9:final:0",
+            "status": "completed",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "DOPO-STOP-816"
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 2193,
+          "output_tokens": 9,
+          "total_tokens": 2202,
+          "prompt_tokens": 2193,
+          "completion_tokens": 9,
+          "response_token/s": 41.16,
+          "prompt_token/s": 4085.78,
+          "total_duration": 796297917,
+          "load_duration": 6661083,
+          "prompt_eval_count": 2193,
+          "prompt_eval_duration": 536739000,
+          "eval_count": 9,
+          "eval_duration": 218643000,
+          "approximate_total": "0h0m0s",
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "error": null
+      },
+      "e064de52-6d5b-4e30-a073-968f2fbdccd8": {
+        "id": "e064de52-6d5b-4e30-a073-968f2fbdccd8",
+        "parentId": "741e19ae-c58e-4e3a-ad19-267a38b1b8d9",
+        "childrenIds": [
+          "9e47d959-270e-4e07-840e-74684db197b8"
+        ],
+        "role": "user",
+        "content": "17 \u00d7 23",
+        "timestamp": 1790336209,
+        "models": [
+          "qwen3.5:9b"
+        ]
+      },
+      "9e47d959-270e-4e07-840e-74684db197b8": {
+        "id": "9e47d959-270e-4e07-840e-74684db197b8",
+        "parentId": "e064de52-6d5b-4e30-a073-968f2fbdccd8",
+        "childrenIds": [],
+        "role": "assistant",
+        "content": "391",
+        "done": true,
+        "model": "qwen3.5:9b",
+        "timestamp": 1790336210,
+        "modelIdx": 0,
+        "output": [
+          {
+            "id": "9e47d959-270e-4e07-840e-74684db197b8",
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "391"
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 543,
+          "output_tokens": 4,
+          "total_tokens": 547,
+          "prompt_tokens": 543,
+          "completion_tokens": 4,
+          "response_token/s": 46.14,
+          "prompt_token/s": 440.72,
+          "total_duration": 1526763500,
+          "load_duration": 3172166,
+          "prompt_eval_count": 543,
+          "prompt_eval_duration": 1232066000,
+          "eval_count": 4,
+          "eval_duration": 86687000,
+          "approximate_total": "0h0m1s",
+          "completion_tokens_details": {
+            "reasoning_tokens": 0,
+            "accepted_prediction_tokens": 0,
+            "rejected_prediction_tokens": 0
+          }
+        },
+        "originalContent": "391",
+        "error": null
+      }
+    }
+  }
+]

@@ -1,0 +1,19 @@
+{
+  "codesign": {
+    "exit_code": 0,
+    "output": ""
+  },
+  "stapler": {
+    "exit_code": 0,
+    "output": "Processing: EXTRACTED/Earendel.app\nThe validate action worked!\n"
+  },
+  "gatekeeper": {
+    "exit_code": 0,
+    "output": "EXTRACTED/Earendel.app: accepted\nsource=Notarized Developer ID\n"
+  },
+  "zip_regular_files_unchanged": true,
+  "baseline_hashes": {
+    "dist/ear-001-final/Earendel-0.1.14.zip": "24945f76f62205f4673673722eaa38424b46bfceb789f9d3ba76902d47e7f00e",
+    "dist/ear-002-final/Earendel-0.1.15.zip": "219c0b9ae66be9b012317845d1d836c0df3aad26d55182c5224427cf444ce4b2"
+  }
+}

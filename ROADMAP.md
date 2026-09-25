@@ -20,16 +20,16 @@ This is the product direction, not a claim that all of these capabilities or off
 | Field | Value |
 |---|---|
 | Product objective | A dependable local workshop for everyday, technical and creative work, useful when internet is unavailable; see product purpose above |
-| Distributed baseline | **0.1.15**, source commit `c8268e9`; delivered at explicit user request on 2026-09-25 with the known native rendering limitation; [release evidence](docs/release-0.1.15.md) |
-| Baseline artifact | `dist/ear-002-final/Earendel-0.1.15.zip`; SHA-256 `219c0b9ae66be9b012317845d1d836c0df3aad26d55182c5224427cf444ce4b2`; 0.1.14 and 0.1.13 ZIPs preserved |
-| Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14 and 0.1.15 receiving-Mac verification pending** |
-| Known priorities | EAR-002 export implemented; native ordinary-chat/recovery release gate fails on candidate and preserved baseline; root cause unestablished |
-| Active implementation task | **EAR-002** — incomplete: native release gate remains unresolved; [evidence](docs/validation/ear-002/observations.md) |
-| Owner / branch for active task | Codex / `codex/ear-002-runtime-diagnostics` — resumed 2026-09-25 to fix native rendering and close EAR-002 |
-| Next task | **EAR-002 only — resolve the remaining native chat/recovery verification failure** |
+| Distributed baseline | **0.1.16**, source commit `99e68b0`; delivered 2026-09-25 after EAR-002 local release gates; [release evidence](docs/release-0.1.16.md) |
+| Baseline artifact | `dist/ear-002-closure-verified/Earendel-0.1.16.zip`; SHA-256 `d6eecf5926285156bea8afd6d5436469fef750e5706836b9e5fd05fecf19275b`; previous ZIPs preserved |
+| Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14–0.1.16 receiving-Mac verification pending** |
+| Known priorities | EAR-002 completed; next implement only EAR-003 quick portable verification. Keep native UI and receiving-Mac evidence distinct from backend results |
+| Active implementation task | None — **EAR-002 delivered/completed 2026-09-25**; [closure evidence](docs/validation/ear-002-closure/observations.md) |
+| Owner / branch for active task | None; EAR-002 closure owner Codex, branch `codex/ear-002-runtime-diagnostics`; EAR-003 remains unclaimed |
+| Next task | **EAR-003 only — quick portable “Verifica Earendel”** |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
-**Delivery exception, 2026-09-25:** after the failed native gate and its reproduction on 0.1.14 were reported, the user explicitly requested “consegna la nuova versione”. Deliver the unchanged signed/notarized 0.1.15 ZIP with this limitation disclosed. This authorizes delivery, not a false PASS or EAR-002 completion. Normal release gates remain mandatory for subsequent releases.
+**Delivery exception, 2026-09-25:** after the failed native gate and its reproduction on 0.1.14 were reported, the user explicitly requested “consegna la nuova versione”. Deliver the unchanged signed/notarized 0.1.15 ZIP with this limitation disclosed. This authorizes delivery, not a false PASS or EAR-002 completion. Normal release gates remain mandatory for subsequent releases. **Superseded by 0.1.16:** the reproduced empty-response and first-action PDF gates passed before delivery; see the closure evidence above.
 
 Do not confuse repository HEAD with a distributed release. The baseline stays here until a replacement artifact passes its release gates and is delivered. Preserve prior ZIPs and evidence. Application rollback alone may not reverse a data migration; any migration requires a separate compatibility/recovery plan.
 
@@ -66,8 +66,8 @@ A task is bounded by an outcome, not a guaranteed number of hours. One session t
 | Order / ID | State | One product outcome | Closure evidence | Specification |
 |---|---|---|---|---|
 | 1 · **EAR-001** | delivered · 2026-09-24 | A file request yields a real PDF attachment on the first action turn, or an honest error; no unsupported success claim | Reproduced fixture defect; 60 host/bundled tests; real first-action PDF, native open/save/cancel, exact download bytes, duplicate replay, arithmetic and Stop/recovery passed. [Evidence](docs/validation/ear-001/observations.md), [0.1.14 delivery](docs/release-0.1.14.md); receiving-Mac check pending | [File action regression](docs/reliability-plan.md#file-action-regression) |
-| 2 · **EAR-002** | in_progress | Export useful local diagnostics of normal chat use for the last 24 hours | Implementation, 69 host/bundled tests, native ZIP exports and privacy/rotation checks passed; **native ordinary-chat/recovery gate failed**, also reproduced on 0.1.14. 0.1.15 delivered by explicit user exception on 2026-09-25; task remains incomplete. [Evidence](docs/validation/ear-002/observations.md) | [Runtime diagnostics](docs/reliability-plan.md#runtime-diagnostics-ear-002) |
-| 3 · **EAR-003** | queued | Start/stop a quick portable “Verifica Earendel” check and obtain a report | Deterministic core cases through the actual app backend, progress, cancellation/recovery, final/partial export; unavailable cases are skipped, not passed; UI coverage explicitly distinguished | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
+| 2 · **EAR-002** | delivered · 2026-09-25 | Export useful local diagnostics of normal chat use for the last 24 hours | 71 host/final-bundled tests; real native partial/final exports and privacy/rotation/error checks; repaired ordinary-response rendering and PDF-content intent dependency; first-action PDF/download, duplicate replay, Stop/recovery and post-use signature/Gatekeeper passed. [Closure evidence](docs/validation/ear-002-closure/observations.md), [0.1.16 delivery](docs/release-0.1.16.md); receiving-Mac check separate | [Runtime diagnostics](docs/reliability-plan.md#runtime-diagnostics-ear-002) |
+| 3 · **EAR-003** | ready | Start/stop a quick portable “Verifica Earendel” check and obtain a report | Deterministic core cases through the actual app backend, progress, cancellation/recovery, final/partial export; unavailable cases are skipped, not passed; UI coverage explicitly distinguished | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 4 · **EAR-004** | queued | Run the extended 60-minute validation profile and collect comparable evidence | Repeated operations, idle/recovery and model-switch cases; completed local extended run with raw results, resource samples, counts and timing spread; no concurrent user inference or shared-service interruption | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 5 · **EAR-005** | queued | Discover and download optional Heavy directly from the model area | Visible absent/downloading/installed states, real progress and retry; no inference to an absent model; no automatic Heavy preload; Light/Medium remain usable | [Heavy discovery](docs/reliability-plan.md#heavy-discovery) |
 | 6 · **EAR-006** | queued | Improve one measured behavior using instructions/examples or tool logic, backed by comparative evaluation | Versioned representative cases plus unseen variants; repeated before/after measurements; a concrete improvement without regressions on required cases; no fine-tuning | [Model behavior evaluation](docs/reliability-plan.md#model-behavior-evaluation-ear-006) |
@@ -84,13 +84,20 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 - **Delivery outcome:** signed/notarized 0.1.14 ZIP delivered after the final-bundle and native checks; 0.1.13 preserved for rollback. Receiving-Mac acceptance remains separate.
 - **User effort:** no new brief needed. Use synthetic materials and the screenshot as a regression description; ask only if an essential product ambiguity remains after inspection.
 
-### Active task card — EAR-002
+### Completed task card — EAR-002 (2026-09-25)
 
-- **Goal:** export useful local diagnostics of normal chat use for the last 24 hours.
-- **Resume:** EAR-002 remains incomplete on `codex/ear-002-runtime-diagnostics`, owner Codex. Export implementation and packaged archive are verified; resolve the failed native ordinary-chat/Stop-recovery gate recorded in [validation](docs/validation/ear-002/observations.md) after the user-authorized 0.1.15 delivery. Follow [its specification](docs/reliability-plan.md#runtime-diagnostics-ear-002).
-- **Closure:** correlated lifecycle/timing/outcome events, bounded retention and privacy/export tests, plus a real diagnostics ZIP from the packaged app. No conversation content in telemetry.
-- **Release-gate dependency found 2026-09-25:** the native first-action PDF check exposed that “Crea un PDF con queste istruzioni” was rejected as discussion by the intent guard. Correct this bounded file-content phrase classification, preserving discussion/negation guards, before repeating the release gate. This is not EAR-003 or a new capability.
-- **Boundary:** EAR-003 portable runner and all other features remain unstarted. Preserve the 0.1.14 rollback ZIP. The user-authorized 0.1.15 delivery does not waive verification of future releases.
+- **Outcome:** bounded correlated local diagnostics and real 24-hour native ZIP export, including partial/cancelled requests. Privacy, age/size rotation and failure paths verified.
+- **Closure owner / branch:** Codex / `codex/ear-002-runtime-diagnostics`; source `99e68b0`. No active implementation owner after closure.
+- **Release dependencies resolved:** deterministic final response blocks repair the reproduced empty ordinary replies; document-content phrases “con queste istruzioni” no longer suppress explicit PDF creation. No extra inference, duplicated message or new feature.
+- **Delivery:** signed/notarized 0.1.16 after 71 host/final-bundled tests and native PDF/download/chat/Stop/recovery/export checks. [Evidence](docs/validation/ear-002-closure/observations.md). Earlier failed 0.1.15 gate and user delivery exception remain historical evidence; old ZIPs preserved.
+- **Limits:** receiving-Mac acceptance remains pending. Background automation startup sometimes needed window resizing; no startup-layout fix or fresh/offline-install guarantee is claimed. Backend response-policy verification still is not a measurement of native rendering.
+
+### Next-session card — EAR-003 only
+
+- **Goal:** start/stop a quick portable “Verifica Earendel” check and obtain a final or partial report through the actual app backend.
+- **Start:** claim one owner and a dedicated branch after inspecting Git/processes. Use [portable verification specification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) and the delivered EAR-002 exporter.
+- **Acceptance:** deterministic core cases, observable progress, cancellation/recovery and run-specific report; unavailable cases are skipped, never passed. Clearly distinguish backend coverage from native UI and another Mac. Retain the documented startup/layout observation when defining coverage.
+- **Excluded:** EAR-004 extended run, Heavy UI, runtime migration, other features and updater. EAR-003 was not implemented during EAR-002 closure.
 
 ## Deferred backlog — not concurrent work
 
@@ -144,6 +151,7 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 - **0.1.11:** bundled Python; arithmetic/cancellation and auxiliary-generation fixes; native/bundled validation. [Record](docs/release-0.1.11.md).
 - **0.1.12:** automatic Light/Medium plus document/image downloads, memory-aware preparation, optional Heavy menu download and no periodic chat-time preload. [Record](docs/release-0.1.12.md).
+- **0.1.16:** EAR-002 local diagnostics and native response finalization; 71 host/bundled tests, real partial/final exports and native chat/PDF/Stop/recovery gates. [Record](docs/release-0.1.16.md).
 - **0.1.14:** EAR-001 verified file actions, first-action native PDF/open/save, bounded recovery and idempotency; 60 host/bundled tests and signing/notarization/Gatekeeper after use. [Record](docs/release-0.1.14.md).
 - **0.1.13:** fixed binary-plist DMG mounting; native phased setup and automatic local setup-failure reports; 48 tests on host/bundled Python and native smoke evidence. [Record](docs/release-0.1.13.md).
 - **Receiving Mac:** first installation and first answer confirmed by the user. Stop/recovery, history across three full reopenings, image behavior, login, sleep/wake and system restart are not established by that report. The PDF screenshot was the EAR-001 regression description. First-action behavior is now verified locally in 0.1.14; no receiving-Mac confirmation of that fix is claimed.
@@ -153,14 +161,12 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 | Field | Latest record |
 |---|---|
-| Date / scope | 2026-09-25 — EAR-002 only: local runtime diagnostics; **incomplete** |
-| Result | Implemented correlated allowlisted lifecycle/tool/resource events, 24-hour / 4 MiB retention, JSON/CSV/readable local export and native menu. [Technical documentation](docs/runtime-diagnostics.md), [validation and blocker](docs/validation/ear-002/observations.md) |
-| Runtime change / new release | **0.1.15 delivered at explicit user request**, implementation `c8268e9`; unchanged signed/notarized ZIP `dist/ear-002-final/Earendel-0.1.15.zip`. Hash, signature and Gatekeeper rechecked. Native gate failure disclosed; 0.1.14 rollback ZIP preserved. Local installed app was not replaced |
-| Validation | 69 host + 69 final-bundled tests; native first-action PDF/open/save/cancel, exact bytes and replay; three actual native diagnostic ZIPs including partial/cancelled requests; privacy/export-error/retention checks; signature/ticket/Gatekeeper after use passed |
-| Remaining blocker | Ordinary responses after Stop, in new chat and after clean reopen were saved in backend/notified but blank in native assistant bubbles. Same shape reproduced on preserved 0.1.14. Root cause unestablished; native chat/recovery gate **not passed**. Receiving-Mac verification not performed |
-| Owner / branch | Codex / `codex/ear-002-runtime-diagnostics`; retain for continuation. Existing unrelated work preserved. No EAR-003 or other feature started |
-| Next action | **EAR-002 only** — isolate and resolve the native response-display failure, rerun affected release checks and close the remaining verification work |
-
-
+| Date / scope | 2026-09-25 — **EAR-002 completed and delivered** |
+| Result | Correlated allowlisted lifecycle/tool/resource events, 24-hour / 4 MiB retention, JSON/CSV/readable local export and native menu. Reproduced empty native reply resolved by stable final-block publication; bounded PDF instruction-content intent guard repaired. [Technical documentation](docs/runtime-diagnostics.md), [closure evidence](docs/validation/ear-002-closure/observations.md) |
+| Runtime change / new release | **0.1.16 delivered**, source `99e68b0`; signed/notarized ZIP `dist/ear-002-closure-verified/Earendel-0.1.16.zip`, hash above. Final ZIP extracted/tested outside repo; strict signature, ticket and Gatekeeper accepted after use. Previous 0.1.14/0.1.15 ZIPs preserved; installed Applications copy not replaced |
+| Validation | 71 host + 71 final-bundled tests with bytecode disabled; native first-action PDF/open/cancel/save and matching bytes, ordinary chat, quit/reopen recovery, Stop then successful same-chat reply, arithmetic, duplicate replay; actual native partial/final diagnostic ZIPs inspected for privacy/age/terminal outcomes; error/rotation/export paths passed |
+| Limits / remaining evidence | No EAR-002 closure gate outstanding. Receiving-Mac verification remains separate and pending. CUA background startup sometimes required window resize to reveal the chat; startup/layout behavior not diagnosed or claimed fixed, subsequent responses required no resize/reload. No fresh/offline-install, sleep/restart or broad semantic-correctness certification |
+| Owner / branch | Closure owner Codex / `codex/ear-002-runtime-diagnostics`; no active implementation owner. Existing unrelated work preserved. No EAR-003 or other feature started |
+| Next action | **EAR-003 only** — claim and implement the quick portable “Verifica Earendel” profile using EAR-002 diagnostics |
 
 Future session closure replaces this compact handoff and updates the relevant task row; detailed test history stays in release/validation evidence. Git history preserves prior roadmap checkpoints.

@@ -1,0 +1,218 @@
+{
+  "currentId": "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace",
+  "messages": {
+    "4629cc39-0cc2-4151-b94c-9b316fea03e4": {
+      "id": "4629cc39-0cc2-4151-b94c-9b316fea03e4",
+      "parentId": null,
+      "childrenIds": [
+        "5431de53-c37c-4b60-9f92-03ee22c9408a"
+      ],
+      "role": "user",
+      "content": "Crea un PDF chiamato EAR002-chiusura.pdf con queste istruzioni: Versa 200 ml di acqua nella tazza. Attendi tre minuti. Codice controllo CHIUSURA-816. Allega il PDF reale.",
+      "timestamp": 1790335867,
+      "models": [
+        "qwen3.5:9b"
+      ]
+    },
+    "5431de53-c37c-4b60-9f92-03ee22c9408a": {
+      "id": "5431de53-c37c-4b60-9f92-03ee22c9408a",
+      "parentId": "4629cc39-0cc2-4151-b94c-9b316fea03e4",
+      "childrenIds": [
+        "354040b9-e318-4c67-8607-01871863b4b7"
+      ],
+      "role": "assistant",
+      "content": "Creato nella chat: EAR002-chiusura.pdf. Usa Scarica per scegliere dove salvarlo sul Mac.",
+      "done": true,
+      "model": "qwen3.5:9b",
+      "timestamp": 1790335867,
+      "modelIdx": 0,
+      "files": [
+        {
+          "type": "file",
+          "id": "8b3afb46-27c8-4eaf-910c-ca311fdffd6e",
+          "name": "EAR002-chiusura.pdf",
+          "size": 718,
+          "content_type": "application/pdf"
+        }
+      ],
+      "output": [
+        {
+          "type": "function_call",
+          "id": "call_8j23zifw",
+          "call_id": "call_8j23zifw",
+          "name": "write_file",
+          "arguments": "{\"path\": \"EAR002-chiusura.pdf\", \"content\": \"Istruzioni: Versa 200 ml di acqua nella tazza. Attendi tre minuti. Codice controllo: CHIUSURA-816.\"}",
+          "status": "completed"
+        },
+        {
+          "type": "function_call_output",
+          "id": "fco_feb62732a29f4ef29bec0e78",
+          "call_id": "call_8j23zifw",
+          "output": [
+            {
+              "type": "input_text",
+              "text": "{\"ok\": true, \"operation\": \"write_file\", \"file\": {\"type\": \"file\", \"id\": \"8b3afb46-27c8-4eaf-910c-ca311fdffd6e\", \"name\": \"EAR002-chiusura.pdf\", \"size\": 718, \"content_type\": \"application/pdf\"}, \"sha256\": \"0b1e60d1afe104dd3973d618d7630976018e3474e8ba451bbff1a04d042a6c6d\"}"
+            }
+          ],
+          "status": "completed"
+        },
+        {
+          "id": "5431de53-c37c-4b60-9f92-03ee22c9408a",
+          "type": "message",
+          "role": "assistant",
+          "status": "completed",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Creato nella chat: EAR002-chiusura.pdf. Usa Scarica per scegliere dove salvarlo sul Mac."
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 1405,
+        "output_tokens": 130,
+        "total_tokens": 1535,
+        "prompt_tokens": 718,
+        "completion_tokens": 33,
+        "response_token/s": 43.02,
+        "prompt_token/s": 570.31,
+        "total_duration": 2102489959,
+        "load_duration": 4049750,
+        "prompt_eval_count": 718,
+        "prompt_eval_duration": 1258962000,
+        "eval_count": 33,
+        "eval_duration": 767119000,
+        "approximate_total": "0h0m2s",
+        "completion_tokens_details": {
+          "reasoning_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "error": null
+    },
+    "354040b9-e318-4c67-8607-01871863b4b7": {
+      "id": "354040b9-e318-4c67-8607-01871863b4b7",
+      "parentId": "5431de53-c37c-4b60-9f92-03ee22c9408a",
+      "childrenIds": [
+        "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb"
+      ],
+      "role": "user",
+      "content": "Rispondi soltanto con VISIBILE-816.",
+      "timestamp": 1790335970,
+      "models": [
+        "qwen3.5:9b"
+      ]
+    },
+    "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb": {
+      "id": "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb",
+      "parentId": "354040b9-e318-4c67-8607-01871863b4b7",
+      "childrenIds": [
+        "4d4bd901-367c-4901-91e5-7b49c3a9bd30"
+      ],
+      "role": "assistant",
+      "content": "VISIBILE-816",
+      "done": true,
+      "model": "qwen3.5:9b",
+      "timestamp": 1790335970,
+      "modelIdx": 0,
+      "output": [
+        {
+          "type": "message",
+          "id": "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb:final:0",
+          "status": "completed",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "VISIBILE-816"
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 2261,
+        "output_tokens": 8,
+        "total_tokens": 2269,
+        "prompt_tokens": 2261,
+        "completion_tokens": 8,
+        "response_token/s": 53.7,
+        "prompt_token/s": 1263.51,
+        "total_duration": 2019179708,
+        "load_duration": 7360458,
+        "prompt_eval_count": 2261,
+        "prompt_eval_duration": 1789463000,
+        "eval_count": 8,
+        "eval_duration": 148978000,
+        "approximate_total": "0h0m2s",
+        "completion_tokens_details": {
+          "reasoning_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "error": null
+    },
+    "4d4bd901-367c-4901-91e5-7b49c3a9bd30": {
+      "id": "4d4bd901-367c-4901-91e5-7b49c3a9bd30",
+      "parentId": "be6cb2f6-b524-4a2c-a5e8-12d9d9a8abbb",
+      "childrenIds": [
+        "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace"
+      ],
+      "role": "user",
+      "content": "Crea un PDF chiamato EAR002-interrotto.pdf con un racconto originale di diecimila parole diviso in venti capitoli, ognuno con dialoghi e descrizioni dettagliate. Scrivi tutto il contenuto nello strumento.",
+      "timestamp": 1790336006,
+      "models": [
+        "qwen3.5:9b"
+      ]
+    },
+    "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace": {
+      "id": "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace",
+      "parentId": "4d4bd901-367c-4901-91e5-7b49c3a9bd30",
+      "childrenIds": [],
+      "role": "assistant",
+      "content": "Richiesta annullata.",
+      "done": true,
+      "model": "qwen3.5:9b",
+      "timestamp": 1790336006,
+      "modelIdx": 0,
+      "output": [
+        {
+          "id": "5cbd9ec1-e1b8-472c-8f00-8c8e5fd5cace",
+          "type": "message",
+          "role": "assistant",
+          "status": "completed",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Richiesta annullata."
+            }
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 1036,
+        "output_tokens": 169,
+        "total_tokens": 1205,
+        "prompt_tokens": 1036,
+        "completion_tokens": 169,
+        "response_token/s": 44.69,
+        "prompt_token/s": 1481.74,
+        "total_duration": 4639932125,
+        "load_duration": 2540042,
+        "prompt_eval_count": 1036,
+        "prompt_eval_duration": 699177000,
+        "eval_count": 169,
+        "eval_duration": 3781791000,
+        "approximate_total": "0h0m4s",
+        "completion_tokens_details": {
+          "reasoning_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "error": null
+    }
+  }
+}
