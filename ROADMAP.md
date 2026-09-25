@@ -89,6 +89,7 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 - **Goal:** export useful local diagnostics of normal chat use for the last 24 hours.
 - **Resume:** EAR-002 remains incomplete on `codex/ear-002-runtime-diagnostics`, owner Codex. Export implementation and packaged archive are verified; resolve the failed native ordinary-chat/Stop-recovery gate recorded in [validation](docs/validation/ear-002/observations.md) after the user-authorized 0.1.15 delivery. Follow [its specification](docs/reliability-plan.md#runtime-diagnostics-ear-002).
 - **Closure:** correlated lifecycle/timing/outcome events, bounded retention and privacy/export tests, plus a real diagnostics ZIP from the packaged app. No conversation content in telemetry.
+- **Release-gate dependency found 2026-09-25:** the native first-action PDF check exposed that “Crea un PDF con queste istruzioni” was rejected as discussion by the intent guard. Correct this bounded file-content phrase classification, preserving discussion/negation guards, before repeating the release gate. This is not EAR-003 or a new capability.
 - **Boundary:** EAR-003 portable runner and all other features remain unstarted. Preserve the 0.1.14 rollback ZIP. The user-authorized 0.1.15 delivery does not waive verification of future releases.
 
 ## Deferred backlog — not concurrent work

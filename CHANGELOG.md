@@ -4,6 +4,7 @@
 
 - Publish accepted ordinary replies after provider shutdown with deterministic final text-block identities, so the native chat remounts blocks left empty during streaming. Preserve reasoning, tool receipts, attachments and usage without another generation or duplicate message.
 - Check cancellation before publishing and surface publication failures as failed requests. Added regression coverage for preservation, stable replay, cancellation and failed publication; release status remains in ROADMAP.md.
+- Recognize explicit PDF creation with “con queste istruzioni” / “with the following instructions” as a file action, preserving negated and how-to discussion guards. Found during the mandatory native first-action PDF check.
 
 ## 0.1.15 — EAR-002 (delivered with known limitation)
 

@@ -44,6 +44,8 @@ class IntentTests(unittest.TestCase):
         for prompt in [PROMPT, 'Fammi un PDF con questi passaggi.', 'Puoi creare un PDF?',
                        'Vorrei un pdf del procedimento.', 'Converti il testo in PDF.',
                        'Puoi farmi un PDF?', 'Potresti crearmi un PDF?', 'Puoi generarmi un PDF?',
+                       'Crea un PDF chiamato prova.pdf con queste istruzioni: versa 200 ml.',
+                       'Create a PDF with the following instructions: wait three minutes.',
                        'Make a PDF with the procedure.', 'Export it as PDF.', 'Salvalo in pdf.']:
             with self.subTest(prompt=prompt):
                 self.assertEqual(contract.requested_file(body(prompt))['suffix'], '.pdf')
@@ -55,6 +57,9 @@ class IntentTests(unittest.TestCase):
     def test_discussion_negation_quoted_and_existing_file_are_not_actions(self):
         for prompt in ['Come creare un PDF?', 'Spiegami come creare un PDF.', 'Non creare un PDF.',
                        'Non voglio un PDF, descrivilo qui.', 'How do I create a PDF?',
+                       'Dammi istruzioni per creare un PDF.', 'Instructions to create a PDF.',
+                       'Non creare un PDF con queste istruzioni.',
+                       'Spiegami come creare un PDF con queste istruzioni.',
                        "Don't create a PDF.", 'Il PDF?', 'Leggi il PDF allegato.',
                        'Cosa significa "crea un PDF"?', 'Ripeti "crea un PDF".']:
             with self.subTest(prompt=prompt):

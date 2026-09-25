@@ -40,6 +40,12 @@ def requested_file(body):
                      if isinstance(m, dict) and m.get('role') == 'user'), '')
     # Quoted examples and code are data, not imperative requests.
     intent = re.sub(r'```.*?```|["“].*?["”]', '', text, flags=re.S)
+    # A document can contain instructions; that noun is not itself a request
+    # for advice about creating files. Keep negation/how-to guards intact.
+    intent = re.sub(
+        r'\b(?:con|contenente|contenenti|containing|with)\s+'
+        r'(?:(?:queste|le|seguenti|delle|these|the|following)\s+)*'
+        r'(?:istruzioni|instructions|tutorial)\b', '', intent, flags=re.I)
     if _DISCUSSION.search(intent) or not _ACTION.search(intent):
         return None
     formats = _FORMAT.findall(intent)
