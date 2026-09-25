@@ -1,6 +1,6 @@
 # EAR-002 validation — 2026-09-25
 
-**Not delivered.** Implementation and diagnostic export gates passed, but the required native ordinary-chat/recovery gate failed. The distributed baseline remains **0.1.14**. EAR-002 remains the only next task. No EAR-003 or other feature was implemented.
+**Validation conclusion:** implementation and diagnostic export gates passed, but the required native ordinary-chat/recovery gate failed. The candidate was initially withheld. **Subsequent delivery, 2026-09-25:** the user explicitly requested the new version after this failure was reported; the unchanged 0.1.15 ZIP was delivered under that exception. No false PASS is claimed. EAR-002 remains incomplete and the only next task. No EAR-003 or other feature was implemented.
 
 ## Scope and preservation
 
@@ -38,8 +38,8 @@ After Stop, the native request “Rispondi soltanto con RIPRESA-572.” complete
 
 To avoid attributing this to telemetry without evidence, closed the candidate normally and launched the preserved final **0.1.14** app. Its existing setup restored the previous module revision (`2026-09-24.7`) while idle. A new native request for BASELINE-TEST again left a blank assistant message with action buttons; the notification showed BASELINE-TEST, and backend history contained that exact completed output. `baseline-comparison.json` records this control.
 
-**Conclusion:** ordinary response rendering currently fails the required native gate on both candidate and baseline. Root cause is not established. No claim that EAR-002 caused it, that Stop recovery passed natively, or that it is fixed. The archived `response_verified` fields only attest to the existing backend response policy, never native rendering or universal answer correctness. Shipping the candidate would bypass an explicit user/roadmap gate, so it remains unshipped.
+**Conclusion:** ordinary response rendering currently fails the required native gate on both candidate and baseline. Root cause is not established. No claim that EAR-002 caused it, that Stop recovery passed natively, or that it is fixed. The archived `response_verified` fields only attest to the existing backend response policy, never native rendering or universal answer correctness. Shipping the candidate would bypass an explicit user/roadmap gate, so it was initially withheld. The later explicit user delivery exception is recorded above and in ROADMAP; it does not change this failed test result.
 
 ## Handoff
 
-Resume EAR-002: isolate the blank-response UI/backend event-delivery issue sufficiently to satisfy the native chat/Stop/recovery gate, preserving the existing scope and services. If a repair genuinely requires new consequential product scope, record that dependency before implementation; no speculative frontend feature was added here. Then rerun the failed native gates and any checks affected by a source change; rebuild/notarize/re-extract only if the candidate changes. Update ROADMAP with delivery only after all required gates pass. No receiving-Mac verification was performed or inferred.
+Resume EAR-002: isolate the blank-response UI/backend event-delivery issue sufficiently to satisfy the native chat/Stop/recovery gate, preserving the existing scope and services. If a repair genuinely requires new consequential product scope, record that dependency before implementation; no speculative frontend feature was added here. Then rerun the failed native gates and any checks affected by a source change; rebuild/notarize/re-extract only if the candidate changes. The subsequent user-requested delivery is recorded separately; complete the unresolved gate before closing EAR-002 and apply the normal gates to any further release. No receiving-Mac verification was performed or inferred.

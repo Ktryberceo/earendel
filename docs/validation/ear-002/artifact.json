@@ -11,5 +11,9 @@
     "mac-setup.sh"
   ],
   "baseline_0.1.14_sha256": "24945f76f62205f4673673722eaa38424b46bfceb789f9d3ba76902d47e7f00e",
-  "delivered": false
+  "delivered": true,
+  "delivery_date": "2026-09-25",
+  "delivery_authorization": "Explicit user request after disclosure of native rendering gate failure",
+  "native_chat_recovery_gate": "failed; unresolved",
+  "delivery_recheck": "SHA-256 unchanged; codesign --verify --deep --strict passed; spctl accepted Notarized Developer ID"
 }
