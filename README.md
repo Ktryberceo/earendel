@@ -1,4 +1,4 @@
-# Earendel 0.1.13
+# Earendel
 
 Development starts at **[ROADMAP.md](ROADMAP.md)**: the only source for priorities, active task, delivered baseline and session handoff. [AGENTS.md](AGENTS.md) defines working rules.
 
@@ -8,7 +8,7 @@ Local chat on one Mac. The assistant is Arc. Ollama runs on the Mac, outside Doc
 
 This copy runs on a MacBook Pro with an M2 Max and 64 GB of memory. What you keep when you move machines is `data/` and the Docker volume `earendel_qdrant`, not the inference runtime.
 
-Versioning is local git. There is no GitHub remote. The version in this folder is 0.1.13.
+Versioning is local git. There is no GitHub remote. The source version is in `VERSION`; the distributed baseline is recorded only in ROADMAP.md.
 
 ## First-launch delivery, 0.1.13
 
@@ -24,7 +24,13 @@ The app finishes setup before exposing the chat and reports failed configuration
 
 Exact-calculation results update both saved content and the structured output displayed by the native window. The filter no longer prefills the answer while model tokens are still arriving. Calculations bypass web search, memory retrieval and tools; provider shutdown precedes the final saved and visible result. Titles use the question without an additional model generation. Automatic follow-up suggestions, tags and background memory review are disabled so they cannot occupy Ollama after the visible answer. Existing memories remain stored and readable; chat history is unchanged. Release evidence and remaining second-Mac checks are in [the delivery record](docs/release-0.1.13.md).
 
-Next task and scope: [ROADMAP.md](ROADMAP.md). Supporting technical requirements: [Reliability specification](docs/reliability-plan.md). Runtime diagnostics, the portable verification runner and the PDF/Heavy improvements described there are planned; the current release remains 0.1.13. Updates remain manual ZIP replacement.
+Next task and scope: [ROADMAP.md](ROADMAP.md). Supporting technical requirements: [Reliability specification](docs/reliability-plan.md). Runtime diagnostics and first-action PDF verification are implemented; current delivery evidence is linked from the roadmap. Updates remain manual ZIP replacement.
+
+## Quick verification
+
+Choose **Earendel → Verifica Earendel… → Avvia verifica**. The native panel shows the active case, progress, elapsed time and **Stop**. **Mostra report** and **Esporta report…** work for final and partial results. The quick suite has a roughly ten-minute maximum dispatch budget, uses synthetic fixtures and its own archived test chat/workspace, and compares actual structured results and file bytes. No Accessibility permission or automatic remote upload is needed.
+
+Verification refuses to start while the local runtime is busy or memory conditions are unsafe/unobservable. Typing or submitting a chat request interrupts the runner. Missing capabilities are skipped, never counted as passed. The report separates backend coverage from native rendering/download dialogs and other-Mac evidence. Read the [verification guide](docs/portable-verification.md) for cases, outcomes, local storage and limits. Delivery status remains in [ROADMAP.md](ROADMAP.md).
 
 ## Earendel identity
 
@@ -52,7 +58,7 @@ Build the file you send:
 ./scripts/build-mac-app.sh
 ```
 
-That writes `dist/Earendel-0.1.14.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `ISTRUZIONI.txt` contains the first test in Italian. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
+That writes `dist/Earendel-<VERSION>.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `ISTRUZIONI.txt` contains the first test in Italian. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
 
 The double-click installs Docker and Ollama if they are missing, downloads Arc Light, Arc Medium, `qwen3-embedding:4b` and `qwen3-vl:8b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
 

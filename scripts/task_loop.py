@@ -19,6 +19,7 @@ import urllib.parse
 from pathlib import Path
 
 import runtime_diagnostics as diagnostics
+import portable_verification as verification
 
 from file_contract import requested_file, receipts, FILE_FAILURE, FILE_INSTRUCTION
 
@@ -41,15 +42,25 @@ COMPLETION_TIMEOUT = 300
 HEALTH_TIMEOUT = 2
 POLL_FIRST = 0.4
 POLL_MAX = 2.0
-MODULE_VERSION = "2026-09-25.2"
+MODULE_VERSION = "2026-09-25.3"
 MODULE_REVISION = hashlib.sha256(b"".join(
-    Path(__file__).with_name(name).read_bytes()
-    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "runtime_diagnostics.py", "chat_context.py")
+    (Path(__file__).parent / name).read_bytes()
+    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
 MODULE_PATH = "/earendel/task-loop"
 ACTIVE = {}
+VERIFICATION = None
+
+
+def verification_runner():
+    global VERIFICATION
+    if VERIFICATION is None:
+        VERIFICATION = verification.Runner(verification.Backend(sys.modules[__name__]))
+    return VERIFICATION
+
+
 LAST = {"notice": "", "outcome": "", "at": 0.0}
 WINDOW_HEADER = "x-earendel-window"
 
@@ -1234,6 +1245,20 @@ async def file_context(raw, headers):
 
 
 async def handle_completion(writer, path, headers, raw):
+    runner = verification_runner()
+    if runner.backend.unsafe and not await runner.backend.stop():
+        writer.write(reply(409, json.dumps({'detail':'Arresto della verifica non confermato. Riprova tra poco.'})))
+        await writer.drain()
+        return
+    if runner.busy:
+        stopped = await runner.stop('user_activity')
+        if runner.task:
+            try: await asyncio.wait_for(asyncio.shield(runner.task), 12)
+            except asyncio.TimeoutError: stopped = False
+        if not stopped or runner.backend.unsafe:
+            writer.write(reply(409, json.dumps({'detail':'La verifica sta ancora arrestando il proprio lavoro. Riprova tra poco.'})))
+            await writer.drain()
+            return
     _, _, body = ids_of(raw)
     trace = diagnostics.Trace(body)
     async def sampled():
@@ -1254,7 +1279,8 @@ async def handle_completion(writer, path, headers, raw):
 
 async def complete_traced(writer, path, headers, raw, trace):
     raw = prepare_completion(await file_context(raw, headers))
-    pin_chat_model(raw)
+    if not trace.validation_run_id:
+        pin_chat_model(raw)
     message_id, chat_id, body = ids_of(raw)
     images, image_bytes = image_facts(raw)
     model = body.get("model") if isinstance(body, dict) else "-"
@@ -1351,11 +1377,38 @@ async def handle(reader, writer):
             return
         method, path = request_target(head)
         headers = header_map(head)
+        route = urllib.parse.urlparse(path).path
+        if route.startswith('/earendel/verification'):
+            # Native controls use the authenticated local account; no CORS mutation.
+            auth = auth_from(headers)
+            status, _, _ = await exchange('GET', '/api/v1/auths/', auth, None, timeout=3)
+            if status != 200:
+                writer.write(reply(403, json.dumps({'reason':'authentication_required'})))
+            else:
+                runner = verification_runner()
+                window = headers.get(WINDOW_HEADER, '')
+                if method == 'GET' and route == '/earendel/verification':
+                    writer.write(reply(200, json.dumps(runner.status())))
+                elif method == 'POST' and route == '/earendel/verification/start' and re.fullmatch(r'[0-9a-fA-F-]{36}', window):
+                    code, result = await runner.start(auth, window)
+                    writer.write(reply(code, json.dumps(result)))
+                elif method == 'POST' and route in ('/earendel/verification/stop', '/earendel/verification/activity'):
+                    permitted = route.endswith('/activity') or window == runner.owner or not runner.busy
+                    if permitted:
+                        ok = await runner.stop('user_activity' if route.endswith('/activity') else 'stop')
+                        writer.write(reply(200 if ok else 503, json.dumps({'stopped':ok})))
+                    else: writer.write(reply(403, json.dumps({'reason':'other_window'})))
+                else: writer.write(reply(404, '{}'))
+            await writer.drain()
+            return
         if method == "POST" and urllib.parse.urlparse(path).path == "/earendel/stop":
             window_id = headers.get(WINDOW_HEADER, "")
             if not re.fullmatch(r"[0-9a-fA-F-]{36}", window_id):
                 writer.write(reply(403, json.dumps({"detail": "Missing window identity"})))
             else:
+                runner = verification_runner()
+                if runner.busy and runner.owner == window_id:
+                    await runner.stop('window_closed')
                 result = await stop_window(window_id)
                 writer.write(reply(200 if result["stopped"] else 502, json.dumps(result)))
             await writer.drain()

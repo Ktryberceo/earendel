@@ -28,6 +28,8 @@ cp scripts/pin-chat-models.py "${APP}/Contents/Resources/pin-chat-models.py"
 cp scripts/write_file_tool.py "${APP}/Contents/Resources/write_file_tool.py"
 cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"
 cp scripts/runtime_diagnostics.py "${APP}/Contents/Resources/runtime_diagnostics.py"
+cp scripts/portable_verification.py "${APP}/Contents/Resources/portable_verification.py"
+cp -R scripts/verification-fixtures "${APP}/Contents/Resources/verification-fixtures"
 cp scripts/task_loop.py "${APP}/Contents/Resources/task_loop.py"
 cp scripts/prepare_models.py "${APP}/Contents/Resources/prepare_models.py"
 cp scripts/resident_model.py "${APP}/Contents/Resources/resident_model.py"
@@ -69,6 +71,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   -o "${APP}/Contents/MacOS/Earendel" \
   packaging/ChatPolicy.swift \
   packaging/SetupView.swift \
+  packaging/VerificationWindow.swift \
   packaging/EarendelWindow.swift \
   -framework Cocoa -framework WebKit
 
@@ -87,6 +90,8 @@ required=(
   restore.sh
   task_loop.py
   runtime_diagnostics.py
+  portable_verification.py
+  verification-fixtures/quick-v1.json
   mac-setup.sh
   pin-chat-models.py
   write_file_tool.py

@@ -1,0 +1,180 @@
+import Cocoa
+
+/// Native controls; backend checks require no Accessibility permissions.
+final class VerificationWindow: NSObject {
+    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 450),
+                                styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    private let status = NSTextField(wrappingLabelWithString: "Profilo rapido · budget circa 10 minuti. Solo dati sintetici; nessun invio automatico.")
+    private let progress = NSProgressIndicator()
+    private let details = NSTextView()
+    private let start = NSButton(title: "Avvia verifica", target: nil, action: nil)
+    private let stop = NSButton(title: "Stop", target: nil, action: nil)
+    private let report = NSButton(title: "Mostra report", target: nil, action: nil)
+    private let export = NSButton(title: "Esporta report…", target: nil, action: nil)
+    private var token = ""
+    private var windowID = ""
+    private var timer: Timer?
+    private var polling = false
+    private var runID: String?
+    private var running = false
+
+    override init() {
+        super.init()
+        panel.title = "Verifica Earendel"
+        panel.isReleasedWhenClosed = false
+        panel.minSize = NSSize(width: 560, height: 380)
+        progress.isIndeterminate = false
+        progress.minValue = 0; progress.maxValue = 15
+        details.isEditable = false
+        details.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        details.string = "Copertura backend. Rendering, dialoghi di download e prove su un altro Mac sono verifiche separate."
+        let scroll = NSScrollView()
+        scroll.documentView = details; scroll.hasVerticalScroller = true
+        let buttons = NSStackView(views: [start, stop, report, export])
+        buttons.orientation = .horizontal; buttons.spacing = 10
+        let stack = NSStackView(views: [status, progress, scroll, buttons])
+        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 18
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        panel.contentView!.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: panel.contentView!.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: panel.contentView!.trailingAnchor, constant: -24),
+            stack.topAnchor.constraint(equalTo: panel.contentView!.topAnchor, constant: 24),
+            stack.bottomAnchor.constraint(equalTo: panel.contentView!.bottomAnchor, constant: -24),
+            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            progress.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            status.widthAnchor.constraint(equalTo: stack.widthAnchor)
+        ])
+        for button in [start, stop, report, export] { button.target = self }
+        start.action = #selector(begin); stop.action = #selector(cancel)
+        report.action = #selector(showReport); export.action = #selector(exportReport)
+        stop.isEnabled = false; report.isEnabled = false; export.isEnabled = false
+        panel.center()
+    }
+
+    func show(token: String, windowID: String) {
+        self.token = token; self.windowID = windowID
+        panel.makeKeyAndOrderFront(nil)
+        if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
+        }
+        restoreLatestReport()
+        refresh()
+    }
+
+    private func request(_ suffix: String, method: String = "GET", completion: @escaping (Int, [String: Any]) -> Void) {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/verification" + suffix)!)
+        req.httpMethod = method; req.timeoutInterval = 25
+        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        req.setValue(windowID, forHTTPHeaderField: "X-Earendel-Window")
+        URLSession.shared.dataTask(with: req) { data, response, _ in
+            let value = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            DispatchQueue.main.async { completion((response as? HTTPURLResponse)?.statusCode ?? 0, value) }
+        }.resume()
+    }
+
+    @objc private func begin() {
+        start.isEnabled = false
+        request("/start", method: "POST") { [weak self] code, value in
+            guard let self = self else { return }
+            if code == 202 { self.render(value) }
+            else {
+                let reason = value["reason"] as? String ?? ""
+                let messages = ["runtime_busy": "il runtime è occupato", "runtime_busy_or_unobservable": "il runtime è occupato o il suo stato non è verificabile", "memory_unavailable": "memoria insufficiente o pressione di memoria elevata", "authentication_required": "accesso alla chat non disponibile"]
+                self.status.stringValue = "Verifica non avviata: " + (messages[reason] ?? "backend non disponibile") + "."
+                self.start.isEnabled = true
+            }
+        }
+    }
+
+    @objc private func cancel() {
+        stop.isEnabled = false
+        status.stringValue = "Arresto del lavoro della verifica…"
+        request("/stop", method: "POST") { [weak self] code, _ in
+            if code != 200 { self?.status.stringValue = "Arresto non confermato. Il report parziale resta disponibile." }
+            self?.refresh()
+        }
+    }
+
+    private func refresh() {
+        guard !polling else { return }
+        polling = true
+        request("") { [weak self] code, value in
+            guard let self = self else { return }
+            self.polling = false
+            if code == 200, value["run_id"] != nil { self.render(value) }
+            else if code == 0, self.running {
+                self.status.stringValue = "Backend non raggiungibile. Puoi esportare l’ultimo report parziale salvato."
+            }
+        }
+    }
+
+    private func render(_ value: [String: Any]) {
+        runID = value["run_id"] as? String
+        let state = value["state"] as? String ?? "unobservable"
+        running = state == "running"
+        let cases = value["cases"] as? [[String: Any]] ?? []
+        let elapsed = (value["elapsed_ms"] as? Double ?? 0) / 1000
+        let active = value["active_case"] as? String ?? "—"
+        status.stringValue = "\(state) · \(cases.count)/15 · caso: \(active) · \(Int(elapsed)) s"
+        progress.doubleValue = Double(cases.count)
+        details.string = cases.map { "\($0["id"] ?? ""): \($0["outcome"] ?? "") · \($0["reason"] ?? "")" }.joined(separator: "\n")
+            + "\n\nBackend: risultati per caso. Rendering nativo, download e altro Mac: non osservabili dal runner."
+        start.isEnabled = !running; stop.isEnabled = running
+        report.isEnabled = runID != nil; export.isEnabled = runID != nil
+    }
+
+    private var root: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Earendel/Verification")
+    }
+
+    private func restoreLatestReport() {
+        guard runID == nil,
+              let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let reports = folders.map { $0.appendingPathComponent("report.json") }.compactMap { url -> (URL, Date)? in
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]), let date = values.contentModificationDate else { return nil }
+            return (url, date)
+        }.sorted { $0.1 > $1.1 }
+        if let url = reports.first?.0, let data = try? Data(contentsOf: url),
+           var value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if value["state"] as? String == "running" { value["state"] = "parziale — stato backend da verificare" }
+            render(value)
+        }
+    }
+
+    @objc private func showReport() {
+        guard let id = runID, id.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { return }
+        NSWorkspace.shared.open(root.appendingPathComponent(id).appendingPathComponent("LEGGIMI.txt"))
+    }
+
+    @objc private func exportReport() {
+        guard let id = runID else { return }
+        let save = NSSavePanel()
+        save.title = "Esporta verifica Earendel"
+        save.message = "Risultati finali o parziali e diagnostica del singolo run. Senza conversazioni o documenti. Nessun invio automatico."
+        save.nameFieldStringValue = "Earendel-verifica-\(id.prefix(8)).zip"
+        save.beginSheetModal(for: panel) { [weak self] result in
+            guard result == .OK, let destination = save.url, let self = self,
+                  let resources = Bundle.main.resourceURL else { return }
+            self.export.isEnabled = false
+            DispatchQueue.global(qos: .utility).async {
+                let process = Process()
+                process.executableURL = resources.appendingPathComponent("python/bin/python3")
+                process.arguments = ["-B", resources.appendingPathComponent("portable_verification.py").path,
+                                     "export", "--run-id", id, "--destination", destination.path]
+                var env = ProcessInfo.processInfo.environment; env["PYTHONDONTWRITEBYTECODE"] = "1"
+                process.environment = env
+                process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
+                var success = false
+                do { try process.run(); process.waitUntilExit(); success = process.terminationStatus == 0 } catch {}
+                DispatchQueue.main.async {
+                    self.export.isEnabled = true
+                    let alert = NSAlert()
+                    alert.messageText = success ? "Report esportato" : "Esportazione non riuscita"
+                    alert.informativeText = success ? "Archivio locale salvato. Puoi ispezionarlo prima di condividerlo." : "Scegli una cartella scrivibile e riprova."
+                    alert.beginSheetModal(for: self.panel)
+                }
+            }
+        }
+    }
+}

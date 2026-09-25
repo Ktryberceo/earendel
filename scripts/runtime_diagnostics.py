@@ -70,7 +70,7 @@ def identifiers():
         plist = here.parent / 'Info.plist'
         version = plistlib.loads(plist.read_bytes())['CFBundleShortVersionString'] if plist.exists() else (here.parent / 'VERSION').read_text().strip()
     except (OSError, ValueError, KeyError): version = '0.0'
-    names = ('runtime_diagnostics.py', 'task_loop.py', 'reasoning.py', 'file_contract.py', 'chat_context.py')
+    names = ('runtime_diagnostics.py', 'task_loop.py', 'reasoning.py', 'file_contract.py', 'chat_context.py', 'portable_verification.py', 'verification-fixtures/quick-v1.json')
     digest = hashlib.sha256()
     for name in names:
         try: digest.update((here / name).read_bytes())

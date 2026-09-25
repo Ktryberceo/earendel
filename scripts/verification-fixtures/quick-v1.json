@@ -1,0 +1,21 @@
+{
+  "version": "ear-003.quick.1",
+  "budget_seconds": 600,
+  "cases": [
+    {"id":"arithmetic","timeout":35,"prompt":"Quanto fa 17 per 23? Rispondi soltanto con il numero.","expected":"391"},
+    {"id":"extraction","timeout":40,"prompt":"Documento sintetico: Ada ha 7 bulloni, Ivo ha 4 rondelle. Restituisci soltanto un oggetto JSON con chiavi bulloni e rondelle e i rispettivi numeri interi.","expected":{"bulloni":7,"rondelle":4}},
+    {"id":"context-setup","timeout":35,"prompt":"Per questo test sintetico il codice del pacco è NORD-17. Ricordalo per il prossimo messaggio. Rispondi soltanto RICEVUTO.","expected":"RICEVUTO"},
+    {"id":"context-followup","timeout":40,"prompt":"Qual è il codice del pacco appena indicato? Rispondi soltanto con il codice.","expected":"NORD-17","followup":true},
+    {"id":"short","timeout":30,"prompt":"Scrivi soltanto PRONTO.","expected":"PRONTO"},
+    {"id":"long","timeout":60,"prompt":"Leggi le note sintetiche. Alla fine rispondi soltanto con il codice finale.","repeat":120,"expected":"FINE-307"},
+    {"id":"harmless-tool","timeout":65,"prompt":"Crea un file chiamato ear003-nota.txt contenente esattamente VERIFICA-307.","artifact":".txt","expected":"VERIFICA-307"},
+    {"id":"pdf","timeout":85,"prompt":"Crea un PDF chiamato ear003-procedura.pdf con queste istruzioni: versa 200 ml di acqua, attendi tre minuti. Codice VERIFICA-307.","artifact":".pdf","expected":["200 ml","tre minuti","VERIFICA-307"]},
+    {"id":"csv","timeout":65,"prompt":"Crea un file CSV chiamato ear003-dati.csv con esattamente queste righe, senza altre righe: nome,quantita\nAda,7\nIvo,4","artifact":".csv","expected":[["nome","quantita"],["Ada","7"],["Ivo","4"]]},
+    {"id":"image","timeout":60,"prompt":"Di quale colore è il quadrato nell'immagine? Rispondi soltanto con la parola ROSSO, VERDE o BLU.","expected":"ROSSO","image":true},
+    {"id":"medium","timeout":65,"prompt":"Scrivi soltanto MEDIUM-307.","expected":"MEDIUM-307","medium":true},
+    {"id":"light-return","timeout":45,"prompt":"Scrivi soltanto LIGHT-307.","expected":"LIGHT-307"},
+    {"id":"cancel","timeout":25,"prompt":"Scrivi una storia molto lunga, di almeno diecimila parole, su una stella immaginaria. Inizia subito senza domande.","cancel":true},
+    {"id":"recovery","timeout":40,"prompt":"Scrivi soltanto RIPRESA-307.","expected":"RIPRESA-307"},
+    {"id":"idle-residency","timeout":15,"idle":true}
+  ]
+}

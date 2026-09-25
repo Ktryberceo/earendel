@@ -79,6 +79,7 @@ private func installMenus() {
     appMenu.addItem(withTitle: italian ? "Esporta diagnostica runtime (24 ore)…" : "Export runtime diagnostics (24 hours)…",
                     action: #selector(ChatWindow.exportRuntimeDiagnostics(_:)), keyEquivalent: "")
     appMenu.items.last?.target = ChatWindow.current
+    appMenu.addItem(withTitle: "Verifica Earendel…", action: #selector(ChatWindow.verifyEarendel(_:)), keyEquivalent: "").target = ChatWindow.current
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(NSMenuItem.separator())
@@ -121,6 +122,22 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var heavyComplete = false
     private var heavyReportURL: URL?
     private var heavyReportButton: NSButton?
+
+    private let verificationWindow = VerificationWindow()
+
+    @objc func verifyEarendel(_ sender: Any?) {
+        guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else {
+            let alert = NSAlert()
+            alert.messageText = "Attendi il termine della preparazione"
+            alert.informativeText = "La verifica può partire quando la chat è pronta."
+            alert.beginSheetModal(for: window)
+            return
+        }
+        Task {
+            let session = await localSession()
+            await MainActor.run { verificationWindow.show(token: session?.token ?? "", windowID: windowSessionID) }
+        }
+    }
 
     private var diagnosticsExporting = false
 
@@ -698,6 +715,16 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       var local = (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]') && port === '47321';
       if (!local) return;
       const originalFetch = window.fetch;
+      let lastActivity = 0;
+      document.addEventListener('input', function(event) {
+        if (!event.target.closest('textarea, [contenteditable="true"]')) return;
+        if (Date.now() - lastActivity < 1000) return;
+        lastActivity = Date.now();
+        originalFetch('/earendel/verification/activity', {method: 'POST', headers: {
+          'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''),
+          'X-Earendel-Window': '\(windowSessionID)'
+        }}).catch(() => {});
+      }, true);
       window.fetch = function(input, init) {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         if (url.origin === location.origin && url.pathname.includes('/chat/completions')) {
