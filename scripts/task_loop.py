@@ -41,7 +41,7 @@ COMPLETION_TIMEOUT = 300
 HEALTH_TIMEOUT = 2
 POLL_FIRST = 0.4
 POLL_MAX = 2.0
-MODULE_VERSION = "2026-09-25.1"
+MODULE_VERSION = "2026-09-25.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     Path(__file__).with_name(name).read_bytes()
     for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "runtime_diagnostics.py", "chat_context.py")
@@ -468,7 +468,7 @@ def prepare_completion(raw):
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
-async def declare_message(chat_id, message_id, headers, text, files=None):
+async def declare_message(chat_id, message_id, headers, text, files=None, preserve_output=False):
     """Write the outcome into the saved reply. A wrong or partial text does not stay."""
     if not chat_id or not message_id or not text:
         return False
@@ -497,6 +497,16 @@ async def declare_message(chat_id, message_id, headers, text, files=None):
     message["error"] = None
     output = [{"id": message_id, "type": "message", "role": "assistant",
                "status": "completed", "content": [{"type": "output_text", "text": text}]}]
+    if preserve_output and message.get('output'):
+        # Open WebUI 0.11.4 in WKWebView can retain an empty streamed block
+        # even after its final text arrives. A distinct, deterministic final
+        # identity remounts that block. Keep reasoning, tool IDs/receipts and
+        # every content part intact; no new generation or chat message.
+        output = [
+            {**item, 'id': f'{message_id}:final:{index}'}
+            if item.get('type') == 'message' else item
+            for index, item in enumerate(message['output'])
+        ]
     if files is not None:
         # Keep proof in history. Replacing a conclusion must not erase tool receipts.
         output = [item for item in message.get('output') or []
@@ -538,11 +548,15 @@ async def apply_decision(turn, headers, chat_id, message_id, message, decided):
     outcome = decided.get("outcome") or ""
     calculation = turn.get("kind") == "calculation"
     replace = calculation or bool(decided.get("replaced")) or outcome in ("scaduta", "fallita", "annullata")
-    if not calculation and outcome == "risposta" and decided.get("accept") and prose == text:
-        replace = False
+    accepted = not calculation and outcome == "risposta" and decided.get("accept") and prose == text
+    if accepted:
+        replace = True
     if replace or (text and prose != text and not decided.get("accept")):
         stopped = await stop_provider(turn)
-        published = stopped and await declare_message(chat_id, message_id, headers, text)
+        if turn.get('cancelled') and outcome == 'risposta':
+            return False
+        published = stopped and await declare_message(chat_id, message_id, headers, text,
+            **({'preserve_output': True} if accepted else {}))
         if not published:
             outcome = "fallita"
             text = "Non sono riuscito ad aggiornare la risposta. Riprova in una nuova chat."

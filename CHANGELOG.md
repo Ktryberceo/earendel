@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.16 — EAR-002 closure candidate
+
+- Publish accepted ordinary replies after provider shutdown with deterministic final text-block identities, so the native chat remounts blocks left empty during streaming. Preserve reasoning, tool receipts, attachments and usage without another generation or duplicate message.
+- Check cancellation before publishing and surface publication failures as failed requests. Added regression coverage for preservation, stable replay, cancellation and failed publication; release status remains in ROADMAP.md.
+
 ## 0.1.15 — EAR-002 (delivered with known limitation)
 
 - Added private, correlated runtime lifecycle/tool/timing events with 24-hour / 4 MiB retention.

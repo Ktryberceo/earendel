@@ -20,6 +20,8 @@ A read-only loopback sample per request independently queries Ollama's version e
 
 `response_verified` means the existing response policy accepted a completed response, including the exact-calculation check or real file metadata/bytes when applicable. It is not a general semantic correctness guarantee. `completed` tool status and `verified` downloadable artifact are distinct observations. Native rendered-content timing, token/reasoning counts, throughput and general answer correctness remain unavailable; no estimate fills these gaps.
 
+From 0.1.16, an accepted ordinary response is also saved and published with deterministic final text-block identities after provider shutdown. This remounts empty streamed blocks observed in the native Open WebUI 0.11.4 view, preserving the structured result. Failed publication is a failed request. Event acknowledgement still does not measure or certify native rendering; native acceptance is checked separately during release validation.
+
 ## Archive and validation scope
 
 - `events.json` and `events.csv`: allowlisted events for the window.

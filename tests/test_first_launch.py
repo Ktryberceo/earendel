@@ -96,6 +96,67 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await task_loop.declare_message('chat', 'reply', {}, '391'))
         self.assertEqual(len(calls), 1)
 
+    async def test_ordinary_final_response_remounts_text_and_preserves_tool_receipts(self):
+        # Captured 0.11.4 event shape: a final output with the same msg_* ID
+        # as streaming stays blank natively; a new final block ID renders it.
+        original = [
+            {'type': 'reasoning', 'id': 'reason', 'summary': []},
+            {'type': 'function_call', 'id': 'call', 'call_id': 'tool-1', 'name': 'lookup'},
+            {'type': 'function_call_output', 'call_id': 'tool-1', 'output': 'result'},
+            {'type': 'message', 'id': 'msg_stream', 'status': 'completed',
+             'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'TRACE-OK'}]},
+        ]
+        chat = {'history': {'messages': {'reply': {'content': 'TRACE-OK', 'done': True,
+                'output': original, 'files': [{'id': 'existing'}], 'usage': {'total_tokens': 7}}}}}
+        events, stops = [], []
+        async def exchange(method, path, headers, body, **kwargs):
+            if method == 'GET':
+                return 200, {}, json.dumps({'chat': chat}).encode()
+            payload = json.loads(body)
+            if path.endswith('/event'):
+                events.append(payload)
+            else:
+                chat.update(payload['chat'])
+            return 200, {}, b'true'
+        async def stop(turn):
+            stops.append('stop')
+            return True
+        decision = {'text': 'TRACE-OK', 'outcome': 'risposta', 'accept': True, 'replaced': False}
+        with patch.object(task_loop, 'exchange', exchange), patch.object(task_loop, 'stop_provider', stop):
+            turn = {'kind': 'ordinary'}
+            self.assertTrue(await task_loop.apply_decision(turn, {}, 'chat', 'reply',
+                chat['history']['messages']['reply'], decision))
+            saved = chat['history']['messages']['reply']
+            self.assertEqual(saved['output'][:3], original[:3])
+            self.assertEqual(saved['output'][3]['content'], original[3]['content'])
+            self.assertEqual(saved['output'][3]['id'], 'reply:final:3')
+            self.assertEqual(saved['files'], [{'id': 'existing'}])
+            self.assertEqual(saved['usage'], {'total_tokens': 7})
+            self.assertEqual(events[0]['data']['output'], saved['output'])
+            self.assertEqual(stops, ['stop'])
+            self.assertEqual(len(events), 1)
+            # Re-publication has stable IDs and never appends another message.
+            await task_loop.declare_message('chat', 'reply', {}, 'TRACE-OK', preserve_output=True)
+            self.assertEqual(events[1], events[0])
+            self.assertEqual(list(chat['history']['messages']), ['reply'])
+
+    async def test_stop_wins_over_final_response_and_publication_errors_fail(self):
+        from unittest.mock import AsyncMock
+        decision = {'text': 'OK', 'outcome': 'risposta', 'accept': True}
+        for cancelled, published in ((True, True), (False, False)):
+            turn = {'kind': 'ordinary'}
+            async def stop(turn):
+                turn['cancelled'] = cancelled
+                return True
+            emit = AsyncMock(return_value=published)
+            with patch.object(task_loop, 'stop_provider', stop), patch.object(task_loop, 'declare_message', emit):
+                self.assertFalse(await task_loop.apply_decision(turn, {}, 'chat', 'reply',
+                    {'content': 'OK'}, decision))
+            if cancelled:
+                emit.assert_not_awaited()
+            else:
+                self.assertEqual(turn['outcome'], 'fallita')
+
 
 class FirstLaunchTests(unittest.TestCase):
     def test_only_installed_chat_models_are_enabled(self):

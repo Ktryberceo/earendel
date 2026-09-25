@@ -25,7 +25,7 @@ This is the product direction, not a claim that all of these capabilities or off
 | Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14 and 0.1.15 receiving-Mac verification pending** |
 | Known priorities | EAR-002 export implemented; native ordinary-chat/recovery release gate fails on candidate and preserved baseline; root cause unestablished |
 | Active implementation task | **EAR-002** — incomplete: native release gate remains unresolved; [evidence](docs/validation/ear-002/observations.md) |
-| Owner / branch for active task | Codex / `codex/ear-002-runtime-diagnostics` — handoff 2026-09-25; retain ownership for EAR-002 continuation |
+| Owner / branch for active task | Codex / `codex/ear-002-runtime-diagnostics` — resumed 2026-09-25 to fix native rendering and close EAR-002 |
 | Next task | **EAR-002 only — resolve the remaining native chat/recovery verification failure** |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
@@ -84,7 +84,7 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 - **Delivery outcome:** signed/notarized 0.1.14 ZIP delivered after the final-bundle and native checks; 0.1.13 preserved for rollback. Receiving-Mac acceptance remains separate.
 - **User effort:** no new brief needed. Use synthetic materials and the screenshot as a regression description; ask only if an essential product ambiguity remains after inspection.
 
-### Next-session card — EAR-002
+### Active task card — EAR-002
 
 - **Goal:** export useful local diagnostics of normal chat use for the last 24 hours.
 - **Resume:** EAR-002 remains incomplete on `codex/ear-002-runtime-diagnostics`, owner Codex. Export implementation and packaged archive are verified; resolve the failed native ordinary-chat/Stop-recovery gate recorded in [validation](docs/validation/ear-002/observations.md) after the user-authorized 0.1.15 delivery. Follow [its specification](docs/reliability-plan.md#runtime-diagnostics-ear-002).
