@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -18,11 +19,14 @@ class FakeBackend:
     def __init__(self):
         self.occupied = False; self.available_now = True; self.calls = []; self.stops = 0
         self.released = False; self.unsafe = False; self.waiting = asyncio.Event()
-    def busy(self): return self.occupied
+    def busy(self): return self.occupied or self.unsafe
     async def available(self, auth): return self.available_now
     async def open(self, auth, run): pass
     async def execute(self, case, runner):
         self.calls.append(case['id'])
+        if case['id'] == 'stop-failure':
+            self.unsafe = True
+            raise v.CaseResult('failed', 'stop_unacknowledged')
         if case['id'] == 'timeout': await asyncio.sleep(2)
         if case['id'] == 'error': raise OSError('SECRET /Users/private')
         if case['id'] == 'unavailable': raise v.CaseResult('skipped', 'model_unavailable')
@@ -90,6 +94,46 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted([first[0],second[0]]), [202,409]); await r.task
         self.assertEqual(r.backend.calls, [])
         self.assertEqual(r.report['cases'][0]['outcome'], 'timed_out')
+    async def test_unacknowledged_stop_never_dispatches_recovery(self):
+        r = self.runner(['stop-failure','recovery'])
+        await r.start({}, 'window'); await r.task
+        self.assertEqual(r.backend.calls, ['stop-failure'])
+        self.assertEqual(r.report['cases'][0]['outcome'], 'failed')
+        self.assertEqual(r.report['cases'][1]['outcome'], 'unobservable')
+        self.assertEqual(r.report['state'], 'error')
+        self.assertTrue(r.status()['cleanup_pending'])
+        self.assertEqual((await r.start({}, 'window'))[0],409)
+    async def test_timeout_preserves_outcome_when_stop_is_unconfirmed(self):
+        r = self.runner(['timeout','recovery'])
+        async def failed_stop():
+            r.backend.unsafe = True
+            return False
+        r.backend.stop = failed_stop
+        await r.start({}, 'window'); await r.task
+        self.assertEqual(r.backend.calls, ['timeout'])
+        self.assertEqual([c['outcome'] for c in r.report['cases']], ['timed_out','unobservable'])
+    async def test_unsafe_backend_never_adjusts_model_lease(self):
+        b = v.Backend(loop); b.unsafe = True
+        self.assertFalse(await b.release_resources())
+    async def test_stop_waits_for_observable_task_and_serializes_requests(self):
+        turn = {'window_id':'owned','message_id':'message','cancelled':False}
+        reads = []; concurrency = [0,0]
+        async def fetch(*args):
+            reads.append(1)
+            return {} if len(reads)==1 else {'output':[{'type':'message'}]}
+        async def stop_window(window):
+            concurrency[0] += 1; concurrency[1] = max(concurrency)
+            self.assertGreaterEqual(len(reads),2)
+            await asyncio.sleep(.01)
+            turn['cancelled'] = True; concurrency[0] -= 1
+            return {'stopped':True}
+        backend_loop = SimpleNamespace(ACTIVE={'message':turn}, turn_busy=lambda t:not t['cancelled'],
+                                      fetch_message=fetch, stop_window=stop_window)
+        b=v.Backend(backend_loop); b.window='owned'; b.chat_id='synthetic'
+        async def request(*args): return {'task_ids':[]}
+        b.request=request
+        self.assertEqual(await asyncio.gather(b.stop(),b.stop()),[True,True])
+        self.assertEqual(concurrency[1],1); self.assertFalse(b.unsafe)
     async def test_resource_release_failure_stops_dispatch(self):
         r = self.runner(['ok','next'])
         async def failed(): return False

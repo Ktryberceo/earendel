@@ -255,6 +255,7 @@ class Runner:
     def status(self):
         if not self.report: return {'state':'idle'}
         result = dict(self.report)
+        result['cleanup_pending'] = self.backend.unsafe
         if self.busy: result['elapsed_ms'] = round((time.monotonic()-self.started)*1000, 3)
         return result
 
@@ -294,13 +295,21 @@ class Runner:
                     outcome, reason = 'passed', 'deterministic_match'
                 except CaseResult as result:
                     outcome, reason = result.outcome, result.reason
+                    if outcome == 'cancelled' and not await self.backend.stop():
+                        reason = 'stop_unacknowledged'
+                        outcome = 'failed'
+                    if reason == 'stop_unacknowledged':
+                        failure = reason
+                        self.stop_reason = reason
                 except asyncio.TimeoutError:
                     outcome, reason = 'timed_out', 'case_timeout'
-                    if not await self.backend.stop(): self.stop_reason = 'stop_unacknowledged'
+                    if not await self.backend.stop():
+                        self.stop_reason = failure = 'stop_unacknowledged'
                 except Exception:
                     outcome, reason = 'failed', 'backend_error'
-                    if not await self.backend.stop(): self.stop_reason = 'stop_unacknowledged'
-                if not await self.backend.release_resources():
+                    if not await self.backend.stop():
+                        self.stop_reason = failure = 'stop_unacknowledged'
+                if not failure and not await self.backend.release_resources():
                     outcome, reason = 'failed', 'resource_release_failed'
                     failure = 'resource_release_failed'
                     self.stop_reason = 'resource_release_failed'
@@ -399,6 +408,7 @@ class Backend:
         self.window = str(uuid.uuid4()); self.forward = None; self.turn = None
         self.poll_task = None; self.engine_sid = None; self.sid = None
         self.history = []; self.parent = None; self.unsafe = False; self.touched = set(); self.defer_lease = False
+        self.stop_lock = asyncio.Lock()
 
     def busy(self):
         return self.unsafe or any(self.loop.turn_busy(t) for t in self.loop.ACTIVE.values())
@@ -431,7 +441,24 @@ class Backend:
         await self.request('POST', f'/api/v1/chats/{self.chat_id}/archive')
 
     async def stop(self):
+        async with self.stop_lock:
+            return await self._stop()
+
+    async def _stop(self):
         if not self.chat_id: return True
+        self.unsafe = True
+        # An upstream task ID can be returned before its coroutine has opened
+        # the response stream. Stopping in that gap can leave cancellation in
+        # the provider's initialization path. Wait briefly for an observable
+        # response before cancelling; the native control already says stopping.
+        owned = [t for t in self.loop.ACTIVE.values() if t.get('window_id') == self.window]
+        if owned and not any(t.get('pending_forward') for t in owned):
+            until = time.monotonic() + 5
+            while time.monotonic() < until:
+                if not any(self.loop.turn_busy(t) for t in owned): break
+                message = await self.loop.fetch_message(self.chat_id, owned[0]['message_id'], self.headers)
+                if message and (message.get('content') or message.get('output')): break
+                await asyncio.sleep(.1)
         result = await self.loop.stop_window(self.window)
         # A late forward remains shielded so its provider IDs can still be stopped.
         if self.forward and not self.forward.done():
@@ -443,7 +470,7 @@ class Backend:
             tasks = await self.request('GET', f'/api/tasks/chat/{self.chat_id}')
             if tasks.get('task_ids'):
                 await self.request('POST', f'/api/tasks/chat/{self.chat_id}/stop', {})
-            for _ in range(20):
+            for _ in range(50):
                 tasks = await self.request('GET', f'/api/tasks/chat/{self.chat_id}')
                 if not tasks.get('task_ids'):
                     self.unsafe = False
@@ -454,9 +481,14 @@ class Backend:
         return False
 
     async def release_resources(self):
+        async with self.stop_lock:
+            return await self._release_resources()
+
+    async def _release_resources(self):
         # Open WebUI's installed Ollama adapter overrides per-request keep_alive
         # with the saved model policy. Use the same empty-request lease operation
         # as Earendel's resident manager, only after owned tasks have stopped.
+        if self.unsafe: return False
         if not self.touched or self.defer_lease: return True
         if not await self.available(self.headers): return False
         def adjust():
@@ -550,6 +582,7 @@ class Backend:
             if self.turn is None or not self.loop.turn_busy(self.turn): raise CaseResult('unobservable', 'completed_before_stop')
             started = time.monotonic()
             if not await self.stop(): raise CaseResult('failed', 'stop_unacknowledged')
+            if self.turn.get('outcome') != 'annullata': raise CaseResult('unobservable', 'completed_before_stop')
             return {'request_id':trace.request_id, 'stop_acknowledged':True, 'stop_ms':round((time.monotonic()-started)*1000,3)}
         while self.turn and self.loop.turn_busy(self.turn):
             if runner.stop_reason: raise CaseResult('cancelled', runner.stop_reason)

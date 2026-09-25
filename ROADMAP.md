@@ -162,9 +162,9 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 | Field | Latest record |
 |---|---|
 | Date / scope | 2026-09-25 — **EAR-003 in_progress**, quick profile only |
-| Result | Native start/Stop/progress/report, versioned synthetic backend suite and run-correlated EAR-002 export implemented. [Technical guide](docs/portable-verification.md). Development native run completed 15/15 cases; final ZIP gates pending |
+| Result | Native start/Stop/progress/report, versioned synthetic backend suite and run-correlated EAR-002 export implemented. [Technical guide](docs/portable-verification.md). Development native run completed 15/15 cases; first final candidate failed early Stop/recovery. Runner coordination fix and fail-closed dispatch now under validation |
 | Runtime change / new release | Source candidate **0.1.17**; **not delivered**. Distributed baseline remains **0.1.16** and all previous release artifacts preserved |
-| Validation | 83 host tests, native development Stop/partial export and subsequent full run, actual busy refusal, artifact/PDF/CSV/replay and verified model idle lease operation. Final extracted-bundle tests, native regressions, export/privacy inspection and post-use signature/Gatekeeper still required |
+| Validation | First final ZIP: 83 bundled tests, real native partial export/Stop, signatures accepted after use; cancellation case failed with delayed provider cleanup and receiving-Mac evidence remains separate. Follow-up source has additional quarantine/Stop serialization checks; all final gates must be rerun on a rebuilt candidate |
 | Limits / remaining evidence | Background-startup blank-window observation remains undiagnosed. Backend coverage is distinct from rendering/download dialogs and another Mac. Receiving-Mac verification is separate and pending. No EAR-004/extended profile/Heavy/runtime migration/updater work |
 | Owner / branch | Codex / `codex/ear-003-quick-verification`; pre-existing unrelated changes preserved |
 | Next action | **EAR-003 only** — finish final-ZIP gates, update evidence and delivery state; retain 0.1.16 until then |

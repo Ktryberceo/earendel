@@ -17,6 +17,7 @@ final class VerificationWindow: NSObject {
     private var polling = false
     private var runID: String?
     private var running = false
+    private var notice: String?
 
     override init() {
         super.init()
@@ -75,13 +76,15 @@ final class VerificationWindow: NSObject {
 
     @objc private func begin() {
         start.isEnabled = false
+        notice = nil
         request("/start", method: "POST") { [weak self] code, value in
             guard let self = self else { return }
             if code == 202 { self.render(value) }
             else {
                 let reason = value["reason"] as? String ?? ""
                 let messages = ["runtime_busy": "il runtime è occupato", "runtime_busy_or_unobservable": "il runtime è occupato o il suo stato non è verificabile", "memory_unavailable": "memoria insufficiente o pressione di memoria elevata", "authentication_required": "accesso alla chat non disponibile"]
-                self.status.stringValue = "Verifica non avviata: " + (messages[reason] ?? "backend non disponibile") + "."
+                self.notice = "Verifica non avviata: " + (messages[reason] ?? "backend non disponibile") + "."
+                self.status.stringValue = self.notice!
                 self.start.isEnabled = true
             }
         }
@@ -89,6 +92,7 @@ final class VerificationWindow: NSObject {
 
     @objc private func cancel() {
         stop.isEnabled = false
+        notice = nil
         status.stringValue = "Arresto del lavoro della verifica…"
         request("/stop", method: "POST") { [weak self] code, _ in
             if code != 200 { self?.status.stringValue = "Arresto non confermato. Il report parziale resta disponibile." }
@@ -116,11 +120,12 @@ final class VerificationWindow: NSObject {
         let cases = value["cases"] as? [[String: Any]] ?? []
         let elapsed = (value["elapsed_ms"] as? Double ?? 0) / 1000
         let active = value["active_case"] as? String ?? "—"
-        status.stringValue = "\(state) · \(cases.count)/15 · caso: \(active) · \(Int(elapsed)) s"
+        status.stringValue = (notice.map { $0 + "\n" } ?? "") + "\(state) · \(cases.count)/15 · caso: \(active) · \(Int(elapsed)) s"
         progress.doubleValue = Double(cases.count)
         details.string = cases.map { "\($0["id"] ?? ""): \($0["outcome"] ?? "") · \($0["reason"] ?? "")" }.joined(separator: "\n")
             + "\n\nBackend: risultati per caso. Rendering nativo, download e altro Mac: non osservabili dal runner."
-        start.isEnabled = !running; stop.isEnabled = running
+        let pendingCleanup = value["cleanup_pending"] as? Bool ?? false
+        start.isEnabled = !running && !pendingCleanup; stop.isEnabled = running || pendingCleanup
         report.isEnabled = runID != nil; export.isEnabled = runID != nil
     }
 
