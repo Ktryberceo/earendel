@@ -146,7 +146,7 @@ Remote access comes in a later version.
 
 ### Diagnostica runtime locale
 
-Disponibile nella **0.1.16**, con EAR-002 completato: diagnostica locale e correzione delle risposte ordinarie che restavano vuote dopo lo streaming. Chat, PDF reale alla prima richiesta, download e annullamento/ripresa verificati nel pacchetto finale. Prove e limiti: [release 0.1.16](docs/release-0.1.16.md), [ROADMAP.md](ROADMAP.md).
+Disponibile nella **0.1.17**: diagnostica EAR-002 e profilo rapido **Verifica Earendel**. Controlli backend con fixture sintetiche, Stop e report locale anche parziale; chat, PDF alla prima richiesta e download verificati separatamente nel pacchetto finale. Rimane il limite della finestra talvolta vuota fino al ridimensionamento; verifica su un altro Mac ancora da eseguire. Prove: [release 0.1.17](docs/release-0.1.17.md), [ROADMAP.md](ROADMAP.md).
 
 Dal menu **Earendel → Esporta diagnostica runtime (24 ore)…** scegli dove salvare un archivio ZIP, anche durante una richiesta o quando la chat non è disponibile. Annullare la finestra non crea file. Il salvataggio riuscito è confermato dall'app; in caso di errore scegli una cartella scrivibile e riprova.
 

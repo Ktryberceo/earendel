@@ -1,0 +1,33 @@
+{
+  "artifact": "native-verified-stop.zip",
+  "sha256": "0cc50906a3ccb9e25ce2c942569279d5e53b3352dae9bfbaec598bf9272a6110",
+  "run_id": "407e6ca09beb4e67bdce0e3885b64878",
+  "state": "cancelled",
+  "counts": {
+    "passed": 2,
+    "cancelled": 13
+  },
+  "timings": {
+    "n": 3,
+    "median_ms": 2196.976,
+    "min_ms": 1015.155,
+    "max_ms": 3542.673,
+    "stdev_ms": 1264.6441220210265,
+    "scope": "heterogeneous case wall times, not native rendering"
+  },
+  "events": 25,
+  "requests": 3,
+  "all_events_correlated": true,
+  "privacy_scan_passed": true,
+  "one_terminal_per_request": true,
+  "members": [
+    "diagnostics/events.json",
+    "diagnostics/requests.json",
+    "diagnostics/summary.json",
+    "diagnostics/events.csv",
+    "diagnostics/LEGGIMI.txt",
+    "report.json",
+    "cases.csv",
+    "LEGGIMI.txt"
+  ]
+}

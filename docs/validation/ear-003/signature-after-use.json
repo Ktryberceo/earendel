@@ -1,0 +1,20 @@
+{
+  "codesign": {
+    "exit_code": 0,
+    "output": ""
+  },
+  "stapler": {
+    "exit_code": 0,
+    "output": "Processing: /Users/user/Library/Application Support/Earendel/validation-ear-003-final/Earendel-0.1.17/Earendel.app\nThe validate action worked!\n"
+  },
+  "gatekeeper": {
+    "exit_code": 0,
+    "output": "/Users/user/Library/Application Support/Earendel/validation-ear-003-final/Earendel-0.1.17/Earendel.app: accepted\nsource=Notarized Developer ID\n"
+  },
+  "bundle_files": 1707,
+  "changed_files": [],
+  "extra_files": [],
+  "candidate_sha256": "3da8db82b43c7a68436e076f414ed1976dc2a4823c2195b62e77015d561fd16e",
+  "baseline_sha256": "d6eecf5926285156bea8afd6d5436469fef750e5706836b9e5fd05fecf19275b",
+  "baseline_unchanged": true
+}

@@ -1,0 +1,9 @@
+EARENDEL_SESSION {"run_id": "20260925-145648-8790998c", "path": "/var/folders/1b/fcbg654s1bg8cpg3h73k_6bc0000gn/T/tmpq_3tz30y/logs/20260925-145648-8790998c"}
+EARENDEL_HEARTBEAT {"elapsed_s": 0, "quiet_s": 0}
+EARENDEL_DIAGNOSTIC {"path": "/var/folders/1b/fcbg654s1bg8cpg3h73k_6bc0000gn/T/tmpq_3tz30y/exports/Earendel-diagnostica-20260925-145648-8790998c.zip", "run_id": "20260925-145648-8790998c", "stage": "check", "exit_code": 130}
+Nel menu: qwen3.5:9b
+----------------------------------------------------------------------
+Ran 87 tests in 3.500s
+
+OK
+ok

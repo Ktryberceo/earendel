@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.1.17 — EAR-003 candidate, not yet delivered
+## 0.1.17 — 2026-09-25 · EAR-003 completed
 
 - Add native “Verifica Earendel” quick-run controls, active case/progress/elapsed time, scoped Stop, readable report and partial/final ZIP export.
 - Add a versioned synthetic suite through the actual application backend with deterministic structured-answer, PDF structure/text, CSV/byte/hash, replay, image, model-switch and cancellation/recovery checks.
 - Add single-run admission and user-activity interruption, memory guards, bounded case/run budgets, short test-request residency leases and explicit incomplete/unavailable outcomes. Reports correlate EAR-002 events by run, retain observed timings/counts/spread, and exclude conversation/document contents.
-- Backend checks require no Accessibility permission. Native rendering/download and receiving-Mac evidence remain separate; the observed background-startup blank-window behavior is not claimed fixed. Delivery is gated by ROADMAP.md.
+- Backend checks require no Accessibility permission. Native rendering/download and receiving-Mac evidence remain separate; the observed background-startup blank-window behavior is not claimed fixed. Delivered after 87 host/final-bundled tests, a real 15/15 native-started quick run, native Stop/export/busy/typing/PDF/download checks and signature/Gatekeeper after use. See [release evidence](docs/release-0.1.17.md).
 
 ## 0.1.16 — 2026-09-25 · EAR-002 completed
 
