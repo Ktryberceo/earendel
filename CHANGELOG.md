@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.19 — EAR-005 candidate (not yet delivered)
+
+- Arc Heavy availability beside the model selector and access to the existing optional download panel.
+- Observed inventory/residency, manifest-based download size with explicit disk margin, per-part progress, process ownership and interruption/retry.
+- Missing or unobservable Heavy is refused before provider dispatch; no automatic selection or load after installation.
+- Local/final-package acceptance remains required; 0.1.18 is the distributed baseline until documented closure.
+
 ## 0.1.18 — 2026-09-26 · EAR-004 completed
 
 - Add native quick/extended selection, 48-case versioned extended schedule with three repetitions, bounded idle/resume observations and existing scoped Stop protections.

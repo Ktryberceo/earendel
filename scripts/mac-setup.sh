@@ -109,7 +109,7 @@ ensure_task_loop() {
     return 1
   fi
   local expected live
-  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join((p.parent / n).read_bytes() for n in ("task_loop.py","reasoning.py","calculator.py","resident_model.py","file_contract.py","runtime_diagnostics.py","chat_context.py","portable_verification.py","verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json"))).hexdigest())' "$script")"
+  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join((p.parent / n).read_bytes() for n in ("heavy_model.py","task_loop.py","reasoning.py","calculator.py","resident_model.py","file_contract.py","runtime_diagnostics.py","chat_context.py","portable_verification.py","verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json"))).hexdigest())' "$script")"
   live="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
   if printf '%s' "$live" | python3 -c 'import json,sys
 try: value=json.load(sys.stdin)
@@ -573,7 +573,7 @@ install_support_scripts() {
   if [ -d "${SCRIPT_DIR}/verification-fixtures" ] && [ "$SCRIPT_DIR" != "$dest" ]; then
     cp -R "${SCRIPT_DIR}/verification-fixtures" "$dest/"
   fi
-  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py resident_model.py prepare_models.py chat_context.py context_budget.py calculator.py reasoning.py file_contract.py runtime_diagnostics.py portable_verification.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
+  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py resident_model.py heavy_model.py prepare_models.py chat_context.py context_budget.py calculator.py reasoning.py file_contract.py runtime_diagnostics.py portable_verification.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
     source=""
     if [ -f "${SCRIPT_DIR}/${name}" ]; then
       source="${SCRIPT_DIR}/${name}"
@@ -607,7 +607,7 @@ if [ "${1:-}" = "--install-heavy" ]; then
   fi
   python3 -B "${SCRIPT_DIR}/prepare_models.py" heavy
   pin_chat_models
-  note "EARENDEL_MODEL {\"phase\":\"ready\",\"message\":\"Arc Heavy disponibile.\",\"detail\":\"Premi Aggiorna chat per visualizzarlo nel menu dei modelli.\",\"percent\":100}"
+  note "EARENDEL_MODEL {\"phase\":\"installed\",\"message\":\"Arc Heavy installato.\",\"detail\":\"Premi Aggiorna chat per visualizzarlo nel menu dei modelli.\",\"percent\":100}"
   exit 0
 fi
 

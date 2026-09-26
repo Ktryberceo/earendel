@@ -118,6 +118,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var heavyStatus: NSTextField?
     private var heavyProgress: NSProgressIndicator?
     private var heavyAction: NSButton?
+    private var heavyTimer: Timer?
+    private var heavyRefreshing = false
+    private var heavySnapshot: [String: Any] = [:]
+    private var heavyCancelling = false
     private var heavyBusy = false
     private var heavyComplete = false
     private var heavyReportURL: URL?
@@ -261,6 +265,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     try process.run()
+                    if heavy && self.heavyCancelling { process.terminate() }
                     // Pipe reads can split both a JSON line and a UTF-8 character.
                     // Decode complete lines only, including the last unterminated one.
                     var pending = Data()
@@ -330,14 +335,14 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             return
         }
         if heavyPanel == nil {
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 310),
                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
             panel.title = "Arc Heavy"
             panel.isReleasedWhenClosed = false
-            let label = NSTextField(wrappingLabelWithString: "Arc Heavy è opzionale.\nIl download richiede circa 23 GB, oltre allo spazio di lavoro. Verrà caricato in memoria solo quando lo scegli.")
+            let label = NSTextField(wrappingLabelWithString: "Verifico la disponibilità di Arc Heavy…")
             label.font = .systemFont(ofSize: 15)
-            label.frame = NSRect(x: 24, y: 90, width: 452, height: 120)
-            let bar = NSProgressIndicator(frame: NSRect(x: 24, y: 70, width: 452, height: 12))
+            label.frame = NSRect(x: 24, y: 95, width: 512, height: 185)
+            let bar = NSProgressIndicator(frame: NSRect(x: 24, y: 70, width: 512, height: 12))
             bar.style = .bar
             bar.isIndeterminate = false
             let button = NSButton(title: "Scarica", target: self, action: #selector(heavyActionPressed(_:)))
@@ -354,6 +359,64 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             panel.center()
         }
         heavyPanel?.makeKeyAndOrderFront(nil)
+        refreshHeavy(details: true)
+        if heavyTimer == nil {
+            heavyTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                guard let self, self.heavyPanel?.isVisible == true else { return }
+                self.refreshHeavy(details: false)
+            }
+        }
+    }
+
+    private func refreshHeavy(details: Bool) {
+        guard !heavyRefreshing else { return }
+        heavyRefreshing = true
+        Task {
+            let session = await localSession()
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/models/heavy" + (details ? "?details=1" : ""))!)
+            request.timeoutInterval = 22
+            request.setValue("Bearer " + (session?.token ?? ""), forHTTPHeaderField: "Authorization")
+            var snapshot: [String: Any] = [:]
+            if let (data, response) = try? await URLSession.shared.data(for: request),
+               (response as? HTTPURLResponse)?.statusCode == 200,
+               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { snapshot = json }
+            await MainActor.run {
+                heavyRefreshing = false
+                // Metadata is fetched only on open/retry, never by the periodic inventory read.
+                if !details {
+                    for key in ["download_bytes", "required_free_bytes", "size_error"] {
+                        if let value = heavySnapshot[key] { snapshot[key] = value }
+                    }
+                }
+                heavySnapshot = snapshot
+                heavyComplete = snapshot["installed"] as? Bool == true
+                guard !heavyBusy else { return }
+                let state = snapshot["state"] as? String ?? "unknown"
+                let external = snapshot["busy"] as? Bool == true
+                let labels = ["unknown": "Disponibilità non verificata", "absent": "Da scaricare",
+                              "downloading": "Download in corso in un’altra finestra", "interrupted": "Download interrotto",
+                              "error": "Download non riuscito", "installed": "Installato", "ready": "Pronto in memoria"]
+                var message = "Arc Heavy · " + (labels[state] ?? labels["unknown"]!)
+                if let bytes = snapshot["installed_bytes"] as? Double {
+                    message += String(format: "\nDimensione installata: %.2f GB.", bytes / 1e9)
+                } else if let bytes = snapshot["download_bytes"] as? Double,
+                          let required = snapshot["required_free_bytes"] as? Double {
+                    message += String(format: "\nDownload: %.2f GB (catalogo Ollama).\nSpazio libero richiesto: %.2f GB, incluso margine Earendel di 5 GB. I file parziali vengono riutilizzati.", bytes / 1e9, required / 1e9)
+                } else if !heavyComplete {
+                    message += "\n" + (snapshot["size_error"] as? String ?? "Dimensione da verificare prima del download.")
+                }
+                if let detail = snapshot["detail"] as? String, !detail.isEmpty { message += "\n" + detail }
+                message += "\nIl download non carica Heavy in memoria. Light e Medium restano utilizzabili."
+                heavyStatus?.stringValue = message
+                heavyAction?.isEnabled = !external && state != "unknown"
+                heavyAction?.title = heavyComplete ? "Apri chat Heavy" : (state == "absent" ? "Scarica" : "Riprova / Riprendi")
+                heavyProgress?.isIndeterminate = external && snapshot["percent"] as? Double == nil
+                if let percent = snapshot["percent"] as? Double, external {
+                    heavyProgress?.doubleValue = percent
+                } else { heavyProgress?.doubleValue = 0 }
+                if external { heavyProgress?.startAnimation(nil) } else { heavyProgress?.stopAnimation(nil) }
+            }
+        }
     }
 
     @objc private func showHeavyReport(_ sender: Any?) {
@@ -362,16 +425,20 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     @objc private func heavyActionPressed(_ sender: Any?) {
         if heavyBusy {
-            heavyProcess?.terminate()
+            heavyCancelling = true
+            heavyAction?.isEnabled = false
+            heavyAction?.title = "Interruzione…"
+            if heavyProcess?.isRunning == true { heavyProcess?.terminate() }
             return
         }
         if heavyComplete {
-            webView?.reload()
+            webView?.load(URLRequest(url: URL(string: "http://127.0.0.1:47321/?model=qwen3.6:35b-coding")!))
             heavyPanel?.close()
             return
         }
         heavyReportURL = nil; heavyReportButton?.isHidden = true
         heavyBusy = true
+        heavyCancelling = false
         heavyAction?.title = "Interrompi"
         heavyProgress?.isIndeterminate = true
         heavyProgress?.startAnimation(nil)
@@ -379,9 +446,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             let code = await runPreparation(heavy: true)
             await MainActor.run {
                 heavyBusy = false
-                heavyComplete = code == 0
+                heavyComplete = false // Exit status alone never establishes inventory.
+                heavyAction?.isEnabled = true
                 heavyProgress?.stopAnimation(nil)
-                heavyAction?.title = code == 0 ? "Aggiorna chat" : "Riprova"
+                heavyAction?.title = "Verifico…"
+                refreshHeavy(details: true)
                 if code != 0 {
                     heavyStatus?.stringValue += "\n\nOperazione non completata. Premi Riprova: i file scaricati vengono conservati."
                 }
@@ -398,6 +467,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(startupScript(session: session))
+        if let url = Bundle.main.url(forResource: "heavy-discovery", withExtension: "js"),
+           let script = try? String(contentsOf: url, encoding: .utf8) {
+            configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         let view = WKWebView(frame: root.bounds, configuration: configuration)
         view.translatesAutoresizingMaskIntoConstraints = false
         view.navigationDelegate = self
@@ -482,6 +555,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
         let url = navigationAction.request.url
+        if webView === self.webView, url?.host == "127.0.0.1", url?.port == 47321,
+           url?.path == "/earendel/open-heavy" {
+            installHeavy(nil)
+            decisionHandler(.cancel, preferences)
+            return
+        }
         if webView === fileWebView {
             let decision = chatNavigationDecision(
                 scheme: url?.scheme,

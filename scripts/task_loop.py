@@ -20,6 +20,7 @@ from pathlib import Path
 
 import runtime_diagnostics as diagnostics
 import portable_verification as verification
+import heavy_model
 
 from file_contract import requested_file, receipts, FILE_FAILURE, FILE_INSTRUCTION
 
@@ -42,10 +43,10 @@ COMPLETION_TIMEOUT = 300
 HEALTH_TIMEOUT = 2
 POLL_FIRST = 0.4
 POLL_MAX = 2.0
-MODULE_VERSION = "2026-09-26.1"
+MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -1245,6 +1246,14 @@ async def file_context(raw, headers):
 
 
 async def handle_completion(writer, path, headers, raw):
+    # Fail closed before file/context tools, residency or provider dispatch.
+    _, _, requested = ids_of(raw)
+    if isinstance(requested, dict) and requested.get('model') == heavy_model.MODEL:
+        availability = await asyncio.to_thread(heavy_model.status)
+        if availability['installed'] is not True:
+            writer.write(reply(409, json.dumps({'detail': 'Arc Heavy non disponibile. Apri Arc Heavy nell’area modelli per scaricarlo; Light e Medium restano utilizzabili.'})))
+            await writer.drain()
+            return
     runner = verification_runner()
     if runner.backend.unsafe and not await runner.backend.stop():
         writer.write(reply(409, json.dumps({'detail':'Arresto della verifica non confermato. Riprova tra poco.'})))
@@ -1378,6 +1387,17 @@ async def handle(reader, writer):
         method, path = request_target(head)
         headers = header_map(head)
         route = urllib.parse.urlparse(path).path
+        if method == 'GET' and route == '/earendel/models/heavy':
+            auth = auth_from(headers)
+            status, _, _ = await exchange('GET', '/api/v1/auths/', auth, None, timeout=3)
+            if status != 200:
+                writer.write(reply(403, '{}'))
+            else:
+                details = urllib.parse.parse_qs(urllib.parse.urlparse(path).query).get('details') == ['1']
+                value = await asyncio.to_thread(heavy_model.status, details)
+                writer.write(reply(200, json.dumps(value)))
+            await writer.drain()
+            return
         if route.startswith('/earendel/verification'):
             # Native controls use the authenticated local account; no CORS mutation.
             auth = auth_from(headers)

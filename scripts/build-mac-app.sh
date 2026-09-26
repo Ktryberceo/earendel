@@ -31,6 +31,8 @@ cp scripts/runtime_diagnostics.py "${APP}/Contents/Resources/runtime_diagnostics
 cp scripts/portable_verification.py "${APP}/Contents/Resources/portable_verification.py"
 cp -R scripts/verification-fixtures "${APP}/Contents/Resources/verification-fixtures"
 cp scripts/task_loop.py "${APP}/Contents/Resources/task_loop.py"
+cp scripts/heavy_model.py "${APP}/Contents/Resources/heavy_model.py"
+cp packaging/heavy-discovery.js "${APP}/Contents/Resources/heavy-discovery.js"
 cp scripts/prepare_models.py "${APP}/Contents/Resources/prepare_models.py"
 cp scripts/resident_model.py "${APP}/Contents/Resources/resident_model.py"
 cp scripts/chat_context.py "${APP}/Contents/Resources/chat_context.py"
@@ -78,6 +80,8 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
 required=(
   resident_model.py
   prepare_models.py
+  heavy_model.py
+  heavy-discovery.js
   chat_context.py
   context_budget.py
   calculator.py

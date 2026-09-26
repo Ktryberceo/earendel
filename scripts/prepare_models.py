@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resident_model as resident
+import heavy_model
 
 LIGHT, MEDIUM, HEAVY = resident.CHAT_MODELS
 REQUIRED = (LIGHT, MEDIUM, "qwen3-embedding:4b", "qwen3-vl:8b")
@@ -32,15 +33,37 @@ def installed():
 
 
 def pull(model):
+    if model == HEAVY:
+        with heavy_model.ownership():
+            heavy_model.write_state("checking")
+            try:
+                return _pull(model)
+            except Exception as error:
+                heavy_model.write_state("error", detail=str(error))
+                raise
+    return _pull(model)
+
+
+def _pull(model):
     label = LABELS[model]
     if model in installed():
         report("downloaded", f"Download già completato: {label}.")
         return
     # Re-evaluate each model, including after a failed or interrupted installation.
     needed = int((SIZES[model] + 5) * 1_000_000_000)
-    if shutil.disk_usage(Path.home()).free < needed:
+    location = Path.home()
+    if model == HEAVY:
+        metadata = heavy_model.download_metadata()
+        needed = metadata['required_free_bytes']
+        location = heavy_model.disk_location()
+        report("checking", "Dimensione verificata dal catalogo Ollama.",
+               f"Download: {metadata['download_bytes'] / 1e9:.2f} GB; margine Earendel: 5 GB. "
+               f"Spazio libero richiesto: {needed / 1e9:.2f} GB. I file già presenti vengono riutilizzati.")
+    if shutil.disk_usage(location).free < needed:
         raise RuntimeError(f"Spazio insufficiente per {label}. Servono circa {needed / 1e9:.0f} GB liberi; "
                            "libera spazio e premi Riprova. I dati già scaricati vengono riutilizzati.")
+    if model == HEAVY:
+        heavy_model.write_state("downloading")
     report("downloading", f"Scarico {label}…", "La prima preparazione richiede Internet. Il tempo dipende dalla connessione.")
     request = urllib.request.Request(resident.OLLAMA_URL + "/api/pull",
         data=json.dumps({"model": model, "stream": True}).encode(),
@@ -59,10 +82,14 @@ def pull(model):
                 percent = min(100, max(0, 100 * completed / total)) if total else None
                 detail = (f"Parte corrente: {completed / 1e9:.2f} / {total / 1e9:.2f} GB"
                           if total else "Verifica e installazione dei file scaricati…")
+                if model == HEAVY:
+                    heavy_model.write_state("downloading", detail=detail, percent=percent)
                 report("downloading", f"Scarico {label}…", detail, percent)
                 last = now
     if not success or model not in installed():
         raise RuntimeError(f"Download di {label} incompleto. Premi Riprova per riprenderlo.")
+    if model == HEAVY:
+        heavy_model.write_state("installed")
     report("downloaded", f"Download completato: {label}.")
 
 

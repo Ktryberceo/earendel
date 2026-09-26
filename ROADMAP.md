@@ -24,9 +24,9 @@ This is the product direction, not a claim that all of these capabilities or off
 | Baseline artifact | `dist/ear-004-final/Earendel-0.1.18.zip`; SHA-256 `390f16dcfc412b21a1729b8031295bf39d95a1c889c7a715481727b387411eff`; 0.1.17 and previous ZIPs preserved |
 | Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14–0.1.18 receiving-Mac verification pending** |
 | Known priorities | EAR-004 completed; next only EAR-005 optional Heavy discovery. Keep native UI and receiving-Mac evidence distinct from backend results |
-| Active implementation task | None; EAR-004 delivered |
-| Owner / branch for active task | None; closure by Codex on `codex/ear-004-extended-verification`, 2026-09-26 |
-| Next task | **EAR-005 only — optional Heavy discovery**, ready, not started |
+| Active implementation task | **EAR-005 in_progress** — Heavy discovery only |
+| Owner / branch for active task | Codex / `codex/ear-005-heavy-discovery`, claimed 2026-09-26 |
+| Next task | **EAR-005 only — optional Heavy discovery**, in progress |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
 **Delivery exception, 2026-09-25:** after the failed native gate and its reproduction on 0.1.14 were reported, the user explicitly requested “consegna la nuova versione”. Deliver the unchanged signed/notarized 0.1.15 ZIP with this limitation disclosed. This authorizes delivery, not a false PASS or EAR-002 completion. Normal release gates remain mandatory for subsequent releases. **Superseded by 0.1.16:** the reproduced empty-response and first-action PDF gates passed before delivery; see the closure evidence above.
@@ -69,7 +69,7 @@ A task is bounded by an outcome, not a guaranteed number of hours. One session t
 | 2 · **EAR-002** | delivered · 2026-09-25 | Export useful local diagnostics of normal chat use for the last 24 hours | 71 host/final-bundled tests; real native partial/final exports and privacy/rotation/error checks; repaired ordinary-response rendering and PDF-content intent dependency; first-action PDF/download, duplicate replay, Stop/recovery and post-use signature/Gatekeeper passed. [Closure evidence](docs/validation/ear-002-closure/observations.md), [0.1.16 delivery](docs/release-0.1.16.md); receiving-Mac check separate | [Runtime diagnostics](docs/reliability-plan.md#runtime-diagnostics-ear-002) |
 | 3 · **EAR-003** | delivered · 2026-09-25 | Start/stop a quick portable “Verifica Earendel” check and obtain a report | 87 host/final-bundled tests; real native-started 15/15 quick run, partial/final export, scoped Stop, busy refusal, typing interruption and visible recovery; PDF/download/replay and post-use integrity passed. [Evidence](docs/validation/ear-003/observations.md), [0.1.17 delivery](docs/release-0.1.17.md); layout limitation and receiving-Mac checks separate | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 4 · **EAR-004** | delivered · 2026-09-26 | Run a bounded extended verification profile and collect comparable evidence | 94 host/final-bundled tests; native-started 48/48 extended and 15/15 quick, raw resource/timing/artifact inspection, native Stop/typing/recovery/report/PDF/download and post-use integrity/Gatekeeper. [Evidence](docs/validation/ear-004/observations.md), [0.1.18 delivery](docs/release-0.1.18.md); layout and receiving-Mac limits remain | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
-| 5 · **EAR-005** | ready | Discover and download optional Heavy directly from the model area | Visible absent/downloading/installed states, real progress and retry; no inference to an absent model; no automatic Heavy preload; Light/Medium remain usable | [Heavy discovery](docs/reliability-plan.md#heavy-discovery) |
+| 5 · **EAR-005** | in_progress | Discover and download optional Heavy directly from the model area | Visible absent/downloading/installed states, real progress and retry; no inference to an absent model; no automatic Heavy preload; Light/Medium remain usable | [Heavy discovery](docs/reliability-plan.md#heavy-discovery) |
 | 6 · **EAR-006** | queued | Improve one measured behavior using instructions/examples or tool logic, backed by comparative evaluation | Versioned representative cases plus unseen variants; repeated before/after measurements; a concrete improvement without regressions on required cases; no fine-tuning | [Model behavior evaluation](docs/reliability-plan.md#model-behavior-evaluation-ear-006) |
 
 Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 uses EAR-002; EAR-004 extends EAR-003. EAR-005 does not require a model/runtime migration. EAR-006 uses accumulated failures and evaluation infrastructure. No session implements the entire table.
@@ -109,7 +109,7 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 ### Next-session card — EAR-005 only
 
 - **Goal:** optional Heavy discovery/download from the model area, with truthful availability/progress/retry and no inference to an absent model; see [specification](docs/reliability-plan.md#heavy-discovery).
-- **Start:** inspect Git/processes and claim one owner/dedicated branch. EAR-005 is ready, not started; the current closure does not authorize work beyond the user's selected task.
+- **Start:** inspect Git/processes and claim one owner/dedicated branch. Claimed by Codex on `codex/ear-005-heavy-discovery`, 2026-09-26. User authorizes the necessary optional Heavy download after disk/inventory checks; no unrelated work.
 - **Acceptance:** visible absent/downloading/installed states, bounded cancel/retry, installed-state refresh and usable Light/Medium; never delete personal model data to manufacture a missing state.
 - **Excluded:** runtime migration, updater and unrelated features. Preserve 0.1.18 baseline and final-ZIP gates; retain known layout/receiving-Mac limits.
 
