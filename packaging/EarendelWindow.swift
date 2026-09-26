@@ -118,6 +118,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var heavyStatus: NSTextField?
     private var heavyProgress: NSProgressIndicator?
     private var heavyAction: NSButton?
+    private var heavyToken = ""
     private var heavyTimer: Timer?
     private var heavyRefreshing = false
     private var heavySnapshot: [String: Any] = [:]
@@ -372,10 +373,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         guard !heavyRefreshing else { return }
         heavyRefreshing = true
         Task {
-            let session = await localSession()
             var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/models/heavy" + (details ? "?details=1" : ""))!)
             request.timeoutInterval = 22
-            request.setValue("Bearer " + (session?.token ?? ""), forHTTPHeaderField: "Authorization")
+            request.setValue("Bearer " + heavyToken, forHTTPHeaderField: "Authorization")
             var snapshot: [String: Any] = [:]
             if let (data, response) = try? await URLSession.shared.data(for: request),
                (response as? HTTPURLResponse)?.statusCode == 200,
@@ -463,6 +463,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     private func showChat(session: LocalSession?) {
+        heavyToken = session?.token ?? ""
         guard webView == nil else { return }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
