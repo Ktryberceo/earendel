@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased — EAR-004
+## 0.1.18 — 2026-09-26 · EAR-004 completed
 
 - Add native quick/extended selection, 48-case versioned extended schedule with three repetitions, bounded idle/resume observations and existing scoped Stop protections.
 - Export per-case/model/outcome timing samples, counts and spread, suite/configuration fingerprints and allowlisted resource observations, including partial runs. Different idle durations are kept separate; no pooled heterogeneous benchmark.
-- Delivery remains gated by ROADMAP.md; 0.1.17 remains the distributed baseline until final-package acceptance.
+- Delivered signed/notarized after 94 host/final-bundled tests, native-started extended 48/48 and quick 15/15, scoped Stop/typing/recovery, actual exports/PDF/download and post-use signature/Gatekeeper. Known blank-window/preview-until-resize remains unfixed; receiving-Mac verification stays separate. See [release evidence](docs/release-0.1.18.md).
 
 
 ## 0.1.17 — 2026-09-25 · EAR-003 completed

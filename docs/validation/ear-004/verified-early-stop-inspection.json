@@ -1,0 +1,237 @@
+{
+  "run_id": "0bd181bd33d64575b4845ca2e6bceb03",
+  "profile": "quick",
+  "state": "cancelled",
+  "counts": {
+    "cancelled": 15
+  },
+  "elapsed_ms": 3713.405,
+  "cleanup": "released",
+  "configuration": {
+    "app_version": "0.1.18",
+    "build": "1052ea200e5ebb1e3bcb11cd7cf5b26083f6705a30c8452641c5da9297d327a0",
+    "runtime": "python",
+    "python_version": "3.12.14",
+    "os_version": "27.0",
+    "context_tokens": 32768
+  },
+  "comparison": {
+    "architecture": "arm64",
+    "cpu_count": 12,
+    "physical_memory_bytes": 68719476736,
+    "ollama_version": "0.34.4",
+    "model_digests": {
+      "qwen3.5:9b": "6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7",
+      "qwen3.8:27b": "22130167c4c20e20c7b71454612966ca8e8171e9b3cc8ab6ce8aa6cbfec79643"
+    }
+  },
+  "plan": {
+    "total_cases": 15,
+    "repetitions": 1,
+    "timeout_sum_seconds": 705,
+    "idle_seconds": [
+      3
+    ],
+    "suite_sha256": "186636cfeee2ff1ab750ba7ff17e6fb316c77bb9940635169908320bc6d4ea53"
+  },
+  "export_sha256": "938502c86ce82911ef7426f425eb29a89e19b7d6a3982cd484e64f212130f563",
+  "events": 7,
+  "terminal_requests": 1,
+  "resource_samples": 1,
+  "artifact_checks": [],
+  "timing_groups": [
+    {
+      "case_id": "arithmetic",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 3670.956
+        }
+      ],
+      "n": 1,
+      "median_ms": 3670.956,
+      "min_ms": 3670.956,
+      "max_ms": 3670.956,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "extraction",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "context-setup",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "context-followup",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "short",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "long",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "harmless-tool",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "pdf",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "csv",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "image",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "medium",
+      "model": "qwen3.8:27b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "light-return",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "cancel",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "recovery",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "idle-residency",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 3,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    }
+  ],
+  "idle_observations": [
+    {
+      "id": "idle-residency",
+      "elapsed_ms": null,
+      "evidence": {},
+      "samples": []
+    }
+  ]
+}
