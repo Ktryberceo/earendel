@@ -607,7 +607,7 @@ if [ "${1:-}" = "--install-heavy" ]; then
   fi
   python3 -B "${SCRIPT_DIR}/prepare_models.py" heavy
   pin_chat_models
-  note "EARENDEL_MODEL {\"phase\":\"installed\",\"message\":\"Arc Heavy installato.\",\"detail\":\"Premi Aggiorna chat per visualizzarlo nel menu dei modelli.\",\"percent\":100}"
+  note "EARENDEL_MODEL {\"phase\":\"installed\",\"message\":\"Arc Heavy installato.\",\"detail\":\"La disponibilità si aggiorna automaticamente. Heavy non viene caricato in memoria.\",\"percent\":100}"
   exit 0
 fi
 

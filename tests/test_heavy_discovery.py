@@ -68,6 +68,9 @@ class HeavyTests(unittest.TestCase):
              patch.object(prep.resident, 'warm') as warm, contextlib.redirect_stdout(io.StringIO()):
             prep.pull(heavy.MODEL)
         network.assert_not_called(); metadata.assert_not_called(); warm.assert_not_called()
+        self.assertEqual(heavy.read_state()['phase'], 'installed')
+        with patch.object(heavy, 'inventory', return_value={}):
+            self.assertEqual(heavy.status()['state'], 'absent')
 
     def test_duplicate_and_low_space_never_start_pull(self):
         with patch.object(prep, 'installed', return_value=set()), \

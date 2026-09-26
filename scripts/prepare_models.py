@@ -47,6 +47,8 @@ def pull(model):
 def _pull(model):
     label = LABELS[model]
     if model in installed():
+        if model == HEAVY:
+            heavy_model.write_state("installed")
         report("downloaded", f"Download già completato: {label}.")
         return
     # Re-evaluate each model, including after a failed or interrupted installation.
