@@ -125,6 +125,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var heavyCancelling = false
     private var heavyBusy = false
     private var heavyComplete = false
+    private var heavySetupFailed = false
     private var heavyReportURL: URL?
     private var heavyReportButton: NSButton?
 
@@ -406,10 +407,13 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                     message += "\n" + (snapshot["size_error"] as? String ?? "Dimensione da verificare prima del download.")
                 }
                 if let detail = snapshot["detail"] as? String, !detail.isEmpty { message += "\n" + detail }
+                if heavyComplete && heavySetupFailed {
+                    message += "\nI file sono installati, ma la configurazione della chat non è terminata. Premi Completa configurazione."
+                }
                 message += "\nIl download non carica Heavy in memoria. Light e Medium restano utilizzabili."
                 heavyStatus?.stringValue = message
                 heavyAction?.isEnabled = !external && state != "unknown"
-                heavyAction?.title = heavyComplete ? "Apri chat Heavy" : (state == "absent" ? "Scarica" : "Riprova / Riprendi")
+                heavyAction?.title = heavyComplete ? (heavySetupFailed ? "Completa configurazione" : "Apri chat Heavy") : (state == "absent" ? "Scarica" : "Riprova / Riprendi")
                 heavyProgress?.isIndeterminate = external && snapshot["percent"] as? Double == nil
                 if let percent = snapshot["percent"] as? Double, external {
                     heavyProgress?.doubleValue = percent
@@ -431,7 +435,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             if heavyProcess?.isRunning == true { heavyProcess?.terminate() }
             return
         }
-        if heavyComplete {
+        if heavyComplete && !heavySetupFailed {
             webView?.load(URLRequest(url: URL(string: "http://127.0.0.1:47321/?model=qwen3.6:35b-coding")!))
             heavyPanel?.close()
             return
@@ -446,6 +450,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             let code = await runPreparation(heavy: true)
             await MainActor.run {
                 heavyBusy = false
+                heavySetupFailed = code != 0
                 heavyComplete = false // Exit status alone never establishes inventory.
                 heavyAction?.isEnabled = true
                 heavyProgress?.stopAnimation(nil)
