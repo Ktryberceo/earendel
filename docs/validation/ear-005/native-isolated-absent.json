@@ -1,0 +1,20 @@
+{
+  "availability": {
+    "model": "qwen3.6:35b-coding",
+    "state": "absent",
+    "installed": false,
+    "busy": false,
+    "download_bytes": 22621314381,
+    "reserve_bytes": 5000000000,
+    "required_free_bytes": 27621314381,
+    "size_source": "https://registry.ollama.ai/v2/library/qwen3.6/manifests/35b-coding",
+    "free_bytes": 257360302080
+  },
+  "completion_status": 409,
+  "before": {
+    "tasks": []
+  },
+  "after": {
+    "tasks": []
+  }
+}

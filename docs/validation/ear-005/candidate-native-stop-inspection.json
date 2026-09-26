@@ -1,0 +1,491 @@
+{
+  "run_id": "7210110c8ab84f4b8a6ebc8955054f31",
+  "profile": "extended",
+  "state": "cancelled",
+  "counts": {
+    "passed": 11,
+    "cancelled": 37
+  },
+  "elapsed_ms": 51800.444,
+  "cleanup": "released",
+  "configuration": {
+    "app_version": "0.1.19",
+    "build": "8397bc959deb818c1723d7aee038916a2329a86be12d39cc25093acfcbd6cb59",
+    "runtime": "python",
+    "python_version": "3.12.14",
+    "os_version": "27.0",
+    "context_tokens": 32768
+  },
+  "comparison": {
+    "architecture": "arm64",
+    "cpu_count": 12,
+    "physical_memory_bytes": 68719476736,
+    "ollama_version": "0.34.4",
+    "model_digests": {
+      "qwen3.5:9b": "6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7",
+      "qwen3.8:27b": "22130167c4c20e20c7b71454612966ca8e8171e9b3cc8ab6ce8aa6cbfec79643"
+    }
+  },
+  "plan": {
+    "total_cases": 48,
+    "repetitions": 3,
+    "timeout_sum_seconds": 2550,
+    "idle_seconds": [
+      30,
+      90,
+      180
+    ],
+    "suite_sha256": "f0cf1628765cb813cfa7ab4ad5ad4041865914ef1c12016e0d081fca6fd1d5f6"
+  },
+  "export_sha256": "9f5f89258ef27b8e4e2ac4ab14ce699b4c981182f045a5b2cf61610a1a76ed96",
+  "events": 135,
+  "terminal_requests": 15,
+  "resource_samples": 23,
+  "artifact_checks": [
+    {
+      "case": "harmless-tool-r1",
+      "bytes": 12,
+      "sha256": "eea37a30df069b79f75f821a8830286eac42a1c9fc62bf54715bf9822b30250d"
+    },
+    {
+      "case": "pdf-r1",
+      "bytes": 802,
+      "sha256": "48990bae1e5ebc34da5407b2e3d701eb6eb9dd71c09579eebb9f5e206648c6ac"
+    },
+    {
+      "case": "csv-r1",
+      "bytes": 25,
+      "sha256": "994ab191e15c4313f16b3509166030e26cb062d1bc2c9468a3af18f0a8835e49"
+    }
+  ],
+  "timing_groups": [
+    {
+      "case_id": "arithmetic",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 1295.434
+        }
+      ],
+      "n": 1,
+      "median_ms": 1295.434,
+      "min_ms": 1295.434,
+      "max_ms": 1295.434,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "extraction",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 2201.568
+        }
+      ],
+      "n": 1,
+      "median_ms": 2201.568,
+      "min_ms": 2201.568,
+      "max_ms": 2201.568,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "context-setup",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 1287.192
+        }
+      ],
+      "n": 1,
+      "median_ms": 1287.192,
+      "min_ms": 1287.192,
+      "max_ms": 1287.192,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "context-followup",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 682.152
+        }
+      ],
+      "n": 1,
+      "median_ms": 682.152,
+      "min_ms": 682.152,
+      "max_ms": 682.152,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "short",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 1284.821
+        }
+      ],
+      "n": 1,
+      "median_ms": 1284.821,
+      "min_ms": 1284.821,
+      "max_ms": 1284.821,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "long",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 3557.484
+        }
+      ],
+      "n": 1,
+      "median_ms": 3557.484,
+      "min_ms": 3557.484,
+      "max_ms": 3557.484,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "harmless-tool",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 5622.292
+        }
+      ],
+      "n": 1,
+      "median_ms": 5622.292,
+      "min_ms": 5622.292,
+      "max_ms": 5622.292,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "pdf",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 5626.451
+        }
+      ],
+      "n": 1,
+      "median_ms": 5626.451,
+      "min_ms": 5626.451,
+      "max_ms": 5626.451,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "csv",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 5607.961
+        }
+      ],
+      "n": 1,
+      "median_ms": 5607.961,
+      "min_ms": 5607.961,
+      "max_ms": 5607.961,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "image",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 1319.357
+        }
+      ],
+      "n": 1,
+      "median_ms": 1319.357,
+      "min_ms": 1319.357,
+      "max_ms": 1319.357,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "medium",
+      "model": "qwen3.8:27b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 13678.894
+        }
+      ],
+      "n": 1,
+      "median_ms": 13678.894,
+      "min_ms": 13678.894,
+      "max_ms": 13678.894,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "light-return",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 9558.487
+        }
+      ],
+      "n": 1,
+      "median_ms": 9558.487,
+      "min_ms": 9558.487,
+      "max_ms": 9558.487,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "cancel",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "recovery",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "idle-residency",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 30,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "idle-recovery",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "arithmetic",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "extraction",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "context-setup",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "context-followup",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "short",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "long",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "harmless-tool",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "pdf",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "csv",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "image",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "medium",
+      "model": "qwen3.8:27b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "idle-residency",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 90,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "idle-residency",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 180,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    }
+  ],
+  "idle_observations": [
+    {
+      "id": "idle-residency-r1",
+      "elapsed_ms": null,
+      "evidence": {},
+      "samples": []
+    },
+    {
+      "id": "idle-residency-r2",
+      "elapsed_ms": null,
+      "evidence": {},
+      "samples": []
+    },
+    {
+      "id": "idle-residency-r3",
+      "elapsed_ms": null,
+      "evidence": {},
+      "samples": []
+    }
+  ]
+}

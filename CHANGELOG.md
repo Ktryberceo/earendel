@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.1.19 — EAR-005 candidate (not yet delivered)
+## 0.1.19 — 2026-09-26 · EAR-005 completed
 
 - Arc Heavy availability beside the model selector and access to the existing optional download panel.
 - Observed inventory/residency, manifest-based download size with explicit disk margin, per-part progress, process ownership and interruption/retry.
 - Missing or unobservable Heavy is refused before provider dispatch; no automatic selection or load after installation.
-- Local/final-package acceptance remains required; 0.1.18 is the distributed baseline until documented closure.
+- Delivered signed/notarized after 101 host/final-bundled tests, native Heavy partial/cached pull/Stop/retry and real inventory, 48/48 extended, 15/15 quick, native Medium/Light/PDF/download/Stop/recovery and post-use integrity. Personal models and 0.1.18 preserved; known layout and receiving-Mac limits remain. [Release evidence](docs/release-0.1.19.md).
 
 ## 0.1.18 — 2026-09-26 · EAR-004 completed
 
