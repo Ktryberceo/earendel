@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — EAR-006 evaluation, 2026-09-28
+
+- Add a frozen 40-case synthetic corpus, development/reserved split, repeated production-backend driver and comparative evidence.
+- Retain an unshipped file-format contract prototype: explicit document content no longer overrides the preceding requested output format. Targeted tests pass, but exact TXT content still fails the fixed backend gate after two attempts. No release or native/package acceptance is claimed; 0.1.19 remains current. [Evaluation and limits](docs/validation/ear-006/observations.md).
+
 ## 0.1.19 — 2026-09-26 · EAR-005 completed
 
 - Arc Heavy availability beside the model selector and access to the existing optional download panel.

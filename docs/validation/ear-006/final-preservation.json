@@ -1,0 +1,16 @@
+{
+  "checked_at_utc": "2026-09-27T23:15:17.711275+00:00",
+  "provider_tasks_empty": true,
+  "baseline_filter_restored_exactly": true,
+  "original_listener_revision_unchanged": "444e683e1ca8e3ba3d28b05d045372950acf471f6f88c9bf962587ec5a637fdb",
+  "model_runtime_comparison_unchanged": true,
+  "frozen_inputs_unchanged": true,
+  "distributed_zip_sha256": "467ea8b2887518b4789633a0d109999da2ce876d6afeff9d077f13d62172e6bd",
+  "evaluation_processes": [],
+  "original_docker_ollama_app_pids_present": [
+    "1304",
+    "49368",
+    "46694"
+  ],
+  "retained_prototype_matches_candidate_1": true
+}

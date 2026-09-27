@@ -24,9 +24,9 @@ This is the product direction, not a claim that all of these capabilities or off
 | Baseline artifact | `dist/ear-005-release/Earendel-0.1.19.zip`; SHA-256 `467ea8b2887518b4789633a0d109999da2ce876d6afeff9d077f13d62172e6bd`; 0.1.18 and all previous ZIPs preserved |
 | Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14–0.1.19 receiving-Mac verification pending** |
 | Known priorities | EAR-005 completed; next only EAR-006 measured behavior evaluation. Keep native UI and receiving-Mac evidence distinct from backend results |
-| Active implementation task | **EAR-006** — measured behavior evaluation; baseline/protocol phase |
+| Active implementation task | **EAR-006** — incomplete; two-attempt development gate failed, no candidate delivered |
 | Owner / branch for active task | Codex session `01a0e505-1649-7011-85bc-d9a85995ad92` / `codex/ear-006-measured-behavior`, 2026-09-28 |
-| Next task | **EAR-006 only — measured model behavior evaluation**, in progress |
+| Next task | **EAR-006 only** — clarify exact-content evaluation prospectively, establish a new baseline and resume the unchanged acceptance gates |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
 **Delivery exception, 2026-09-25:** after the failed native gate and its reproduction on 0.1.14 were reported, the user explicitly requested “consegna la nuova versione”. Deliver the unchanged signed/notarized 0.1.15 ZIP with this limitation disclosed. This authorizes delivery, not a false PASS or EAR-002 completion. Normal release gates remain mandatory for subsequent releases. **Superseded by 0.1.16:** the reproduced empty-response and first-action PDF gates passed before delivery; see the closure evidence above.
@@ -72,7 +72,7 @@ A task is bounded by an outcome, not a guaranteed number of hours. One session t
 | 3 · **EAR-003** | delivered · 2026-09-25 | Start/stop a quick portable “Verifica Earendel” check and obtain a report | 87 host/final-bundled tests; real native-started 15/15 quick run, partial/final export, scoped Stop, busy refusal, typing interruption and visible recovery; PDF/download/replay and post-use integrity passed. [Evidence](docs/validation/ear-003/observations.md), [0.1.17 delivery](docs/release-0.1.17.md); layout limitation and receiving-Mac checks separate | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 4 · **EAR-004** | delivered · 2026-09-26 | Run a bounded extended verification profile and collect comparable evidence | 94 host/final-bundled tests; native-started 48/48 extended and 15/15 quick, raw resource/timing/artifact inspection, native Stop/typing/recovery/report/PDF/download and post-use integrity/Gatekeeper. [Evidence](docs/validation/ear-004/observations.md), [0.1.18 delivery](docs/release-0.1.18.md); layout and receiving-Mac limits remain | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 5 · **EAR-005** | delivered · 2026-09-26 | Discover and download optional Heavy directly from the model area | 101 host/final-bundled tests; native isolated real partial/cached pull, duplicate refusal, Stop/retry, actual inventory/no preload; 48/48 extended, 15/15 quick; native chat/PDF/Stop/download and post-use integrity. [Evidence](docs/validation/ear-005/observations.md), [0.1.19 delivery](docs/release-0.1.19.md); full network transfer and receiving-Mac evidence separate | [Heavy discovery](docs/reliability-plan.md#heavy-discovery) |
-| 6 · **EAR-006** | in_progress · 2026-09-28 | Improve one measured behavior using instructions/examples or tool logic, backed by comparative evaluation | Versioned representative cases plus unseen variants; repeated before/after measurements; a concrete improvement without regressions on required cases; no fine-tuning | [Model behavior evaluation](docs/reliability-plan.md#model-behavior-evaluation-ear-006) |
+| 6 · **EAR-006** | in_progress · 2026-09-28 · gate failed | Improve one measured behavior using instructions/examples or tool logic, backed by comparative evaluation | 40 frozen cases (30 development / 10 reserved); baseline 81/90, two candidates 84/90; PDF 0/3 → 3/3, TXT content 0/3, 81 previously passing repetitions preserved. 102 host tests; no promotion, reserved/native/package gates pending. [Evidence](docs/validation/ear-006/observations.md) | [Model behavior evaluation](docs/reliability-plan.md#model-behavior-evaluation-ear-006) |
 
 Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 uses EAR-002; EAR-004 extends EAR-003. EAR-005 does not require a model/runtime migration. EAR-006 uses accumulated failures and evaluation infrastructure. No session implements the entire table.
 
@@ -115,12 +115,14 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 - **Delivery:** signed/notarized 0.1.19 after 101 host/external-bundled tests, native-started 48/48 extended and 15/15 quick, native Heavy and Medium/Light/PDF/Stop/recovery/download, unchanged 1,710 bundle files and accepted post-use Gatekeeper. [Evidence](docs/validation/ear-005/observations.md).
 - **Limits:** personal Heavy already existed. Native actual pull/cancel/retry used isolated APFS copies, real partial files and cached completion; no claim of a full 22.62 GB network transfer. Personal models, shared services, Applications and prior ZIPs preserved. Known layout and receiving-Mac limitations remain.
 
-### Next-session card — EAR-006 only
+### Active task card — EAR-006 only
 
-- **Goal:** improve one measured model behavior using instructions/examples or tool logic, backed by comparative evaluation; see [specification](docs/reliability-plan.md#model-behavior-evaluation-ear-006).
-- **Owner/start:** Codex session `01a0e505-1649-7011-85bc-d9a85995ad92`, branch `codex/ear-006-measured-behavior`, 2026-09-28. Git/process inventory read; pre-existing changes preserved. Protocol and initial baseline precede selection of one defect.
-- **Acceptance:** versioned representative cases and unseen variants, repeated before/after measurements, one concrete improvement with required regressions.
-- **Excluded:** fine-tuning, runtime migration, updater and unrelated features. Preserve 0.1.19 and final-ZIP gates; receiving-Mac evidence remains separate.
+- **Goal:** improve one measured behavior using application/tool contracts or instructions/examples, backed by comparative evaluation; [specification](docs/reliability-plan.md#model-behavior-evaluation-ear-006).
+- **Owner:** Codex session `01a0e505-1649-7011-85bc-d9a85995ad92`, branch `codex/ear-006-measured-behavior`, 2026-09-28. Session execution closed; no live evaluation process retained. Pre-existing changes preserved.
+- **Result:** 40 frozen cases; 30 development cases × 3 repetitions. Baseline 81/90; both candidates 84/90. The output-format contract repairs PDF 3/3 but TXT fails the frozen exact-content oracle 3/3. No regression in 81 previously passing repetitions; independent Markdown failure remains. 102 host tests pass. Two-attempt limit reached; no PASS/promotion. [Detailed evidence](docs/validation/ear-006/observations.md), [all comparative outcomes](docs/validation/ear-006/comparison.json).
+- **Retained work:** unshipped output-format contract prototype, targeted regression test, versioned 30/10 fixtures, repeatable driver and strict protocol. The ineffective instruction attempt is preserved in history/evidence but removed from the working prototype. Shared filter restored to baseline.
+- **Remaining:** resolve literal-content/terminal-punctuation ambiguity prospectively with a new version and fresh repeated baseline, never relabel v1 failures or weaken thresholds. Then required reserved comparison, native regressions and final-ZIP gates. Reserved v1 cases remain unused. Repeat quick and extended before delivery because an initial resource-release failure occurred; its cause is not established. Establish the exact package/live listener for native evidence, since the running listener was older than 0.1.19.
+- **Excluded:** fine-tuning, model substitution, runtime migration, RAG, updater and unrelated features. 0.1.19 and older ZIPs, Applications, personal data/models and shared services preserved. No new release delivered; known layout and receiving-Mac limits remain.
 
 ## Deferred backlog — not concurrent work
 
@@ -187,12 +189,12 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 | Field | Latest record |
 |---|---|
-| Date / scope | 2026-09-26 — **EAR-005 delivered**, optional Heavy discovery only |
-| Result | Model-area discovery, truthful inventory/residency and existing optional download with real progress/Stop/retry; [evidence](docs/validation/ear-005/observations.md) |
-| Runtime change / new release | **0.1.19 delivered**, app source `0351b67`, after all local gates; no runtime migration. Applications and 0.1.18/older ZIPs preserved |
-| Validation | 101 host/external-bundled tests; native Heavy partial/cached pull, duplicate refusal, actual inventory/no preload; native-started 48/48 extended and 15/15 quick; visible Medium/Light/PDF/download/Stop/recovery; post-use signature/ticket/Gatekeeper and 1,710 unchanged files |
-| Limits / remaining evidence | Isolated partial/cached pull is not a full network download. Known blank-window/preview-until-resize remains unfixed; receiving-Mac acceptance pending separately |
-| Owner / branch | No active owner; closure Codex / `codex/ear-005-heavy-discovery`; unrelated pre-existing changes preserved |
-| Next action | **EAR-006 only** — measured model behavior evaluation; ready, not started |
+| Date / scope | 2026-09-28 — **EAR-006 incomplete**, one measured file-output behavior |
+| Result | Frozen 40-case protocol; baseline 81/90, two candidates 84/90. PDF repaired in backend 3/3; TXT literal-content gate failed 3/3. Two-attempt stop condition reached; [evidence](docs/validation/ear-006/observations.md) |
+| Runtime change / new release | **No new release**. 0.1.19 remains distributed, ZIP/hash unchanged. Shared filter restored; unshipped contract prototype retained on branch, ineffective instruction removed |
+| Validation | 101 baseline / 102 prototype host tests; diagnostic backend quick 15/15; all before/after attempts and actual synthetic artifacts retained. 81 previously passing repetitions preserved; reserved/native/final-package gates not completed |
+| Limits / remaining evidence | Initial resource_release_failed retained, cause unknown. TXT terminal-period ambiguity needs prospective clarification and fresh baseline. Markdown remains failed; known blank-window/preview and receiving-Mac evidence remain open. Running older listener must not be mistaken for 0.1.19 |
+| Owner / branch | Codex / `codex/ear-006-measured-behavior`; task retained, session execution closed; no evaluation process left running |
+| Next action | **EAR-006 only** — resolve exact-content evaluation prospectively, rerun a fresh baseline and complete its unchanged comparison/native/package gates; do not start a deferred task |
 
 Future session closure replaces this compact handoff and updates the relevant task row; detailed test history stays in release/validation evidence. Git history preserves prior roadmap checkpoints.

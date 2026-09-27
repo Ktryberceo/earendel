@@ -6,7 +6,6 @@ FILE_FAILURE = 'Non sono riuscito a creare un allegato verificato. Nessun file Ã
 FILE_INSTRUCTION = (
     'Questa richiesta richiede un allegato reale. Chiama write_file adesso con il contenuto completo '
     'richiesto e un nome con estensione {suffix}. Usa il contesto della conversazione. '
-    'Se il contenuto e richiesto esattamente, preserva testo, spazi e punteggiatura senza aggiunte o omissioni. '
     'Non sostituire lo strumento con istruzioni o dichiarazioni di successo. '
     'Il salvataggio sul Mac avviene solo quando la persona usa Scarica.'
 )
