@@ -1,6 +1,6 @@
 # Earendel — authoritative product roadmap
 
-Updated: 2026-09-26. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
+Updated: 2026-09-28. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
 
 ## Product purpose — autonomy when the network disappears
 
@@ -24,14 +24,16 @@ This is the product direction, not a claim that all of these capabilities or off
 | Baseline artifact | `dist/ear-005-release/Earendel-0.1.19.zip`; SHA-256 `467ea8b2887518b4789633a0d109999da2ce876d6afeff9d077f13d62172e6bd`; 0.1.18 and all previous ZIPs preserved |
 | Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14–0.1.19 receiving-Mac verification pending** |
 | Known priorities | EAR-005 completed; next only EAR-006 measured behavior evaluation. Keep native UI and receiving-Mac evidence distinct from backend results |
-| Active implementation task | None; EAR-005 delivered |
-| Owner / branch for active task | None; closure Codex / `codex/ear-005-heavy-discovery`, 2026-09-26 |
-| Next task | **EAR-006 only — measured model behavior evaluation**, ready, not started |
+| Active implementation task | **EAR-006** — measured behavior evaluation; baseline/protocol phase |
+| Owner / branch for active task | Codex session `01a0e505-1649-7011-85bc-d9a85995ad92` / `codex/ear-006-measured-behavior`, 2026-09-28 |
+| Next task | **EAR-006 only — measured model behavior evaluation**, in progress |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
 **Delivery exception, 2026-09-25:** after the failed native gate and its reproduction on 0.1.14 were reported, the user explicitly requested “consegna la nuova versione”. Deliver the unchanged signed/notarized 0.1.15 ZIP with this limitation disclosed. This authorizes delivery, not a false PASS or EAR-002 completion. Normal release gates remain mandatory for subsequent releases. **Superseded by 0.1.16:** the reproduced empty-response and first-action PDF gates passed before delivery; see the closure evidence above.
 
 Do not confuse repository HEAD with a distributed release. The baseline stays here until a replacement artifact passes its release gates and is delivered. Preserve prior ZIPs and evidence. Application rollback alone may not reverse a data migration; any migration requires a separate compatibility/recovery plan.
+
+**User feedback, 2026-09-28:** “ho visto funziona”. General confirmation of use only; it does not establish every gate, another-Mac acceptance or the cause of the earlier screenshot 500.
 
 ## Document authority
 
@@ -70,7 +72,7 @@ A task is bounded by an outcome, not a guaranteed number of hours. One session t
 | 3 · **EAR-003** | delivered · 2026-09-25 | Start/stop a quick portable “Verifica Earendel” check and obtain a report | 87 host/final-bundled tests; real native-started 15/15 quick run, partial/final export, scoped Stop, busy refusal, typing interruption and visible recovery; PDF/download/replay and post-use integrity passed. [Evidence](docs/validation/ear-003/observations.md), [0.1.17 delivery](docs/release-0.1.17.md); layout limitation and receiving-Mac checks separate | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 4 · **EAR-004** | delivered · 2026-09-26 | Run a bounded extended verification profile and collect comparable evidence | 94 host/final-bundled tests; native-started 48/48 extended and 15/15 quick, raw resource/timing/artifact inspection, native Stop/typing/recovery/report/PDF/download and post-use integrity/Gatekeeper. [Evidence](docs/validation/ear-004/observations.md), [0.1.18 delivery](docs/release-0.1.18.md); layout and receiving-Mac limits remain | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 5 · **EAR-005** | delivered · 2026-09-26 | Discover and download optional Heavy directly from the model area | 101 host/final-bundled tests; native isolated real partial/cached pull, duplicate refusal, Stop/retry, actual inventory/no preload; 48/48 extended, 15/15 quick; native chat/PDF/Stop/download and post-use integrity. [Evidence](docs/validation/ear-005/observations.md), [0.1.19 delivery](docs/release-0.1.19.md); full network transfer and receiving-Mac evidence separate | [Heavy discovery](docs/reliability-plan.md#heavy-discovery) |
-| 6 · **EAR-006** | ready | Improve one measured behavior using instructions/examples or tool logic, backed by comparative evaluation | Versioned representative cases plus unseen variants; repeated before/after measurements; a concrete improvement without regressions on required cases; no fine-tuning | [Model behavior evaluation](docs/reliability-plan.md#model-behavior-evaluation-ear-006) |
+| 6 · **EAR-006** | in_progress · 2026-09-28 | Improve one measured behavior using instructions/examples or tool logic, backed by comparative evaluation | Versioned representative cases plus unseen variants; repeated before/after measurements; a concrete improvement without regressions on required cases; no fine-tuning | [Model behavior evaluation](docs/reliability-plan.md#model-behavior-evaluation-ear-006) |
 
 Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 uses EAR-002; EAR-004 extends EAR-003. EAR-005 does not require a model/runtime migration. EAR-006 uses accumulated failures and evaluation infrastructure. No session implements the entire table.
 
@@ -116,7 +118,7 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 ### Next-session card — EAR-006 only
 
 - **Goal:** improve one measured model behavior using instructions/examples or tool logic, backed by comparative evaluation; see [specification](docs/reliability-plan.md#model-behavior-evaluation-ear-006).
-- **Start:** inspect Git/processes and claim one owner/dedicated branch. EAR-006 is ready, not started; this closure does not begin it.
+- **Owner/start:** Codex session `01a0e505-1649-7011-85bc-d9a85995ad92`, branch `codex/ear-006-measured-behavior`, 2026-09-28. Git/process inventory read; pre-existing changes preserved. Protocol and initial baseline precede selection of one defect.
 - **Acceptance:** versioned representative cases and unseen variants, repeated before/after measurements, one concrete improvement with required regressions.
 - **Excluded:** fine-tuning, runtime migration, updater and unrelated features. Preserve 0.1.19 and final-ZIP gates; receiving-Mac evidence remains separate.
 
