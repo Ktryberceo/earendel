@@ -54,6 +54,23 @@ class IntentTests(unittest.TestCase):
         self.assertEqual(contract.requested_file(follow)['suffix'], '.pdf')
         self.assertIsNone(contract.requested_file(body('Sì.')))
 
+    def test_output_format_is_not_taken_from_explicit_document_content(self):
+        cases = [
+            ('Crea un PDF chiamato formati.pdf con il testo: CSV e JSON.', '.pdf'),
+            ('Crea un file TXT chiamato formati.txt contenente PDF CSV JSON.', '.txt'),
+            ('Converti JSON in PDF con questo testo: file CSV.', '.pdf'),
+            ('Create a PDF with the text: a JSON example.', '.pdf'),
+            ('Create a TXT file containing a discussion of PDF.', '.txt'),
+            ('Crea un JSON contenente una stringa sul formato PDF.', '.json'),
+        ]
+        for prompt, suffix in cases:
+            with self.subTest(prompt=prompt):
+                request = body(prompt)
+                self.assertEqual(contract.requested_file(request)['suffix'], suffix)
+                reasoning.apply_request(request)
+                self.assertEqual(request['tool_ids'], ['write_file'])
+                self.assertIn('estensione ' + suffix, request['messages'][0]['content'])
+
     def test_discussion_negation_quoted_and_existing_file_are_not_actions(self):
         for prompt in ['Come creare un PDF?', 'Spiegami come creare un PDF.', 'Non creare un PDF.',
                        'Non voglio un PDF, descrivilo qui.', 'How do I create a PDF?',

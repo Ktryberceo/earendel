@@ -1,0 +1,7 @@
+# EAR-006 hypothesis 2 — literal content preservation
+
+Candidate 1's contract change repairs format selection: PDF passes all three repetitions, and TXT produces a real .txt artifact, but its exact-content oracle fails all three times. Authenticated retrieval confirms 12 bytes `PDF CSV JSON`, SHA-256 `536810a2f38c560ca57ca58f344db33fdf65d5086e7bd807bf375e9b9ffe10ae`; the frozen oracle requires the trailing period as a thirteenth byte. It is not a full candidate PASS. Markdown still fails independently.
+
+Second and final attempt permitted by protocol v1: retain the format contract and add one concise, general file instruction to preserve explicitly requested literal text, whitespace and punctuation. No special cases for fixture names, marker values, model parameters or tools. Compare against candidate 1 and the original baseline. All frozen prompts, oracles and 3/3/no-regression requirements remain unchanged.
+
+The unquoted terminal-period wording can be interpreted ambiguously; this experiment must not be used to prove the model is always wrong about such punctuation. It must also not change expected bytes, forgive mismatches, or add fixture-specific exceptions to gain a PASS. Existing exact-token file requests remain mandatory regressions. If this attempt fails the fixed gate, retain the failed result and stop without promotion; any future corpus clarification needs a new version and new baseline, not retrospective relabelling of v1.

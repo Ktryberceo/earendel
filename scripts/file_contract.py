@@ -6,10 +6,14 @@ FILE_FAILURE = 'Non sono riuscito a creare un allegato verificato. Nessun file Ã
 FILE_INSTRUCTION = (
     'Questa richiesta richiede un allegato reale. Chiama write_file adesso con il contenuto completo '
     'richiesto e un nome con estensione {suffix}. Usa il contesto della conversazione. '
+    'Se il contenuto e richiesto esattamente, preserva testo, spazi e punteggiatura senza aggiunte o omissioni. '
     'Non sostituire lo strumento con istruzioni o dichiarazioni di successo. '
     'Il salvataggio sul Mac avviene solo quando la persona usa Scarica.'
 )
 _FORMAT = re.compile(r'\b(pdf|csv|txt|md|json|html|docx|xlsx|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b', re.I)
+_CONTENT_START = re.compile(
+    r'\b(?:contenente|contenenti|containing|con\s+(?:(?:il|questo|seguente)\s+)?testo|'
+    r'with\s+(?:(?:the|this|following)\s+)?text)\b', re.I)
 _ACTION = re.compile(
     r'\b(?:crea(?:re|rmi|mi|lo)?|genera(?:re|rmi|mi|lo)?|prepara(?:re|rmi|mi|lo)?|fammi|farmi|fai|fallo|'
     r'salva(?:re|rmi|mi|lo)?|esporta(?:re|rmi|mi|lo)?|converti(?:re|mi|lo)?|trasforma(?:re|mi|lo)?|'
@@ -48,7 +52,10 @@ def requested_file(body):
         r'(?:istruzioni|instructions|tutorial)\b', '', intent, flags=re.I)
     if _DISCUSSION.search(intent) or not _ACTION.search(intent):
         return None
-    formats = _FORMAT.findall(intent)
+    # An explicitly introduced document payload is data: its format words do
+    # not override the output format in the preceding creation request.
+    request_clause = _CONTENT_START.split(intent, maxsplit=1)[0]
+    formats = _FORMAT.findall(request_clause)
     suffix = '.' + formats[-1].lower() if formats else ''
     if not suffix and re.search(r'\b(?:salvalo|esportalo|crealo|fallo|save it|export it|create it)\b', intent, re.I):
         for message in reversed(messages):

@@ -1,0 +1,7 @@
+# EAR-006 hypothesis 1 — declared output format vs document content
+
+Frozen protocol: `4f3d553`. Initial full development campaign reproduced both `pdf-technical` and `txt-technical` failures on all three repetitions (0/6 correct artifacts). Static contract inspection independently yields `.json` for both despite their explicitly requested PDF/TXT output. The current selector scans the entire message and selects its last format word, including the document payload. The Markdown case also failed three times, but its selected suffix is already `.md`; it is a separate observed limitation and is not the treatment.
+
+Single factor: when the user explicitly introduces document content with a containing/text clause, infer output format from the preceding request clause. Keep the existing intent/negation/discussion guards, tools, model artifacts, generation parameters, instructions, follow-up handling and file verification unchanged. No prompt examples, model/routing change or runner modification.
+
+Expected observable change: real PDF/TXT artifacts from requests whose payload mentions other formats, verified by actual receipts, bytes/content and replay. Acceptance remains the protocol's 3/3 for each affected case, >=30 percentage point family gain, all previously passing mandatory cases preserved, then untouched reserved variants. No claim that this repairs the independent Markdown failure or the earlier transient resource-release failure.
