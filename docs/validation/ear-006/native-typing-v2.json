@@ -1,0 +1,12 @@
+{
+  "run_id": "0c405c36ae96497a8b9e90400c8ed7b8",
+  "state": "cancelled",
+  "counts": {
+    "passed": 6,
+    "cancelled": 9
+  },
+  "cleanup": "released",
+  "cancellation_reason": "user_activity",
+  "native_typing": true,
+  "subsequent_visible_reply": "INTERVENTO-006"
+}

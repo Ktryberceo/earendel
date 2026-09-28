@@ -1,0 +1,21 @@
+{
+  "state": "cancelled",
+  "counts": {
+    "passed": 4,
+    "cancelled": 11
+  },
+  "cleanup": "released",
+  "members": [
+    "diagnostics/events.json",
+    "diagnostics/requests.json",
+    "diagnostics/summary.json",
+    "diagnostics/events.csv",
+    "diagnostics/LEGGIMI.txt",
+    "report.json",
+    "cases.csv",
+    "LEGGIMI.txt"
+  ],
+  "sha256": "fa1439bbe7aba8360b47d4345474997f5237c546f758fbbea1f4b188a019c1b0",
+  "native_export_verified": true,
+  "events_allowlisted_and_correlated": true
+}

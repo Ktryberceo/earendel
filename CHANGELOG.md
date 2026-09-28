@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased — EAR-006 candidate 0.1.20, 2026-09-28
+## 0.1.20 — 2026-09-28 · EAR-006 completed
 
 - Keep the requested output format when explicitly introduced document content mentions other formats.
 - Store the same fallback MIME type as the file receipt when an extension has no registered media type; fixes valid Markdown attachments rejected by verification.
-- Add frozen v1/v2 synthetic corpora and repeated development/reserved production-backend evaluation. Preserve the failed v1 trials and fresh v2 baseline; candidate release gates are in progress. 0.1.19 remains distributed until completion.
+- Frozen v2 comparisons: development 81/90 → 90/90 and reserved 18/30 → 30/30, no regression or model/parameter change; failed v1 trials preserved.
+- Delivered signed/notarized after 103 host/final-bundled tests, native PDF/Markdown/Cancel/Save/Medium/Stop/typing recovery, quick 15/15, extended 48/48 and unchanged post-use bundle with accepted Gatekeeper. Prior ZIPs preserved; receiving-Mac and historical layout limits remain separate. [Release evidence](docs/release-0.1.20.md).
 
 ## 0.1.19 — 2026-09-26 · EAR-005 completed
 

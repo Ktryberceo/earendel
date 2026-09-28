@@ -26,6 +26,10 @@ Exact-calculation results update both saved content and the structured output di
 
 Next task and scope: [ROADMAP.md](ROADMAP.md). Supporting technical requirements: [Reliability specification](docs/reliability-plan.md). Runtime diagnostics and first-action PDF verification are implemented; current delivery evidence is linked from the roadmap. Updates remain manual ZIP replacement.
 
+## File attachments in 0.1.20
+
+Explicit document content can mention PDF, CSV or JSON without changing the requested output format. Valid Markdown attachments are accepted even when the runtime has no MIME entry for the extension. The app verifies the actual attachment before reporting success; **Scarica** opens a destination chooser, and saving to the Mac remains your explicit action. [Measured results and release limits](docs/release-0.1.20.md).
+
 ## Portable verification
 
 Choose **Earendel → Verifica Earendel…**, select **Rapido** or **Esteso**, then **Avvia verifica**. The native panel shows the active case, progress, elapsed time and **Stop**. **Mostra report** and **Esporta report…** work for final and partial results. The quick suite has a ten-minute maximum dispatch budget; the extended suite repeats the cases three times with 30/90/180-second idle periods and recovery, within a sixty-minute maximum. Each run uses synthetic fixtures and its own archived test chat/workspace, and compares actual structured results and file bytes. No Accessibility permission or automatic remote upload is needed.
@@ -146,7 +150,7 @@ Remote access comes in a later version.
 
 ### Diagnostica runtime locale
 
-Disponibile nella **0.1.18**: diagnostica EAR-002 e profili rapido/esteso **Verifica Earendel**. L’esteso ripete i casi tre volte, osserva inattività/ripresa e produce tempi e campioni confrontabili per caso/modello, entro un budget massimo di 60 minuti senza riempirlo artificialmente. Controlli backend con fixture sintetiche, Stop e report locale anche parziale; chat, PDF alla prima richiesta e download verificati separatamente nel pacchetto finale. Rimane il limite della finestra talvolta vuota fino al ridimensionamento; verifica su un altro Mac ancora da eseguire. Prove: [release 0.1.18](docs/release-0.1.18.md), [ROADMAP.md](ROADMAP.md).
+Disponibile nella **0.1.20**: diagnostica EAR-002 e profili rapido/esteso **Verifica Earendel**. L’esteso ripete i casi tre volte, osserva inattività/ripresa e produce tempi e campioni confrontabili per caso/modello, entro un budget massimo di 60 minuti senza riempirlo artificialmente. Controlli backend con fixture sintetiche, Stop e report locale anche parziale; chat, PDF alla prima richiesta e download verificati separatamente nel pacchetto finale. Apertura e anteprima verificate localmente senza ridimensionamento; la precedente anomalia sporadica non è dichiarata risolta e la verifica su un altro Mac resta separata. Prove: [release 0.1.20](docs/release-0.1.20.md), [ROADMAP.md](ROADMAP.md).
 
 Dal menu **Earendel → Esporta diagnostica runtime (24 ore)…** scegli dove salvare un archivio ZIP, anche durante una richiesta o quando la chat non è disponibile. Annullare la finestra non crea file. Il salvataggio riuscito è confermato dall'app; in caso di errore scegli una cartella scrivibile e riprova.
 
