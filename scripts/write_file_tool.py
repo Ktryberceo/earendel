@@ -159,7 +159,7 @@ async def store(name: str, payload: bytes, user) -> str:
             data={},
             meta={
                 "name": name,
-                "content_type": mimetypes.guess_type(name)[0],
+                "content_type": mimetypes.guess_type(name)[0] or "application/octet-stream",
                 "size": len(payload),
             },
         ),

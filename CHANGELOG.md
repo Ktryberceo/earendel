@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased — EAR-006 evaluation, 2026-09-28
+## Unreleased — EAR-006 candidate 0.1.20, 2026-09-28
 
-- Add a frozen 40-case synthetic corpus, development/reserved split, repeated production-backend driver and comparative evidence.
-- Retain an unshipped file-format contract prototype: explicit document content no longer overrides the preceding requested output format. Targeted tests pass, but exact TXT content still fails the fixed backend gate after two attempts. No release or native/package acceptance is claimed; 0.1.19 remains current. [Evaluation and limits](docs/validation/ear-006/observations.md).
+- Keep the requested output format when explicitly introduced document content mentions other formats.
+- Store the same fallback MIME type as the file receipt when an extension has no registered media type; fixes valid Markdown attachments rejected by verification.
+- Add frozen v1/v2 synthetic corpora and repeated development/reserved production-backend evaluation. Preserve the failed v1 trials and fresh v2 baseline; candidate release gates are in progress. 0.1.19 remains distributed until completion.
 
 ## 0.1.19 — 2026-09-26 · EAR-005 completed
 

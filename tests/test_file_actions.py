@@ -6,7 +6,8 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock, Mock
+from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import file_contract as contract
@@ -98,6 +99,26 @@ class FileTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         writer.WRITTEN.clear()
         writer.IN_FLIGHT.clear()
+
+    async def test_unknown_mime_matches_stored_metadata_and_receipt(self):
+        # Minimal registries omit Markdown on some Python installations. Exercise
+        # the actual storage path, not a mocked store that hides its metadata.
+        files = ModuleType('open_webui.models.files')
+        files.FileForm = lambda **fields: fields
+        files.Files = Mock(insert_new_file=AsyncMock(return_value=True))
+        provider = ModuleType('open_webui.storage.provider')
+        provider.Storage = Mock(upload_file=Mock(return_value=(b'', '/synthetic/nota.md')))
+        with patch.dict(sys.modules, {'open_webui.models.files': files,
+                                      'open_webui.storage.provider': provider}), \
+                patch.object(writer.mimetypes, 'guess_type', return_value=(None, None)):
+            receipt = json.loads(await writer.Tools().write_file(
+                'nota.md', '# Titolo\n\nTesto.', __user__={'id': 'synthetic'},
+                __metadata__={'message_id': 'synthetic-reply', 'earendel_file_contract': True}))
+        stored = files.Files.insert_new_file.await_args.args[1]
+        self.assertEqual(stored['meta']['content_type'], 'application/octet-stream')
+        self.assertEqual(receipt['file']['content_type'], stored['meta']['content_type'])
+        self.assertEqual(receipt['file']['size'], stored['meta']['size'])
+        self.assertEqual(receipt['sha256'], hashlib.sha256('# Titolo\n\nTesto.'.encode()).hexdigest())
 
     async def test_stream_hides_claim_but_preserves_tool_call(self):
         event = {'choices': [{'delta': {'content': 'Salvato sul Desktop.', 'reasoning_content': 'done',
