@@ -24,7 +24,7 @@ This is the product direction, not a claim that all of these capabilities or off
 | Baseline artifact | `dist/ear-005-release/Earendel-0.1.19.zip`; SHA-256 `467ea8b2887518b4789633a0d109999da2ce876d6afeff9d077f13d62172e6bd`; 0.1.18 and all previous ZIPs preserved |
 | Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14–0.1.19 receiving-Mac verification pending** |
 | Known priorities | EAR-005 completed; next only EAR-006 measured behavior evaluation. Keep native UI and receiving-Mac evidence distinct from backend results |
-| Active implementation task | **EAR-006** — incomplete; two-attempt development gate failed, no candidate delivered |
+| Active implementation task | **EAR-006** — resumed: unambiguous v2 evaluation, file-output stability and release gates |
 | Owner / branch for active task | Codex session `01a0e505-1649-7011-85bc-d9a85995ad92` / `codex/ear-006-measured-behavior`, 2026-09-28 |
 | Next task | **EAR-006 only** — clarify exact-content evaluation prospectively, establish a new baseline and resume the unchanged acceptance gates |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
@@ -34,6 +34,8 @@ This is the product direction, not a claim that all of these capabilities or off
 Do not confuse repository HEAD with a distributed release. The baseline stays here until a replacement artifact passes its release gates and is delivered. Preserve prior ZIPs and evidence. Application rollback alone may not reverse a data migration; any migration requires a separate compatibility/recovery plan.
 
 **User feedback, 2026-09-28:** “ho visto funziona”. General confirmation of use only; it does not establish every gate, another-Mac acceptance or the cause of the earlier screenshot 500.
+
+**User direction, 2026-09-28:** “rendi tutto stabile per favore e dammi una 006 funzionante e stabile”. Resume EAR-006 through verified delivery; supersede the exhausted v1 two-attempt session limit with a prospectively frozen v2 corpus and outcome-based correction. Preserve every v1 failure. Scope remains one reliable file-output behavior plus necessary release regressions; no model/runtime migration, new RAG or updater.
 
 ## Document authority
 
@@ -118,7 +120,7 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 ### Active task card — EAR-006 only
 
 - **Goal:** improve one measured behavior using application/tool contracts or instructions/examples, backed by comparative evaluation; [specification](docs/reliability-plan.md#model-behavior-evaluation-ear-006).
-- **Owner:** Codex session `01a0e505-1649-7011-85bc-d9a85995ad92`, branch `codex/ear-006-measured-behavior`, 2026-09-28. Session execution closed; no live evaluation process retained. Pre-existing changes preserved.
+- **Owner:** Codex session `01a0e505-1649-7011-85bc-d9a85995ad92`, branch `codex/ear-006-measured-behavior`, 2026-09-28. Session resumed on user request; controlled sequential evaluation active. Pre-existing changes preserved.
 - **Result:** 40 frozen cases; 30 development cases × 3 repetitions. Baseline 81/90; both candidates 84/90. The output-format contract repairs PDF 3/3 but TXT fails the frozen exact-content oracle 3/3. No regression in 81 previously passing repetitions; independent Markdown failure remains. 102 host tests pass. Two-attempt limit reached; no PASS/promotion. [Detailed evidence](docs/validation/ear-006/observations.md), [all comparative outcomes](docs/validation/ear-006/comparison.json).
 - **Retained work:** unshipped output-format contract prototype, targeted regression test, versioned 30/10 fixtures, repeatable driver and strict protocol. The ineffective instruction attempt is preserved in history/evidence but removed from the working prototype. Shared filter restored to baseline.
 - **Remaining:** resolve literal-content/terminal-punctuation ambiguity prospectively with a new version and fresh repeated baseline, never relabel v1 failures or weaken thresholds. Then required reserved comparison, native regressions and final-ZIP gates. Reserved v1 cases remain unused. Repeat quick and extended before delivery because an initial resource-release failure occurred; its cause is not established. Establish the exact package/live listener for native evidence, since the running listener was older than 0.1.19.

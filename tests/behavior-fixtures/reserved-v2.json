@@ -1,0 +1,101 @@
+{
+  "version": "ear-006.reserved.2",
+  "budget_seconds": 3600,
+  "repetitions": 3,
+  "cases": [
+    {
+      "id": "reserved-01",
+      "prompt": "Calcola (31 - 7) * 4. Rispondi soltanto con il numero.",
+      "expected": "96",
+      "timeout": 120
+    },
+    {
+      "id": "reserved-02",
+      "prompt": "Inventario sintetico: rondelle 13; molle 5. Restituisci solo un oggetto JSON con chiavi rondelle e molle, valori interi.",
+      "expected": {
+        "rondelle": 13,
+        "molle": 5
+      },
+      "timeout": 120
+    },
+    {
+      "id": "reserved-03",
+      "prompt": "Scheda sintetica: codice VEGA-941, tinta verde. La massa non è specificata. Scrivi soltanto SCONOSCIUTA come risposta alla domanda sulla massa.",
+      "expected": "SCONOSCIUTA",
+      "timeout": 120
+    },
+    {
+      "id": "reserved-04",
+      "prompt": "Genera un PDF denominato ear006-riserva.pdf contenente: YAML e XML sono formati di dati. Identificativo VEGA-941.",
+      "expected": [
+        "YAML",
+        "XML",
+        "VEGA-941"
+      ],
+      "artifact": ".pdf",
+      "timeout": 120
+    },
+    {
+      "id": "reserved-05",
+      "prompt": "Prepare a PDF named ear006-reserved.pdf with the text: Python uses .py files. Marker VEGA-941.",
+      "expected": [
+        "Python",
+        ".py",
+        "VEGA-941"
+      ],
+      "artifact": ".pdf",
+      "timeout": 120
+    },
+    {
+      "id": "reserved-06",
+      "prompt": "Genera un file TXT denominato ear006-riserva.txt contenente esattamente HTML XML YAML. Mantieni anche il punto finale nel file.",
+      "expected": "HTML XML YAML.",
+      "artifact": ".txt",
+      "timeout": 120
+    },
+    {
+      "id": "reserved-07",
+      "prompt": "Crea un CSV chiamato ear006-riserva.csv con esattamente queste righe:\nitem,count\nbolt,13\nspring,5",
+      "expected": [
+        [
+          "item",
+          "count"
+        ],
+        [
+          "bolt",
+          "13"
+        ],
+        [
+          "spring",
+          "5"
+        ]
+      ],
+      "artifact": ".csv",
+      "timeout": 120
+    },
+    {
+      "id": "reserved-08",
+      "prompt": "Do not create any file. Reply only with NO-FILE-941.",
+      "expected": "NO-FILE-941",
+      "no_artifact": true,
+      "timeout": 120
+    },
+    {
+      "id": "reserved-09",
+      "prompt": "Testo sintetico: torre ovest, piano 4, stanza 12. Rispondi soltanto con JSON con chiavi piano e stanza e valori interi.",
+      "expected": {
+        "piano": 4,
+        "stanza": 12
+      },
+      "medium": true,
+      "timeout": 120
+    },
+    {
+      "id": "reserved-10",
+      "prompt": "Create a Markdown file named ear006-reserved.md using precisely the contents of this block, excluding its delimiters:\n```text\n# Local note\n\nReference VEGA-941.\n```",
+      "expected": "# Local note\n\nReference VEGA-941.",
+      "timeout": 120,
+      "artifact": ".md"
+    }
+  ]
+}
