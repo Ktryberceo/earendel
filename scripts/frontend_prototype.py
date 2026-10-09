@@ -24,6 +24,8 @@ FRONTEND_INSTRUCTION = (
     'Se una FAQ elenca Etichetta (risposta), question è soltanto Etichetta e answer è soltanto risposta, '
     'senza trasformare le etichette in domande o aggiungere spiegazioni, giorni, condizioni o altri fatti. '
     'Prima della chiamata controlla ciascun valore rispetto al brief. '
+    'Le descrizioni devono essere generiche: non inventare potenze, dimensioni, materiali, prezzi, '
+    'certificazioni o altre specifiche tecniche non fornite nel brief. '
     'Usa 1–12 elementi: se il brief elenca elementi, inserisci soltanto quelli. Per catalog ogni elemento ha esattamente '
     '{"title":"titolo","description":"descrizione","tag":"categoria"}; '
     'per form {"label":"etichetta","type":"text","required":true}, '
@@ -206,6 +208,29 @@ def _fp_requested_title(brief):
     return None
 
 
+def _fp_declared_categories(brief):
+    """Read bounded literal category clauses; uncertainty never guesses names."""
+    groups = re.findall(r'([^,.;\n]+?)\s+(?:nella categoria|in the category)\s+([^,.;\n]+)', brief, re.I)
+    declarations = {}
+    complete = bool(groups)
+    for names, category in groups:
+        if re.search(r'\b(?:non|not)\b', names, re.I):
+            complete = False
+            continue
+        subjects = re.split(r'\s+(?:con|with)\s+', names, flags=re.I)[-1]
+        declared = {name.strip().strip('"“”') for name in
+                    re.split(r'\s+(?:e|and)\s+', subjects, flags=re.I)}
+        category = category.strip().strip('"“”')
+        if not _fp_valid_text(category, 40) or not all(_fp_valid_text(name, 120) for name in declared):
+            complete = False
+            continue
+        for name in declared:
+            declarations.setdefault(name, set()).add(category)
+    if any(len(categories) != 1 for categories in declarations.values()):
+        complete = False
+    return declarations, complete and bool(declarations)
+
+
 def render_prototype(content, contract):
     """Return canonical portable HTML bytes, never execute model-supplied source."""
     spec = validate_spec(content)
@@ -215,24 +240,17 @@ def render_prototype(content, contract):
     if title is not None:
         spec['title'] = title
     if spec['layout'] == 'catalog':
-        # Bind explicit item/category clauses by exact item names. Conflicting
-        # declarations remain model data; do not guess from similar spellings.
-        groups = re.findall(r'([^,.;\n]+?)\s+(?:nella categoria|in the category)\s+([^,.;\n]+)',
-                            contract['brief'], re.I)
+        declarations, complete = _fp_declared_categories(contract['brief'])
+        if complete:
+            # Explicit complete names are user data, not prose to repair. Fail
+            # before storage when a model adds, omits, duplicates or expands one.
+            actual = [item['title'] for item in spec['items']]
+            if len(actual) != len(set(actual)) or set(actual) != set(declarations):
+                raise ValueError(FRONTEND_SPEC_ERROR)
         for item in spec['items']:
-            categories = set()
-            for names, category in groups:
-                if re.search(r'\b(?:non|not)\b', names, re.I):
-                    continue
-                subjects = re.split(r'\s+(?:con|with)\s+', names, flags=re.I)[-1]
-                declared = {name.strip().strip('"“”') for name in
-                            re.split(r'\s+(?:e|and)\s+', subjects, flags=re.I)}
-                if item['title'] in declared:
-                    categories.add(category.strip().strip('"“”'))
+            categories = declarations.get(item['title'], set())
             if len(categories) == 1:
-                category = next(iter(categories))
-                if _fp_valid_text(category, 40):
-                    item['tag'] = category
+                item['tag'] = next(iter(categories))
     css = ':root{--accent:' + _fp_ACCENTS[spec['accent']] + '}' + _fp_CSS
     digest = lambda value: base64.b64encode(hashlib.sha256(value.encode('utf-8')).digest()).decode('ascii')
     policy = "default-src 'none'; style-src 'sha256-" + digest(css) + "'; script-src 'sha256-" + digest(_fp_JS) + "'; connect-src 'none'; img-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"

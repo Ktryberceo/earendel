@@ -5,10 +5,12 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import frontend_prototype as frontend
+import write_file_tool as writer
 
 
 DESIGN = {'version': 1, 'title': 'Officina', 'description': 'Catalogo locale di attrezzi.',
@@ -36,21 +38,45 @@ class CategoryBinding(unittest.TestCase):
         self.assertEqual(payload, frontend.render_prototype(value, contract))
         self.assertEqual([item['tag'] for item in DESIGN['items']], ['Model-A', 'Model-B', 'Model-C'])
 
-    def test_model_spelling_expansions_and_different_names_are_not_repaired(self):
+    def test_model_spelling_expansions_and_different_names_are_rejected(self):
         for title in ('Trapano professionale', 'trapano', 'Trápano', 'Trapanò', 'Trapano2', 'Avvitatore'):
             design = copy.deepcopy(DESIGN)
             design['items'][0]['title'] = title
-            value, payload, contract = render('Trapano nella categoria Elettrici.', design)
-            with self.subTest(model_title=title):
-                self.assertEqual(value['items'][0]['tag'], 'Model-A')
-                self.assertEqual(value['items'][0]['title'], title)
-                self.assertTrue(frontend.verify_prototype(payload, contract))
+            with self.subTest(model_title=title), self.assertRaisesRegex(ValueError, '^prototype_spec_invalid$'):
+                render('Trapano e Sega nella categoria Elettrici, Morsa nella categoria Manuali.', design)
 
-    def test_source_extended_names_do_not_bind_different_short_item(self):
+    def test_source_extended_names_do_not_repair_short_model_item(self):
         for source_title in ('Trapano professionale', 'Trapano 2', 'Super Trapano', 'Trapano-kit'):
-            value, _, _ = render(source_title + ' nella categoria Elettrici.')
-            with self.subTest(source_title=source_title):
-                self.assertEqual(value['items'][0]['tag'], 'Model-A')
+            design = {**DESIGN, 'items': [DESIGN['items'][0]]}
+            with self.subTest(source_title=source_title), self.assertRaisesRegex(ValueError, '^prototype_spec_invalid$'):
+                render(source_title + ' nella categoria Elettrici.', design)
+
+    def test_complete_declarations_reject_missing_extra_and_duplicate_model_items(self):
+        brief = 'Trapano e Sega nella categoria Elettrici, Morsa nella categoria Manuali.'
+        changes = [DESIGN['items'][:-1], DESIGN['items'] + [
+            {'title': 'Martello', 'description': 'Percussione.', 'tag': 'Manuali'}],
+            DESIGN['items'] + [DESIGN['items'][0]],
+            [DESIGN['items'][0], DESIGN['items'][0], DESIGN['items'][2]]]
+        for items in changes:
+            with self.subTest(names=[item['title'] for item in items]), self.assertRaisesRegex(ValueError, '^prototype_spec_invalid$'):
+                render(brief, {**DESIGN, 'items': items})
+
+    def test_native_expanded_titles_fail_before_artifact_creation(self):
+        # Native candidate observations retained inline, no output-path dependency.
+        design = {**DESIGN, 'items': [
+            {'title': 'Trapano a colonna', 'description': 'Trapano con motore da 600W.', 'tag': 'Elettrici'},
+            {'title': 'Sega circolare', 'description': 'Tagli rettilinei su pannelli.', 'tag': 'Elettrici'},
+            {'title': 'Morsa da lavoro', 'description': 'Morsa con apertura di 150mm.', 'tag': 'Manuali'}]}
+        brief = ('Crea un catalogo filtrabile intitolato Officina Verde con Trapano e Sega nella categoria Elettrici, '
+                 'Morsa nella categoria Manuali. Descrivi brevemente ogni attrezzo.')
+        with self.assertRaisesRegex(ValueError, '^prototype_spec_invalid$'):
+            render(brief, design)
+
+    def test_model_order_is_retained_without_renaming(self):
+        design = {**DESIGN, 'items': list(reversed(DESIGN['items']))}
+        value, payload, contract = render('Trapano e Sega nella categoria Elettrici, Morsa nella categoria Manuali.', design)
+        self.assertEqual([item['title'] for item in value['items']], ['Morsa', 'Sega', 'Trapano'])
+        self.assertTrue(frontend.verify_prototype(payload, contract))
 
     def test_conflicting_declarations_keep_model_category(self):
         value, payload, contract = render(
@@ -58,7 +84,8 @@ class CategoryBinding(unittest.TestCase):
         self.assertEqual([item['tag'] for item in value['items']], ['Model-A', 'Model-B', 'Precisione'])
         self.assertTrue(frontend.verify_prototype(payload, contract))
         # Repeated identical declarations are consistent, not a conflict.
-        value, _, _ = render('Trapano nella categoria Elettrici, Trapano nella categoria Elettrici.')
+        value, _, _ = render('Trapano nella categoria Elettrici, Trapano nella categoria Elettrici.',
+                             {**DESIGN, 'items': [DESIGN['items'][0]]})
         self.assertEqual(value['items'][0]['tag'], 'Elettrici')
 
     def test_negated_clauses_are_not_category_assignments(self):
@@ -78,14 +105,19 @@ class CategoryBinding(unittest.TestCase):
         self.assertEqual([item['tag'] for item in value['items']], ['Utensili & manualità', 'TAGLIO', 'Precisione'])
         self.assertIn('Utensili &amp; manualità', payload.decode('utf-8'))
         self.assertTrue(frontend.verify_prototype(payload, contract))
-        value, _, _ = render('Trapano in the category "Power tools".')
+        value, _, _ = render('Trapano in the category "Power tools".', {**DESIGN, 'items': [DESIGN['items'][0]]})
         self.assertEqual(value['items'][0]['tag'], 'Power tools')
 
     def test_invalid_category_length_is_not_bound(self):
         value, _, _ = render('Trapano nella categoria ' + 'X' * 41 + '.')
         self.assertEqual(value['items'][0]['tag'], 'Model-A')
-        value, _, _ = render('Trapano nella categoria "' + 'X' * 40 + '".')
+        value, _, _ = render('Trapano nella categoria "' + 'X' * 40 + '".', {**DESIGN, 'items': [DESIGN['items'][0]]})
         self.assertEqual(value['items'][0]['tag'], 'X' * 40)
+
+    def test_no_explicit_declarations_preserves_model_items(self):
+        value, payload, contract = render('Un catalogo di attrezzi con ricerca e filtro.')
+        self.assertEqual(value, DESIGN)
+        self.assertTrue(frontend.verify_prototype(payload, contract))
 
     def test_non_catalog_layouts_remain_model_data(self):
         designs = [
@@ -101,11 +133,30 @@ class CategoryBinding(unittest.TestCase):
                 self.assertTrue(frontend.verify_prototype(payload, contract))
 
     def test_tampered_bound_category_and_other_request_fail_canonical_verification(self):
-        _, payload, contract = render('Trapano nella categoria Elettrici, Morsa nella categoria Manuali.')
+        _, payload, contract = render('Trapano e Sega nella categoria Elettrici, Morsa nella categoria Manuali.')
         self.assertTrue(frontend.verify_prototype(payload, contract))
         self.assertFalse(frontend.verify_prototype(payload.replace(b'Elettrici', b'Manuali'), contract))
         other = {**contract, 'brief': 'Trapano nella categoria Manuali.'}
         self.assertFalse(frontend.verify_prototype(payload, other))
+
+
+class CategoryStorageBoundary(unittest.IsolatedAsyncioTestCase):
+    async def test_native_expanded_titles_are_refused_without_storage(self):
+        brief = ('Crea un catalogo filtrabile intitolato Officina Verde con Trapano e Sega nella categoria Elettrici, '
+                 'Morsa nella categoria Manuali. Descrivi brevemente ogni attrezzo.')
+        prompt = 'Crea un prototipo frontend con questo brief:\n```text\n' + brief + '\n```'
+        contract = frontend.frontend_prototype({'user_message': prompt})
+        design = {**DESIGN, 'items': [
+            {'title': 'Trapano a colonna', 'description': 'Trapano con motore da 600W.', 'tag': 'Elettrici'},
+            {'title': 'Sega circolare', 'description': 'Tagli rettilinei.', 'tag': 'Elettrici'},
+            {'title': 'Morsa da lavoro', 'description': 'Apertura di 150mm.', 'tag': 'Manuali'}]}
+        with patch.object(writer, 'store', AsyncMock()) as store:
+            result = await writer.Tools().write_file(content=json.dumps(design),
+                __user__={'id': 'category-fixture'}, __messages__=[{'role': 'user', 'content': prompt}],
+                __metadata__={'chat_id': 'category-chat', 'message_id': 'category-reply',
+                              'earendel_file_contract': contract, 'earendel_skill_request': prompt})
+            self.assertEqual(json.loads(result), {'ok': False, 'operation': 'write_file', 'skill_error': 'invalid_design'})
+            store.assert_not_awaited()
 
 
 if __name__ == '__main__':
