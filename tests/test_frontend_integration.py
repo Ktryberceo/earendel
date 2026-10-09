@@ -151,6 +151,58 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await budget.Filter().request({'tools': [spec]}, __metadata__=forged)
 
+    async def test_frontend_temperature_is_per_request_and_preserves_other_provider_options(self):
+        options = {'temperature': 0.95, 'num_ctx': 32768, 'top_p': 0.8, 'think': False}
+        data = {'tools': [{'type': 'function', 'function': {'name': 'write_file'}}],
+                'options': options}
+        result = await budget.Filter().request(data, __metadata__=self.kw()['__metadata__'])
+        self.assertEqual(result['options'], {**options, 'temperature': 0})
+        self.assertEqual(options['temperature'], 0.95)
+        without_options = {'tools': [{'type': 'function', 'function': {'name': 'write_file'}}]}
+        result = await budget.Filter().request(without_options, __metadata__=self.kw()['__metadata__'])
+        self.assertEqual(result['options'], {'temperature': 0})
+
+    async def test_written_frontend_continuation_retains_zero_temperature_boundary(self):
+        metadata = self.kw()['__metadata__']
+        metadata['earendel_frontend_written'] = {
+            'chat_id': metadata['chat_id'], 'message_id': metadata['message_id'],
+            'skill_id': frontend.FRONTEND_ID, 'skill_version': frontend.FRONTEND_VERSION}
+        data = {'tools': [{'type': 'function', 'function': {'name': 'write_file'}}],
+                'options': {'temperature': 0.7, 'num_ctx': 32768}, 'tool_choice': 'required'}
+        result = await budget.Filter().request(data, __metadata__=metadata)
+        self.assertNotIn('tools', result)
+        self.assertNotIn('tool_choice', result)
+        self.assertEqual(result['options'], {'temperature': 0, 'num_ctx': 32768})
+
+    async def test_txt_and_plain_requests_keep_provider_options_unchanged(self):
+        prompt = 'Crea un file TXT con questo testo esatto:\n```text\nCiao.\n```'
+        for metadata in ({}, self.kw(prompt)['__metadata__']):
+            options = {'temperature': 0.85, 'num_ctx': 16384, 'top_k': 30}
+            data = {'tools': [{'type': 'function', 'function': {'name': 'write_file'}}],
+                    'options': options}
+            original = copy.deepcopy(options)
+            result = await budget.Filter().request(data, __metadata__=metadata)
+            self.assertEqual(result['options'], original)
+            self.assertIs(result['options'], options)
+        plain = {'messages': [{'role': 'user', 'content': 'Ciao.'}]}
+        await budget.Filter().request(plain, __metadata__={})
+        self.assertNotIn('options', plain)
+
+    async def test_forged_frontend_authority_does_not_mutate_provider_options(self):
+        for fault in ('brief', 'version', 'chat_id', 'message_id'):
+            metadata = self.kw()['__metadata__']
+            if fault in ('brief', 'version'):
+                key = 'brief' if fault == 'brief' else 'skill_version'
+                metadata['earendel_file_contract'][key] = 'forged'
+            else:
+                metadata.pop(fault)
+            data = {'tools': [{'type': 'function', 'function': {'name': 'write_file'}}],
+                    'options': {'temperature': 0.99, 'num_ctx': 32768}}
+            original = copy.deepcopy(data)
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                await budget.Filter().request(data, __metadata__=metadata)
+            self.assertEqual(data, original)
+
     async def test_inlet_preserves_brief_and_strips_metadata_authority(self):
         metadata = {'chat_id': 'chat', 'message_id': 'reply', 'tool_servers': ['remote'], 'files': ['old']}
         result = await budget.Filter().inlet(body(), __metadata__=metadata)

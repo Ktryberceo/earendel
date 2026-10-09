@@ -180,6 +180,12 @@ class Filter:
         if (source != contract or contract.get('skill_error')
                 or not metadata.get('chat_id') or not metadata.get('message_id')):
             raise ValueError(skill_unavailable(contract))
+        if contract['skill_id'] == FRONTEND_ID:
+            # Keep the authenticated design turn at its qualified generation
+            # setting, including the post-write continuation. This changes only
+            # this provider request, never saved model or user preferences.
+            options = body.get('options')
+            body['options'] = {**(options if isinstance(options, dict) else {}), 'temperature': 0}
         written = metadata.get('earendel_frontend_written')
         if contract['skill_id'] == FRONTEND_ID and written == {
                 'chat_id': metadata['chat_id'], 'message_id': metadata['message_id'],
