@@ -53,18 +53,25 @@ def _quote(value):
 
 
 def _tool(name):
+    if name not in ('rustc', 'cargo', 'rustup', 'node', 'sandbox-exec'):
+        return None
     found = shutil.which(name)
     if not found:
-        return None
-    if name in ('rustc', 'cargo') and Path(found).resolve().name == 'rustup':
-        rustup = shutil.which('rustup')
-        if not rustup:
+        prefixes = [Path('/opt/homebrew/bin'), Path('/usr/local/bin'), Path('/usr/bin'), Path('/bin')]
+        if name in ('rustc', 'cargo', 'rustup'):
+            prefixes.insert(0, Path.home() / '.cargo/bin')
+        found = next((str(prefix / name) for prefix in prefixes
+                      if (prefix / name).is_file() and os.access(prefix / name, os.X_OK)), None)
+        if not found:
             return None
+    if name in ('rustc', 'cargo') and Path(found).resolve().name == 'rustup':
+        # Resolve the selected launcher itself; its directory need not be on PATH.
+        rustup = str(Path(found).resolve())
         try:
             result = subprocess.run([rustup, 'which', name], capture_output=True, timeout=5,
-                env={'PATH': '/usr/bin:/bin', 'HOME': str(Path.home())})
+                env={'PATH': '/usr/bin:/bin', 'HOME': str(Path.home()), 'RUSTUP_AUTO_INSTALL': '0'})
             resolved = Path(result.stdout.decode().strip())
-            return str(resolved.resolve()) if result.returncode == 0 and resolved.is_file() else None
+            return str(resolved.resolve()) if result.returncode == 0 and resolved.is_file() and os.access(resolved, os.X_OK) else None
         except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
             return None
     return str(Path(found).resolve())

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from developer_workspace import Workspace, WorkspaceError, MAX_FILE_BYTES, MAX_FILES, MAX_SOURCE_BYTES, MAX_OUTPUT_BYTES
+from developer_workspace import Workspace, WorkspaceError, MAX_FILE_BYTES, MAX_FILES, MAX_SOURCE_BYTES, MAX_OUTPUT_BYTES, _tool
 
 
 class FileSafety(unittest.TestCase):
@@ -95,6 +95,10 @@ class FileSafety(unittest.TestCase):
         for name in ('../other', '/outside', '.Hidden', 'App.app', '', 'A/B', 'A\nB'):
             with self.subTest(name=name), self.assertRaisesRegex(WorkspaceError, 'invalid_app_name'):
                 self.workspace.package_app(name)
+
+    def test_discovery_accepts_only_fixed_tool_names(self):
+        for value in ('sh', '/bin/sh', '../rustc', 'rustc --version', ''):
+            self.assertIsNone(_tool(value))
 
 
 class ClosedAdmission(unittest.IsolatedAsyncioTestCase):
@@ -267,6 +271,24 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
         (self.root / packaged['executable']).write_bytes(b'changed')
         with self.assertRaisesRegex(WorkspaceError, 'artifact_changed'):
             self.workspace.export_zip()
+
+    async def test_restricted_native_path_discovers_real_rustc_and_builds(self):
+        launcher = Path.home() / '.cargo/bin/rustc'
+        if not launcher.is_file():
+            self.skipTest('local Cargo rustc launcher required')
+        with patch.dict(os.environ, {'PATH': '/usr/bin:/bin'}):
+            discovered = _tool('rustc')
+            self.assertIsNotNone(discovered)
+            self.assertTrue(Path(discovered).is_file())
+            self.assertNotEqual(Path(discovered).name, 'rustup')
+            workspace = Workspace(Path(self.temp.name) / 'restricted-path')
+        self.assertEqual(workspace.prerequisites()['tools']['rustc'], discovered)
+        workspace.write_file('main.rs', 'fn main(){println!("restricted path build");}\n')
+        result = await workspace.run('rust_build')
+        self.assertTrue(result['ok'], result)
+        result = await workspace.run('launch_cli')
+        self.assertTrue(result['ok'], result)
+        self.assertIn('restricted path build', result['stdout'])
 
     async def test_appkit_foundation_ffi_links_without_crates(self):
         if not self.workspace._tools['rustc']:
