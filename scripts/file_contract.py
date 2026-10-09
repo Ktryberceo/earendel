@@ -2,6 +2,7 @@
 import json
 import re
 from frontend_prototype import frontend_prototype, FRONTEND_ID, FRONTEND_VERSION, FRONTEND_INPUT_ERROR, FRONTEND_UNAVAILABLE, FRONTEND_INSTRUCTION, verify_prototype
+from developer_intent import developer_request
 
 SKILL_ID = 'document.text.export'
 SKILL_VERSION = '1.0.0'
@@ -131,11 +132,11 @@ _CONTENT_START = re.compile(
 _ACTION = re.compile(
     r'\b(?:crea(?:re|rmi|mi|lo)?|genera(?:re|rmi|mi|lo)?|prepara(?:re|rmi|mi|lo)?|fammi|farmi|fai|fallo|'
     r'salva(?:re|rmi|mi|lo)?|esporta(?:re|rmi|mi|lo)?|converti(?:re|mi|lo)?|trasforma(?:re|mi|lo)?|'
-    r'dammi|vorrei|voglio|create|generate|make|save|export|convert|prepare|give me|i want)\b', re.I)
+    r'costruisc\w*|costruire|metti\w*|mettere|dammi|vorrei|voglio|create|generate|make|save|export|convert|prepare|give me|i want)\b', re.I)
 _DISCUSSION = re.compile(
-    r"\b(?:non\s+(?:\w+\s+){0,2}(?:crea\w*|genera\w*|salva\w*|esporta\w*|voglio)|"
-    r"senza\s+(?:creare|generare|salvare)|do not|don['’]t|without\s+(?:creating|saving)|"
-    r"come\s+(?:(?:si|posso|faccio\s+a)\s+)?(?:creare|crea|generare|salvare|esportare)|"
+    r"\b(?:non\s+(?:\w+\s+){0,2}(?:crea\w*|costru\w*|mett\w*|genera\w*|salva\w*|esporta\w*|voglio)|"
+    r"senza\s+(?:creare|costruire|mettere|generare|salvare)|do not|don['’]t|without\s+(?:creating|saving)|"
+    r"come\s+(?:(?:si|posso|faccio\s+a)\s+)?(?:creare|crea|costru\w*|mett\w*|generare|salvare|esportare)|"
     r"how\s+(?:to|do|can)|spiega|spiegami|explain|tutorial|istruzioni|instructions|"
     r"cosa significa|what does)\b", re.I)
 
@@ -155,6 +156,8 @@ def requested_file(body):
         skill = text_export(body)
     if skill is not None:
         return skill
+    if developer_request(body):
+        return None
     messages = body.get('messages') or []
     direct = body.get('user_message')
     text = _file_text(direct.get('content')) if isinstance(direct, dict) else _file_text(direct)

@@ -96,6 +96,9 @@ class DeveloperIntentTests(unittest.TestCase):
 
     def test_literal_source_file_stays_with_generic_writer_even_if_payload_mentions_project(self):
         for text in ('Crea un file chiamato prova.rs con questo contenuto: fn main() {}',
+                     'Costruiscimi un file chiamato backend.py con questo contenuto: pass',
+                     'Costruiscimi un file backend.py',
+                     'Metti un file chiamato progetto.rs con questo contenuto: fn main() {}',
                      'Crea un file chiamato backend.py con questo contenuto: pass',
                      'Crea un file chiamato progetto.rs con questo contenuto: fn main() {}',
                      'Crea un file chiamato prova.rs con questo contenuto: implementa un progetto Rust',
@@ -170,6 +173,12 @@ class DeveloperIntentTests(unittest.TestCase):
         rich = [{'type': 'text', 'text': SNAKE}, {'type': 'image_url', 'image_url': {'url': 'ignored'}}]
         self.assertEqual(self.request({'content': rich})['request'], SNAKE)
         self.assertIsNone(developer.developer_request(None))
+
+    def test_frozen_frontend_prototype_entry_retains_its_own_selector(self):
+        for prompt in ('Crea un prototipo frontend chiamato demo.html con questo brief:\n```text\nUn catalogo\n```',
+                       'Crea un prototipo frontend senza il brief richiesto'):
+            self.assertIsNone(self.request(prompt))
+        self.assertEqual(self.request('Implementa un progetto frontend')['runtime'], 'node')
 
     def test_instructions_and_module_remain_pure_and_standalone(self):
         namespace = {}

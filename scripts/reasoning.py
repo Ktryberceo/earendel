@@ -9,17 +9,21 @@ import re
 
 from calculator import answer_matches, extract
 from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export
+from developer_intent import developer_request, developer_instruction, DEVELOPER_LIMIT_S
 
 EXTRACTION = "extraction"
 ANALYSIS = "analysis"
 CALCULATION = "calculation"
 TOOL = "tool"
+DEVELOPER = "developer"
+DEVELOPER_FAILURE = 'Il progetto non è stato completato e verificato. Non dichiaro una build o un avvio riuscito.'
 
 LIMIT_S = {
     EXTRACTION: 45,
     CALCULATION: 20,
     ANALYSIS: 120,
     TOOL: 90,
+    DEVELOPER: DEVELOPER_LIMIT_S,
 }
 
 THINK = {
@@ -27,6 +31,7 @@ THINK = {
     CALCULATION: False,
     ANALYSIS: True,
     TOOL: False,
+    DEVELOPER: False,
 }
 
 EXPIRED = "Questa richiesta è scaduta. Non uso una risposta parziale."
@@ -50,7 +55,7 @@ PHASE_LABEL = {
 
 TOOL_REQUEST = re.compile(
     r"(?i)(?:"
-    r"\b(?:crea|creare|salva|salvare|esporta|esportare)\b.{0,48}\b(?:file|nota|pdf|documento|csv|foglio)\b|"
+    r"\b(?:crea|creare|costruisc\w*|costruire|metti\w*|mettere|salva|salvare|esporta|esportare)\b.{0,48}\b(?:file|nota|pdf|documento|csv|foglio)\b|"
     r"\b(?:create|save|export)\b.{0,48}\b(?:file|note|pdf|document|csv|sheet)\b|"
     r"\b(?:cerca(?:re)?(?:\s+sul)?\s+web|cerca(?:re)?\s+online|search\s+the\s+web|search\s+online)\b"
     r")"
@@ -102,6 +107,8 @@ class Decision:
 def choose(text, has_files=False):
     """One kind for this request. Thinking follows the kind."""
     body = text or ""
+    if developer_request({'user_message': body}):
+        return Decision(DEVELOPER)
     found = extract(body)
     embedded = extract(body, embedded=True)
     if TOOL_REQUEST.search(body):
@@ -206,15 +213,22 @@ def apply_request(body):
     """Set thinking on this request and name a verified value when there is one."""
     if not isinstance(body, dict):
         return choose("")
+    developer = developer_request(body)
     contract = requested_file(body)
-    decision = Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
+    decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
     options = body.get("options")
     if not isinstance(options, dict):
         options = {}
         body["options"] = options
     options["think"] = decision.think
     body["think"] = decision.think
-    if contract:
+    if developer:
+        body['tool_ids'] = []
+        body['features'] = {**(body.get('features') or {}), 'web_search': False, 'memory': False}
+        for key in ('tools', 'functions', 'tool_choice', 'function_call', 'tool_servers'):
+            body.pop(key, None)
+        _ensure_system(body, developer_instruction(developer))
+    elif contract:
         if contract.get('skill_id'):
             restrict_text_export(body, contract)
         body['tool_ids'] = ['write_file']
@@ -258,6 +272,12 @@ def resolution(turn, prose, finished, now):
     expired = deadline is not None and now >= deadline
     verified = turn.get("verified") or ""
 
+    if kind == DEVELOPER:
+        if expired or turn.get('error'):
+            return {'outcome': 'fallita', 'text': DEVELOPER_FAILURE, 'accept': False, 'wait': False, 'replaced': True}
+        # Only the host developer job can publish a verified project receipt.
+        return {'outcome': '', 'text': '', 'accept': False, 'wait': True, 'replaced': False}
+
     if kind == CALCULATION:
         if not finished and not expired:
             return {"outcome": "", "text": "", "accept": False, "wait": True, "replaced": False}
@@ -283,8 +303,10 @@ def resolution(turn, prose, finished, now):
 
 
 def attach_decision(turn, body, now):
+    developer = developer_request(body)
     contract = requested_file(body)
-    decision = Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
+    decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
+    turn['developer_contract'] = developer
     turn["file_contract"] = contract
     turn["kind"] = decision.kind
     turn["think"] = decision.think

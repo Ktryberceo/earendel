@@ -40,6 +40,10 @@ cp scripts/chat_context.py "${APP}/Contents/Resources/chat_context.py"
 cp scripts/context_budget.py "${APP}/Contents/Resources/context_budget.py"
 cp scripts/calculator.py "${APP}/Contents/Resources/calculator.py"
 cp scripts/frontend_prototype.py "${APP}/Contents/Resources/frontend_prototype.py"
+cp scripts/developer_intent.py "${APP}/Contents/Resources/developer_intent.py"
+cp scripts/developer_workspace.py "${APP}/Contents/Resources/developer_workspace.py"
+cp scripts/developer_jobs.py "${APP}/Contents/Resources/developer_jobs.py"
+cp scripts/developer_runtime.py "${APP}/Contents/Resources/developer_runtime.py"
 cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
 cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
@@ -90,6 +94,10 @@ required=(
   reasoning.py
   file_contract.py
   frontend_prototype.py
+  developer_intent.py
+  developer_workspace.py
+  developer_jobs.py
+  developer_runtime.py
   backup.sh
   backup-common.sh
   backup-state.py

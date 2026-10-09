@@ -247,29 +247,32 @@ def ensure_vision_filter(token):
 
 
 def file_tool_source():
+    developer = Path(__file__).with_name('developer_intent.py').read_text(encoding='utf-8')
     frontend = Path(__file__).with_name('frontend_prototype.py').read_text(encoding='utf-8')
     contract = Path(__file__).with_name('file_contract.py').read_text(encoding='utf-8')
-    contract = '\n'.join(line for line in contract.split('\n') if not line.startswith('from frontend_prototype import '))
+    contract = '\n'.join(line for line in contract.split('\n') if not line.startswith(('from frontend_prototype import ', 'from developer_intent import ')))
     writer = FILE_TOOL_PATH.read_text(encoding='utf-8')
     writer = '\n'.join(line for line in writer.split('\n') if not line.startswith(('from file_contract import ', 'from frontend_prototype import ')))
-    return frontend + '\n' + contract + '\n' + writer
+    return developer + '\n' + frontend + '\n' + contract + '\n' + writer
 
 
 def budget_source():
     """The chat runs this filter by itself. The choice and the calculator go with it."""
+    developer = Path(__file__).with_name('developer_intent.py').read_text(encoding='utf-8')
     frontend = Path(__file__).with_name("frontend_prototype.py").read_text(encoding="utf-8")
     contract = Path(__file__).with_name("file_contract.py").read_text(encoding="utf-8")
-    contract = "\n".join(line for line in contract.split("\n") if not line.startswith("from frontend_prototype import "))
+    contract = "\n".join(line for line in contract.split("\n") if not line.startswith(("from frontend_prototype import ", 'from developer_intent import ')))
     calculator = CALCULATOR_PATH.read_text(encoding="utf-8")
     reasoning = REASONING_PATH.read_text(encoding="utf-8")
     budget = BUDGET_PATH.read_text(encoding="utf-8")
     budget = budget.replace("CHAT_NUM_CTX = 32768", f"CHAT_NUM_CTX = {CHAT_NUM_CTX}", 1)
     reasoning = reasoning.replace("from calculator import answer_matches, extract\n", "", 1)
     reasoning = reasoning.replace("from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n", "", 1)
+    reasoning = '\n'.join(line for line in reasoning.split('\n') if not line.startswith('from developer_intent import '))
     budget = budget.replace("from reasoning import _text_of, apply_request, choose\n", "", 1)
     budget = budget.replace("from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE\n", "", 1)
-    budget = "\n".join(line for line in budget.split("\n") if not line.startswith(("from file_contract import ", "from frontend_prototype import ")))
-    return frontend + "\n" + contract + "\n" + calculator + "\n" + reasoning + "\n" + budget
+    budget = "\n".join(line for line in budget.split("\n") if not line.startswith(("from file_contract import ", "from frontend_prototype import ", 'from developer_intent import ')))
+    return developer + '\n' + frontend + "\n" + contract + "\n" + calculator + "\n" + reasoning + "\n" + budget
 
 
 def ensure_budget_filter(token):

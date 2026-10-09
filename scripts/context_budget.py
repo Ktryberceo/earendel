@@ -13,6 +13,7 @@ import re
 from reasoning import _text_of, apply_request, choose
 from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_input_error, skill_unavailable
 from frontend_prototype import FRONTEND_ID, FRONTEND_INSTRUCTION
+from developer_intent import developer_request
 
 CHAT_NUM_CTX = 32768
 REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
@@ -25,6 +26,9 @@ TOO_LONG = (
     "è conservata: apri una nuova chat con i passaggi necessari oppure allega il "
     "testo come documento. Non ho eliminato parti della domanda per rispondere."
 )
+DEVELOPER_HOST_REQUIRED = ('Questo progetto richiede il controller locale Earendel aggiornato. '
+                           'Avvia la richiesta nella app Earendel; questa WebUI diretta non può '
+                           'creare, compilare o avviare il progetto. Nessun artefatto è stato creato.')
 
 
 def estimate_text(value):
@@ -172,6 +176,8 @@ class Filter:
         owns those inputs; advertising them invites the model to rewrite data.
         The writer still revalidates any explicit arguments at execution.
         """
+        if developer_request(body):
+            raise ValueError(DEVELOPER_HOST_REQUIRED)
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         contract = metadata.get('earendel_file_contract')
         if not isinstance(contract, dict) or not contract.get('skill_id'):
@@ -218,7 +224,7 @@ class Filter:
 
     async def stream(self, event, __body__=None, __metadata__=None):
         # Tool arguments/results still flow. Only the module can conclude a file action.
-        if requested_file(__body__ or {}):
+        if developer_request(__body__ or {}) or requested_file(__body__ or {}):
             for choice in event.get('choices') or []:
                 for key in ('delta', 'message'):
                     delta = choice.get(key)
@@ -228,6 +234,10 @@ class Filter:
         return event
 
     async def inlet(self, body, __user__=None, __metadata__=None, __chat_id__=None, __message_id__=None, __event_emitter__=None):
+        # Genuine developer jobs are executed by the authenticated local host,
+        # never this generic provider path. Caller metadata cannot bypass it.
+        if developer_request(body):
+            raise ValueError(DEVELOPER_HOST_REQUIRED)
         if isinstance(__metadata__, dict):
             __metadata__.pop('earendel_skill_request', None)
             __metadata__.pop('earendel_frontend_written', None)

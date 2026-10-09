@@ -13,7 +13,7 @@ DEVELOPER_INPUT_HELP = ('Indica il progetto da creare o modificare e il runtime 
                         '(Rust, Python o Node). Usa un nome progetto ASCII con lettere, '
                         'numeri, trattini o underscore; Earendel sceglie una workspace locale controllata.')
 
-_ACTION = re.compile(r'\b(?:costruisc\w*|costruire|realizz\w*|implement\w*|svilupp\w*|'
+_DEV_ACTION = re.compile(r'\b(?:costruisc\w*|costruire|realizz\w*|implement\w*|svilupp\w*|'
                      r'crea\w*|genera\w*|modific\w*|aggiorn\w*|corregg\w*|ripara\w*|'
                      r'compil\w*|build|create|make|develop|modify|update|fix)\b', re.I)
 _TARGET = re.compile(r'\b(?:app(?:licazione)?|progett\w*|frontend|front[ -]end|backend|back[ -]end|'
@@ -86,14 +86,15 @@ def _source_only(intent):
     head = re.split(r'\b(?:con\s+(?:questo|il|seguente)\s+contenuto|contenente|with\s+(?:this\s+)?content)\b', intent, maxsplit=1, flags=re.I)[0]
     # A filename such as backend.py or progetto.rs is not a project request.
     target_head = re.sub(r'\b(?:chiamato|named)\s+\S+', ' ', head, flags=re.I)
-    return (bool(re.match(r'(?:crea\w*|genera\w*|salva\w*|create|save)\s+(?:un\s+|a\s+)?file\b', head, re.I))
+    target_head = re.sub(r'\b[A-Za-z0-9_.-]+\.(?:rs|py|js|ts|html|css|json|txt|md)\b', ' ', target_head, flags=re.I)
+    return (bool(re.match(r'(?:crea\w*|costruisc\w*|costruire|metti\w*|mettere|genera\w*|salva\w*|create|save)\s+(?:un\s+|a\s+)?file\b', head, re.I))
             and not _TARGET.search(target_head))
 
 
 def _explicit(text):
     intent = normalize_developer_intent(text)
     return bool(intent and not _EXCLUDE.search(intent) and not _source_only(intent)
-                and _ACTION.search(intent) and _TARGET.search(intent))
+                and _DEV_ACTION.search(intent) and _TARGET.search(intent))
 
 
 def _contract(request):
@@ -133,6 +134,10 @@ def developer_request(body):
         return None
     current = _current(body)
     intent = normalize_developer_intent(current)
+    # Preserve the independently validated EAR-102 prototype entry, including
+    # its malformed-input error path. Free-form frontend projects select here.
+    if re.match(r'(?:crea un prototipo frontend|create a frontend prototype)\b', intent, re.I):
+        return None
     if not intent or _EXCLUDE.search(intent) or _source_only(intent):
         return None
     if _explicit(current):
