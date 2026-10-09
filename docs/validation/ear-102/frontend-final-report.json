@@ -1,0 +1,599 @@
+{
+  "schema": 2,
+  "suite": "frontend-prototype-v1",
+  "run_id": "419a9fba7a7d4abfb928739817712842",
+  "profile": "frontend-prototype-v1",
+  "plan": {
+    "total_cases": 8,
+    "repetitions": 1,
+    "timeout_sum_seconds": 1200,
+    "idle_seconds": [],
+    "suite_sha256": "d7bad5bf8475e94fe7b72157268f0524b08ec83752deffb42535d9504eb5a502"
+  },
+  "total_cases": 8,
+  "active_repetition": null,
+  "state": "finished",
+  "started_at": 1791560439.7706282,
+  "elapsed_ms": 149566.297,
+  "active_case": null,
+  "budget_seconds": 1800,
+  "configuration": {
+    "app_version": "0.1.21",
+    "build": "fd667173499107a045eeb67092ad00d3ab6cd2baedede2d929ccacc02eadc01e",
+    "runtime": "python",
+    "python_version": "3.14.8",
+    "os_version": "27.0.1",
+    "context_tokens": 32768
+  },
+  "memory_admission": {
+    "allowed": true,
+    "pressure_level": 1,
+    "reclaimable_bytes": 22374154240
+  },
+  "coverage": [
+    "backend integration only",
+    "native rendering unobservable",
+    "native download dialogs unobservable",
+    "other Mac unobservable",
+    "background startup blank window not diagnosed",
+    "sleep/restart/login not tested",
+    "idle samples establish only the observed intervals, not sleep/wake",
+    "external Ollama clients are not observable by the Earendel task registry"
+  ],
+  "cases": [
+    {
+      "id": "r1-P01-light",
+      "case_id": "P01",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 7586.488,
+      "timeout_seconds": 150,
+      "evidence": {
+        "request_id": "c267b95ad57a4a8db130b7071df79a4e",
+        "model": "qwen3.5:9b",
+        "bytes": 7736,
+        "sha256": "1ba8fb831d6aa037b391cc37ebd3e2f6735edc4f9f2d0333456a15f60415953f",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 45973504,
+          "process_cpu_seconds": 0.170557,
+          "disk_free_bytes": 157628563456,
+          "elapsed_ms": 48.736
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 46219264,
+          "process_cpu_seconds": 0.21688,
+          "disk_free_bytes": 157186953216,
+          "elapsed_ms": 7579.633
+        }
+      ]
+    },
+    {
+      "id": "r1-P02-light",
+      "case_id": "P02",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 7606.347,
+      "timeout_seconds": 150,
+      "evidence": {
+        "request_id": "7267656051f44523a81307ba1674a3f0",
+        "model": "qwen3.5:9b",
+        "bytes": 7220,
+        "sha256": "42ce3e3072b41e57b70d5216113da79e49ea04bf5e6326764821f9a5d8b51dcd",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 46252032,
+          "process_cpu_seconds": 0.23019,
+          "disk_free_bytes": 157187104768,
+          "elapsed_ms": 7640.552
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 46792704,
+          "process_cpu_seconds": 0.283144,
+          "disk_free_bytes": 157626560512,
+          "elapsed_ms": 15190.086
+        }
+      ]
+    },
+    {
+      "id": "r1-P03-light",
+      "case_id": "P03",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 7670.858,
+      "timeout_seconds": 150,
+      "evidence": {
+        "request_id": "085d8dd618c247568f2b0555fe1d5fb0",
+        "model": "qwen3.5:9b",
+        "bytes": 7133,
+        "sha256": "3cfb25d176559f62b88a555f9c820777d5d53ce632f7ec17ad3daa8f40b7771f",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 46792704,
+          "process_cpu_seconds": 0.294173,
+          "disk_free_bytes": 157626548224,
+          "elapsed_ms": 15249.82
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 46940160,
+          "process_cpu_seconds": 0.341952,
+          "disk_free_bytes": 157622833152,
+          "elapsed_ms": 22856.753
+        }
+      ]
+    },
+    {
+      "id": "r1-P04-light",
+      "case_id": "P04",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 7772.981,
+      "timeout_seconds": 150,
+      "evidence": {
+        "request_id": "41f11621ed45499488c57b504e1afe21",
+        "model": "qwen3.5:9b",
+        "bytes": 7330,
+        "sha256": "fdc029a803209d450f80fdb1c70f8836c30bf873981b1dba350bd15a0bb8d7cf",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 46940160,
+          "process_cpu_seconds": 0.355501,
+          "disk_free_bytes": 157622751232,
+          "elapsed_ms": 22926.439
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 47120384,
+          "process_cpu_seconds": 0.406541,
+          "disk_free_bytes": 157623365632,
+          "elapsed_ms": 30637.206
+        }
+      ]
+    },
+    {
+      "id": "r1-P01-medium",
+      "case_id": "P01",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.8:27b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 39992.751,
+      "timeout_seconds": 150,
+      "evidence": {
+        "request_id": "fcd50d6a5d474461ad1e7175faed9682",
+        "model": "qwen3.8:27b",
+        "bytes": 7600,
+        "sha256": "387894f51b57b177d1b110b20c4884541e410bbe4418032d3749253bd66862b1",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.8:27b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": false,
+          "rss_peak_bytes": 47120384,
+          "process_cpu_seconds": 0.417919,
+          "disk_free_bytes": 157623271424,
+          "elapsed_ms": 30694.686
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.8:27b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 17568188332,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 47267840,
+          "process_cpu_seconds": 0.517225,
+          "disk_free_bytes": 157621215232,
+          "elapsed_ms": 70617.011
+        }
+      ]
+    },
+    {
+      "id": "r1-P02-medium",
+      "case_id": "P02",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.8:27b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 41291.716,
+      "timeout_seconds": 150,
+      "evidence": {
+        "request_id": "18b172a7267a4f16bc5ae5f9a0876205",
+        "model": "qwen3.8:27b",
+        "bytes": 7188,
+        "sha256": "359140c61efe671b09241ff08cef73ecd109c54af5a685476f597a0089d3b932",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.8:27b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": false,
+          "rss_peak_bytes": 47267840,
+          "process_cpu_seconds": 0.575685,
+          "disk_free_bytes": 157620092928,
+          "elapsed_ms": 76033.142
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.8:27b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 18283348621,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 47267840,
+          "process_cpu_seconds": 0.674664,
+          "disk_free_bytes": 157615190016,
+          "elapsed_ms": 111906.484
+        }
+      ]
+    },
+    {
+      "id": "r1-P03-medium",
+      "case_id": "P03",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.8:27b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 17722.518,
+      "timeout_seconds": 150,
+      "evidence": {
+        "request_id": "850c077e06d94055935543c01ff8abaa",
+        "model": "qwen3.8:27b",
+        "bytes": 7099,
+        "sha256": "d31d095ac6d8a684b43a2aa1f0dc9961764a33e8f380f1f1145f2391c6d42eef",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.8:27b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 18283348621,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 47267840,
+          "process_cpu_seconds": 0.688153,
+          "disk_free_bytes": 157615169536,
+          "elapsed_ms": 111977.862
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.8:27b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 18283348621,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 47267840,
+          "process_cpu_seconds": 0.757485,
+          "disk_free_bytes": 157616205824,
+          "elapsed_ms": 129645.696
+        }
+      ]
+    },
+    {
+      "id": "r1-P04-medium",
+      "case_id": "P04",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.8:27b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 19854.005,
+      "timeout_seconds": 150,
+      "evidence": {
+        "request_id": "752de7edc3054d0a84a236a2f55d88fe",
+        "model": "qwen3.8:27b",
+        "bytes": 7307,
+        "sha256": "e123ced9c7f9305dc080c4d68a8225d1fe3fc1db1640de90d5e3a32c34529901",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.8:27b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 18283348621,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 47267840,
+          "process_cpu_seconds": 0.769834,
+          "disk_free_bytes": 157616177152,
+          "elapsed_ms": 129703.926
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.8:27b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 18283348621,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 47267840,
+          "process_cpu_seconds": 0.84396,
+          "disk_free_bytes": 157614477312,
+          "elapsed_ms": 149495.774
+        }
+      ]
+    }
+  ],
+  "timing_groups": [
+    {
+      "case_id": "P01",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 7586.488
+        }
+      ],
+      "n": 1,
+      "median_ms": 7586.488,
+      "min_ms": 7586.488,
+      "max_ms": 7586.488,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "P02",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 7606.347
+        }
+      ],
+      "n": 1,
+      "median_ms": 7606.347,
+      "min_ms": 7606.347,
+      "max_ms": 7606.347,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "P03",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 7670.858
+        }
+      ],
+      "n": 1,
+      "median_ms": 7670.858,
+      "min_ms": 7670.858,
+      "max_ms": 7670.858,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "P04",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 7772.981
+        }
+      ],
+      "n": 1,
+      "median_ms": 7772.981,
+      "min_ms": 7772.981,
+      "max_ms": 7772.981,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "P01",
+      "model": "qwen3.8:27b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 39992.751
+        }
+      ],
+      "n": 1,
+      "median_ms": 39992.751,
+      "min_ms": 39992.751,
+      "max_ms": 39992.751,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "P02",
+      "model": "qwen3.8:27b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 41291.716
+        }
+      ],
+      "n": 1,
+      "median_ms": 41291.716,
+      "min_ms": 41291.716,
+      "max_ms": 41291.716,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "P03",
+      "model": "qwen3.8:27b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 17722.518
+        }
+      ],
+      "n": 1,
+      "median_ms": 17722.518,
+      "min_ms": 17722.518,
+      "max_ms": 17722.518,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "P04",
+      "model": "qwen3.8:27b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 19854.005
+        }
+      ],
+      "n": 1,
+      "median_ms": 19854.005,
+      "min_ms": 19854.005,
+      "max_ms": 19854.005,
+      "stdev_ms": null
+    }
+  ],
+  "counts": {
+    "passed": 8
+  },
+  "comparison": {
+    "architecture": "arm64",
+    "cpu_count": 12,
+    "model_digests": {
+      "qwen3.5:9b": "c97eb11d70b1acdc88af01eef566c1fe4f7fbe93eb1afc06871132f293ff425a",
+      "qwen3.8:27b": "22130167c4c20e20c7b71454612966ca8e8171e9b3cc8ab6ce8aa6cbfec79643"
+    },
+    "physical_memory_bytes": 68719476736,
+    "ollama_version": "0.40.1"
+  },
+  "active_resource_samples": [
+    {
+      "event": "sample",
+      "model": "qwen3.8:27b",
+      "service_available": true,
+      "model_downloaded": true,
+      "model_resident": true,
+      "model_memory_bytes": 18283348621,
+      "model_context_tokens": 32768,
+      "rss_peak_bytes": 47267840,
+      "process_cpu_seconds": 0.769834,
+      "disk_free_bytes": 157616177152,
+      "elapsed_ms": 129703.926
+    },
+    {
+      "event": "sample",
+      "model": "qwen3.8:27b",
+      "service_available": true,
+      "model_downloaded": true,
+      "model_resident": true,
+      "model_memory_bytes": 18283348621,
+      "model_context_tokens": 32768,
+      "rss_peak_bytes": 47267840,
+      "process_cpu_seconds": 0.84396,
+      "disk_free_bytes": 157614477312,
+      "elapsed_ms": 149495.774
+    }
+  ],
+  "cleanup": "released",
+  "finished_at": 1791560589.3395379,
+  "cleanup_pending": false
+}

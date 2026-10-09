@@ -1,0 +1,152 @@
+{
+  "native_lifecycle": {
+    "chat_id": "9b99b98c-5d0f-4785-bcca-646d0d000988",
+    "title": "Crea un prototipo frontend chiamato ear102-native.html con questo brief:\n```text\nCrea un catalogo filtrabile intitolato Officina Verde con Trapano e Sega nella categoria Elettrici, Morsa nella categoria Manuali. Descrivi brevemente ogni attrezzo.\n```",
+    "cases": [
+      {
+        "message_id": "f2b72312-ca13-40d2-b449-d7478705fd2f",
+        "cancelled": false,
+        "artifacts": 1,
+        "done": true,
+        "canonical_verified": true,
+        "name": "ear102-native.html",
+        "bytes": 8434
+      },
+      {
+        "message_id": "daac290f-a27f-4f69-8d86-0f1619ec4178",
+        "cancelled": true,
+        "artifacts": 0,
+        "done": true
+      },
+      {
+        "message_id": "175b95b2-15c1-4934-bb6f-6fab912261f2",
+        "cancelled": false,
+        "artifacts": 1,
+        "done": true,
+        "canonical_verified": true,
+        "name": "ear102-recovery.html",
+        "bytes": 7220
+      },
+      {
+        "message_id": "bea24734-cd96-49a4-a884-a25da356b1a0",
+        "cancelled": false,
+        "artifacts": 1,
+        "done": true,
+        "canonical_verified": true,
+        "name": "ear102-faq.html",
+        "bytes": 7174
+      }
+    ],
+    "provider_tasks_empty": true,
+    "invalid_input": "visible native error with format help; no attachment; optimistic invalid row not retained in saved API history",
+    "first_after_stop_succeeded": true,
+    "first_after_invalid_succeeded": true,
+    "native_reopen_same_artifact_save": {
+      "file_id": "232a79cc-ea12-4b72-8e3b-ed61cb1cd726",
+      "bytes": 7174,
+      "sha256": "5c7ec61f72efdda20974a72f96074df7b5ce72719cd1adf71303ceb88e4d81e5",
+      "exact": true
+    }
+  },
+  "native_download_fault": {
+    "file_id": "232a79cc-ea12-4b72-8e3b-ed61cb1cd726",
+    "native_error": "Download non riuscito; Il salvataggio non è stato completato. Riprova con Scarica dalla chat.",
+    "restored": true,
+    "first_retry_save": "success",
+    "bytes": 7174,
+    "sha256": "5c7ec61f72efdda20974a72f96074df7b5ce72719cd1adf71303ceb88e4d81e5",
+    "exact": true
+  },
+  "native_regressions": {
+    "medium_native": "MEDIUM-102 visible, no artifact",
+    "txt_native_preview": true,
+    "txt_bytes": 39,
+    "txt_exact": true,
+    "txt_sha256": "325fb2b92e92215cef24c08b7e9c09bfe871f3b3bc49d295e2d9fae68a40e293",
+    "pdf_bytes": 690,
+    "pdf_valid": true,
+    "pdf_native_viewer": "Page viewer observed; screenshot compositing remains unproven"
+  },
+  "offline": {
+    "samples": 1813,
+    "all_external_denied": true,
+    "local_chat_200_samples": 1806,
+    "first_epoch": 1791555378.3954802,
+    "last_epoch": 1791561013.782067,
+    "scope": "Owned internal Docker network/allowlisted local relay; host internet not disconnected"
+  },
+  "native_semantic_failure": {
+    "specimen": "output/ear-102/native-save/ear102-native.html",
+    "observed_titles": [
+      "Trapano a colonna",
+      "Sega circolare",
+      "Morsa da lavoro"
+    ],
+    "expected_titles": [
+      "Trapano",
+      "Sega",
+      "Morsa"
+    ],
+    "state": "Preserved negative; rejected before storage after correction; final native original brief succeeded"
+  },
+  "limits": [
+    "DEV fixture/private ports/prepared setup/adhoc signing; no release",
+    "Direct saved-file opening pending user report under tool policy",
+    "PDF Page viewer observed, screenshot compositing not proved",
+    "Owned host-bind fixture persistence failed; captured bytes retained; subsequent Linux-volume native chat/reopen succeeded"
+  ],
+  "native_final": {
+    "chat_id": "db570b97-0597-4df9-84ba-b78d95d5474e",
+    "file_id": "c87be437-1276-4d00-b14e-c6808127b482",
+    "name": "ear102-final.html",
+    "bytes": 7751,
+    "sha256": "02b82748373ade95d7b780f97fcbadc687d0e5a3439dcd2f9fed54644a7b6910",
+    "canonical": true,
+    "exact_titles_categories_order": true,
+    "first_native_after_correction": "success",
+    "backend_runtime": "bundled Python3.12",
+    "native_save": "success",
+    "native_cancel_absent": true,
+    "native_save_exact": true,
+    "browser": {
+      "route": "loopback HTTP serving exact native saved bytes",
+      "category_filter": "Manuali -> Morsa only",
+      "empty_search": "visible no-results",
+      "mobile_viewport": 390,
+      "mobile_document_width": 390,
+      "external_elements": 0,
+      "direct_file_open": "pending user report; tool file:// policy restriction"
+    },
+    "final_stop_recovery": {
+      "native_stop_visible_cancelled_zero_artifacts": true,
+      "first_recovery_success": true,
+      "faq_exact": true,
+      "bytes": 7145,
+      "tasks_empty": true
+    },
+    "native_reopened_save": {
+      "file_id": "c87be437-1276-4d00-b14e-c6808127b482",
+      "same_bytes": true,
+      "bytes": 7751,
+      "new_inference": false
+    }
+  },
+  "negative_native_r12": {
+    "chat_id": "4da621e3-3fd0-4c33-a131-fd33c38b7e9e",
+    "artifact_count": 0,
+    "visible_error": "Non sono riuscito a creare un allegato verificato. Nessun file è stato salvato sulla Scrivania.",
+    "tool_error": "invalid_design",
+    "submitted_names": [
+      "Trapano a Pillola 500W",
+      "Sega da Tavolo Professionale"
+    ],
+    "decision": "Preserved negative; request-scoped deterministic frontend generation being added; no model preference write"
+  },
+  "post_use_bundle": {
+    "files": 1718,
+    "unchanged": true,
+    "seal_valid": true,
+    "signature": "adhoc DEV only",
+    "bytecode_added": false
+  }
+}

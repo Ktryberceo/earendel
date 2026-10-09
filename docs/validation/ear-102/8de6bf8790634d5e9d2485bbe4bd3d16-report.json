@@ -1,0 +1,831 @@
+{
+  "schema": 2,
+  "suite": "ear-003.quick.1",
+  "run_id": "8de6bf8790634d5e9d2485bbe4bd3d16",
+  "profile": "quick",
+  "plan": {
+    "total_cases": 15,
+    "repetitions": 1,
+    "timeout_sum_seconds": 705,
+    "idle_seconds": [
+      3
+    ],
+    "suite_sha256": "186636cfeee2ff1ab750ba7ff17e6fb316c77bb9940635169908320bc6d4ea53"
+  },
+  "total_cases": 15,
+  "active_repetition": null,
+  "state": "cancelled",
+  "started_at": 1791558437.9790452,
+  "elapsed_ms": 36278.472,
+  "active_case": null,
+  "budget_seconds": 600,
+  "configuration": {
+    "app_version": "0.1.22",
+    "build": "795cc73e4852f0963e079b6e037639059bca95da9ee50a1aec77222d7822cc07",
+    "runtime": "python",
+    "python_version": "3.14.8",
+    "os_version": "27.0.1",
+    "context_tokens": 32768
+  },
+  "memory_admission": {
+    "allowed": true,
+    "pressure_level": 1,
+    "reclaimable_bytes": 27776368640
+  },
+  "coverage": [
+    "backend integration only",
+    "native rendering unobservable",
+    "native download dialogs unobservable",
+    "other Mac unobservable",
+    "background startup blank window not diagnosed",
+    "sleep/restart/login not tested",
+    "idle samples establish only the observed intervals, not sleep/wake",
+    "external Ollama clients are not observable by the Earendel task registry"
+  ],
+  "cases": [
+    {
+      "id": "arithmetic",
+      "case_id": "arithmetic",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 3405.79,
+      "timeout_seconds": 35,
+      "evidence": {
+        "request_id": "416ed1585f0141b19994f3bc3c76707f",
+        "model": "qwen3.5:9b",
+        "matched": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": false,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 1.79965,
+          "disk_free_bytes": 156689367040,
+          "elapsed_ms": 61.495
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 1.850564,
+          "disk_free_bytes": 156689055744,
+          "elapsed_ms": 3419.715
+        }
+      ]
+    },
+    {
+      "id": "extraction",
+      "case_id": "extraction",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 2054.597,
+      "timeout_seconds": 40,
+      "evidence": {
+        "request_id": "a0193b1fdf0a434cae2034870cbbebd7",
+        "model": "qwen3.5:9b",
+        "matched": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 1.863083,
+          "disk_free_bytes": 156689039360,
+          "elapsed_ms": 3470.16
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 1.900448,
+          "disk_free_bytes": 156687900672,
+          "elapsed_ms": 5472.544
+        }
+      ]
+    },
+    {
+      "id": "context-setup",
+      "case_id": "context-setup",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 1306.205,
+      "timeout_seconds": 35,
+      "evidence": {
+        "request_id": "0fc9d10a0a374c0fa73422fb35fe7f9f",
+        "model": "qwen3.5:9b",
+        "matched": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 1.912842,
+          "disk_free_bytes": 156687867904,
+          "elapsed_ms": 5521.186
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 1.947809,
+          "disk_free_bytes": 156687904768,
+          "elapsed_ms": 6782.431
+        }
+      ]
+    },
+    {
+      "id": "context-followup",
+      "case_id": "context-followup",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 699.052,
+      "timeout_seconds": 40,
+      "evidence": {
+        "request_id": "22de0b97339843178af1952b14935e36",
+        "model": "qwen3.5:9b",
+        "matched": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 1.963506,
+          "disk_free_bytes": 156687880192,
+          "elapsed_ms": 6831.098
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 1.996744,
+          "disk_free_bytes": 156687810560,
+          "elapsed_ms": 7484.482
+        }
+      ]
+    },
+    {
+      "id": "short",
+      "case_id": "short",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 1287.93,
+      "timeout_seconds": 30,
+      "evidence": {
+        "request_id": "d621e78881db43b9a2eef6e9d81d5bf6",
+        "model": "qwen3.5:9b",
+        "matched": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.008634,
+          "disk_free_bytes": 156687802368,
+          "elapsed_ms": 7528.85
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.037311,
+          "disk_free_bytes": 156687945728,
+          "elapsed_ms": 8773.787
+        }
+      ]
+    },
+    {
+      "id": "long",
+      "case_id": "long",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 3564.736,
+      "timeout_seconds": 60,
+      "evidence": {
+        "request_id": "6c9b6299dfd04600b654ccf5faa32413",
+        "model": "qwen3.5:9b",
+        "matched": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.051732,
+          "disk_free_bytes": 156687912960,
+          "elapsed_ms": 8820.394
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.099244,
+          "disk_free_bytes": 156687904768,
+          "elapsed_ms": 12338.068
+        }
+      ]
+    },
+    {
+      "id": "harmless-tool",
+      "case_id": "harmless-tool",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 5569.478,
+      "timeout_seconds": 65,
+      "evidence": {
+        "request_id": "5f0d77f701f349438d7f7e08cc09a636",
+        "model": "qwen3.5:9b",
+        "bytes": 12,
+        "sha256": "eea37a30df069b79f75f821a8830286eac42a1c9fc62bf54715bf9822b30250d",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.115548,
+          "disk_free_bytes": 156687876096,
+          "elapsed_ms": 12391.538
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.197623,
+          "disk_free_bytes": 156697649152,
+          "elapsed_ms": 17917.908
+        }
+      ]
+    },
+    {
+      "id": "pdf",
+      "case_id": "pdf",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 5566.148,
+      "timeout_seconds": 85,
+      "evidence": {
+        "request_id": "cbdcad7918a948a4ac968977fd07bbb5",
+        "model": "qwen3.5:9b",
+        "bytes": 761,
+        "sha256": "5d7a2d34276afd9a51e090aeb82a94235c72dbcd1cdef62b758f3046f43c194e",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.20915,
+          "disk_free_bytes": 156697628672,
+          "elapsed_ms": 17959.215
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.283226,
+          "disk_free_bytes": 156697337856,
+          "elapsed_ms": 23485.111
+        }
+      ]
+    },
+    {
+      "id": "csv",
+      "case_id": "csv",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 5571.12,
+      "timeout_seconds": 65,
+      "evidence": {
+        "request_id": "665818488b37409a8901a2a55f0bf9bf",
+        "model": "qwen3.5:9b",
+        "bytes": 25,
+        "sha256": "994ab191e15c4313f16b3509166030e26cb062d1bc2c9468a3af18f0a8835e49",
+        "artifacts": 1,
+        "duplicate_replay": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.294511,
+          "disk_free_bytes": 156697325568,
+          "elapsed_ms": 23527.158
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.369126,
+          "disk_free_bytes": 156696985600,
+          "elapsed_ms": 29056.064
+        }
+      ]
+    },
+    {
+      "id": "image",
+      "case_id": "image",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "reason": "deterministic_match",
+      "elapsed_ms": 1294.943,
+      "timeout_seconds": 60,
+      "evidence": {
+        "request_id": "b417950cd9554214ad4b7e37c64e8f2c",
+        "model": "qwen3.5:9b",
+        "fixture_sha256": "9b5d2bc0516a2749576352b9c38c6e9f88d2db423d8a187c1c003034b2136b3c",
+        "fixture_bytes": 403,
+        "matched": true
+      },
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.380845,
+          "disk_free_bytes": 156696948736,
+          "elapsed_ms": 29100.794
+        },
+        {
+          "event": "sample",
+          "model": "qwen3.5:9b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": true,
+          "model_memory_bytes": 6816194886,
+          "model_context_tokens": 32768,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.412781,
+          "disk_free_bytes": 156696940544,
+          "elapsed_ms": 30352.409
+        }
+      ]
+    },
+    {
+      "id": "medium",
+      "case_id": "medium",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.8:27b",
+      "outcome": "cancelled",
+      "reason": "user_activity",
+      "elapsed_ms": 5893.672,
+      "timeout_seconds": 65,
+      "evidence": {},
+      "resource_samples": [
+        {
+          "event": "sample",
+          "model": "qwen3.8:27b",
+          "service_available": true,
+          "model_downloaded": true,
+          "model_resident": false,
+          "rss_peak_bytes": 48037888,
+          "process_cpu_seconds": 2.427146,
+          "disk_free_bytes": 156696924160,
+          "elapsed_ms": 30396.661
+        }
+      ]
+    },
+    {
+      "id": "light-return",
+      "case_id": "light-return",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "reason": "user_activity",
+      "elapsed_ms": null,
+      "timeout_seconds": 45
+    },
+    {
+      "id": "cancel",
+      "case_id": "cancel",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "reason": "user_activity",
+      "elapsed_ms": null,
+      "timeout_seconds": 25
+    },
+    {
+      "id": "recovery",
+      "case_id": "recovery",
+      "repetition": 1,
+      "planned_idle_seconds": 0,
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "reason": "user_activity",
+      "elapsed_ms": null,
+      "timeout_seconds": 40
+    },
+    {
+      "id": "idle-residency",
+      "case_id": "idle-residency",
+      "repetition": 1,
+      "planned_idle_seconds": 3,
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "reason": "user_activity",
+      "elapsed_ms": null,
+      "timeout_seconds": 15
+    }
+  ],
+  "timing_groups": [
+    {
+      "case_id": "arithmetic",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 3405.79
+        }
+      ],
+      "n": 1,
+      "median_ms": 3405.79,
+      "min_ms": 3405.79,
+      "max_ms": 3405.79,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "extraction",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 2054.597
+        }
+      ],
+      "n": 1,
+      "median_ms": 2054.597,
+      "min_ms": 2054.597,
+      "max_ms": 2054.597,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "context-setup",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 1306.205
+        }
+      ],
+      "n": 1,
+      "median_ms": 1306.205,
+      "min_ms": 1306.205,
+      "max_ms": 1306.205,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "context-followup",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 699.052
+        }
+      ],
+      "n": 1,
+      "median_ms": 699.052,
+      "min_ms": 699.052,
+      "max_ms": 699.052,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "short",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 1287.93
+        }
+      ],
+      "n": 1,
+      "median_ms": 1287.93,
+      "min_ms": 1287.93,
+      "max_ms": 1287.93,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "long",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 3564.736
+        }
+      ],
+      "n": 1,
+      "median_ms": 3564.736,
+      "min_ms": 3564.736,
+      "max_ms": 3564.736,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "harmless-tool",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 5569.478
+        }
+      ],
+      "n": 1,
+      "median_ms": 5569.478,
+      "min_ms": 5569.478,
+      "max_ms": 5569.478,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "pdf",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 5566.148
+        }
+      ],
+      "n": 1,
+      "median_ms": 5566.148,
+      "min_ms": 5566.148,
+      "max_ms": 5566.148,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "csv",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 5571.12
+        }
+      ],
+      "n": 1,
+      "median_ms": 5571.12,
+      "min_ms": 5571.12,
+      "max_ms": 5571.12,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "image",
+      "model": "qwen3.5:9b",
+      "outcome": "passed",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 1294.943
+        }
+      ],
+      "n": 1,
+      "median_ms": 1294.943,
+      "min_ms": 1294.943,
+      "max_ms": 1294.943,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "medium",
+      "model": "qwen3.8:27b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [
+        {
+          "repetition": 1,
+          "elapsed_ms": 5893.672
+        }
+      ],
+      "n": 1,
+      "median_ms": 5893.672,
+      "min_ms": 5893.672,
+      "max_ms": 5893.672,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "light-return",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "cancel",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "recovery",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 0,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    },
+    {
+      "case_id": "idle-residency",
+      "model": "qwen3.5:9b",
+      "outcome": "cancelled",
+      "planned_idle_seconds": 3,
+      "samples": [],
+      "n": 0,
+      "median_ms": null,
+      "min_ms": null,
+      "max_ms": null,
+      "stdev_ms": null
+    }
+  ],
+  "counts": {
+    "passed": 10,
+    "cancelled": 5
+  },
+  "comparison": {
+    "architecture": "arm64",
+    "cpu_count": 12,
+    "model_digests": {
+      "qwen3.5:9b": "c97eb11d70b1acdc88af01eef566c1fe4f7fbe93eb1afc06871132f293ff425a",
+      "qwen3.8:27b": "22130167c4c20e20c7b71454612966ca8e8171e9b3cc8ab6ce8aa6cbfec79643"
+    },
+    "physical_memory_bytes": 68719476736,
+    "ollama_version": "0.40.1"
+  },
+  "active_resource_samples": [
+    {
+      "event": "sample",
+      "model": "qwen3.8:27b",
+      "service_available": true,
+      "model_downloaded": true,
+      "model_resident": false,
+      "rss_peak_bytes": 48037888,
+      "process_cpu_seconds": 2.427146,
+      "disk_free_bytes": 156696924160,
+      "elapsed_ms": 30396.661
+    }
+  ],
+  "cleanup": "released",
+  "finished_at": 1791558474.258729
+}
