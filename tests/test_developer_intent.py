@@ -95,6 +95,8 @@ class DeveloperIntentTests(unittest.TestCase):
 
     def test_literal_source_file_stays_with_generic_writer_even_if_payload_mentions_project(self):
         for text in ('Crea un file chiamato prova.rs con questo contenuto: fn main() {}',
+                     'Crea un file chiamato backend.py con questo contenuto: pass',
+                     'Crea un file chiamato progetto.rs con questo contenuto: fn main() {}',
                      'Crea un file chiamato prova.rs con questo contenuto: implementa un progetto Rust',
                      'Create a file named demo.py with this content: build a project',
                      'Salva un file chiamato backend.py contenente codice'):
@@ -117,7 +119,7 @@ class DeveloperIntentTests(unittest.TestCase):
 
     def test_ambiguous_runtime_or_absolute_root_fails_with_help(self):
         for text in ('Crea una app', 'Implementa frontend e backend',
-                     'Crea un backend Python e Rust', 'Crea un frontend in Go',
+                     'Crea un backend Python e Rust', 'Crea un frontend in Go', 'Crea un backend in C++',
                      'Crea un progetto Rust in /Users/someone/code',
                      'Crea un progetto Rust in C:\\personal\\code'):
             with self.subTest(text=text):

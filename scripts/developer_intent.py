@@ -84,8 +84,10 @@ def _branch_users(body, current):
 
 def _source_only(intent):
     head = re.split(r'\b(?:con\s+(?:questo|il|seguente)\s+contenuto|contenente|with\s+(?:this\s+)?content)\b', intent, maxsplit=1, flags=re.I)[0]
+    # A filename such as backend.py or progetto.rs is not a project request.
+    target_head = re.sub(r'\b(?:chiamato|named)\s+\S+', ' ', head, flags=re.I)
     return (bool(re.match(r'(?:crea\w*|genera\w*|salva\w*|create|save)\s+(?:un\s+|a\s+)?file\b', head, re.I))
-            and not _TARGET.search(head))
+            and not _TARGET.search(target_head))
 
 
 def _explicit(text):
@@ -119,7 +121,7 @@ def _contract(request):
             result['project_slug'] = names[0]
         else:
             result.update(skill_error='input_invalid', help=DEVELOPER_INPUT_HELP)
-    unsupported = re.search(r'\b(?:in|using|con|with)\s+(?:go|golang|java|kotlin|swift|ruby|php|c\+\+|c#)\b', intent, re.I)
+    unsupported = re.search(r'\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))', intent, re.I)
     if len(runtimes) > 1 or runtime is None or unsupported or re.search(r'(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]', intent):
         result.update(skill_error='input_invalid', help=DEVELOPER_INPUT_HELP)
     return result
