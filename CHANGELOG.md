@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — EAR-102 developer workflow in progress
+
+- Route explicit Rust/Frontend/Backend project requests to an authenticated host job with actual source, compiler/test feedback, bounded correction and verified ZIP storage; keep source-only file exports and the accepted HTML prototype route.
+- Add controlled local workspaces, actual macOS sandbox probes, private process environments, runtime child-process denial, cancellation cleanup and compiled Mach-O app packaging. Cargo remains disabled because untrusted build scripts can escape process-group cleanup.
+- Keep graphical Snake, native Desktop save and full Frontend/Backend acceptance open. This implementation is in an isolated development worktree; distributed 0.1.21 remains unchanged.
+
 ## Unreleased — EAR-102 first frontend increment
 
 - Add explicit brief-to-local-prototype skill with trusted catalog/form/FAQ renderer, immutable explicit title/filename, strict design schema, canonical authenticated artifact verification and closed diagnostics.

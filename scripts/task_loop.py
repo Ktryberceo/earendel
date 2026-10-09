@@ -22,6 +22,7 @@ import runtime_diagnostics as diagnostics
 import portable_verification as verification
 import heavy_model
 import literal_input
+import developer_runtime
 
 from file_contract import (requested_file, receipts, FILE_FAILURE, file_instruction,
                            SKILL_ID, SKILL_VERSION, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_tool_error,
@@ -50,7 +51,7 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", "developer_intent.py", "developer_workspace.py", "developer_jobs.py", "developer_runtime.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -946,6 +947,9 @@ def empty_view():
 
 
 def turn_busy(turn):
+    if turn and turn.get('developer_contract'):
+        task = turn.get('task')
+        return bool(turn.get('pending_forward') or (task is not None and not task.done()))
     if not turn or turn.get("cancelled"):
         return False
     if turn.get("pending_forward"):
@@ -1082,6 +1086,8 @@ def stop_target(method, path):
 
 async def stop_provider(turn):
     """Stop only the upstream tasks claimed by this turn; never the user's other work."""
+    if turn.get('developer_contract'):
+        return await developer_runtime.stop_owned(turn)
     auth = turn.get("auth") or {}
     tasks = list(turn.get("provider_tasks") or [])
     chat_id = turn.get("chat_id") or ""
@@ -1116,7 +1122,7 @@ async def stop_window(window_id):
             turn["notice"] = CANCELLED
             remember(turn)
         task = turn.get("task")
-        if task and not task.done():
+        if task and not task.done() and not task.cancelling() and not turn.get('developer_cleanup'):
             task.cancel()
 
     async def finish(turn):
@@ -1159,7 +1165,7 @@ def cancel_turns(kind, value):
             turn["notice"] = CANCELLED
             remember(turn)
         task = turn.get("task")
-        if task and not task.done():
+        if task and not task.done() and not task.cancelling() and not turn.get('developer_cleanup'):
             task.cancel()
         stopped.append(key)
     return stopped
@@ -1417,6 +1423,12 @@ async def skill_readiness(body, headers):
 
 async def complete_traced(writer, path, headers, raw, trace):
     message_id, chat_id, initial = ids_of(raw)
+    if isinstance(initial, dict) and await developer_runtime.dispatch(sys.modules[__name__], writer, initial, headers, trace):
+        return
+    if developer_runtime.ADMISSION.locked() or any(turn_busy(t) and t.get('developer_contract') for t in ACTIVE.values()):
+        writer.write(reply(409, json.dumps({'detail': 'Il progetto sta lavorando. Arrestalo o attendi prima di una nuova richiesta.'})))
+        await writer.drain()
+        return
     initial_contract = requested_file(initial or {})
     skill = bool(initial_contract and initial_contract.get('skill_id'))
     if skill:
@@ -1638,6 +1650,22 @@ async def handle(reader, writer):
         body = await read_body(reader, headers, rest)
         stopped = stop_target(method, path)
         if stopped:
+            owned = [turn for turn in list(ACTIVE.values()) if turn.get('developer_contract') and
+                     ((stopped[0] == 'task' and stopped[1] in turn.get('provider_tasks', set())) or
+                      (stopped[0] == 'chat' and stopped[1] == turn.get('chat_id')))]
+            if owned:
+                if any(turn.get('auth') != auth_from(headers) or turn.get('window_id') != headers.get(WINDOW_HEADER, '') for turn in owned):
+                    writer.write(reply(403, json.dumps({'detail': 'Il progetto appartiene a un’altra finestra.'})))
+                else:
+                    cancel_turns(*stopped)
+                    results = await asyncio.gather(*(stop_provider(turn) for turn in owned))
+                    writer.write(reply(200 if all(results) else 503, json.dumps({'status': all(results)})))
+                await writer.drain()
+                return
+            if stopped[0] == 'task' and stopped[1].startswith('earendel-project-'):
+                writer.write(reply(404, json.dumps({'status': False})))
+                await writer.drain()
+                return
             cancel_turns(*stopped)
             record(step_line(stopped[1], "-", 0, empty_view(), "stop"))
         if method == "POST" and completion_path(path):

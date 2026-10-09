@@ -1,0 +1,77 @@
+# Developer loop — retained implementation and failed attempts
+
+The overall EAR-102 Frontend/Backend goal is open. Distributed 0.1.21 is unchanged.
+The current task is D01; ROADMAP.md is authoritative for ownership and next action.
+
+The installed failures are diagnosed in installed-failures.md. Developer routing
+is now separate from 45-second extraction and source-only `.rs` remains writer.
+Workspace tests demonstrate actual confinement of outside reads/writes/external
+network, Rust/AppKit compilation, runtime child-process denial, ZIP bytes/modes,
+Stop and recovery. Cargo is disabled: deny process-info-setcontrol did not prevent
+setsid in an owned probe; runtime profiles deny process-fork. Compiler invocations
+are fixed rustc/clang commands and do not execute arbitrary Cargo build scripts.
+
+An initial full host regression run passed 255 tests before the final admission,
+fork and loop corrections. Subsequent focused developer tests passed 60 cases;
+these counts are intermediate evidence, not frozen final acceptance.
+
+Experimental Light U01 r1 used the original prompt and retained its generated
+Cargo.toml/src/main.rs in output/ear-102/developer-loop/light-u01-r1. Four generation
+phases completed at 97.838/251.417/424.297/566.006 seconds, with immediate transitions
+back to generation and no verified build artifact. The first planner selected
+external objc/cocoa/rand dependencies. This attempt also revealed that a plan
+without requested checks and finish=false did not get mandatory compiler feedback.
+The engine was corrected to run mandatory build/test after every source change,
+require root main.rs/stdlib for a new Rust project and report actual disabled
+profiles to the model. The old experimental attempt was stopped via SIGINT to its
+identified owned evaluation PID 59572; no shared service was interrupted.
+
+R1 is unqualified: source was being repaired during the attempt, its driver did
+not freeze loaded-module snapshots or persist per-round plans, and it produced
+no native game/Desktop evidence. Its files and observed phase timings are retained;
+no successful source identity or root cause for every round is inferred. Later
+attempts freeze source snapshots and retain exact plan/feedback inputs before
+each generation. Successful compiler fixtures are not substituted for Snake proof.
+
+Light U01 r2 froze the three loaded developer modules and persisted every model
+plan and the next round's exact source/feedback input. Five generations completed
+at 112.402/229.741/353.293/476.212/604.859 seconds; all mandatory Rust builds failed.
+The first source attempted Rust inheritance from NSObject; subsequent source
+retained unavailable objc macros/types. The compiler reported 100 and then 98
+errors; a tail-only output policy omitted the initial unresolved-import cause
+from planner feedback. R2 was stopped at its identified owned evaluation PID
+84399 while generating the next correction. Plans, sources and bounded errors
+remain under output/ear-102/developer-loop/light-u01-r2; no app/GUI/Desktop PASS.
+
+The next correction preserves output head and tail, adds an SDK-derived general
+Rust GUI support module and tests it independently; no Snake logic is provided
+by that support. Existing app/game logic and behavior tests still come from the
+actual user's brief. A subsequent full host regression run passed 273 cases
+before these later GUI-support changes; final qualification remains open.
+
+General canvas support tests pass on host and bundled Python3.12 (26 cases),
+including an actual Rust compiler/test executable, app packaging, Node/Rust
+runtime fork denial and output head/tail retention. The first actual sandboxed
+neutral canvas launch aborted with SIGABRT before the window appeared:
+HIServices RegisterApplication / NSApplication initialization, not proof of
+working drawing or input. Owned evidence is retained at
+output/ear-102/developer-loop/gui-support-r1/evidence.json. A targeted diagnostic
+rerun is needed before changing the GUI policy; no unsandboxed launch is used.
+
+The immutable prepared canvas tool is now represented by its complete API and
+source/seed hashes in the planner context, while every admitted application
+source remains complete. It contains no Snake logic; its SDK self-tests are
+removed from the seeded module, so they cannot masquerade as game tests.
+Seven job tests pass, including compiler correction, no-test rejection, forbidden
+tool replacement/hash tampering, Stop transport and expiry/Stop before export.
+Light U01 r3 retained three failed generations at58.533/126.107/184.940seconds,
+then owned Stop at226.151seconds. The third plan only removed an unnecessary mut,
+leaving actual compiler errors unresolved. Original/source/inputs/plans and
+terminal cancelled evidence are preserved. No native game/Desktop PASS.
+
+Next-revision compiler feedback retains up to8192 bytes per unique stream when
+the complete application context fits, then explicitly bounded head/tail; repeated
+identical output is referenced by hash, never represented as another successful
+check. The action schema no longer advertises disabled Cargo profiles. Rust test
+crate semantics and callback delta/unit signatures are explicit. Light U01 r4
+uses frozen snapshots/per-round plans; qualification remains open.

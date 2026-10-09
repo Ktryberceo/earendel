@@ -1,0 +1,327 @@
+"""Owned local developer jobs. Plans/prose never confer execution authority.
+
+The authenticated task module creates a workspace; the selected existing local
+model proposes source changes and receives actual compiler/test feedback. OS
+confinement belongs to developer_workspace, not to the model's instructions.
+"""
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+import re
+import time
+
+MAX_ROUNDS = 12
+MAX_PLAN_BYTES = 1024 * 1024
+CONTEXT_BYTES = 27648
+PROFILES = {'rust_build', 'rust_test',
+            'python_check', 'python_test', 'node_check', 'node_test'}
+PLAN_SCHEMA = {
+    'type': 'object', 'additionalProperties': False,
+    'required': ['files', 'checks', 'finish', 'summary'],
+    'properties': {
+        'files': {'type': 'array', 'maxItems': 32, 'items': {
+            'type': 'object', 'additionalProperties': False,
+            'required': ['path', 'content'], 'properties': {
+                'path': {'type': 'string'}, 'content': {'type': 'string'}}}},
+        'checks': {'type': 'array', 'maxItems': 8, 'items': {
+            'type': 'object', 'additionalProperties': False,
+            'required': ['profile', 'path'], 'properties': {
+                'profile': {'type': 'string', 'enum': sorted(PROFILES)},
+                'path': {'type': 'string'}}}},
+        'finish': {'type': 'boolean'}, 'summary': {'type': 'string'},
+    },
+}
+INSTRUCTION = '''You implement the user's actual local project. Return only the
+specified JSON plan, complete source files and checks; no Markdown fences.
+Source paths are relative to the granted workspace. Never use external files,
+network dependencies, installation, raw shell commands or cloud services.
+Use the selected existing local runtime. You may repair files after actual
+compiler/test feedback; finish is only a request to verify, not a success claim.
+Rust: write main.rs with runnable code and real unit tests; stdlib only unless
+the user project already has offline dependencies. For a new Rust project use
+root main.rs, no Cargo.toml, external crates or build.rs. For a new graphical macOS
+project, use the supplied earendel_macos module through its complete public API;
+do not recreate Objective-C bindings or change the host support file. Implement
+the actual application logic, rendering, keyboard controls and behavior tests.
+Do not replace a graphical Rust application with HTML or a terminal program.
+Python backend: stdlib HTTP server binding 127.0.0.1 and unittest tests. Node
+frontend: complete HTML/CSS/JS, accessible controls and node:test tests; real
+local API integration when requested, no invented successful responses.
+Include actual tests for the requested behavior. The host runs mandatory build
+and tests after every source change even when you omit checks. Use finish:true
+when you have supplied the complete requested project; failed tests trigger
+correction. Rust unit tests belong in main.rs under #[cfg(test)] mod tests { use super::*; ... };
+rust_test compiles the named file as a standalone test crate, it does not import
+another main.rs or discover a tests directory. Use rust_build/rust_test with
+path main.rs. Cargo profiles are unavailable; never request them.
+Python/Node test path is an empty string
+for the workspace default. Subsequent plans can read the full admitted
+source snapshot and feedback, preserving existing unrelated files.
+'''
+
+
+def validate_plan(value):
+    if not isinstance(value, dict) or set(value) != {'files', 'checks', 'finish', 'summary'}:
+        raise ValueError('invalid_plan')
+    if type(value['finish']) is not bool or not isinstance(value['summary'], str) or len(value['summary']) > 2000:
+        raise ValueError('invalid_plan')
+    files, checks = value['files'], value['checks']
+    if not isinstance(files, list) or len(files) > 32 or not isinstance(checks, list) or len(checks) > 8:
+        raise ValueError('invalid_plan')
+    seen = set()
+    for item in files:
+        if (not isinstance(item, dict) or set(item) != {'path', 'content'}
+                or not isinstance(item['path'], str) or not isinstance(item['content'], str)
+                or item['path'] in seen or len(item['content'].encode()) > 128 * 1024):
+            raise ValueError('invalid_plan')
+        seen.add(item['path'])
+    for item in checks:
+        if (not isinstance(item, dict) or set(item) != {'profile', 'path'}
+                or not isinstance(item['profile'], str) or item['profile'] not in PROFILES or not isinstance(item['path'], str)):
+            raise ValueError('invalid_plan')
+    if len(json.dumps(value, ensure_ascii=False).encode()) > MAX_PLAN_BYTES:
+        raise ValueError('invalid_plan')
+    return value
+
+
+async def _read_http_body(reader, headers):
+    if 'chunked' in headers.get('transfer-encoding', '').lower():
+        data = bytearray()
+        while True:
+            line = await reader.readline()
+            size = int(line.split(b';')[0].strip(), 16)
+            if size == 0:
+                while (await reader.readline()).strip():
+                    pass
+                return bytes(data)
+            if len(data) + size > 2 * MAX_PLAN_BYTES:
+                raise ValueError('model_output_too_large')
+            data.extend(await reader.readexactly(size))
+            if await reader.readexactly(2) != b'\r\n':
+                raise ValueError('invalid_upstream_response')
+    length = headers.get('content-length')
+    if length is not None:
+        size = int(length)
+        if size < 0 or size > 2 * MAX_PLAN_BYTES:
+            raise ValueError('model_output_too_large')
+        return await reader.readexactly(size)
+    data = bytearray()
+    while chunk := await reader.read(65536):
+        data.extend(chunk)
+        if len(data) > 2 * MAX_PLAN_BYTES:
+            raise ValueError('model_output_too_large')
+    return bytes(data)
+
+
+async def generate_plan(model, messages, timeout=240, port=11434):
+    """Same selected local model, request-scoped settings; close owned socket on Stop."""
+    request = json.dumps({'model': model, 'messages': messages, 'format': PLAN_SCHEMA,
+        'stream': False, 'think': False,
+        'options': {'temperature': 0, 'num_ctx': 32768}}, ensure_ascii=False).encode()
+    writer = None
+    started = time.monotonic()
+    try:
+        async with asyncio.timeout(timeout):
+            reader, writer = await asyncio.open_connection('127.0.0.1', port)
+            writer.write((f'POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
+                f'Content-Type: application/json\r\nContent-Length: {len(request)}\r\n'
+                'Connection: close\r\n\r\n').encode() + request)
+            await writer.drain()
+            head = await reader.readuntil(b'\r\n\r\n')
+            lines = head.decode('iso-8859-1').split('\r\n')
+            headers = {k.lower().strip(): v.strip() for line in lines[1:] if ':' in line
+                       for k, v in [line.split(':', 1)]}
+            raw = await _read_http_body(reader, headers)
+            if int(lines[0].split()[1]) != 200:
+                raise ValueError('local_model_failed')
+            response = json.loads(raw)
+            if not isinstance(response, dict) or response.get('done') is not True:
+                raise ValueError('local_model_incomplete')
+            message = response.get('message')
+            if not isinstance(message, dict) or not isinstance(message.get('content'), str):
+                raise ValueError('local_model_invalid')
+            plan = validate_plan(json.loads(message['content']))
+            metrics = {key: response.get(key) for key in ('load_duration', 'prompt_eval_duration',
+                'eval_duration', 'prompt_eval_count', 'eval_count')}
+            metrics['elapsed_ms'] = (time.monotonic() - started) * 1000
+            return plan, metrics
+    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as error:
+        raise ValueError('local_model_truncated') from error
+    finally:
+        if writer:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+
+
+class DeveloperJob:
+    def __init__(self, workspace, contract, model, generator=generate_plan, notify=None):
+        self.workspace, self.contract, self.model = workspace, contract, model
+        self.generator, self.notify = generator, notify
+        self.cancel = asyncio.Event()
+        self.started = time.monotonic()
+        self.deadline = self.started + min(contract.get('limit_s', 900), 900)
+        self.history, self.feedback = [], []
+        self.support = None
+
+    def prepare_support(self):
+        """Seed a general host tool only into a new, empty graphical Rust project."""
+        if (self.contract['runtime'] != 'rust' or not self.contract.get('needs_launch')
+                or self.workspace.list_files()):
+            return
+        original = (Path(__file__).parent / 'developer-support' / 'earendel_macos.rs').read_bytes()
+        # SDK self-tests stay in the authoritative tool source. The application
+        # test executable must count only tests supplied for that application.
+        payload = original.split(b'#[cfg(test)]\nmod tests {', 1)[0].decode('utf-8')
+        self.workspace.write_file('earendel_macos.rs', payload)
+        self.support = {'path': 'earendel_macos.rs',
+            'source_sha256': hashlib.sha256(original).hexdigest(),
+            'workspace_sha256': hashlib.sha256(payload.encode()).hexdigest(),
+            'api': '''Use mod earendel_macos; use earendel_macos::{Application,Canvas,Color,Key};
+impl Application for YourState: fn render(&mut self, canvas:&Canvas)->() required;
+fn tick(&mut self, elapsed_seconds:f64)->() and fn key(&mut self,key:Key)->() optional.
+tick receives the elapsed DELTA for this frame (0..0.25 seconds), not total time.
+Accumulate delta in application state for slower timed actions. Canvas is only
+available in render; store application dimensions/state needed by tick or key.
+Keep state and drawing coordinate units consistent. Tests must call actual
+application methods, including repeated small deltas, rather than copied logic.
+Canvas fields width:f64,height:f64. Origin top-left. Methods clear(Color),
+rect(x:f64,y:f64,width:f64,height:f64,Color),
+text(x:f64,y:f64,size:f64,value:&str,Color). Color::rgb(f64,f64,f64),
+Color::rgba(f64,f64,f64,f64), components 0..1.
+Key enum Up,Down,Left,Right,W,A,S,D,Space,R,Escape (PartialEq,Clone,Copy).
+earendel_macos::run(title:&str,width:f64,height:f64,state:impl Application+'static)
+->Result<(),String>. Timer ~60Hz; window resizable; Escape/close ends the loop.
+This immutable prepared tool contains no game logic or application tests.'''}
+
+    async def phase(self, value):
+        if self.notify:
+            await self.notify(value)
+
+    def remaining(self):
+        if self.cancel.is_set():
+            raise asyncio.CancelledError()
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('developer_deadline')
+        return remaining
+
+    def context(self):
+        snapshot = {}
+        for entry in self.workspace.list_files():
+            path = entry['path'] if isinstance(entry, dict) else entry
+            if path.startswith('build/') or path.startswith('target/'):
+                continue
+            if self.support and path == self.support['path']:
+                actual = self.workspace.read_file(path).encode()
+                if hashlib.sha256(actual).hexdigest() != self.support['workspace_sha256']:
+                    raise ValueError('host_support_changed')
+                continue
+            snapshot[path] = self.workspace.read_file(path)
+        for cap in (8192, 4096, 1024):
+            feedback, seen_outputs = [], set()
+            for item in self.feedback:
+                bounded = {k: v for k, v in item.items() if k not in ('stdout', 'stderr', 'artifacts', 'prerequisites')}
+                for stream in ('stdout', 'stderr'):
+                    payload = str(item.get(stream, '')).encode()
+                    digest = hashlib.sha256(payload).hexdigest()
+                    if payload and digest in seen_outputs:
+                        bounded[stream] = ''
+                        bounded[stream + '_same_as_sha256'] = digest
+                        continue
+                    if payload:
+                        seen_outputs.add(digest)
+                        bounded[stream + '_sha256'] = digest
+                    bounded[stream] = (payload if len(payload) <= cap else
+                        payload[:cap//2] + b'\n[output excerpt; middle omitted]\n' + payload[-cap//2:]).decode('utf-8', 'replace')
+                    if len(payload) > cap:
+                        bounded[stream + '_omitted_bytes'] = len(payload) - cap
+                feedback.append(bounded)
+            context = json.dumps({'request': self.contract['request'], 'runtime': self.contract['runtime'],
+                'role': self.contract['role'], 'source': snapshot, 'last_feedback': feedback,
+                'prerequisites': self.workspace.prerequisites(), 'host_support': self.support}, ensure_ascii=False)
+            messages = [{'role': 'system', 'content': INSTRUCTION}, {'role': 'user', 'content': context}]
+            if len(json.dumps(messages, ensure_ascii=False).encode()) <= CONTEXT_BYTES:
+                return messages
+        raise ValueError('project_context_too_large')
+
+    def mandatory_checks(self):
+        runtime = self.contract['runtime']
+        if runtime == 'rust':
+            paths = [x['path'] if isinstance(x, dict) else x for x in self.workspace.list_files()]
+            return ([{'profile': 'rust_build', 'path': 'main.rs'}, {'profile': 'rust_test', 'path': 'main.rs'}]
+                    if 'main.rs' in paths or 'Cargo.toml' not in paths else
+                    [{'profile': 'cargo_build', 'path': ''}, {'profile': 'cargo_test', 'path': ''}])
+        if runtime == 'python':
+            return [{'profile': 'python_check', 'path': ''}, {'profile': 'python_test', 'path': ''}]
+        return [{'profile': 'node_check', 'path': 'main.js'}, {'profile': 'node_test', 'path': ''}]
+
+    async def run(self):
+        try:
+            self.prepare_support()
+            for step in range(1, MAX_ROUNDS + 1):
+                self.remaining()
+                await self.phase('Progetto: genero le modifiche.' if step == 1 else 'Progetto: correggo e verifico.')
+                try:
+                    remaining = self.remaining()
+                    async with asyncio.timeout(min(240, remaining)):
+                        plan, metrics = await self.generator(self.model, self.context(), timeout=min(240, remaining))
+                    self.remaining()
+                    validate_plan(plan)
+                except ValueError as error:
+                    if str(error) in ('project_context_too_large', 'host_support_changed'):
+                        raise
+                    self.feedback = [{'ok': False, 'reason': str(error)}]
+                    self.history.append({'step': step, 'phase': 'plan', 'ok': False, 'reason': str(error)})
+                    continue
+                self.history.append({'step': step, 'phase': 'generation', 'metrics': metrics})
+                self.feedback = []
+                try:
+                    if self.support and any(item['path'] == self.support['path'] for item in plan['files']):
+                        raise ValueError('host_support_immutable')
+                    for item in plan['files']:
+                        self.workspace.write_file(item['path'], item['content'])
+                except (OSError, ValueError) as error:
+                    self.feedback = [{'ok': False, 'reason': str(error)}]
+                    continue
+                await self.phase('Progetto: eseguo build e test.')
+                checks = plan['checks'] + self.mandatory_checks()
+                checked = set()
+                for check in checks:
+                    identity = (check['profile'], check['path'])
+                    if identity in checked:
+                        continue
+                    checked.add(identity)
+                    remaining = self.remaining()
+                    result = await self.workspace.run(check['profile'], check['path'],
+                        cancel_event=self.cancel, timeout=min(120, remaining))
+                    output = str(result.get('stdout', '')) + str(result.get('stderr', ''))
+                    if (check['profile'].endswith('_test') and result.get('ok')
+                            and re.search(r'(?:running 0 tests|Ran 0 tests|# tests 0)', output)):
+                        result = {**result, 'ok': False, 'reason': 'no_tests_executed'}
+                    self.feedback.append({'profile': check['profile'], 'path': check['path'], **result})
+                    self.history.append({'step': step, 'phase': 'check', 'profile': check['profile'], **result})
+                    if self.cancel.is_set() or result.get('cancelled'):
+                        raise asyncio.CancelledError()
+                if plan['finish'] and checks and all(x.get('ok') for x in self.feedback):
+                    self.remaining()
+                    if self.contract['runtime'] == 'rust' and self.contract.get('needs_launch'):
+                        self.workspace.package_app()
+                    await self.phase('Progetto: verifico gli artefatti.')
+                    self.remaining()
+                    payload = self.workspace.export_zip()
+                    self.remaining()
+                    return {'ok': True, 'payload': payload, 'name': 'progetto.zip',
+                        'sha256': hashlib.sha256(payload).hexdigest(), 'bytes': len(payload),
+                        'history': self.history,
+                        'host_support': self.support,
+                        'launch_observed': False, 'desktop_saved': False}
+            return {'ok': False, 'reason': 'correction_limit', 'history': self.history}
+        except asyncio.CancelledError:
+            self.cancel.set()
+            raise
+        except (TimeoutError, OSError, ValueError) as error:
+            return {'ok': False, 'reason': str(error), 'history': self.history}

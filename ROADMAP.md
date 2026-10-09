@@ -24,9 +24,9 @@ This is the product direction, not a claim that all of these capabilities or off
 | Baseline artifact | `dist/ear-101-release/Earendel-0.1.21.zip`; SHA-256 `0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24`; 0.1.20 and all previous ZIPs preserved |
 | Receiving Mac | User confirmed 0.1.13 installation/first answer; **0.1.21 receiving-Mac verification pending**, separate from local release gates |
 | Known priorities | EAR-001 through EAR-006 and bounded EAR-101 delivered locally. Preserve receiving-Mac, residual UI timing and historical PDF layout limits separately |
-| Active implementation task | **None**; EAR-102 first frontend increment **verified locally 2026-10-10**, including user-observed direct file opening/filter; no new release |
-| Owner / branch for active task | No active owner. Completed increment retained on `codex/ear-102-frontend-prototype`, worktree `/Users/user/.codex/worktrees/ear-102-frontend-prototype/earendel`; primary EAR-101 work and delivered0.1.21 preserved |
-| Next task | **EAR-102: scope the next bounded frontend project increment** (local project editing/API integration) from the retained specification; no automatic implementation or release |
+| Active implementation task | **EAR-102-D01 in_progress — developer workspace and reliable source/build workflow**; expanded Frontend/Backend loop authorized2026-10-10, including three Medium Snake timeouts and false unsupported .rs promises |
+| Owner / branch for active task | Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`, branch `codex/ear-102-developer-roles`; reused managed worktree `/Users/user/.codex/worktrees/ear-102-frontend-prototype/earendel`. Stable0.1.21 and primary work preserved |
+| Next task | **EAR-102-D01 only while unfinished:** diagnose the actual installed .rs/Medium failures, implement controlled project/source/build workflow and prove Rust Snake; D02 frontend and D03 backend remain authorized sequential successors |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
 **Delivery exception, 2026-09-25:** after the failed native gate and its reproduction on 0.1.14 were reported, the user explicitly requested “consegna la nuova versione”. Deliver the unchanged signed/notarized 0.1.15 ZIP with this limitation disclosed. This authorizes delivery, not a false PASS or EAR-002 completion. Normal release gates remain mandatory for subsequent releases. **Superseded by 0.1.16:** the reproduced empty-response and first-action PDF gates passed before delivery; see the closure evidence above.
@@ -52,6 +52,8 @@ Do not confuse repository HEAD with a distributed release. The baseline stays he
 **Repair-loop authorization, 2026-10-09:** the user asks for a persistent diagnosis → correction → native proof → regression loop until closure, then advance. Their EAR-001 reference is interpreted from the active conversation as EAR-101; EAR-001 is already delivered. Failing gates stop delivery, not authorized repair work. Preserve each failed candidate, fix within EAR-101 and repeat affected gates; no deadline/oracle relaxation. EAR-101 remains the sole active task until delivered.
 
 **EAR-102 loop authorization, 2026-10-09:** after confirming the intended ID and first frontend/UI design increment, the user requests “Tu parti con il loop sulla 102”. This supersedes the earlier scoping-only handoff: scope then implement one local frontend prototype capability, iterate diagnosis → correction → verification until its frozen acceptance passes or a genuine external/user-decision dependency prevents progress. Keep 0.1.21 available unchanged while the user tests it; no automatic Applications replacement or release. Other role packs remain retained, not activated.
+
+**Expanded EAR-102 loop authorization, 2026-10-10:** user requests “partire con un loop e chiudere almeno Frontend e Backend” and adds all shown Snake/Rust/Desktop failures: Light promise then unsupported .rs, two Medium timeouts, and a third Medium timeout with bullet-formatted input. Preserve the verified HTML first increment; it does not close the full role packs. Diagnose installed runtime before blaming the model. The goal remains open until controlled file/project access, actual sources/build/run/verified artifacts, frontend screens/forms/loading/error/API integration and backend endpoint/defect/migration compatibility/recovery have observed evidence. Split implementation into sequential D01/D02/D03 within EAR-102; no parallel inference or shared edits, no automatic stable-app replacement/release. Honest prerequisite errors alone do not satisfy the user's installed Rust Snake outcome.
 
 ## Document authority
 
@@ -170,6 +172,16 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 - **Delivery / limits:** verified only in the development worktree; distributed0.1.21 remains unchanged. Other roles, full project editing/API integration and release remain deferred; known Markdown preview and historical native rendering limits remain explicit.
 
 
+### Active task card — EAR-102-D01 developer workspace and source/build workflow
+
+- **Owner / branch:** same session, `codex/ear-102-developer-roles`, reused worktree. Independent specialists own disjoint intent/routing and workspace tests; main chat owns host integration, inference and overall delivery.
+- **Outcome:** explicit developer requests produce real source files in a controlled local project, build/test/run through available local tools, expose verified source/build artifacts and actual status/errors. The user's Rust Snake request must create .rs source and a playable macOS executable with a real save-to-Desktop flow. Do not replace this with an HTML demo, code pasted in chat, fabricated attachment or deadline-only change.
+- **User regressions:** retain all three Arc Medium timeouts and Light unsupported .rs screenshot evidence. Original plain and bullet-formatted prompts, history/follow-up activation, first successful request, Stop/process cleanup/recovery, malformed plans/path/symlink/authority and repeated-request/artifact idempotency.
+- **Preparation / preservation:** Rust1.97.1, Cargo1.97.1 and Node already available on this Mac. Inspect prerequisites; do not install models or dependencies implicitly. Primary services11434/47321/47322 and personal data are shared, inspect without restarting. Owned fixture services are separate.
+- **Sequential scope retained:** **EAR-102-D02 frontend role** — edit local projects, screens/forms/loading/error states, builds and actual API integration with interaction/visual/accessibility proof. **EAR-102-D03 backend role** — endpoints, actual defect correction and data migration with behavioral/error/compatibility/recovery proof. Both authorized by the user; activate one after the preceding increment closes. UI/UX/media/catalog requirements remain retained under the parent ID.
+- **Technical references:** [contract](docs/skills/developer-project/contract.md), [acceptance](docs/skills/developer-project/acceptance.md), [installed failure diagnosis](docs/validation/ear-102/developer-loop/installed-failures.md). The actual Medium requests were extraction/45s; .rs was supported but action intent was rejected. The developer engine now performs build/test feedback and real artifacts; graphical/user-case qualification is unfinished.
+- **Next action:** D01 qualify the current developer source and repair the original Snake cases through actual generation/build/native game/Desktop save, Stop and first recovery. Stay on D01 until its outcome passes; the overall Frontend/Backend goal remains active through D02/D03.
+
 ## Deferred backlog — not concurrent work
 
 These are retained product requirements and planned future work, not discarded ideas. Their implementation is postponed, not removed; technical experiments such as model training still require their stated feasibility/evaluation gates. They are not yet session-sized commitments. Before activating one, give it a bounded task card and acceptance criteria here. Reliability queue above takes precedence. The ordering of the creative items is the preferred sequence within that future area, not permission to start now.
@@ -178,7 +190,7 @@ EAR-101 retains its ID in the [delivered task card](#delivered-task-card--ear-10
 
 | ID | State | Direction / source |
 |---|---|---|
-| EAR-102 | first frontend increment verified 2026-10-10; remaining roles deferred | Frontend engineer, backend engineer, UI/UX designer, media manager and media editor role packs; [role/skill specification](docs/skill-system.md), with controlled project/file/tool execution and verification |
+| EAR-102 | first frontend increment verified; D01 in_progress, D02/D03 authorized sequentially; other roles deferred | Frontend engineer, backend engineer, UI/UX designer, media manager and media editor role packs; [role/skill specification](docs/skill-system.md), with controlled project/file/tool execution and verification |
 | EAR-103 | deferred | Hardware design and engineering workflows with local reference material, appropriate design/simulation tools and verifiable deliverables; scope individual tasks before implementation |
 | EAR-110 | deferred | Shared media project/job storage, progress, cancellation and recovery only as needed for the first complete media workflow |
 | EAR-111 | deferred | Editing existing photos/clips into a verified MP4; [video specification](docs/video-capabilities.md) |
@@ -238,11 +250,11 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 | Field | Latest record |
 |---|---|
-| Date / scope | 2026-10-10 — EAR-102 first frontend increment verified locally; EAR-101 remains delivered |
-| Result | First frontend implementation in isolated worktree;204/204 host/bundled tests, final r13strict8/8, native exact catalog/Save/Stop/recovery/reopen and post-use seal verified. Direct saved-file opening/filter confirmed by user2026-10-10 |
+| Date / scope | 2026-10-10 — first HTML increment verified; expanded EAR-102 Frontend/Backend loop activated |
+| Result | D01 implemented in the retained worktree with authenticated source/build jobs and adaptive compiler/test feedback; qualification open. Installed Light intent rejection and all three Medium45s extraction timeouts diagnosed. Actual Light attempts retained; no graphical Snake/Desktop PASS yet. Prior HTML increment remains separately verified |
 | Delivered baseline | **0.1.21** unchanged; ZIP and prior release evidence preserved while user tests it |
-| Owner / branch | No active owner; closed by Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`; branch/worktree retained |
-| Validation / remaining work | Quick15/15, extended48/48, typing cancellation, native lifecycle/error/download recovery, isolated prepared offline and desktop/mobile interactions pass. Final source/DEV bundle frozen; no new release. Direct file-open/filter gate resolved by user; Markdown preview and native blank-until-resize/PDF compositing remain disclosed limits |
-| Next action | **EAR-102: scope the next bounded frontend project increment** (local project editing/API integration) from the retained specification; no automatic implementation or release |
+| Owner / branch | Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`; `codex/ear-102-developer-roles` in retained worktree |
+| Validation / remaining work | Intermediate273 host regressions; newer26 bundled workspace checks and6 job tests pass. First sandboxed neutral canvas aborts during AppKit application registration; repair and native proof required. Current D01 source is not qualified or released. All D01 user/lifecycle/offline gates and subsequent D02/D03 outcomes remain open. [Retained progress/failures](docs/validation/ear-102/developer-loop/progress.md) |
+| Next action | **EAR-102-D01 only while unfinished:** diagnose the actual installed .rs/Medium failures, implement controlled project/source/build workflow and prove Rust Snake; D02 frontend and D03 backend remain authorized sequential successors |
 
 Future session closure replaces this compact handoff and updates the relevant task row; detailed test history stays in release/validation evidence. Git history preserves prior roadmap checkpoints.
