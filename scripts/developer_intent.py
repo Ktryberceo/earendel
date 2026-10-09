@@ -30,7 +30,7 @@ _FOLLOW = re.compile(r"^(?:(?:ok|s[iì]|yes|bene|va bene)[,!. ]*)?"
                      r"(?:vai|procedi|fallo|continua|go ahead|do it|continue)\b|"
                      r"^(?:e\s+poi\s+)?(?:metti|salva|compila|avvia|esegui|lancia)\b", re.I)
 _BUILD = re.compile(r'\b(?:compil\w*|build|eseguibile|executable|binario|binary)\b', re.I)
-_LAUNCH = re.compile(r'\b(?:avvia\w*|esegui\w*|lancia\w*|launch|run|start)\b', re.I)
+_LAUNCH = re.compile(r'\b(?:avvia\w*|esegui\w*|lancia\w*|launch|run|start|giocabile|playable)\b', re.I)
 _DESKTOP = re.compile(r'\b(?:metti\w*|salva\w*|esporta\w*|copia\w*|put|save|export|copy)\b'
                       r'.{0,120}\b(?:desktop|scrivania)\b|'
                       r'\b(?:eseguibile|binario|executable)\b.{0,30}\b(?:sul|su|on|to)\s+(?:the\s+)?(?:desktop|scrivania)\b', re.I)

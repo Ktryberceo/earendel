@@ -27,6 +27,7 @@ class DeveloperIntentTests(unittest.TestCase):
             self.assertEqual(result['runtime'], 'rust')
             self.assertEqual(result['role'], 'development')
             self.assertTrue(result['needs_build'])
+            self.assertTrue(result['needs_launch'])
             self.assertTrue(result['export_desktop'])
             self.assertEqual(result['limit_s'], 900)
             self.assertNotIn('skill_error', result)
@@ -149,6 +150,12 @@ class DeveloperIntentTests(unittest.TestCase):
         self.assertFalse(result['export_desktop'])
         self.assertEqual(result['prerequisites'], ['cargo', 'rustc'])
         self.assertFalse(self.request('Crea una app desktop in Rust')['export_desktop'])
+        for text in ('Costruiscimi un gioco giocabile in Rust', 'Create a playable Rust game'):
+            with self.subTest(text=text):
+                playable = self.request(text)
+                self.assertTrue(playable['needs_build'])
+                self.assertTrue(playable['needs_launch'])
+                self.assertFalse(playable['export_desktop'])
         result = self.request('Compila un progetto Rust e avvia il gioco, esporta sul desktop')
         self.assertTrue(result['needs_build'])
         self.assertTrue(result['needs_launch'])
