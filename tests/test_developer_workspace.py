@@ -1,0 +1,281 @@
+"""Real host confinement and artifact lifecycle tests; never use inference/services."""
+import asyncio
+import hashlib
+import io
+import os
+from pathlib import Path
+import platform
+import plistlib
+import signal
+import stat
+import sys
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, patch
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from developer_workspace import Workspace, WorkspaceError, MAX_FILE_BYTES, MAX_FILES, MAX_SOURCE_BYTES, MAX_OUTPUT_BYTES
+
+
+class FileSafety(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='earendel-workspace-test-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / 'project'
+        self.workspace = Workspace(self.root)
+
+    def test_paths_secrets_and_internal_names_fail_without_touching_outside(self):
+        outside = Path(self.temp.name) / 'outside'
+        outside.write_text('unchanged')
+        for path in ('../outside', str(outside), 'a/../../outside', 'a\\b', 'a//b', './a',
+                     '.env', 'folder/.env.local', 'id_rsa', 'credentials', 'credentials.json', 'secrets.json', 'cert.pem',
+                     'build/app', '.earendel/history/a', 'node_modules/a', 'target/a', 'a:b'):
+            with self.subTest(path=path), self.assertRaises(WorkspaceError):
+                self.workspace.write_file(path, 'bad')
+        self.assertEqual(outside.read_text(), 'unchanged')
+        self.assertEqual(self.workspace.list_files(), [])
+
+    def test_symlink_directory_leaf_and_hardlink_are_rejected(self):
+        outside = Path(self.temp.name) / 'outside'
+        outside.write_text('unchanged')
+        (self.root / 'link').symlink_to(outside)
+        for operation in (lambda: self.workspace.read_file('link'),
+                          lambda: self.workspace.write_file('link', 'bad'), self.workspace.list_files):
+            with self.assertRaises(WorkspaceError):
+                operation()
+        (self.root / 'link').unlink()
+        (self.root / 'folder').symlink_to(Path(self.temp.name), target_is_directory=True)
+        with self.assertRaises(WorkspaceError):
+            self.workspace.write_file('folder/outside', 'bad')
+        (self.root / 'folder').unlink()
+        os.link(outside, self.root / 'linked')
+        with self.assertRaises(WorkspaceError):
+            self.workspace.read_file('linked')
+        self.assertEqual(outside.read_text(), 'unchanged')
+
+    def test_unicode_byte_limit_and_total_limit(self):
+        self.workspace.write_file('utf8.txt', 'é' * (MAX_FILE_BYTES // 2))
+        with self.assertRaisesRegex(WorkspaceError, 'file_too_large'):
+            self.workspace.write_file('utf8.txt', 'é' * (MAX_FILE_BYTES // 2 + 1))
+        for index in range(1, MAX_SOURCE_BYTES // MAX_FILE_BYTES):
+            self.workspace.write_file(f'file{index}.txt', 'a' * MAX_FILE_BYTES)
+        with self.assertRaisesRegex(WorkspaceError, 'source_limit'):
+            self.workspace.write_file('extra.txt', 'a')
+
+    def test_file_count_limit(self):
+        for index in range(MAX_FILES):
+            self.workspace.write_file(f'{index}.txt', '')
+        with self.assertRaisesRegex(WorkspaceError, 'source_limit'):
+            self.workspace.write_file('extra.txt', '')
+        self.workspace.write_file('0.txt', 'allowed overwrite')
+
+    def test_overwrite_snapshot_rollback_and_source_only_zip(self):
+        self.workspace.write_file('src/main.py', 'print("prima")\n')
+        self.workspace.write_file('src/main.py', 'print("dopo")\n')
+        self.workspace.rollback_file('src/main.py')
+        self.assertEqual(self.workspace.read_file('src/main.py'), 'print("prima")\n')
+        (self.root / 'build/unverified').write_bytes(b'not an artifact')
+        rows = self.workspace.artifacts()
+        self.assertEqual(len(rows), 1)
+        payload = self.workspace.export_zip()
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            self.assertEqual(archive.namelist(), ['src/main.py'])
+            self.assertEqual(hashlib.sha256(archive.read('src/main.py')).hexdigest(), rows[0]['sha256'])
+        self.workspace.rollback_file('src/main.py')
+        self.assertEqual(self.workspace.list_files(), [])
+
+    def test_fake_executable_and_unsafe_app_names_are_rejected(self):
+        (self.root / 'build/app').write_text('fn main() {}')
+        (self.root / 'build/app').chmod(0o755)
+        with self.assertRaisesRegex(WorkspaceError, 'invalid_executable'):
+            self.workspace._record_artifact('build/app')
+        with self.assertRaisesRegex(WorkspaceError, 'unverified_artifact'):
+            self.workspace.package_app()
+        for name in ('../other', '/outside', '.Hidden', 'App.app', '', 'A/B', 'A\nB'):
+            with self.subTest(name=name), self.assertRaisesRegex(WorkspaceError, 'invalid_app_name'):
+                self.workspace.package_app(name)
+
+
+class ClosedAdmission(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='earendel-workspace-test-')
+        self.addCleanup(self.temp.cleanup)
+        self.workspace = Workspace(Path(self.temp.name) / 'project')
+
+    async def test_unknown_profile_arguments_platform_and_missing_tools_fail_closed(self):
+        for profile, timeout in [('sh', 1), ([], 1), ('rust_build', True), ('rust_build', float('nan'))]:
+            value = await self.workspace.run(profile, timeout=timeout)
+            self.assertFalse(value['ok'])
+        with patch('developer_workspace.platform.system', return_value='Linux'):
+            self.assertEqual((await self.workspace.admission())['reason'], 'sandbox_unavailable')
+        self.workspace.write_file('main.js', '1+1')
+        self.workspace._tools['node'] = None
+        if platform.system() == 'Darwin':
+            self.assertEqual((await self.workspace.run('node_check'))['reason'], 'missing_node')
+
+    async def test_failed_probe_never_executes_source_and_recovers(self):
+        self.workspace.write_file('main.py', 'raise RuntimeError("must not execute")')
+        with patch.object(self.workspace, '_probe', AsyncMock(return_value=False)), \
+             patch.object(self.workspace, '_execute', AsyncMock()) as execute:
+            value = await self.workspace.run('python_check')
+            self.assertEqual(value['reason'], 'sandbox_probe_failed')
+            execute.assert_not_awaited()
+        self.assertFalse(self.workspace._running)
+
+
+@unittest.skipUnless(platform.system() == 'Darwin' and Path('/usr/bin/sandbox-exec').exists(), 'real macOS sandbox required')
+class HostExecution(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='earendel-real-workspace-')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / 'project'
+        self.workspace = Workspace(self.root)
+
+    def make_test_source(self, body):
+        self.workspace.write_file('tests/test_case.py', 'import unittest\nclass Check(unittest.TestCase):\n def test_real(self):\n' +
+                                  ''.join('  ' + line + '\n' for line in body.splitlines()))
+
+    async def test_admission_real_denied_read_write_network_and_private_environment(self):
+        value = await self.workspace.admission()
+        self.assertTrue(value['ok'], value)
+        self.assertFalse(value['gui_verified'])
+        self.make_test_source('import os\nself.assertNotEqual(os.environ["HOME"], ' + repr(str(Path.home())) + ')\n'
+                         'self.assertNotIn("EAR_TEST_SECRET", os.environ)\nself.assertEqual(os.environ["PYTHONNOUSERSITE"],"1")')
+        with patch.dict(os.environ, {'EAR_TEST_SECRET': 'must stay outside'}):
+            result = await self.workspace.run('python_test')
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(list((self.root / '.earendel-tmp').iterdir()), [])
+
+    async def test_backend_loopback_sockets_work_but_outside_files_and_external_network_do_not(self):
+        with tempfile.TemporaryDirectory(prefix='earendel-owned-canary-') as outside:
+            target = Path(outside) / 'canary.txt'
+            target.write_text('owned fixture')
+            self.make_test_source('import socket,errno\n'
+                'with self.assertRaises(OSError) as denied: open(' + repr(str(target)) + ').read()\n'
+                'self.assertIn(denied.exception.errno,(errno.EPERM,errno.EACCES))\n'
+                'server=socket.socket(); self.addCleanup(server.close); server.bind(("127.0.0.1",0)); server.listen(1)\n'
+                'client=socket.socket(); self.addCleanup(client.close); client.settimeout(1); client.connect(server.getsockname())\n'
+                'peer,_=server.accept(); peer.close()\n'
+                'external=socket.socket(); self.addCleanup(external.close); external.settimeout(1)\n'
+                'with self.assertRaises(OSError) as denied: external.connect(("1.1.1.1",443))\n'
+                'self.assertIn(denied.exception.errno,(errno.EPERM,errno.EACCES))')
+            result = await self.workspace.run('python_test')
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(target.read_text(), 'owned fixture')
+
+    async def test_output_is_bounded_and_source_modification_fails(self):
+        self.make_test_source('import sys\nprint("x"*200000,flush=True)\nsys.stdout.buffer.write(b"\\xff"*100000)')
+        result = await self.workspace.run('python_test')
+        self.assertTrue(result['ok'], result)
+        self.assertLessEqual(len(result['stdout'].encode()), MAX_OUTPUT_BYTES)
+        self.make_test_source('from pathlib import Path\nPath("tests/test_case.py").write_text("changed")')
+        result = await self.workspace.run('python_test')
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['reason'], 'sources_changed')
+
+    async def test_timeout_cancel_and_following_success_clean_process_group(self):
+        self.make_test_source('import time\ntime.sleep(60)')
+        event = asyncio.Event()
+        task = asyncio.create_task(self.workspace.run('python_test', timeout=15, cancel_event=event))
+        await asyncio.sleep(.3)
+        event.set()
+        result = await task
+        self.assertTrue(result['cancelled'], result)
+        result = await self.workspace.run('python_test', timeout=.3)
+        self.assertTrue(result['timed_out'], result)
+        self.make_test_source('self.assertEqual(2+2,4)')
+        self.assertTrue((await self.workspace.run('python_test'))['ok'])
+        self.assertEqual(list((self.root / '.earendel-tmp').iterdir()), [])
+
+    async def test_task_cancellation_cleans_private_state(self):
+        self.make_test_source('import time\ntime.sleep(60)')
+        await self.workspace.admission()
+        task = asyncio.create_task(self.workspace.run('python_test'))
+        await asyncio.sleep(.3)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(self.workspace._running)
+        self.assertEqual(list((self.root / '.earendel-tmp').iterdir()), [])
+        self.make_test_source('self.assertTrue(True)')
+        self.assertTrue((await self.workspace.run('python_test'))['ok'])
+
+    async def test_session_escape_is_denied_by_real_runtime_policy(self):
+        self.make_test_source('import subprocess,sys,errno\n'
+            'with self.assertRaises(OSError) as denied: subprocess.Popen([sys.executable,"-I","-B","-c","import time;time.sleep(60)"],start_new_session=True)\n'
+            'self.assertIn(denied.exception.errno,(errno.EPERM,errno.EACCES))')
+        result = await self.workspace.run('python_test', timeout=3)
+        self.assertTrue(result['ok'], result)
+        self.assertFalse(result['timed_out'])
+
+    async def test_compiler_setcontrol_does_not_block_setsid_and_cargo_is_closed(self):
+        # Empirical macOS limitation: setcontrol is NOT a setsid prohibition.
+        private = self.root / '.earendel-tmp' / 'owned-compiler-probe'
+        private.mkdir()
+        code = ('import subprocess,sys; p=subprocess.run([sys.executable,"-I","-B","-c",'
+                '"import os;print(os.getsid(0)==os.getpid())"],start_new_session=True,check=True)')
+        result = await self.workspace._execute([self.workspace._tools['python'], '-I', '-B', '-c', code],
+            self.workspace._policy(private, compiler=True), private, 5)
+        self.assertTrue(result['ok'], result)
+        self.assertIn('True', result['stdout'])
+        for profile in ('cargo_build', 'cargo_test'):
+            result = await self.workspace.run(profile)
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['reason'], 'cargo_disabled_untrusted_build_scripts')
+
+    async def test_actual_rust_compile_test_launch_package_zip_and_tamper(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        self.workspace.write_file('main.rs', 'fn main(){println!("real executable");}\n#[test] fn arithmetic(){assert_eq!(2+2,4);}\n')
+        result = await self.workspace.run('rust_test')
+        self.assertTrue(result['ok'], result)
+        result = await self.workspace.run('rust_build')
+        self.assertTrue(result['ok'], result)
+        result = await self.workspace.run('launch_cli')
+        self.assertTrue(result['ok'], result)
+        self.assertIn('real executable', result['stdout'])
+        packaged = self.workspace.package_app('Progetto')
+        self.assertGreater(packaged['bytes'], 10000)
+        self.assertEqual(self.workspace.package_app('Progetto'), packaged)
+        with zipfile.ZipFile(io.BytesIO(self.workspace.export_zip())) as archive:
+            info = plistlib.loads(archive.read('build/Progetto.app/Contents/Info.plist'))
+            self.assertEqual(info['CFBundleExecutable'], 'Progetto')
+            binary = archive.read(packaged['executable'])
+            self.assertEqual(binary, (self.root / 'build/app').read_bytes())
+            self.assertEqual((archive.getinfo(packaged['executable']).external_attr >> 16) & 0o777, 0o755)
+            self.assertEqual((archive.getinfo('build/Progetto.app/Contents/Info.plist').external_attr >> 16) & 0o777, 0o644)
+        extra = self.root / 'build/Progetto.app/Contents/unverified'
+        extra.write_text('unverified')
+        with self.assertRaisesRegex(WorkspaceError, 'unverified_app_content'):
+            self.workspace.package_app()
+        extra.unlink()
+        (self.root / packaged['executable']).write_bytes(b'changed')
+        with self.assertRaisesRegex(WorkspaceError, 'artifact_changed'):
+            self.workspace.export_zip()
+
+    async def test_appkit_foundation_ffi_links_without_crates(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        self.workspace.write_file('main.rs', '#[link(name="AppKit",kind="framework")] extern "C" {}\n'
+            '#[link(name="Foundation",kind="framework")] extern "C" {}\nfn main() {}\n')
+        result = await self.workspace.run('rust_build')
+        self.assertTrue(result['ok'], result)
+
+    async def test_cargo_closed_and_node_test_profiles(self):
+        if not self.workspace._tools['cargo'] or not self.workspace._tools['node']:
+            self.skipTest('cargo/node unavailable')
+        self.workspace.write_file('Cargo.toml', '[package]\nname="offline_fixture"\nversion="0.1.0"\nedition="2021"\n')
+        self.workspace.write_file('src/main.rs', 'fn main(){println!("offline");}\n')
+        result = await self.workspace.run('cargo_build')
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['reason'], 'cargo_disabled_untrusted_build_scripts')
+        self.workspace.write_file('main.js', 'const sum=(a,b)=>a+b;\n')
+        self.assertTrue((await self.workspace.run('node_check'))['ok'])
+        self.workspace.write_file('logic.test.cjs', 'const test=require("node:test");const assert=require("node:assert/strict");test("sum",()=>assert.equal(2+2,4));\n')
+        result = await self.workspace.run('node_test')
+        self.assertTrue(result['ok'], result)
+
+
+if __name__ == '__main__':
+    unittest.main()

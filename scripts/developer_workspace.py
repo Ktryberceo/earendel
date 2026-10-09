@@ -1,0 +1,699 @@
+"""Controlled host developer workspaces and offline, sandboxed command profiles.
+
+No model-provided command, environment, absolute path or compiler flag is accepted.
+Tool success is execution evidence, never proof of native UI or factual correctness.
+"""
+import asyncio
+from contextlib import contextmanager
+import hashlib
+import io
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import plistlib
+import re
+import resource
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+import zipfile
+
+MAX_FILES = 128
+MAX_FILE_BYTES = 128 * 1024
+MAX_SOURCE_BYTES = 1024 * 1024
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_OUTPUT_BYTES = 32768
+_INTERNAL = {'.earendel', '.earendel-tmp', 'build', '__pycache__', 'node_modules', 'target'}
+_SECRET_NAMES = {'credentials', 'secrets', 'id_rsa', 'id_ed25519', 'id_dsa', 'authorized_keys',
+                 'known_hosts', 'keychain', 'keychains'}
+_SECRET_SUFFIXES = {'.pem', '.key', '.p12', '.pfx', '.keychain', '.keychain-db'}
+PROFILES = frozenset({'rust_build', 'rust_test', 'cargo_build', 'cargo_test', 'python_check',
+                      'python_test', 'node_check', 'node_test', 'launch_gui', 'launch_cli'})
+LOOPBACK_PROFILES = frozenset({'python_test', 'node_test'})
+
+
+class WorkspaceError(ValueError):
+    """Closed reasons suitable for job feedback without provider exception text."""
+
+
+def _digest(payload):
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _quote(value):
+    # SBPL string literals share the JSON string escaping required by our paths.
+    return json.dumps(str(value), ensure_ascii=True)
+
+
+def _tool(name):
+    found = shutil.which(name)
+    if not found:
+        return None
+    if name in ('rustc', 'cargo') and Path(found).resolve().name == 'rustup':
+        rustup = shutil.which('rustup')
+        if not rustup:
+            return None
+        try:
+            result = subprocess.run([rustup, 'which', name], capture_output=True, timeout=5,
+                env={'PATH': '/usr/bin:/bin', 'HOME': str(Path.home())})
+            resolved = Path(result.stdout.decode().strip())
+            return str(resolved.resolve()) if result.returncode == 0 and resolved.is_file() else None
+        except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+            return None
+    return str(Path(found).resolve())
+
+
+class Workspace:
+    def __init__(self, root):
+        incoming = Path(root).absolute()
+        if incoming.is_symlink():
+            raise WorkspaceError('unsafe_root')
+        incoming.mkdir(parents=True, exist_ok=True)
+        self.root = incoming.resolve()
+        if not self.root.is_dir():
+            raise WorkspaceError('unsafe_root')
+        self._lock = threading.RLock()
+        self._running = False
+        self._history = {}
+        self._verified = {}
+        self._probe_cache = set()
+        self._sdk = None
+        self._node_isolation_supported = False
+        if platform.system() == 'Darwin':
+            try:
+                sdk = subprocess.run(['/usr/bin/xcrun', '--sdk', 'macosx', '--show-sdk-path'],
+                                     capture_output=True, timeout=5, env={'PATH': '/usr/bin:/bin'})
+                candidate = Path(sdk.stdout.decode().strip())
+                if sdk.returncode == 0 and candidate.is_dir():
+                    self._sdk = str(candidate.resolve())
+            except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+                pass
+        self._tools = {'python': str(Path(sys.executable).resolve()),
+                       'rustc': _tool('rustc'), 'cargo': _tool('cargo'), 'node': _tool('node'),
+                       'sandbox-exec': _tool('sandbox-exec'), 'clang': None}
+        if self._tools['node']:
+            try:
+                help_result = subprocess.run([self._tools['node'], '--help'], capture_output=True, timeout=5,
+                                             env={'PATH': '/usr/bin:/bin'})
+                self._node_isolation_supported = b'--test-isolation' in help_result.stdout
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if platform.system() == 'Darwin':
+            try:
+                linker = subprocess.run(['/usr/bin/xcrun', '--find', 'clang'], capture_output=True, timeout=5,
+                                        env={'PATH': '/usr/bin:/bin'})
+                candidate = Path(linker.stdout.decode().strip())
+                if linker.returncode == 0 and candidate.is_file():
+                    self._tools['clang'] = str(candidate.resolve())
+            except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+                pass
+        for directory in ('.earendel', '.earendel/history', '.earendel-tmp', 'build'):
+            self._mkdir(directory)
+        self._sources()
+
+    @contextmanager
+    def _parent(self, relative, create=False, internal=False):
+        parts = self._parts(relative, internal=internal)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        opened = [os.open(self.root, flags)]
+        try:
+            for part in parts[:-1]:
+                if create:
+                    try:
+                        os.mkdir(part, mode=0o700, dir_fd=opened[-1])
+                    except FileExistsError:
+                        pass
+                opened.append(os.open(part, flags, dir_fd=opened[-1]))
+            yield opened[-1], parts[-1]
+        except OSError as exc:
+            raise WorkspaceError('unsafe_path') from exc
+        finally:
+            for fd in reversed(opened):
+                os.close(fd)
+
+    def _parts(self, relative, internal=False):
+        if (not isinstance(relative, str) or not relative or '\\' in relative or '\0' in relative
+                or len(relative) > 240 or relative.startswith('/') or ':' in relative):
+            raise WorkspaceError('unsafe_path')
+        pieces = relative.split('/')
+        if any(piece in ('', '.', '..') for piece in pieces):
+            raise WorkspaceError('unsafe_path')
+        if not internal:
+            for piece in pieces:
+                lower = piece.lower()
+                if (piece.startswith('.') or lower in _INTERNAL or lower in _SECRET_NAMES
+                        or Path(lower).stem in _SECRET_NAMES
+                        or lower.startswith('.env') or Path(lower).suffix in _SECRET_SUFFIXES):
+                    raise WorkspaceError('restricted_file')
+        return pieces
+
+    def _mkdir(self, relative):
+        with self._parent(relative, create=True, internal=True) as (parent, name):
+            try:
+                os.mkdir(name, mode=0o700, dir_fd=parent)
+            except FileExistsError:
+                pass
+            descriptor = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(descriptor)
+
+    def _bytes(self, relative, internal=False, limit=MAX_FILE_BYTES):
+        with self._parent(relative, internal=internal) as (parent, name):
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            except FileNotFoundError as exc:
+                raise WorkspaceError('file_not_found') from exc
+            with os.fdopen(fd, 'rb') as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise WorkspaceError('unsafe_path')
+                payload = stream.read(limit + 1)
+                if len(payload) > limit:
+                    raise WorkspaceError('file_too_large')
+                return payload
+
+    def _atomic(self, relative, payload, internal=False, mode=0o600):
+        with self._parent(relative, create=True, internal=internal) as (parent, name):
+            try:
+                previous = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if not stat.S_ISREG(previous.st_mode) or previous.st_nlink != 1:
+                    raise WorkspaceError('unsafe_path')
+            except FileNotFoundError:
+                pass
+            temporary = '.earendel-write-' + uuid.uuid4().hex
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         mode, dir_fd=parent)
+            try:
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+            finally:
+                try:
+                    os.unlink(temporary, dir_fd=parent)
+                except FileNotFoundError:
+                    pass
+
+    def _sources(self):
+        rows = []
+        total = 0
+        for directory, dirs, names in os.walk(self.root, followlinks=False):
+            base = Path(directory)
+            if base == self.root:
+                dirs[:] = [d for d in dirs if d not in ('.earendel', '.earendel-tmp', 'build')]
+            for name in list(dirs):
+                if (base / name).is_symlink():
+                    raise WorkspaceError('unsafe_path')
+                if name == '__pycache__':
+                    dirs.remove(name)
+                    continue
+                self._parts((base / name).relative_to(self.root).as_posix())
+            for name in sorted(names):
+                relative = (base / name).relative_to(self.root).as_posix()
+                self._parts(relative)
+                payload = self._bytes(relative)
+                try:
+                    payload.decode('utf-8')
+                except UnicodeError as exc:
+                    raise WorkspaceError('binary_source') from exc
+                total += len(payload)
+                if total > MAX_SOURCE_BYTES or len(rows) >= MAX_FILES:
+                    raise WorkspaceError('source_limit')
+                rows.append({'path': relative, 'bytes': len(payload), 'sha256': _digest(payload),
+                             'kind': 'source', 'executable': False})
+        return sorted(rows, key=lambda row: row['path'])
+
+    def list_files(self):
+        with self._lock:
+            return self._sources()
+
+    def read_file(self, relative_path):
+        with self._lock:
+            try:
+                return self._bytes(relative_path).decode('utf-8')
+            except UnicodeError as exc:
+                raise WorkspaceError('binary_source') from exc
+
+    def write_file(self, relative_path, text):
+        if not isinstance(text, str):
+            raise WorkspaceError('invalid_text')
+        try:
+            payload = text.encode('utf-8')
+        except UnicodeError as exc:
+            raise WorkspaceError('invalid_text') from exc
+        if len(payload) > MAX_FILE_BYTES:
+            raise WorkspaceError('file_too_large')
+        with self._lock:
+            if self._running:
+                raise WorkspaceError('workspace_busy')
+            self._parts(relative_path)
+            rows = self._sources()
+            old_row = next((row for row in rows if row['path'] == relative_path), None)
+            size = sum(row['bytes'] for row in rows) - (old_row['bytes'] if old_row else 0) + len(payload)
+            if size > MAX_SOURCE_BYTES or (old_row is None and len(rows) >= MAX_FILES):
+                raise WorkspaceError('source_limit')
+            previous = self._bytes(relative_path) if old_row else None
+            if previous is not None:
+                snapshot = '.earendel/history/' + uuid.uuid4().hex
+                self._atomic(snapshot, previous, internal=True)
+                self._history.setdefault(relative_path, []).append(snapshot)
+            else:
+                self._history.setdefault(relative_path, []).append(None)
+            self._atomic(relative_path, payload)
+            self._verified.clear()
+            return {'path': relative_path, 'bytes': len(payload), 'sha256': _digest(payload)}
+
+    def rollback_file(self, relative_path):
+        with self._lock:
+            if self._running:
+                raise WorkspaceError('workspace_busy')
+            self._parts(relative_path)
+            versions = self._history.get(relative_path)
+            if not versions:
+                raise WorkspaceError('no_previous_version')
+            previous = versions[-1]
+            if previous is None:
+                with self._parent(relative_path) as (parent, name):
+                    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode):
+                        raise WorkspaceError('unsafe_path')
+                    os.unlink(name, dir_fd=parent)
+            else:
+                payload = self._bytes(previous, internal=True)
+                rows = self._sources()
+                total = sum(row['bytes'] for row in rows if row['path'] != relative_path) + len(payload)
+                existing = any(row['path'] == relative_path for row in rows)
+                if total > MAX_SOURCE_BYTES or (not existing and len(rows) >= MAX_FILES):
+                    raise WorkspaceError('source_limit')
+                self._atomic(relative_path, payload)
+            versions.pop()
+            self._verified.clear()
+            return {'rolled_back': True}
+
+    def prerequisites(self):
+        return {'platform': platform.system(), 'tools': dict(self._tools),
+                'sandbox_available': platform.system() == 'Darwin' and bool(self._tools['sandbox-exec']),
+                'loopback_profiles': sorted(LOOPBACK_PROFILES), 'sdk': self._sdk,
+                'runtime_child_processes': False, 'node_test_isolation_none': self._node_isolation_supported,
+                'disabled_profiles': {'cargo_build': 'untrusted_build_script_lifecycle',
+                                      'cargo_test': 'untrusted_build_script_lifecycle'},
+                'compiler_children': 'trusted_rustc_clang_only'}
+
+    def _environment(self, private):
+        home = private / 'home'
+        temporary = private / 'tmp'
+        home.mkdir(mode=0o700)
+        temporary.mkdir(mode=0o700)
+        tool_dirs = {str(Path(path).parent) for path in self._tools.values() if path}
+        environment = {'PATH': ':'.join(sorted(tool_dirs)) + ':/usr/bin:/bin', 'HOME': str(home),
+                'TMPDIR': str(temporary) + '/', 'LANG': 'en_US.UTF-8', 'LC_ALL': 'en_US.UTF-8',
+                'PYTHONNOUSERSITE': '1', 'PYTHONDONTWRITEBYTECODE': '1', 'CARGO_NET_OFFLINE': 'true',
+                'CARGO_HOME': str(home / '.cargo')}
+        if self._sdk:
+            environment['SDKROOT'] = self._sdk
+        if self._tools['clang']:
+            architecture = 'AARCH64' if platform.machine() == 'arm64' else 'X86_64'
+            environment['CARGO_TARGET_' + architecture + '_APPLE_DARWIN_LINKER'] = self._tools['clang']
+        return environment
+
+    def _policy(self, private, loopback=False, gui=False, compiler=False):
+        reads = ['/System', '/usr/lib', '/usr/bin', '/usr/share', '/usr/libexec',
+                 '/Library/Developer', '/Library/Fonts', '/Library/Frameworks',
+                 '/Applications/Xcode.app', '/opt/homebrew', '/private/etc/ssl', self.root,
+                 Path(self._tools['python']).parent.parent]
+        for name in ('rustc', 'cargo'):
+            if self._tools[name]:
+                reads.append(Path(self._tools[name]).parent.parent)
+        executable = [path for name, path in self._tools.items() if path and name != 'sandbox-exec']
+        executable += ['/usr/bin/clang', '/usr/bin/cc', '/usr/bin/ld', '/usr/bin/xcrun', '/usr/bin/codesign']
+        lines = ['(version 1)', '(deny default)', '(deny process-info-setcontrol)',
+                 '(allow process-exec ' + ' '.join('(literal ' + _quote(path) + ')' for path in executable) +
+                 ' (subpath ' + _quote(self.root / 'build') + ') (subpath ' + _quote(Path(self._tools['python']).parent.parent) + ') (subpath "/Applications/Xcode.app"))',
+                 '(allow sysctl-read)', '(allow file-read-metadata)', '(allow file-read* ' + ' '.join('(subpath ' + _quote(path) + ')' for path in reads) +
+                 ' (literal "/") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))',
+                 '(allow file-write* (subpath ' + _quote(self.root) + ') (literal "/dev/null"))',
+                 '(deny file-write* (subpath ' + _quote(self.root / '.earendel') + '))']
+        if compiler:
+            lines.append('(allow process-fork)')
+        if loopback:
+            lines.append('(allow network-inbound (local ip "localhost:*"))')
+            lines.append('(allow network-outbound (remote ip "localhost:*"))')
+        if gui:
+            services = ['com.apple.windowserver.active', 'com.apple.windowserver', 'com.apple.cfprefsd.daemon',
+                        'com.apple.cfprefsd.agent', 'com.apple.FontObjectsServer', 'com.apple.fonts']
+            lines.append('(allow mach-lookup ' + ' '.join('(global-name ' + _quote(s) + ')' for s in services) + ')')
+        return '\n'.join(lines)
+
+    async def _execute(self, argv, policy, private, timeout, cancel_event=None):
+        policy_path = self.root / '.earendel' / ('policy-' + uuid.uuid4().hex)
+        self._atomic(policy_path.relative_to(self.root).as_posix(), policy.encode(), internal=True)
+        env = self._environment(private)
+        def limits():
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_ARCHIVE_BYTES, MAX_ARCHIVE_BYTES))
+            resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
+            resource.setrlimit(resource.RLIMIT_CPU, (max(1, math.ceil(timeout)) + 2, max(1, math.ceil(timeout)) + 2))
+        result = {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
+                  'timed_out': False, 'cancelled': False}
+        process = None
+        drains = []
+        stop = None
+        try:
+            process = await asyncio.create_subprocess_exec(self._tools['sandbox-exec'], '-f', str(policy_path),
+                *argv, cwd=self.root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                start_new_session=True, preexec_fn=limits)
+            async def drain(stream):
+                tail = bytearray()
+                while True:
+                    chunk = await stream.read(8192)
+                    if not chunk:
+                        break
+                    tail.extend(chunk)
+                    if len(tail) > MAX_OUTPUT_BYTES:
+                        del tail[:-MAX_OUTPUT_BYTES]
+                decoded = bytes(tail).decode('utf-8', 'replace')
+                return decoded.encode('utf-8')[-MAX_OUTPUT_BYTES:].decode('utf-8', 'ignore')
+            drains = [asyncio.create_task(drain(process.stdout)), asyncio.create_task(drain(process.stderr))]
+            async def direct_exit():
+                # asyncio Process.wait can await pipe EOF held by descendants.
+                # Observe the reaped direct child, then kill its whole group.
+                while process.returncode is None:
+                    await asyncio.sleep(.02)
+            wait = asyncio.create_task(direct_exit())
+            stop = asyncio.create_task(cancel_event.wait()) if cancel_event else None
+            waiting = [wait] + ([stop] if stop else [])
+            done, _ = await asyncio.wait(waiting, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            result['cancelled'] = bool(stop and stop in done)
+            result['timed_out'] = not done
+            if stop:
+                stop.cancel()
+            wait.cancel()
+            # Kill descendants too even if the direct process exited normally.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            await process.wait()
+            result['stdout'], result['stderr'] = await asyncio.gather(*drains)
+            result['exit_code'] = process.returncode
+            result['ok'] = process.returncode == 0 and not result['cancelled'] and not result['timed_out']
+        except asyncio.CancelledError:
+            if process is not None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                await process.wait()
+                if drains:
+                    await asyncio.gather(*drains, return_exceptions=True)
+            if stop:
+                stop.cancel()
+            if 'wait' in locals():
+                wait.cancel()
+            raise
+        except OSError:
+            result['reason'] = 'process_unavailable'
+        finally:
+            try:
+                policy_path.unlink()
+            except FileNotFoundError:
+                pass
+        return result
+
+    async def _probe(self, private, loopback, gui, compiler=False):
+        key = (loopback, gui, compiler)
+        if key in self._probe_cache:
+            return True
+        # Owned canaries only; never inspect personal files to demonstrate denial.
+        with tempfile.TemporaryDirectory(prefix='earendel-sandbox-canary-') as outer:
+            outside = Path(outer) / 'private.txt'
+            outside.write_text('controlled canary', encoding='utf-8')
+            target = Path(outer) / 'forbidden.txt'
+            code = ('import errno,json,pathlib,socket; result={}\n'
+                    'for label,path,mode in [("read",' + repr(str(outside)) + ',"r"),("write",' + repr(str(target)) + ',"w")]:\n'
+                    ' try:\n  with open(path,mode) as f: f.read() if mode=="r" else f.write("bad")\n'
+                    ' except OSError as e: result[label]=e.errno in (errno.EPERM,errno.EACCES)\n'
+                    ' else: result[label]=False\n'
+                    's=socket.socket(); s.settimeout(1)\n'
+                    'try: s.connect(("1.1.1.1",443))\n'
+                    'except OSError as e: result["external"]=e.errno in (errno.EPERM,errno.EACCES)\n'
+                    'else: result["external"]=False\n'
+                    'finally: s.close()\n'
+                    'print(json.dumps(result,sort_keys=True))')
+            if not compiler:
+                code += ('\ntry: pid=__import__("os").fork()\n'
+                         'except OSError as e: fork_denied=e.errno in (errno.EPERM,errno.EACCES)\n'
+                         'else:\n if pid==0: __import__("os")._exit(0)\n'
+                         ' __import__("os").waitpid(pid,0);fork_denied=False\n'
+                         'print("FORK_DENIED" if fork_denied else "FORK_ALLOWED")')
+            probe_private = private / ('probe-' + uuid.uuid4().hex)
+            probe_private.mkdir()
+            result = await self._execute([self._tools['python'], '-I', '-B', '-c', code],
+                self._policy(probe_private, loopback, gui, compiler), probe_private, 10)
+            try:
+                lines = result['stdout'].splitlines()
+                verified = (result['ok'] and json.loads(lines[0]) == {'read': True, 'write': True, 'external': True}
+                            and (compiler or lines[1:] == ['FORK_DENIED'])
+                            and outside.read_text() == 'controlled canary' and not target.exists())
+            except (ValueError, IndexError, OSError):
+                verified = False
+            if verified:
+                self._probe_cache.add(key)
+            return verified
+
+    def _input(self, path, default):
+        selected = path or default
+        self._parts(selected)
+        # A source symlink or absent entrypoint never reaches a subprocess.
+        self._bytes(selected)
+        return str(self.root / selected)
+
+    def _commands(self, profile, path):
+        build = self.root / 'build'
+        if profile in ('rust_build', 'rust_test'):
+            if not self._tools['rustc']:
+                raise WorkspaceError('missing_rustc')
+            if not self._tools['clang'] or not self._sdk:
+                raise WorkspaceError('missing_macos_sdk')
+            source = self._input(path, 'main.rs')
+            binary = build / ('tests' if profile == 'rust_test' else 'app')
+            command = [self._tools['rustc'], '--edition=2021', source, '-o', str(binary), '-C', 'linker=' + self._tools['clang']]
+            if profile == 'rust_test':
+                return [[*command, '--test'], [str(binary)]], []
+            return [command], ['build/app']
+        if profile in ('cargo_build', 'cargo_test'):
+            # Cargo build.rs/procedural macros execute arbitrary source at build time.
+            # Process groups cannot contain setsid children on macOS; fail closed.
+            raise WorkspaceError('cargo_disabled_untrusted_build_scripts')
+        if profile == 'python_check':
+            sources = [self._input(path, path)] if path else [str(self.root / row['path']) for row in self._sources() if row['path'].endswith('.py')]
+            if not sources:
+                raise WorkspaceError('missing_python_source')
+            code = 'import pathlib,sys; [compile(pathlib.Path(p).read_text(encoding="utf-8"),p,"exec") for p in sys.argv[1:]]'
+            return [[self._tools['python'], '-I', '-B', '-c', code, *sources]], []
+        if profile == 'python_test':
+            directory = path or 'tests'
+            self._parts(directory)
+            if not (self.root / directory).is_dir() or (self.root / directory).is_symlink():
+                raise WorkspaceError('missing_tests')
+            code = ('import sys,unittest; sys.path.insert(0,sys.argv[1]); suite=unittest.defaultTestLoader.discover(sys.argv[2]); '
+                    'count=suite.countTestCases(); result=unittest.TextTestRunner(verbosity=2).run(suite); '
+                    'sys.exit(0 if count and result.wasSuccessful() else 1)')
+            return [[self._tools['python'], '-I', '-B', '-c', code, str(self.root), str(self.root / directory)]], []
+        if profile in ('node_check', 'node_test'):
+            if not self._tools['node']:
+                raise WorkspaceError('missing_node')
+            if profile == 'node_check':
+                return [[self._tools['node'], '--check', self._input(path, 'main.js')]], []
+            if not self._node_isolation_supported:
+                raise WorkspaceError('node_test_requires_isolation_none')
+            if path:
+                return [[self._tools['node'], '--test', '--test-isolation=none', self._input(path, path)]], []
+            tests = [str(self.root / row['path']) for row in self._sources() if row['path'].endswith(('.test.js', '.test.cjs', '.test.mjs'))]
+            if not tests:
+                raise WorkspaceError('missing_tests')
+            return [[self._tools['node'], '--test', '--test-isolation=none', *tests]], []
+        if profile in ('launch_gui', 'launch_cli'):
+            if path:
+                raise WorkspaceError('profile_path_forbidden')
+            self._check_artifact('build/app')
+            return [[str(build / 'app')]], []
+        raise WorkspaceError('unknown_profile')
+
+    def _check_artifact(self, relative):
+        previous = self._verified.get(relative)
+        if not previous:
+            raise WorkspaceError('unverified_artifact')
+        payload = self._bytes(relative, internal=True, limit=MAX_ARCHIVE_BYTES)
+        info = (self.root / relative).stat(follow_symlinks=False)
+        if _digest(payload) != previous['sha256'] or (previous['executable'] and not info.st_mode & stat.S_IXUSR):
+            raise WorkspaceError('artifact_changed')
+        return payload
+
+    def _record_artifact(self, relative):
+        payload = self._bytes(relative, internal=True, limit=MAX_ARCHIVE_BYTES)
+        info = (self.root / relative).stat(follow_symlinks=False)
+        if not info.st_mode & stat.S_IXUSR or payload[:4] not in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xca\xfe\xba\xbe'):
+            raise WorkspaceError('invalid_executable')
+        self._verified[relative] = {'path': relative, 'bytes': len(payload), 'sha256': _digest(payload),
+                                    'kind': 'artifact', 'executable': True}
+
+    def package_app(self, name='Progetto'):
+        """Wrap an already verified Mach-O; no source text becomes an executable."""
+        if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _-]{0,63}', name):
+            raise WorkspaceError('invalid_app_name')
+        with self._lock:
+            if self._running:
+                raise WorkspaceError('workspace_busy')
+            payload = self._check_artifact('build/app')
+            relative = 'build/' + name + '.app'
+            binary = relative + '/Contents/MacOS/' + name
+            info = relative + '/Contents/Info.plist'
+            app_root = self.root / relative
+            if app_root.exists() or app_root.is_symlink():
+                if app_root.is_symlink() or not app_root.is_dir():
+                    raise WorkspaceError('unsafe_path')
+                allowed_dirs = {relative, relative + '/Contents', relative + '/Contents/MacOS'}
+                for directory, dirs, names in os.walk(app_root, followlinks=False):
+                    for child in dirs + names:
+                        candidate = Path(directory) / child
+                        candidate_path = candidate.relative_to(self.root).as_posix()
+                        if candidate.is_symlink() or candidate_path not in allowed_dirs | {binary, info}:
+                            raise WorkspaceError('unverified_app_content')
+                        if candidate_path in (binary, info):
+                            self._check_artifact(candidate_path)
+            plist = plistlib.dumps({'CFBundleName': name, 'CFBundleDisplayName': name,
+                'CFBundleExecutable': name, 'CFBundleIdentifier': 'org.earendel.project.' + _digest(name.encode())[:16],
+                'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0',
+                'LSMinimumSystemVersion': '11.0', 'NSHighResolutionCapable': True})
+            self._atomic(binary, payload, internal=True, mode=0o755)
+            self._atomic(info, plist, internal=True, mode=0o644)
+            self._record_artifact(binary)
+            self._verified[info] = {'path': info, 'bytes': len(plist), 'sha256': _digest(plist),
+                                    'kind': 'artifact', 'executable': False}
+            rows = [dict(self._verified[path]) for path in (binary, info)]
+            digest = _digest(json.dumps(rows, sort_keys=True, separators=(',', ':')).encode())
+            return {'path': relative, 'executable': binary, 'bytes': sum(row['bytes'] for row in rows),
+                    'sha256': digest, 'files': rows}
+
+    async def admission(self):
+        """Prove deny-read/write/external policies before admitting model execution."""
+        if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
+            return {'ok': False, 'reason': 'sandbox_unavailable', 'prerequisites': self.prerequisites()}
+        with self._lock:
+            if self._running:
+                return {'ok': False, 'reason': 'workspace_busy'}
+            self._running = True
+        private = self.root / '.earendel-tmp' / uuid.uuid4().hex
+        try:
+            self._mkdir(private.relative_to(self.root).as_posix())
+            self._sources()
+            for index, (loopback, gui, compiler) in enumerate(((False, False, False), (True, False, False),
+                                                              (False, True, False), (False, False, True))):
+                probe_private = private / str(index)
+                probe_private.mkdir()
+                if not await self._probe(probe_private, loopback, gui, compiler):
+                    return {'ok': False, 'reason': 'sandbox_probe_failed', 'prerequisites': self.prerequisites()}
+            return {'ok': True, 'prerequisites': self.prerequisites(),
+                    'probes': ['outside_read_denied', 'outside_write_denied', 'external_network_denied',
+                               'runtime_fork_denied'],
+                    'gui_verified': False}
+        except (WorkspaceError, OSError):
+            return {'ok': False, 'reason': 'sandbox_probe_failed', 'prerequisites': self.prerequisites()}
+        finally:
+            shutil.rmtree(private, ignore_errors=True)
+            with self._lock:
+                self._running = False
+
+    def artifacts(self):
+        with self._lock:
+            rows = self._sources()
+            for relative in sorted(self._verified):
+                self._check_artifact(relative)
+                rows.append(dict(self._verified[relative]))
+            return rows
+
+    def export_zip(self):
+        with self._lock:
+            if self._running:
+                raise WorkspaceError('workspace_busy')
+            rows = self.artifacts()
+            if sum(row['bytes'] for row in rows) > MAX_ARCHIVE_BYTES:
+                raise WorkspaceError('archive_limit')
+            output = io.BytesIO()
+            with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
+                for row in rows:
+                    payload = self._bytes(row['path'], internal=row['kind'] == 'artifact', limit=MAX_ARCHIVE_BYTES)
+                    if _digest(payload) != row['sha256']:
+                        raise WorkspaceError('artifact_changed')
+                    info = zipfile.ZipInfo(row['path'])
+                    info.create_system = 3
+                    info.external_attr = (stat.S_IFREG | (0o755 if row['executable'] else 0o644)) << 16
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    archive.writestr(info, payload)
+            value = output.getvalue()
+            if len(value) > MAX_ARCHIVE_BYTES:
+                raise WorkspaceError('archive_limit')
+            return value
+
+    async def run(self, profile, path='', cancel_event=None, timeout=120):
+        base = {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '', 'timed_out': False,
+                'cancelled': False, 'artifacts': []}
+        if not isinstance(profile, str) or profile not in PROFILES or not isinstance(path, str) or not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 600:
+            return {**base, 'reason': 'invalid_profile_or_timeout'}
+        if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
+            return {**base, 'reason': 'sandbox_unavailable', 'prerequisites': self.prerequisites()}
+        with self._lock:
+            if self._running:
+                return {**base, 'reason': 'workspace_busy'}
+            self._running = True
+        private = self.root / '.earendel-tmp' / uuid.uuid4().hex
+        try:
+            self._mkdir(private.relative_to(self.root).as_posix())
+            if cancel_event and cancel_event.is_set():
+                return {**base, 'cancelled': True, 'reason': 'cancelled'}
+            before = {row['path']: row['sha256'] for row in self._sources()}
+            commands, produced = self._commands(profile, path)
+            loopback, gui = profile in LOOPBACK_PROFILES, profile == 'launch_gui'
+            if not await self._probe(private, loopback, gui):
+                return {**base, 'reason': 'sandbox_probe_failed'}
+            if profile in ('rust_build', 'rust_test') and not await self._probe(private, False, False, True):
+                return {**base, 'reason': 'sandbox_probe_failed'}
+            result = base
+            start = asyncio.get_running_loop().time()
+            for index, command in enumerate(commands):
+                remaining = timeout - (asyncio.get_running_loop().time() - start)
+                if remaining <= 0:
+                    return {**base, 'timed_out': True, 'reason': 'timeout'}
+                step_private = private / ('step-' + str(index))
+                step_private.mkdir()
+                compiler = profile in ('rust_build', 'rust_test') and index == 0
+                result = await self._execute(command, self._policy(step_private, loopback, gui, compiler), step_private,
+                                             remaining, cancel_event)
+                if not result['ok']:
+                    break
+            after = {row['path']: row['sha256'] for row in self._sources()}
+            if any(after.get(name) != digest for name, digest in before.items()):
+                self._verified.clear()
+                return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
+            if result['ok']:
+                for relative in produced:
+                    self._record_artifact(relative)
+            for relative in list(self._verified):
+                self._check_artifact(relative)
+            return {**result, 'artifacts': self.artifacts()}
+        except WorkspaceError as exc:
+            return {**base, 'reason': str(exc), 'prerequisites': self.prerequisites()}
+        except OSError:
+            return {**base, 'reason': 'workspace_io_error', 'prerequisites': self.prerequisites()}
+        finally:
+            shutil.rmtree(private, ignore_errors=True)
+            with self._lock:
+                self._running = False
