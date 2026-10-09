@@ -11,7 +11,7 @@ import json
 import re
 
 from reasoning import _text_of, apply_request, choose
-from file_contract import requested_file
+from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE
 
 CHAT_NUM_CTX = 32768
 REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
@@ -164,6 +164,34 @@ async def _show(emitter, content):
 
 
 class Filter:
+    async def request(self, body, __metadata__=None):
+        """Narrow the resolved native schema after Open WebUI loads tools.
+
+        Generic exports retain their path/content schema. This skill already
+        owns those inputs; advertising them invites the model to rewrite data.
+        The writer still revalidates any explicit arguments at execution.
+        """
+        metadata = __metadata__ if isinstance(__metadata__, dict) else {}
+        contract = metadata.get('earendel_file_contract')
+        if not isinstance(contract, dict) or not contract.get('skill_id'):
+            return body
+        source = requested_file({'user_message': metadata.get('earendel_skill_request')})
+        if (source != contract or contract.get('skill_error')
+                or not metadata.get('chat_id') or not metadata.get('message_id')):
+            raise ValueError(SKILL_UNAVAILABLE)
+        tools = body.get('tools')
+        if (not isinstance(tools, list) or len(tools) != 1
+                or tools[0].get('type') != 'function'
+                or tools[0].get('function', {}).get('name') != 'write_file'):
+            raise ValueError(SKILL_UNAVAILABLE)
+        body['tools'] = [{'type': 'function', 'function': {
+            **tools[0]['function'],
+            'description': 'Create the one literal TXT attachment already validated for this turn. '
+                           'Call write_file with no arguments; the server binds its name and exact bytes.',
+            'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
+        }}]
+        return body
+
     async def stream(self, event, __body__=None, __metadata__=None):
         # Tool arguments/results still flow. Only the module can conclude a file action.
         if requested_file(__body__ or {}):
@@ -181,9 +209,23 @@ class Filter:
             return body
         contract = requested_file(body)
         if isinstance(__metadata__, dict):
+            __metadata__.pop('earendel_skill_request', None)
+        if contract and contract.get('skill_id'):
+            if contract.get('skill_error'):
+                raise ValueError(SKILL_INPUT_ERROR)
+            # Raw caller tools are snapshotted by Open WebUI before this inlet.
+            # The task module strips them; direct upstream calls must fail closed.
+            if 'tools' in body or 'functions' in body:
+                raise ValueError(SKILL_UNAVAILABLE)
+            if not isinstance(__metadata__, dict) or not __metadata__.get('chat_id') or not __metadata__.get('message_id'):
+                raise ValueError(SKILL_UNAVAILABLE)
+            for key in ('tool_servers', 'terminal_id', 'skill_ids', 'tools', 'files'):
+                __metadata__.pop(key, None)
+        if isinstance(__metadata__, dict):
             __metadata__['earendel_file_contract'] = contract
         mark_full_file_context(body)
         decision = apply_request(body)
+        messages = body['messages']
         # Do not prefill the response: provider deltas would append to it (55 -> 5555).
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))
         fitted, action = fit_messages(messages, extra)
@@ -191,6 +233,15 @@ class Filter:
             body["messages"] = fitted
             print(f"earendel-budget action={action} before={estimate_messages(messages)} "
                   f"after={estimate_messages(fitted)} reserve={extra} budget={PROMPT_BUDGET}", flush=True)
+        if contract and contract.get('skill_id') and requested_file({'messages': body['messages']}) != contract:
+            raise ValueError(SKILL_INPUT_ERROR)
+        if contract and contract.get('skill_id'):
+            # The model selects the action; it must not regenerate source data.
+            # Metadata is injected by Open WebUI, not a model-callable argument.
+            __metadata__['earendel_skill_request'] = next(m['content'] for m in reversed(body['messages']) if m.get('role') == 'user')
+            body['messages'] = [m for m in body['messages'] if m.get('role') == 'system'] + [
+                {'role': 'user', 'content': 'Crea il file TXT esatto già acquisito da questo turno. '
+                 'Chiama write_file senza argomenti; nome e contenuto sono già validati.'}]
         return body
 
     async def outlet(self, body, __event_emitter__=None):

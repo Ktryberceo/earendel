@@ -1,0 +1,13 @@
+# EAR-101 N07 — preparazione nativa, 2026-10-09
+
+Questo è un checkpoint della fixture, non l'accettazione N07. La baseline distribuita resta Earendel 0.1.20.
+
+La fixture isolata `earendel-ear101-fixture` serve Open WebUI su 47422 e il modulo task della build candidata su 47421. L'app nativa `Earendel EAR101 Fixture.app` usa l'account sintetico. Ollama e i modelli Light `qwen3.5:9b` e Medium `qwen3.8:27b` erano già installati; non sono stati scaricati o sostituiti. I file `task_loop.py`, `write_file_tool.py`, `file_contract.py`, `literal_input.py`, `pin-chat-models.py` e `loader.js` nel bundle coincidono con gli SHA-256 congelati in `output/ear-101/candidate-7-source-sha256.json`; l'asset `loader.js` servito dalla fixture coincide con lo stesso hash. Nessun servizio condiviso è stato riavviato.
+
+Il primo controllo online, `prova101online.txt`, è fallito con `skill_error=input_mismatch`: il modello ha passato `content prova`, diverso dal testo richiesto. La UI ha dichiarato il mancato allegato, senza scheda riuscita. Il fallimento resta nella chat sintetica `3d873663-ad93-4d89-b31c-8bf59058933c`.
+
+Un secondo controllo F01 ha prodotto la scheda `nota.txt` da 38 byte nella chat sintetica `44833500-de5e-4641-bd1c-3a9fa7f3eb50`, artefatto `8b994d3c-8b82-4211-9061-43e79f22b5f0`. Al primo avvio il container aveva sovrascritto `static/loader.js` con 0 byte; l'asset è stato ripristinato dopo l'avvio e l'app fixture riaperta. «Scarica» è allora comparso. Il salvataggio nativo in `output/ear-101/native-saved/F01-offline-preflight.txt` produce 38 byte, SHA-256 `3b1959e17e0ec2fe18f51b41c867b1bd1fc0f7b4d6010907941b8a19087380b1`, identici sia all'oracolo F01 sia al contenuto autenticato dell'artefatto. È solo un controllo preparatorio: la richiesta è stata inviata mentre l'accesso esterno risultava disponibile.
+
+Il registro `output/ear-101/offline-connectivity-2026-10-09.jsonl` campiona ogni 5 secondi TCP esterno da host/container e accesso locale a Ollama, listener e WebUI. Il processo è limitato a 30 minuti per avvio ed è stato riarmato durante la preparazione. Ha osservato una breve indisponibilità esterna con Ollama ancora accessibile, seguita dal ripristino. Quel transitorio non basta per N07. I tre prompt sintetici e la procedura manuale di riserva sono in `output/ear-101/native-offline/` e sono aperti in TextEdit.
+
+**Resta da verificare:** una F01 avviata e salvata durante una finestra esterna assente e continuativa, seguita da Stop nativo e F01 di recupero nella stessa finestra; poi controllo di file, ID, task e registro. Finché non avviene, EAR-101 rimane `in_progress` e non c'è nuova release.

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.21 — 2026-10-09 · EAR-101 completed
+
+- Add `document.text.export@1.0.0`: one literal UTF-8 block, validated filename/limits, authenticated server-bound writer input and exact downloaded-byte verification before publication. Preserve tabs, blank lines, Unicode, replay and cancellation.
+- Correlate completion with the current provider attempt; a second empty completion fails after the one permitted correction. Narrow only this skill's resolved writer schema to its bound no-argument contract; generic file exports retain their schema.
+- Bind Scarica and TXT preview to the owning message/file ID. Read real TXT bytes in the local viewer and prevent late responses/errors from replacing another preview.
+- Reduce the stale attachment cache from 30 to 4 seconds. Residual UI wait remains measured separately from processing; no five-second appearance guarantee.
+- Keep Arc Heavy beside the selector/voice controls on one bounded composer row; verify sidebar open/closed and panel open/close without Heavy inference or download.
+- Copy literal_input.py into installed support and refresh loader/assets on an existing-stack startup.
+- Deliver signed/notarized after 134 host/external-bundled tests, 42/42 backend with frozen source equivalence, final native exact TXT saves/viewers/Cancel/Stop/first recovery/errors/reopen/PDF/chat/typing, quick 15/15 and extended 48/48. Repeated N07 uses a prepared isolated backend with external access denied and existing local Ollama reachable; host internet remains available.
+- Post-use signature/ticket/Gatekeeper pass, all 1,711 files/bytecode unchanged and all previous ZIPs preserved. Manual replacement; another-Mac and fresh-offline-installation verification pending. Historical PDF compositing and residual Scarica delay remain limits. [Release](docs/release-0.1.21.md), [repair history and final proof](docs/validation/ear-101/repair-loop-2026-10-09.md).
+
 ## 0.1.20 — 2026-09-28 · EAR-006 completed
 
 - Keep the requested output format when explicitly introduced document content mentions other formats.
@@ -44,6 +55,8 @@
 - Delivered on 2026-09-25 at explicit user request after disclosure: native ordinary-response rendering gate failed (also reproduced on preserved 0.1.14); root cause unestablished. Automated/export/signing gates passed. EAR-002 remains incomplete; 0.1.14 ZIP preserved for rollback. See docs/release-0.1.15.md.
 
 ## [Unreleased]
+
+- Historical scoping (2026-09-29): froze the EAR-101 literal TXT contract and acceptance card without runtime/release authorization. Its later implementation/delivery is recorded under 0.1.21 above.
 
 - Require a ROADMAP.md update in the same change set before every task closure, including status, date, evidence, delivery state and next task; incomplete work remains the next task.
 

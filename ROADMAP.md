@@ -1,6 +1,6 @@
 # Earendel — authoritative product roadmap
 
-Updated: 2026-09-28. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
+Updated: 2026-10-09. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
 
 ## Product purpose — autonomy when the network disappears
 
@@ -20,13 +20,13 @@ This is the product direction, not a claim that all of these capabilities or off
 | Field | Value |
 |---|---|
 | Product objective | A dependable local workshop for everyday, technical and creative work, useful when internet is unavailable; see product purpose above |
-| Distributed baseline | **0.1.20**, app source `8bb38c5`; delivered 2026-09-28 after EAR-006 comparison/native/final-ZIP gates; [release evidence](docs/release-0.1.20.md) |
-| Baseline artifact | `dist/ear-006-release/Earendel-0.1.20.zip`; SHA-256 `de4286e78a4bc46a577d2841d88fc94ad6208a33e288b9dc2e1c2275331e7fa6`; 0.1.19 and all previous ZIPs preserved |
-| Receiving Mac | User confirmed 0.1.13 installation/first answer and reported PDF retries; **0.1.14–0.1.20 receiving-Mac verification pending** |
-| Known priorities | EAR-001 through EAR-006 delivered locally; preserve receiving-Mac and historical layout limits separately. Next is scoping EAR-101 only |
-| Active implementation task | None — EAR-006 delivered; no deferred implementation automatically activated |
-| Owner / branch for active task | No active owner; EAR-006 closure on `codex/ear-006-measured-behavior`, 2026-09-28 |
-| Next task | **EAR-101 only — scoping**: define one bounded existing-document skill contract and acceptance card before activating its deferred implementation |
+| Distributed baseline | **0.1.21**, delivered 2026-10-09 after EAR-101 final-ZIP gates; source HEAD `d9a92db` plus frozen dirty-source manifest; [release evidence](docs/release-0.1.21.md) |
+| Baseline artifact | `dist/ear-101-release/Earendel-0.1.21.zip`; SHA-256 `0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24`; 0.1.20 and all previous ZIPs preserved |
+| Receiving Mac | User confirmed 0.1.13 installation/first answer; **0.1.21 receiving-Mac verification pending**, separate from local release gates |
+| Known priorities | EAR-001 through EAR-006 and bounded EAR-101 delivered locally. Preserve receiving-Mac, residual UI timing and historical PDF layout limits separately |
+| Active implementation task | **None**: EAR-101 delivered 2026-10-09; no deferred runtime task activated |
+| Owner / branch for active task | No active implementation owner. EAR-101 closure: Codex, session `01a12011-fb9b-7a62-866e-a9a448689317` / `codex/ear-101-document-scope` |
+| Next task | **EAR-102 scoping only**: define one bounded first role outcome and acceptance card from the retained role specification; no role activation, installation or inference |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
 **Delivery exception, 2026-09-25:** after the failed native gate and its reproduction on 0.1.14 were reported, the user explicitly requested “consegna la nuova versione”. Deliver the unchanged signed/notarized 0.1.15 ZIP with this limitation disclosed. This authorizes delivery, not a false PASS or EAR-002 completion. Normal release gates remain mandatory for subsequent releases. **Superseded by 0.1.16:** the reproduced empty-response and first-action PDF gates passed before delivery; see the closure evidence above.
@@ -35,7 +35,21 @@ Do not confuse repository HEAD with a distributed release. The baseline stays he
 
 **User feedback, 2026-09-28:** “ho visto funziona”. General confirmation of use only; it does not establish every gate, another-Mac acceptance or the cause of the earlier screenshot 500.
 
+**User direction, 2026-09-29:** scope EAR-101 only, starting from request → write_file → retrieve/verify artifact → download. Produce one implementation-ready technical contract and acceptance card; no skill runtime, dependencies/models, roles, media, RAG, training, cloud, automatic updates or release. Distributed baseline remains 0.1.20. Existing dirty/untracked work and active services must be preserved.
+
+**Implementation authorization, 2026-09-29:** after scoping and the implementation handoff, the user requested “procedi pure allora”. Activate EAR-101 under its frozen contract and acceptance card only; no automatic release, other task, resource installation or framework expansion. Reuse the current feature branch and preserve preexisting work.
+
+**Bounded continuation, 2026-10-09:** the user requested proceeding if it takes only a few minutes. The [readiness check](docs/validation/ear-101/readiness-2026-10-09.md) found the fixture stopped and no prepared offline path preserving native Ollama access; Ollama is now 0.35.1 versus the previously tested 0.34.4. Immediate completion within that window could not be established. No network/service changes or N07 execution were performed. Retain the same task and unchanged acceptance criteria.
+
 **User direction, 2026-09-28:** “rendi tutto stabile per favore e dammi una 006 funzionante e stabile”. Resume EAR-006 through verified delivery; supersede the exhausted v1 two-attempt session limit with a prospectively frozen v2 corpus and outcome-based correction. Preserve every v1 failure. Scope remains one reliable file-output behavior plus necessary release regressions; no model/runtime migration, new RAG or updater.
+
+**Distribution authorization, 2026-10-09:** qualify candidate 8 for signed/notarized ZIP delivery only after all final-bundle, native, regression and post-use gates pass. Reuse N07 while the flow source is unchanged; measure Scarica appearance against processing evidence. Preserve existing checkout/work, personal data/models/services and all prior ZIPs; do not replace Applications automatically. Owner: Codex, session `01a12011-fb9b-7a62-866e-a9a448689317`.
+
+**User correction, 2026-10-09:** repair the Arc Heavy composer-button layout shown in the screenshot as a bounded UI correction within the current EAR-101 candidate. Owner remains Codex on `codex/ear-101-document-scope`; no Heavy installation/inference or distribution is authorized by this correction. Preserve prior qualification evidence and baseline 0.1.20; EAR-101 remains the only next task. **Correction completed locally 2026-10-09:** Heavy moved beside the model slot in the composer action row; sidebar open/closed alignment and native panel open/close verified in a separate isolated UI copy. [Evidence](docs/validation/ear-101/heavy-layout-2026-10-09.md). No new ZIP delivered; the next candidate must be rebuilt to include this layout change.
+
+**Resumption authorization, 2026-10-09:** “ok procediamo” resumes EAR-101 qualification after the Arc Heavy correction. Bound the post-save control issue using actual native operation before changing download code, rebuild the candidate and finish remaining gates. EAR-102 and the rest of the deferred backlog were explained, not activated.
+
+**Repair-loop authorization, 2026-10-09:** the user asks for a persistent diagnosis → correction → native proof → regression loop until closure, then advance. Their EAR-001 reference is interpreted from the active conversation as EAR-101; EAR-001 is already delivered. Failing gates stop delivery, not authorized repair work. Preserve each failed candidate, fix within EAR-101 and repeat affected gates; no deadline/oracle relaxation. EAR-101 remains the sole active task until delivered.
 
 ## Document authority
 
@@ -75,8 +89,9 @@ A task is bounded by an outcome, not a guaranteed number of hours. One session t
 | 4 · **EAR-004** | delivered · 2026-09-26 | Run a bounded extended verification profile and collect comparable evidence | 94 host/final-bundled tests; native-started 48/48 extended and 15/15 quick, raw resource/timing/artifact inspection, native Stop/typing/recovery/report/PDF/download and post-use integrity/Gatekeeper. [Evidence](docs/validation/ear-004/observations.md), [0.1.18 delivery](docs/release-0.1.18.md); layout and receiving-Mac limits remain | [Portable verification](docs/reliability-plan.md#portable-verification-ear-003-and-ear-004) |
 | 5 · **EAR-005** | delivered · 2026-09-26 | Discover and download optional Heavy directly from the model area | 101 host/final-bundled tests; native isolated real partial/cached pull, duplicate refusal, Stop/retry, actual inventory/no preload; 48/48 extended, 15/15 quick; native chat/PDF/Stop/download and post-use integrity. [Evidence](docs/validation/ear-005/observations.md), [0.1.19 delivery](docs/release-0.1.19.md); full network transfer and receiving-Mac evidence separate | [Heavy discovery](docs/reliability-plan.md#heavy-discovery) |
 | 6 · **EAR-006** | delivered · 2026-09-28 | Preserve requested output format and accept valid file attachments with consistent verified metadata | Fresh v2 development 81/90 → 90/90, reserved 18/30 → 30/30, no regressions; 103 host/final-bundled tests; native PDF/Markdown/Save/Stop/typing/Medium, quick 15/15, extended 48/48, post-use integrity/Gatekeeper. [V2 evidence](docs/validation/ear-006/observations-v2.md), [0.1.20 delivery](docs/release-0.1.20.md); v1 failures preserved | [Model behavior evaluation](docs/reliability-plan.md#model-behavior-evaluation-ear-006) |
+| 7 · **EAR-101** | delivered · 2026-10-09 | Export one supplied literal text block as one verified UTF-8 TXT attachment under the frozen identity/permission/content contract | [Final repair/qualification](docs/validation/ear-101/repair-loop-2026-10-09.md), [0.1.21 delivery](docs/release-0.1.21.md): 134 host/external-bundled tests, 42/42 backend with frozen source equivalence, native exact TXT/Cancel/Save/viewer/Stop/first recovery/error/reopen, repeated prepared-isolated-offline N07, quick 15/15 and extended 48/48; signing/notarization/Gatekeeper and unchanged 1,711 files after use. Failed candidates preserved; UI timing, historical PDF compositing and receiving-Mac limits retained | [Technical contract](docs/skills/document-text-export/contract.md), [acceptance card](docs/skills/document-text-export/acceptance.md), [retained requirements](docs/skill-system.md) |
 
-Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 uses EAR-002; EAR-004 extends EAR-003. EAR-005 does not require a model/runtime migration. EAR-006 uses accumulated failures and evaluation infrastructure. No session implements the entire table.
+Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 uses EAR-002; EAR-004 extends EAR-003. EAR-005 does not require a model/runtime migration. EAR-006 uses accumulated failures and evaluation infrastructure. EAR-101 reuses EAR-001/006 file actions, EAR-002 diagnostics and EAR-003/004 verification; no new framework, runtime or model is a prerequisite. No session implements the entire table.
 
 ### Completed task card — EAR-001 (2026-09-24)
 
@@ -124,15 +139,29 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 - **Evidence:** prospective v2 corpus clarified terminal punctuation and literal newlines with unchanged expected content. Fresh development baseline 81/90 → frozen candidate 90/90; reserved baseline 18/30 → 30/30, no reserved-driven repair and no regression. V1 failed attempts, initial resource-release failure and both earlier candidates remain unchanged historical evidence. [V2 observations](docs/validation/ear-006/observations-v2.md), [v1 failures](docs/validation/ear-006/observations.md).
 - **Delivery:** signed/notarized 0.1.20, 103 host/final-bundled tests; native-started quick 15/15 and extended 48/48, actual exports, native first-action PDF/preview/Cancel/Save and exact bytes, Markdown, Medium/Light, Stop/typing and subsequent visible success. All 1,710 bundle files unchanged, post-use signature/staple/Gatekeeper accepted. [Release](docs/release-0.1.20.md).
 - **Preservation / limits:** 0.1.19 and older ZIPs, Applications, personal data/models and shared Docker/Ollama preserved. Normal app startup replaced only the old identified task listener with the exact bundle revision. Historical intermittent blank-window/preview anomaly remains undiagnosed; current native checks needed no resize. Prior transient resource-release failure did not recur but its root cause is unestablished. Receiving-Mac/fresh-offline/login/restart/sleep-wake and universal semantic correctness remain unverified.
-- **Next:** scope EAR-101 only; no deferred runtime installation, model migration, fine-tuning, RAG or updater automatically activated.
+- **Handoff at EAR-006 closure (historical):** scope EAR-101 only; that scoping is now recorded below. No deferred runtime installation, model migration, fine-tuning, RAG or updater was automatically activated.
+
+### Delivered task card — EAR-101 (scoping 2026-09-29; delivery 2026-10-09)
+
+- **Outcome:** `document.text.export@1.0.0`: one explicit current literal TXT block produces one verified downloadable UTF-8 attachment; saved bytes equal the frozen canonical input. Existing file actions remain available.
+- **Closure owner / branch:** Codex, session `01a12011-fb9b-7a62-866e-a9a448689317` / `codex/ear-101-document-scope`; HEAD `d9a92db06a1247259ce7e9cfbd0237b0eedc0ada` plus `output/ear-101/repair-loop-2026-10-09/source-r8.json`. Existing dirty work was preserved; no clean-commit identity claimed. Prior implementation owner/session remains recorded in [implementation evidence](docs/validation/ear-101/implementation.md).
+- **Scope:** activation/exclusions, fixed literal input/filename/limits, trusted identity/permissions, existing writer/storage/task/diagnostics/download integration, exact-content verification, one bounded correction, replay and cancellation. [Contract](docs/skills/document-text-export/contract.md), [acceptance card](docs/skills/document-text-export/acceptance.md).
+- **Necessary repairs:** attempt-specific provider completion correlation; skill-only resolved writer schema; authenticated TXT byte viewer with late-response protection; shorter attachment cache; support-script/assets installation and the user-authorized Arc Heavy composer alignment.
+- **Final proof:** 134 host and extracted-bundle tests with bytecode disabled; all twenty backend resources match the fresh 42/42 r6 campaign. Final r8 native F01/F02/F03 exact 38/45/27-byte saves, Cancel, real local viewers, Stop/first recovery, invalid/download-error recovery, chat reopen/repeat save, PDF, Light/Medium, typing recovery, native-started quick 15/15 and extended 48/48. Additional fresh TXT visual sequence requires no resize/reopen. [Final evidence](docs/validation/ear-101/repair-loop-2026-10-09.md).
+- **N07:** repeated because flow source changed. Native Light save and Medium Stop/first recovery/save passed with denied external routes in the prepared isolated backend and allowlisted existing local Ollama access. Host internet stayed available. Historical [candidate-8 N07](docs/validation/ear-101/n07-candidate8-2026-10-09.md) and all failed/incomplete candidates remain preserved; they are not substituted for final gates.
+- **Distribution closure:** **0.1.21 delivered 2026-10-09**, signed/notarized, ticket valid and Gatekeeper accepted after use; 1,711 bundle files and bytecode unchanged. All 28 original ZIP hashes and the failed candidates preserved. [Release record](docs/release-0.1.21.md).
+- **Limits:** Scarica still has demonstrable additional UI waits (minimum 1.080/3.374/9.233 s on F01/F02/F03); no zero-latency claim. Historical PDF compositing may require resizing. Another Mac and fresh offline installation remain unverified. No Applications replacement, model/dependency installation or shared-service restart.
+- **Excluded/retained:** general skill loader/catalog, role activation, richer document formats, media, RAG, training, cloud, runtime migration, updater and crash-safe storage redesign remain deferred under existing IDs/specifications. No accepted future requirement was discarded.
+- **Historical evidence:** [scoping](docs/validation/ear-101/scoping.md), [candidate implementation](docs/validation/ear-101/implementation.md), [failed earlier distribution](docs/validation/ear-101/distribution-2026-10-09.md), [Heavy layout](docs/validation/ear-101/heavy-layout-2026-10-09.md).
 
 ## Deferred backlog — not concurrent work
 
 These are retained product requirements and planned future work, not discarded ideas. Their implementation is postponed, not removed; technical experiments such as model training still require their stated feasibility/evaluation gates. They are not yet session-sized commitments. Before activating one, give it a bounded task card and acceptance criteria here. Reliability queue above takes precedence. The ordering of the creative items is the preferred sequence within that future area, not permission to start now.
 
+EAR-101 retains its ID in the [delivered task card](#delivered-task-card--ear-101-scoping-2026-09-29-delivery-2026-10-09). Its broader skill requirements and EAR-102 remain planned; only the bounded TXT contract was delivered.
+
 | ID | State | Direction / source |
 |---|---|---|
-| EAR-101 | deferred | Minimal skill routing, tool permissions and result verification for one existing document capability; [preserved skill-system requirements](docs/skill-system.md) |
 | EAR-102 | deferred | Frontend engineer, backend engineer, UI/UX designer, media manager and media editor role packs; [role/skill specification](docs/skill-system.md), with controlled project/file/tool execution and verification |
 | EAR-103 | deferred | Hardware design and engineering workflows with local reference material, appropriate design/simulation tools and verifiable deliverables; scope individual tasks before implementation |
 | EAR-110 | deferred | Shared media project/job storage, progress, cancellation and recovery only as needed for the first complete media workflow |
@@ -170,7 +199,7 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 | Exact calculation, reasoning selection, timeouts and cancellation | 0.1.11 record and mandatory relevant regression checks |
 | Shared media foundations and all eight creative capabilities | EAR-110 through EAR-118; complete original creative specification retained |
 | Video editing/generation stages and detailed acceptance checks | EAR-111/EAR-118 and unchanged video/skill specification bodies |
-| Professional roles and executable skill design discussed in chat | EAR-101/EAR-102 and skill-system specification |
+| Professional roles and executable skill design discussed in chat | EAR-101 bounded TXT contract delivered under the same ID; EAR-102 and all wider skill-system requirements remain retained in the specification |
 | Local engine comparison | EAR-122, isolated research; no implied runtime migration |
 | Product purpose: useful without internet, for everyday, technical and creative work | Product purpose above; EAR-103 engineering/hardware, EAR-140 offline preparation/recovery and offline acceptance of each implemented workflow |
 
@@ -178,6 +207,7 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 - **0.1.11:** bundled Python; arithmetic/cancellation and auxiliary-generation fixes; native/bundled validation. [Record](docs/release-0.1.11.md).
 - **0.1.12:** automatic Light/Medium plus document/image downloads, memory-aware preparation, optional Heavy menu download and no periodic chat-time preload. [Record](docs/release-0.1.12.md).
+- **0.1.21:** EAR-101 literal TXT export, exact native saved bytes/local viewer, prepared isolated offline, quick 15/15, extended 48/48, 134 host/external-bundled tests and post-use signing/integrity. [Record](docs/release-0.1.21.md).
 - **0.1.20:** EAR-006 measured file-output reliability; 90/90 development, 30/30 reserved, 103 host/final-bundled tests, native quick 15/15 and extended 48/48, file/download/Stop/typing regressions and post-use integrity. [Record](docs/release-0.1.20.md).
 - **0.1.19:** EAR-005 Heavy discovery; 101 host/final-bundled tests, native actual isolated partial/cached pull/Stop/retry/inventory, 48/48 extended and 15/15 quick, native regressions and post-use integrity. [Record](docs/release-0.1.19.md).
 - **0.1.18:** EAR-004 extended verification; 94 host/final-bundled tests, native-started 48/48 extended and 15/15 quick, native regressions and post-use integrity. [Record](docs/release-0.1.18.md).
@@ -192,12 +222,13 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 | Field | Latest record |
 |---|---|
-| Date / scope | 2026-09-28 — **EAR-006 delivered**, measured file-output reliability and release gates |
-| Result | Format-clause selection and consistent writer MIME metadata; v2 development 81/90 → 90/90, reserved 18/30 → 30/30 with unchanged models/settings and no regression. [Evidence](docs/validation/ear-006/observations-v2.md) |
-| Runtime change / release | **0.1.20 delivered**, app source `8bb38c5`, `dist/ear-006-release/Earendel-0.1.20.zip`; SHA-256 `de4286e78a4bc46a577d2841d88fc94ad6208a33e288b9dc2e1c2275331e7fa6`. Exact extracted bundle/live listener tested; prior ZIPs preserved, Applications not replaced |
-| Validation | 103 host/final-bundled tests; native quick 15/15 and extended 48/48; real PDF/Markdown/preview/Cancel/Save bytes, Medium/Light, active Stop and typing interruption with successful subsequent requests, actual partial/final exports, 1,710 unchanged bundle files and accepted post-use signature/staple/Gatekeeper |
-| Limits | V1 failures preserved, transient release failure root cause unknown. Historical blank-window/preview anomaly not declared fixed; current checks required no resize. Receiving-Mac/fresh-offline/login/restart/sleep-wake evidence remains separate |
-| Owner / branch | No active implementation owner. Closure: Codex / `codex/ear-006-measured-behavior`; no evaluation running, provider idle, cleanup released; tested 0.1.20 window available |
-| Next action | **EAR-101 only — scoping**: define a bounded existing-document skill contract, exclusions and acceptance card from the retained specification before activating implementation; do not start a deferred runtime or install resources implicitly |
+| Date / scope | 2026-10-09 — **EAR-101 delivered**, bounded TXT contract and user-requested Heavy alignment |
+| Result | Persistent repair loop completed; failed r3–r7 observations preserved. Final source/bundle/native proofs: [qualification](docs/validation/ear-101/repair-loop-2026-10-09.md), [release](docs/release-0.1.21.md) |
+| Delivered baseline | **0.1.21**, `dist/ear-101-release/Earendel-0.1.21.zip`, SHA-256 `0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24`; prior 0.1.20 and all ZIPs preserved. Manual replacement; personal app not replaced |
+| Validation | 134 host/external-bundled tests, 42/42 real backend with exact final source equivalence, final native TXT/Cancel/Save/viewers/Stop/recovery/errors/reopen/PDF/Light/Medium/typing; native-started quick 15/15 and extended 48/48, cleanup released. Repeated prepared isolated N07 passes |
+| Post-use / preservation | Strict/deep codesign, notarization ticket and Gatekeeper pass; all 1,711 files/bytecode unchanged. Original 28 ZIP hashes unchanged. Only owned validation app/listener/offline containers/probes stopped; fixture data, original fixture listener, shared Ollama/services and personal data/models preserved |
+| Limits / another Mac | Scarica has residual demonstrable UI delay, at least 9.233 s on F03; historical PDF compositing still can require resize. Host internet was not disconnected for repeated isolated N07. Fresh offline installation and **0.1.21 on another Mac pending** |
+| Owner / source | Closure owner Codex / `codex/ear-101-document-scope`, session `01a12011-fb9b-7a62-866e-a9a448689317`; HEAD `d9a92db` plus frozen dirty-source manifest. No active implementation owner |
+| Next action | **EAR-102 scoping only**: choose and document one bounded first role outcome and its observable acceptance criteria from the retained specification. No implementation, role activation, installation or inference authorized by this handoff |
 
 Future session closure replaces this compact handoff and updates the relevant task row; detailed test history stays in release/validation evidence. Git history preserves prior roadmap checkpoints.

@@ -30,6 +30,7 @@ cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"
 cp scripts/runtime_diagnostics.py "${APP}/Contents/Resources/runtime_diagnostics.py"
 cp scripts/portable_verification.py "${APP}/Contents/Resources/portable_verification.py"
 cp -R scripts/verification-fixtures "${APP}/Contents/Resources/verification-fixtures"
+cp scripts/literal_input.py "${APP}/Contents/Resources/literal_input.py"
 cp scripts/task_loop.py "${APP}/Contents/Resources/task_loop.py"
 cp scripts/heavy_model.py "${APP}/Contents/Resources/heavy_model.py"
 cp packaging/heavy-discovery.js "${APP}/Contents/Resources/heavy-discovery.js"
@@ -93,6 +94,7 @@ required=(
   backup-extract.py
   restore.sh
   task_loop.py
+  literal_input.py
   runtime_diagnostics.py
   portable_verification.py
   verification-fixtures/quick-v1.json

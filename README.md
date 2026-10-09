@@ -157,3 +157,17 @@ Dal menu **Earendel → Esporta diagnostica runtime (24 ore)…** scegli dove sa
 L'archivio contiene eventi JSON/CSV, richieste correlate e un riepilogo leggibile. Conserva al massimo 24 ore e 4 MiB di eventi locali; la rotazione può rendere parziali le richieste. Non include prompt, risposte, documenti, percorsi personali, account, credenziali o vecchi log. Non viene inviato automaticamente. I file esportati sono tuoi e restano finché non li rimuovi.
 
 Disponibilità di Ollama, modello scaricato/residente e risposta verificata sono osservazioni distinte. Il primo contenuto è misurato al polling del backend, non al rendering della finestra. Conteggi dei token, tempo di rendering e correttezza semantica generale non sono misurati. Esportare non esegue una suite di verifica. Dettagli: [diagnostica runtime](docs/runtime-diagnostics.md).
+
+## Literal TXT export — 0.1.21
+
+EAR-101 `document.text.export@1.0.0` is delivered in **0.1.21** after final-bundle/native/regression and signing gates. Prepared isolated offline operation is verified; fresh offline installation and another-Mac verification remain pending. [Release and limitations](docs/release-0.1.21.md). Use:
+
+~~~~text
+Crea un file TXT chiamato nota.txt con questo testo esatto:
+```text
+Promemoria locale
+Portare il cavo USB.
+```
+~~~~
+
+The app accepts one literal UTF-8 block up to 4096 bytes, preserving spaces and newlines (CRLF becomes LF). The filename is optional and defaults to `nota.txt`. It uses the already prepared local stack and creates one verified chat attachment; **Scarica** asks where to save it. Clicking a TXT card reads its real bytes in the local viewer. Attachment discovery may still add a visible wait after processing; measured timing is recorded in the release evidence. Missing prerequisites or invalid input produce an error. A failed download reports that saving did not complete; retry Scarica on the existing attachment. Other document requests keep their existing behavior. See the [contract](docs/skills/document-text-export/contract.md), [acceptance card](docs/skills/document-text-export/acceptance.md), and [current status](ROADMAP.md).

@@ -21,8 +21,10 @@ from pathlib import Path
 import runtime_diagnostics as diagnostics
 import portable_verification as verification
 import heavy_model
+import literal_input
 
-from file_contract import requested_file, receipts, FILE_FAILURE, FILE_INSTRUCTION
+from file_contract import (requested_file, receipts, FILE_FAILURE, file_instruction,
+                           SKILL_ID, SKILL_VERSION, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_tool_error)
 
 from reasoning import (
     CANCELLED,
@@ -46,7 +48,7 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("heavy_model.py", "task_loop.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -480,7 +482,7 @@ def prepare_completion(raw):
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
-async def declare_message(chat_id, message_id, headers, text, files=None, preserve_output=False):
+async def declare_message(chat_id, message_id, headers, text, files=None, preserve_output=False, guard=None, file_event=False):
     """Write the outcome into the saved reply. A wrong or partial text does not stay."""
     if not chat_id or not message_id or not text:
         return False
@@ -526,6 +528,8 @@ async def declare_message(chat_id, message_id, headers, text, files=None, preser
         message['files'] = files
     message["output"] = output
     body = json.dumps({"chat": chat}, ensure_ascii=False).encode("utf-8")
+    if guard is not None and guard.get('cancelled'):
+        return False
     status, _response_headers, _raw = await exchange(
         "POST",
         f"/api/v1/chats/{urllib.parse.quote(chat_id, safe='')}",
@@ -535,6 +539,15 @@ async def declare_message(chat_id, message_id, headers, text, files=None, preser
     )
     if status != 200:
         return False
+    if file_event and files is not None:
+        if guard is not None and guard.get('cancelled'):
+            return False
+        status, _, result = await exchange('POST',
+            f"/api/v1/chats/{urllib.parse.quote(chat_id, safe='')}/messages/{urllib.parse.quote(message_id, safe='')}/event",
+            {**headers, 'content-type': 'application/json'},
+            json.dumps({'type': 'chat:message:files', 'data': {'files': files}}).encode(), timeout=CHAT_TIMEOUT)
+        if status != 200 or result.strip() != b'true':
+            return False
     # A database update alone never reaches the open WKWebView. Publish the
     # authoritative result through Open WebUI's authenticated event endpoint.
     event = {"type": "chat:completion", "data": {
@@ -542,6 +555,8 @@ async def declare_message(chat_id, message_id, headers, text, files=None, preser
     }}
     if files is not None:
         event['data']['files'] = files
+    if guard is not None and guard.get('cancelled'):
+        return False
     status, _, result = await exchange(
         "POST",
         f"/api/v1/chats/{urllib.parse.quote(chat_id, safe='')}/messages/{urllib.parse.quote(message_id, safe='')}/event",
@@ -568,7 +583,8 @@ async def apply_decision(turn, headers, chat_id, message_id, message, decided):
         if turn.get('cancelled') and outcome == 'risposta':
             return False
         published = stopped and await declare_message(chat_id, message_id, headers, text,
-            **({'preserve_output': True} if accepted else {}))
+            **({'preserve_output': True} if accepted else {}),
+            **({'files': [], 'file_event': True} if (turn.get('file_contract') or {}).get('skill_id') and outcome != 'risposta' else {}))
         if not published:
             outcome = "fallita"
             text = "Non sono riuscito ad aggiornare la risposta. Riprova in una nuova chat."
@@ -597,6 +613,26 @@ def note_phase(turn, message, prose):
     return view
 
 
+async def file_attempt_finished(chat_id, headers, turn):
+    """A persisted reply is terminal only after this attempt's tasks finish."""
+    tasks = turn.get('file_attempt_tasks')
+    remaining = turn.get('deadline', time.monotonic()) - time.monotonic()
+    if not tasks or remaining <= 0:
+        return False
+    try:
+        status, _, raw = await exchange('GET',
+            f'/api/tasks/chat/{urllib.parse.quote(chat_id, safe="")}',
+            headers, None, timeout=min(3, remaining))
+        value = json.loads(raw)
+        active = value.get('task_ids') if isinstance(value, dict) else None
+        if status != 200 or not isinstance(active, list) or any(
+                not isinstance(task, str) or not task for task in active):
+            return False
+        return set(tasks).isdisjoint(active)
+    except (OSError, ValueError, TypeError, asyncio.TimeoutError):
+        return False
+
+
 async def wait_message(chat_id, message_id, headers, previous, turn):
     saw_change = previous is None
     deadline = turn.get("deadline")
@@ -614,8 +650,12 @@ async def wait_message(chat_id, message_id, headers, previous, turn):
             prose, _closed = prose_of(message)
             view = note_phase(turn, message, prose)
             if turn.get('file_contract') and message.get('done') is True and not view['pending']:
-                if previous is None or snapshot(message) != previous:
-                    return message
+                if await file_attempt_finished(chat_id, headers, turn):
+                    # Fetch after the task-status observation: the earlier read
+                    # may predate this attempt's final persisted output.
+                    final = await fetch_message(chat_id, message_id, headers)
+                    if final and final.get('done') is True and not assess(final)['pending']:
+                        return final
             ready = view["finished"] and message.get("done") is True
             decided = resolution(turn, prose, ready, time.monotonic())
             if decided and not decided["wait"]:
@@ -660,6 +700,11 @@ async def verify_file_message(message, contract, headers):
     for proof in proofs:
         card = proof['file']
         name = card.get('name') or ''
+        if contract.get('skill_id') and (
+                contract.get('skill_error') or name != contract['name']
+                or proof.get('skill_id') != SKILL_ID or proof.get('skill_version') != SKILL_VERSION
+                or card.get('content_type') != 'text/plain'):
+            return None
         if not name.lower().endswith(contract['suffix']):
             return None
         file_id = urllib.parse.quote(str(card['id']), safe='')
@@ -681,13 +726,25 @@ async def verify_file_message(message, contract, headers):
             return None
         if contract['suffix'] == '.pdf' and not (payload.startswith(b'%PDF-') and payload.rstrip().endswith(b'%%EOF')):
             return None
+        if contract.get('skill_id') and payload != contract['content'].encode('utf-8'):
+            return None
         cards.append(card)
     # This action contract is one artifact; a retry may not add another.
     return cards if len(cards) == 1 else None
 
 
 async def finish_file(turn, headers, chat_id, message_id, message):
-    cards = await verify_file_message(message, turn['file_contract'], headers)
+    skill = bool(turn['file_contract'].get('skill_id'))
+    if skill:
+        remaining = turn['deadline'] - time.monotonic()
+        if remaining <= 0:
+            return False
+        try:
+            cards = await asyncio.wait_for(verify_file_message(message, turn['file_contract'], headers), remaining)
+        except asyncio.TimeoutError:
+            return False
+    else:
+        cards = await verify_file_message(message, turn['file_contract'], headers)
     if turn.get('diagnostics'):
         turn['diagnostics'].emit('artifact', tool='write_file', tool_outcome='verified' if cards is not None else 'failed')
     if cards is None:
@@ -696,7 +753,20 @@ async def finish_file(turn, headers, chat_id, message_id, message):
         return True
     text = f"Creato nella chat: {cards[0]['name']}. Usa Scarica per scegliere dove salvarlo sul Mac."
     stopped = await stop_provider(turn)
-    published = stopped and await declare_message(chat_id, message_id, headers, text, files=cards)
+    if turn.get('cancelled'):
+        return True
+    if skill and time.monotonic() >= turn['deadline']:
+        return False
+    published = stopped and await declare_message(chat_id, message_id, headers, text, files=cards,
+                                                   **({'guard': turn, 'file_event': True} if skill else {}))
+    if turn.get('cancelled'):
+        return True
+    if skill and not published and turn.get('diagnostics'):
+        turn['diagnostics'].emit('error', skill_reason='publication_failed')
+    if skill and not published:
+        # Persist the truthful failure too, even if a disconnected client cannot
+        # receive events. Keep the proof for a later same-ID revalidation.
+        await declare_message(chat_id, message_id, headers, FILE_FAILURE, files=[], file_event=True)
     turn.update(outcome='risposta' if published else 'fallita', settled=True,
                 phase='risposta' if published else 'fallita', notice='' if published else FILE_FAILURE)
     remember(turn)
@@ -712,6 +782,8 @@ async def recall(body, headers, chat_id, message_id, model, turn):
     previous = None
     completed = False
     started = time.monotonic()
+    if turn.get('file_contract'):
+        turn['file_attempt_tasks'] = set(turn.get('provider_tasks') or [])
 
     def line(step, view, action):
         if turn.get('diagnostics'):
@@ -754,7 +826,16 @@ async def recall(body, headers, chat_id, message_id, model, turn):
                     line(step, assess(message), turn['outcome'])
                     return
                 # A successful write with a broken attachment must never be written again.
-                if receipts(message) or step >= 2:
+                skill = turn['file_contract'].get('skill_id')
+                if skill and time.monotonic() >= turn['deadline']:
+                    await apply_decision(turn, auth, chat_id, message_id, message,
+                        resolution(turn, '', False, time.monotonic()))
+                    return
+                reason = skill_tool_error(message) if skill else None
+                tool_result = any(i.get('type') == 'function_call_output' for i in message.get('output', []) if isinstance(i, dict))
+                if receipts(message) or step >= 2 or (skill and tool_result):
+                    if skill and turn.get('diagnostics'):
+                        turn['diagnostics'].emit('error', skill_reason=reason or ('verification_failed' if receipts(message) else 'missing_artifact'))
                     decided = {'outcome': 'fallita', 'text': FILE_FAILURE, 'accept': False,
                                'wait': False, 'replaced': True}
                     await apply_decision(turn, auth, chat_id, message_id, message, decided)
@@ -764,7 +845,7 @@ async def recall(body, headers, chat_id, message_id, model, turn):
                 previous = snapshot(message)
                 follow = continuation_body(body, chat_id, message_id)
                 follow['messages'] = list(follow.get('messages') or []) + [
-                    {'role': 'system', 'content': FILE_INSTRUCTION.format(**turn['file_contract'])}]
+                    {'role': 'system', 'content': file_instruction(turn['file_contract'])}]
                 status, _, raw = await exchange('POST', '/api/chat/completions',
                     {**auth, 'content-type': 'application/json'}, json.dumps(follow).encode(),
                     timeout=max(1, int(turn['deadline'] - time.monotonic())))
@@ -774,7 +855,11 @@ async def recall(body, headers, chat_id, message_id, model, turn):
                         resolution(turn, '', False, time.monotonic()))
                     return
                 parsed = json.loads(raw)
-                turn['provider_tasks'].update(parsed.get('task_ids') or [])
+                task_ids = parsed.get('task_ids') if isinstance(parsed, dict) else None
+                correction_tasks = set(task_ids) if isinstance(task_ids, list) and all(
+                    isinstance(task, str) and task for task in task_ids) else set()
+                turn['file_attempt_tasks'] = correction_tasks
+                turn['provider_tasks'].update(correction_tasks)
                 line(step, assess(message), 'file-riprova')
                 continue
             decided = message.pop("_earendel", None)
@@ -838,6 +923,9 @@ async def recall(body, headers, chat_id, message_id, model, turn):
             remember(turn)
         turn["settled"] = True
         line(0, empty_view(), "stop")
+        if (turn.get('file_contract') or {}).get('skill_id'):
+            await stop_provider(turn)
+            await declare_message(chat_id, message_id, auth, CANCELLED, files=[], file_event=True)
         raise
     finally:
         if not turn.get("settled") and not turn.get("cancelled"):
@@ -1044,6 +1132,7 @@ async def stop_window(window_id):
                 turn.get("message_id") or "",
                 turn.get("auth") or {},
                 CANCELLED,
+                **({'files': [], 'file_event': True} if (turn.get('file_contract') or {}).get('skill_id') else {}),
             )
         return stopped
 
@@ -1109,6 +1198,12 @@ async def single_forward(raw, sender, headers=None, watch=True, trace=None):
     if owned and turn is not None and isinstance(body, dict) and not turn.get("deadline"):
         attach_decision(turn, body, time.monotonic())
     if not owned:
+        incoming = requested_file(body or {})
+        if (incoming and incoming.get('skill_id')) or (turn.get('file_contract') or {}).get('skill_id'):
+            if incoming != turn.get('file_contract') or auth_from(headers) != turn.get('auth'):
+                trace.emit('error', skill_reason='input_mismatch')
+                trace.finish('failed')
+                return (409, {}, json.dumps({'detail': 'Questa richiesta è già in corso con altri dati.'}).encode()), False
         trace.emit('duplicate')
         trace.finish('replayed')
         await turn["forward_event"].wait()
@@ -1286,9 +1381,53 @@ async def handle_completion(writer, path, headers, raw):
         raise
 
 
+async def skill_readiness(body, headers):
+    """Read actual installed support; repository code alone never advertises readiness."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('earendel_skill_pins', Path(__file__).with_name('pin-chat-models.py'))
+    pins = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pins)
+    if body.get('model') not in pins.CHAT_MODELS or not auth_from(headers):
+        return False
+    try:
+        for endpoint, expected in (
+                ('/api/v1/auths/', None),
+                ('/api/v1/tools/id/write_file', pins.file_tool_source()),
+                ('/api/v1/functions/id/context_budget', pins.budget_source())):
+            status, _, payload = await exchange('GET', endpoint, headers, None, timeout=3)
+            data = json.loads(payload)
+            if status != 200 or not isinstance(data, dict) or (expected is not None and data.get('content') != expected):
+                return False
+        status, _, payload = await exchange('GET', '/api/v1/models/model?id=' + urllib.parse.quote(body['model'], safe=''), headers, None, timeout=3)
+        data = json.loads(payload)
+        meta = data.get('meta') or {}
+        # Existing Arc models disable other builtins. Fail closed on config drift,
+        # rather than mutating a shared model or adding a new execution framework.
+        if (status != 200 or meta.get('builtinTools') != pins.model_body(body['model'], True, True)['meta']['builtinTools']
+                or meta.get('knowledge') or meta.get('skillIds')
+                or data.get('params', {}).get('function_calling') != 'native'):
+            return False
+        sample = await asyncio.to_thread(diagnostics.sample, body['model'])
+        return sample.get('service_available') is True and sample.get('model_downloaded') is True
+    except (OSError, ValueError, TypeError, AttributeError, asyncio.TimeoutError):
+        return False
+
+
 async def complete_traced(writer, path, headers, raw, trace):
-    raw = prepare_completion(await file_context(raw, headers))
-    if not trace.validation_run_id:
+    message_id, chat_id, initial = ids_of(raw)
+    initial_contract = requested_file(initial or {})
+    skill = bool(initial_contract and initial_contract.get('skill_id'))
+    if skill:
+        trace.skill = {'skill_id': SKILL_ID, 'skill_version': SKILL_VERSION}
+        native_new_chat = isinstance((initial or {}).get('user_message'), dict) and bool(initial['user_message'].get('id'))
+        if initial_contract.get('skill_error') or not message_id or (not chat_id and not native_new_chat):
+            trace.emit('error', skill_reason='input_invalid')
+            trace.finish('failed')
+            writer.write(reply(400, json.dumps({'detail': SKILL_INPUT_ERROR})))
+            await writer.drain()
+            return
+    raw = prepare_completion(raw if skill else await file_context(raw, headers))
+    if not trace.validation_run_id and not skill:
         pin_chat_model(raw)
     message_id, chat_id, body = ids_of(raw)
     images, image_bytes = image_facts(raw)
@@ -1301,11 +1440,21 @@ async def complete_traced(writer, path, headers, raw, trace):
             cards = await verify_file_message(saved, contract, headers)
             text = (f"Creato nella chat: {cards[0]['name']}. Usa Scarica per scegliere dove salvarlo sul Mac."
                     if cards else FILE_FAILURE)
-            published = await declare_message(chat_id, message_id, headers, text, files=cards or [])
+            published = await declare_message(chat_id, message_id, headers, text, files=cards or [],
+                                              **({'file_event': True} if skill else {}))
+            if skill and not published:
+                trace.emit('error', skill_reason='publication_failed')
+                await declare_message(chat_id, message_id, headers, FILE_FAILURE, files=[], file_event=True)
             trace.emit('duplicate')
             trace.emit('artifact', tool='write_file', tool_outcome='verified' if cards else 'failed')
             trace.finish('replayed' if cards and published else 'failed')
             writer.write(reply(200, json.dumps({'status': True, 'chat_id': chat_id, 'task_ids': []})))
+            await writer.drain()
+            return
+        if skill and saved and (saved.get('output') or saved.get('content') or saved.get('error')):
+            trace.emit('error', skill_reason='interrupted')
+            trace.finish('failed')
+            writer.write(reply(409, json.dumps({'detail': 'Risultato precedente non verificato. Invia una nuova richiesta esplicita.'})))
             await writer.drain()
             return
     record(
@@ -1323,6 +1472,39 @@ async def complete_traced(writer, path, headers, raw, trace):
     )
 
     async def sender():
+        if skill:
+            ready = await skill_readiness(body, headers)
+            turn = ACTIVE.get(message_id) or {}
+            if not ready or turn.get('cancelled'):
+                trace.emit('error', skill_reason='prerequisite_unavailable')
+                return 409, {}, json.dumps({'detail': SKILL_UNAVAILABLE}).encode()
+            remaining = turn.get('deadline', time.monotonic()) - time.monotonic()
+            if remaining <= 0:
+                return 408, {}, json.dumps({'detail': 'Questa richiesta è scaduta.'}).encode()
+            dispatch_raw = raw
+            if not chat_id:
+                # The native client omits chat_id on its first turn. Provision
+                # that authenticated chat through the existing API before any
+                # inference/write; single_forward already owns this message.
+                status, _, created = await exchange('POST', '/api/v1/chats/new', headers,
+                    json.dumps({'chat': {'title': 'Esportazione TXT', 'models': [body['model']],
+                        'messages': [], 'history': {'currentId': None, 'messages': {}},
+                        'tags': [], 'timestamp': int(time.time()*1000)}}).encode(), timeout=min(10, remaining))
+                try:
+                    new_id = json.loads(created).get('id') if status == 200 else None
+                except (ValueError, AttributeError):
+                    new_id = None
+                if not isinstance(new_id, str) or not new_id or turn.get('cancelled'):
+                    return 409, {}, json.dumps({'detail': SKILL_UNAVAILABLE}).encode()
+                turn['chat_id'] = new_id
+                dispatch_raw = json.dumps({**body, 'chat_id': new_id}).encode()
+            remaining = turn['deadline'] - time.monotonic()
+            if remaining <= 0 or turn.get('cancelled'):
+                return 408, {}, json.dumps({'detail': 'Questa richiesta è scaduta o annullata.'}).encode()
+            if not trace.validation_run_id:
+                pin_chat_model(dispatch_raw)
+            return await exchange("POST", path, headers, dispatch_raw,
+                                  timeout=remaining)
         return await exchange("POST", path, headers, raw, timeout=COMPLETION_TIMEOUT)
 
     result, _owned = await single_forward(raw, sender, headers, trace=trace)
@@ -1459,11 +1641,23 @@ async def handle(reader, writer):
         if method == "POST" and completion_path(path):
             await handle_completion(writer, path, headers, body)
             return
-        status, response_headers, payload = await exchange(method, path, headers, body if body else None)
+        asset = literal_input.asset_path(route)
+        if asset != route or route == literal_input.CHUNK or 'text/html' in headers.get('accept', ''):
+            # Transformed resources cannot use upstream conditional/cache validators.
+            headers = {k: v for k, v in headers.items() if k not in ('if-none-match', 'if-modified-since')}
+        forwarded_path = path.replace(route, asset, 1)
+        status, response_headers, payload = await exchange(method, forwarded_path, headers, body if body else None)
+        if method == 'GET' and asset == literal_input.CHUNK and status == 200:
+            payload = literal_input.patch_chunk(payload)
+            response_headers = {k: v for k, v in response_headers.items() if k not in ('etag', 'last-modified')}
+            response_headers['cache-control'] = 'no-store'
         if method == "GET" and urllib.parse.urlparse(path).path == "/api/config":
             payload = shown_name(payload)
         elif "text/html" in response_headers.get("content-type", ""):
             payload = payload.replace(b"<title>Open WebUI</title>", b"<title>earendel</title>")
+            payload = literal_input.html(payload)
+            response_headers = {k: v for k, v in response_headers.items() if k not in ('etag', 'last-modified')}
+            response_headers['cache-control'] = 'no-store'
         length = None
         if method == "HEAD":
             length = response_headers.get("content-length", "0")

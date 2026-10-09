@@ -16,6 +16,8 @@ import uuid
 import zipfile
 from xml.sax.saxutils import escape as xml_escape
 
+from file_contract import text_export, SKILL_ID, SKILL_VERSION
+
 MAX_CHARS = 1_500_000
 WRITTEN = {}
 IN_FLIGHT = {}
@@ -25,17 +27,39 @@ WRITE_GUARD = threading.Lock()
 class Tools:
     async def write_file(
         self,
-        path: str,
-        content: str,
+        path: str | None = None,
+        content: str | None = None,
         __user__=None,
         __metadata__=None,
         __event_emitter__=None,
+        __messages__=None,
     ) -> str:
         """
         Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
-        :param path: Nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py
-        :param content: Il contenuto completo. Per pdf, docx e xlsx passa il testo del documento: il file che esce si apre davvero.
+        :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py
+        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e xlsx passa il testo del documento.
         """
+        metadata = __metadata__ if isinstance(__metadata__, dict) else {}
+        supplied = metadata.get('earendel_file_contract')
+        source = metadata.get('earendel_skill_request')
+        skill = text_export({'user_message': source}) if isinstance(source, str) else text_export({'messages': __messages__ or []})
+        guarded = skill is not None or (isinstance(supplied, dict) and 'skill_id' in supplied)
+        def denied(reason):
+            return json.dumps({'ok': False, 'operation': 'write_file', 'skill_error': reason})
+        if guarded:
+            if (not skill or skill.get('skill_error') or skill != supplied
+                    or not metadata.get('chat_id') or not metadata.get('message_id') or not field(__user__, 'id')):
+                return denied('permission_denied')
+            # Binding is from authenticated request context, never a model
+            # verdict or a shortened payload. Explicit substitutions still fail.
+            if path is None:
+                path = skill['name']
+            if content is None:
+                content = skill['content']
+            if path != skill['name'] or content != skill['content']:
+                return denied('input_mismatch')
+        if not isinstance(path, str) or not isinstance(content, str):
+            return denied('input_mismatch') if guarded else 'Non ho creato il file: manca il contenuto completo.'
         if isinstance(__metadata__, dict) and 'earendel_file_contract' in __metadata__ and not __metadata__['earendel_file_contract']:
             return 'Non ho creato il file: questo turno non richiede una creazione esplicita.'
         try:
@@ -53,11 +77,15 @@ class Tools:
             key = (user_id, message_id, 'file-action')
         state, info = reserve_write(key)
         if state == "done":
+            if guarded and not matches_skill_receipt(info, skill):
+                return denied('input_mismatch')
             return info
         if state == "wait":
             result = await info
             if not result:
-                return "Non ho creato il file: il salvataggio nella chat non è riuscito."
+                return denied('storage_failed') if guarded else "Non ho creato il file: il salvataggio nella chat non è riuscito."
+            if guarded and not matches_skill_receipt(result, skill):
+                return denied('input_mismatch')
             return result
         try:
             file_id = await store(name, payload, __user__)
@@ -66,7 +94,7 @@ class Tools:
             raise
         except Exception:
             fail_write(key)
-            return "Non ho creato il file: il salvataggio nella chat non è riuscito."
+            return denied('storage_failed') if guarded else "Non ho creato il file: il salvataggio nella chat non è riuscito."
         card = {
             "type": "file",
             "id": file_id,
@@ -75,11 +103,22 @@ class Tools:
             "content_type": mimetypes.guess_type(name)[0] or "application/octet-stream",
         }
         result = json.dumps({'ok': True, 'operation': 'write_file', 'file': card,
-                             'sha256': hashlib.sha256(payload).hexdigest()}, ensure_ascii=False)
+                             'sha256': hashlib.sha256(payload).hexdigest(),
+                             **({'skill_id': SKILL_ID, 'skill_version': SKILL_VERSION} if guarded else {})}, ensure_ascii=False)
         finish_write(key, result)
-        if __event_emitter__:
+        if __event_emitter__ and not guarded:
             await __event_emitter__({"type": "files", "data": {"files": [card]}})
         return result
+
+
+def matches_skill_receipt(result, skill):
+    try:
+        receipt = json.loads(result)
+        return (receipt.get('skill_id') == SKILL_ID and receipt.get('skill_version') == SKILL_VERSION
+                and receipt['file']['name'] == skill['name']
+                and receipt['sha256'] == hashlib.sha256(skill['content'].encode('utf-8')).hexdigest())
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def file_key(user_id: str, message_id: str, name: str, payload: bytes) -> tuple:

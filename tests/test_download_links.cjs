@@ -1,0 +1,82 @@
+// Same filenames in separate turns/branches must retain their artifact identity.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const src = fs.readFileSync('packaging/loader.js', 'utf8').split('})();')[0] + '})();';
+const timers = [];
+function button(messageId) {
+  const host = { nextElementSibling: null, inserted: [], insertAdjacentElement(_, link) {
+    this.nextElementSibling = link; this.inserted.push(link);
+  }};
+  const node={textContent:'nota.txt 38 B', tagName:'BUTTON', parentElement:host,dataset:{},
+    classList:{contains:()=>false}, closest:(selector)=>selector.startsWith('[id^=')?
+      {id:'message-'+messageId}:selector==='button[data-earendel-preview-id]'&&node.dataset.earendelPreviewId?node:null};
+  return node;
+}
+const nodes = [button('first'), button('second')];
+const messages = Object.fromEntries(['first','second','hidden-branch'].map((key)=>[key,
+  {files:[{type:'file',id:key+'-file',name:'nota.txt'}]}]));
+let clock = 0;
+const elements = new Map();
+const listeners = new Map();
+const reads = [];
+const inertText = 'Caffè Δοκιμή 日本語 🌍\n<img src=x onerror=alert(1)>\n';
+const context = {location:{pathname:'/c/synthetic'}, Date:{now:()=>clock}, Promise,
+  fetch:async(url)=>{reads.push(url);return {ok:true,json:async()=>({chat:{history:{messages}}}),
+    headers:{get:()=> 'text/plain; charset=utf-8'},text:async()=>inertText};},
+  setInterval:(cb)=>{timers.push(cb);return 1;},
+  document:{body:{appendChild:(node)=>elements.set(node.id,node)},readyState:'complete',
+    addEventListener:(kind,callback)=>listeners.set(kind,callback),getElementById:(id)=>elements.get(id),
+    querySelectorAll:()=>nodes,
+    createElement:()=>({dataset:{},style:{},setAttribute(){},addEventListener(){},
+      appendChild(node){if(node.id)elements.set(node.id,node);},
+      classList:{contains:(x)=>x==='earendel-scarica'}})}};
+vm.runInNewContext(src, context);
+(async()=>{
+  await new Promise(setImmediate);
+  for (let i=0;i<3;i++) {timers[0]();await new Promise(setImmediate);}
+  nodes.forEach((node,i)=>{
+    const id=i?'second-file':'first-file';
+    assert.equal(node.parentElement.inserted.length,1);
+    assert.equal(node.parentElement.inserted[0].dataset.fileId,id);
+    assert.equal(node.parentElement.inserted[0].href,'/api/v1/files/'+id+'/content?attachment=true');
+    assert.equal(node.dataset.earendelPreviewId,id);
+  });
+  let prevented=false,stopped=false;
+  listeners.get('click')({target:nodes[1],preventDefault(){prevented=true;},stopPropagation(){stopped=true;}});
+  await new Promise(setImmediate);
+  assert.ok(prevented&&stopped);
+  assert.ok(reads.includes('/api/v1/files/second-file/content'));
+  assert.equal(elements.get('earendel-file-body').textContent,inertText);
+  assert.equal(elements.get('earendel-file-name').textContent,'nota.txt');
+  // Same-name previews may complete out of order. Late A must not replace B.
+  const pending = new Map();
+  context.fetch=(url)=>new Promise((resolve)=>pending.set(url,resolve));
+  const click=(node)=>listeners.get('click')({target:node,preventDefault(){},stopPropagation(){}});
+  const response=(text,ok=true)=>({ok,headers:{get:()=> 'text/plain'},text:async()=>text});
+  click(nodes[0]);click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')(response('CURRENT SECOND'));
+  await new Promise(setImmediate);
+  pending.get('/api/v1/files/first-file/content')(response('STALE FIRST'));
+  await new Promise(setImmediate);
+  assert.equal(elements.get('earendel-file-body').textContent,'CURRENT SECOND');
+  click(nodes[0]);click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')(response('SECOND AFTER OLD ERROR'));
+  await new Promise(setImmediate);
+  pending.get('/api/v1/files/first-file/content')(response('',false));
+  await new Promise(setImmediate);
+  assert.equal(elements.get('earendel-file-body').textContent,'SECOND AFTER OLD ERROR');
+  context.fetch=async()=>({ok:true,json:async()=>({chat:{history:{messages}}})});
+  // A new verified attachment appears after an earlier empty cached fetch.
+  // It must be attached on the next five-second refresh, not after 30 s.
+  nodes[0].parentElement.nextElementSibling=null;
+  nodes[0].parentElement.inserted=[];
+  delete messages.first;
+  clock=5000;timers[0]();await new Promise(setImmediate);
+  assert.equal(nodes[0].parentElement.inserted.length,0);
+  messages.first={files:[{type:'file',id:'new-first-file',name:'nota.txt'}]};
+  clock=10000;timers[0]();await new Promise(setImmediate);
+  assert.equal(nodes[0].parentElement.inserted.length,1);
+  assert.equal(nodes[0].parentElement.inserted[0].dataset.fileId,'new-first-file');
+  console.log('PASS: same-name turns, hidden branch exclusion, repeated refresh');
+})();

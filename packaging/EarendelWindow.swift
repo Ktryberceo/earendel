@@ -493,7 +493,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         chatAtEdge = atEdge
         window.contentView = root
         webView = view
-        view.load(URLRequest(url: chatURL))
+        // Fetch the local entry page so its versioned input assets cannot stay
+        // on a previous application revision. Keep cookies and chat storage.
+        view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
     private func showFile(_ url: URL) {
@@ -670,7 +672,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 let controller = view.configuration.userContentController
                 controller.removeAllUserScripts()
                 controller.addUserScript(startupScript(session: session))
-                view.load(URLRequest(url: chatURL))
+                view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
             }
         }
     }
@@ -689,6 +691,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         suggestedFilename: String,
         completionHandler: @escaping (URL?) -> Void
     ) {
+        if let response = response as? HTTPURLResponse, !(200..<300).contains(response.statusCode) {
+            completionHandler(nil)
+            showDownloadFailure()
+            return
+        }
         let name = suggestedFilename.isEmpty ? "download" : suggestedFilename
         DispatchQueue.main.async {
             let panel = NSSavePanel()
@@ -703,6 +710,24 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 return
             }
             completionHandler(url)
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        // Cancelling NSSavePanel is not a failed document creation or download.
+        guard (error as NSError).code != NSURLErrorCancelled else { return }
+        showDownloadFailure()
+    }
+
+    private func showDownloadFailure() {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = Locale.current.language.languageCode?.identifier == "it"
+                ? "Download non riuscito" : "Download failed"
+            alert.informativeText = Locale.current.language.languageCode?.identifier == "it"
+                ? "Il salvataggio non è stato completato. Riprova con Scarica dalla chat."
+                : "Saving did not complete. Try Download again from the chat."
+            alert.runModal()
         }
     }
 

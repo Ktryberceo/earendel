@@ -1,6 +1,7 @@
 // Puts Scarica next to a file in the chat. Open WebUI loads this file.
 (function () {
   var cache = { id: "", files: [], at: 0 };
+  var previewRequest = 0;
 
   function chatId() {
     var match = location.pathname.match(/\/c\/([^/]+)/);
@@ -14,7 +15,9 @@
       var files = messages[key] && messages[key].files;
       if (!files) return;
       files.forEach(function (file) {
-        if (file && file.type === "file" && file.id && file.name) found.push(file);
+        if (file && file.type === "file" && file.id && file.name) {
+          found.push(Object.assign({}, file, { messageId: key }));
+        }
       });
     });
     return found;
@@ -24,7 +27,9 @@
     var id = chatId();
     if (!id) return Promise.resolve([]);
     var now = Date.now();
-    if (cache.id === id && now - cache.at < 30000) return Promise.resolve(cache.files);
+    // A completed attachment must be discoverable on the next UI refresh.
+    // Keeping an empty result for 30 s hid verified files after processing.
+    if (cache.id === id && now - cache.at < 4000) return Promise.resolve(cache.files);
     return fetch("/api/v1/chats/" + id, { credentials: "include" })
       .then(function (response) {
         if (!response.ok) return [];
@@ -67,9 +72,19 @@
   }
 
   function place(node, file) {
+    // Equal names in different turns/branches are different artifacts. Bind
+    // the control to the saved message, never to filename alone.
+    var message = node.closest('[id^="message-"]');
+    if (!message || message.id !== "message-" + file.messageId) return;
     var text = node.textContent || "";
     if (!text.includes(file.name) || text.length > file.name.length + 48) return;
     if (node.classList.contains("earendel-scarica")) return;
+    if (node.tagName === "BUTTON" && /\.txt$/i.test(file.name)) {
+      // The pinned upstream opens a text card from indexed data.content, which
+      // is absent for an owned writer attachment. Read its real bytes instead.
+      node.dataset.earendelPreviewId = file.id;
+      node.dataset.earendelPreviewName = file.name;
+    }
     var host = node.tagName === "BUTTON" && node.parentElement ? node.parentElement : node;
     var next = host.nextElementSibling;
     if (next && next.classList.contains("earendel-scarica") && next.dataset.fileId === file.id) return;
@@ -99,6 +114,11 @@
 
   function fileTarget(node) {
     if (!node || !node.closest) return null;
+    var card = node.closest("button[data-earendel-preview-id]");
+    if (card) return {
+      url: "/api/v1/files/" + encodeURIComponent(card.dataset.earendelPreviewId) + "/content",
+      name: card.dataset.earendelPreviewName,
+    };
     var link = node.closest("a");
     if (!link || link.classList.contains("earendel-scarica")) return null;
     var href = link.getAttribute("href") || "";
@@ -143,6 +163,7 @@
       close.textContent = "Chiudi";
       close.style.cssText = "border:1px solid currentColor;background:transparent;color:inherit;border-radius:999px;padding:6px 12px;cursor:pointer;font:600 13px system-ui,sans-serif";
       close.addEventListener("click", function () {
+        previewRequest += 1;
         pane.remove();
       });
       var body = document.createElement("div");
@@ -156,13 +177,19 @@
     }
     document.getElementById("earendel-file-name").textContent = name || "File";
     var body = document.getElementById("earendel-file-body");
+    var request = ++previewRequest;
+    function current() {
+      return request === previewRequest && document.getElementById("earendel-file-body") === body;
+    }
     body.textContent = "";
     fetch(url, { credentials: "include" })
       .then(function (response) {
+        if (!current()) return;
         if (!response.ok) throw new Error("file");
         var type = response.headers.get("content-type") || "";
         if (type.indexOf("image/") === 0) {
           return response.blob().then(function (blob) {
+            if (!current()) return;
             var image = document.createElement("img");
             image.alt = name || "";
             image.src = URL.createObjectURL(blob);
@@ -171,11 +198,11 @@
           });
         }
         return response.text().then(function (text) {
-          body.textContent = text;
+          if (current()) body.textContent = text;
         });
       })
       .catch(function () {
-        body.textContent = "Non sono riuscito ad aprire il file.";
+        if (current()) body.textContent = "Non sono riuscito ad aprire il file.";
       });
   }
 

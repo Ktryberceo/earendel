@@ -2,6 +2,94 @@
 import json
 import re
 
+SKILL_ID = 'document.text.export'
+SKILL_VERSION = '1.0.0'
+SKILL_INPUT_ERROR = ('Per esportare il testo esatto, usa un solo blocco ```text con 1–4096 byte UTF-8 '
+                     'e un nome come nota.txt (lettere, numeri, trattino o underscore).')
+SKILL_UNAVAILABLE = 'Esportazione TXT esatta non disponibile: verifica accesso, modello locale e strumenti Earendel aggiornati.'
+_LITERAL = r'(?:con questo testo esatto|contenente esattamente|with this exact text|containing exactly)'
+_TEXT_HEADER = re.compile(
+    r'(?:crea|esporta|salva) un file TXT(?: chiamato (?P<it>[^\n]+?))? ' + _LITERAL + r':\s*\n|'
+    r'(?:create|export|save) a TXT file(?: named (?P<en>[^\n]+?))? ' + _LITERAL + r':\s*\n', re.I)
+
+
+def current_text(body):
+    direct = body.get('user_message')
+    text = _file_text(direct.get('content')) if isinstance(direct, dict) else _file_text(direct)
+    return text or next((_file_text(m.get('content')) for m in reversed(body.get('messages') or [])
+                        if isinstance(m, dict) and m.get('role') == 'user'), '')
+
+
+def text_export(body):
+    """Select only the documented literal-block entry. Payload never supplies intent."""
+    text = current_text(body).replace('\r\n', '\n')
+    outer = text.split('```', 1)[0]
+    # Inline legacy exact-content exports are not the new colon/block entry.
+    if (_DISCUSSION.search(outer) or not re.match(r'\s*(?:crea|esporta|salva|create|export|save)\b', outer, re.I)
+            or not re.search(r'\bTXT\b', outer, re.I)
+            or not re.search(_LITERAL + r'\s*:', outer, re.I)):
+        return None
+    contract = {'operation': 'write_file', 'suffix': '.txt', 'skill_id': SKILL_ID,
+                'skill_version': SKILL_VERSION}
+    bad = {**contract, 'skill_error': 'input_invalid'}
+    match = _TEXT_HEADER.match(text.lstrip())
+    if not match:
+        return bad
+    name = match.group('it') or match.group('en') or 'nota.txt'
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.txt', name):
+        return bad
+    block = text.lstrip()[match.end():]
+    # Exclude exactly the two framing LFs; preserve every payload code point.
+    fenced = re.fullmatch(r'```(?:text|txt)\n(.*?)\n```[ \t\n]*', block, re.S)
+    if not fenced or re.search(r'(?m)^```', fenced.group(1)):
+        return bad
+    content = fenced.group(1)
+    try:
+        size = len(content.encode('utf-8'))
+    except UnicodeError:
+        return bad
+    if (not content.strip() or not 1 <= size <= 4096 or '\ufeff' in content
+            or any(ord(c) < 32 and c not in '\t\n' for c in content)):
+        return bad
+    if body.get('files') or (isinstance(body.get('user_message'), dict) and body['user_message'].get('files')):
+        return bad
+    return {**contract, 'name': name, 'content': content}
+
+
+def restrict_text_export(body, contract):
+    """Discard client tool/feature authority before Open WebUI snapshots payload tools."""
+    if contract.get('skill_error'):
+        raise ValueError(SKILL_INPUT_ERROR)
+    text = current_text(body)
+    # This operation needs only this user's supplied block. Old attachments,
+    # tool exchanges and document instructions are not skill inputs.
+    body['messages'] = [m for m in body.get('messages', []) if isinstance(m, dict) and m.get('role') == 'system'] + [
+        {'role': 'user', 'content': text}]
+    for key in ('tools', 'functions', 'function_call', 'tool_choice', 'tool_servers',
+                'terminal_id', 'skill_ids', 'folder_id', 'files', 'metadata', 'model_item',
+                'earendel_file_contract', 'skill_id', 'skill_version'):
+        body.pop(key, None)
+    body['tool_ids'] = ['write_file']
+    body['features'] = {}
+
+
+def skill_tool_error(message):
+    """Only fixed structured writer errors; never persist provider exception text."""
+    for item in message.get('output') or []:
+        if not isinstance(item, dict) or item.get('type') != 'function_call_output':
+            continue
+        value = item.get('output')
+        if isinstance(value, list):
+            value = '\n'.join(str(p.get('text') or '') for p in value if isinstance(p, dict))
+        try:
+            value = json.loads(value) if isinstance(value, str) else value
+        except (ValueError, TypeError):
+            continue
+        if isinstance(value, dict) and value.get('skill_error') in (
+                'input_mismatch', 'permission_denied', 'storage_failed'):
+            return value['skill_error']
+    return None
+
 FILE_FAILURE = 'Non sono riuscito a creare un allegato verificato. Nessun file è stato salvato sulla Scrivania.'
 FILE_INSTRUCTION = (
     'Questa richiesta richiede un allegato reale. Chiama write_file adesso con il contenuto completo '
@@ -9,6 +97,16 @@ FILE_INSTRUCTION = (
     'Non sostituire lo strumento con istruzioni o dichiarazioni di successo. '
     'Il salvataggio sul Mac avviene solo quando la persona usa Scarica.'
 )
+SKILL_FILE_INSTRUCTION = (
+    'Questa richiesta TXT usa il testo e il nome già acquisiti e validati dal server. '
+    'Chiama write_file senza argomenti adesso; non copiare né riscrivere il testo negli argomenti. '
+    'Attendi il risultato dello strumento prima di dichiarare un allegato. '
+    'Il salvataggio sul Mac avviene solo quando la persona usa Scarica.'
+)
+
+
+def file_instruction(contract):
+    return SKILL_FILE_INSTRUCTION if contract.get('skill_id') else FILE_INSTRUCTION.format(**contract)
 _FORMAT = re.compile(r'\b(pdf|csv|txt|md|json|html|docx|xlsx|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b', re.I)
 _CONTENT_START = re.compile(
     r'\b(?:contenente|contenenti|containing|con\s+(?:(?:il|questo|seguente)\s+)?testo|'
@@ -35,6 +133,9 @@ def _file_text(value):
 
 def requested_file(body):
     """Only action turns. Historical mentions alone never authorize a write."""
+    skill = text_export(body)
+    if skill is not None:
+        return skill
     messages = body.get('messages') or []
     direct = body.get('user_message')
     text = _file_text(direct.get('content')) if isinstance(direct, dict) else _file_text(direct)

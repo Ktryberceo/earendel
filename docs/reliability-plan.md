@@ -1,6 +1,6 @@
-# Earendel — portable reliability validation and product adaptation
+# Earendel — reliability technical specification
 
-Recorded 2026-09-24. Implementation plan, not a claim that these features have shipped. Current distributed version: 0.1.13. The user reports that installation and the first answer succeeded on the receiving Mac; subsequent PDF creation required repeated requests. No remote device logs have been inspected.
+Recorded 2026-09-24. Supporting specification, not an ordered roadmap or a claim that these features have shipped. **Priority, status, ownership and the next task live only in [ROADMAP.md](../ROADMAP.md).** The sections below describe requirements, not execution order. Current distributed version: 0.1.13. The user reports that installation and the first answer succeeded on the receiving Mac; subsequent PDF creation required repeated requests. No remote device logs have been inspected.
 
 ## Product decision
 
@@ -8,7 +8,7 @@ Combine passive local runtime diagnostics with an explicit, portable, repeatable
 
 The target is to automate most reproducible validation, aiming for roughly 90% of execution and evidence collection. This is a design target, not a measured automation percentage or a promise to eliminate human UX assessment. The recipient should only replace the app, start a validation run when the Mac is available, and return its report.
 
-## Task A — local runtime diagnostics and an exportable baseline
+## Runtime diagnostics (EAR-002)
 
 - Extend existing setup diagnostics and task logs into bounded structured runtime events with a per-request correlation ID. Avoid raw prompts, responses, document content, file paths, account identifiers and credentials in real-user telemetry.
 - Record app/build/runtime/model identifiers, configured context, requested operation, lifecycle states, terminal outcome, timings, tool outcomes and resource samples. Distinguish downloaded, resident, service available and response verified.
@@ -17,7 +17,7 @@ The target is to automate most reproducible validation, aiming for roughly 90% o
 - Report what was tested, failed, skipped, cancelled, timed out and unobservable. A cancelled run still yields a partial archive. Package redacted JSON/CSV and a readable summary with configuration and sample counts.
 - Close with tests for retention, privacy, failure/export paths and packaging, plus an exported report from the actual bundled runtime.
 
-## Task B — portable verification runner
+## Portable verification (EAR-003 and EAR-004)
 
 User-facing entry point: “Verifica Earendel”, with progress, active case, elapsed time, Stop and final Show report. Proposed profiles: quick (about 10 minutes) and extended (60-minute budget, repeated operations plus idle/recovery periods). Budget is a maximum target, not a promise that every slow case fits; every case has a timeout and unfinished cases are reported.
 
@@ -30,7 +30,7 @@ User-facing entry point: “Verifica Earendel”, with progress, active case, el
 - Acceptance: all required correctness cases pass, no false success or duplicate artifacts, cancellation/recovery succeeds, and an export exists even on failure. Report latency median and spread with sample counts; do not turn one host's timings into universal thresholds.
 - Run the extended profile here after implementation. Use the same versioned suite on the receiving Mac to compare environments. An hour without failures proves only the covered cases/configuration.
 
-## Task C — reliable file actions and visible optional Heavy
+## File actions — EAR-001; Heavy discovery — EAR-005
 
 ### File action regression
 
@@ -47,7 +47,7 @@ Screenshot evidence: two visible claims/instructions about a PDF precede the fir
 
 Always show Arc Heavy in the model area, with an explicit availability state: To download → Downloading → Installed → Loading/Ready as observed. Before installation, its action opens the existing optional download flow; it must not send an inference to a missing model. Show size/disk requirement, progress, cancellation/retry and an installed-state refresh. Keep Light/Medium usable; never auto-load Heavy after download. Verify missing/partial/installed cases without deleting personal model data.
 
-## Task D — model behavior evaluation, no training initially
+## Model behavior evaluation (EAR-006)
 
 Start with a versioned set of roughly 30–50 representative, verifiable cases derived from product actions and synthetic fixtures. Reserve unseen variants for regression evaluation. Compare one change at a time, same model artifact and parameters, across repeated runs. Record failures as new tests; do not automatically promote self-generated prompts or patches into a release.
 
@@ -57,10 +57,10 @@ Fine-tuning LoRA/QLoRA remains a later bounded experiment only for recurring, me
 
 ## Deferred distribution task
 
-Manual ZIP replacement remains supported and tested with existing data/models. Later evaluate Sparkle with HTTPS hosting, signed/notarized archives, separate update-signing keys, appcast/release notes and an end-to-end upgrade test. Include service/version coordination and compatible data migrations; never assume replacing the app updates every running dependency. An updater-enabled baseline must first be installed manually. Do not implement the updater in Tasks A–D.
+Manual ZIP replacement remains supported and tested with existing data/models. Later evaluate Sparkle with HTTPS hosting, signed/notarized archives, separate update-signing keys, appcast/release notes and an end-to-end upgrade test. Include service/version coordination and compatible data migrations; never assume replacing the app updates every running dependency. An updater-enabled baseline must first be installed manually. The updater is deferred under EAR-130; it is excluded from EAR-001 through EAR-006.
 
 ## Delivery gates and ownership
 
-Implement bounded changes, run targeted tests, then the full portable suite and native smoke checks from the extracted signed bundle. Stop and fix a failing required gate before calling a release ready. Preserve raw evidence and compare against the previous run. Deliver one manual-update ZIP after the release gates, with a short summary and receiving-Mac validation instructions.
+Use the session and release gates in ROADMAP.md. Implement only the selected task, run targeted tests and existing regressions, and use the portable suite once EAR-003/EAR-004 are implemented. Run native smoke checks from the extracted signed bundle for app delivery. Stop and fix a failing required gate before calling a release ready. Preserve raw evidence and compare against the previous run. Deliver one manual-update ZIP after the release gates, with a short summary and receiving-Mac validation instructions.
 
 User effort: one installation/replacement, one start action for the automated check, one export handoff, and occasional feedback on usefulness/readability. Development, fixtures, repeated runs, regression analysis, packaging and report production are handled by the agent. Receiving-Mac UI acceptance and subjective answer quality still need observation.

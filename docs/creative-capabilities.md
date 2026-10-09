@@ -1,5 +1,7 @@
 # Earendel — Piano delle capacità creative
 
+**Documento di specifica subordinato a [ROADMAP.md](../ROADMAP.md), unica fonte per priorità, stato e prossima sessione.** La sequenza creativa qui descritta è interna al lavoro futuro: non precede i task di affidabilità e non autorizza implementazioni.
+
 Data: 24 settembre 2026. Stato: proposta di prodotto. La verifica sullo stesso giorno è in [capability-audit.md](capability-audit.md).
 
 Questo documento definisce le otto capacità creative per Earendel, ordinate per utilità generale e per progressione delle dipendenze tecniche. Sono risultati di prodotto, non un obbligo di costruire ogni componente. Gli esempi illustrano i flussi e non ne limitano il perimetro. L'audit ha trovato gli strumenti di montaggio già installati su questo Mac e ha trovato, nell'app in esecuzione, nessun progetto multimediale. Non ha acceso funzioni, scaricato modelli né sostituito l'app. Le specifiche delle skill di montaggio e generazione restano documenti del repository: la tabella `skill` di Open WebUI è vuota.

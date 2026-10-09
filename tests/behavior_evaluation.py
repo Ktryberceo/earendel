@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import sys
 import uuid
+import urllib.request
 
 
 def digest(data):
@@ -38,14 +39,32 @@ async def run(args):
     auth = {'authorization': 'Bearer ' + token}
     original = json.loads(args.fixture.read_text())
     suite = {**original, 'cases': []}
-    for repetition in range(1, original['repetitions'] + 1):
-        for case in original['cases']:
-            suite['cases'].append({**case, 'id':f"r{repetition}-{case['id']}",
-                                  'case_id':case['id'], 'repetition':repetition})
+    # Group the explicit two-model campaign to avoid unnecessary model swaps.
+    for variant in ([False, True] if getattr(args, 'both_models', False) else [None]):
+        for repetition in range(1, original['repetitions'] + 1):
+            for case in original['cases']:
+                medium = case.get('medium', False) if variant is None else variant
+                suffix = ('-medium' if medium else '-light') if variant is not None else ''
+                suite['cases'].append({**case, 'medium':medium, 'id':f"r{repetition}-{case['id']}"+suffix,
+                                      'case_id':case['id'], 'repetition':repetition})
     args.output.mkdir(parents=True, exist_ok=False, mode=0o700)
     observations = {}
 
     class ObservedBackend(v.Backend):
+        async def available(self, auth):
+            # Isolated fixture servers still share host inference. Read only the
+            # existing task registry; never stop or inspect another chat's content.
+            if getattr(args, 'peer_token_file', None):
+                def peer_idle():
+                    token = args.peer_token_file.read_text().strip()
+                    req = urllib.request.Request('http://127.0.0.1:47322/api/tasks', headers={'authorization':'Bearer '+token})
+                    try:
+                        with urllib.request.urlopen(req, timeout=3) as response:
+                            return json.load(response).get('tasks') == []
+                    except (OSError, ValueError): return False
+                if not await asyncio.to_thread(peer_idle): return False
+            return await super().available(auth)
+
         async def execute(self, case, runner):
             self.turn = None
             try:
@@ -54,6 +73,12 @@ async def run(args):
                     message = await self.loop.fetch_message(self.chat_id, self.turn['message_id'], self.headers)
                     if self.loop.receipts(message) or message.get('files'):
                         raise v.CaseResult('failed', 'unexpected_artifact')
+                if case.get('skill'):
+                    message = await self.loop.fetch_message(self.chat_id, self.turn['message_id'], self.headers)
+                    proofs = self.loop.receipts(message)
+                    cards = message.get('files') or []
+                    if len(cards) != 1 or len(proofs) != 1 or cards[0].get('id') != proofs[0]['file']['id']:
+                        raise v.CaseResult('failed', 'attachment_publication_mismatch')
                 return result
             finally:
                 observed = {'case_id':case['case_id'], 'repetition':case['repetition']}
@@ -77,7 +102,7 @@ async def run(args):
                 'parameters':{'temperature':0}, 'comparison':backend.comparison(),
                 'source_sha256':{p.name:digest(p.read_bytes()) for p in source.glob('*.py')},
                 'installed':{}, 'model_parameters':{}}
-    for kind, ident, expected in [('tools','write_file',pins.FILE_TOOL_PATH.read_text()),
+    for kind, ident, expected in [('tools','write_file',pins.file_tool_source() if hasattr(pins,'file_tool_source') else pins.FILE_TOOL_PATH.read_text()),
                                   ('functions','context_budget',pins.budget_source())]:
         result = await backend.request('GET',f'/api/v1/{kind}/id/{ident}')
         actual = digest(result['content'].encode())
@@ -115,4 +140,6 @@ if __name__ == '__main__':
     parser.add_argument('--fixture',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--token-file',type=Path,required=True)
+    parser.add_argument('--both-models',action='store_true')
+    parser.add_argument('--peer-token-file',type=Path)
     raise SystemExit(asyncio.run(run(parser.parse_args())))

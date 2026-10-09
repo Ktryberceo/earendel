@@ -185,7 +185,7 @@ def ensure_file_tool(token):
     body = {
         "id": FILE_TOOL_ID,
         "name": "Scrivi un file",
-        "content": FILE_TOOL_PATH.read_text(encoding="utf-8"),
+        "content": file_tool_source(),
         "meta": {
             "description": "Crea un file nella chat, pronto da scaricare.",
         },
@@ -246,6 +246,12 @@ def ensure_vision_filter(token):
     return True
 
 
+def file_tool_source():
+    contract = Path(__file__).with_name('file_contract.py').read_text(encoding='utf-8')
+    writer = FILE_TOOL_PATH.read_text(encoding='utf-8')
+    return contract + '\n' + writer.replace('from file_contract import text_export, SKILL_ID, SKILL_VERSION\n', '', 1)
+
+
 def budget_source():
     """The chat runs this filter by itself. The choice and the calculator go with it."""
     contract = Path(__file__).with_name("file_contract.py").read_text(encoding="utf-8")
@@ -254,9 +260,9 @@ def budget_source():
     budget = BUDGET_PATH.read_text(encoding="utf-8")
     budget = budget.replace("CHAT_NUM_CTX = 32768", f"CHAT_NUM_CTX = {CHAT_NUM_CTX}", 1)
     reasoning = reasoning.replace("from calculator import answer_matches, extract\n", "", 1)
-    reasoning = reasoning.replace("from file_contract import requested_file, FILE_INSTRUCTION, FILE_FAILURE\n", "", 1)
+    reasoning = reasoning.replace("from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n", "", 1)
     budget = budget.replace("from reasoning import _text_of, apply_request, choose\n", "", 1)
-    budget = budget.replace("from file_contract import requested_file\n", "", 1)
+    budget = budget.replace("from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE\n", "", 1)
     return contract + "\n" + calculator + "\n" + reasoning + "\n" + budget
 
 

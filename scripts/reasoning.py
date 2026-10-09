@@ -8,7 +8,7 @@ The measured replies are not special cases of this choice.
 import re
 
 from calculator import answer_matches, extract
-from file_contract import requested_file, FILE_INSTRUCTION, FILE_FAILURE
+from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export
 
 EXTRACTION = "extraction"
 ANALYSIS = "analysis"
@@ -215,10 +215,12 @@ def apply_request(body):
     options["think"] = decision.think
     body["think"] = decision.think
     if contract:
+        if contract.get('skill_id'):
+            restrict_text_export(body, contract)
         body['tool_ids'] = ['write_file']
         features = body.get('features') or {}
         body['features'] = {**features, 'web_search': False, 'memory': False}
-        _ensure_system(body, FILE_INSTRUCTION.format(**contract))
+        _ensure_system(body, file_instruction(contract))
     if decision.kind == CALCULATION:
         # Exact local arithmetic needs neither search-query generation nor tools.
         # Those pre-generation tasks delay the result and can swallow cancellation.

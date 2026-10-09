@@ -7,18 +7,30 @@
   let current = {state: 'unknown'}, pending = false;
   function place() {
     document.querySelectorAll('button[id^="model-selector-"][id$="-button"]').forEach(selector => {
-      let link = selector.parentElement.querySelector('.earendel-heavy');
+      // The selector's own wrapper is w-full inside a capped, overflow-hidden
+      // model slot. A sibling there wraps underneath it. Use the composer
+      // action row instead, alongside the model slot and voice controls.
+      const row = selector.closest('.self-end.flex');
+      if (!row) return;
+      const slot = Array.from(row.children).find(child => child.contains(selector));
+      if (!slot) return;
+      let link = row.querySelector('.earendel-heavy');
       if (!link) {
         link = document.createElement('a');
         link.className = 'earendel-heavy';
         link.href = '/earendel/open-heavy';
-        link.style.cssText = 'display:inline-flex;align-items:center;padding:5px 9px;margin-left:6px;border:1px solid #555;border-radius:8px;font:12px system-ui;white-space:normal;max-width:240px;';
-        selector.insertAdjacentElement('afterend', link);
+        link.style.cssText = 'display:inline-flex;align-items:center;align-self:center;min-width:0;max-width:12rem;height:30px;padding:0 8px;border:1px solid currentColor;border-radius:8px;font:12px system-ui;line-height:1;white-space:nowrap;box-sizing:border-box;';
+        const label = document.createElement('span');
+        label.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        link.appendChild(label);
+        slot.insertAdjacentElement('afterend', link);
       }
       const progress = current.state === 'downloading' && typeof current.percent === 'number'
         ? ' · parte ' + Math.round(current.percent) + '%' : '';
       const text = 'Arc Heavy · ' + (labels[current.state] || labels.unknown) + progress;
-      if (link.textContent !== text) link.textContent = text;
+      if (link.firstElementChild.textContent !== text) link.firstElementChild.textContent = text;
+      link.title = text;
+      link.setAttribute('aria-label', text);
     });
   }
   async function refresh() {

@@ -1,5 +1,7 @@
 # Video capabilities
 
+Supporting specification: **[ROADMAP.md](../ROADMAP.md) alone controls priority, status and execution**. The stages below describe technical dependencies within deferred media work.
+
 Status: planned. Specification recorded on 2026-09-24. The [capability audit](capability-audit.md) on the same day measured the media tools already on this Mac and did not enable a video path in the app. No video service, model download, or automatic skill loading was added.
 
 The broader [creative capability plan](creative-capabilities.md) places these video stages within the eight-capability delivery order and defines chat-model independence.

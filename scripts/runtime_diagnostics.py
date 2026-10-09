@@ -43,6 +43,11 @@ ENUMS = {
     'error': {'io', 'timeout', 'upstream', 'invalid_request', 'verification', 'internal'},
     'model': set(CHAT_MODELS) | {'other', 'unknown'},
     'runtime': {'python'},
+    'skill_id': {'document.text.export'},
+    'skill_version': {'1.0.0'},
+    'skill_reason': {'input_invalid', 'prerequisite_unavailable', 'permission_denied',
+                     'input_mismatch', 'missing_artifact', 'storage_failed',
+                     'verification_failed', 'publication_failed', 'interrupted'},
 }
 BOOLS = {'service_available', 'model_downloaded', 'model_resident', 'response_verified', 'stop_acknowledged'}
 NUMBERS = {'timestamp', 'elapsed_ms', 'http_status', 'step', 'context_tokens', 'rss_peak_bytes',
@@ -70,7 +75,7 @@ def identifiers():
         plist = here.parent / 'Info.plist'
         version = plistlib.loads(plist.read_bytes())['CFBundleShortVersionString'] if plist.exists() else (here.parent / 'VERSION').read_text().strip()
     except (OSError, ValueError, KeyError): version = '0.0'
-    names = ('runtime_diagnostics.py', 'task_loop.py', 'reasoning.py', 'file_contract.py', 'chat_context.py', 'portable_verification.py', 'verification-fixtures/quick-v1.json', 'verification-fixtures/extended-v1.json')
+    names = ('runtime_diagnostics.py', 'task_loop.py','literal_input.py', 'reasoning.py', 'file_contract.py', 'write_file_tool.py', 'context_budget.py', 'pin-chat-models.py', 'chat_context.py', 'portable_verification.py', 'verification-fixtures/quick-v1.json', 'verification-fixtures/extended-v1.json')
     digest = hashlib.sha256()
     for name in names:
         try: digest.update((here / name).read_bytes())
@@ -260,11 +265,12 @@ class Trace:
         self.started = time.monotonic()
         self.ended = False; self.first = False; self.phase = None; self.tools = {}
         body = body or {}
+        self.skill = {}
         self.model = body.get('model') if body.get('model') in CHAT_MODELS else 'other'
         self.emit('request', **identifiers(), model=self.model)
 
     def emit(self, event, **fields):
-        self.store.emit({**fields, 'event': event, 'request_id': self.request_id, 'session_id': SESSION,
+        self.store.emit({**self.skill, **fields, 'event': event, 'request_id': self.request_id, 'session_id': SESSION,
                          'validation_run_id': self.validation_run_id,
                          'elapsed_ms': round((time.monotonic() - self.started) * 1000, 3)})
 

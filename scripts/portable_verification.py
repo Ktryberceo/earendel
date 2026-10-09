@@ -681,7 +681,8 @@ class Backend:
         if case.get('image'):
             evidence.update(fixture_sha256=hashlib.sha256(red_png()).hexdigest(), fixture_bytes=len(red_png()))
         if case.get('artifact'):
-            cards = await self.loop.verify_file_message(message, {'suffix':case['artifact']}, self.headers)
+            artifact_contract = self.loop.requested_file(body) if case.get('skill') else {'suffix':case['artifact']}
+            cards = await self.loop.verify_file_message(message, artifact_contract, self.headers)
             if not cards or len(cards) != 1: raise CaseResult('failed', 'artifact_receipt_or_bytes')
             card = cards[0]
             status, _, payload = await self.loop.exchange('GET', f"/api/v1/files/{card['id']}/content", self.headers, None)
@@ -692,6 +693,7 @@ class Backend:
             try:
                 if case['artifact'] == '.pdf': valid = all(s in pdf_text(payload) for s in case['expected'])
                 elif case['artifact'] == '.csv': valid = list(csv.reader(io.StringIO(payload.decode('utf-8-sig')))) == case['expected']
+                elif case.get('skill'): valid = payload == case['expected'].encode('utf-8')
                 else: valid = payload.decode().strip() == case['expected']
             except (ValueError, KeyError, UnicodeError): valid = False
             if not valid: raise CaseResult('failed', 'artifact_content')
