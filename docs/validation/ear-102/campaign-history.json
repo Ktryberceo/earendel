@@ -81,5 +81,14 @@
     },
     "cleanup": "released",
     "run_id": "46d623d8abc44339b8bc8f1c483fe47c"
+  },
+  {
+    "campaign": "campaign-r11",
+    "state": "finished",
+    "counts": {
+      "passed": 8
+    },
+    "cleanup": "released",
+    "run_id": "d17d3e060d364cf89aa9ec1a705ac492"
   }
 ]
