@@ -35,7 +35,7 @@ DEV app extracted outside repo from stable ZIP: separate bundleID/ports/prepared
 
 ## Remaining gate
 
-User report of directly opening output/ear-102/native-save/ear102-final.html and using its filter. Browser automation policy prevents that observation; request pending. First increment remains in_progress until this gate is recorded. Other EAR102 role packs remain deferred. No new distributed version.
+User report of directly opening output/ear-102/native-save/ear102-final.html and using its filter. Browser automation policy prevents that observation; request pending. First increment is blocked pending this observation after three consecutive goal turns with the same dependency. This is not completion; resume the same increment when the report arrives. Other EAR102 role packs remain deferred. No new distributed version.
 
 ## Resource handoff
 
