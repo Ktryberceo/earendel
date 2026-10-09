@@ -115,7 +115,15 @@
       "mobile_viewport": 390,
       "mobile_document_width": 390,
       "external_elements": 0,
-      "direct_file_open": "pending user report; tool file:// policy restriction"
+      "direct_file_open": "passed: user confirmation 2026-10-10",
+      "user_confirmation": {
+        "date": "2026-10-10",
+        "source": "direct user message in this chat after direct opening/filter request",
+        "quote": "funziona perfettamente",
+        "observation": "User confirms direct opening of ear102-final.html and functioning filter in response to the requested Manuali -> Morsa check",
+        "automated_file_navigation": false,
+        "scope": "saved HTML on this Mac only; no new app release or receiving-Mac proof"
+      }
     },
     "final_stop_recovery": {
       "native_stop_visible_cancelled_zero_artifacts": true,

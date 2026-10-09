@@ -1,6 +1,6 @@
 # Earendel — authoritative product roadmap
 
-Updated: 2026-10-09. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
+Updated: 2026-10-10. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
 
 ## Product purpose — autonomy when the network disappears
 
@@ -24,9 +24,9 @@ This is the product direction, not a claim that all of these capabilities or off
 | Baseline artifact | `dist/ear-101-release/Earendel-0.1.21.zip`; SHA-256 `0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24`; 0.1.20 and all previous ZIPs preserved |
 | Receiving Mac | User confirmed 0.1.13 installation/first answer; **0.1.21 receiving-Mac verification pending**, separate from local release gates |
 | Known priorities | EAR-001 through EAR-006 and bounded EAR-101 delivered locally. Preserve receiving-Mac, residual UI timing and historical PDF layout limits separately |
-| Active implementation task | **EAR-102 first frontend increment blocked — awaiting manual saved-file opening**, 2026-10-09; implementation and automated/native/local checks complete, no new release |
-| Owner / branch for active task | Codex session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e` / `codex/ear-102-frontend-prototype`; isolated worktree `/Users/user/.codex/worktrees/ear-102-frontend-prototype/earendel`. EAR-101 primary checkout and delivered 0.1.21 preserved |
-| Next task | **EAR-102 first frontend increment only**: record user-observed direct opening/filter of saved ear102-final.html, then close this bounded increment; stable0.1.21 stays distributed |
+| Active implementation task | **None**; EAR-102 first frontend increment **verified locally 2026-10-10**, including user-observed direct file opening/filter; no new release |
+| Owner / branch for active task | No active owner. Completed increment retained on `codex/ear-102-frontend-prototype`, worktree `/Users/user/.codex/worktrees/ear-102-frontend-prototype/earendel`; primary EAR-101 work and delivered0.1.21 preserved |
+| Next task | **EAR-102: scope the next bounded frontend project increment** (local project editing/API integration) from the retained specification; no automatic implementation or release |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
 **Delivery exception, 2026-09-25:** after the failed native gate and its reproduction on 0.1.14 were reported, the user explicitly requested “consegna la nuova versione”. Deliver the unchanged signed/notarized 0.1.15 ZIP with this limitation disclosed. This authorizes delivery, not a false PASS or EAR-002 completion. Normal release gates remain mandatory for subsequent releases. **Superseded by 0.1.16:** the reproduced empty-response and first-action PDF gates passed before delivery; see the closure evidence above.
@@ -156,18 +156,19 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 - **Excluded/retained:** general skill loader/catalog, role activation, richer document formats, media, RAG, training, cloud, runtime migration, updater and crash-safe storage redesign remain deferred under existing IDs/specifications. No accepted future requirement was discarded.
 - **Historical evidence:** [scoping](docs/validation/ear-101/scoping.md), [candidate implementation](docs/validation/ear-101/implementation.md), [failed earlier distribution](docs/validation/ear-101/distribution-2026-10-09.md), [Heavy layout](docs/validation/ear-101/heavy-layout-2026-10-09.md).
 
-### Active task card — EAR-102 first frontend increment (2026-10-09)
+### Verified task card — EAR-102 first frontend increment (2026-10-10)
 
 - **Observable outcome:** an explicit current brief produces one autonomous HTML prototype, generated with an already available local model, verified as a real chat artifact, saved through the native download flow and usable offline after preparation. First bounded role skill: `frontend.prototype.create@1.0.0`; this is not completion of all five role packs.
 - **Implementation boundary:** a trusted local renderer converts a bounded model-supplied design specification into self-contained HTML/CSS and trusted interactions (filterable catalog, local form or FAQ). User/model strings remain data; no arbitrary model code execution, filesystem/shell access, network dependencies or cloud fallback. Declare unsupported requests honestly.
 - **Technical references:** [contract](docs/skills/frontend-prototype/contract.md), [acceptance](docs/skills/frontend-prototype/acceptance.md); files available in the isolated worktree until integration.
 - **Acceptance:** freeze contract and positive/negative/error fixtures before inference; prove contract/permission/input binding, real artifact structure/bytes, native save/open, desktop/mobile interactions, prepared isolated offline generation/use, Stop/no attachment and first-success recovery, invalid-input/error/replay and existing TXT/PDF/chat/diagnostic regressions. Subjective brief usefulness and visual quality remain separate reviewed evidence.
-- **Owner:** Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`, branch `codex/ear-102-frontend-prototype`, isolated worktree above. Read-only integration specialist and separate renderer/test specialist may work on independent scopes; no parallel shared-file or inference changes.
+- **Closure owner / branch:** Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`, branch `codex/ear-102-frontend-prototype`; source81cfc21/300fa2b/3ac74cc, evidence41f6f5d/26df961. Verified locally2026-10-10; no active owner after closure. Worktree retained for later review/integration.
 - **Preservation:** delivered 0.1.21 ZIP SHA-256 verified unchanged `0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24`. Inherited EAR-101 source frozen as worktree commit `0a80d6e`; primary dirty/staged/untracked work preserved, no personal app/shared service replacement. A harness diagnostics-path mistake appended redacted synthetic entries to the default store; preserved and disclosed in evidence.
 - **Retained scope:** backend, complete frontend project editing/API integration, complete UI/UX role, media manager/editor and general role catalog remain planned under EAR-102; no ID is cancelled or silently marked complete. No release, model/dependency installation, runtime migration, RAG, training or updater included.
-- **Verified progress:** final source81cfc21/300fa2b/3ac74cc:204/204 host and external bundled-Python tests; final strict Light/Medium r13 8/8, cleanup released. Native Markdown creation/reopen/Save also passes with69 exact bytes; upstream Markdown preview remains No content/blank, not a rendering PASS. Native final catalog7751bytes has exact names/categories/order; Cancel/Save/reopen same ID/bytes, final Stop/first recovery, invalid/first recovery, download fault/restored first Save and TXT/Medium regressions pass. Quick15/15, extended48/48 and typing interruption released; profiles preceded final frontend-only semantic/options fixes, final204/current native Stop cover those revisions. Final bundle1718files unchanged after use/quit, ad-hoc seal valid. Prepared isolated offline probes denied external connections; saved bytes interact in desktop/mobile loopback browser. [Evidence and retained failures](docs/validation/ear-102/implementation-2026-10-09.md). Direct file:// opening awaits user report; no complete/delivered claim.
-- **Blocker / audit, 2026-10-09:** direct saved-file opening/filter remains unobserved across three consecutive goal turns. The browser tool rejected file://; loopback HTTP proves interactions with identical bytes but does not prove this mandatory gate. No user report has arrived. Implementation, native save and Markdown regression evidence are retained; there is no remaining safe automated action that establishes direct opening. Goal blocked until the user supplies that observation; do not restart fixtures or repeat successful campaigns merely to wait.
-- **Next action:** record the pending user report of direct opening/filter for output/ear-102/native-save/ear102-final.html; close only this bounded increment after that gate. No other role activated.
+- **Verified progress:** final source81cfc21/300fa2b/3ac74cc:204/204 host and external bundled-Python tests; final strict Light/Medium r13 8/8, cleanup released. Native Markdown creation/reopen/Save also passes with69 exact bytes; upstream Markdown preview remains No content/blank, not a rendering PASS. Native final catalog7751bytes has exact names/categories/order; Cancel/Save/reopen same ID/bytes, final Stop/first recovery, invalid/first recovery, download fault/restored first Save and TXT/Medium regressions pass. Quick15/15, extended48/48 and typing interruption released; profiles preceded final frontend-only semantic/options fixes, final204/current native Stop cover those revisions. Final bundle1718files unchanged after use/quit, ad-hoc seal valid. Prepared isolated offline probes denied external connections; saved bytes interact in desktop/mobile loopback browser. [Evidence and retained failures](docs/validation/ear-102/implementation-2026-10-09.md). Direct saved-file opening/filter passed by user confirmation2026-10-10, “funziona perfettamente”; bounded first increment verified, no delivered claim.
+- **Manual gate closure, 2026-10-10:** user confirms “funziona perfettamente” after the direct opening/Manuali-filter request for output/ear-102/native-save/ear102-final.html. Recorded as user observation, separate from prior HTTP automation; the file remains7751bytes with the qualified hash. The earlier file:// automation blocker is resolved by this report, with historical failure evidence retained.
+- **Delivery / limits:** verified only in the development worktree; distributed0.1.21 remains unchanged. Other roles, full project editing/API integration and release remain deferred; known Markdown preview and historical native rendering limits remain explicit.
+
 
 ## Deferred backlog — not concurrent work
 
@@ -177,7 +178,7 @@ EAR-101 retains its ID in the [delivered task card](#delivered-task-card--ear-10
 
 | ID | State | Direction / source |
 |---|---|---|
-| EAR-102 | first frontend increment blocked; remaining roles deferred | Frontend engineer, backend engineer, UI/UX designer, media manager and media editor role packs; [role/skill specification](docs/skill-system.md), with controlled project/file/tool execution and verification |
+| EAR-102 | first frontend increment verified 2026-10-10; remaining roles deferred | Frontend engineer, backend engineer, UI/UX designer, media manager and media editor role packs; [role/skill specification](docs/skill-system.md), with controlled project/file/tool execution and verification |
 | EAR-103 | deferred | Hardware design and engineering workflows with local reference material, appropriate design/simulation tools and verifiable deliverables; scope individual tasks before implementation |
 | EAR-110 | deferred | Shared media project/job storage, progress, cancellation and recovery only as needed for the first complete media workflow |
 | EAR-111 | deferred | Editing existing photos/clips into a verified MP4; [video specification](docs/video-capabilities.md) |
@@ -237,11 +238,11 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 | Field | Latest record |
 |---|---|
-| Date / scope | 2026-10-09 — EAR-102 first frontend increment activated by user; EAR-101 remains delivered |
-| Result | First frontend implementation in isolated worktree;204/204 host/bundled tests, final r13strict8/8, native exact catalog/Save/Stop/recovery/reopen and post-use seal verified. Direct saved-file browser opening remains blocked pending user observation |
+| Date / scope | 2026-10-10 — EAR-102 first frontend increment verified locally; EAR-101 remains delivered |
+| Result | First frontend implementation in isolated worktree;204/204 host/bundled tests, final r13strict8/8, native exact catalog/Save/Stop/recovery/reopen and post-use seal verified. Direct saved-file opening/filter confirmed by user2026-10-10 |
 | Delivered baseline | **0.1.21** unchanged; ZIP and prior release evidence preserved while user tests it |
-| Owner / branch | Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`; `codex/ear-102-frontend-prototype` in isolated managed worktree |
-| Validation / remaining work | Quick15/15, extended48/48, typing cancellation, native lifecycle/error/download recovery, isolated prepared offline and desktop/mobile interactions pass. Final source/DEV bundle frozen; no new release. One pending user-observed direct file-open/filter gate; native blank-until-resize/PDF compositing remain disclosed prior limits |
-| Next action | **EAR-102 first frontend increment only**: record direct saved-file opening/filter report and close its bounded local qualification; remaining EAR-102 roles stay deferred |
+| Owner / branch | No active owner; closed by Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`; branch/worktree retained |
+| Validation / remaining work | Quick15/15, extended48/48, typing cancellation, native lifecycle/error/download recovery, isolated prepared offline and desktop/mobile interactions pass. Final source/DEV bundle frozen; no new release. Direct file-open/filter gate resolved by user; Markdown preview and native blank-until-resize/PDF compositing remain disclosed limits |
+| Next action | **EAR-102: scope the next bounded frontend project increment** (local project editing/API integration) from the retained specification; no automatic implementation or release |
 
 Future session closure replaces this compact handoff and updates the relevant task row; detailed test history stays in release/validation evidence. Git history preserves prior roadmap checkpoints.

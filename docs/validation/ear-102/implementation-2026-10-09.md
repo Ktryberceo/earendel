@@ -1,6 +1,6 @@
 # EAR-102 frontend implementation and correction loop — 2026-10-09
 
-ROADMAP.md owns task state. Implementation and automated/local/native checks are available in the isolated worktree. Direct opening of the saved HTML remains a user-observed gate: the automated browser rejects file:// navigation. Stable0.1.21 is unchanged; no release or Applications replacement.
+ROADMAP.md owns task state. Implementation and automated/local/native checks are available in the isolated worktree. Direct opening of the saved HTML passed by user confirmation on2026-10-10: “funziona perfettamente”, in response to the direct opening/filter check. This is user-observed evidence; automated file:// navigation remains unavailable. Stable0.1.21 is unchanged; no release or Applications replacement.
 
 ## Result and source
 
@@ -33,9 +33,11 @@ Owned host-bind WebUI fixture exhibited disk-I/O errors after SQLite observation
 
 DEV app extracted outside repo from stable ZIP: separate bundleID/ports/prepared setup/private fixture auth, ad-hoc signature, product Python copied unchanged. Initial omitted DEV ChatPolicy port fixed in harness only. Native reopen could show a blank frame until resize; PDF/screenshot compositing and delayed Scarica remain known limits, not fixed claims.
 
-## Remaining gate
+## Closure — 2026-10-10
 
-User report of directly opening output/ear-102/native-save/ear102-final.html and using its filter. Browser automation policy prevents that observation; request pending. First increment is blocked pending this observation after three consecutive goal turns with the same dependency. This is not completion; resume the same increment when the report arrives. Other EAR102 role packs remain deferred. No new distributed version.
+The user answered “funziona perfettamente” to the request to directly open output/ear-102/native-save/ear102-final.html and verify Manuali shows only Morsa. This resolves the final manual gate. Saved7751-byte HTML remains SHA25602b82748373ade95d7b780f97fcbadc687d0e5a3439dcd2f9fed54644a7b6910. The eight final campaign cases still pass with cleanup released; the27 qualified DEV modules and stable0.1.21 ZIP match their recorded hashes.
+
+Only the bounded first frontend increment is verified locally. Other EAR102 roles/project editing remain deferred. No new distributed version or receiving-Mac qualification. Historical Markdown preview, blank-window/PDF and fixture limitations remain recorded above. ROADMAP.md holds the closure, ownership and next task.
 
 ## Resource handoff
 
