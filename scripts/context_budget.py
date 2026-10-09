@@ -11,7 +11,8 @@ import json
 import re
 
 from reasoning import _text_of, apply_request, choose
-from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE
+from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_input_error, skill_unavailable
+from frontend_prototype import FRONTEND_ID, FRONTEND_INSTRUCTION
 
 CHAT_NUM_CTX = 32768
 REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
@@ -178,12 +179,29 @@ class Filter:
         source = requested_file({'user_message': metadata.get('earendel_skill_request')})
         if (source != contract or contract.get('skill_error')
                 or not metadata.get('chat_id') or not metadata.get('message_id')):
-            raise ValueError(SKILL_UNAVAILABLE)
+            raise ValueError(skill_unavailable(contract))
+        written = metadata.get('earendel_frontend_written')
+        if contract['skill_id'] == FRONTEND_ID and written == {
+                'chat_id': metadata['chat_id'], 'message_id': metadata['message_id'],
+                'skill_id': FRONTEND_ID, 'skill_version': contract['skill_version']}:
+            # Set only by the authenticated writer after storage. End provider
+            # tool repetition while retaining normal final persistence/proof.
+            for key in ('tools', 'tool_choice', 'functions', 'function_call'):
+                body.pop(key, None)
+            return body
         tools = body.get('tools')
         if (not isinstance(tools, list) or len(tools) != 1
                 or tools[0].get('type') != 'function'
                 or tools[0].get('function', {}).get('name') != 'write_file'):
-            raise ValueError(SKILL_UNAVAILABLE)
+            raise ValueError(skill_unavailable(contract))
+        if contract['skill_id'] == FRONTEND_ID:
+            body['tools'] = [{'type': 'function', 'function': {
+                **tools[0]['function'], 'description': FRONTEND_INSTRUCTION,
+                'parameters': {'type': 'object', 'properties': {'content': {
+                    'type': 'string', 'description': 'Complete design JSON matching the required schema; no Markdown fences.'}},
+                    'required': ['content'], 'additionalProperties': False},
+            }}]
+            return body
         body['tools'] = [{'type': 'function', 'function': {
             **tools[0]['function'],
             'description': 'Create the one literal TXT attachment already validated for this turn. '
@@ -204,21 +222,22 @@ class Filter:
         return event
 
     async def inlet(self, body, __user__=None, __metadata__=None, __chat_id__=None, __message_id__=None, __event_emitter__=None):
+        if isinstance(__metadata__, dict):
+            __metadata__.pop('earendel_skill_request', None)
+            __metadata__.pop('earendel_frontend_written', None)
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
             return body
         contract = requested_file(body)
-        if isinstance(__metadata__, dict):
-            __metadata__.pop('earendel_skill_request', None)
         if contract and contract.get('skill_id'):
             if contract.get('skill_error'):
-                raise ValueError(SKILL_INPUT_ERROR)
+                raise ValueError(skill_input_error(contract))
             # Raw caller tools are snapshotted by Open WebUI before this inlet.
             # The task module strips them; direct upstream calls must fail closed.
             if 'tools' in body or 'functions' in body:
-                raise ValueError(SKILL_UNAVAILABLE)
+                raise ValueError(skill_unavailable(contract))
             if not isinstance(__metadata__, dict) or not __metadata__.get('chat_id') or not __metadata__.get('message_id'):
-                raise ValueError(SKILL_UNAVAILABLE)
+                raise ValueError(skill_unavailable(contract))
             for key in ('tool_servers', 'terminal_id', 'skill_ids', 'tools', 'files'):
                 __metadata__.pop(key, None)
         if isinstance(__metadata__, dict):
@@ -234,11 +253,13 @@ class Filter:
             print(f"earendel-budget action={action} before={estimate_messages(messages)} "
                   f"after={estimate_messages(fitted)} reserve={extra} budget={PROMPT_BUDGET}", flush=True)
         if contract and contract.get('skill_id') and requested_file({'messages': body['messages']}) != contract:
-            raise ValueError(SKILL_INPUT_ERROR)
+            raise ValueError(skill_input_error(contract))
         if contract and contract.get('skill_id'):
             # The model selects the action; it must not regenerate source data.
             # Metadata is injected by Open WebUI, not a model-callable argument.
             __metadata__['earendel_skill_request'] = next(m['content'] for m in reversed(body['messages']) if m.get('role') == 'user')
+            if contract['skill_id'] == FRONTEND_ID:
+                return body
             body['messages'] = [m for m in body['messages'] if m.get('role') == 'system'] + [
                 {'role': 'user', 'content': 'Crea il file TXT esatto già acquisito da questo turno. '
                  'Chiama write_file senza argomenti; nome e contenuto sono già validati.'}]

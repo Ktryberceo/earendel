@@ -171,3 +171,15 @@ Portare il cavo USB.
 ~~~~
 
 The app accepts one literal UTF-8 block up to 4096 bytes, preserving spaces and newlines (CRLF becomes LF). The filename is optional and defaults to `nota.txt`. It uses the already prepared local stack and creates one verified chat attachment; **Scarica** asks where to save it. Clicking a TXT card reads its real bytes in the local viewer. Attachment discovery may still add a visible wait after processing; measured timing is recorded in the release evidence. Missing prerequisites or invalid input produce an error. A failed download reports that saving did not complete; retry Scarica on the existing attachment. Other document requests keep their existing behavior. See the [contract](docs/skills/document-text-export/contract.md), [acceptance card](docs/skills/document-text-export/acceptance.md), and [current status](ROADMAP.md).
+
+## Prototipi frontend locali — sviluppo EAR-102
+
+La nuova capacità in sviluppo crea un solo HTML autonomo: catalogo filtrabile, modulo con validazione e conferma soltanto locali, oppure FAQ espandibili. Usa un modello locale già installato; nessun servizio, invio o autenticazione reale viene creato. La versione distribuita resta 0.1.21 finché una nuova consegna non è registrata nella roadmap.
+
+```text
+Crea un prototipo frontend chiamato biblioteca.html con questo brief:
+```
+
+Aggiungi subito dopo un solo blocco di codice `text` con il brief (1–4096 byte UTF-8). Per esempio: `Crea una FAQ intitolata Biblioteca di quartiere con tre domande: Orari (9–18), Prestito (14 giorni), Iscrizione (gratuita). Mantieni esattamente questi testi.`
+
+Il nome predefinito è `prototipo.html`. Usa **Scarica** per scegliere la destinazione sul Mac, poi apri l'HTML nel browser. Il file contiene CSS e interazioni locali; non richiede font, immagini o librerie da internet. Le prove offline e i limiti effettivamente verificati sono registrati nella roadmap. I nomi di ruolo frontend/UI-UX non implicano accesso ai progetti o esecuzione arbitraria di codice.

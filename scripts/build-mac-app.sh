@@ -39,6 +39,7 @@ cp scripts/resident_model.py "${APP}/Contents/Resources/resident_model.py"
 cp scripts/chat_context.py "${APP}/Contents/Resources/chat_context.py"
 cp scripts/context_budget.py "${APP}/Contents/Resources/context_budget.py"
 cp scripts/calculator.py "${APP}/Contents/Resources/calculator.py"
+cp scripts/frontend_prototype.py "${APP}/Contents/Resources/frontend_prototype.py"
 cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
 cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
@@ -88,6 +89,7 @@ required=(
   calculator.py
   reasoning.py
   file_contract.py
+  frontend_prototype.py
   backup.sh
   backup-common.sh
   backup-state.py

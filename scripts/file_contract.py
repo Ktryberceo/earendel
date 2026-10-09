@@ -1,6 +1,7 @@
 """Conservative file-action intent and verifiable tool receipts; no model verdicts."""
 import json
 import re
+from frontend_prototype import frontend_prototype, FRONTEND_ID, FRONTEND_VERSION, FRONTEND_INPUT_ERROR, FRONTEND_UNAVAILABLE, FRONTEND_INSTRUCTION, verify_prototype
 
 SKILL_ID = 'document.text.export'
 SKILL_VERSION = '1.0.0'
@@ -59,7 +60,7 @@ def text_export(body):
 def restrict_text_export(body, contract):
     """Discard client tool/feature authority before Open WebUI snapshots payload tools."""
     if contract.get('skill_error'):
-        raise ValueError(SKILL_INPUT_ERROR)
+        raise ValueError(skill_input_error(contract))
     text = current_text(body)
     # This operation needs only this user's supplied block. Old attachments,
     # tool exchanges and document instructions are not skill inputs.
@@ -86,7 +87,7 @@ def skill_tool_error(message):
         except (ValueError, TypeError):
             continue
         if isinstance(value, dict) and value.get('skill_error') in (
-                'input_mismatch', 'permission_denied', 'storage_failed'):
+                'input_mismatch', 'permission_denied', 'storage_failed', 'invalid_design'):
             return value['skill_error']
     return None
 
@@ -105,7 +106,23 @@ SKILL_FILE_INSTRUCTION = (
 )
 
 
+def skill_input_error(contract):
+    return FRONTEND_INPUT_ERROR if contract.get('skill_id') == FRONTEND_ID else SKILL_INPUT_ERROR
+
+
+def skill_unavailable(contract):
+    return FRONTEND_UNAVAILABLE if contract.get('skill_id') == FRONTEND_ID else SKILL_UNAVAILABLE
+
+
+def skill_payload_matches(payload, contract):
+    if contract.get('skill_id') == FRONTEND_ID:
+        return verify_prototype(payload, contract)
+    return contract.get('skill_id') == SKILL_ID and contract.get('skill_version') == SKILL_VERSION and payload == contract['content'].encode('utf-8')
+
+
 def file_instruction(contract):
+    if contract.get('skill_id') == FRONTEND_ID:
+        return FRONTEND_INSTRUCTION
     return SKILL_FILE_INSTRUCTION if contract.get('skill_id') else FILE_INSTRUCTION.format(**contract)
 _FORMAT = re.compile(r'\b(pdf|csv|txt|md|json|html|docx|xlsx|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b', re.I)
 _CONTENT_START = re.compile(
@@ -133,7 +150,9 @@ def _file_text(value):
 
 def requested_file(body):
     """Only action turns. Historical mentions alone never authorize a write."""
-    skill = text_export(body)
+    skill = frontend_prototype(body)
+    if skill is None:
+        skill = text_export(body)
     if skill is not None:
         return skill
     messages = body.get('messages') or []

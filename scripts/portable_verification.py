@@ -457,6 +457,21 @@ class LocalSocket:
             await self.writer.wait_closed()
 
 
+def prototype_fixture_matches(payload, contract, expected):
+    """Independent semantic oracle for frozen synthetic frontend briefs."""
+    from frontend_prototype import verify_prototype
+    if not verify_prototype(payload, contract) or not isinstance(expected, dict):
+        return False
+    try:
+        data = json.loads(re.search(r'<script id="earendel-prototype" type="application/json">(.*?)</script>', payload.decode(), re.S).group(1))['spec']
+        if data['title'] != expected['title'] or data['layout'] != expected['layout'] or len(data['items']) != len(expected['items']):
+            return False
+        return all(all(actual.get(key) == value for key, value in wanted.items())
+                   for actual, wanted in zip(data['items'], expected['items']))
+    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError):
+        return False
+
+
 class Backend:
     def __init__(self, loop):
         self.loop = loop
@@ -693,6 +708,12 @@ class Backend:
             try:
                 if case['artifact'] == '.pdf': valid = all(s in pdf_text(payload) for s in case['expected'])
                 elif case['artifact'] == '.csv': valid = list(csv.reader(io.StringIO(payload.decode('utf-8-sig')))) == case['expected']
+                elif case.get('skill') and artifact_contract.get('skill_id') == 'frontend.prototype.create':
+                    from frontend_prototype import verify_prototype
+                    from html import unescape
+                    visible = unescape(re.sub(r'<script.*?</script>|<style.*?</style>|<[^>]*>', ' ', payload.decode(), flags=re.S))
+                    valid = (prototype_fixture_matches(payload, artifact_contract, case.get('prototype_expect'))
+                             and all(s in visible for s in case['expected']))
                 elif case.get('skill'): valid = payload == case['expected'].encode('utf-8')
                 else: valid = payload.decode().strip() == case['expected']
             except (ValueError, KeyError, UnicodeError): valid = False

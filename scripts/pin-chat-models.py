@@ -247,14 +247,19 @@ def ensure_vision_filter(token):
 
 
 def file_tool_source():
+    frontend = Path(__file__).with_name('frontend_prototype.py').read_text(encoding='utf-8')
     contract = Path(__file__).with_name('file_contract.py').read_text(encoding='utf-8')
+    contract = '\n'.join(line for line in contract.split('\n') if not line.startswith('from frontend_prototype import '))
     writer = FILE_TOOL_PATH.read_text(encoding='utf-8')
-    return contract + '\n' + writer.replace('from file_contract import text_export, SKILL_ID, SKILL_VERSION\n', '', 1)
+    writer = '\n'.join(line for line in writer.split('\n') if not line.startswith(('from file_contract import ', 'from frontend_prototype import ')))
+    return frontend + '\n' + contract + '\n' + writer
 
 
 def budget_source():
     """The chat runs this filter by itself. The choice and the calculator go with it."""
+    frontend = Path(__file__).with_name("frontend_prototype.py").read_text(encoding="utf-8")
     contract = Path(__file__).with_name("file_contract.py").read_text(encoding="utf-8")
+    contract = "\n".join(line for line in contract.split("\n") if not line.startswith("from frontend_prototype import "))
     calculator = CALCULATOR_PATH.read_text(encoding="utf-8")
     reasoning = REASONING_PATH.read_text(encoding="utf-8")
     budget = BUDGET_PATH.read_text(encoding="utf-8")
@@ -263,7 +268,8 @@ def budget_source():
     reasoning = reasoning.replace("from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n", "", 1)
     budget = budget.replace("from reasoning import _text_of, apply_request, choose\n", "", 1)
     budget = budget.replace("from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE\n", "", 1)
-    return contract + "\n" + calculator + "\n" + reasoning + "\n" + budget
+    budget = "\n".join(line for line in budget.split("\n") if not line.startswith(("from file_contract import ", "from frontend_prototype import ")))
+    return frontend + "\n" + contract + "\n" + calculator + "\n" + reasoning + "\n" + budget
 
 
 def ensure_budget_filter(token):

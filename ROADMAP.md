@@ -24,9 +24,9 @@ This is the product direction, not a claim that all of these capabilities or off
 | Baseline artifact | `dist/ear-101-release/Earendel-0.1.21.zip`; SHA-256 `0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24`; 0.1.20 and all previous ZIPs preserved |
 | Receiving Mac | User confirmed 0.1.13 installation/first answer; **0.1.21 receiving-Mac verification pending**, separate from local release gates |
 | Known priorities | EAR-001 through EAR-006 and bounded EAR-101 delivered locally. Preserve receiving-Mac, residual UI timing and historical PDF layout limits separately |
-| Active implementation task | **None**: EAR-101 delivered 2026-10-09; no deferred runtime task activated |
-| Owner / branch for active task | No active implementation owner. EAR-101 closure: Codex, session `01a12011-fb9b-7a62-866e-a9a448689317` / `codex/ear-101-document-scope` |
-| Next task | **EAR-102 scoping only**: define one bounded first role outcome and acceptance card from the retained role specification; no role activation, installation or inference |
+| Active implementation task | **EAR-102 first frontend increment in_progress**, 2026-10-09: brief → autonomous HTML prototype → verified native download; persistent implementation/verification/correction loop |
+| Owner / branch for active task | Codex session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e` / `codex/ear-102-frontend-prototype`; isolated worktree `/Users/user/.codex/worktrees/ear-102-frontend-prototype/earendel`. EAR-101 primary checkout and delivered 0.1.21 preserved |
+| Next task | **EAR-102 first frontend increment only**: freeze contract/acceptance, implement and iterate real/native/offline checks; stable 0.1.21 stays distributed for user testing |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
 **Delivery exception, 2026-09-25:** after the failed native gate and its reproduction on 0.1.14 were reported, the user explicitly requested “consegna la nuova versione”. Deliver the unchanged signed/notarized 0.1.15 ZIP with this limitation disclosed. This authorizes delivery, not a false PASS or EAR-002 completion. Normal release gates remain mandatory for subsequent releases. **Superseded by 0.1.16:** the reproduced empty-response and first-action PDF gates passed before delivery; see the closure evidence above.
@@ -50,6 +50,8 @@ Do not confuse repository HEAD with a distributed release. The baseline stays he
 **Resumption authorization, 2026-10-09:** “ok procediamo” resumes EAR-101 qualification after the Arc Heavy correction. Bound the post-save control issue using actual native operation before changing download code, rebuild the candidate and finish remaining gates. EAR-102 and the rest of the deferred backlog were explained, not activated.
 
 **Repair-loop authorization, 2026-10-09:** the user asks for a persistent diagnosis → correction → native proof → regression loop until closure, then advance. Their EAR-001 reference is interpreted from the active conversation as EAR-101; EAR-001 is already delivered. Failing gates stop delivery, not authorized repair work. Preserve each failed candidate, fix within EAR-101 and repeat affected gates; no deadline/oracle relaxation. EAR-101 remains the sole active task until delivered.
+
+**EAR-102 loop authorization, 2026-10-09:** after confirming the intended ID and first frontend/UI design increment, the user requests “Tu parti con il loop sulla 102”. This supersedes the earlier scoping-only handoff: scope then implement one local frontend prototype capability, iterate diagnosis → correction → verification until its frozen acceptance passes or a genuine external/user-decision dependency prevents progress. Keep 0.1.21 available unchanged while the user tests it; no automatic Applications replacement or release. Other role packs remain retained, not activated.
 
 ## Document authority
 
@@ -154,6 +156,18 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 - **Excluded/retained:** general skill loader/catalog, role activation, richer document formats, media, RAG, training, cloud, runtime migration, updater and crash-safe storage redesign remain deferred under existing IDs/specifications. No accepted future requirement was discarded.
 - **Historical evidence:** [scoping](docs/validation/ear-101/scoping.md), [candidate implementation](docs/validation/ear-101/implementation.md), [failed earlier distribution](docs/validation/ear-101/distribution-2026-10-09.md), [Heavy layout](docs/validation/ear-101/heavy-layout-2026-10-09.md).
 
+### Active task card — EAR-102 first frontend increment (2026-10-09)
+
+- **Observable outcome:** an explicit current brief produces one autonomous HTML prototype, generated with an already available local model, verified as a real chat artifact, saved through the native download flow and usable offline after preparation. First bounded role skill: `frontend.prototype.create@1.0.0`; this is not completion of all five role packs.
+- **Implementation boundary:** a trusted local renderer converts a bounded model-supplied design specification into self-contained HTML/CSS and trusted interactions (filterable catalog, local form or FAQ). User/model strings remain data; no arbitrary model code execution, filesystem/shell access, network dependencies or cloud fallback. Declare unsupported requests honestly.
+- **Technical references:** [contract](docs/skills/frontend-prototype/contract.md), [acceptance](docs/skills/frontend-prototype/acceptance.md); files available in the isolated worktree until integration.
+- **Acceptance:** freeze contract and positive/negative/error fixtures before inference; prove contract/permission/input binding, real artifact structure/bytes, native save/open, desktop/mobile interactions, prepared isolated offline generation/use, Stop/no attachment and first-success recovery, invalid-input/error/replay and existing TXT/PDF/chat/diagnostic regressions. Subjective brief usefulness and visual quality remain separate reviewed evidence.
+- **Owner:** Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`, branch `codex/ear-102-frontend-prototype`, isolated worktree above. Read-only integration specialist and separate renderer/test specialist may work on independent scopes; no parallel shared-file or inference changes.
+- **Preservation:** delivered 0.1.21 ZIP SHA-256 verified unchanged `0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24`. Inherited EAR-101 source frozen as worktree commit `0a80d6e`; primary dirty/staged/untracked work preserved, no personal app/runtime changes.
+- **Retained scope:** backend, complete frontend project editing/API integration, complete UI/UX role, media manager/editor and general role catalog remain planned under EAR-102; no ID is cancelled or silently marked complete. No release, model/dependency installation, runtime migration, RAG, training or updater included.
+- **Verified progress:** trusted HTML skill/integration implemented; 195/195 host and external bundled-Python tests, Node input/download regressions and shell syntax pass. r10 strict Light/Medium8/8 passed; final source correction rerun r11 and native/lifecycle/regression gates pending. [Loop evidence](docs/validation/ear-102/implementation-2026-10-09.md) preserves failures.
+- **Next action:** finish this same increment’s native/offline/lifecycle and regression qualification; no task closure or new delivery yet.
+
 ## Deferred backlog — not concurrent work
 
 These are retained product requirements and planned future work, not discarded ideas. Their implementation is postponed, not removed; technical experiments such as model training still require their stated feasibility/evaluation gates. They are not yet session-sized commitments. Before activating one, give it a bounded task card and acceptance criteria here. Reliability queue above takes precedence. The ordering of the creative items is the preferred sequence within that future area, not permission to start now.
@@ -162,7 +176,7 @@ EAR-101 retains its ID in the [delivered task card](#delivered-task-card--ear-10
 
 | ID | State | Direction / source |
 |---|---|---|
-| EAR-102 | deferred | Frontend engineer, backend engineer, UI/UX designer, media manager and media editor role packs; [role/skill specification](docs/skill-system.md), with controlled project/file/tool execution and verification |
+| EAR-102 | first frontend increment in_progress; remaining roles deferred | Frontend engineer, backend engineer, UI/UX designer, media manager and media editor role packs; [role/skill specification](docs/skill-system.md), with controlled project/file/tool execution and verification |
 | EAR-103 | deferred | Hardware design and engineering workflows with local reference material, appropriate design/simulation tools and verifiable deliverables; scope individual tasks before implementation |
 | EAR-110 | deferred | Shared media project/job storage, progress, cancellation and recovery only as needed for the first complete media workflow |
 | EAR-111 | deferred | Editing existing photos/clips into a verified MP4; [video specification](docs/video-capabilities.md) |
@@ -222,13 +236,11 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 | Field | Latest record |
 |---|---|
-| Date / scope | 2026-10-09 — **EAR-101 delivered**, bounded TXT contract and user-requested Heavy alignment |
-| Result | Persistent repair loop completed; failed r3–r7 observations preserved. Final source/bundle/native proofs: [qualification](docs/validation/ear-101/repair-loop-2026-10-09.md), [release](docs/release-0.1.21.md) |
-| Delivered baseline | **0.1.21**, `dist/ear-101-release/Earendel-0.1.21.zip`, SHA-256 `0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24`; prior 0.1.20 and all ZIPs preserved. Manual replacement; personal app not replaced |
-| Validation | 134 host/external-bundled tests, 42/42 real backend with exact final source equivalence, final native TXT/Cancel/Save/viewers/Stop/recovery/errors/reopen/PDF/Light/Medium/typing; native-started quick 15/15 and extended 48/48, cleanup released. Repeated prepared isolated N07 passes |
-| Post-use / preservation | Strict/deep codesign, notarization ticket and Gatekeeper pass; all 1,711 files/bytecode unchanged. Original 28 ZIP hashes unchanged. Only owned validation app/listener/offline containers/probes stopped; fixture data, original fixture listener, shared Ollama/services and personal data/models preserved |
-| Limits / another Mac | Scarica has residual demonstrable UI delay, at least 9.233 s on F03; historical PDF compositing still can require resize. Host internet was not disconnected for repeated isolated N07. Fresh offline installation and **0.1.21 on another Mac pending** |
-| Owner / source | Closure owner Codex / `codex/ear-101-document-scope`, session `01a12011-fb9b-7a62-866e-a9a448689317`; HEAD `d9a92db` plus frozen dirty-source manifest. No active implementation owner |
-| Next action | **EAR-102 scoping only**: choose and document one bounded first role outcome and its observable acceptance criteria from the retained specification. No implementation, role activation, installation or inference authorized by this handoff |
+| Date / scope | 2026-10-09 — EAR-102 first frontend increment activated by user; EAR-101 remains delivered |
+| Result | Implementation in isolated worktree; 195/195 host/bundled tests and strict r10 8/8; final frozen-source r11/native/lifecycle/regression qualification remains |
+| Delivered baseline | **0.1.21** unchanged; ZIP and prior release evidence preserved while user tests it |
+| Owner / branch | Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`; `codex/ear-102-frontend-prototype` in isolated managed worktree |
+| Validation / remaining work | Final strict campaign, native/download/Stop/recovery/offline and quick/extended regressions remain. Browser interactions verified from actual corrected artifacts. No new release delivered |
+| Next action | **EAR-102 first frontend increment only**: complete implementation → verification → correction loop against frozen acceptance |
 
 Future session closure replaces this compact handoff and updates the relevant task row; detailed test history stays in release/validation evidence. Git history preserves prior roadmap checkpoints.

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — EAR-102 first frontend increment
+
+- Add explicit brief-to-local-prototype skill with trusted catalog/form/FAQ renderer, immutable explicit title/filename, strict design schema, canonical authenticated artifact verification and closed diagnostics.
+- Reuse owned file lifecycle, native chosen-destination download, cancellation and replay; preserve literal TXT and generic file behavior.
+- Keep distributed 0.1.21 unchanged; native/backend/offline qualification is recorded separately before any completion claim.
+
 ## 0.1.21 — 2026-10-09 · EAR-101 completed
 
 - Add `document.text.export@1.0.0`: one literal UTF-8 block, validated filename/limits, authenticated server-bound writer input and exact downloaded-byte verification before publication. Preserve tabs, blank lines, Unicode, replay and cancellation.

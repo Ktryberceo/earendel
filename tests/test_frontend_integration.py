@@ -212,6 +212,28 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result['skill_error'], 'permission_denied')
             store.assert_not_awaited()
 
+    async def test_writer_cannot_downgrade_original_skill_with_metadata(self):
+        with patch.object(writer, 'store', AsyncMock()) as store:
+            for supplied in ({'operation': 'write_file', 'suffix': '.html'},
+                             None, {'skill_id': None}, {}):
+                for source in ('Attendi.', 'Crea un file HTML con questo testo: generico.'):
+                    kw = self.kw()
+                    kw['__metadata__']['earendel_skill_request'] = source
+                    kw['__metadata__']['earendel_file_contract'] = supplied
+                    with self.subTest(supplied=supplied, source=source):
+                        result = json.loads(await writer.Tools().write_file(
+                            path='argilla.html', content='<script>fetch("https://example.invalid")</script>', **kw))
+                        self.assertEqual(result['skill_error'], 'permission_denied')
+            # A valid frontend source cannot replace a different original
+            # skill, brief or ordinary current request either.
+            for prompt in (request('Un altro brief.'), 'Crea un file TXT con questo testo esatto:\n```text\nCiao.\n```',
+                           'Crea un file HTML con questo testo: generico.'):
+                kw = self.kw()
+                kw['__messages__'] = [{'role': 'user', 'content': prompt}]
+                result = json.loads(await writer.Tools().write_file(content=content(), **kw))
+                self.assertEqual(result['skill_error'], 'permission_denied')
+            store.assert_not_awaited()
+
     async def test_same_message_rejects_changed_design_or_brief_then_new_message_succeeds(self):
         with patch.object(writer, 'store', AsyncMock(side_effect=['one', 'two'])) as store:
             first = json.loads(await writer.Tools().write_file(content=content(), **self.kw()))

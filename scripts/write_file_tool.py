@@ -16,7 +16,8 @@ import uuid
 import zipfile
 from xml.sax.saxutils import escape as xml_escape
 
-from file_contract import text_export, SKILL_ID, SKILL_VERSION
+from file_contract import requested_file, SKILL_ID, SKILL_VERSION
+from frontend_prototype import FRONTEND_ID, render_prototype
 
 MAX_CHARS = 1_500_000
 WRITTEN = {}
@@ -42,30 +43,49 @@ class Tools:
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         supplied = metadata.get('earendel_file_contract')
         source = metadata.get('earendel_skill_request')
-        skill = text_export({'user_message': source}) if isinstance(source, str) else text_export({'messages': __messages__ or []})
-        guarded = skill is not None or (isinstance(supplied, dict) and 'skill_id' in supplied)
+        original = requested_file({'messages': __messages__ or []})
+        original_skill = original if original and original.get('skill_id') else None
+        skill = requested_file({'user_message': source}) if isinstance(source, str) else original
+        if skill and not skill.get('skill_id'):
+            skill = None
+        # The original frontend request remains in model messages. A supplied
+        # source/contract cannot downgrade it to generic arbitrary HTML. TXT
+        # intentionally has a sanitized model message, so its trusted bound
+        # source remains necessary when no original skill is recognizable.
+        guarded = original_skill is not None or skill is not None or (isinstance(supplied, dict) and 'skill_id' in supplied)
         def denied(reason):
             return json.dumps({'ok': False, 'operation': 'write_file', 'skill_error': reason})
+        def completed(result):
+            if guarded and skill['skill_id'] == FRONTEND_ID:
+                metadata['earendel_frontend_written'] = {
+                    'chat_id': metadata['chat_id'], 'message_id': metadata['message_id'],
+                    'skill_id': skill['skill_id'], 'skill_version': skill['skill_version']}
+            return result
         if guarded:
             if (not skill or skill.get('skill_error') or skill != supplied
+                    or (original_skill is not None and original_skill != skill)
+                    or (skill.get('skill_id') == FRONTEND_ID and original is not None and original_skill != skill)
                     or not metadata.get('chat_id') or not metadata.get('message_id') or not field(__user__, 'id')):
                 return denied('permission_denied')
             # Binding is from authenticated request context, never a model
             # verdict or a shortened payload. Explicit substitutions still fail.
             if path is None:
                 path = skill['name']
-            if content is None:
+            if skill['skill_id'] == SKILL_ID and content is None:
                 content = skill['content']
-            if path != skill['name'] or content != skill['content']:
+            if path != skill['name'] or (skill['skill_id'] == SKILL_ID and content != skill['content']):
                 return denied('input_mismatch')
         if not isinstance(path, str) or not isinstance(content, str):
             return denied('input_mismatch') if guarded else 'Non ho creato il file: manca il contenuto completo.'
         if isinstance(__metadata__, dict) and 'earendel_file_contract' in __metadata__ and not __metadata__['earendel_file_contract']:
             return 'Non ho creato il file: questo turno non richiede una creazione esplicita.'
         try:
-            name, payload = prepare(path, content)
+            if guarded and skill['skill_id'] == FRONTEND_ID:
+                name, payload = skill['name'], render_prototype(content, skill)
+            else:
+                name, payload = prepare(path, content)
         except ValueError as error:
-            return str(error)
+            return denied('invalid_design') if guarded and skill['skill_id'] == FRONTEND_ID else str(error)
         user_id = field(__user__, "id")
         if not user_id:
             return "Non ho creato il file: manca l'utente della chat."
@@ -77,16 +97,16 @@ class Tools:
             key = (user_id, message_id, 'file-action')
         state, info = reserve_write(key)
         if state == "done":
-            if guarded and not matches_skill_receipt(info, skill):
+            if guarded and not matches_skill_receipt(info, skill, payload):
                 return denied('input_mismatch')
-            return info
+            return completed(info)
         if state == "wait":
             result = await info
             if not result:
                 return denied('storage_failed') if guarded else "Non ho creato il file: il salvataggio nella chat non è riuscito."
-            if guarded and not matches_skill_receipt(result, skill):
+            if guarded and not matches_skill_receipt(result, skill, payload):
                 return denied('input_mismatch')
-            return result
+            return completed(result)
         try:
             file_id = await store(name, payload, __user__)
         except asyncio.CancelledError:
@@ -104,19 +124,19 @@ class Tools:
         }
         result = json.dumps({'ok': True, 'operation': 'write_file', 'file': card,
                              'sha256': hashlib.sha256(payload).hexdigest(),
-                             **({'skill_id': SKILL_ID, 'skill_version': SKILL_VERSION} if guarded else {})}, ensure_ascii=False)
+                             **({'skill_id': skill['skill_id'], 'skill_version': skill['skill_version']} if guarded else {})}, ensure_ascii=False)
         finish_write(key, result)
         if __event_emitter__ and not guarded:
             await __event_emitter__({"type": "files", "data": {"files": [card]}})
-        return result
+        return completed(result)
 
 
-def matches_skill_receipt(result, skill):
+def matches_skill_receipt(result, skill, payload):
     try:
         receipt = json.loads(result)
-        return (receipt.get('skill_id') == SKILL_ID and receipt.get('skill_version') == SKILL_VERSION
+        return (receipt.get('skill_id') == skill['skill_id'] and receipt.get('skill_version') == skill['skill_version']
                 and receipt['file']['name'] == skill['name']
-                and receipt['sha256'] == hashlib.sha256(skill['content'].encode('utf-8')).hexdigest())
+                and receipt['sha256'] == hashlib.sha256(payload).hexdigest())
     except (ValueError, KeyError, TypeError):
         return False
 

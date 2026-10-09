@@ -18,7 +18,13 @@ FRONTEND_INSTRUCTION = (
     'Schema esatto (nessun campo aggiuntivo): {"version":1,"title":"titolo",'
     '"description":"descrizione","layout":"catalog","accent":"indigo","items":[]}. '
     'layout deve essere catalog, form o faq; accent indigo, teal, amber o rose. '
-    'Inserisci 1–12 elementi pertinenti al brief. Per catalog ogni elemento ha esattamente '
+    'Rispetta esattamente titolo, nomi, quantità, categorie, risposte e tipi dei campi richiesti nel brief. '
+    'Non aggiungere altri elementi, non espandere i nomi, non cambiare numeri, accenti o punteggiatura. '
+    'Le categorie devono essere copiate letteralmente: non abbreviare, tradurre o correggere i valori. '
+    'Se una FAQ elenca Etichetta (risposta), question è soltanto Etichetta e answer è soltanto risposta, '
+    'senza trasformare le etichette in domande o aggiungere spiegazioni, giorni, condizioni o altri fatti. '
+    'Prima della chiamata controlla ciascun valore rispetto al brief. '
+    'Usa 1–12 elementi: se il brief elenca elementi, inserisci soltanto quelli. Per catalog ogni elemento ha esattamente '
     '{"title":"titolo","description":"descrizione","tag":"categoria"}; '
     'per form {"label":"etichetta","type":"text","required":true}, '
     'con type text, email o textarea e required booleano; '
@@ -27,6 +33,9 @@ FRONTEND_INSTRUCTION = (
     'Sono prototipi dimostrativi: catalogo filtrabile, modulo con validazione locale o FAQ espandibili. '
     'Nessuna API, invio, acquisto, pubblicazione, immagine esterna o JavaScript personalizzato. '
     'Il nome del file è già acquisito dal server. Non usare altri strumenti. '
+    'Chiama write_file una sola volta. Dopo il risultato ok:true, il lavoro è concluso: '
+    'non richiamare alcuno strumento e non generare altro JSON. Termina subito con una breve frase '
+    'che invita a usare Scarica. Se il risultato è un errore, termina riportando l’errore. '
     'Attendi il risultato dello strumento prima di dichiarare il file disponibile.'
 )
 _fp_HEADER = re.compile(r'(?:crea un prototipo frontend(?: chiamato (?P<it>[^\n]+?))? con questo brief:|'
@@ -95,7 +104,7 @@ def _fp_unique_pairs(pairs):
 
 def _fp_json(content):
     try:
-        if not isinstance(content, str) or len(content.encode('utf-8')) > 131072:
+        if not isinstance(content, str) or len(content.encode('utf-8')) > 196608:
             raise ValueError(FRONTEND_SPEC_ERROR)
         return json.loads(content, object_pairs_hook=_fp_unique_pairs,
                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError(FRONTEND_SPEC_ERROR)))
@@ -186,10 +195,44 @@ def _fp_workspace(spec):
     return '<div class="faq">' + ''.join('<section class="faq-item"><h2><button type="button" class="question" aria-expanded="false" aria-controls="answer-' + str(index) + '">' + _fp_escape(item['question']) + '</button></h2><p class="answer" id="answer-' + str(index) + '" hidden>' + _fp_escape(item['answer']) + '</p></section>' for index, item in enumerate(items)) + '</div>'
 
 
+def _fp_requested_title(brief):
+    """Copy an unambiguous explicit title from the user's brief, never the model."""
+    lines = re.findall(r'(?im)^titolo:\s*([^\n]+)$', brief)
+    quoted = re.findall(r'\bintitolat[oa]\s+["“]([^"”]+)["”]', brief, re.I)
+    plain = re.findall(r'\bintitolat[oa]\s+(?=[^\s"“])(.+?)(?=\s+con\s|\.\s|\.$|\n|$)', brief, re.I)
+    candidates = lines + quoted + plain
+    if len(candidates) == 1 and _fp_valid_text(candidates[0].strip(), 120):
+        return candidates[0].strip()
+    return None
+
+
 def render_prototype(content, contract):
     """Return canonical portable HTML bytes, never execute model-supplied source."""
     spec = validate_spec(content)
     binding = _fp_binding(contract)
+    # Like the owned filename, an explicit title is input data, not generated prose.
+    title = _fp_requested_title(contract['brief'])
+    if title is not None:
+        spec['title'] = title
+    if spec['layout'] == 'catalog':
+        # Bind explicit item/category clauses by exact item names. Conflicting
+        # declarations remain model data; do not guess from similar spellings.
+        groups = re.findall(r'([^,.;\n]+?)\s+(?:nella categoria|in the category)\s+([^,.;\n]+)',
+                            contract['brief'], re.I)
+        for item in spec['items']:
+            categories = set()
+            for names, category in groups:
+                if re.search(r'\b(?:non|not)\b', names, re.I):
+                    continue
+                subjects = re.split(r'\s+(?:con|with)\s+', names, flags=re.I)[-1]
+                declared = {name.strip().strip('"“”') for name in
+                            re.split(r'\s+(?:e|and)\s+', subjects, flags=re.I)}
+                if item['title'] in declared:
+                    categories.add(category.strip().strip('"“”'))
+            if len(categories) == 1:
+                category = next(iter(categories))
+                if _fp_valid_text(category, 40):
+                    item['tag'] = category
     css = ':root{--accent:' + _fp_ACCENTS[spec['accent']] + '}' + _fp_CSS
     digest = lambda value: base64.b64encode(hashlib.sha256(value.encode('utf-8')).digest()).decode('ascii')
     policy = "default-src 'none'; style-src 'sha256-" + digest(css) + "'; script-src 'sha256-" + digest(_fp_JS) + "'; connect-src 'none'; img-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"

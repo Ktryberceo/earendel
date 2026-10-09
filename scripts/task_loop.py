@@ -24,7 +24,9 @@ import heavy_model
 import literal_input
 
 from file_contract import (requested_file, receipts, FILE_FAILURE, file_instruction,
-                           SKILL_ID, SKILL_VERSION, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_tool_error)
+                           SKILL_ID, SKILL_VERSION, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_tool_error,
+                           skill_input_error, skill_unavailable, skill_payload_matches)
+from frontend_prototype import FRONTEND_ID
 
 from reasoning import (
     CANCELLED,
@@ -48,7 +50,7 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -702,8 +704,8 @@ async def verify_file_message(message, contract, headers):
         name = card.get('name') or ''
         if contract.get('skill_id') and (
                 contract.get('skill_error') or name != contract['name']
-                or proof.get('skill_id') != SKILL_ID or proof.get('skill_version') != SKILL_VERSION
-                or card.get('content_type') != 'text/plain'):
+                or proof.get('skill_id') != contract['skill_id'] or proof.get('skill_version') != contract['skill_version']
+                or card.get('content_type') != ('text/html' if contract['skill_id'] == FRONTEND_ID else 'text/plain')):
             return None
         if not name.lower().endswith(contract['suffix']):
             return None
@@ -726,7 +728,7 @@ async def verify_file_message(message, contract, headers):
             return None
         if contract['suffix'] == '.pdf' and not (payload.startswith(b'%PDF-') and payload.rstrip().endswith(b'%%EOF')):
             return None
-        if contract.get('skill_id') and payload != contract['content'].encode('utf-8'):
+        if contract.get('skill_id') and not skill_payload_matches(payload, contract):
             return None
         cards.append(card)
     # This action contract is one artifact; a retry may not add another.
@@ -1418,12 +1420,12 @@ async def complete_traced(writer, path, headers, raw, trace):
     initial_contract = requested_file(initial or {})
     skill = bool(initial_contract and initial_contract.get('skill_id'))
     if skill:
-        trace.skill = {'skill_id': SKILL_ID, 'skill_version': SKILL_VERSION}
+        trace.skill = {'skill_id': initial_contract['skill_id'], 'skill_version': initial_contract['skill_version']}
         native_new_chat = isinstance((initial or {}).get('user_message'), dict) and bool(initial['user_message'].get('id'))
         if initial_contract.get('skill_error') or not message_id or (not chat_id and not native_new_chat):
             trace.emit('error', skill_reason='input_invalid')
             trace.finish('failed')
-            writer.write(reply(400, json.dumps({'detail': SKILL_INPUT_ERROR})))
+            writer.write(reply(400, json.dumps({'detail': skill_input_error(initial_contract)})))
             await writer.drain()
             return
     raw = prepare_completion(raw if skill else await file_context(raw, headers))
@@ -1477,7 +1479,7 @@ async def complete_traced(writer, path, headers, raw, trace):
             turn = ACTIVE.get(message_id) or {}
             if not ready or turn.get('cancelled'):
                 trace.emit('error', skill_reason='prerequisite_unavailable')
-                return 409, {}, json.dumps({'detail': SKILL_UNAVAILABLE}).encode()
+                return 409, {}, json.dumps({'detail': skill_unavailable(initial_contract)}).encode()
             remaining = turn.get('deadline', time.monotonic()) - time.monotonic()
             if remaining <= 0:
                 return 408, {}, json.dumps({'detail': 'Questa richiesta è scaduta.'}).encode()
@@ -1487,7 +1489,7 @@ async def complete_traced(writer, path, headers, raw, trace):
                 # that authenticated chat through the existing API before any
                 # inference/write; single_forward already owns this message.
                 status, _, created = await exchange('POST', '/api/v1/chats/new', headers,
-                    json.dumps({'chat': {'title': 'Esportazione TXT', 'models': [body['model']],
+                    json.dumps({'chat': {'title': 'Prototipo frontend' if initial_contract['skill_id'] == FRONTEND_ID else 'Esportazione TXT', 'models': [body['model']],
                         'messages': [], 'history': {'currentId': None, 'messages': {}},
                         'tags': [], 'timestamp': int(time.time()*1000)}}).encode(), timeout=min(10, remaining))
                 try:
@@ -1495,7 +1497,7 @@ async def complete_traced(writer, path, headers, raw, trace):
                 except (ValueError, AttributeError):
                     new_id = None
                 if not isinstance(new_id, str) or not new_id or turn.get('cancelled'):
-                    return 409, {}, json.dumps({'detail': SKILL_UNAVAILABLE}).encode()
+                    return 409, {}, json.dumps({'detail': skill_unavailable(initial_contract)}).encode()
                 turn['chat_id'] = new_id
                 dispatch_raw = json.dumps({**body, 'chat_id': new_id}).encode()
             remaining = turn['deadline'] - time.monotonic()

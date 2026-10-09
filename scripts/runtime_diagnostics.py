@@ -43,10 +43,10 @@ ENUMS = {
     'error': {'io', 'timeout', 'upstream', 'invalid_request', 'verification', 'internal'},
     'model': set(CHAT_MODELS) | {'other', 'unknown'},
     'runtime': {'python'},
-    'skill_id': {'document.text.export'},
+    'skill_id': {'document.text.export', 'frontend.prototype.create'},
     'skill_version': {'1.0.0'},
     'skill_reason': {'input_invalid', 'prerequisite_unavailable', 'permission_denied',
-                     'input_mismatch', 'missing_artifact', 'storage_failed',
+                     'input_mismatch', 'missing_artifact', 'storage_failed', 'invalid_design',
                      'verification_failed', 'publication_failed', 'interrupted'},
 }
 BOOLS = {'service_available', 'model_downloaded', 'model_resident', 'response_verified', 'stop_acknowledged'}
@@ -75,7 +75,7 @@ def identifiers():
         plist = here.parent / 'Info.plist'
         version = plistlib.loads(plist.read_bytes())['CFBundleShortVersionString'] if plist.exists() else (here.parent / 'VERSION').read_text().strip()
     except (OSError, ValueError, KeyError): version = '0.0'
-    names = ('runtime_diagnostics.py', 'task_loop.py','literal_input.py', 'reasoning.py', 'file_contract.py', 'write_file_tool.py', 'context_budget.py', 'pin-chat-models.py', 'chat_context.py', 'portable_verification.py', 'verification-fixtures/quick-v1.json', 'verification-fixtures/extended-v1.json')
+    names = ('runtime_diagnostics.py', 'task_loop.py','literal_input.py', 'reasoning.py', 'file_contract.py', 'frontend_prototype.py', 'write_file_tool.py', 'context_budget.py', 'pin-chat-models.py', 'chat_context.py', 'portable_verification.py', 'verification-fixtures/quick-v1.json', 'verification-fixtures/extended-v1.json')
     digest = hashlib.sha256()
     for name in names:
         try: digest.update((here / name).read_bytes())

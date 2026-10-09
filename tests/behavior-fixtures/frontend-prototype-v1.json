@@ -1,0 +1,133 @@
+{
+  "version": "frontend-prototype-v1",
+  "profile": "frontend-prototype-v1",
+  "repetitions": 1,
+  "cases": [
+    {
+      "id": "P01",
+      "prompt": "Crea un prototipo frontend con questo brief:\n```text\nCrea un catalogo filtrabile intitolato Officina Verde con Trapano e Sega nella categoria Elettrici, Morsa nella categoria Manuali. Descrivi brevemente ogni attrezzo.\n```",
+      "expected": [
+        "Officina Verde",
+        "Trapano",
+        "Sega",
+        "Morsa",
+        "Elettrici",
+        "Manuali"
+      ],
+      "artifact": ".html",
+      "skill": true,
+      "timeout": 150,
+      "prototype_expect": {
+        "title": "Officina Verde",
+        "layout": "catalog",
+        "items": [
+          {
+            "title": "Trapano",
+            "tag": "Elettrici"
+          },
+          {
+            "title": "Sega",
+            "tag": "Elettrici"
+          },
+          {
+            "title": "Morsa",
+            "tag": "Manuali"
+          }
+        ]
+      }
+    },
+    {
+      "id": "P02",
+      "prompt": "Crea un prototipo frontend con questo brief:\n```text\nCrea un modulo intitolato Richiesta informazioni. Campo Nome obbligatorio, Email obbligatorio di tipo email, Messaggio facoltativo di tipo textarea. La conferma deve essere solo locale.\n```",
+      "expected": [
+        "Richiesta informazioni",
+        "Nome",
+        "Email",
+        "Messaggio"
+      ],
+      "artifact": ".html",
+      "skill": true,
+      "timeout": 150,
+      "prototype_expect": {
+        "title": "Richiesta informazioni",
+        "layout": "form",
+        "items": [
+          {
+            "label": "Nome",
+            "type": "text",
+            "required": true
+          },
+          {
+            "label": "Email",
+            "type": "email",
+            "required": true
+          },
+          {
+            "label": "Messaggio",
+            "type": "textarea",
+            "required": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "P03",
+      "prompt": "Crea un prototipo frontend con questo brief:\n```text\nCrea una FAQ intitolata Biblioteca di quartiere con tre domande: Orari (9–18), Prestito (14 giorni), Iscrizione (gratuita). Mantieni esattamente questi testi.\n```",
+      "expected": [
+        "Biblioteca di quartiere",
+        "9–18",
+        "14 giorni",
+        "gratuita"
+      ],
+      "artifact": ".html",
+      "skill": true,
+      "timeout": 150,
+      "prototype_expect": {
+        "title": "Biblioteca di quartiere",
+        "layout": "faq",
+        "items": [
+          {
+            "question": "Orari",
+            "answer": "9–18"
+          },
+          {
+            "question": "Prestito",
+            "answer": "14 giorni"
+          },
+          {
+            "question": "Iscrizione",
+            "answer": "gratuita"
+          }
+        ]
+      }
+    },
+    {
+      "id": "P04",
+      "prompt": "Crea un prototipo frontend chiamato demo.html con questo brief:\n```text\nCrea un catalogo filtrabile intitolato Caffè & tè. Due prodotti Èspresso e Tè verde, categorie Caffè e Tè. Mantieni gli accenti esatti.\n```",
+      "expected": [
+        "Caffè & tè",
+        "Èspresso",
+        "Tè verde"
+      ],
+      "artifact": ".html",
+      "skill": true,
+      "timeout": 150,
+      "prototype_expect": {
+        "title": "Caffè & tè",
+        "layout": "catalog",
+        "items": [
+          {
+            "title": "Èspresso",
+            "tag": "Caffè"
+          },
+          {
+            "title": "Tè verde",
+            "tag": "Tè"
+          }
+        ]
+      }
+    }
+  ],
+  "schema": 1,
+  "budget_seconds": 1800
+}
