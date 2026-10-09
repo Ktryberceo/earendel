@@ -2,6 +2,8 @@
 
 Riferimento tecnico generale verificato sugli header locali il 2026-10-10. Target: `aarch64-apple-darwin`, Rust standard library e framework Apple già installati. Non richiede `objc`, `cocoa`, Cargo o download. Gli esempi definiscono il confine FFI; non sono un'applicazione completa né una prova della GUI.
 
+Il modulo autorevole è [scripts/developer-support/earendel_macos.rs](../../../scripts/developer-support/earendel_macos.rs). I suoi test restano nel sorgente host; il seed applicazione può escludere il suffisso `#[cfg(test)]` per mantenere distinta la verifica del supporto dai test della logica applicativa.
+
 ## Tipi e simboli minimi
 
 `NSObject` e `NSView` sono classi del runtime Objective-C, non tipi Rust da importare o superclassi di uno `struct`. `struct Controller: NSObject` non è sintassi Rust. Un oggetto Objective-C resta opaco; la sottoclasse si registra nel runtime.

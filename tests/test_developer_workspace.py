@@ -385,7 +385,7 @@ test('detached child denied',async()=>{
         if not self.workspace._tools['rustc'] or platform.machine() != 'arm64':
             self.skipTest('macOS arm64 rustc required')
         repository = Path(__file__).resolve().parents[1]
-        self.workspace.write_file('earendel_macos.rs', (repository / 'packaging/developer/earendel_macos.rs').read_text())
+        self.workspace.write_file('earendel_macos.rs', (repository / 'scripts/developer-support/earendel_macos.rs').read_text())
         self.workspace.write_file('main.rs', (repository / 'tests/fixtures/developer-gui/main.rs').read_text())
         result = await self.workspace.run('rust_test')
         self.assertTrue(result['ok'], result)
