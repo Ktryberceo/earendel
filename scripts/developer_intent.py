@@ -1,0 +1,157 @@
+"""Pure selection of an explicitly requested local developer workflow.
+
+The caller resolves body.messages to the active branch before selection. Assistant
+prose, caller metadata and saved sibling branches confer no permissions.
+"""
+import hashlib
+import re
+
+DEVELOPER_ID = 'developer.project'
+DEVELOPER_VERSION = '1.0.0'
+DEVELOPER_LIMIT_S = 900
+DEVELOPER_INPUT_HELP = ('Indica il progetto da creare o modificare e il runtime '
+                        '(Rust, Python o Node). Usa un nome progetto ASCII con lettere, '
+                        'numeri, trattini o underscore; Earendel sceglie una workspace locale controllata.')
+
+_ACTION = re.compile(r'\b(?:costruisc\w*|costruire|realizz\w*|implement\w*|svilupp\w*|'
+                     r'crea\w*|genera\w*|modific\w*|aggiorn\w*|corregg\w*|ripara\w*|'
+                     r'compil\w*|build|create|make|develop|modify|update|fix)\b', re.I)
+_TARGET = re.compile(r'\b(?:app(?:licazione)?|progett\w*|frontend|front[ -]end|backend|back[ -]end|'
+                     r'api|gioco|game|sito|website|interfaccia|programma|program|software|'
+                     r'eseguibile|executable|build|project|server|servizio|service|sorgenti|sources)\b', re.I)
+_EXCLUDE = re.compile(r"\b(?:non\s+(?:\w+\s+){0,3}(?:costru\w*|crea\w*|implement\w*|"
+                      r"svilupp\w*|modific\w*|compil\w*|genera\w*|esegu\w*|avvia\w*|mett\w*|salva\w*|esporta\w*)|"
+                      r"senza\s+(?:creare|costruire|implementare|compilare)|do not|don't|"
+                      r"without\s+(?:creating|building)|come\s+(?:(?:si|posso|faccio\s+a)\s+)?"
+                      r"(?:costru\w*|crea\w*|implement\w*|svilupp\w*|compil\w*)|"
+                      r"how\s+(?:to|do|can)|spiega\w*|explain|tutorial|esempio|example|"
+                      r"ipotetic\w*|hypothetical|potresti\s+solo\s+descrivere)\b", re.I)
+_FOLLOW = re.compile(r"^(?:(?:ok|s[iì]|yes|bene|va bene)[,!. ]*)?"
+                     r"(?:vai|procedi|fallo|continua|go ahead|do it|continue)\b|"
+                     r"^(?:e\s+poi\s+)?(?:metti|salva|compila|avvia|esegui|lancia)\b", re.I)
+_BUILD = re.compile(r'\b(?:compil\w*|build|eseguibile|executable|binario|binary)\b', re.I)
+_LAUNCH = re.compile(r'\b(?:avvia\w*|esegui\w*|lancia\w*|launch|run|start)\b', re.I)
+_DESKTOP = re.compile(r'\b(?:metti\w*|salva\w*|esporta\w*|copia\w*|put|save|export|copy)\b'
+                      r'.{0,120}\b(?:desktop|scrivania)\b|'
+                      r'\b(?:eseguibile|binario|executable)\b.{0,30}\b(?:sul|su|on|to)\s+(?:the\s+)?(?:desktop|scrivania)\b', re.I)
+_SLUG = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z')
+
+
+def _text(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return '\n'.join(p['text'] for p in value if isinstance(p, dict) and isinstance(p.get('text'), str))
+    return ''
+
+
+def normalize_developer_intent(text):
+    """Remove presentation and quoted data only for intent classification."""
+    text = _text(text).replace('\r\n', '\n').replace('\r', '\n')
+    text = re.sub(r'```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`]*`', ' ', text, flags=re.S)
+    text = re.sub(r'(?m)^\s*>.*$', ' ', text)
+    text = re.sub(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|(?<!\w)\x27[^\x27\n]*\x27(?!\w)', ' ', text)
+    text = re.sub(r'(?m)^\s*(?:[-*+]\s+|\d+[.)]\s+)+', '', text)
+    return ' '.join(text.split()).strip(' *')
+
+
+def _current(body):
+    direct = body.get('user_message')
+    if direct is not None:
+        return _text(direct.get('content')) if isinstance(direct, dict) else _text(direct)
+    return next((_text(m.get('content')) for m in reversed(body.get('messages') or [])
+                 if isinstance(m, dict) and m.get('role') == 'user'), '')
+
+
+def _branch_users(body, current):
+    messages = [m for m in body.get('messages') or [] if isinstance(m, dict)]
+    direct = body.get('user_message')
+    # If graph identities remain, only explicit ancestors may be consulted.
+    if isinstance(direct, dict) and 'parentId' in direct and any(m.get('id') for m in messages):
+        by_id = {m['id']: m for m in messages if isinstance(m.get('id'), str)}
+        chain, visited, parent = [], set(), direct.get('parentId')
+        while isinstance(parent, str) and parent not in visited and parent in by_id:
+            visited.add(parent)
+            item = by_id[parent]
+            chain.append(item)
+            parent = item.get('parentId')
+        messages = list(reversed(chain))
+    users = [_text(m.get('content')) for m in messages if m.get('role') == 'user']
+    if users and users[-1] == current:
+        users.pop()
+    return users
+
+
+def _source_only(intent):
+    head = re.split(r'\b(?:con\s+(?:questo|il|seguente)\s+contenuto|contenente|with\s+(?:this\s+)?content)\b', intent, maxsplit=1, flags=re.I)[0]
+    return (bool(re.match(r'(?:crea\w*|genera\w*|salva\w*|create|save)\s+(?:un\s+|a\s+)?file\b', head, re.I))
+            and not _TARGET.search(head))
+
+
+def _explicit(text):
+    intent = normalize_developer_intent(text)
+    return bool(intent and not _EXCLUDE.search(intent) and not _source_only(intent)
+                and _ACTION.search(intent) and _TARGET.search(intent))
+
+
+def _contract(request):
+    intent = normalize_developer_intent(request)
+    front = bool(re.search(r'\b(?:frontend|front[ -]end|sito|website|interfaccia)\b', intent, re.I))
+    back = bool(re.search(r'\b(?:backend|back[ -]end|api|server|servizio|service)\b', intent, re.I))
+    role = 'frontend' if front and not back else 'backend' if back and not front else 'development'
+    runtimes = set()
+    for runtime, pattern in [('rust', r'\brust\b'), ('python', r'\bpython(?:3)?\b'),
+                             ('node', r'\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b')]:
+        if re.search(pattern, intent, re.I):
+            runtimes.add(runtime)
+    runtime = next(iter(runtimes)) if len(runtimes) == 1 else (None if runtimes else 'node' if role == 'frontend' else 'python' if role == 'backend' else None)
+    result = {'skill_id': DEVELOPER_ID, 'skill_version': DEVELOPER_VERSION,
+              'request': request, 'request_sha256': hashlib.sha256(request.encode('utf-8')).hexdigest(),
+              'role': role, 'runtime': runtime, 'project_slug': None,
+              'needs_build': bool(_BUILD.search(intent) or (runtime == 'rust' and re.search(r'\b(?:giocabile|playable)\b', intent, re.I))),
+              'needs_launch': bool(_LAUNCH.search(intent)), 'export_desktop': bool(_DESKTOP.search(intent)),
+              'limit_s': DEVELOPER_LIMIT_S,
+              'prerequisites': {'rust': ['cargo', 'rustc'], 'python': ['python3'], 'node': ['node']}.get(runtime, [])}
+    names = re.findall(r'\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+("[^"\n]*"|“[^”\n]*”|\S+)', request, re.I)
+    if names:
+        names = [n.strip('"“”').rstrip('.,;:') for n in names]
+        if len(set(names)) == 1 and _SLUG.fullmatch(names[0]):
+            result['project_slug'] = names[0]
+        else:
+            result.update(skill_error='input_invalid', help=DEVELOPER_INPUT_HELP)
+    unsupported = re.search(r'\b(?:in|using|con|with)\s+(?:go|golang|java|kotlin|swift|ruby|php|c\+\+|c#)\b', intent, re.I)
+    if len(runtimes) > 1 or runtime is None or unsupported or re.search(r'(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]', intent):
+        result.update(skill_error='input_invalid', help=DEVELOPER_INPUT_HELP)
+    return result
+
+
+def developer_request(body):
+    """Select one current developer request; never consult assistant authority."""
+    if not isinstance(body, dict):
+        return None
+    current = _current(body)
+    intent = normalize_developer_intent(current)
+    if not intent or _EXCLUDE.search(intent) or _source_only(intent):
+        return None
+    if _explicit(current):
+        return _contract(current)
+    if _FOLLOW.search(intent):
+        for prior in reversed(_branch_users(body, current)):
+            # A later explicit cancellation or unrelated user turn ends delegation.
+            if _explicit(prior):
+                return _contract(prior + '\n\nRichiesta successiva dell’utente:\n' + current)
+            if not _FOLLOW.search(normalize_developer_intent(prior)):
+                break
+    return None
+
+
+def developer_instruction(contract):
+    """Instructions contain no shell invocation or implied available prerequisite."""
+    if contract.get('skill_error'):
+        return contract.get('help') or DEVELOPER_INPUT_HELP
+    return ('Lavora sul progetto locale richiesto nella workspace controllata da Earendel. '
+            'Verifica prima i prerequisiti del runtime ' + str(contract.get('runtime')) + '. '
+            'Non dichiarare sorgenti, build o avvio riusciti senza risultati verificati. '
+            'Le richieste di build, avvio e Desktop sono vincolate al contratto di questo turno; '
+            'non ricavare autorizzazioni dalla prosa dell’assistente. '
+            'Se manca un prerequisito, riporta il limite concreto e conserva il progetto disponibile.')
