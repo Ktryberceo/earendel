@@ -148,5 +148,38 @@
     "seal_valid": true,
     "signature": "adhoc DEV only",
     "bytecode_added": false
+  },
+  "native_markdown_regression": {
+    "chat_id": "85925ea0-5a41-49fe-a189-43d2b636c2a7",
+    "artifacts": [
+      {
+        "message_id": "f445ba8d-3e3f-41f9-8804-98c08abf2b1f",
+        "file_id": "5508c11e-b053-4af3-a61c-90bc0781495e",
+        "bytes": 69,
+        "sha256": "1e31cfba082f6c43bf9089d6efd52fb9b1850711d3de7d955ad8102809090d98",
+        "content": "# Promemoria locale\n- Portare il cavo USB.\n- Verificare Caffè & tè.",
+        "done": true,
+        "cancelled": null,
+        "content_type": "application/octet-stream"
+      },
+      {
+        "message_id": "1bb2f4e7-8956-4a19-afb8-5b8bcc03a8b7",
+        "file_id": "52f2cd1c-68b8-46a5-bd3b-3f428ad85503",
+        "bytes": 69,
+        "sha256": "1e31cfba082f6c43bf9089d6efd52fb9b1850711d3de7d955ad8102809090d98",
+        "content": "# Promemoria locale\n- Portare il cavo USB.\n- Verificare Caffè & tè.",
+        "done": true,
+        "cancelled": null,
+        "content_type": "application/octet-stream"
+      }
+    ],
+    "native_save": true,
+    "saved_bytes_equal": true,
+    "saved_file": "output/ear-102/native-save/ear102-regression.md",
+    "native_preview": "upstream No content / blank preview; no rendering PASS",
+    "harness_restart": "owned WebUI startup reset loader.js and custom.css; recopied tracked source bytes and relaunched DEV only",
+    "additional_attempt": "Cmd+R regenerated instead of reload; Stop clicked after attachment already existed; preserve both attempts, no cancellation-with-zero-files claim",
+    "provider_tasks_empty": true,
+    "post_use_bundle_files_unchanged": 1718
   }
 }
