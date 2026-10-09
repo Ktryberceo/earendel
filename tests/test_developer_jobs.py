@@ -71,7 +71,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
                 await task
             await asyncio.wait_for(closed.wait(), 3)
             self.assertEqual(received[0]['model'], 'selected-fixture')
-            self.assertFalse(received[0]['stream'])
+            self.assertTrue(received[0]['stream'])
         finally:
             server.close()
             await server.wait_closed()

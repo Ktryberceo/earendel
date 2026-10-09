@@ -86,74 +86,194 @@ def validate_plan(value):
 
 
 async def _read_http_body(reader, headers):
-    if 'chunked' in headers.get('transfer-encoding', '').lower():
-        data = bytearray()
+    """Yield bounded decoded HTTP body fragments, without buffering a full response."""
+    limit, total = 2 * MAX_PLAN_BYTES, 0
+    transfer = headers.get('transfer-encoding', '').lower()
+    if transfer and transfer != 'chunked':
+        raise ValueError('invalid_upstream_response')
+    if transfer and 'content-length' in headers:
+        raise ValueError('invalid_upstream_response')
+    if transfer:
         while True:
             line = await reader.readline()
-            size = int(line.split(b';')[0].strip(), 16)
-            if size == 0:
-                while (await reader.readline()).strip():
-                    pass
-                return bytes(data)
-            if len(data) + size > 2 * MAX_PLAN_BYTES:
+            if not line:
+                raise ValueError('local_model_truncated')
+            try:
+                raw_size = line.split(b';', 1)[0].strip()
+                if not re.fullmatch(b'[0-9a-fA-F]+', raw_size):
+                    raise ValueError()
+                size = int(raw_size, 16)
+            except ValueError:
+                raise ValueError('invalid_upstream_response') from None
+            if not line.endswith(b'\r\n'):
+                raise ValueError('invalid_upstream_response')
+            if total + size > limit:
                 raise ValueError('model_output_too_large')
-            data.extend(await reader.readexactly(size))
+            if size == 0:
+                trailer_bytes = 0
+                while True:
+                    trailer = await reader.readline()
+                    if not trailer:
+                        raise ValueError('local_model_truncated')
+                    trailer_bytes += len(trailer)
+                    if trailer_bytes > 65536:
+                        raise ValueError('invalid_upstream_response')
+                    if trailer == b'\r\n':
+                        return
+                    if not trailer.endswith(b'\r\n') or b':' not in trailer:
+                        raise ValueError('invalid_upstream_response')
+            total += size
+            while size:
+                chunk = await reader.read(min(size, 65536))
+                if not chunk:
+                    raise ValueError('local_model_truncated')
+                size -= len(chunk)
+                yield chunk
             if await reader.readexactly(2) != b'\r\n':
                 raise ValueError('invalid_upstream_response')
-    length = headers.get('content-length')
-    if length is not None:
-        size = int(length)
-        if size < 0 or size > 2 * MAX_PLAN_BYTES:
+    elif 'content-length' in headers:
+        raw_size = headers['content-length']
+        if not re.fullmatch(r'[0-9]+', raw_size):
+            raise ValueError('invalid_upstream_response')
+        size = int(raw_size)
+        if size > limit:
             raise ValueError('model_output_too_large')
-        return await reader.readexactly(size)
-    data = bytearray()
-    while chunk := await reader.read(65536):
-        data.extend(chunk)
-        if len(data) > 2 * MAX_PLAN_BYTES:
-            raise ValueError('model_output_too_large')
-    return bytes(data)
+        while size:
+            chunk = await reader.read(min(size, 65536))
+            if not chunk:
+                raise ValueError('local_model_truncated')
+            size -= len(chunk)
+            yield chunk
+    else:
+        while chunk := await reader.read(65536):
+            total += len(chunk)
+            if total > limit:
+                raise ValueError('model_output_too_large')
+            yield chunk
 
 
 async def generate_plan(model, messages, timeout=240, port=11434):
-    """Same selected local model, request-scoped settings; close owned socket on Stop."""
+    """Selected local model; only a complete done:true stream can yield a plan."""
     request = json.dumps({'model': model, 'messages': messages, 'format': PLAN_SCHEMA,
-        'stream': False, 'think': False,
+        'stream': True, 'think': False,
         'options': {'temperature': 0, 'num_ctx': 32768}}, ensure_ascii=False).encode()
     writer = None
     started = time.monotonic()
+    metrics = {'firstcontent_ms': None, 'lastcontent_ms': None,
+               'outputbytes': 0, 'thinkingbytes': 0}
+    thought_hash = hashlib.sha256()
+    content, pending, final = [], bytearray(), None
+
+    def snapshot():
+        return {**metrics, 'thinking_sha256': thought_hash.hexdigest(),
+                'elapsed_ms': (time.monotonic() - started) * 1000}
+
+    def decode_line(raw):
+        nonlocal final
+        if not raw.strip():
+            return
+        if final is not None:
+            raise ValueError('local_model_invalid')
+        try:
+            response = json.loads(raw)
+        except (ValueError, UnicodeError, RecursionError):
+            raise ValueError('local_model_invalid') from None
+        if not isinstance(response, dict):
+            raise ValueError('local_model_invalid')
+        if 'error' in response:
+            raise ValueError('local_model_failed')
+        if response.get('model', model) != model or type(response.get('done')) is not bool:
+            raise ValueError('local_model_invalid')
+        message = response.get('message')
+        if not isinstance(message, dict) or message.get('tool_calls'):
+            raise ValueError('local_model_invalid')
+        fragment, thinking = message.get('content', ''), message.get('thinking', '')
+        if not isinstance(fragment, str) or not isinstance(thinking, str):
+            raise ValueError('local_model_invalid')
+        try:
+            fragment_bytes, thinking_bytes = fragment.encode(), thinking.encode()
+        except UnicodeError:
+            raise ValueError('local_model_invalid') from None
+        if (metrics['outputbytes'] + len(fragment_bytes) > MAX_PLAN_BYTES
+                or metrics['thinkingbytes'] + len(thinking_bytes) > MAX_PLAN_BYTES):
+            raise ValueError('model_output_too_large')
+        if fragment:
+            elapsed = (time.monotonic() - started) * 1000
+            if metrics['firstcontent_ms'] is None:
+                metrics['firstcontent_ms'] = elapsed
+            metrics['lastcontent_ms'] = elapsed
+            metrics['outputbytes'] += len(fragment_bytes)
+            content.append(fragment)
+        metrics['thinkingbytes'] += len(thinking_bytes)
+        thought_hash.update(thinking_bytes)
+        if response['done']:
+            final = response
+
     try:
         async with asyncio.timeout(timeout):
-            reader, writer = await asyncio.open_connection('127.0.0.1', port)
+            reader, writer = await asyncio.open_connection('127.0.0.1', port,
+                                                           limit=2 * MAX_PLAN_BYTES)
             writer.write((f'POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
                 f'Content-Type: application/json\r\nContent-Length: {len(request)}\r\n'
                 'Connection: close\r\n\r\n').encode() + request)
             await writer.drain()
             head = await reader.readuntil(b'\r\n\r\n')
+            if len(head) > 65536:
+                raise ValueError('invalid_upstream_response')
             lines = head.decode('iso-8859-1').split('\r\n')
-            headers = {k.lower().strip(): v.strip() for line in lines[1:] if ':' in line
-                       for k, v in [line.split(':', 1)]}
-            raw = await _read_http_body(reader, headers)
-            if int(lines[0].split()[1]) != 200:
+            status = lines[0].split()
+            if len(status) < 2 or status[0] not in ('HTTP/1.0', 'HTTP/1.1') or not status[1].isdigit():
+                raise ValueError('invalid_upstream_response')
+            if int(status[1]) != 200:
                 raise ValueError('local_model_failed')
-            response = json.loads(raw)
-            if not isinstance(response, dict) or response.get('done') is not True:
+            headers = {}
+            for line in lines[1:-2]:
+                if ':' not in line:
+                    raise ValueError('invalid_upstream_response')
+                key, value = line.split(':', 1)
+                key = key.lower().strip()
+                if key in headers:
+                    raise ValueError('invalid_upstream_response')
+                headers[key] = value.strip()
+            async for chunk in _read_http_body(reader, headers):
+                pending.extend(chunk)
+                while (newline := pending.find(b'\n')) >= 0:
+                    raw = bytes(pending[:newline])
+                    del pending[:newline + 1]
+                    decode_line(raw)
+                if len(pending) > 2 * MAX_PLAN_BYTES:
+                    raise ValueError('model_output_too_large')
+            if pending:
+                decode_line(bytes(pending))
+            if final is None:
                 raise ValueError('local_model_incomplete')
-            message = response.get('message')
-            if not isinstance(message, dict) or not isinstance(message.get('content'), str):
-                raise ValueError('local_model_invalid')
-            plan = validate_plan(json.loads(message['content']))
-            metrics = {key: response.get(key) for key in ('load_duration', 'prompt_eval_duration',
-                'eval_duration', 'prompt_eval_count', 'eval_count')}
-            metrics['elapsed_ms'] = (time.monotonic() - started) * 1000
-            return plan, metrics
-    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as error:
-        raise ValueError('local_model_truncated') from error
+            try:
+                plan = validate_plan(json.loads(''.join(content)))
+            except (ValueError, UnicodeError, RecursionError):
+                raise ValueError('invalid_plan') from None
+            for key in ('load_duration', 'prompt_eval_duration', 'eval_duration',
+                        'prompt_eval_count', 'eval_count', 'total_duration'):
+                value = final.get(key)
+                metrics[key] = value if type(value) in (int, float) and 0 <= value < float('inf') else None
+            return plan, snapshot()
+    except TimeoutError:
+        error = TimeoutError('local_model_timeout')
+        error.metrics = snapshot()
+        raise error from None
+    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as original:
+        error = ValueError('local_model_truncated')
+        error.metrics = snapshot()
+        raise error from original
+    except ValueError as error:
+        error.metrics = snapshot()
+        raise
     finally:
         if writer:
             writer.close()
             try:
-                await writer.wait_closed()
-            except OSError:
+                async with asyncio.timeout(1):
+                    await writer.wait_closed()
+            except (OSError, TimeoutError):
                 pass
 
 
