@@ -315,6 +315,7 @@ class Workspace:
         environment = {'PATH': ':'.join(sorted(tool_dirs)) + ':/usr/bin:/bin', 'HOME': str(home),
                 'TMPDIR': str(temporary) + '/', 'LANG': 'en_US.UTF-8', 'LC_ALL': 'en_US.UTF-8',
                 'PYTHONNOUSERSITE': '1', 'PYTHONDONTWRITEBYTECODE': '1', 'CARGO_NET_OFFLINE': 'true',
+                'OPENSSL_CONF': '/dev/null',
                 'CARGO_HOME': str(home / '.cargo')}
         if self._sdk:
             environment['SDKROOT'] = self._sdk
@@ -324,9 +325,11 @@ class Workspace:
         return environment
 
     def _policy(self, private, loopback=False, gui=False, compiler=False):
-        reads = ['/System', '/usr/lib', '/usr/bin', '/usr/share', '/usr/libexec',
+        reads = ['/System/Library', '/usr/lib', '/usr/bin', '/usr/share', '/usr/libexec',
                  '/Library/Developer', '/Library/Fonts', '/Library/Frameworks',
-                 '/Applications/Xcode.app', '/opt/homebrew', '/private/etc/ssl', self.root,
+                 '/Applications/Xcode.app', '/opt/homebrew/Cellar', '/opt/homebrew/opt',
+                 '/opt/homebrew/lib', '/opt/homebrew/bin', '/opt/homebrew/Frameworks',
+                 '/private/etc/ssl', self.root,
                  Path(self._tools['python']).parent.parent]
         for name in ('rustc', 'cargo'):
             if self._tools[name]:

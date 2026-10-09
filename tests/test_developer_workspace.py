@@ -164,6 +164,20 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result['ok'], result)
             self.assertEqual(target.read_text(), 'owned fixture')
 
+    async def test_homebrew_variable_data_is_not_a_system_dependency_read(self):
+        directory = Path('/opt/homebrew/var')
+        if not directory.is_dir() or not os.access(directory, os.W_OK):
+            self.skipTest('writable Homebrew var required for owned canary')
+        with tempfile.TemporaryDirectory(prefix='earendel-owned-canary-', dir=directory) as outside:
+            target = Path(outside) / 'owned.txt'
+            target.write_text('controlled fixture')
+            self.make_test_source('import errno\n'
+                'with self.assertRaises(OSError) as denied: open(' + repr(str(target)) + ').read()\n'
+                'self.assertIn(denied.exception.errno,(errno.EPERM,errno.EACCES))')
+            result = await self.workspace.run('python_test')
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(target.read_text(), 'controlled fixture')
+
     async def test_output_is_bounded_and_source_modification_fails(self):
         self.make_test_source('import sys\nprint("x"*200000,flush=True)\nsys.stdout.buffer.write(b"\\xff"*100000)')
         result = await self.workspace.run('python_test')
