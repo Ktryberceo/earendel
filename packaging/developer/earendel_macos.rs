@@ -1,0 +1,317 @@
+//! General AppKit canvas for model-written applications, without external crates.
+//! macOS arm64 only. Main-thread callbacks, top-left coordinates, 60 Hz timer.
+//! Closing the window or pressing Escape stops `run`; no gameplay is supplied.
+//! ABI source: docs/skills/developer-project/macos-rust-reference.md.
+#![allow(dead_code)]
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+compile_error!("earendel_macos currently supports macOS arm64 only");
+
+use std::cell::{Cell, RefCell};
+use std::ffi::{c_char, c_void, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Instant;
+
+type Id = *mut c_void;
+type Sel = *mut c_void;
+type Imp = unsafe extern "C" fn();
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Point { x: f64, y: f64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Size { width: f64, height: f64 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect { origin: Point, size: Size }
+
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_getClass(name: *const c_char) -> Id;
+    fn sel_registerName(name: *const c_char) -> Sel;
+    fn objc_allocateClassPair(parent: Id, name: *const c_char, extra: usize) -> Id;
+    fn objc_registerClassPair(class: Id);
+    fn objc_disposeClassPair(class: Id);
+    fn class_addMethod(class: Id, name: Sel, imp: Imp, types: *const c_char) -> bool;
+    fn class_addIvar(class: Id, name: *const c_char, size: usize, alignment: u8, types: *const c_char) -> bool;
+    fn object_setInstanceVariable(object: Id, name: *const c_char, value: *mut c_void) -> Id;
+    fn object_getInstanceVariable(object: Id, name: *const c_char, out: *mut *mut c_void) -> Id;
+    fn objc_msgSend();
+}
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    fn NSRectFill(rect: Rect);
+    static NSFontAttributeName: Id;
+    static NSForegroundColorAttributeName: Id;
+}
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {}
+
+/// Physical ANSI W/A/S/D/R keys and layout-independent arrows, space, Escape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key { Up, Down, Left, Right, W, A, S, D, Space, R, Escape }
+
+#[derive(Debug, Clone, Copy)]
+pub struct Color { pub r: f64, pub g: f64, pub b: f64, pub a: f64 }
+impl Color {
+    pub const fn rgb(r: f64, g: f64, b: f64) -> Self { Self { r, g, b, a: 1.0 } }
+    pub const fn rgba(r: f64, g: f64, b: f64, a: f64) -> Self { Self { r, g, b, a } }
+}
+
+/// Draw only inside `Application::render`; coordinates start at the top left.
+pub struct Canvas { pub width: f64, pub height: f64 }
+impl Canvas {
+    pub fn clear(&self, color: Color) { self.rect(0.0, 0.0, self.width, self.height, color); }
+    pub fn rect(&self, x: f64, y: f64, width: f64, height: f64, color: Color) {
+        if ![x, y, width, height].iter().all(|n| n.is_finite()) || width < 0.0 || height < 0.0 { return; }
+        unsafe {
+            let native = native_color(color);
+            send_void(native, b"set\0");
+            NSRectFill(Rect { origin: Point { x, y }, size: Size { width, height } });
+        }
+    }
+    pub fn text(&self, x: f64, y: f64, size: f64, value: &str, color: Color) {
+        if ![x, y, size].iter().all(|n| n.is_finite()) || size <= 0.0 { return; }
+        unsafe {
+            let string = Owned(native_string(value));
+            if string.0.is_null() { return; }
+            let font_send: unsafe extern "C" fn(Id, Sel, f64) -> Id = std::mem::transmute(objc_msgSend as *const ());
+            let font = font_send(class(b"NSFont\0"), selector(b"systemFontOfSize:\0"), size);
+            let objects = [font, native_color(color)];
+            let keys = [NSFontAttributeName, NSForegroundColorAttributeName];
+            let dictionary_send: unsafe extern "C" fn(Id, Sel, *const Id, *const Id, usize) -> Id =
+                std::mem::transmute(objc_msgSend as *const ());
+            let attrs = dictionary_send(class(b"NSDictionary\0"), selector(b"dictionaryWithObjects:forKeys:count:\0"),
+                                        objects.as_ptr(), keys.as_ptr(), objects.len());
+            let draw: unsafe extern "C" fn(Id, Sel, Point, Id) = std::mem::transmute(objc_msgSend as *const ());
+            draw(string.0, selector(b"drawAtPoint:withAttributes:\0"), Point { x, y }, attrs);
+        }
+    }
+}
+
+/// Application logic and tests belong to the caller. No game/state is built in.
+pub trait Application {
+    fn tick(&mut self, _elapsed_seconds: f64) {}
+    fn render(&mut self, canvas: &Canvas);
+    fn key(&mut self, _key: Key) {}
+}
+
+unsafe fn selector(value: &[u8]) -> Sel { sel_registerName(value.as_ptr().cast()) }
+unsafe fn class(value: &[u8]) -> Id { objc_getClass(value.as_ptr().cast()) }
+unsafe fn send_id(object: Id, method: &[u8]) -> Id {
+    let send: unsafe extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    send(object, selector(method))
+}
+unsafe fn send_void(object: Id, method: &[u8]) {
+    let send: unsafe extern "C" fn(Id, Sel) = std::mem::transmute(objc_msgSend as *const ());
+    send(object, selector(method));
+}
+unsafe fn send_object(object: Id, method: &[u8], argument: Id) {
+    let send: unsafe extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
+    send(object, selector(method), argument);
+}
+unsafe fn send_boolean(object: Id, method: &[u8], argument: bool) {
+    let send: unsafe extern "C" fn(Id, Sel, bool) = std::mem::transmute(objc_msgSend as *const ());
+    send(object, selector(method), argument);
+}
+unsafe fn native_string(value: &str) -> Id {
+    let clean = value.replace('\0', "\u{fffd}");
+    let bytes = match CString::new(clean) { Ok(bytes) => bytes, Err(_) => return ptr::null_mut() };
+    let send: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    send(send_id(class(b"NSString\0"), b"alloc\0"), selector(b"initWithUTF8String:\0"), bytes.as_ptr())
+}
+fn component(value: f64) -> f64 { if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 } }
+unsafe fn native_color(color: Color) -> Id {
+    let send: unsafe extern "C" fn(Id, Sel, f64, f64, f64, f64) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    send(class(b"NSColor\0"), selector(b"colorWithCalibratedRed:green:blue:alpha:\0"),
+         component(color.r), component(color.g), component(color.b), component(color.a))
+}
+
+struct Owned(Id);
+impl Drop for Owned { fn drop(&mut self) { unsafe { send_void(self.0, b"release\0"); } } }
+struct Pool(Id);
+impl Pool { unsafe fn new() -> Self { Self(send_id(send_id(class(b"NSAutoreleasePool\0"), b"alloc\0"), b"init\0")) } }
+impl Drop for Pool { fn drop(&mut self) { unsafe { send_void(self.0, b"drain\0"); } } }
+struct Timer(Id);
+impl Drop for Timer { fn drop(&mut self) { unsafe { send_void(self.0, b"invalidate\0"); send_void(self.0, b"release\0"); } } }
+struct Binding { view: Id, window: Id }
+impl Drop for Binding {
+    fn drop(&mut self) { unsafe {
+        send_object(self.window, b"setDelegate:\0", ptr::null_mut());
+        object_setInstanceVariable(self.view, b"earendelState\0".as_ptr().cast(), ptr::null_mut());
+        send_object(self.window, b"setContentView:\0", ptr::null_mut());
+        send_void(self.window, b"close\0");
+    } }
+}
+struct State { application: RefCell<Box<dyn Application>>, app: Id, window: Id,
+               previous_tick: Cell<Instant>, failed: Cell<bool> }
+unsafe fn state<'a>(view: Id) -> Option<&'a State> {
+    let mut pointer = ptr::null_mut();
+    object_getInstanceVariable(view, b"earendelState\0".as_ptr().cast(), &mut pointer);
+    (pointer as *const State).as_ref()
+}
+unsafe fn stop(app: Id, sender: Id) {
+    send_object(app, b"stop:\0", sender);
+    // A timer callback may stop while NSApplication is waiting for an event.
+    // Wake its own queue; never synthesize or post events to another app.
+    let make: unsafe extern "C" fn(Id, Sel, usize, Point, usize, f64, isize, Id, i16, isize, isize) -> Id =
+        std::mem::transmute(objc_msgSend as *const ());
+    let event = make(class(b"NSEvent\0"), selector(b"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:\0"),
+                     15, Point { x: 0.0, y: 0.0 }, 0, 0.0, 0, ptr::null_mut(), 0, 0, 0);
+    if !event.is_null() {
+        let post: unsafe extern "C" fn(Id, Sel, Id, bool) = std::mem::transmute(objc_msgSend as *const ());
+        post(app, selector(b"postEvent:atStart:\0"), event, true);
+    }
+}
+unsafe fn guarded(view: Id, operation: impl FnOnce(&State)) {
+    let _pool = Pool::new();
+    if let Some(state) = state(view) {
+        if catch_unwind(AssertUnwindSafe(|| operation(state))).is_err() {
+            state.failed.set(true);
+            stop(state.app, view);
+        }
+    }
+}
+unsafe extern "C" fn yes(_view: Id, _method: Sel) -> bool { true }
+unsafe extern "C" fn draw(view: Id, _method: Sel, _dirty: Rect) {
+    guarded(view, |state| {
+        let bounds: unsafe extern "C" fn(Id, Sel) -> Rect = std::mem::transmute(objc_msgSend as *const ());
+        let rect = bounds(view, selector(b"bounds\0"));
+        if let Ok(mut app) = state.application.try_borrow_mut() {
+            app.render(&Canvas { width: rect.size.width, height: rect.size.height });
+        }
+    });
+}
+unsafe extern "C" fn tick(view: Id, _method: Sel, _timer: Id) {
+    guarded(view, |state| {
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(state.previous_tick.replace(now)).as_secs_f64().min(0.25);
+        if let Ok(mut app) = state.application.try_borrow_mut() { app.tick(elapsed); }
+        send_boolean(view, b"setNeedsDisplay:\0", true);
+    });
+}
+fn key_for_code(code: u16) -> Option<Key> {
+    match code {
+        0x7e => Some(Key::Up), 0x7d => Some(Key::Down), 0x7b => Some(Key::Left), 0x7c => Some(Key::Right),
+        0x0d => Some(Key::W), 0x00 => Some(Key::A), 0x01 => Some(Key::S), 0x02 => Some(Key::D),
+        0x31 => Some(Key::Space), 0x0f => Some(Key::R), 0x35 => Some(Key::Escape), _ => None,
+    }
+}
+unsafe extern "C" fn key_down(view: Id, _method: Sel, event: Id) {
+    guarded(view, |state| {
+        let get: unsafe extern "C" fn(Id, Sel) -> u16 = std::mem::transmute(objc_msgSend as *const ());
+        if let Some(key) = key_for_code(get(event, selector(b"keyCode\0"))) {
+            if let Ok(mut app) = state.application.try_borrow_mut() { app.key(key); }
+            if key == Key::Escape { send_object(state.window, b"performClose:\0", view); }
+            send_boolean(view, b"setNeedsDisplay:\0", true);
+        }
+    });
+}
+unsafe extern "C" fn closed(view: Id, _method: Sel, _notification: Id) {
+    if let Some(state) = state(view) { stop(state.app, view); }
+}
+
+static NEXT_CLASS: AtomicUsize = AtomicUsize::new(0);
+static RUNNING: AtomicBool = AtomicBool::new(false);
+struct Running;
+impl Drop for Running { fn drop(&mut self) { RUNNING.store(false, Ordering::Release); } }
+
+unsafe fn view_class() -> Result<Id, String> {
+    let name = CString::new(format!("EarendelCanvas_{}", NEXT_CLASS.fetch_add(1, Ordering::Relaxed)))
+        .map_err(|_| "Invalid native class name")?;
+    let result = objc_allocateClassPair(class(b"NSView\0"), name.as_ptr(), 0);
+    if result.is_null() { return Err("Cannot allocate native view class".into()); }
+    let added = class_addIvar(result, b"earendelState\0".as_ptr().cast(), std::mem::size_of::<*mut State>(),
+                             3, b"^v\0".as_ptr().cast())
+        && class_addMethod(result, selector(b"drawRect:\0"),
+            std::mem::transmute(draw as unsafe extern "C" fn(Id, Sel, Rect)), b"v@:{CGRect={CGPoint=dd}{CGSize=dd}}\0".as_ptr().cast())
+        && class_addMethod(result, selector(b"keyDown:\0"),
+            std::mem::transmute(key_down as unsafe extern "C" fn(Id, Sel, Id)), b"v@:@\0".as_ptr().cast())
+        && class_addMethod(result, selector(b"acceptsFirstResponder\0"),
+            std::mem::transmute(yes as unsafe extern "C" fn(Id, Sel) -> bool), b"B@:\0".as_ptr().cast())
+        && class_addMethod(result, selector(b"isFlipped\0"),
+            std::mem::transmute(yes as unsafe extern "C" fn(Id, Sel) -> bool), b"B@:\0".as_ptr().cast())
+        && class_addMethod(result, selector(b"earendelTick:\0"),
+            std::mem::transmute(tick as unsafe extern "C" fn(Id, Sel, Id)), b"v@:@\0".as_ptr().cast())
+        && class_addMethod(result, selector(b"windowWillClose:\0"),
+            std::mem::transmute(closed as unsafe extern "C" fn(Id, Sel, Id)), b"v@:@\0".as_ptr().cast());
+    if !added { objc_disposeClassPair(result); return Err("Cannot register native view methods".into()); }
+    objc_registerClassPair(result);
+    Ok(result)
+}
+
+/// Opens a resizable AppKit window and returns after close/Escape.
+/// Run on the main thread. Callback panic returns Err without crossing the FFI.
+/// This starts an event loop; actual rendering/input still require native proof.
+pub fn run(title: &str, width: f64, height: f64, application: impl Application + 'static) -> Result<(), String> {
+    if !width.is_finite() || !height.is_finite() || !(64.0..=8192.0).contains(&width)
+        || !(64.0..=8192.0).contains(&height) || title.len() > 4096 {
+        return Err("Invalid window dimensions or title".into());
+    }
+    unsafe {
+        let main_thread: unsafe extern "C" fn(Id, Sel) -> bool = std::mem::transmute(objc_msgSend as *const ());
+        if !main_thread(class(b"NSThread\0"), selector(b"isMainThread\0")) {
+            return Err("AppKit must run on the main thread".into());
+        }
+        if RUNNING.swap(true, Ordering::AcqRel) { return Err("An AppKit application is already running".into()); }
+        let _running = Running;
+        let _pool = Pool::new();
+        for name in [b"NSApplication\0".as_slice(), b"NSWindow\0", b"NSView\0", b"NSTimer\0", b"NSString\0",
+                     b"NSFont\0", b"NSColor\0", b"NSDictionary\0", b"NSAutoreleasePool\0", b"NSEvent\0"] {
+            if class(name).is_null() { return Err("Required AppKit/Foundation class is unavailable".into()); }
+        }
+        let app = send_id(class(b"NSApplication\0"), b"sharedApplication\0");
+        if app.is_null() { return Err("Cannot initialize NSApplication".into()); }
+        let policy: unsafe extern "C" fn(Id, Sel, isize) -> bool = std::mem::transmute(objc_msgSend as *const ());
+        if !policy(app, selector(b"setActivationPolicy:\0"), 0) { return Err("Cannot activate native application".into()); }
+        let frame = Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width, height } };
+        let init_window: unsafe extern "C" fn(Id, Sel, Rect, usize, usize, bool) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        let window = Owned(init_window(send_id(class(b"NSWindow\0"), b"alloc\0"),
+            selector(b"initWithContentRect:styleMask:backing:defer:\0"), frame, 1 | 2 | 8, 2, false));
+        if window.0.is_null() { return Err("Cannot create native window".into()); }
+        send_boolean(window.0, b"setReleasedWhenClosed:\0", false);
+        let init_view: unsafe extern "C" fn(Id, Sel, Rect) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let view = Owned(init_view(send_id(view_class()?, b"alloc\0"), selector(b"initWithFrame:\0"), frame));
+        if view.0.is_null() { return Err("Cannot create native canvas".into()); }
+        let state = Box::new(State { application: RefCell::new(Box::new(application)), app, window: window.0,
+                                    previous_tick: Cell::new(Instant::now()), failed: Cell::new(false) });
+        if object_setInstanceVariable(view.0, b"earendelState\0".as_ptr().cast(),
+            (&*state as *const State).cast_mut().cast()).is_null() {
+            return Err("Cannot attach application state".into());
+        }
+        let _binding = Binding { view: view.0, window: window.0 };
+        let label = Owned(native_string(title));
+        if label.0.is_null() { return Err("Cannot create window title".into()); }
+        send_object(window.0, b"setTitle:\0", label.0);
+        send_object(window.0, b"setContentView:\0", view.0);
+        send_object(window.0, b"setDelegate:\0", view.0);
+        send_void(window.0, b"center\0");
+        let create_timer: unsafe extern "C" fn(Id, Sel, f64, Id, Sel, Id, bool) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        let timer = create_timer(class(b"NSTimer\0"), selector(b"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:\0"),
+                                 1.0 / 60.0, view.0, selector(b"earendelTick:\0"), ptr::null_mut(), true);
+        if timer.is_null() { return Err("Cannot schedule application timer".into()); }
+        let _timer = Timer(send_id(timer, b"retain\0"));
+        send_object(window.0, b"makeKeyAndOrderFront:\0", ptr::null_mut());
+        let focus: unsafe extern "C" fn(Id, Sel, Id) -> bool = std::mem::transmute(objc_msgSend as *const ());
+        if !focus(window.0, selector(b"makeFirstResponder:\0"), view.0) { return Err("Cannot focus native canvas".into()); }
+        send_boolean(app, b"activateIgnoringOtherApps:\0", true);
+        send_void(app, b"run\0");
+        if state.failed.get() { Err("Application callback panicked".into()) } else { Ok(()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn arm64_geometry_layout() { assert_eq!(std::mem::size_of::<Rect>(), 32); assert_eq!(std::mem::align_of::<Rect>(), 8); }
+    #[test] fn known_physical_keys() { assert_eq!(key_for_code(0x7e), Some(Key::Up)); assert_eq!(key_for_code(0x0d), Some(Key::W)); assert_eq!(key_for_code(0xffff), None); }
+    #[test] fn colors_are_finite_and_bounded() { assert_eq!(component(f64::NAN), 0.0); assert_eq!(component(-2.0), 0.0); assert_eq!(component(3.0), 1.0); }
+    struct Empty;
+    impl Application for Empty { fn render(&mut self, _: &Canvas) {} }
+    #[test] fn invalid_dimensions_fail_before_appkit() { assert!(run("Fixture", f64::NAN, 400.0, Empty).is_err()); }
+}
