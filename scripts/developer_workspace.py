@@ -90,6 +90,7 @@ class Workspace:
         self._running = False
         self._history = {}
         self._verified = {}
+        self._packaged_app = None
         self._probe_cache = set()
         self._sdk = None
         self._node_isolation_supported = False
@@ -275,6 +276,7 @@ class Workspace:
                 self._history.setdefault(relative_path, []).append(None)
             self._atomic(relative_path, payload)
             self._verified.clear()
+            self._packaged_app = None
             return {'path': relative_path, 'bytes': len(payload), 'sha256': _digest(payload)}
 
     def rollback_file(self, relative_path):
@@ -302,6 +304,7 @@ class Workspace:
                 self._atomic(relative_path, payload)
             versions.pop()
             self._verified.clear()
+            self._packaged_app = None
             return {'rolled_back': True}
 
     def prerequisites(self):
@@ -380,16 +383,42 @@ class Workspace:
                 *argv, cwd=self.root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 start_new_session=True, preexec_fn=limits)
             async def drain(stream):
+                head = bytearray()
                 tail = bytearray()
+                seen = 0
+                half = MAX_OUTPUT_BYTES // 2
                 while True:
                     chunk = await stream.read(8192)
                     if not chunk:
                         break
+                    seen += len(chunk)
+                    head.extend(chunk[:max(0, half - len(head))])
                     tail.extend(chunk)
-                    if len(tail) > MAX_OUTPUT_BYTES:
-                        del tail[:-MAX_OUTPUT_BYTES]
-                decoded = bytes(tail).decode('utf-8', 'replace')
-                return decoded.encode('utf-8')[-MAX_OUTPUT_BYTES:].decode('utf-8', 'ignore')
+                    if len(tail) > half:
+                        del tail[:-half]
+                if seen <= MAX_OUTPUT_BYTES:
+                    overlap = max(0, len(head) + len(tail) - seen)
+                    decoded = (bytes(head) + bytes(tail[overlap:])).decode('utf-8', 'replace')
+                    if len(decoded.encode('utf-8')) <= MAX_OUTPUT_BYTES:
+                        return decoded
+                # Reserve space for the omission count and retain both ends.
+                # Invalid UTF-8 may expand on replacement; trim original bytes
+                # until each decoded end fits its share of the output budget.
+                budget = (MAX_OUTPUT_BYTES - 128) // 2
+                def piece(raw, first):
+                    raw = bytes(raw)
+                    while True:
+                        decoded = raw.decode('utf-8', 'replace')
+                        excess = len(decoded.encode('utf-8')) - budget
+                        if excess <= 0:
+                            return raw, decoded
+                        remove = max(1, (excess + 2) // 3)
+                        raw = raw[:-remove] if first else raw[remove:]
+                first, first_text = piece(head, True)
+                last, last_text = piece(tail, False)
+                omitted = seen - len(first) - len(last)
+                marker = '\n[... ' + str(omitted) + ' bytes omitted ...]\n'
+                return first_text + marker + last_text
             drains = [asyncio.create_task(drain(process.stdout)), asyncio.create_task(drain(process.stderr))]
             async def direct_exit():
                 # asyncio Process.wait can await pipe EOF held by descendants.
@@ -533,6 +562,10 @@ class Workspace:
         if profile in ('launch_gui', 'launch_cli'):
             if path:
                 raise WorkspaceError('profile_path_forbidden')
+            if profile == 'launch_gui' and self._packaged_app:
+                self._check_artifact(self._packaged_app['info'])
+                self._check_artifact(self._packaged_app['executable'])
+                return [[str(self.root / self._packaged_app['executable'])]], []
             self._check_artifact('build/app')
             return [[str(build / 'app')]], []
         raise WorkspaceError('unknown_profile')
@@ -580,7 +613,8 @@ class Workspace:
                         if candidate_path in (binary, info):
                             self._check_artifact(candidate_path)
             plist = plistlib.dumps({'CFBundleName': name, 'CFBundleDisplayName': name,
-                'CFBundleExecutable': name, 'CFBundleIdentifier': 'org.earendel.project.' + _digest(name.encode())[:16],
+                'CFBundleExecutable': name, 'CFBundleIdentifier': 'org.earendel.project.' +
+                    _digest(json.dumps([str(self.root), name], separators=(',', ':')).encode())[:16],
                 'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0',
                 'LSMinimumSystemVersion': '11.0', 'NSHighResolutionCapable': True})
             self._atomic(binary, payload, internal=True, mode=0o755)
@@ -588,6 +622,7 @@ class Workspace:
             self._record_artifact(binary)
             self._verified[info] = {'path': info, 'bytes': len(plist), 'sha256': _digest(plist),
                                     'kind': 'artifact', 'executable': False}
+            self._packaged_app = {'executable': binary, 'info': info}
             rows = [dict(self._verified[path]) for path in (binary, info)]
             digest = _digest(json.dumps(rows, sort_keys=True, separators=(',', ':')).encode())
             return {'path': relative, 'executable': binary, 'bytes': sum(row['bytes'] for row in rows),

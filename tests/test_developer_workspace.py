@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import signal
 import stat
 import sys
@@ -192,6 +193,25 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['ok'])
         self.assertEqual(result['reason'], 'sources_changed')
 
+    async def test_large_output_preserves_first_error_and_final_diagnostic_with_byte_count(self):
+        start, end = 'EAR_FIRST_UNRESOLVED_IMPORT', 'EAR_FINAL_DIAGNOSTIC'
+        payload = start + '\n' + 'x' * 100000 + '\n' + end
+        self.make_test_source('import sys\npayload=' + repr(start + '\n') + '+"x"*100000+' + repr('\n' + end) +
+                              '\nsys.stdout.write(payload);sys.stdout.flush()\nsys.stderr.write(payload);sys.stderr.flush()')
+        result = await self.workspace.run('python_test')
+        self.assertTrue(result['ok'], result)
+        for channel in ('stdout', 'stderr'):
+            text = result[channel]
+            self.assertIn(start, text)
+            self.assertIn(end, text)
+            self.assertLessEqual(len(text.encode('utf-8')), MAX_OUTPUT_BYTES)
+            match = re.search(r'\n\[\.\.\. (\d+) bytes omitted \.\.\.\]\n', text)
+            self.assertIsNotNone(match)
+            self.assertGreater(int(match.group(1)), 0)
+            if channel == 'stdout':
+                retained = text[:match.start()] + text[match.end():]
+                self.assertEqual(len(payload.encode('utf-8')), len(retained.encode('utf-8')) + int(match.group(1)))
+
     async def test_timeout_cancel_and_following_success_clean_process_group(self):
         self.make_test_source('import time\ntime.sleep(60)')
         event = asyncio.Event()
@@ -227,6 +247,42 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['ok'], result)
         self.assertFalse(result['timed_out'])
 
+    async def test_node_detached_posix_spawn_is_denied_with_no_surviving_child(self):
+        if not self.workspace._tools['node'] or not self.workspace._node_isolation_supported:
+            self.skipTest('Node test-isolation=none required')
+        self.workspace.write_file('escape.test.cjs', '''const test=require('node:test');
+const assert=require('node:assert/strict');const fs=require('node:fs');const {spawn}=require('node:child_process');
+test('detached child denied',async()=>{
+ let error;
+ try{const child=spawn(process.execPath,['-e','require("node:fs").writeFileSync("build/escaped-node.txt","owned probe")'],{detached:true,stdio:'ignore'});
+  error=await new Promise((resolve,reject)=>{child.once('error',resolve);child.once('exit',()=>reject(new Error('spawn unexpectedly permitted')));});}
+ catch(caught){error=caught;}
+ assert.ok(['EPERM','EACCES'].includes(error.code));assert.equal(fs.existsSync('build/escaped-node.txt'),false);
+});\n''')
+        result = await self.workspace.run('node_test', timeout=5)
+        self.assertTrue(result['ok'], result)
+        self.assertFalse((self.root / 'build/escaped-node.txt').exists())
+
+    async def test_rust_command_spawn_is_denied(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc required')
+        self.workspace.write_file('main.rs', '''fn main(){
+ if std::env::args().nth(1).as_deref()==Some("owned-child"){
+  std::fs::write("build/escaped-rust.txt","owned probe").unwrap();return;
+ }
+ let outcome=std::process::Command::new(std::env::current_exe().unwrap()).arg("owned-child")
+  .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+ match outcome {Err(error)=>assert!(matches!(error.raw_os_error(),Some(1)|Some(13))),
+  Ok(mut child)=>{let _=child.wait();panic!("spawn unexpectedly permitted");}}
+ println!("SPAWN_DENIED");
+}\n''')
+        result = await self.workspace.run('rust_build')
+        self.assertTrue(result['ok'], result)
+        result = await self.workspace.run('launch_cli', timeout=5)
+        self.assertTrue(result['ok'], result)
+        self.assertIn('SPAWN_DENIED', result['stdout'])
+        self.assertFalse((self.root / 'build/escaped-rust.txt').exists())
+
     async def test_compiler_setcontrol_does_not_block_setsid_and_cargo_is_closed(self):
         # Empirical macOS limitation: setcontrol is NOT a setsid prohibition.
         private = self.root / '.earendel-tmp' / 'owned-compiler-probe'
@@ -256,6 +312,11 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
         packaged = self.workspace.package_app('Progetto')
         self.assertGreater(packaged['bytes'], 10000)
         self.assertEqual(self.workspace.package_app('Progetto'), packaged)
+        self.assertEqual(self.workspace._commands('launch_gui', '')[0], [[str(self.workspace.root / packaged['executable'])]])
+        self.assertEqual(self.workspace._commands('launch_cli', '')[0], [[str(self.workspace.root / 'build/app')]])
+        gui_launch = await self.workspace.run('launch_gui')
+        self.assertTrue(gui_launch['ok'], gui_launch)
+        self.assertIn('real executable', gui_launch['stdout'])
         with zipfile.ZipFile(io.BytesIO(self.workspace.export_zip())) as archive:
             info = plistlib.loads(archive.read('build/Progetto.app/Contents/Info.plist'))
             self.assertEqual(info['CFBundleExecutable'], 'Progetto')
@@ -268,9 +329,31 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(WorkspaceError, 'unverified_app_content'):
             self.workspace.package_app()
         extra.unlink()
+        info_path = self.root / 'build/Progetto.app/Contents/Info.plist'
+        previous_info = info_path.read_bytes()
+        info_path.write_bytes(b'changed')
+        with patch.object(self.workspace, '_execute', AsyncMock()) as execute:
+            result = await self.workspace.run('launch_gui')
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['reason'], 'artifact_changed')
+            execute.assert_not_awaited()
+        info_path.write_bytes(previous_info)
         (self.root / packaged['executable']).write_bytes(b'changed')
         with self.assertRaisesRegex(WorkspaceError, 'artifact_changed'):
             self.workspace.export_zip()
+
+    async def test_bundle_identifier_distinguishes_workspace_roots(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc required')
+        identifiers = []
+        for index in range(2):
+            workspace = Workspace(Path(self.temp.name) / f'project-{index}')
+            workspace.write_file('main.rs', 'fn main(){}')
+            self.assertTrue((await workspace.run('rust_build'))['ok'])
+            workspace.package_app()
+            info = plistlib.loads((workspace.root / 'build/Progetto.app/Contents/Info.plist').read_bytes())
+            identifiers.append(info['CFBundleIdentifier'])
+        self.assertNotEqual(*identifiers)
 
     async def test_restricted_native_path_discovers_real_rustc_and_builds(self):
         launcher = Path.home() / '.cargo/bin/rustc'
@@ -297,6 +380,20 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
             '#[link(name="Foundation",kind="framework")] extern "C" {}\nfn main() {}\n')
         result = await self.workspace.run('rust_build')
         self.assertTrue(result['ok'], result)
+
+    async def test_general_canvas_fixture_compiles_and_logic_tests_run_without_gui(self):
+        if not self.workspace._tools['rustc'] or platform.machine() != 'arm64':
+            self.skipTest('macOS arm64 rustc required')
+        repository = Path(__file__).resolve().parents[1]
+        self.workspace.write_file('earendel_macos.rs', (repository / 'packaging/developer/earendel_macos.rs').read_text())
+        self.workspace.write_file('main.rs', (repository / 'tests/fixtures/developer-gui/main.rs').read_text())
+        result = await self.workspace.run('rust_test')
+        self.assertTrue(result['ok'], result)
+        self.assertIn('fixture_state_changes_only_on_space', result['stdout'])
+        result = await self.workspace.run('rust_build')
+        self.assertTrue(result['ok'], result)
+        package = self.workspace.package_app('Canvas Fixture')
+        self.assertTrue((self.root / package['executable']).is_file())
 
     async def test_cargo_closed_and_node_test_profiles(self):
         if not self.workspace._tools['cargo'] or not self.workspace._tools['node']:
