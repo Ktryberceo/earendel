@@ -95,6 +95,17 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(metrics['eval_count'], 35)
                 self.assertEqual(metrics['total_duration'], 500)
 
+    async def test_optional_edit_plan_streams_without_full_source_or_provider_changes(self):
+        plan = {'files': [], 'edits': [{'path': 'main.rs', 'before_sha256': 'a'*64,
+            'old': 'fn broken()', 'new': 'fn repaired()'}], 'checks': [], 'finish': True, 'summary': 'repair'}
+        body = record(json.dumps(plan)[:20]) + record(json.dumps(plan)[20:], done=True)
+        async with server_for(wire(body, 'chunked')) as (port, received, _, _):
+            actual, _ = await generate_plan(MODEL, [], port=port)
+        self.assertEqual(actual, plan)
+        self.assertEqual(received[0][1]['options'], {'temperature': 0, 'num_ctx': 32768})
+        self.assertIs(received[0][1]['think'], False)
+        self.assertEqual(received[0][1]['format'], PLAN_SCHEMA)
+
     async def test_complete_json_without_done_never_returns_plan(self):
         async with server_for(wire(record(json.dumps(PLAN)), 'eof')) as (port, *_):
             with self.assertRaisesRegex(ValueError, '^local_model_incomplete$'):
@@ -178,6 +189,16 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(metrics['thinkingbytes'], len('secret thought'))
                 self.assertIsNotNone(metrics['firstcontent_ms'])
                 self.assertNotIn('secret thought', str(caught.exception) + json.dumps(metrics))
+
+    async def test_outer_owner_timeout_preserves_partial_counts_in_cancellation_cause(self):
+        payload = b'HTTP/1.1 200 OK\r\n\r\n' + record('{')
+        async with server_for(payload, stall=True) as (port, _, closed, _):
+            with self.assertRaises(TimeoutError) as caught:
+                async with asyncio.timeout(0.1):
+                    await generate_plan(MODEL, [], port=port, timeout=5)
+            await asyncio.wait_for(closed.wait(), 2)
+        self.assertEqual(caught.exception.__cause__.metrics['outputbytes'], 1)
+        self.assertIsNotNone(caught.exception.__cause__.metrics['firstcontent_ms'])
 
     async def test_cancellation_after_partial_output_closes_socket_no_plan(self):
         payload = b'HTTP/1.1 200 OK\r\n\r\n' + record('{')

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import time
+import unicodedata
 
 MAX_ROUNDS = 12
 GENERATION_LIMIT_S = 420
@@ -25,6 +26,13 @@ PLAN_SCHEMA = {
             'type': 'object', 'additionalProperties': False,
             'required': ['path', 'content'], 'properties': {
                 'path': {'type': 'string'}, 'content': {'type': 'string'}}}},
+        'edits': {'type': 'array', 'maxItems': 32, 'items': {
+            'type': 'object', 'additionalProperties': False,
+            'required': ['path', 'before_sha256', 'old', 'new'], 'properties': {
+                'path': {'type': 'string', 'minLength': 1, 'maxLength': 240},
+                'before_sha256': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'},
+                'old': {'type': 'string', 'minLength': 1, 'maxLength': 131072},
+                'new': {'type': 'string', 'maxLength': 131072}}}},
         'checks': {'type': 'array', 'maxItems': 8, 'items': {
             'type': 'object', 'additionalProperties': False,
             'required': ['profile', 'path'], 'properties': {
@@ -39,6 +47,11 @@ Source paths are relative to the granted workspace. Never use external files,
 network dependencies, installation, raw shell commands or cloud services.
 Use the selected existing local runtime. You may repair files after actual
 compiler/test feedback; finish is only a request to verify, not a success claim.
+For small repairs prefer optional edits instead of repeating complete files:
+{path,before_sha256,old,new}. Use the exact observed source_sha256 for that file;
+old must be nonempty literal source occurring exactly once. No regex or shell.
+At most one edit per file per plan; never include that path in files too.
+Edits only change existing application files, never the immutable host tool.
 Rust: write main.rs with runnable code and real unit tests; stdlib only unless
 the user project already has offline dependencies. For a new Rust project use
 root main.rs, no Cargo.toml, external crates or build.rs. For a new graphical macOS
@@ -46,6 +59,9 @@ project, use the supplied earendel_macos module through its complete public API;
 do not recreate Objective-C bindings or change the host support file. Implement
 the actual application logic, rendering, keyboard controls and behavior tests.
 Do not replace a graphical Rust application with HTML or a terminal program.
+Canvas drawing/render requires the native GUI callback with an AppKit context.
+Never invoke drawing or render from CLI unit tests. Test actual logic/tick/key
+without drawing; native rendering and input observation are separate checks.
 Python backend: stdlib HTTP server binding 127.0.0.1 and unittest tests. Node
 frontend: complete HTML/CSS/JS, accessible controls and node:test tests; real
 local API integration when requested, no invented successful responses.
@@ -62,8 +78,13 @@ source snapshot and feedback, preserving existing unrelated files.
 '''
 
 
+def _path_key(path):
+    return unicodedata.normalize('NFC', path).casefold()
+
+
 def validate_plan(value):
-    if not isinstance(value, dict) or set(value) != {'files', 'checks', 'finish', 'summary'}:
+    required = {'files', 'checks', 'finish', 'summary'}
+    if not isinstance(value, dict) or not required <= set(value) <= required | {'edits'}:
         raise ValueError('invalid_plan')
     if type(value['finish']) is not bool or not isinstance(value['summary'], str) or len(value['summary']) > 2000:
         raise ValueError('invalid_plan')
@@ -74,9 +95,22 @@ def validate_plan(value):
     for item in files:
         if (not isinstance(item, dict) or set(item) != {'path', 'content'}
                 or not isinstance(item['path'], str) or not isinstance(item['content'], str)
-                or item['path'] in seen or len(item['content'].encode()) > 128 * 1024):
+                or _path_key(item['path']) in seen or len(item['content'].encode()) > 128 * 1024):
             raise ValueError('invalid_plan')
-        seen.add(item['path'])
+        seen.add(_path_key(item['path']))
+    edits = value.get('edits', [])
+    if not isinstance(edits, list) or len(edits) > 32:
+        raise ValueError('invalid_plan')
+    for item in edits:
+        if (not isinstance(item, dict) or set(item) != {'path', 'before_sha256', 'old', 'new'}
+                or not isinstance(item['path'], str) or not item['path'] or len(item['path']) > 240
+                or _path_key(item['path']) in seen
+                or not isinstance(item['before_sha256'], str) or not re.fullmatch(r'[0-9a-f]{64}', item['before_sha256'])
+                or not isinstance(item['old'], str) or not item['old']
+                or not isinstance(item['new'], str)
+                or len(item['old'].encode()) > 128 * 1024 or len(item['new'].encode()) > 128 * 1024):
+            raise ValueError('invalid_plan')
+        seen.add(_path_key(item['path']))
     for item in checks:
         if (not isinstance(item, dict) or set(item) != {'profile', 'path'}
                 or not isinstance(item['profile'], str) or item['profile'] not in PROFILES or not isinstance(item['path'], str)):
@@ -84,6 +118,79 @@ def validate_plan(value):
     if len(json.dumps(value, ensure_ascii=False).encode()) > MAX_PLAN_BYTES:
         raise ValueError('invalid_plan')
     return value
+
+
+def apply_plan_changes(workspace, plan, support=None):
+    """Preflight exact replacements, then commit using the existing guarded writer."""
+    from developer_workspace import MAX_FILE_BYTES, MAX_FILES, MAX_SOURCE_BYTES
+    validate_plan(plan)
+    # The workspace's reentrant lock prevents another operation on this owner
+    # between hash validation and publication. No await occurs in this batch.
+    with workspace._lock:
+        if workspace._running:
+            raise ValueError('workspace_busy')
+        rows = workspace.list_files()
+        sizes = {row['path']: row['bytes'] for row in rows}
+        existing_case = {_path_key(path): path for path in sizes}
+        changes = [(item['path'], item['content']) for item in plan['files']]
+        for item in plan['files'] + plan.get('edits', []):
+            path = item['path']
+            workspace._parts(path)
+            if support and _path_key(path) == _path_key(support['path']):
+                raise ValueError('host_support_immutable')
+            if _path_key(path) in existing_case and existing_case[_path_key(path)] != path:
+                raise ValueError('project_path_alias')
+        # Reject file/directory collisions and macOS equivalent parent names
+        # before the first write, including collisions between planned files.
+        paths = list(sizes) + [item['path'] for item in plan['files']] + [item['path'] for item in plan.get('edits', [])]
+        file_keys = {_path_key(path) for path in paths}
+        directories = {}
+        for path in paths:
+            parts = path.split('/')
+            for count in range(1, len(parts)):
+                parent = '/'.join(parts[:count])
+                key = _path_key(parent)
+                if key in file_keys:
+                    raise ValueError('project_path_conflict')
+                if key in directories and directories[key] != parent:
+                    raise ValueError('project_path_alias')
+                directories[key] = parent
+        for item in plan.get('edits', []):
+            path = item['path']
+            if path not in sizes:
+                raise ValueError('edit_file_missing')
+            source = workspace.read_file(path)
+            if hashlib.sha256(source.encode()).hexdigest() != item['before_sha256']:
+                raise ValueError('edit_version_mismatch')
+            offset = source.find(item['old'])
+            if offset < 0:
+                raise ValueError('edit_source_missing')
+            if source.find(item['old'], offset + 1) >= 0:
+                raise ValueError('edit_source_ambiguous')
+            updated = source[:offset] + item['new'] + source[offset + len(item['old']):]
+            changes.append((path, updated))
+        for path, content in changes:
+            size = len(content.encode())
+            if size > MAX_FILE_BYTES:
+                raise ValueError('file_too_large')
+            sizes[path] = size
+        if len(sizes) > MAX_FILES or sum(sizes.values()) > MAX_SOURCE_BYTES:
+            raise ValueError('source_limit')
+        written = []
+        try:
+            for path, content in changes:
+                workspace.write_file(path, content)
+                written.append(path)
+        except (OSError, ValueError):
+            failed = False
+            for path in reversed(written):
+                try:
+                    workspace.rollback_file(path)
+                except (OSError, ValueError):
+                    failed = True
+            if failed:
+                raise ValueError('project_update_rollback_failed') from None
+            raise
 
 
 async def _read_http_body(reader, headers):
@@ -261,6 +368,9 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434)
         error = TimeoutError('local_model_timeout')
         error.metrics = snapshot()
         raise error from None
+    except asyncio.CancelledError as error:
+        error.metrics = snapshot()
+        raise
     except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as original:
         error = ValueError('local_model_truncated')
         error.metrics = snapshot()
@@ -385,6 +495,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 feedback.append(bounded)
             context = json.dumps({'request': self.contract['request'], 'runtime': self.contract['runtime'],
                 'role': self.contract['role'], 'source': snapshot, 'last_feedback': feedback,
+                'source_sha256': {path: hashlib.sha256(text.encode()).hexdigest() for path, text in snapshot.items()},
                 'prerequisites': self.workspace.prerequisites(), 'host_support': self.support}, ensure_ascii=False)
             messages = [{'role': 'system', 'content': INSTRUCTION}, {'role': 'user', 'content': context}]
             if len(json.dumps(messages, ensure_ascii=False).encode()) <= CONTEXT_BYTES:
@@ -410,12 +521,22 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 await self.phase('Progetto: genero le modifiche.' if step == 1 else 'Progetto: correggo e verifico.')
                 try:
                     remaining = self.remaining()
+                    if remaining <= 1:
+                        raise TimeoutError('developer_deadline')
+                    generation_timeout = min(GENERATION_LIMIT_S, remaining - 1)
                     # The transport owns its generation timeout and records safe
                     # stream metrics. An identical outer timer would cancel it
                     # before it can report those observations. Keep the outer
                     # guard for the whole job (including injected generators).
-                    async with asyncio.timeout(remaining):
-                        plan, metrics = await self.generator(self.model, self.context(), timeout=min(GENERATION_LIMIT_S, remaining))
+                    try:
+                        async with asyncio.timeout(remaining):
+                            plan, metrics = await self.generator(self.model, self.context(), timeout=generation_timeout)
+                    except TimeoutError as error:
+                        if generation_timeout < GENERATION_LIMIT_S:
+                            limited = TimeoutError('developer_deadline')
+                            limited.metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))
+                            raise limited from error
+                        raise
                     self.remaining()
                     validate_plan(plan)
                 except ValueError as error:
@@ -428,12 +549,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 self.history.append({'step': step, 'phase': 'generation', 'metrics': metrics})
                 self.feedback = []
                 try:
-                    if self.support and any(item['path'] == self.support['path'] for item in plan['files']):
-                        raise ValueError('host_support_immutable')
-                    for item in plan['files']:
-                        self.workspace.write_file(item['path'], item['content'])
+                    apply_plan_changes(self.workspace, plan, self.support)
                 except (OSError, ValueError) as error:
                     self.feedback = [{'ok': False, 'reason': str(error)}]
+                    self.history.append({'step': step, 'phase': 'source', 'ok': False, 'reason': str(error)})
                     continue
                 await self.phase('Progetto: eseguo build e test.')
                 checks = plan['checks'] + self.mandatory_checks()
@@ -474,6 +593,6 @@ This immutable prepared tool contains no game logic or application tests.'''}
         except (TimeoutError, OSError, ValueError) as error:
             reason = str(error) or ('developer_deadline' if time.monotonic() >= self.deadline
                                    else 'local_model_timeout')
-            metrics = getattr(error, 'metrics', {})
+            metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))
             self.history.append({'phase': 'failure', 'ok': False, 'reason': reason, 'metrics': metrics})
             return {'ok': False, 'reason': reason, 'metrics': metrics, 'history': self.history}
