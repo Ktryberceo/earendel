@@ -837,7 +837,12 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       }, true);
       window.fetch = function(input, init) {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
-        if (url.origin === location.origin && url.pathname.includes('/chat/completions')) {
+        const method = String(init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        const stop = method === 'POST' && (
+          url.pathname.startsWith('/api/tasks/stop/') ||
+          (url.pathname.startsWith('/api/tasks/chat/') && url.pathname.endsWith('/stop'))
+        );
+        if (url.origin === location.origin && (url.pathname.includes('/chat/completions') || stop)) {
           const request = new Request(input, init);
           const headers = new Headers(request.headers);
           headers.set('X-Earendel-Window', '\(windowSessionID)');

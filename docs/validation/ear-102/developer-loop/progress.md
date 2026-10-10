@@ -271,3 +271,36 @@ until observed evidence supports changing it. Temperature0/context32768, schema,
 pass, including strict complete plans and counts/hashes without reasoning text.
 Metadata:output/ear-102/developer-loop/thinking-metadata-20261010.json;
 provider semantics:https://docs.ollama.com/capabilities/thinking.
+
+The single-variable Light default-thinking continuation terminates at899.003seconds
+with developer_deadline and no ZIP. Six complete plans were accepted; round5
+compiled, then failed an actual movement test, and round6 introduced integer
+type errors again. Counts/hashes preserve the discarded seventh partial plan.
+The original input1 is byte-identical to the disabled-thinking control (SHA256
+b50ea5681b9c99e1eb0bd00a3cd4e266ea8d4c8613b5586109e1112642e07b37).
+This is evidence of partial compiler repair, not task or native-game success.
+Source inspection also finds tick comparing the frame delta to0.5 although the
+SDK supplies0..0.25: that version would never move in the real callback. Tests
+using tick(0.5) do not establish SDK behavior. Production thinking remains false.
+Evidence:output/ear-102/developer-loop/light-u01-r5-default-thinking-r1/evidence.json.
+
+Commitbf0ae0a adds generic bounded actual Rust compiler-error summaries before
+complete sources. Real compilation with16 warnings puts the first error beyond
+the old excerpt at byte4533;33 build/test errors become17 unique diagnostics,
+16 duplicates and0 omissions. Source/request/raw history remain intact.30 job
+and13 transport tests pass. This helper has not yet proved a real-model repair.
+
+Native source-only request on frozen ae04b37 succeeds with a45-byte .rs artifact
+and exact original content (no terminal newline). Native Cancel then Desktop
+Save passes; retrieved/saved SHA2561d02b5ecc3055031fe7feabda78b8a87277560b443410eb06532ace4b776eeeb
+match, no developer workspace exists. Evidence:native-source-only-r1/evidence.json.
+
+Native Stop during an actual developer generation fails: the UI reports
+“Il progetto appartiene a un’altra finestra.” and the job remains active.
+DEV quit cancels the owned turn successfully; no other app or service is stopped.
+startupScript supplies X-Earendel-Window for completions only, omitting the two
+POST task/chat Stop routes. A scoped same-origin correction adds the header to
+those routes; three executable JS tests cover auth/body/Request preservation
+and no identity leakage to other origins, ports or unrelated/read-only paths.
+Native retest after a separate DEV Swift build remains required.
+Evidence:native-stop-r1/evidence.json. Overall D01 remains open.
