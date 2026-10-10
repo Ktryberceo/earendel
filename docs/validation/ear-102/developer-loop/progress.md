@@ -1278,3 +1278,27 @@ Next fresh original MediumU01 from qualifiedd28, sameFalse/0/32768/420/900/
 27648B and noresume/feedback/source/nativeinheritance, newoutput
 medium-u01-source-creation-fresh-r1-run. Allpriorcampaigns/trials preserved;
 D01 remainsopen and overallFrontend/Backendgoalactive, stable0.1.21 unchanged.
+
+
+Independent Light explicit-thinking final qualification FAIL, source26812f9e
+unchanged. Own6/7 repeated; six independent4PASS2FAIL (vacating tail falsely
+collides and tick0.05 moves immediately), rapid input predicatePASS. Full400
+returns0.025436s but food(7,13) is off-grid and game_over remainsfalse;
+terminalFAIL, subsequent reset not reached. Timer/interval predicates absent
+from source API are UNBOUND, not invented PASS. Original oracles, strict unit
+adapters, campaign bytes and1733-file qualified seal unchanged. Owned probe
+PID=PGID58527 exit101/reaped/group/tmpempty; no inference/GUI/adoption.
+Report /tmp/earendel-ear102-developer-20261010/light-thinking-fresh-r1-audit/report.md
+SHA70687c4874891f3020b93ece9fc641170152a99c6059328d2954b24c8d39355c;
+readoutSHAe29c77439326d7207b703cc966ffd6a14b5edb05325bf22b604fdfff24cbbdb8;
+summarySHAeaa3c653ffd218ffc8c701fcba7a4a9474913c58c4840217d40a3aa40e904b9e.
+
+Fresh original MediumU01 actual dispatch CLI37698/PID=PGID51959, original
+request74f237/context9629B identical to freshLight initial messages, production
+thinkFalse/temp0/ctx32768/420gen/900job unchanged. No source/feedback/review
+inheritance. First three generations buildPASS but own14tests12PASS2FAIL;
+food-growth/speed fixture sets food before Ready key handler resets state.
+This is observed failed verification, not finished gameplay. New read-only
+failure-diagnostic design audit separated from campaign, no external feedback
+injected. D01 remains the sole implementation/next task; D02/D03 remain queued
+and overall Frontend/Backend goal active. No release or stable-app change.
