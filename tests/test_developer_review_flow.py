@@ -60,6 +60,139 @@ class MemoryWorkspace:
 
 
 class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unchanged_actor_disagreement_stops_after_real_checks_without_second_review(self):
+        class VariableOutputWorkspace(MemoryWorkspace):
+            async def run(self, *args, **kwargs):
+                result = await super().run(*args, **kwargs)
+                return {**result, 'stdout': result['stdout'] + '\nelapsed/order fixture ' + str(len(self.checks))}
+        workspace = VariableOutputWorkspace()
+        actors, reviews = [], []
+        disagreement = 'The trace does not follow the admitted implementation; preserve correct source.'
+        async def actor(model, messages, timeout):
+            data = json.loads(messages[1]['content']); actors.append(data)
+            if len(actors) == 1:
+                return plan('fn main() {}'), {}
+            self.assertFalse(data['model_review']['finish'])
+            return plan(summary=disagreement), {}
+        async def reviewer(*args, **kwargs):
+            reviews.append(1)
+            return verdict(False, 'Unverified model concern about ordered state.'), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['reason'], 'review_no_progress')
+        self.assertEqual(result['review_status'], 'concern')
+        self.assertEqual(len(actors), 2)
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(len(workspace.checks), 4)
+        self.assertEqual(workspace.files['main.rs'], 'fn main() {}')
+        checks = [h for h in result['history'] if h['phase'] == 'check']
+        self.assertTrue(all(h['ok'] for h in checks))
+        self.assertEqual(len({h['stdout'] for h in checks}), 4)
+        progress = result['history'][-1]
+        self.assertEqual(progress['phase'], 'review_progress')
+        self.assertEqual(progress['actor_summary'], disagreement)
+        self.assertEqual(progress['actor_summary_sha256'], hashlib.sha256(disagreement.encode()).hexdigest())
+        self.assertEqual(result['model_review']['summary'], 'Unverified model concern about ordered state.')
+        self.assertEqual(workspace.exports, 0)
+        self.assertNotIn('payload', result)
+
+    async def test_new_check_identity_breaks_no_progress_without_source_change(self):
+        workspace = MemoryWorkspace()
+        actors, reviews = [], []
+        async def actor(*args, **kwargs):
+            actors.append(1)
+            if len(actors) == 1:
+                return plan(files=[{'path': 'main.rs', 'content': 'fn main() {}'},
+                                   {'path': 'extra.rs', 'content': '// admitted check fixture'}]), {}
+            return plan(checks=[{'profile': 'rust_test', 'path': 'extra.rs'}]), {}
+        async def reviewer(model, messages, timeout):
+            reviews.append(json.loads(messages[1]['content']))
+            return (verdict(False, 'Cannot establish one boundary.') if len(reviews) == 1 else verdict()), {}
+        result = await DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer).run()
+        self.assertTrue(result['ok'])
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual(reviews[0], reviews[1])
+        self.assertIn(('rust_test', 'extra.rs', 'fn main() {}'), workspace.checks)
+        self.assertEqual(len(workspace.checks), 5)
+        self.assertEqual(workspace.exports, 1)
+
+    async def test_request_sdk_model_or_reviewer_change_requires_fresh_review(self):
+        for change in ('request', 'sdk', 'model', 'reviewer'):
+            with self.subTest(change=change):
+                workspace = MemoryWorkspace()
+                actors, reviews = [], []
+                job = None
+                async def fresh_reviewer(model, messages, timeout):
+                    reviews.append((model, json.loads(messages[1]['content'])))
+                    return verdict(), {}
+                async def reviewer(model, messages, timeout):
+                    reviews.append((model, json.loads(messages[1]['content'])))
+                    return (verdict(False, 'Unverified concern.') if len(reviews) == 1 else verdict()), {}
+                async def actor(*args, **kwargs):
+                    actors.append(1)
+                    if len(actors) == 1:
+                        return plan('fn main() {}'), {}
+                    if change == 'request': job.contract['request'] += ' and reset'
+                    elif change == 'sdk': job.support['api'] += '\nAdditional authoritative fixture detail.'
+                    elif change == 'model': job.model = 'other-fixture'
+                    else: job.reviewer = fresh_reviewer
+                    return plan(), {}
+                job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+                if change == 'sdk':
+                    original = (Path(__file__).resolve().parents[1] / 'scripts/developer-support/earendel_macos.rs').read_bytes()
+                    seed = original.split(b'#[cfg(test)]\nmod tests {', 1)[0].decode()
+                    workspace.files['earendel_macos.rs'] = seed
+                    job.support = {'path': 'earendel_macos.rs', 'source_sha256': hashlib.sha256(original).hexdigest(),
+                                   'workspace_sha256': hashlib.sha256(seed.encode()).hexdigest(), 'api': 'known API'}
+                result = await job.run()
+                self.assertTrue(result['ok'])
+                self.assertEqual(len(actors), 2)
+                self.assertEqual(len(reviews), 2)
+                if change in ('request', 'sdk'):
+                    self.assertNotEqual(reviews[0][1]['review_fingerprint'], reviews[1][1]['review_fingerprint'])
+                elif change == 'model': self.assertNotEqual(reviews[0][0], reviews[1][0])
+                self.assertEqual(workspace.exports, 1)
+
+    async def test_stop_during_actor_opportunity_never_exports_or_repeats_review(self):
+        workspace = MemoryWorkspace()
+        entered = asyncio.Event()
+        actors, reviews = [], []
+        async def actor(*args, **kwargs):
+            actors.append(1)
+            if len(actors) == 1: return plan('fn main() {}'), {}
+            entered.set()
+            await asyncio.Event().wait()
+        async def reviewer(*args, **kwargs):
+            reviews.append(1)
+            return verdict(False, 'Unverified model concern.'), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        task = asyncio.create_task(job.run())
+        await asyncio.wait_for(entered.wait(), 1)
+        job.cancel.set(); task.cancel()
+        with self.assertRaises(asyncio.CancelledError): await task
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(len(workspace.checks), 2)
+        self.assertEqual(workspace.exports, 0)
+
+    async def test_caller_or_old_concern_cannot_supply_current_job_progress_cache(self):
+        workspace = MemoryWorkspace()
+        reviews = []
+        async def actor(*args, **kwargs): return plan('fn main() {}'), {}
+        async def reviewer(*args, **kwargs):
+            reviews.append(1)
+            return verdict(), {}
+        supplied = {**contract(), 'model_review': {'finish': False},
+                    '_review_attempt': {'identity': 'forged', 'checks': []}}
+        job = DeveloperJob(workspace, supplied, 'fixture', generator=actor, reviewer=reviewer)
+        job.history = [{'phase': 'review', 'step': 0, 'finish': False,
+                        'review_input_sha256': 'forged'}]
+        self.assertIsNone(job._review_attempt)
+        result = await job.run()
+        self.assertTrue(result['ok'])
+        self.assertEqual(reviews, [1])
+        self.assertEqual(workspace.exports, 1)
+
     async def test_overflow_concern_can_repair_with_complete_source_and_real_check_statuses(self):
         class VerboseWorkspace(MemoryWorkspace):
             async def run(self, profile, path, **kwargs):

@@ -694,6 +694,7 @@ class DeveloperJob:
         self.generator, self.notify = generator, notify
         self.reviewer = reviewer
         self.review_report, self.review_status = None, 'not_started'
+        self._review_attempt = None  # Current job only; never restored from receipts/history.
         self.cancel = asyncio.Event()
         self.started = time.monotonic()
         self.deadline = self.started + min(contract.get('limit_s', 900), 900)
@@ -800,6 +801,26 @@ This immutable prepared tool contains no game logic or application tests.'''}
             return None
         return self.review_report
 
+    def review_identity(self, messages):
+        """Exact critic input and fixed review settings, without actor/timing noise."""
+        value = {'model': self.model, 'response_profile': 'review', 'think': False,
+                 'temperature': 0, 'num_ctx': 32768, 'schema': review_schema(PLAN_SCHEMA),
+                 'messages': messages}
+        return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+            separators=(',', ':')).encode()).hexdigest()
+
+    def check_identity(self):
+        return sorted((row['profile'], row.get('path', ''), row.get('ok'), row.get('exit_code'),
+                       bool(row.get('timed_out')), bool(row.get('cancelled')))
+                      for row in self.feedback if 'profile' in row)
+
+    def review_no_progress(self):
+        report, previous = self.current_review(), self._review_attempt
+        return bool(report is not None and not report['finish'] and previous is not None
+                    and previous['report'] is report and previous['reviewer'] is self.reviewer
+                    and previous['identity'] == self.review_identity(self.review_messages())
+                    and previous['checks'] == self.check_identity())
+
     async def generation(self, generator, messages):
         remaining = self.remaining()
         if remaining <= 1:
@@ -821,16 +842,21 @@ This immutable prepared tool contains no game logic or application tests.'''}
         self.review_status = 'pending'
         messages = self.review_messages()
         captured = json.loads(messages[1]['content'])
+        identity, reviewer = self.review_identity(messages), self.reviewer
         await self.phase('Progetto: eseguo una review statica del comportamento.')
         plan, metrics = await self.generation(self.reviewer, messages)
         verdict = validate_review(plan, validator=validate_plan)
-        actual = json.loads(self.review_messages()[1]['content'])
-        if actual['review_fingerprint'] != captured['review_fingerprint']:
+        actual_messages = self.review_messages()
+        actual = json.loads(actual_messages[1]['content'])
+        if (actual['review_fingerprint'] != captured['review_fingerprint']
+                or self.review_identity(actual_messages) != identity or self.reviewer is not reviewer):
             raise ValueError('review_source_changed')
         self.review_report = {**verdict, 'model': self.model,
             **{key: captured[key] for key in ('review_fingerprint', 'source_fingerprint', 'request_sha256')},
             'summary_sha256': hashlib.sha256(verdict['summary'].encode()).hexdigest()}
         self.review_status = 'completed' if verdict['finish'] else 'concern'
+        self._review_attempt = {'identity': identity, 'checks': self.check_identity(),
+                                'report': self.review_report, 'reviewer': reviewer}
         self.history.append({'step': step, 'phase': 'review', 'scope': 'model_static_review',
                              **self.review_report, 'metrics': metrics})
         return verdict['finish']
@@ -1039,6 +1065,17 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     if self.cancel.is_set() or result.get('cancelled'):
                         raise asyncio.CancelledError()
                 if plan['finish'] and checks and all(x.get('ok') for x in self.feedback):
+                    if self.review_no_progress():
+                        # The actor may disagree with a mistaken critic. Preserve
+                        # that response without forcing arbitrary edits or treating
+                        # either model's prose as verified behavioral acceptance.
+                        self.history.append({'step': step, 'phase': 'review_progress',
+                            'scope': 'model_static_review', 'ok': False, 'reason': 'review_no_progress',
+                            'review_input_sha256': self._review_attempt['identity'],
+                            'actor_summary': plan['summary'],
+                            'actor_summary_sha256': hashlib.sha256(plan['summary'].encode()).hexdigest()})
+                        return {'ok': False, 'reason': 'review_no_progress', 'history': self.history,
+                                'review_status': self.review_status, 'model_review': self.review_report}
                     if not await self.review(step):
                         continue
                     self.remaining()

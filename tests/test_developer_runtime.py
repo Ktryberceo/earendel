@@ -151,6 +151,29 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(json.loads(record.read_bytes())['reason'], reason)
         self.assertEqual(len(set(texts)), 3)
 
+    async def test_unresolved_completed_review_does_not_claim_review_was_incomplete(self):
+        loop, turn, workspace, job = self.job_fixture()
+        job.run.return_value = {'ok': False, 'reason': 'review_no_progress',
+                                'review_status': 'concern', 'history': []}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runtime, 'DeveloperJob', return_value=job), \
+                patch.object(runtime, 'upload', AsyncMock()) as upload:
+            record = Path(directory) / 'job.json'
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            receipt = json.loads(record.read_bytes())
+        text = loop.declare_message.await_args.args[3]
+        self.assertIn('possibile difetto', text)
+        self.assertIn('non ha aggiunto modifiche o nuove verifiche', text)
+        self.assertIn('nessun artefatto pubblicato', text)
+        self.assertNotIn('non è stata completata', text)
+        self.assertNotIn('non ha superato build e test', text)
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+        upload.assert_not_awaited()
+        self.assertEqual(turn['outcome'], 'fallita')
+        self.assertTrue(turn['stopped_event'].is_set())
+        self.assertTrue(turn['stop_ok'])
+        self.assertEqual(receipt['reason'], 'review_no_progress')
+
     async def test_stop_waits_for_owned_cleanup(self):
         turn = {'stop_ok': False, 'stopped_event': asyncio.Event(),
                 'developer_job': SimpleNamespace(cancel=asyncio.Event())}
