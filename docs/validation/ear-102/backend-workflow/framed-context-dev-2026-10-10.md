@@ -41,6 +41,20 @@ reconsideration refusal. Packaging/setup/runtime fingerprints include the codec.
 Private test logs: `/private/tmp/ear102-framed-context-host-tests.log` and
 `/private/tmp/ear102-framed-context-targeted-tests.log`.
 
-Fresh frozen-source/bundled DEV qualification and actual native Medium execution
-remain required. EAR-102-D03/B03 are open; the overall Frontend/Backend/Rust goal
-is active. No stable release or Applications replacement; 0.1.21 remains current.
+Fresh DEV qualification now passes from clean source
+`3e1a0d633bfab431e903f82ad4530fd917598365`: HOST690/690 in112.997s and full
+external bundled690/690 in121.156s. Five Swift files rebuilt; 67Resources match
+the frozen source/harness. JS3, Swift policy, shell14 and deep-strict signing
+pass; all1,739sealed files are unchanged after use. Eighteen qualified and two
+failed prior apps remain byte-identical. No token was embedded/created, listener
+switched, native UI started or local-model inference dispatched by qualification.
+
+App: `/private/tmp/earendel-ear102-developer-20261010/Earendel EAR102 D03 Framed Context Dev.app`.
+[Qualification receipt](../../../../output/ear-102/framed-context-dev-2026-10-10/qualification-receipt.json)
+and [full summary](../../../../output/ear-102/framed-context-dev-2026-10-10/summary.json).
+Stable ZIP SHA0100a965 is freshly reverified unchanged.
+
+Actual native Medium execution remains required: correct and execute generated
+SQLite tests, physical promotion, archive replay and post-use native proof.
+EAR-102-D03/B03 are open; the overall Frontend/Backend/Rust goal is active.
+No stable release or Applications replacement; 0.1.21 remains current.
