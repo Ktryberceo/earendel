@@ -973,3 +973,57 @@ after quit; owned listener stays running unchanged pending qualified successor.
 Evidence:native-event-capacity-startup/event94-final-after-quit-seal.json.
 New clean-commit external-bundle qualification is next within D01; no new native
 model efficacy, accepted game, distribution or D02/D03 completion claimed.
+
+
+Clean31b3d6ab1c1860227e9242562947961dba58a213 external qualificationPASS:
+429/429 source and429/429 bundled tests, both actualPython3.12.14 (version
+commands retained). JS3/SwiftChatPolicy/shell14 PASS;467 tracked source/harness/
+live files and61 mapped Resources match exact hashes,1733 bundle files/seal and
+deep-strict signature unchanged. All four old DEV manifests and native-fixture
+bytes/hash preserved; HEAD remainsclean. SummarySHAbb828beb and seal5018cf35;
+/tmp/earendel-ear102-developer-20261010/validation-independent-review-full-bundled/summary.json.
+Swift081 fixture binary inherited, no app recompile or release. Timeout collector
+limitation remains recorded: any future test timeout fails qualification and
+requires owned process cleanup audit before a retry. No timeout here.
+
+After all test CLIs finish and shared47322/47321/owned47521 queues are empty,
+root starts onlyCLI81235/new medium-native-u01-r4-reviewed-resume-r2-run.
+Existing evaluator loads exact qualified31 jobs/workspace/review/intent modules
+from the sealed Resources and compares them with frozen/live sources before
+dispatch. Only evaluator's campaign-path anchor points to retained owned worktree
+evidence; schemas/prompts/guards/420/900 deadlines and selected Medium think:false
+are unchanged. Actual latest main1b3dc2fd/SDK6c1/request74f237 and own step2
+buildPASS/test16of18PASS feedback are copied; no corrected external oracle report
+is injected. Source-bound critic executes only after real checks pass. Inputs,
+plans and review inputs/responses/failures are retained by evaluator.
+Event94 native listener stays unchanged/idle; this directCLI is tracked exclusively
+byroot because it is not registered in native turn queues. No accepted artefact
+or native recovery is inherited, and this resume cannot prove fresh first-action
+acceptance. Dispatch provenance records runtime31 separately from listener94.
+
+
+Qualified31 direct resume CLI81235 exits0/failed project_context_too_large after
+483.648s, before900s. Actual first context27580bytes fits with full14996source
+and original brief, as first-context-proof.json records. Three actor generations
+take123.404/108.662/134.492s: first two leave16/18 failures, third reaches18/18
+by changing the two incoherent test assertions to Running/new head; its narrative
+incorrectly calls that free target the tail. No external oracle was injected.
+Final15084byte sourceSHA3f157020 is preserved. Actual review starts369.840s and
+finishes113.796s later, firstcontent59.233s,1826outputbytes/515tokens/no thinking.
+Review input20202bytes contains full source/originalrequest/API and no priorPASS
+feedback. Its finish:false and report are retained with exact source/request/SDK
+fingerprints. Report meanders through self-corrections, asserts step appliesLeft
+after rapidUp/Left, and ends sayingfinish:true/no defects: these are unverified
+model claims, not correct counterexamples or behavioral/native proof. The host
+uses actual JSONfinish:false, so no artifact can publish. Next actor context
+overflows despite old diagnostic caps/actionreference; repair of this new
+context floor is authorized without source/brief/API loss or budget increase.
+
+Read-only audit confirms qualified Modules/driver identity, actual feedback and
+original request. It finds one future-wrapper reuse flaw: finally could write
+provenance into a preexisting output rejected by the driver. Current output was
+new/absent and unaffected; active wrapper was not edited mid-run. Fix in a new
+future wrapper, preserve archived actual bytes. Separate source-only frozen
+oracle and critic-claim audit assigned; no native/ZIP acceptance. All direct
+pilots are closed again before specialist targeted work. Event94 listener stays
+idle/unchanged; new Review DEV is prepared/sealed, not yet native adopted.
