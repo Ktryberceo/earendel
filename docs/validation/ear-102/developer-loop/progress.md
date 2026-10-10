@@ -723,3 +723,34 @@ Resources9f1ea071489356766fa18a199e13b665e5ee7b5d45d2147526e0e32406a5bc6a;
 summary6474791c5de64ba80d993f5095932f1e71c50370fdb8b500e214455b02c91dba;
 sealed71706b191ef414d90fb2698261a66a895f3c50c2c299c55d582f7cbb34a3b222.
 Native/new-model effectiveness is still open; this is qualification of tooling.
+
+
+Fresh original native Medium U01r3 on frozen28 fails900-second deadline.
+Six complete generations193.522/88.339/147.720/116.664/127.799/146.430s,
+then a partial seventh71.752s discarded. Debug repair enables15 own tests,
+but13/15 persist: a collision fixture enters a vacating tail and a WASD
+fixture expects a reverse turn rejected by its actual current direction.
+No accepted artifact; final-main2674ceeef2264a73f682feb7eba6ffb8e1047e51335da32c2a785f405b868a97
+is retained with original request, chat, job history and failure screenshot.
+Automatic native failure closes Stop. The first subsequent native request
+creates after-deadline.rs41bytes SHA2f53fc407cc372f15e978dfb08f6a30152508617b125a3d26a65365071ed4b16;
+actual retrieval matches exact literal, without compilation or Desktop save.
+Proof:native-medium-u01-r3{,-first-recovery}/evidence.json.
+
+Root quits the owned Literal28 DEV; all1732 sealed files, including its three
+preexisting bytecode files, remain identical and strict/deep signature passes.
+After all shared47322/47321 and owned47521 queues are empty, root stops only
+owned listener65531 (SIGINT/KeyboardInterrupt, actual exit1), backs up fixture
+metadata, and starts listener18372 from qualified EventCapacity94 Resources.
+New module9dc68b8a00eb14ebd3cd7946bd2c323c609d5f66b71218fbbbf1147de22716f0.
+Stable app, stack, data/models and old artifacts are preserved.
+Proof:native-event-capacity-startup/literal28-post-use-seal.json.
+
+Root launches Event Capacity DEV, observes and selects Arc Medium, then starts
+fresh original plain U01r4 without extra request guidance. Chat1e33959e-763d-4992-b378-c0075aec1090,
+assistantcfbfd61e-632b-47c0-8b0b-6be32ba5a77f, workspaceprogetto-fe51c8a4f51e.
+Preflight records actual frozen94 source/new module and all queues empty.
+The watcher now reads source provenance from the active fixture rather than
+hardcoding old28. Request/model/receipt/binding are retained in native-medium-u01-r4.
+Model output and native acceptance remain pending; tooling qualification alone
+does not establish effective generation. D01/overall Frontend/Backend remain active.
