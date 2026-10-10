@@ -887,3 +887,48 @@ Input/schema/wrapper/evidence live in medium-native-u01-r4-independent-critic-r1
 Shared/owned queues and all prior direct CLIs are idle/closed before dispatch.
 Specialist prepares only new pure developer_review.py and dedicated guard tests;
 no runtime integration/adoption before actual critic evidence.
+
+
+Independent static critic finishes60.943s, firstcontent31.610s/output1363bytes/
+393tokens, zero thinking, finish:false/empty actions. It identifies head+len
+without body history. Independent read-only audit confirms that primary diagnosis
+but rejects its trace details: source computes a horizontal row after Up; Left
+produces false GameOver before head update, unlike the critic's claimed vertical
+body/passing-through sequence. Straight growth at11,10 is not itself a failing
+trace. Raw report is model concern, not an oracle or native observation.
+Audit:/tmp/earendel-ear102-developer-20261010/native-medium-u01-r4-critic-audit/report.md.
+The factual feedback file preserves existing real5/6+rapid failures and400scalar
+versus actual20-cell distinction. Root does not inject that external corrected
+feedback into the new raw-critic repair pilot, so its efficacy is measured honestly.
+
+After CLI98942 exits and idle preflight passes, root starts only CLI60060 with
+existing evaluator/production think:false and original copied sourcee04/request.
+Temporary wrapper adds raw source-bound critic report as model_review concerns
+with explicit unverified/not-native labels; actual final compiler/test PASS stay
+unchanged. Generic action asks to reconcile potentially wrong trace details
+against actual source/request and repair genuine defects with meaningful tests.
+Report applies only while actual app hash equals the reviewed source; it drops
+after any source change. No fake compiler errors, guard/schema/budget relaxation,
+production adoption or inherited native acceptance. Exact wrapper/provenance
+retained in medium-native-u01-r4-critic-repair-r1-run; repair efficacy pending.
+
+
+Raw-critic repair CLI60060 exits0 with project_context_too_large after482.351s.
+Two accepted generations take300.003s and180.259s. It adds actual Vec<Cell>
+body history and then vacating-tail collision handling; build passes, final own
+18 tests have16 PASS and two failed incoherent collision fixtures. Final source
+14996bytes/SHA1b3dc2fd is retained; no ZIP or new native acceptance exists.
+The temporary critic concern stops applying once source changes as intended.
+Independent source-only behavioral audit is assigned separately.
+
+Actual frozen94 context reconstruction with the real step2 diagnostics reaches
+minimum27907bytes against27648; the wrapper's42-byte stale-report marker adds
+to27949. Thus the frozen engine itself would reject this context, not only the
+experimental adapter. A read-only diagnostic changes required_action to a short
+reference while keeping the FULL actual action in late current_task:27441bytes,
+full source/request/SDK API preserved. The diagnostic does not dispatch inference
+or relax a guard. Evidence:/tmp/earendel-ear102-developer-20261010/
+critic-repair-context-audit/summary.json. Specialist integrates this fallback only
+when needed, alongside separate read-only review and bundle/revision inclusion;
+frozen DEV/listener remain unchanged. All direct pilot CLIs are closed before
+local regression tests. No model-global setting, budget or oracle change.
