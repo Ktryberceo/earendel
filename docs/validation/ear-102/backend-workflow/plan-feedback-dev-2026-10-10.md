@@ -40,3 +40,9 @@ PASS or promotion claimed at dispatch.
 [Prospective campaign](../../../../output/ear-102/plan-feedback-dev-2026-10-10/native-retry/campaign.json),
 [actual identity](../../../../output/ear-102/plan-feedback-dev-2026-10-10/native-retry/identity.json).
 B03/D03/fullD02/D01 and overall goal remain open; no stable app replacement.
+
+## Actual terminal update — 2026-10-10 16:59 UTC
+
+Actual native Medium e435165e/82036c60 TERMINAL FAILED: project_context_too_large after one183.496s generation. All7sources20100B unchanged; Python check PASS, Python tests8/5PASS/3errors, Node9/9 twice plus3syntax PASS, SQLite physical stage PASS but not promoted. Selectedv1/gen3/originalSHA/current3rows and priorv2 retained.7537B incompleteZIP069cb810 authenticated; native failure/attachment/composer recovery observed.1740sealedfiles unchanged/deepstrict0. Duplicate Node test observations require measured context repair; no corrected-source/testPASS/release claim.
+
+[Terminal receipt, full raw history, source snapshot, selected-data receipt and authenticated incomplete archive](../../../../output/ear-102/plan-feedback-dev-2026-10-10/native-retry/terminal-freeze/receipt.json). Native observation is retained in artifact-proof.json; post-use-seal.json records bundle integrity. This terminal supersedes the running observation above. Next action remains D03 context repair using this complete check sequence; no inference retry was dispatched in this observation turn.
