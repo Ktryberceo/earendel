@@ -1,6 +1,7 @@
 """Authenticated host/storage boundaries without inference or production writes."""
 import asyncio
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -8,6 +9,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+import zipfile
 from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -881,6 +883,353 @@ class CachedVerifiedReplay(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(loop.declare_message.await_args.kwargs['files'], [receipt['file']])
             self.assertEqual(record.read_bytes(), original_record)
             self.assertEqual(loop.ACTIVE, {})
+
+
+class IncompleteSources(unittest.IsolatedAsyncioTestCase):
+    track_activity = Boundaries.track_activity
+    job_fixture = Boundaries.job_fixture
+
+    def snapshot(self):
+        source = b'fn main() {}\n'
+        rows = [{'path': 'main.rs', 'bytes': len(source), 'sha256': hashlib.sha256(source).hexdigest()}]
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, 'w') as archive:
+            archive.writestr('sources/main.rs', source)
+            archive.writestr('earendel-report.json', json.dumps({
+                'incomplete': True, 'verified_build': False, 'verification': 'incomplete', 'sources': rows}))
+        payload = output.getvalue()
+        return {'payload': payload, 'sha256': hashlib.sha256(payload).hexdigest(), 'sources': rows}
+
+    def partial_fixture(self, reason='fixture_failure', mismatch=False):
+        snapshot = self.snapshot()
+        calls = []
+        async def exchange(method, route, *args, **kwargs):
+            calls.append((method, route))
+            if method == 'POST' and route.startswith('/api/v1/files/'):
+                self.assertIn(snapshot['payload'], args[1])
+                return 200, {}, b'{"id":"owned-partial"}'
+            if method == 'GET' and route.endswith('/content'):
+                return 200, {}, b'wrong bytes' if mismatch else snapshot['payload']
+            return 200, {}, b'{}'
+        loop, turn, workspace, job = self.job_fixture(AsyncMock(side_effect=exchange))
+        workspace.export_source_zip = Mock(return_value=snapshot)
+        workspace.export_zip = Mock(side_effect=AssertionError('Executable export is forbidden'))
+        job.run.return_value = {'ok': False, 'reason': reason, 'history': []}
+        return loop, turn, workspace, job, snapshot, calls
+
+    async def test_expired_failed_job_exports_only_source_snapshot_and_remains_failed(self):
+        loop, turn, workspace, job, snapshot, calls = self.partial_fixture('developer_deadline')
+        original_deadline = []
+        async def failed_job():
+            turn['deadline'] = time.monotonic() - 1
+            original_deadline.append(turn['deadline'])
+            return {'ok': False, 'reason': 'developer_deadline', 'history': []}
+        job.run.side_effect = failed_job
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job):
+            record = Path(directory) / 'job.json'
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            receipt = json.loads(record.read_bytes())
+        workspace.export_source_zip.assert_called_once_with('developer_deadline')
+        workspace.export_zip.assert_not_called()
+        self.assertEqual(turn['deadline'], original_deadline[0])
+        self.assertEqual(turn['outcome'], 'fallita')
+        self.assertEqual(receipt['state'], 'failed')
+        self.assertEqual(receipt['reason'], 'developer_deadline')
+        self.assertTrue(receipt['partial_export']['incomplete'])
+        self.assertEqual(receipt['partial_export']['sha256'], snapshot['sha256'])
+        self.assertEqual(receipt['partial_export']['sources'], snapshot['sources'])
+        self.assertIn('limite di tempo totale', loop.declare_message.await_args.args[3])
+        self.assertIn('archivio incompleto', loop.declare_message.await_args.args[3])
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'][0]['name'], 'sorgenti-incompleti.zip')
+        self.assertTrue(turn['stop_ok'])
+        self.assertFalse(any(method == 'DELETE' for method, _ in calls))
+        with zipfile.ZipFile(io.BytesIO(snapshot['payload'])) as archive:
+            self.assertEqual(set(archive.namelist()), {'sources/main.rs', 'earendel-report.json'})
+
+    async def test_missing_application_sources_keeps_original_failure_without_upload(self):
+        loop, turn, workspace, job, snapshot, calls = self.partial_fixture('correction_limit')
+        workspace.export_source_zip.side_effect = ValueError('source_creation_required')
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job):
+            record = Path(directory) / 'job.json'
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            receipt = json.loads(record.read_bytes())
+        self.assertEqual(receipt['reason'], 'correction_limit')
+        self.assertNotIn('partial_export', receipt)
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+        self.assertFalse(any(route.startswith('/api/v1/files/') for _, route in calls))
+
+    async def test_mismatched_uploaded_source_bytes_are_deleted_and_original_reason_retained(self):
+        loop, turn, workspace, job, snapshot, calls = self.partial_fixture(mismatch=True)
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job):
+            record = Path(directory) / 'job.json'
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            receipt = json.loads(record.read_bytes())
+        self.assertEqual(receipt['reason'], 'fixture_failure')
+        self.assertNotIn('partial_export', receipt)
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+        self.assertEqual([call for call in calls if call[0] == 'DELETE'],
+                         [('DELETE', '/api/v1/files/owned-partial')])
+        self.assertFalse(turn.get('developer_published'))
+
+    async def test_source_finalization_timeout_does_not_extend_job_or_hide_failure(self):
+        loop, turn, workspace, job, snapshot, calls = self.partial_fixture('local_model_timeout')
+        async def declare(*args, **kwargs):
+            if kwargs.get('files'):
+                await asyncio.Event().wait()
+            return True
+        loop.declare_message.side_effect = declare
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job), \
+                patch.object(runtime, 'SOURCE_FINALIZATION_SECONDS', .02):
+            record = Path(directory) / 'job.json'
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            receipt = json.loads(record.read_bytes())
+        self.assertEqual(receipt['reason'], 'local_model_timeout')
+        self.assertNotIn('partial_export', receipt)
+        self.assertIn('La generazione locale non è terminata', loop.declare_message.await_args.args[3])
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+        self.assertEqual([call for call in calls if call[0] == 'DELETE'],
+                         [('DELETE', '/api/v1/files/owned-partial')])
+
+    async def test_unacknowledged_partial_publication_does_not_keep_descriptor_or_file(self):
+        loop, turn, workspace, job, snapshot, calls = self.partial_fixture()
+        loop.declare_message.side_effect = lambda *args, **kwargs: not bool(kwargs.get('files'))
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job):
+            record = Path(directory) / 'job.json'
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            receipt = json.loads(record.read_bytes())
+        self.assertEqual(receipt['reason'], 'fixture_failure')
+        self.assertNotIn('partial_export', receipt)
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+        self.assertFalse(turn.get('developer_published'))
+        self.assertTrue(turn['stop_ok'])
+        self.assertEqual([call for call in calls if call[0] == 'DELETE'],
+                         [('DELETE', '/api/v1/files/owned-partial')])
+
+    async def test_disk_error_after_partial_ack_clears_attachment_and_owned_file(self):
+        loop, turn, workspace, job, snapshot, calls = self.partial_fixture()
+        original_write = runtime.private_write
+        acknowledgements = []
+        def write(path, value):
+            if 'partial_export' in value:
+                acknowledgements.append(loop.declare_message.await_args.kwargs['files'])
+                raise OSError('owned fixture disk failure')
+            return original_write(path, value)
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job), \
+                patch.object(runtime, 'private_write', side_effect=write):
+            record = Path(directory) / 'job.json'
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            receipt = json.loads(record.read_bytes())
+        self.assertTrue(acknowledgements[0])
+        self.assertEqual(receipt['reason'], 'fixture_failure')
+        self.assertNotIn('partial_export', receipt)
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+        self.assertFalse(turn.get('developer_published'))
+        self.assertEqual([call for call in calls if call[0] == 'DELETE'],
+                         [('DELETE', '/api/v1/files/owned-partial')])
+
+    async def test_late_partial_ack_that_absorbs_timeout_is_not_kept(self):
+        loop, turn, workspace, job, snapshot, calls = self.partial_fixture()
+        async def declare(*args, **kwargs):
+            if kwargs.get('files'):
+                try:
+                    await asyncio.sleep(1)
+                except asyncio.CancelledError:
+                    return True
+            return True
+        loop.declare_message.side_effect = declare
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job), \
+                patch.object(runtime, 'SOURCE_FINALIZATION_SECONDS', .02):
+            record = Path(directory) / 'job.json'
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            receipt = json.loads(record.read_bytes())
+        self.assertEqual(receipt['reason'], 'fixture_failure')
+        self.assertNotIn('partial_export', receipt)
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+        self.assertFalse(turn.get('developer_published'))
+        self.assertEqual([call for call in calls if call[0] == 'DELETE'],
+                         [('DELETE', '/api/v1/files/owned-partial')])
+
+    async def test_slow_receipt_write_cannot_keep_partial_publication_past_limit(self):
+        loop, turn, workspace, job, snapshot, calls = self.partial_fixture()
+        original_write = runtime.private_write
+        def write(path, value):
+            if 'partial_export' in value:
+                time.sleep(.04)
+            return original_write(path, value)
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job), \
+                patch.object(runtime, 'SOURCE_FINALIZATION_SECONDS', .02), \
+                patch.object(runtime, 'private_write', side_effect=write):
+            record = Path(directory) / 'job.json'
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            receipt = json.loads(record.read_bytes())
+        self.assertEqual(receipt['reason'], 'fixture_failure')
+        self.assertNotIn('partial_export', receipt)
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+        self.assertFalse(turn.get('developer_published'))
+        self.assertEqual([call for call in calls if call[0] == 'DELETE'],
+                         [('DELETE', '/api/v1/files/owned-partial')])
+
+    async def test_stop_during_partial_retrieval_or_publication_leaves_no_attachment(self):
+        for stage in ('retrieve', 'publish'):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                loop, turn, workspace, job, snapshot, calls = self.partial_fixture()
+                entered = asyncio.Event()
+                old_exchange = loop.exchange.side_effect
+                async def exchange(method, route, *args, **kwargs):
+                    if stage == 'retrieve' and route.endswith('/content'):
+                        entered.set()
+                        await asyncio.Event().wait()
+                    return await old_exchange(method, route, *args, **kwargs)
+                loop.exchange.side_effect = exchange
+                async def declare(*args, **kwargs):
+                    if stage == 'publish' and kwargs.get('files'):
+                        entered.set()
+                        await asyncio.Event().wait()
+                    return True
+                loop.declare_message.side_effect = declare
+                record = Path(directory) / 'job.json'
+                with patch.object(runtime, 'DeveloperJob', return_value=job):
+                    task = asyncio.create_task(runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {}))
+                    turn['task'] = task
+                    await asyncio.wait_for(entered.wait(), 2)
+                    turn['cancelled'] = True
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                self.assertEqual(json.loads(record.read_bytes())['state'], 'cancelled')
+                self.assertEqual(turn['outcome'], 'annullata')
+                self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+                self.assertEqual([call for call in calls if call[0] == 'DELETE'],
+                                 [('DELETE', '/api/v1/files/owned-partial')])
+                self.assertTrue(turn['stop_ok'])
+
+    def partial_cached_fixture(self, directory, retrieval_status=200, retrieved=None):
+        snapshot = self.snapshot()
+        base, loop, output, body, headers, receipt, record = CachedVerifiedReplay().cached_fixture(directory)
+        card = {**receipt.pop('file'), 'name': 'sorgenti-incompleti.zip', 'size': len(snapshot['payload'])}
+        receipt.pop('sha256')
+        receipt.update(state='failed', reason='developer_deadline', partial_export={
+            'kind': 'source_snapshot', 'incomplete': True, 'file': card,
+            'sha256': snapshot['sha256'], 'sources': snapshot['sources']})
+        runtime.private_write(record, receipt)
+        old_exchange = loop.exchange.side_effect
+        async def exchange(method, route, *args, **kwargs):
+            if route.endswith('/content'):
+                self.assertEqual(method, 'GET')
+                return retrieval_status, {}, snapshot['payload'] if retrieved is None else retrieved
+            return await old_exchange(method, route, *args, **kwargs)
+        loop.exchange.side_effect = exchange
+        return base, loop, output, body, headers, receipt, record, card
+
+    async def test_failed_partial_replay_reuses_verified_same_bytes_without_inference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, loop, output, body, headers, receipt, record, card = self.partial_cached_fixture(directory)
+            before = record.read_bytes()
+            outcomes = []
+            loop.remember = lambda turn: outcomes.append(turn.get('outcome'))
+            with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
+                    patch('developer_workspace.Workspace') as workspace, \
+                    patch.object(runtime, 'DeveloperJob') as job, \
+                    patch.object(runtime, 'run_owned', AsyncMock()) as runner:
+                for _ in range(2):
+                    self.assertTrue(await runtime.dispatch(loop, output, body, headers, None))
+                workspace.assert_not_called(); job.assert_not_called(); runner.assert_not_awaited()
+            self.assertEqual(record.read_bytes(), before)
+            self.assertEqual(loop.declare_message.await_count, 2)
+            self.assertTrue(all(value == 'fallita' for value in outcomes))
+            for call in loop.declare_message.await_args_list:
+                self.assertEqual(call.kwargs['files'], [card])
+                self.assertIn('incompleto', call.args[3])
+                self.assertNotIn('già verificato', call.args[3])
+            self.assertTrue(all(reply[1]['outcome'] == 'fallita' and reply[1]['incomplete'] for reply in output.values))
+
+    async def test_failed_partial_replay_mismatch_or_missing_file_never_rebuilds_or_republishes(self):
+        for status, received in ((200, b'mutated bytes'), (404, b'missing')):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                base, loop, output, body, headers, receipt, record, card = self.partial_cached_fixture(
+                    directory, status, received)
+                before = record.read_bytes()
+                with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
+                        patch('developer_workspace.Workspace') as workspace, patch.object(runtime, 'DeveloperJob') as job:
+                    self.assertTrue(await runtime.dispatch(loop, output, body, headers, None))
+                    workspace.assert_not_called(); job.assert_not_called()
+                self.assertEqual(output.values[-1][0], 409)
+                loop.declare_message.assert_not_awaited()
+                self.assertEqual(record.read_bytes(), before)
+
+    async def test_changed_partial_replay_identity_cannot_select_owned_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, loop, output, body, headers, receipt, record, card = self.partial_cached_fixture(directory)
+            body['user_message']['content'] += ' e aggiungi un punteggio'
+            with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
+                    patch('developer_workspace.Workspace') as workspace, patch.object(runtime, 'DeveloperJob') as job:
+                self.assertTrue(await runtime.dispatch(loop, output, body, headers, None))
+                workspace.assert_not_called(); job.assert_not_called()
+            self.assertEqual(output.values[-1][0], 409)
+            self.assertFalse(any(call.args[1].endswith('/content') for call in loop.exchange.await_args_list))
+            loop.declare_message.assert_not_awaited()
+
+    async def test_cancelled_partial_replay_clears_reply_and_preserves_original_file_receipt(self):
+        for stage in ('retrieve', 'publish'):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                base, loop, output, body, headers, receipt, record, card = self.partial_cached_fixture(directory)
+                before = record.read_bytes()
+                entered = asyncio.Event()
+                old_exchange = loop.exchange.side_effect
+                async def exchange(method, route, *args, **kwargs):
+                    if stage == 'retrieve' and route.endswith('/content'):
+                        entered.set()
+                        await asyncio.Event().wait()
+                    return await old_exchange(method, route, *args, **kwargs)
+                loop.exchange.side_effect = exchange
+                async def declare(*args, **kwargs):
+                    if stage == 'publish' and kwargs.get('files'):
+                        entered.set()
+                        await asyncio.Event().wait()
+                    return True
+                loop.declare_message.side_effect = declare
+                with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
+                        patch('developer_workspace.Workspace') as workspace, patch.object(runtime, 'DeveloperJob') as job:
+                    task = asyncio.create_task(runtime.dispatch(loop, output, body, headers, None))
+                    await asyncio.wait_for(entered.wait(), 2)
+                    loop.ACTIVE[body['id']]['cancelled'] = True
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    workspace.assert_not_called(); job.assert_not_called()
+                self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+                self.assertEqual(loop.declare_message.await_args.args[3], loop.CANCELLED)
+                self.assertEqual(record.read_bytes(), before)
+                self.assertFalse(any(call.args[0] == 'DELETE' or (
+                    call.args[0] == 'POST' and call.args[1].startswith('/api/v1/files/'))
+                    for call in loop.exchange.await_args_list))
+                self.assertEqual(loop.ACTIVE, {})
+
+    async def test_partial_replay_malformed_card_ack_failure_and_timeout_do_not_claim_success(self):
+        for failure in ('malformed', 'ack_false', 'timeout'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                base, loop, output, body, headers, receipt, record, card = self.partial_cached_fixture(directory)
+                if failure == 'malformed':
+                    receipt['partial_export']['file']['name'] = 'different.zip'
+                    runtime.private_write(record, receipt)
+                elif failure == 'ack_false':
+                    loop.declare_message.return_value = False
+                else:
+                    async def declare(*args, **kwargs):
+                        await asyncio.Event().wait()
+                    loop.declare_message.side_effect = declare
+                before = record.read_bytes()
+                with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
+                        patch.object(runtime, 'SOURCE_FINALIZATION_SECONDS', .02), \
+                        patch('developer_workspace.Workspace') as workspace, patch.object(runtime, 'DeveloperJob') as job:
+                    self.assertTrue(await runtime.dispatch(loop, output, body, headers, None))
+                    workspace.assert_not_called(); job.assert_not_called()
+                self.assertEqual(output.values[-1][0], 409)
+                self.assertEqual(record.read_bytes(), before)
+                self.assertEqual(loop.ACTIVE, {})
+                if failure == 'malformed':
+                    self.assertFalse(any(call.args[1].endswith('/content') for call in loop.exchange.await_args_list))
+                    loop.declare_message.assert_not_awaited()
 
 
 class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):

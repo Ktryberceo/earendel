@@ -986,6 +986,46 @@ class Workspace:
                 raise WorkspaceError('archive_limit')
             return value
 
+    def export_source_zip(self, reason):
+        """Export incomplete admitted sources, never verified build artifacts."""
+        if not isinstance(reason, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}', reason):
+            raise WorkspaceError('invalid_export_reason')
+        with self._lock:
+            if self._running or self._api_sessions:
+                raise WorkspaceError('workspace_busy')
+            before = self._sources()
+            sources, contents = [], []
+            for row in before:
+                if any(part.lower().endswith('.app') for part in row['path'].split('/')):
+                    continue
+                payload = self._bytes(row['path'])
+                if len(payload) != row['bytes'] or _digest(payload) != row['sha256']:
+                    raise WorkspaceError('sources_changed')
+                sources.append({key: row[key] for key in ('path', 'bytes', 'sha256')})
+                contents.append(payload)
+            if not any(row['path'] != 'earendel_macos.rs' and payload.decode('utf-8').strip()
+                       for row, payload in zip(sources, contents)):
+                raise WorkspaceError('source_creation_required')
+            report = json.dumps({'incomplete': True, 'reason': reason, 'verification': 'incomplete',
+                'verified_build': False, 'sources': sources}, sort_keys=True, separators=(',', ':')).encode()
+            if sum(row['bytes'] for row in sources) + len(report) > MAX_ARCHIVE_BYTES:
+                raise WorkspaceError('archive_limit')
+            output = io.BytesIO()
+            with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
+                for path, payload in [('sources/' + row['path'], content)
+                                      for row, content in zip(sources, contents)] + [('earendel-report.json', report)]:
+                    info = zipfile.ZipInfo(path)
+                    info.create_system = 3
+                    info.external_attr = (stat.S_IFREG | 0o644) << 16
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    archive.writestr(info, payload)
+            value = output.getvalue()
+            if len(value) > MAX_ARCHIVE_BYTES:
+                raise WorkspaceError('archive_limit')
+            if self._sources() != before:
+                raise WorkspaceError('sources_changed')
+            return {'payload': value, 'sha256': _digest(value), 'sources': sources}
+
     async def run(self, profile, path='', cancel_event=None, timeout=120):
         base = {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '', 'timed_out': False,
                 'cancelled': False, 'artifacts': []}

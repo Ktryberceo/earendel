@@ -92,6 +92,182 @@ class FileSafety(unittest.TestCase):
         self.workspace.rollback_file('src/main.py')
         self.assertEqual(self.workspace.list_files(), [])
 
+    def test_incomplete_source_zip_is_deterministic_metadata_only_and_nonexecutable(self):
+        source = {'src/app.py': 'print("unfinished")\n', 'earendel_macos.rs': '// prepared SDK\n',
+                  'earendel-report.json': '{"user_source":true}\n'}
+        for path, text in source.items():
+            self.workspace.write_file(path, text)
+        os.chmod(self.root / 'src/app.py', 0o755)
+        (self.root / 'build/app').write_bytes(b'UNVERIFIED_BINARY')
+        (self.root / '.earendel/history/private.log').write_text('PRIVATE_RAW_LOG')
+        (self.root / '.earendel-tmp/private.log').write_text('PRIVATE_TEMP_LOG')
+        app = self.root / 'Excluded.app/Contents'
+        app.mkdir(parents=True)
+        (app / 'source.py').write_text('excluded app contents')
+        exported = self.workspace.export_source_zip('test_failed')
+        self.assertEqual(set(exported), {'payload', 'sha256', 'sources'})
+        self.assertEqual(exported['sha256'], hashlib.sha256(exported['payload']).hexdigest())
+        expected = [{'path': path, 'bytes': len(text.encode()), 'sha256': hashlib.sha256(text.encode()).hexdigest()}
+                    for path, text in sorted(source.items())]
+        self.assertEqual(exported['sources'], expected)
+        with zipfile.ZipFile(io.BytesIO(exported['payload'])) as archive:
+            self.assertEqual(archive.namelist(), ['sources/' + row['path'] for row in expected] + ['earendel-report.json'])
+            report = json.loads(archive.read('earendel-report.json'))
+            self.assertEqual(report, {'incomplete': True, 'reason': 'test_failed', 'verification': 'incomplete',
+                                     'verified_build': False, 'sources': expected})
+            self.assertNotIn(str(self.root), archive.read('earendel-report.json').decode())
+            for path, text in source.items():
+                self.assertEqual(archive.read('sources/' + path), text.encode())
+            for item in archive.infolist():
+                self.assertEqual(item.create_system, 3)
+                self.assertEqual(item.date_time, (1980, 1, 1, 0, 0, 0))
+                self.assertTrue(stat.S_ISREG(item.external_attr >> 16))
+                self.assertEqual(stat.S_IMODE(item.external_attr >> 16), 0o644)
+        os.utime(self.root / 'src/app.py', (100, 200))
+        self.assertEqual(self.workspace.export_source_zip('test_failed'), exported)
+        other = Workspace(Path(self.temp.name) / 'different-root')
+        for path, text in reversed(list(source.items())):
+            other.write_file(path, text)
+        self.assertEqual(other.export_source_zip('test_failed'), exported)
+
+    def test_incomplete_source_zip_empty_sdk_only_and_blank_sources_create_no_output(self):
+        for files in ({}, {'earendel_macos.rs': '// immutable prepared support'},
+                      {'earendel_macos.rs': '// support', 'main.rs': ' \n\t'}):
+            root = Path(self.temp.name) / ('empty-' + str(len(files)))
+            workspace = Workspace(root)
+            for path, text in files.items():
+                workspace.write_file(path, text)
+            before = sorted(str(path.relative_to(root)) for path in root.rglob('*'))
+            with self.assertRaisesRegex(WorkspaceError, '^source_creation_required$'):
+                workspace.export_source_zip('developer_failed')
+            self.assertEqual(sorted(str(path.relative_to(root)) for path in root.rglob('*')), before)
+            self.assertEqual(workspace._verified, {})
+
+    def test_incomplete_source_zip_rejects_raw_reason_and_busy_workspace(self):
+        self.workspace.write_file('app.mjs', 'export const value = 1;')
+        for reason in (None, True, 1, {}, '', 'A_reason', 'x' * 65, '../private',
+                       '/private/tmp/log', 'failure: secret', 'failed\nRAW_LOG'):
+            with self.subTest(reason=reason), self.assertRaisesRegex(WorkspaceError, '^invalid_export_reason$'):
+                self.workspace.export_source_zip(reason)
+        for field, value in (('_running', True), ('_api_sessions', {'owned': object()})):
+            with patch.object(self.workspace, field, value), self.assertRaisesRegex(WorkspaceError, '^workspace_busy$'):
+                self.workspace.export_source_zip('developer_deadline')
+        with zipfile.ZipFile(io.BytesIO(self.workspace.export_source_zip('developer_deadline')['payload'])) as archive:
+            self.assertEqual(json.loads(archive.read('earendel-report.json'))['reason'], 'developer_deadline')
+
+    def test_incomplete_source_zip_rejects_links_secrets_and_binary_sources(self):
+        self.workspace.write_file('app.mjs', 'export const value = 1;')
+        outside = Path(self.temp.name) / 'outside'
+        outside.write_text('OUTSIDE_SECRET')
+        leaf = self.root / 'linked.txt'
+        for make in (lambda: leaf.symlink_to(outside), lambda: os.link(outside, leaf)):
+            make()
+            with self.assertRaisesRegex(WorkspaceError, '^unsafe_path$'):
+                self.workspace.export_source_zip('test_failed')
+            leaf.unlink()
+        directory = self.root / 'linked-dir'
+        directory.symlink_to(Path(self.temp.name), target_is_directory=True)
+        with self.assertRaisesRegex(WorkspaceError, '^unsafe_path$'):
+            self.workspace.export_source_zip('test_failed')
+        directory.unlink()
+        for name, data, error in (('.env', b'SECRET', 'restricted_file'),
+                                   ('credentials.json', b'SECRET', 'restricted_file'),
+                                   ('data.bin', b'\xff', 'binary_source')):
+            (self.root / name).write_bytes(data)
+            with self.assertRaisesRegex(WorkspaceError, '^' + error + '$'):
+                self.workspace.export_source_zip('test_failed')
+            (self.root / name).unlink()
+        self.assertEqual(outside.read_text(), 'OUTSIDE_SECRET')
+
+    def test_incomplete_source_zip_detects_mutation_between_snapshot_and_read(self):
+        self.workspace.write_file('app.mjs', 'export const value = 1;')
+        original_bytes = self.workspace._bytes
+        reads = []
+        def mutate(relative, *args, **kwargs):
+            if relative == 'app.mjs':
+                reads.append(relative)
+                if len(reads) == 2:
+                    (self.root / relative).write_text('export const value = 2;')
+            return original_bytes(relative, *args, **kwargs)
+        with patch.object(self.workspace, '_bytes', side_effect=mutate), \
+             self.assertRaisesRegex(WorkspaceError, '^sources_changed$'):
+            self.workspace.export_source_zip('test_failed')
+        self.assertEqual(len(reads), 2)
+
+    def test_incomplete_source_zip_resnapshot_rejects_changes_additions_and_removals(self):
+        for change in ('change', 'add', 'remove'):
+            workspace = Workspace(Path(self.temp.name) / change)
+            workspace.write_file('app.mjs', 'export const value = 1;')
+            original_sources = workspace._sources
+            snapshots = []
+            def resnapshot():
+                snapshots.append(change)
+                if len(snapshots) == 2:
+                    if change == 'change':
+                        (workspace.root / 'app.mjs').write_text('export const value = 2;')
+                    elif change == 'add':
+                        (workspace.root / 'new.txt').write_text('new source')
+                    else:
+                        (workspace.root / 'app.mjs').unlink()
+                return original_sources()
+            with self.subTest(change=change), patch.object(workspace, '_sources', side_effect=resnapshot), \
+                 self.assertRaisesRegex(WorkspaceError, '^sources_changed$'):
+                workspace.export_source_zip('test_failed')
+            self.assertEqual(len(snapshots), 2)
+
+    def test_incomplete_source_zip_holds_lock_against_host_write(self):
+        self.workspace.write_file('app.mjs', 'export const value = 1;')
+        started, done = threading.Event(), threading.Event()
+        failures = []
+        def write():
+            started.set()
+            try:
+                self.workspace.write_file('app.mjs', 'export const value = 2;')
+            except BaseException as error:
+                failures.append(error)
+            finally:
+                done.set()
+        worker = threading.Thread(target=write)
+        original_sources = self.workspace._sources
+        snapshots = []
+        def snapshot():
+            snapshots.append(True)
+            if len(snapshots) == 1:
+                worker.start()
+                self.assertTrue(started.wait(2))
+                self.assertFalse(done.wait(.05))
+            return original_sources()
+        try:
+            with patch.object(self.workspace, '_sources', side_effect=snapshot):
+                exported = self.workspace.export_source_zip('test_failed')
+        finally:
+            worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(done.is_set())
+        self.assertEqual(failures, [])
+        with zipfile.ZipFile(io.BytesIO(exported['payload'])) as archive:
+            self.assertEqual(archive.read('sources/app.mjs'), b'export const value = 1;')
+        self.assertEqual(self.workspace.read_file('app.mjs'), 'export const value = 2;')
+
+    def test_incomplete_source_zip_enforces_source_and_both_archive_limits(self):
+        (self.root / 'large.txt').write_bytes(b'x' * (MAX_FILE_BYTES + 1))
+        with self.assertRaisesRegex(WorkspaceError, '^file_too_large$'):
+            self.workspace.export_source_zip('test_failed')
+        (self.root / 'large.txt').unlink()
+        for name in ('one.txt', 'two.txt', 'three.txt'):
+            self.workspace.write_file(name, 'x')
+        for limit in ('MAX_FILES', 'MAX_SOURCE_BYTES'):
+            with patch('developer_workspace.' + limit, 2), self.assertRaisesRegex(WorkspaceError, '^source_limit$'):
+                self.workspace.export_source_zip('test_failed')
+        exported = self.workspace.export_source_zip('test_failed')
+        with zipfile.ZipFile(io.BytesIO(exported['payload'])) as archive:
+            raw_bytes = sum(row['bytes'] for row in exported['sources']) + len(archive.read('earendel-report.json'))
+        self.assertGreater(len(exported['payload']), raw_bytes)
+        for bound in (raw_bytes - 1, raw_bytes):
+            with patch('developer_workspace.MAX_ARCHIVE_BYTES', bound), \
+                 self.assertRaisesRegex(WorkspaceError, '^archive_limit$'):
+                self.workspace.export_source_zip('test_failed')
+
     def test_fake_executable_and_unsafe_app_names_are_rejected(self):
         (self.root / 'build/app').write_text('fn main() {}')
         (self.root / 'build/app').chmod(0o755)
@@ -240,6 +416,33 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
     def make_test_source(self, body):
         self.workspace.write_file('tests/test_case.py', 'import unittest\nclass Check(unittest.TestCase):\n def test_real(self):\n' +
                                   ''.join('  ' + line + '\n' for line in body.splitlines()))
+
+    async def test_incomplete_source_zip_after_real_valid_build_and_failed_test_omits_artifacts(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        source = 'fn main(){}\n#[test] fn actual_failure(){assert_eq!(2+2,5);}\n'
+        self.workspace.write_file('main.rs', source)
+        built = await self.workspace.run('rust_build')
+        self.assertTrue(built['ok'], built)
+        self.assertIn('build/app', self.workspace._verified)
+        checked = await self.workspace.run('rust_test')
+        self.assertFalse(checked['ok'], checked)
+        self.assertIn('actual_failure', checked['stdout'])
+        self.assertIn('build/app', self.workspace._verified)
+        verified = dict(self.workspace._verified)
+        with zipfile.ZipFile(io.BytesIO(self.workspace.export_zip())) as archive:
+            self.assertIn('build/app', archive.namelist())
+        exported = self.workspace.export_source_zip('test_failed')
+        with zipfile.ZipFile(io.BytesIO(exported['payload'])) as archive:
+            self.assertEqual(archive.namelist(), ['sources/main.rs', 'earendel-report.json'])
+            self.assertEqual(archive.read('sources/main.rs'), source.encode())
+            report = json.loads(archive.read('earendel-report.json'))
+            self.assertTrue(report['incomplete'])
+            self.assertFalse(report['verified_build'])
+            self.assertEqual(report['verification'], 'incomplete')
+            self.assertEqual(report['sources'], exported['sources'])
+        self.assertEqual(self.workspace._verified, verified)
+        self.assertEqual(list((self.root / '.earendel-tmp').iterdir()), [])
 
     async def test_admission_real_denied_read_write_network_and_private_environment(self):
         value = await self.workspace.admission()

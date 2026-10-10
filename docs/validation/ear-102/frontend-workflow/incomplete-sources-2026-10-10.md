@@ -1,0 +1,21 @@
+# EAR-102-D02 incomplete source delivery — development increment
+
+User direction: advance useful Frontend/Backend workflows while preserving generated defects. This is failure-output delivery, not model training, task acceptance or a release. The stable0.1.21 remains distributed baseline.
+
+## Source export and actual generated work
+
+`Workspace.export_source_zip(reason)` returns deterministic source bytes/hash/manifest. ZIP paths use `sources/` plus separate `earendel-report.json`; report states incomplete/verification incomplete/verified_build false. Existing safe reads, workspace lock/busy/path/link/size controls remain; per-file hash and final resnapshot reject drift. All entries are regular0644; builds, packaged apps, internal receipts/logs/temporary files are excluded. No nonblank application source apart from host SDK means no output.
+
+Specialist9 new tests PASS3.798s with HOST Python3.12, `-B` and inherited bytecode-disabled environment. Real rust_build PASS then rust_test FAIL retains verified binary in workspace, but the incomplete ZIP excludes it. Tests also exercise deterministic bytes across roots/order/mtime, same-name user report under sources, host SDK with application, empty/SDK-only, secret/binary/symlink/hardlink, busy API, file/source/archive bounds, mutation/read/resnapshot change/add/remove and host-write serialization.
+
+Root freezes a separate copy of the real terminal Medium086a10 project: exact index/style/app/tests/server SHA match the preserved terminal snapshot and remain unchanged after checks/export. Node actual10 tests reproduce8PASS/2FAIL (undefined makeDomWithText in retry/filtered-add fixtures). Initial parser incorrectly expected TAP markers from default Node spec output; no source/oracle change. Explicit `--test-reporter=tap` retry proves same counts. Export `output/ear-102/frontend-workflow/rubrica-sorgenti-incompleti.zip`:5401B/SHA256 `c337a3b48f3b38954bb90407fcf0afef8949c767914f7429be1124b0cbf85420`, six0644entries, five unchanged source hashes and incomplete host report. This provides a usable local artifact; no new inference, generated PASS or native-download proof is claimed.
+
+Private detailed source hashes/Node logs/proof: `/private/tmp/earendel-ear102-developer-20261010/validation-d02-partial-sources/real-generated-source-export-proof.json` and adjacent Node stdout/stderr. No raw logs/host paths are inside the user ZIP.
+
+## Runtime integration and remaining qualification
+
+Failure-only publication uses authenticated POST/retrieve exact bytes and keeps receipt failed/outcome fallita with separate partial_export after ACK. Original inference900s/generation420s/settings remain; a separate cancellable10s finalization is bounded with explicit post-await/post-write checks. Cancel removes only owned unpublished upload and clears attachments. Exact-identity replay retrieves/verifies the same stored incomplete snapshot, with no inference/build/export of later project state. Empty/support-only/export/storage/publication/expiry errors retain failure.
+
+Runtime targeted69/69 PASS0.830s on HOST3.12 with inherited bytecode prevention. Log `/tmp/ear102-partial-runtime-tests-r3.log` SHA25648e8bd481d831b1dd40399332e09f067fed1de3f6fe54025159be745927a20e8. This includes failed after job deadline but useful sources, empty source, byte mismatch/unacknowledged publication, post-ACK disk error, late ACK absorbing cancellation, Stop during retrieval/publication and replay, mismatch404/card/identity rejection and repeated same-byte failed replay without workspace/job calls. Review identified a missing deadline check after synchronous receipt write; owner added it. Independent HOST probe confirms over-budget receipt write does not retain partial descriptor/file, resets files and deletes only owned upload. Synchronous filesystem I/O cannot be preempted by asyncio; the explicit check prevents a successful delivery claim after expiry, rather than a universal hard wall-time guarantee.
+
+Prospective full suite count543. Full archived source/bundled qualification and native Cancel/Save/Stop/first recovery are pending. Previous Selector signature drift is separately retained in native activation evidence; a fresh pristine Source Creation clone will be qualified, never reseal the failed copy. This increment does not satisfy F01–F03 or D01/Snake/D03 acceptance.

@@ -13,6 +13,7 @@ from developer_intent import developer_request, normalize_developer_intent, DEVE
 from developer_jobs import DeveloperJob
 
 ADMISSION = asyncio.Lock()
+SOURCE_FINALIZATION_SECONDS = 10
 
 
 async def stop_owned(turn):
@@ -238,6 +239,71 @@ async def terminal_message(loop, turn, text):
     return turn['developer_terminal_ack']
 
 
+def incomplete_text(text):
+    return (text.replace('nessun artefatto pubblicato.', 'nessun eseguibile verificato.')
+            + ' Allego un archivio incompleto contenente solo i sorgenti conservati e il rapporto host. '
+              'I byte del file sono verificati; questo non certifica build, test o comportamento. '
+              'Usa Scarica per salvarlo e continuare il lavoro.')
+
+
+async def publish_incomplete_sources(loop, turn, workspace, record, identity, reason, text):
+    """Bounded file finalization after a failed job; never another model budget.
+
+    Cancellation remains active until ordinary owned-upload cleanup. A retained
+    source snapshot is an export, not a successful build or behavioral result.
+    """
+    exporter = getattr(workspace, 'export_source_zip', None)
+    if not callable(exporter):
+        return False
+    finalization_deadline = time.monotonic() + SOURCE_FINALIZATION_SECONDS
+    def remaining():
+        if time.monotonic() >= finalization_deadline:
+            raise TimeoutError('source_finalization_timeout')
+    try:
+        async with asyncio.timeout(SOURCE_FINALIZATION_SECONDS):
+            if turn.get('cancelled'):
+                raise asyncio.CancelledError()
+            snapshot = await asyncio.to_thread(exporter, reason)
+            remaining()
+            if (not isinstance(snapshot, dict) or not isinstance(snapshot.get('payload'), bytes)
+                    or not snapshot['payload'] or not isinstance(snapshot.get('sources'), list)
+                    or not snapshot['sources']
+                    or hashlib.sha256(snapshot['payload']).hexdigest() != snapshot.get('sha256')):
+                raise ValueError('invalid_source_export')
+            sources = []
+            for row in snapshot['sources']:
+                if (not isinstance(row, dict) or not isinstance(row.get('path'), str)
+                        or type(row.get('bytes')) is not int or row['bytes'] < 0
+                        or not isinstance(row.get('sha256'), str)
+                        or not re.fullmatch(r'[0-9a-f]{64}', row['sha256'])):
+                    raise ValueError('invalid_source_export')
+                sources.append({key: row[key] for key in ('path', 'bytes', 'sha256')})
+            if turn.get('cancelled'):
+                raise asyncio.CancelledError()
+            card = await upload(loop, turn, {**snapshot, 'name': 'sorgenti-incompleti.zip'})
+            remaining()
+            if turn.get('cancelled'):
+                raise asyncio.CancelledError()
+            partial = {'kind': 'source_snapshot', 'incomplete': True, 'file': card,
+                       'sha256': snapshot['sha256'], 'sources': sources}
+            acknowledged = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'],
+                incomplete_text(text), files=[card], guard=turn, file_event=True)
+            remaining()
+            if turn.get('cancelled'):
+                raise asyncio.CancelledError()
+            if not acknowledged:
+                raise ValueError('source_publication_failed')
+            private_write(record, job_receipt(turn, identity, 'failed', reason=reason, partial_export=partial))
+            remaining()
+            turn['developer_terminal_ack'] = True
+            turn['developer_published'] = True  # Owned file lifecycle only; state stays failed.
+            turn['developer_partial_export'] = partial
+            return True
+    except (OSError, ValueError, TimeoutError):
+        record_failure(record, job_receipt(turn, identity, 'failed', reason=reason))
+        return False
+
+
 def _activity_identity(turn):
     auth = turn.get('auth')
     if (not turn.get('chat_id') or not turn.get('message_id') or not isinstance(auth, dict) or not auth
@@ -382,6 +448,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         private_write(record.with_name(record.stem + '-evidence.json'), {'identity': identity, 'history': history})
         if not result.get('ok'):
             reason = result.get('reason', 'developer_failed')
+            turn['developer_failure_reason'] = reason
             private_write(record, job_receipt(turn, identity, 'failed', reason=reason))
             text = {
                 'local_model_timeout': 'La generazione locale non è terminata entro il tempo disponibile. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
@@ -402,7 +469,11 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             elif result.get('review_status') == 'concern':
                 text = ('La review statica del modello ha segnalato un possibile difetto non risolto. '
                         'I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.')
-            await terminal_message(loop, turn, text)
+            published = await publish_incomplete_sources(loop, turn, workspace, record, identity, reason, text)
+            if published:
+                text = incomplete_text(text)
+            else:
+                await terminal_message(loop, turn, text)
             turn.update(outcome='fallita', phase='fallita', notice=text, settled=True)
             return
         async with asyncio.timeout(publication_remaining(turn)):
@@ -439,7 +510,8 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         raise
     except (OSError, ValueError, TimeoutError):
         turn['developer_published'] = False
-        record_failure(record, job_receipt(turn, identity, 'failed', reason='job_or_publication_failed'))
+        record_failure(record, job_receipt(turn, identity, 'failed',
+                                         reason=turn.get('developer_failure_reason', 'job_or_publication_failed')))
         text = 'Il progetto non è stato completato o salvato correttamente. Non dichiaro un eseguibile disponibile.'
         await terminal_message(loop, turn, text)
         turn.update(outcome='fallita', phase='fallita', notice=text, settled=True)
@@ -619,6 +691,47 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
                 await writer.drain()
                 return True
             code, text = 409, 'L’artefatto precedente non è più verificabile. Il progetto resta conservato.'
+        elif previous.get('state') == 'failed' and isinstance(previous.get('partial_export'), dict):
+            partial = previous['partial_export']
+            card = partial.get('file')
+            if (partial.get('kind') != 'source_snapshot' or partial.get('incomplete') is not True
+                    or not isinstance(card, dict) or card.get('type') != 'file'
+                    or not isinstance(card.get('id'), str) or not card['id']
+                    or card.get('name') != 'sorgenti-incompleti.zip'
+                    or card.get('content_type') != 'application/zip'
+                    or type(card.get('size')) is not int or card['size'] <= 0
+                    or not isinstance(partial.get('sha256'), str)
+                    or not re.fullmatch(r'[0-9a-f]{64}', partial['sha256'])):
+                code, text = 409, 'L’archivio incompleto precedente non è verificabile. Il progetto resta conservato.'
+            else:
+                finalization_deadline = time.monotonic() + SOURCE_FINALIZATION_SECONDS
+                try:
+                    async with asyncio.timeout(SOURCE_FINALIZATION_SECONDS):
+                        status, _, actual = await loop.exchange('GET', '/api/v1/files/' + urllib.parse.quote(
+                            card['id'], safe='') + '/content', auth, None)
+                        if time.monotonic() >= finalization_deadline:
+                            raise TimeoutError('source_finalization_timeout')
+                        if (status == 200 and len(actual) == card['size']
+                                and hashlib.sha256(actual).hexdigest() == partial['sha256']):
+                            if turn.get('cancelled'):
+                                raise asyncio.CancelledError()
+                            text = incomplete_text('Il lavoro precedente resta incompleto; il fallimento è conservato.')
+                            published = await loop.declare_message(previous['chat_id'], message_id, auth, text,
+                                files=[card], guard=turn, file_event=True)
+                            if time.monotonic() >= finalization_deadline:
+                                raise TimeoutError('source_finalization_timeout')
+                            if turn.get('cancelled'):
+                                raise asyncio.CancelledError()
+                            turn.update(outcome='fallita', phase='fallita', notice=text, settled=True,
+                                        developer_activity_required=True, developer_terminal_ack=bool(published))
+                            writer.write(loop.reply(200 if published else 409, json.dumps({
+                                'status': bool(published), 'chat_id': previous['chat_id'], 'task_ids': [],
+                                'outcome': 'fallita', 'incomplete': True})))
+                            await writer.drain()
+                            return True
+                except (OSError, ValueError, TimeoutError):
+                    pass
+                code, text = 409, 'L’archivio incompleto precedente non è più verificabile. Il progetto resta conservato.'
         else:
             code, text = 409, 'Il precedente lavoro è interrotto o fallito. Invia un nuovo turno per riprenderlo.'
         writer.write(loop.reply(code, json.dumps({'detail': text})))

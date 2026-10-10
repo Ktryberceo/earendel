@@ -2,6 +2,9 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Preserve usable failed-job work as a separately labelled incomplete source ZIP, excluding all build/executable/app/internal output. Keep the failed outcome, verify stored/retrieved bytes, preserve cancellation/owned-upload cleanup and replay the same stored snapshot without inference. Failure finalization is bounded separately from the unchanged model/job deadline.
+- Correct DEV qualification procedure to inherit bytecode-disabled environment in subprocesses; retain the previously drifted Selector bundle and its invalid seal as failed evidence. No stable distribution or model-training change.
+
 - Keep an explicit development request selected when it includes a secondary instruction to preserve a literal source file. Accept complete preservation clauses followed by another recognized constraint, including “non modificare server.mjs e non installare dipendenze”, while retaining the following negation checks. Retain the full request/hash and reject leading negation, conflicting edits, discussion and cancellation; stop inherited follow-up authorization at a cancelled user ancestor.
 
 - Guide Node frontend work through small complete source batches, retaining the full requested behavior and meaningful tests before final verification. This does not change model settings or deadlines; native efficacy remains a separate gate.
