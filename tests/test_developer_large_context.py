@@ -174,6 +174,57 @@ class LargeActualContextTests(unittest.TestCase):
         self.assertEqual(full_files['properties']['edits']['maxItems'], 32)
         self.assertEqual(edits['properties']['files']['maxItems'], 32)
 
+    def test_actual_plan_feedback_checks_fit_after_exact_command_dedup(self):
+        evidence = ROOT / 'output/ear-102/plan-feedback-dev-2026-10-10/native-retry/terminal-freeze'
+        history = json.loads((evidence / 'history.json').read_text())['history']
+        self.source = {p.relative_to(evidence / 'sources').as_posix(): p.read_text()
+                       for p in (evidence / 'sources').rglob('*') if p.is_file()}
+        for path, text in self.source.items():
+            self.workspace.write_file(path, text)
+        self.job.history = copy.deepcopy(history[:-1])
+        # Legacy history omitted paths. These are explicit replay inputs, not
+        # a claim of recovered native arguments. Both possible Python check
+        # aliases retain the same source/error facts. New histories store paths.
+        node_paths = iter(('app.mjs', 'server.mjs', 'server.test.mjs'))
+        node_test_paths = iter(('server.test.mjs', ''))
+        feedback = []
+        for row in history:
+            if row.get('phase') != 'check':
+                continue
+            profile = row['profile']
+            path = (next(node_paths) if profile == 'node_check' else
+                    next(node_test_paths) if profile == 'node_test' else
+                    'tests/test_migration.py' if profile == 'python_check' else
+                    'tests' if profile == 'python_test' else 'migration.sql')
+            item = {**{k: copy.deepcopy(v) for k, v in row.items()
+                       if k not in ('phase', 'step')}, 'path': path}
+            feedback.append(self.relocate_traceback(item) if profile == 'python_test' else item)
+        self.job.feedback = feedback
+        with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
+            self.job.context()
+        seen, reduced = set(), []
+        for row in feedback:
+            identity = self.workspace.check_identity(row['profile'], row['path'])
+            if identity not in seen:
+                seen.add(identity)
+                reduced.append(row)
+        self.assertEqual(len(feedback) - len(reduced), 1)
+        self.assertEqual([r['profile'] for r in reduced],
+            ['python_check', 'python_test', 'node_test', 'node_check', 'node_check',
+             'node_check', 'sqlite_migrate'])
+        self.job.feedback = reduced
+        retained = copy.deepcopy((self.job.feedback, self.job.history))
+        context = self.assert_complete(self.job.context())
+        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(self.job.context()), 128)
+        failed = next(r for r in context['last_feedback'] if r['profile'] == 'python_test')
+        self.assertFalse(failed['ok'])
+        self.assertEqual(failed['stderr_tracebacks'], 3)
+        self.assertEqual(failed['stderr_omitted_causes'], 0)
+        self.assertEqual(sum(len(e[1]) for e in failed['stderr_causes']), 3)
+        self.assertEqual(context['sqlite_migration']['selected_data'], self.binding)
+        self.assertEqual((self.job.feedback, self.job.history), retained)
+
+
     def test_unbound_traceback_retains_raw_failure_excerpt(self):
         independent = json.loads((EVIDENCE / 'independent-python-checks.json').read_text())
         result = self.relocate_traceback(next(row['result'] for row in independent['checks']

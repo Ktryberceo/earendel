@@ -914,6 +914,33 @@ class Workspace:
         self._bytes(selected)
         return str(self.root / selected)
 
+    def check_identity(self, profile, path=''):
+        """Read-only identity of equivalent checks, never an execution permit.
+
+        Node test identities retain the exact ordered file arguments produced
+        by _commands, so a multi-file suite never aliases one of its members.
+        Invalid inputs keep their raw identity and still reach run's original
+        rejection; this method neither executes nor changes check authority.
+        """
+        raw = (profile, path)
+        if not isinstance(profile, str) or not isinstance(path, str):
+            return raw
+        if profile not in ('node_test', 'python_test'):
+            return raw
+        with self._lock:
+            try:
+                # run admits the whole source tree before resolving commands.
+                # Preserve that rejection for foreign/symlink/binary entries.
+                self._sources()
+                commands, _ = self._commands(profile, path)
+                if profile == 'python_test':
+                    return (profile, path or 'tests')
+                files = tuple(Path(value).relative_to(self.root).as_posix()
+                              for value in commands[0][3:])
+                return (profile, files)
+            except (WorkspaceError, OSError, ValueError):
+                return raw
+
     def _commands(self, profile, path):
         build = self.root / 'build'
         if profile in ('rust_build', 'rust_test'):

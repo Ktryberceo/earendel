@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Deduplicate equivalent Node/Python test selections by their resolved command inputs. A single-file default suite shares one execution with the same explicit file; a multi-file suite remains distinct. Preserve failed checks, full raw outputs and execution authority; record check paths in new job histories for reproducible diagnosis.
+
 - Preserve compact repair input after a rejected plan, keeping its exact error and previous checks. After a duplicate path refusal, constrain the next model plan to files or edits. Show bounded source-bound Python traceback causes and locations instead of losing them in log excerpts; retain complete raw output, hashes, failure state and existing limits.
 
 - Add a final complete-source framing fallback for oversized Node/Python actor and static-review input. Preserve source/request hashes and host authority, retain full check/proof/prerequisite records, and omit only recognized Rust-specific prerequisites from the Node/Python model view. Keep the Rust prompt, budgets and oversized-input refusal; native Medium efficacy remains a separate check.

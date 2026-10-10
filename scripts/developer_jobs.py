@@ -1584,7 +1584,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     raise ValueError('copied_data_selection_required')
                 checked = set()
                 for check in checks:
-                    identity = (check['profile'], check['path'])
+                    identity = self.workspace.check_identity(check['profile'], check['path'])
                     if identity in checked:
                         continue
                     checked.add(identity)
@@ -1595,7 +1595,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                             and re.search(r'(?:running 0 tests|Ran 0 tests|# tests 0)', output)):
                         result = {**result, 'ok': False, 'reason': 'no_tests_executed'}
                     self.feedback.append({'profile': check['profile'], 'path': check['path'], **result})
-                    self.history.append({'step': step, 'phase': 'check', 'profile': check['profile'], **result})
+                    self.history.append({'step': step, 'phase': 'check', 'profile': check['profile'],
+                                         'path': check['path'], **result})
                     if self.cancel.is_set() or result.get('cancelled'):
                         raise asyncio.CancelledError()
                 if plan['finish'] and checks and all(x.get('ok') for x in self.feedback):

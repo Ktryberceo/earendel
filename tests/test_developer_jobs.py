@@ -26,6 +26,30 @@ def contract():
 
 
 class JobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_single_node_test_and_mandatory_suite_execute_once(self):
+        request = 'Modifica il backend Node del progetto chiamato identity-check.'
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            if not workspace.prerequisites()['tools']['node']:
+                self.skipTest('Node unavailable')
+            plan = {'files': [{'path': 'only.test.mjs', 'content':
+                'import test from "node:test"; import assert from "node:assert/strict";\n'
+                'test("actual arithmetic assertion", () => assert.equal(2 + 3, 5));\n'}],
+                'checks': [{'profile': 'node_test', 'path': 'only.test.mjs'}],
+                'finish': True, 'summary': 'Request actual verification.'}
+            job = DeveloperJob(workspace, developer_request({'user_message': request}), 'fixture',
+                generator=AsyncMock(return_value=(plan, {})), reviewer=approving_reviewer)
+            result = await job.run()
+            self.assertTrue(result['ok'], result)
+            checks = [row for row in result['history'] if row['phase'] == 'check']
+            tests = [row for row in checks if row['profile'] == 'node_test']
+            self.assertEqual(len(tests), 1)
+            self.assertEqual(tests[0]['path'], 'only.test.mjs')
+            self.assertTrue(tests[0]['ok'])
+            self.assertRegex(tests[0]['stdout'], r'(?:# |ℹ )tests 1\b')
+            self.assertEqual([(row['profile'], row['path']) for row in checks],
+                [('node_test', 'only.test.mjs'), ('node_check', 'only.test.mjs')])
+
     async def test_existing_node_project_incremental_plans_preserve_checks_and_finalize_only_last(self):
         # Deterministic engine regression, not model efficacy or native UI proof.
         request = ('Modifica il frontend Node del progetto chiamato frontend-existing. '
