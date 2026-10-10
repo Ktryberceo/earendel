@@ -2,6 +2,10 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Preserve the full post-review repair context when Python checks pass and the static reviewer raises a concern. Project only exact successful verbose unittest output into counts and its raw hash; keep unknown/skipped/failed output and special edit advice unchanged.
+
+- Keep bounded Node/Python review reconsideration available for large projects by rendering known protocol text and explicit UTF-8 claim excerpts with hashes and omission counts. Preserve all source/request/data/fingerprint fields, full host history and the independent verdict; ordinary review, Rust, custom contracts and existing limits remain unchanged.
+
 - Keep complete repair context after an unchanged-source refusal by compacting repeated generic instructions. Preserve the exact refusal, failed checks, all source/request bytes, meaningful-test requirements and existing context/job limits; specific edit and review diagnoses retain their advice.
 
 - Retain a job's observed file/edit collision through later valid-but-failing repair rounds. Keep its exclusive representation grammar in compact contexts and the missing-edit fallback, while preserving ordinary mixed plans, original diagnostics, all checks and execution limits.

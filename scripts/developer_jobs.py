@@ -8,6 +8,7 @@ import asyncio
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import time
@@ -987,6 +988,23 @@ def compact_migration_feedback(item, bounded, binding, source_hashes):
             result.pop(key, None)
         result['stdout_counts'] = counts
         result['stdout_sha256'] = hashlib.sha256(output.encode()).hexdigest()
+    elif item['profile'] == 'python_test':
+        output = item.get('stderr')
+        if not isinstance(output, str) or item.get('stdout') != '':
+            return bounded, False
+        # Only the complete successful stdlib verbose report has this view.
+        # Unknown output, skips, subtests and failures retain their excerpts.
+        match = re.fullmatch(
+            r'((?:test_[A-Za-z0-9_]+ \([^\r\n]+\) \.\.\. ok\n)+)'
+            r'\n-{70}\nRan ([1-9][0-9]*) tests? in ([0-9]+(?:\.[0-9]+)?)s\n\nOK\n', output)
+        if (match is None or len(match[2]) > 9 or int(match[2]) != len(match[1].splitlines())
+                or not math.isfinite(float(match[3]))):
+            return bounded, False
+        for key in ('stderr', 'stderr_omitted_bytes', 'stderr_same_as_sha256'):
+            result.pop(key, None)
+        result['stderr_counts'] = {'tests': int(match[2]), 'pass': int(match[2]), 'skipped': 0}
+        result['stderr_raw_bytes'] = len(output.encode())
+        result['stderr_sha256'] = hashlib.sha256(output.encode()).hexdigest()
     for key, value in SUCCESS_FEEDBACK_DEFAULTS.items():
         if key in result and type(result[key]) is type(value) and result[key] == value:
             del result[key]
@@ -1504,6 +1522,12 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     compact['current_task'] = ('Checks remain failed; submit an actual source repair addressing '
                         'observed errors and any plan_error. Compare fixtures to request; '
                         'preserve correct behavior, meaningful tests and unrelated files.')
+            if concern and not failed and self.feedback and all('profile' in item for item in self.feedback):
+                # Preserve the source-bound critic and real passed checks. Only
+                # repeated protocol prose becomes concise; disagreement still
+                # requires the existing bounded independent reconsideration.
+                compact['current_task'] = ('Checks passed. Verify possibly mistaken static concern against '
+                    'source/request; repair real defects or explain disagreement.')
             messages = [{'role': 'system', 'content':
                          COMPACT_NON_RUST_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION},
                         {'role': 'user', 'content': framed_context(compact)}]

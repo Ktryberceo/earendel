@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import developer_jobs as jobs
-from developer_context import decode_context, context_size
+from developer_context import decode_context, context_size, framed_context
 from developer_intent import developer_request
 from developer_review import with_reconsideration
 from developer_workspace import Workspace
@@ -340,6 +340,121 @@ class LargeActualContextTests(unittest.TestCase):
         self.assertIsNotNone(self.job.current_review())
         self.workspace.write_file('tests/test_migration.py', self.source['tests/test_migration.py'] + '\n')
         self.assertIsNone(self.job.current_review())
+
+    def configure_actual_passed_checks_with_static_concern(self):
+        terminal = ROOT / 'output/ear-102/unchanged-context-dev-2026-10-10/native-retry/terminal-freeze'
+        self.campaign = json.loads((terminal / 'campaign-before.json').read_text())
+        self.source = {p.relative_to(terminal / 'sources').as_posix(): p.read_text()
+                       for p in (terminal / 'sources').rglob('*') if p.is_file()}
+        for path, text in self.source.items():
+            self.workspace.write_file(path, text)
+        receipt = self.campaign['copied_data_receipt']
+        self.binding = {key: copy.deepcopy(receipt[key]) for key in
+                        ('data_id', 'generation', 'original_sha256')}
+        self.binding['current'] = copy.deepcopy(receipt['current']['metadata'])
+        self.job.contract = self.campaign['contract']
+        self.job.migration_binding = self.binding
+        self.workspace.data_store.return_value.inspect.return_value = copy.deepcopy(self.binding)
+        history = json.loads((terminal / 'history.json').read_text())['history']
+        self.job.history = copy.deepcopy(history[:-1])
+        prerequisites = next(row['host_context_prerequisites'] for row in reversed(history)
+                             if row.get('phase') == 'generation')
+        self.workspace.prerequisites = Mock(return_value=copy.deepcopy(prerequisites))
+        self.job.feedback = [{key: copy.deepcopy(value) for key, value in row.items()
+                              if key not in ('step', 'phase')}
+                             for row in history if row.get('step') == 2 and row['phase'] == 'check']
+        report = next(row for row in history if row['phase'] == 'review')
+        self.job.model = report['model']
+        self.actual_review_input_sha256 = report['review_input_sha256']
+        self.job.review_report = {key: copy.deepcopy(value) for key, value in report.items()
+                                  if key not in ('step', 'phase', 'scope', 'metrics',
+                                                 'review_input_sha256', 'base_review_input_sha256')}
+        self.job.review_status = 'concern'
+        self.assertIsNotNone(self.job.current_review())
+        self.assertEqual(sum(len(text.encode()) for text in self.source.values()), 20097)
+
+    def test_actual_passed_python_tests_and_static_concern_fit_without_promoting_or_discarding_source(self):
+        self.configure_actual_passed_checks_with_static_concern()
+        original = copy.deepcopy((self.job.feedback, self.job.history, self.job.review_report, self.binding))
+        compact = jobs.compact_migration_feedback
+        with patch('developer_jobs.compact_migration_feedback', side_effect=lambda item, bounded, *args:
+                   (bounded, False) if item.get('profile') == 'python_test' else compact(item, bounded, *args)):
+            with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
+                self.job.context()
+        messages = self.job.context()
+        context = self.assert_complete(messages)
+        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(messages), 64)
+        self.assertFalse(context['model_review']['finish'])
+        self.assertEqual(context['model_review']['summary_sha256'], self.job.review_report['summary_sha256'])
+        self.assertIn('possibly mistaken static concern', context['current_task'])
+        self.assertEqual(context['sqlite_migration']['selected_data'], self.binding)
+        python = next(row for row in context['last_feedback'] if row['profile'] == 'python_test')
+        observed = next(row for row in self.job.feedback if row['profile'] == 'python_test')
+        self.assertEqual(python['stderr_counts'], {'tests': 8, 'pass': 8, 'skipped': 0})
+        self.assertEqual(python['stderr_raw_bytes'], len(observed['stderr'].encode()))
+        self.assertEqual(python['stderr_sha256'], hashlib.sha256(observed['stderr'].encode()).hexdigest())
+        defaults = context['last_feedback_success_defaults']
+        self.assertEqual([(row['profile'], row['path'], row.get('ok', defaults['ok']))
+                          for row in context['last_feedback']],
+                         [(row['profile'], row['path'], row['ok']) for row in self.job.feedback])
+        self.assertFalse(next(row for row in context['last_feedback']
+                              if row['profile'] == 'sqlite_migrate')['promoted'])
+        self.assertEqual((self.job.feedback, self.job.history, self.job.review_report, self.binding), original)
+        self.job.feedback.append({'ok': False, 'reason': 'edit_source_overlap'})
+        with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
+            self.job.context()
+
+    def test_python_success_projection_rejects_unknown_skipped_failed_and_inconsistent_reports(self):
+        self.configure_actual_passed_checks_with_static_concern()
+        observed = next(row for row in self.job.feedback if row['profile'] == 'python_test')
+        hashes = {path: hashlib.sha256(text.encode()).hexdigest() for path, text in self.source.items()}
+        changes = [{'stdout': 'extra output'}, {'stderr': 'Ran 8 tests in 0.005s\n\nOK\n'},
+                   {'stderr': observed['stderr'] + 'unexpected\n'},
+                   {'stderr': observed['stderr'].replace('Ran 8 tests', 'Ran 7 tests')},
+                   {'stderr': observed['stderr'].replace('Ran 8 tests', 'Ran ' + '9' * 5000 + ' tests')},
+                   {'stderr': observed['stderr'].replace('... ok', "... skipped 'reason'", 1)},
+                   {'stderr': observed['stderr'].replace('... ok', '... ERROR', 1)},
+                   {'stderr': observed['stderr'].replace('0.005s', '9' * 400 + 's')},
+                   {'ok': False}, {'exit_code': 1}, {'timed_out': True}, {'cancelled': True}]
+        for changed in changes:
+            item = {**copy.deepcopy(observed), **changed}
+            bounded = {key: copy.deepcopy(value) for key, value in item.items() if key != 'artifacts'}
+            with self.subTest(changed=list(changed)):
+                self.assertEqual(jobs.compact_migration_feedback(item, bounded, self.binding, hashes),
+                                 (bounded, False))
+
+    def test_actual_concern_can_receive_bounded_reconsideration_without_losing_source_or_authority(self):
+        self.configure_actual_passed_checks_with_static_concern()
+        base = self.job.review_messages()
+        original = decode_context(base[1]['content'])
+        self.assertEqual(self.job.review_identity(base), self.actual_review_input_sha256)
+        material = {'prior_concern': self.job.review_report['summary'],
+                    'actor_response': 'é' * 48 + 'x' * 1952,
+                    'base_review_input_sha256': self.job.review_identity(base)}
+        before = copy.deepcopy((base, material, self.job.review_report, self.job.history))
+        messages = with_reconsideration(base, material)
+        context = decode_context(messages[1]['content'])
+        self.assertLessEqual(context_size(messages), jobs.CONTEXT_BYTES)
+        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(messages), 512)
+        self.assertEqual({key: context[key] for key in original}, original)
+        self.assertEqual(context['reconsideration']['base_review_input_sha256'], material['base_review_input_sha256'])
+        for key in ('prior_concern', 'actor_response'):
+            row = context['reconsideration'][key]
+            self.assertEqual(row['sha256'], hashlib.sha256(material[key].encode()).hexdigest())
+            self.assertEqual(row['raw_bytes'], len(material[key].encode()))
+            start, end = row['excerpt'].split('\n[claim excerpt; middle omitted]\n')
+            self.assertTrue(material[key].startswith(start))
+            self.assertTrue(material[key].endswith(end))
+            self.assertEqual(row['omitted_bytes'], row['raw_bytes'] - len((start + end).encode()))
+        self.assertEqual((base, material, self.job.review_report, self.job.history), before)
+        self.assertFalse(self.job.review_report['finish'])
+        self.assertEqual(jobs.review_schema()['properties']['files']['maxItems'], 0)
+        self.assertEqual(jobs.review_schema()['properties']['checks']['maxItems'], 0)
+        for change in ({'runtime_environment': original['runtime_environment'] + '\nCustom API'},
+                       {'host_support': {'path': 'unknown-host-api'}}, {'runtime': 'rust'}):
+            altered = [base[0], {'role': 'user', 'content': framed_context({**original, **change})}]
+            with self.subTest(change=list(change)), self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
+                with_reconsideration(altered, material)
 
     def test_oversized_reconsideration_stays_closed(self):
         messages = self.job.review_messages()

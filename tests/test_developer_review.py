@@ -252,6 +252,21 @@ class ReviewTests(unittest.TestCase):
             with_reconsideration(base, {**material, 'prior_concern': '😀' * 2000,
                                        'actor_response': maximum})
 
+    def test_claim_display_trims_partial_utf8_edges_with_exact_omission_counts(self):
+        from developer_review import _claim_excerpt
+        text = 'x' * 63 + '😀' * 20 + '漢' * 40 + 'z'
+        before = text.encode()
+        view = _claim_excerpt(text)
+        start, end = view['excerpt'].split('\n[claim excerpt; middle omitted]\n')
+        self.assertTrue(text.startswith(start))
+        self.assertTrue(text.endswith(end))
+        self.assertNotIn('\ufffd', view['excerpt'])
+        self.assertEqual(view['raw_bytes'], len(before))
+        self.assertEqual(view['sha256'], hashlib.sha256(before).hexdigest())
+        self.assertEqual(view['omitted_bytes'], len(before) - len((start + end).encode()))
+        self.assertEqual(text.encode(), before)
+        self.assertEqual(_claim_excerpt('😀' * 32), '😀' * 32)
+
 
 if __name__ == '__main__':
     unittest.main()
