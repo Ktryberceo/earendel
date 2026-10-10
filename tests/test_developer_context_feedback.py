@@ -282,8 +282,18 @@ class ContextFeedbackTests(unittest.TestCase):
             metadata['tools']['empty_host_tool'] = ''
             self.workspace.prerequisites = lambda: metadata
             with patch('developer_jobs.compact_actor_prerequisites', side_effect=copy.deepcopy):
-                with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
-                    self.job.context()
+                # Framing may now fit a previously over-escaped representation.
+                # If it fits, the unavailable compactor must not lose tool paths.
+                try:
+                    fallback = self.job.context()
+                except ValueError as error:
+                    self.assertEqual(str(error), 'project_context_too_large')
+                else:
+                    from developer_context import decode_context, context_size
+                    full = decode_context(fallback[1]['content'])
+                    self.assertEqual(full['prerequisites']['tools'], metadata['tools'])
+                    self.assertEqual(full['source'], {**self.sources, 'test_migration.py': MIGRATION_UNITTEST})
+                    self.assertLessEqual(context_size(fallback), jobs.CONTEXT_BYTES)
             messages = self.job.context()
             value = json.loads(messages[1]['content'])
             self.assertGreaterEqual(jobs.CONTEXT_BYTES - len(json.dumps(messages, ensure_ascii=False).encode()), 128)

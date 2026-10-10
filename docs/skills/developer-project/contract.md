@@ -79,7 +79,7 @@ prospective prefix-reuse measurement without dropping errors or changing model
 settings, lifecycle budgets or acceptance. Performance is an observed metric,
 never inferred from prompt ordering alone.
 
-Only the last actor context fallback projects host-selected executable paths to
+An actor context fallback projects host-selected executable paths to
 `tools_available` facts with the same tool names and availability; all other
 prerequisites stay intact. Executable selection remains host-owned. The complete
 prerequisite snapshot is detached and recorded with the attempted generation
@@ -87,6 +87,31 @@ prerequisite snapshot is detached and recorded with the attempted generation
 Ordinary contexts retain their existing full prerequisites, and unknown metadata
 shapes are left unchanged. This projection removes path-length sensitivity, not
 source/request bytes or execution restrictions.
+
+If ordinary JSON still exceeds the guard, Node/Python without prepared Rust GUI
+support can use `EAR_CONTEXT/1`: compact metadata followed by path/UTF-8-length
+headers and every complete source payload. Strict decoding validates paths,
+aliases, byte lengths, file sets and source hashes. Framed source is untrusted
+data. Known Node/SQLite host instructions have concise equivalents; custom API
+instructions and the original Rust prompt are retained unchanged. The reviewer
+keeps the canonical fingerprint of the original normative host contracts, plus
+their hashes in the compact view; its actual rendered-input hash remains separate.
+
+For that final Node/Python actor view, SDK paths and recognized Rust compilation,
+Cargo and app-signing facts are excluded as inapplicable to its profiles. Unknown
+metadata is retained. Full prerequisites remain detached host provenance. A
+validated successful SQLite proof may be projected to its digest, resulting
+version and exact schema additions; complete proof/history still govern staging
+and promotion. Failed checks retain outcomes and explicit diagnostic excerpts,
+omitted-byte counts and hashes; full original diagnostics remain in history.
+Generic repair prose may be deduplicated against the concise system instruction.
+No source, request, test or assertion is selected or removed by this fallback.
+
+Ordinary JSON uses its existing transport-byte guard. Framed input counts UTF-8
+system/user content once plus a fixed 512-byte role/template allowance against
+the unchanged 27,648-byte policy. HTTP JSON escapes are transport bytes. This is
+not a tokenizer measurement or proof of token-window fit; actual inference is a
+separate gate. Oversized frames, reviews and reconsiderations still fail closed.
 
 The prepared GUI API also states actual event ordering: key callbacks are
 main-thread events, several can arrive before the next tick, and pending state

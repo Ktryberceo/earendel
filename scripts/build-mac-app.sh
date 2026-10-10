@@ -44,6 +44,7 @@ cp scripts/developer_intent.py "${APP}/Contents/Resources/developer_intent.py"
 cp scripts/developer_data.py "${APP}/Contents/Resources/developer_data.py"
 cp scripts/developer_workspace.py "${APP}/Contents/Resources/developer_workspace.py"
 cp scripts/developer_jobs.py "${APP}/Contents/Resources/developer_jobs.py"
+cp scripts/developer_context.py "${APP}/Contents/Resources/developer_context.py"
 cp scripts/developer_review.py "${APP}/Contents/Resources/developer_review.py"
 cp scripts/developer_runtime.py "${APP}/Contents/Resources/developer_runtime.py"
 cp scripts/developer_projects.py "${APP}/Contents/Resources/developer_projects.py"
@@ -106,6 +107,7 @@ required=(
   developer_data.py
   developer_workspace.py
   developer_jobs.py
+  developer_context.py
   developer_review.py
   developer_runtime.py
   developer_projects.py

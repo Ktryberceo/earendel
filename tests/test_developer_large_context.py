@@ -1,0 +1,154 @@
+"""Complete actual Medium source after its first native SQLite-test attempt.
+
+No inference, migration, generated-source repair or acceptance assertion. These
+regressions exercise actor/critic rendering and authority on frozen evidence.
+"""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import developer_jobs as jobs
+from developer_context import decode_context, context_size
+from developer_intent import developer_request
+from developer_review import with_reconsideration
+from developer_workspace import Workspace
+
+EVIDENCE = ROOT / 'output/ear-102/review-tools-dev-2026-10-10/first-retry'
+
+
+class LargeActualContextTests(unittest.TestCase):
+    def setUp(self):
+        self.campaign = json.loads((EVIDENCE / 'campaign.json').read_text())
+        self.receipt = json.loads((EVIDENCE / 'terminal-receipt.json').read_text())
+        self.history = json.loads((EVIDENCE / 'terminal-history.json').read_text())['history']
+        status = json.loads((EVIDENCE / 'terminal-freeze.json').read_text())['selected_data_status']
+        self.binding = {key: status[key] for key in ('data_id', 'generation', 'original_sha256', 'current')}
+        root = EVIDENCE / 'terminal-source'
+        self.source = {path.relative_to(root).as_posix(): path.read_text()
+                       for path in root.rglob('*') if path.is_file()}
+        for row in self.receipt['partial_export']['sources']:
+            raw = self.source[row['path']].encode()
+            self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()), (row['bytes'], row['sha256']))
+        self.assertEqual(sum(len(text.encode()) for text in self.source.values()), 20110)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.workspace = Workspace(Path(self.tmp.name).resolve() / 'copy')
+        for path, text in self.source.items():
+            self.workspace.write_file(path, text)
+        self.workspace.data_store = Mock(return_value=Mock(inspect=Mock(return_value=copy.deepcopy(self.binding))))
+        self.job = jobs.DeveloperJob(self.workspace, self.campaign['contract'], 'fixture',
+                                    migration_binding=self.binding)
+        self.job.history = copy.deepcopy(self.history[:-1])
+        node_paths = iter(('app.mjs', 'server.mjs', 'server.test.mjs'))
+        self.job.feedback = []
+        for row in self.history:
+            if row.get('phase') != 'check':
+                continue
+            item = {key: copy.deepcopy(value) for key, value in row.items() if key not in ('step', 'phase')}
+            # Native history did not retain these paths. This fixture uses
+            # explicit current check paths; it does not establish the native
+            # missing_tests cause. Directory-vs-file was independently proved.
+            item['path'] = ('migration.sql' if row['profile'] == 'sqlite_migrate' else
+                            next(node_paths) if row['profile'] == 'node_check' else
+                            'tests/test_migration.py' if row['profile'] == 'python_check' else '')
+            self.job.feedback.append(item)
+
+    def assert_complete(self, messages):
+        context = decode_context(messages[1]['content'])
+        self.assertEqual(context['source'], self.source)
+        self.assertEqual(context['source_sha256'], {
+            path: hashlib.sha256(text.encode()).hexdigest() for path, text in self.source.items()})
+        self.assertEqual(context['request'], self.campaign['contract']['request'])
+        self.assertLessEqual(context_size(messages), jobs.CONTEXT_BYTES)
+        return context
+
+    def test_actual_missing_tests_repair_preserves_all_sources_request_failures_and_authority(self):
+        before = copy.deepcopy((self.job.feedback, self.job.history))
+        messages = self.job.context()
+        context = self.assert_complete(messages)
+        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(messages), 128)
+        self.assertEqual(context['sqlite_migration']['selected_data'], self.binding)
+        failed = next(row for row in context['last_feedback'] if row['profile'] == 'python_test')
+        self.assertFalse(failed['ok'])
+        self.assertEqual(failed['reason'], 'missing_tests')
+        self.assertEqual((self.job.feedback, self.job.history), before)
+        self.assertEqual(self.job._host_context_prerequisites, self.workspace.prerequisites())
+        schema = jobs.plan_schema_for_messages(messages)
+        self.assertIn('anyOf', schema)
+        self.assertIn('sqlite_migrate', json.dumps(schema))
+        self.assertEqual(jobs.CONTEXT_BYTES, 27648)
+        self.assertEqual(jobs.GENERATION_LIMIT_S, 420)
+
+    def test_actual_eight_test_errors_can_return_to_repair_without_dropping_source(self):
+        independent = json.loads((EVIDENCE / 'independent-python-checks.json').read_text())
+        result = next(row['result'] for row in independent['checks']
+                      if row['profile'] == 'python_test' and row['path'] == 'tests')
+        self.assertFalse(result['ok'])
+        self.assertIn('Ran 8 tests', result['stderr'])
+        self.assertIn('FAILED (errors=3)', result['stderr'])
+        self.job.feedback = [{**copy.deepcopy(result), 'profile': 'python_test', 'path': 'tests'}
+                             if row['profile'] == 'python_test' else row
+                             for row in self.job.feedback]
+        messages = self.job.context()
+        context = self.assert_complete(messages)
+        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(messages), 128)
+        failed = next(row for row in context['last_feedback'] if row['profile'] == 'python_test')
+        self.assertFalse(failed['ok'])
+        self.assertEqual(failed['exit_code'], 1)
+        self.assertNotIn('reason', failed)
+        self.assertEqual(failed['stderr_sha256'], hashlib.sha256(result['stderr'].encode()).hexdigest())
+        self.assertEqual(len(failed['stderr'].encode()) - len(b'\n[output excerpt; middle omitted]\n')
+                         + failed['stderr_omitted_bytes'], len(result['stderr'].encode()))
+
+    def test_non_rust_projection_retains_unknown_facts_and_host_provenance(self):
+        facts = {'compiler_children': 'future_rule', 'sdk_available': 'unknown',
+                 'disabled_profiles': {'python_test': 'unavailable'},
+                 'tools_available': {'rustc': 'unknown', 'node': True}, 'future_fact': 17}
+        self.assertEqual(jobs.non_rust_context_prerequisites(facts), facts)
+        original = self.workspace.prerequisites()
+        self.job.context()
+        self.assertEqual(self.job._host_context_prerequisites, original)
+        self.assertEqual(self.workspace.prerequisites(), original)
+
+    def test_independent_critic_full_source_contracts_fingerprint_and_freshness(self):
+        messages = self.job.review_messages()
+        context = self.assert_complete(messages)
+        self.assertEqual(context['selected_data'], self.binding)
+        self.assertIn('handleRequest(req,res)', context['runtime_environment'])
+        self.assertIn('BEGIN/COMMIT/ROLLBACK', context['migration_environment'])
+        self.assertNotIn('last_feedback', context)
+        self.assertEqual(context['host_contract_bindings']['runtime_environment'],
+                         hashlib.sha256(jobs.NODE_PREVIEW_SPEC.encode()).hexdigest())
+        self.job.review_report = {key: context[key] for key in
+                                 ('review_fingerprint', 'source_fingerprint', 'request_sha256')}
+        self.job.review_report.update(finish=False, summary='A source-bound concern.')
+        self.assertIsNotNone(self.job.current_review())
+        self.workspace.write_file('tests/test_migration.py', self.source['tests/test_migration.py'] + '\n')
+        self.assertIsNone(self.job.current_review())
+
+    def test_oversized_reconsideration_stays_closed(self):
+        messages = self.job.review_messages()
+        material = {'prior_concern': '😀' * 2000, 'actor_response': 'A' * 2000,
+                    'base_review_input_sha256': 'a' * 64}
+        with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
+            with_reconsideration(messages, material)
+
+    def test_rust_instruction_is_original_and_unknown_host_api_not_compacted(self):
+        self.assertEqual(hashlib.sha256(jobs.actor_instruction('rust').encode()).hexdigest(),
+                         '0376e67bc13a7e87ec62b004bfc7d39ace5d50539822449434c422482467273b')
+        from developer_review import build_review_messages
+        with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
+            build_review_messages(self.campaign['contract']['request'], 'node', 'backend',
+                self.source, None, selected_data=self.binding,
+                migration_environment='Custom API ' + 'x' * 8000)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -8,6 +8,8 @@ import copy
 import hashlib
 import json
 import unicodedata
+from developer_context import (framed_context, decode_context, context_size,
+                               CONTEXT_FRAME_INSTRUCTION)
 
 RECONSIDERATION_BYTES = 2048
 
@@ -132,11 +134,36 @@ def build_review_messages(request, runtime, role, source, host_support,
                'observed_behavior': 'Not executed by this reviewer. Static source inspection only.'}
     context.update(migration_context)
     context.update(runtime_context)
+    return _render_messages(context, context_bytes)
+
+
+def _render_messages(context, context_bytes):
+    """Rendering never changes source/request/host binding or grants authority."""
+    from developer_jobs import (NODE_PREVIEW_SPEC, SQLITE_MIGRATION_SPEC,
+                                COMPACT_NODE_PREVIEW_SPEC, COMPACT_SQLITE_MIGRATION_SPEC)
     messages = [{'role': 'system', 'content': REVIEW_INSTRUCTION},
                 {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
-    if len(json.dumps(messages, ensure_ascii=False).encode('utf-8')) > context_bytes:
-        raise ValueError('project_context_too_large')
-    return messages
+    if len(json.dumps(messages, ensure_ascii=False).encode()) <= context_bytes:
+        return messages
+    if context.get('runtime') in ('node', 'python') and context.get('host_support') is None:
+        compact = copy.deepcopy(context)
+        # The canonical host binding retains the original normative contracts;
+        # input identity separately captures their concise display. Only these
+        # exact known contracts may be rendered this way; custom API text stays.
+        contracts = dict(compact.get('host_contract_bindings', {}))
+        for field, original, concise in (
+                ('runtime_environment', NODE_PREVIEW_SPEC, COMPACT_NODE_PREVIEW_SPEC),
+                ('migration_environment', SQLITE_MIGRATION_SPEC, COMPACT_SQLITE_MIGRATION_SPEC)):
+            if compact.get(field) == original:
+                compact[field] = concise
+                contracts[field] = _sha(original.encode())
+        if contracts:
+            compact['host_contract_bindings'] = contracts
+        messages = [{'role': 'system', 'content': REVIEW_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION},
+                    {'role': 'user', 'content': framed_context(compact)}]
+        if context_size(messages) <= context_bytes:
+            return messages
+    raise ValueError('project_context_too_large')
 
 
 def with_reconsideration(messages, material):
@@ -144,7 +171,8 @@ def with_reconsideration(messages, material):
     from developer_jobs import CONTEXT_BYTES
     if (not isinstance(messages, list) or len(messages) != 2
             or not all(isinstance(message, dict) for message in messages)
-            or messages[0] != {'role': 'system', 'content': REVIEW_INSTRUCTION}
+            or messages[0] not in ({'role': 'system', 'content': REVIEW_INSTRUCTION},
+                {'role': 'system', 'content': REVIEW_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION})
             or messages[1].get('role') != 'user'
             or not isinstance(messages[1].get('content'), str)):
         raise ValueError('invalid_review_reconsideration')
@@ -161,17 +189,14 @@ def with_reconsideration(messages, material):
             raise ValueError('invalid_review_reconsideration')
     result = copy.deepcopy(messages)
     try:
-        context = json.loads(result[1]['content'])
+        context = decode_context(result[1]['content'])
     except (ValueError, RecursionError):
         raise ValueError('invalid_review_reconsideration') from None
     if (not isinstance(context, dict) or context.get('task_phase') != 'independent_static_review'
             or 'reconsideration' in context):
         raise ValueError('invalid_review_reconsideration')
     context['reconsideration'] = copy.deepcopy(material)
-    result[1]['content'] = json.dumps(context, ensure_ascii=False)
-    if len(json.dumps(result, ensure_ascii=False).encode()) > CONTEXT_BYTES:
-        raise ValueError('project_context_too_large')
-    return result
+    return _render_messages(context, CONTEXT_BYTES)
 
 
 def validate_review(value, *, validator=None):

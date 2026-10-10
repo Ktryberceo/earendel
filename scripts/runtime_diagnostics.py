@@ -75,7 +75,7 @@ def identifiers():
         plist = here.parent / 'Info.plist'
         version = plistlib.loads(plist.read_bytes())['CFBundleShortVersionString'] if plist.exists() else (here.parent / 'VERSION').read_text().strip()
     except (OSError, ValueError, KeyError): version = '0.0'
-    names = ('runtime_diagnostics.py', 'task_loop.py','literal_input.py', 'reasoning.py', 'file_contract.py', 'frontend_prototype.py', 'developer_intent.py', 'developer_data.py', 'developer_workspace.py', 'developer_jobs.py', 'developer_review.py', 'developer_runtime.py', 'developer_projects.py', 'developer_preview.py', 'developer_sessions.py', 'developer_api.py', 'developer-support/earendel_macos.rs', 'write_file_tool.py', 'context_budget.py', 'pin-chat-models.py', 'chat_context.py', 'portable_verification.py', 'verification-fixtures/quick-v1.json', 'verification-fixtures/extended-v1.json')
+    names = ('runtime_diagnostics.py', 'task_loop.py','literal_input.py', 'reasoning.py', 'file_contract.py', 'frontend_prototype.py', 'developer_intent.py', 'developer_data.py', 'developer_workspace.py', 'developer_jobs.py', 'developer_context.py', 'developer_review.py', 'developer_runtime.py', 'developer_projects.py', 'developer_preview.py', 'developer_sessions.py', 'developer_api.py', 'developer-support/earendel_macos.rs', 'write_file_tool.py', 'context_budget.py', 'pin-chat-models.py', 'chat_context.py', 'portable_verification.py', 'verification-fixtures/quick-v1.json', 'verification-fixtures/extended-v1.json')
     digest = hashlib.sha256()
     for name in names:
         try: digest.update((here / name).read_bytes())

@@ -109,7 +109,7 @@ ensure_task_loop() {
     return 1
   fi
   local expected live
-  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join((p.parent / n).read_bytes() for n in ("heavy_model.py","task_loop.py","literal_input.py","reasoning.py","calculator.py","resident_model.py","file_contract.py","frontend_prototype.py","developer_intent.py","developer_data.py","developer_workspace.py","developer_jobs.py","developer_review.py","developer_runtime.py","developer_projects.py","developer_preview.py","developer_sessions.py","developer_api.py","developer-support/earendel_macos.rs","write_file_tool.py","context_budget.py","pin-chat-models.py","runtime_diagnostics.py","chat_context.py","portable_verification.py","verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json"))).hexdigest())' "$script")"
+  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join((p.parent / n).read_bytes() for n in ("heavy_model.py","task_loop.py","literal_input.py","reasoning.py","calculator.py","resident_model.py","file_contract.py","frontend_prototype.py","developer_intent.py","developer_data.py","developer_workspace.py","developer_jobs.py","developer_context.py","developer_review.py","developer_runtime.py","developer_projects.py","developer_preview.py","developer_sessions.py","developer_api.py","developer-support/earendel_macos.rs","write_file_tool.py","context_budget.py","pin-chat-models.py","runtime_diagnostics.py","chat_context.py","portable_verification.py","verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json"))).hexdigest())' "$script")"
   live="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
   if printf '%s' "$live" | python3 -c 'import json,sys
 try: value=json.load(sys.stdin)
@@ -576,7 +576,7 @@ install_support_scripts() {
   if [ -d "${SCRIPT_DIR}/developer-support" ] && [ "$SCRIPT_DIR" != "$dest" ]; then
     cp -R "${SCRIPT_DIR}/developer-support" "$dest/"
   fi
-  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py literal_input.py resident_model.py heavy_model.py prepare_models.py chat_context.py context_budget.py calculator.py reasoning.py file_contract.py frontend_prototype.py developer_intent.py developer_data.py developer_workspace.py developer_jobs.py developer_review.py developer_runtime.py developer_projects.py developer_preview.py developer_sessions.py developer_api.py runtime_diagnostics.py portable_verification.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
+  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py literal_input.py resident_model.py heavy_model.py prepare_models.py chat_context.py context_budget.py calculator.py reasoning.py file_contract.py frontend_prototype.py developer_intent.py developer_data.py developer_workspace.py developer_jobs.py developer_context.py developer_review.py developer_runtime.py developer_projects.py developer_preview.py developer_sessions.py developer_api.py runtime_diagnostics.py portable_verification.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
     source=""
     if [ -f "${SCRIPT_DIR}/${name}" ]; then
       source="${SCRIPT_DIR}/${name}"

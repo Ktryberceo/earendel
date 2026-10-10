@@ -15,6 +15,8 @@ import unicodedata
 from developer_review import (build_review_messages, review_schema, validate_review,
                               with_reconsideration, RECONSIDERATION_BYTES)
 from developer_data import DataError
+from developer_context import (framed_context, decode_context, context_size,
+                               CONTEXT_FRAME_INSTRUCTION)
 
 MAX_ROUNDS = 12
 GENERATION_LIMIT_S = 420
@@ -184,6 +186,52 @@ def actor_instruction(runtime):
     return NON_RUST_INSTRUCTION if runtime in ('node', 'python') else INSTRUCTION
 
 
+def non_rust_context_prerequisites(prerequisites):
+    """Model view for Node/Python only; exact host facts stay in provenance.
+
+    Rust compilation/signing prerequisites cannot affect these plan profiles.
+    Recognize only the existing production values, retaining unknown metadata.
+    This projection never changes admission, tool selection or the workspace.
+    """
+    result = copy.deepcopy(prerequisites)
+    for key, expected in (('app_signing_available', True),
+                          ('compiler_children', 'trusted_rustc_clang_only')):
+        if key in result and type(result[key]) is type(expected) and result[key] == expected:
+            del result[key]
+    if type(result.get('sdk_available')) is bool:
+        del result['sdk_available']
+    disabled = result.get('disabled_profiles')
+    if disabled == {'cargo_build': 'untrusted_build_script_lifecycle',
+                    'cargo_test': 'untrusted_build_script_lifecycle'}:
+        del result['disabled_profiles']
+    tools = result.get('tools_available')
+    if isinstance(tools, dict):
+        for name in ('cargo', 'clang', 'rustc'):
+            if type(tools.get(name)) is bool:
+                del tools[name]
+    return result
+
+
+# Used only after every established context representation overflows. The
+# strict plan schema and host checks remain the execution authority. Keep Rust
+# on its original instructions; its SDK and standalone build rules differ.
+COMPACT_NON_RUST_INSTRUCTION = '''Implement full request+real tests; schema JSON only. finish requests verification,
+never proves success. Selected runtime/host contracts; workspace-relative sources.
+No external files/cloud/dependencies/install/shell/host_support writes.
+Failed checks need nonempty source repairs. Preserve correct behavior/unrelated
+files/meaningful tests; compare expected/actual/fixtures to request. No fake PASS.
+Assert state/output, event order/conflicts/boundaries/capacity; retain real history,
+not position/count reconstruction. Searches terminate. Implement requested logic,
+rendering/keyboard/accessibility/real API; no fake responses or TODO/prose substitutes.
+Edits: current hash, unique nonempty literal old, no regex. Same-file edits use
+one original hash+nonoverlapping originals simultaneously; merge overlaps or
+replace file. No path in files and edits. Node=node:test; Python=stdlib HTTP on
+127.0.0.1+unittest. Empty test path=default; python_test=directory. Mandatory checks
+after changes. Full behavior/tests before finish:true. Complete batches of one/two
+paths; stored sources/feedback follow.
+'''
+
+
 NODE_PREVIEW_SPEC = '''Native Node preview serves index.html and its local HTML/CSS/JS assets. For a
 local API, server.mjs exports function handleRequest(req,res), using standard
 Node HTTP request/response objects. The host imports that handler and owns the
@@ -221,6 +269,25 @@ Passing this check does not promote the copy. Final static review and verified
 source upload precede the host's one atomic promotion; any earlier failure/Stop
 leaves the current copy unchanged. Previous immutable versions allow rollback.
 Limits: 8 MiB database, 128 KiB SQL, 64 statements, total stage at most30 seconds.
+'''
+
+COMPACT_NODE_PREVIEW_SPEC = '''Host serves index.html/local assets and imports server.mjs handleRequest(req,res)
+with standard Node HTTP objects. Host owns listener/port/process: no listen() or
+other server. Use same-origin /api/...; preserve backend unless requested.
+Node API and host-owned copied SQLite migration are separate workflows.
+'''
+
+COMPACT_SQLITE_MIGRATION_SPEC = '''Selected SQLite COPY/schema. migration.sql: complete SQL ending semicolons.
+Host owns physical stage/BEGIN/COMMIT/ROLLBACK/one user_version increment.
+Deny transactions/savepoints/PRAGMA/ATTACH/DETACH/extensions/triggers/virtual
+or temp schemas. Migration SQL: no DB/file access/connections/shell/install. Keep
+rows/IDs/requested backfill/constraints/version boundary. Populated NOT NULL
+without DEFAULT: rebuild/copy/backfill preserving constraints. Fix engine errors;
+never repeat failed SQL. Mandatory sqlite_migrate migration.sql stages only.
+Normal tests cannot read DB/stages; synthetic sqlite3/unittest, python_test tests.
+Only final static review+verified upload precede atomic host promotion; earlier
+failure/Stop preserves current. Immutable previous versions allow rollback.
+Limits8MiB DB/128KiB SQL/64statements/30s stage.
 '''
 
 def _path_key(path):
@@ -598,19 +665,21 @@ def plan_schema_for_messages(messages):
     if (not isinstance(messages, list) or len(messages) != 2
             or not all(isinstance(message, dict) for message in messages)
             or messages[0].get('role') != 'system'
-            or messages[0].get('content') not in (INSTRUCTION, NON_RUST_INSTRUCTION)
+            or messages[0].get('content') not in (INSTRUCTION, NON_RUST_INSTRUCTION,
+                COMPACT_NON_RUST_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION)
             or messages[1].get('role') != 'user'):
         return PLAN_SCHEMA
     content = messages[1].get('content')
     if not isinstance(content, str) or len(content) > CONTEXT_BYTES:
         return PLAN_SCHEMA
     try:
-        context = json.loads(content)
+        context = decode_context(content)
     except (ValueError, RecursionError):
         return PLAN_SCHEMA
     if not isinstance(context, dict) or context.get('task_phase') not in ('implement', 'repair', 'verify'):
         return PLAN_SCHEMA
-    if (messages[0]['content'] == NON_RUST_INSTRUCTION
+    if (messages[0]['content'] in (NON_RUST_INSTRUCTION,
+            COMPACT_NON_RUST_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION)
             and context.get('runtime') not in ('node', 'python')):
         return PLAN_SCHEMA
     schema = PLAN_SCHEMA
@@ -1081,7 +1150,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
     def current_review(self):
         if self.review_report is None:
             return None
-        current = json.loads(self.review_messages()[1]['content'])
+        current = decode_context(self.review_messages()[1]['content'])
         if current['review_fingerprint'] != self.review_report['review_fingerprint']:
             self.review_report, self.review_status = None, 'not_started'
             return None
@@ -1147,7 +1216,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
 
     async def review(self, step, *, actor_summary=None, reconsideration=None):
         base_messages = self.review_messages()
-        captured = json.loads(base_messages[1]['content'])
+        captured = decode_context(base_messages[1]['content'])
         identity, reviewer = self.review_identity(base_messages), self.reviewer
         messages = (with_reconsideration(base_messages, reconsideration)
                     if reconsideration is not None else base_messages)
@@ -1157,7 +1226,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
         plan, metrics = await self.generation(self.reviewer, messages)
         verdict = validate_review(plan, validator=validate_plan)
         actual_messages = self.review_messages()
-        actual = json.loads(actual_messages[1]['content'])
+        actual = decode_context(actual_messages[1]['content'])
         if (actual['review_fingerprint'] != captured['review_fingerprint']
                 or self.review_identity(actual_messages) != identity or self.reviewer is not reviewer):
             raise ValueError('review_source_changed')
@@ -1336,6 +1405,60 @@ This immutable prepared tool contains no game logic or application tests.'''}
             if len(json.dumps(messages, ensure_ascii=False).encode()) <= CONTEXT_BYTES:
                 if compact_feedback:
                     self._host_context_prerequisites = copy.deepcopy(actual_prerequisites)
+                return messages
+        if (self.contract['runtime'] in ('node', 'python') and self.support is None
+                and actor_instruction(self.contract['runtime']) == NON_RUST_INSTRUCTION):
+            # Do not select convenient source fragments. A final known-runtime
+            # representation retains every file, request and check outcome.
+            # Repeated protocol prose/escaping and inapplicable host facts are
+            # reduced; exact host metadata/proofs stay in provenance/history.
+            compact = json.loads(context)
+            compact['prerequisites'] = compact_actor_prerequisites(actual_prerequisites)
+            sdk = compact['prerequisites'].get('sdk')
+            if ('sdk' in compact['prerequisites'] and 'sdk_available' not in compact['prerequisites']
+                    and (sdk is None or isinstance(sdk, str))):
+                # Like executable paths, SDK paths are host selections, not
+                # model inputs/authority. Keep the exact path in provenance.
+                compact['prerequisites']['sdk_available'] = bool(sdk)
+                del compact['prerequisites']['sdk']
+            compact['prerequisites'] = non_rust_context_prerequisites(compact['prerequisites'])
+            if self.contract['runtime'] == 'node':
+                compact['prerequisites']['frontend_preview'] = COMPACT_NODE_PREVIEW_SPEC
+            if self.migration_binding is not None:
+                compact['sqlite_migration']['host_contract'] = COMPACT_SQLITE_MIGRATION_SPEC
+                for row in compact['last_feedback']:
+                    proof = row.get('migration_proof')
+                    if (row.get('profile') == 'sqlite_migrate' and isinstance(proof, dict)
+                            and proof.get('input_ref') == 'sqlite_migration.selected_data'
+                            and proof.get('tables_ref') == 'sqlite_migration.selected_data.current.tables'
+                            and set(proof) == {'input_ref', 'sql_sha256_ref', 'runner_sha256',
+                                               'candidate', 'tables_ref', 'append_columns'}):
+                        # This view only follows compact_migration_feedback's
+                        # successful source/input/output validation. Full proof
+                        # hashes remain in untouched host feedback/history and
+                        # govern promotion. The actor needs the actual schema
+                        # outcome, not repeated cryptographic receipt fields.
+                        row['migration_proof'] = {
+                            'host_checked_proof_sha256': hashlib.sha256(json.dumps(
+                                proof, ensure_ascii=False, sort_keys=True,
+                                separators=(',', ':')).encode()).hexdigest(),
+                            'candidate_user_version': proof['candidate']['user_version'],
+                            'tables_ref': proof['tables_ref'],
+                            'append_columns': proof['append_columns']}
+            if failed and not concern and all('profile' in item for item in self.feedback):
+                # This generic check-only directive repeats rules already in
+                # the concise system contract. Special edit/source/review
+                # diagnoses keep their full specific current_task unchanged.
+                compact['current_task'] = ('Repair last_feedback failures with source changes; compare fixtures '
+                    'to request. Preserve correct behavior/tests/unrelated files.')
+            messages = [{'role': 'system', 'content':
+                         COMPACT_NON_RUST_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION},
+                        {'role': 'user', 'content': framed_context(compact)}]
+            # Count the decoded content sent to the model, including an explicit
+            # role/template allowance. Outer HTTP JSON escape bytes are transport,
+            # not prompt text. This is not a tokenizer or a token-fit claim.
+            if context_size(messages) <= CONTEXT_BYTES:
+                self._host_context_prerequisites = copy.deepcopy(actual_prerequisites)
                 return messages
         raise ValueError('project_context_too_large')
 

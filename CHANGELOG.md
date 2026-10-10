@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Add a final complete-source framing fallback for oversized Node/Python actor and static-review input. Preserve source/request hashes and host authority, retain full check/proof/prerequisite records, and omit only recognized Rust-specific prerequisites from the Node/Python model view. Keep the Rust prompt, budgets and oversized-input refusal; native Medium efficacy remains a separate check.
+
 - Remove absolute executable path length from the final actor fallback by reporting the same host-selected tool availability. Retain complete host paths in generation provenance; preserve full sources, request, other prerequisites, history, runtime selection and unchanged context margin checks.
 
 - Permit one bounded independent reconsideration of an unchanged-source actor rebuttal after successful checks. Bind Node host execution facts to the reviewer, retain full source/request and all negative reports, and keep a fresh verdict mandatory before verified export or copied-data promotion. Guide standard-library synthetic SQLite tests while preserving API assertions; no model training or budget change.
