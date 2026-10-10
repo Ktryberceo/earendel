@@ -322,9 +322,29 @@ all60 source resources match and157 source hashes/HEAD remain unchanged.
 Evidence:/tmp/earendel-ear102-developer-20261010/validation-081c8aa-host/summary.json
 and validation-081c8aa-bundled/summary.json.
 
-Fresh Light U01r6 uses empty application sources, the original unchanged brief,
-the identified neutral first-context API example and explicit model-default
-thinking calibration. First proposal at149.452s is rejected as invalid_plan
-before any build. It has not passed: later correction is ongoing. Structured
-validation feedback is needed because the current generic invalid_plan reason
-does not identify the malformed field. Production settings remain unchanged.
+Fresh Light U01r6 terminates unsuccessfully at435.259s with
+project_context_too_large and no artifact. It starts with empty application
+sources, the unchanged brief, neutral first-context API example and explicit
+model-default-thinking calibration. Plan1 is rejected as invalid_plan;
+plan2 proposes replacing the immutable SDK and is rejected atomically;
+plan3 writes a10648-byte main.rs, then actual Rust build/test checks fail.
+The next context cannot fit even at the smallest existing raw-output excerpt.
+Evidence:output/ear-102/developer-loop/light-u01-r6/evidence.json.
+
+Commitda7ff95 preserves canonical validation failure behavior while attaching
+allowlisted field/reason metadata, distinguishes invalid JSON and explicitly
+documents required plan fields and the read-only SDK. Commitc3e1bc2 adapts only
+diagnostic summaries when needed, preserving complete source/brief/API bytes
+and declaring omitted causes. Jobs38/38 and transport15/15 pass. A read-only
+reconstruction of R6 reduces its minimum context from28943 to25016 bytes,
+within27648:7 of35 unique causes displayed,28 explicitly omitted. This is
+context/feedback proof, not evidence that the model now repairs the game.
+Evidence:/tmp/earendel-ear102-developer-20261010/r6-context-components-before.json
+and r6-context-components-after.json. Production thinking stays unchanged.
+
+Fresh Medium U01 begins through the native chat on frozen081c8aa with normal
+production think:false and empty application sources. It has written a complete
+main.rs and is correcting actual failed checks. The current DEV remains frozen;
+the newer diagnostic changes are not hot-patched into this running campaign.
+Evidence:output/ear-102/developer-loop/native-medium-u01-r1/evidence.json.
+No fresh-game or native ZIP/Desktop outcome is established yet; D01 remains open.
