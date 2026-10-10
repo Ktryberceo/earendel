@@ -75,6 +75,34 @@ async def server_for(payload, *, stall=False, network_fragment=13):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_complete_wrong_schema_preserves_precise_safe_diagnostic_and_final_metrics(self):
+        private = 'PRIVATE_SOURCE_AND_MODEL_REASONING'
+        invalid = {**PLAN, 'files': [{'path': private + '.rs', 'content': private}],
+                   'checks': [{'profile': private, 'path': private}], 'summary': private}
+        body = record(json.dumps(invalid), done=True, thinking=private, eval_count=17, total_duration=123)
+        async with server_for(wire(body, 'chunked')) as (port, received, _, _):
+            with self.assertRaisesRegex(ValueError, '^invalid_plan$') as caught:
+                await generate_plan(MODEL, [], port=port)
+        error = caught.exception
+        self.assertEqual(error.plan_error, {'field': 'checks[0].profile', 'reason': 'unsupported_value',
+            'allowed': ['node_check', 'node_test', 'python_check', 'python_test', 'rust_build', 'rust_test']})
+        self.assertEqual(error.metrics['eval_count'], 17)
+        self.assertEqual(error.metrics['total_duration'], 123)
+        self.assertEqual(error.metrics['outputbytes'], len(json.dumps(invalid).encode()))
+        self.assertNotIn(private, str(error) + json.dumps(error.__dict__))
+        self.assertIs(received[0][1]['think'], False)
+        self.assertEqual(received[0][1]['format'], PLAN_SCHEMA)
+
+    async def test_plan_json_parse_error_is_distinct_from_schema_error_without_raw_content(self):
+        for raw, detail in (('{PRIVATE malformed JSON', {'field': '$', 'reason': 'invalid_json'}),
+                            ('{}', {'field': 'files', 'reason': 'missing_field'})):
+            with self.subTest(reason=detail['reason']):
+                async with server_for(wire(record(raw, done=True))) as (port, *_):
+                    with self.assertRaisesRegex(ValueError, '^invalid_plan$') as caught:
+                        await generate_plan(MODEL, [], port=port)
+                self.assertEqual(caught.exception.plan_error, detail)
+                self.assertNotIn('PRIVATE', str(caught.exception) + json.dumps(caught.exception.__dict__))
+
     async def test_all_http_framings_fragmented_utf8_and_exact_provider_request(self):
         for mode in ('length', 'chunked', 'eof'):
             with self.subTest(mode=mode):

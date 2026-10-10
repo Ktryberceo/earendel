@@ -21,6 +21,43 @@ def contract():
 
 
 class JobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_plan_feedback_repairs_named_field_before_actual_build_and_test(self):
+        contexts = []
+        private = 'PRIVATE_MODEL_SOURCE'
+        async def generator(model, messages, timeout):
+            context = json.loads(messages[1]['content'])
+            contexts.append(context)
+            if len(contexts) == 1:
+                return {'files': [{'path': 'main.rs', 'content': private}],
+                        'checks': [{'profile': 'cargo_build', 'path': 'main.rs'}],
+                        'finish': True, 'summary': private}, {}
+            detail = context['last_feedback'][0]['plan_error']
+            self.assertEqual(detail['field'], 'checks[0].profile')
+            self.assertEqual(detail['reason'], 'unsupported_value')
+            self.assertIn('rust_build', detail['allowed'])
+            self.assertNotIn('cargo_build', detail['allowed'])
+            return {'files': [{'path': 'main.rs', 'content':
+                'fn main() {}\n#[test] fn actual_behavior() { assert_eq!(2+2,4); }'}],
+                'checks': [{'profile': 'rust_build', 'path': 'main.rs'}],
+                'finish': True, 'summary': 'corrected check profile'}, {}
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            brief = {**contract(), 'needs_launch': False}
+            result = await DeveloperJob(workspace, brief, 'fixture', generator=generator).run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(len(contexts), 2)
+            self.assertEqual(contexts[1]['task_phase'], 'repair')
+            self.assertEqual(contexts[1]['source'], {})
+            self.assertEqual(contexts[1]['request'], brief['request'])
+            self.assertNotIn(private, json.dumps(contexts[1]) + json.dumps(result['history']))
+            rejected = result['history'][0]
+            self.assertEqual((rejected['phase'], rejected['reason']), ('plan', 'invalid_plan'))
+            self.assertEqual(rejected['plan_error'], contexts[1]['last_feedback'][0]['plan_error'])
+            checked = [row for row in result['history'] if row['phase'] == 'check']
+            self.assertEqual([row['profile'] for row in checked], ['rust_build', 'rust_test'])
+            self.assertTrue(all(row['ok'] for row in checked))
+            self.assertIn('running 1 test', checked[1]['stdout'])
+
     async def test_first_gui_context_documentation_compiles_and_tests_actual_callbacks(self):
         brief = contract()
         brief['request'] += '\nMantieni questo brief integrale: caffè & tè.'
@@ -424,6 +461,75 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
 
     def edit(self, path, source, old, new):
         return {'path': path, 'before_sha256': hashlib.sha256(source.encode()).hexdigest(), 'old': old, 'new': new}
+
+    def test_first_validation_error_is_precise_bounded_and_contains_no_model_values(self):
+        private = 'PRIVATE_MODEL_VALUE'
+        base = self.plan()
+        file = {'path': private, 'content': private}
+        edit = self.edit(private, private, private, private)
+        cases = [
+            ([], '$', 'type_mismatch'), ({}, 'files', 'missing_field'),
+            ({**base, private: private}, '$', 'unexpected_fields'),
+            ({**base, 'finish': 1, 'files': private}, 'finish', 'type_mismatch'),
+            ({**base, 'summary': [private]}, 'summary', 'type_mismatch'),
+            ({**base, 'summary': private * 2001}, 'summary', 'limit_exceeded'),
+            ({**base, 'files': private}, 'files', 'type_mismatch'),
+            ({**base, 'files': [file] * 33}, 'files', 'limit_exceeded'),
+            ({**base, 'checks': private}, 'checks', 'type_mismatch'),
+            ({**base, 'checks': [private] * 9}, 'checks', 'limit_exceeded'),
+            ({**base, 'files': [private]}, 'files[0]', 'type_mismatch'),
+            ({**base, 'files': [{private: private}]}, 'files[0]', 'fields_mismatch'),
+            ({**base, 'files': [{**file, 'path': 1}]}, 'files[0].path', 'type_mismatch'),
+            ({**base, 'files': [{**file, 'content': [private]}]}, 'files[0].content', 'type_mismatch'),
+            ({**base, 'files': [file, {**file, 'path': private.lower()}]}, 'files[1].path', 'duplicate_path'),
+            ({**base, 'files': [{**file, 'content': '🌍' * 32769}]}, 'files[0].content', 'limit_exceeded'),
+            ({**base, 'files': [{**file, 'content': '\ud800' + private}]}, 'files[0].content', 'invalid_utf8'),
+            ({**base, 'edits': private}, 'edits', 'type_mismatch'),
+            ({**base, 'edits': [edit] * 33}, 'edits', 'limit_exceeded'),
+            ({**base, 'edits': [private]}, 'edits[0]', 'type_mismatch'),
+            ({**base, 'edits': [{private: private}]}, 'edits[0]', 'fields_mismatch'),
+            ({**base, 'edits': [{**edit, 'path': 1}]}, 'edits[0].path', 'type_mismatch'),
+            ({**base, 'edits': [{**edit, 'path': ''}]}, 'edits[0].path', 'limit_exceeded'),
+            ({**base, 'edits': [{**edit, 'path': 'x' * 241}]}, 'edits[0].path', 'limit_exceeded'),
+            ({**base, 'files': [file], 'edits': [edit]}, 'edits[0].path', 'duplicate_path'),
+            ({**base, 'edits': [{**edit, 'before_sha256': 1}]}, 'edits[0].before_sha256', 'type_mismatch'),
+            ({**base, 'edits': [{**edit, 'before_sha256': private}]}, 'edits[0].before_sha256', 'invalid_sha256'),
+            ({**base, 'edits': [{**edit, 'old': [private]}]}, 'edits[0].old', 'type_mismatch'),
+            ({**base, 'edits': [{**edit, 'old': ''}]}, 'edits[0].old', 'limit_exceeded'),
+            ({**base, 'edits': [{**edit, 'new': [private]}]}, 'edits[0].new', 'type_mismatch'),
+            ({**base, 'edits': [{**edit, 'old': 'x' * (128 * 1024 + 1)}]}, 'edits[0].old', 'limit_exceeded'),
+            ({**base, 'edits': [{**edit, 'new': 'x' * (128 * 1024 + 1)}]}, 'edits[0].new', 'limit_exceeded'),
+            ({**base, 'checks': [private]}, 'checks[0]', 'type_mismatch'),
+            ({**base, 'checks': [{private: private}]}, 'checks[0]', 'fields_mismatch'),
+            ({**base, 'checks': [{'profile': 1, 'path': private}]}, 'checks[0].profile', 'type_mismatch'),
+            ({**base, 'checks': [{'profile': private, 'path': private}]}, 'checks[0].profile', 'unsupported_value'),
+            ({**base, 'checks': [{'profile': 'rust_build', 'path': [private]}]}, 'checks[0].path', 'type_mismatch'),
+            ({**base, 'files': [{**file, 'path': 'x' * (1024 * 1024)}]}, '$', 'limit_exceeded'),
+        ]
+        for value, field, reason in cases:
+            with self.subTest(field=field, reason=reason):
+                with self.assertRaisesRegex(ValueError, '^invalid_plan$') as caught:
+                    validate_plan(value)
+                detail = caught.exception.plan_error
+                self.assertEqual((detail['field'], detail['reason']), (field, reason))
+                self.assertLess(len(json.dumps(detail)), 256)
+                self.assertNotIn(private, str(caught.exception) + json.dumps(caught.exception.__dict__))
+
+    def test_valid_plan_boundaries_and_explicit_container_instruction_remain_unchanged(self):
+        cases = [self.plan(files=[{'path': str(i), 'content': ''} for i in range(32)]),
+                 {**self.plan(), 'summary': 'x' * 2000,
+                  'checks': [{'profile': 'rust_build', 'path': ''}] * 8},
+                 self.plan(files=[{'path': '', 'content': '🌍' * 32768}]),
+                 self.plan(edits=[{**self.edit('x' * 240, '', 'x', ''),
+                     'old': 'x' * (128 * 1024), 'new': 'x' * (128 * 1024)}]),
+                 self.plan(edits=[self.edit(str(i), '', 'x', '') for i in range(32)])]
+        for value in cases:
+            self.assertIs(validate_plan(value), value)
+        self.assertEqual(PLAN_SCHEMA['required'], ['files', 'checks', 'finish', 'summary'])
+        self.assertIn('{"files":[],"checks":[],"finish":false,"summary":"..."}', INSTRUCTION)
+        self.assertIn('Optional edits is a top-level array', INSTRUCTION)
+        self.assertIn('MUST NOT include it in files\nor edits', INSTRUCTION)
+        self.assertIn('rejects the whole batch', INSTRUCTION)
 
     def test_legacy_schema_and_optional_exact_edits_retain_provider_contract(self):
         legacy = {'files': [], 'checks': [], 'finish': True, 'summary': 'legacy'}

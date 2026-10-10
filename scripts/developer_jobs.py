@@ -79,6 +79,10 @@ PLAN_SCHEMA = {
 }
 INSTRUCTION = '''You implement the user's actual local project. Return only the
 specified JSON plan, complete source files and checks; no Markdown fences.
+Return one top-level object with required files, checks, finish and summary:
+{"files":[],"checks":[],"finish":false,"summary":"..."}.
+Each file entry is {path,content}; each check entry is {profile,path}.
+Optional edits is a top-level array of edit objects, never a standalone edit.
 Source paths are relative to the granted workspace. Never use external files,
 network dependencies, installation, raw shell commands or cloud services.
 Use the selected existing local runtime. You may repair files after actual
@@ -92,8 +96,11 @@ Rust: write main.rs with runnable code and real unit tests; stdlib only unless
 the user project already has offline dependencies. For a new Rust project use
 root main.rs, no Cargo.toml, external crates or build.rs. For a new graphical macOS
 project, use the supplied earendel_macos module through its complete public API;
-do not recreate Objective-C bindings or change the host support file. Implement
-the actual application logic, rendering, keyboard controls and behavior tests.
+do not recreate Objective-C bindings or change the host support file.
+host_support.path already exists and is read-only: MUST NOT include it in files
+or edits. Including it rejects the whole batch before any application write.
+Match the exact supplied callback signatures, including their return types.
+Implement the actual application logic, rendering, keyboard controls and behavior tests.
 Do not replace a graphical Rust application with HTML or a terminal program.
 Canvas drawing/render requires the native GUI callback with an AppKit context.
 Never invoke drawing or render from CLI unit tests. Test actual logic/tick/key
@@ -118,41 +125,101 @@ def _path_key(path):
     return unicodedata.normalize('NFC', path).casefold()
 
 
+def _invalid_plan(field, reason, **metadata):
+    """Only validator-owned field names, reasons and constant bounds are exposed."""
+    error = ValueError('invalid_plan')
+    error.plan_error = {'field': field, 'reason': reason, **metadata}
+    return error
+
+
+def _plan_bytes(text, field):
+    try:
+        return len(text.encode())
+    except UnicodeError:
+        raise _invalid_plan(field, 'invalid_utf8') from None
+
+
 def validate_plan(value):
-    required = {'files', 'checks', 'finish', 'summary'}
-    if not isinstance(value, dict) or not required <= set(value) <= required | {'edits'}:
-        raise ValueError('invalid_plan')
-    if type(value['finish']) is not bool or not isinstance(value['summary'], str) or len(value['summary']) > 2000:
-        raise ValueError('invalid_plan')
+    required = ('files', 'checks', 'finish', 'summary')
+    if not isinstance(value, dict):
+        raise _invalid_plan('$', 'type_mismatch', allowed=['object'])
+    for field in required:
+        if field not in value:
+            raise _invalid_plan(field, 'missing_field')
+    if not set(value) <= set(required) | {'edits'}:
+        raise _invalid_plan('$', 'unexpected_fields', allowed=list(required) + ['edits'])
+    if type(value['finish']) is not bool:
+        raise _invalid_plan('finish', 'type_mismatch', allowed=['boolean'])
+    if not isinstance(value['summary'], str):
+        raise _invalid_plan('summary', 'type_mismatch', allowed=['string'])
+    if len(value['summary']) > 2000:
+        raise _invalid_plan('summary', 'limit_exceeded', limits={'max_chars': 2000})
     files, checks = value['files'], value['checks']
-    if not isinstance(files, list) or len(files) > 32 or not isinstance(checks, list) or len(checks) > 8:
-        raise ValueError('invalid_plan')
+    for field, maximum in (('files', 32), ('checks', 8)):
+        if not isinstance(value[field], list):
+            raise _invalid_plan(field, 'type_mismatch', allowed=['array'])
+        if len(value[field]) > maximum:
+            raise _invalid_plan(field, 'limit_exceeded', limits={'max_items': maximum})
     seen = set()
-    for item in files:
-        if (not isinstance(item, dict) or set(item) != {'path', 'content'}
-                or not isinstance(item['path'], str) or not isinstance(item['content'], str)
-                or _path_key(item['path']) in seen or len(item['content'].encode()) > 128 * 1024):
-            raise ValueError('invalid_plan')
+    for index, item in enumerate(files):
+        field = f'files[{index}]'
+        if not isinstance(item, dict):
+            raise _invalid_plan(field, 'type_mismatch', allowed=['object'])
+        if set(item) != {'path', 'content'}:
+            raise _invalid_plan(field, 'fields_mismatch', allowed=['path', 'content'])
+        for key in ('path', 'content'):
+            if not isinstance(item[key], str):
+                raise _invalid_plan(field + '.' + key, 'type_mismatch', allowed=['string'])
+        if _path_key(item['path']) in seen:
+            raise _invalid_plan(field + '.path', 'duplicate_path')
+        if _plan_bytes(item['content'], field + '.content') > 128 * 1024:
+            raise _invalid_plan(field + '.content', 'limit_exceeded', limits={'max_bytes': 128 * 1024})
         seen.add(_path_key(item['path']))
     edits = value.get('edits', [])
-    if not isinstance(edits, list) or len(edits) > 32:
-        raise ValueError('invalid_plan')
-    for item in edits:
-        if (not isinstance(item, dict) or set(item) != {'path', 'before_sha256', 'old', 'new'}
-                or not isinstance(item['path'], str) or not item['path'] or len(item['path']) > 240
-                or _path_key(item['path']) in seen
-                or not isinstance(item['before_sha256'], str) or not re.fullmatch(r'[0-9a-f]{64}', item['before_sha256'])
-                or not isinstance(item['old'], str) or not item['old']
-                or not isinstance(item['new'], str)
-                or len(item['old'].encode()) > 128 * 1024 or len(item['new'].encode()) > 128 * 1024):
-            raise ValueError('invalid_plan')
+    if not isinstance(edits, list):
+        raise _invalid_plan('edits', 'type_mismatch', allowed=['array'])
+    if len(edits) > 32:
+        raise _invalid_plan('edits', 'limit_exceeded', limits={'max_items': 32})
+    for index, item in enumerate(edits):
+        field = f'edits[{index}]'
+        if not isinstance(item, dict):
+            raise _invalid_plan(field, 'type_mismatch', allowed=['object'])
+        if set(item) != {'path', 'before_sha256', 'old', 'new'}:
+            raise _invalid_plan(field, 'fields_mismatch', allowed=['path', 'before_sha256', 'old', 'new'])
+        if not isinstance(item['path'], str):
+            raise _invalid_plan(field + '.path', 'type_mismatch', allowed=['string'])
+        if not item['path'] or len(item['path']) > 240:
+            raise _invalid_plan(field + '.path', 'limit_exceeded', limits={'min_chars': 1, 'max_chars': 240})
+        if _path_key(item['path']) in seen:
+            raise _invalid_plan(field + '.path', 'duplicate_path')
+        if not isinstance(item['before_sha256'], str):
+            raise _invalid_plan(field + '.before_sha256', 'type_mismatch', allowed=['string'])
+        if not re.fullmatch(r'[0-9a-f]{64}', item['before_sha256']):
+            raise _invalid_plan(field + '.before_sha256', 'invalid_sha256', allowed=['^[0-9a-f]{64}$'])
+        if not isinstance(item['old'], str):
+            raise _invalid_plan(field + '.old', 'type_mismatch', allowed=['string'])
+        if not item['old']:
+            raise _invalid_plan(field + '.old', 'limit_exceeded', limits={'min_chars': 1})
+        if not isinstance(item['new'], str):
+            raise _invalid_plan(field + '.new', 'type_mismatch', allowed=['string'])
+        for key in ('old', 'new'):
+            if _plan_bytes(item[key], field + '.' + key) > 128 * 1024:
+                raise _invalid_plan(field + '.' + key, 'limit_exceeded', limits={'max_bytes': 128 * 1024})
         seen.add(_path_key(item['path']))
-    for item in checks:
-        if (not isinstance(item, dict) or set(item) != {'profile', 'path'}
-                or not isinstance(item['profile'], str) or item['profile'] not in PROFILES or not isinstance(item['path'], str)):
-            raise ValueError('invalid_plan')
-    if len(json.dumps(value, ensure_ascii=False).encode()) > MAX_PLAN_BYTES:
-        raise ValueError('invalid_plan')
+    for index, item in enumerate(checks):
+        field = f'checks[{index}]'
+        if not isinstance(item, dict):
+            raise _invalid_plan(field, 'type_mismatch', allowed=['object'])
+        if set(item) != {'profile', 'path'}:
+            raise _invalid_plan(field, 'fields_mismatch', allowed=['profile', 'path'])
+        if not isinstance(item['profile'], str):
+            raise _invalid_plan(field + '.profile', 'type_mismatch', allowed=['string'])
+        if item['profile'] not in PROFILES:
+            raise _invalid_plan(field + '.profile', 'unsupported_value', allowed=sorted(PROFILES))
+        if not isinstance(item['path'], str):
+            raise _invalid_plan(field + '.path', 'type_mismatch', allowed=['string'])
+    if _plan_bytes(json.dumps(value, ensure_ascii=False), '$') > MAX_PLAN_BYTES:
+        raise _invalid_plan('$', 'limit_exceeded', limits={'max_bytes': MAX_PLAN_BYTES})
     return value
 
 
@@ -473,14 +540,15 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
                 decode_line(bytes(pending))
             if final is None:
                 raise ValueError('local_model_incomplete')
-            try:
-                plan = validate_plan(json.loads(''.join(content)))
-            except (ValueError, UnicodeError, RecursionError):
-                raise ValueError('invalid_plan') from None
             for key in ('load_duration', 'prompt_eval_duration', 'eval_duration',
                         'prompt_eval_count', 'eval_count', 'total_duration'):
                 value = final.get(key)
                 metrics[key] = value if type(value) in (int, float) and 0 <= value < float('inf') else None
+            try:
+                value = json.loads(''.join(content))
+            except (ValueError, UnicodeError, RecursionError):
+                raise _invalid_plan('$', 'invalid_json') from None
+            plan = validate_plan(value)
             return plan, snapshot()
     except TimeoutError:
         error = TimeoutError('local_model_timeout')
@@ -686,8 +754,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 except ValueError as error:
                     if str(error) in ('project_context_too_large', 'host_support_changed'):
                         raise
-                    self.feedback = [{'ok': False, 'reason': str(error)}]
-                    self.history.append({'step': step, 'phase': 'plan', 'ok': False, 'reason': str(error),
+                    detail = ({'plan_error': error.plan_error} if hasattr(error, 'plan_error') else {})
+                    self.feedback = [{'ok': False, 'reason': str(error), **detail}]
+                    self.history.append({'step': step, 'phase': 'plan', 'ok': False, 'reason': str(error), **detail,
                         'metrics': getattr(error, 'metrics', {})})
                     continue
                 self.history.append({'step': step, 'phase': 'generation', 'metrics': metrics})
