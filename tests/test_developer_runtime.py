@@ -174,6 +174,33 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(turn['stop_ok'])
         self.assertEqual(receipt['reason'], 'review_no_progress')
 
+    async def test_missing_creation_does_not_invent_checks_and_retains_real_prior_checks(self):
+        for checked in (False, True):
+            with self.subTest(actual_checks=checked), tempfile.TemporaryDirectory() as directory:
+                loop, turn, workspace, job = self.job_fixture()
+                history = [{'phase': 'source', 'ok': False, 'reason': 'source_creation_required'}]
+                if checked:
+                    history.insert(0, {'phase': 'check', 'profile': 'rust_build', 'ok': False})
+                job.run.return_value = {'ok': False, 'reason': 'correction_limit', 'history': history}
+                with patch.object(runtime, 'DeveloperJob', return_value=job), \
+                        patch.object(runtime, 'upload', AsyncMock()) as upload:
+                    record = Path(directory) / 'job.json'
+                    await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+                text = loop.declare_message.await_args.args[3]
+                if checked:
+                    self.assertIn('non ha superato build e test', text)
+                    self.assertNotIn('non sono stati avviati', text)
+                else:
+                    self.assertIn('sorgente applicativo utilizzabile', text)
+                    self.assertIn('Build e test non sono stati avviati', text)
+                    self.assertIn('nessun artefatto pubblicato', text)
+                self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+                upload.assert_not_awaited()
+                self.assertEqual(turn['outcome'], 'fallita')
+                self.assertTrue(turn['stopped_event'].is_set())
+                self.assertTrue(turn['stop_ok'])
+                self.assertEqual(json.loads(record.read_bytes())['reason'], 'correction_limit')
+
     async def test_stop_waits_for_owned_cleanup(self):
         turn = {'stop_ok': False, 'stopped_event': asyncio.Event(),
                 'developer_job': SimpleNamespace(cancel=asyncio.Event())}

@@ -26,6 +26,103 @@ def contract():
 
 
 class JobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_creation_constraint_reaches_actual_owned_transport_with_options_unchanged(self):
+        from test_developer_transport import server_for, wire, body_for_plan, MODEL, PLAN
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            job = DeveloperJob(workspace, contract(), MODEL)
+            job.prepare_support()
+            messages = job.context()
+            self.assertEqual(json.loads(messages[1]['content'])['source'], {})
+            async with server_for(wire(body_for_plan())) as (port, requests, _, _):
+                actual, _ = await generate_plan(MODEL, messages, port=port)
+            self.assertEqual(actual, PLAN)
+            sent = requests[0][1]
+            self.assertEqual(sent['format'], plan_schema_for_messages(messages))
+            self.assertEqual(sent['format']['properties']['files']['minItems'], 1)
+            self.assertEqual(sent['format']['properties']['edits']['maxItems'], 0)
+            self.assertEqual(sent['messages'], messages)
+            self.assertEqual(sent['options'], {'temperature': 0, 'num_ctx': 32768})
+            self.assertEqual(sent['model'], MODEL)
+            self.assertIs(sent['think'], False)
+            self.assertIs(sent['stream'], True)
+
+    async def test_empty_creation_ignoring_schema_is_rejected_before_checks_with_only_sdk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            contexts = []
+            prior = {'profile': 'rust_test', 'path': 'main.rs', 'ok': False,
+                     'exit_code': 1, 'stdout': 'retained actual fixture output', 'stderr': ''}
+            async def generator(model, messages, timeout):
+                data = json.loads(messages[1]['content']); contexts.append(data)
+                self.assertEqual(data['source'], {})
+                self.assertEqual(plan_schema_for_messages(messages)['properties']['files']['minItems'], 1)
+                return {'files': [], 'edits': [], 'checks': [{'profile': 'rust_test', 'path': 'main.rs'}],
+                        'finish': True, 'summary': 'main.rs is ready; compile and launch succeeded'}, {}
+            reviewer = AsyncMock(side_effect=AssertionError('No application to review'))
+            job = DeveloperJob(workspace, contract(), 'fixture', generator=generator, reviewer=reviewer)
+            # Host-owned retained feedback must survive a rejected creation,
+            # even if an earlier attempt's application source is now absent.
+            job.feedback = [prior]
+            with patch.object(workspace, 'run', AsyncMock(side_effect=AssertionError('No missing-source execution'))) as checks, \
+                 patch('developer_jobs.MAX_ROUNDS', 2):
+                result = await job.run()
+            self.assertFalse(result['ok'])
+            checks.assert_not_awaited(); reviewer.assert_not_awaited()
+            self.assertEqual([row['path'] for row in workspace.list_files()], ['earendel_macos.rs'])
+            self.assertEqual(hashlib.sha256(workspace.read_file('earendel_macos.rs').encode()).hexdigest(),
+                             job.support['workspace_sha256'])
+            self.assertEqual([h['reason'] for h in result['history'] if h['phase'] == 'source'],
+                             ['source_creation_required', 'source_creation_required'])
+            self.assertFalse(any(h['phase'] == 'check' for h in result['history']))
+            self.assertEqual(job.feedback, [prior, {'ok': False, 'reason': 'source_creation_required'}])
+            self.assertEqual(contexts[1]['last_feedback'][0]['stdout'], prior['stdout'])
+            self.assertNotIn('payload', result)
+
+    async def test_rejected_empty_creation_then_real_failed_create_and_actual_edit_succeeds(self):
+        source = 'fn value()->i32 { missing_value() }\nfn main(){}\n#[test] fn actual_value(){assert_eq!(value(),3);}'
+        contexts = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            async def generator(model, messages, timeout):
+                data = json.loads(messages[1]['content']); contexts.append(data)
+                if len(contexts) == 1:
+                    return {'files': [], 'checks': [], 'finish': True, 'summary': 'ready by prose'}, {}
+                if len(contexts) == 2:
+                    self.assertEqual(data['source'], {})
+                    self.assertEqual(data['last_feedback'][0]['reason'], 'source_creation_required')
+                    return {'files': [{'path': 'main.rs', 'content': source}], 'checks': [],
+                            'finish': True, 'summary': 'actual creation'}, {}
+                self.assertEqual(len(contexts), 3)
+                self.assertTrue(all(not row['ok'] for row in data['last_feedback']))
+                self.assertEqual(data['source']['main.rs'], source)
+                self.assertEqual(set(plan_schema_for_messages(messages)), {'anyOf'})
+                return {'files': [], 'edits': [{'path': 'main.rs', 'before_sha256': data['source_sha256']['main.rs'],
+                        'old': 'missing_value()', 'new': '3'}], 'checks': [],
+                        'finish': True, 'summary': 'actual repair'}, {}
+            result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture',
+                                        generator=generator, reviewer=approving_reviewer).run()
+            self.assertTrue(result['ok'], result)
+            checked = [h for h in result['history'] if h['phase'] == 'check']
+            self.assertEqual([(h['step'], h['ok']) for h in checked],
+                             [(2, False), (2, False), (3, True), (3, True)])
+            self.assertIn('actual_value ... ok', checked[-1]['stdout'])
+            self.assertEqual(workspace.read_file('main.rs'), source.replace('missing_value()', '3'))
+
+    async def test_blank_application_file_is_not_creation_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            async def generator(*args, **kwargs):
+                return {'files': [{'path': 'empty.rs', 'content': ' \n\t'}], 'checks': [],
+                        'finish': True, 'summary': 'empty fixture'}, {}
+            with patch.object(workspace, 'run', AsyncMock(side_effect=AssertionError('No application'))), \
+                 patch('developer_jobs.MAX_ROUNDS', 1):
+                result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture',
+                                            generator=generator, reviewer=approving_reviewer).run()
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['history'][-1]['reason'], 'source_creation_required')
+            self.assertFalse(any(h['phase'] == 'check' for h in result['history']))
+
     async def test_invalid_plan_feedback_repairs_named_field_before_actual_build_and_test(self):
         contexts = []
         private = 'PRIVATE_MODEL_SOURCE'
@@ -670,14 +767,43 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
     def edit(self, path, source, old, new):
         return {'path': path, 'before_sha256': hashlib.sha256(source.encode()).hexdigest(), 'old': old, 'new': new}
 
+    def test_empty_source_creation_schema_is_bounded_and_other_contexts_unchanged(self):
+        baseline = json.loads(json.dumps(PLAN_SCHEMA))
+        for phase in ('implement', 'repair'):
+            context = {'task_phase': phase, 'source': {}, 'last_feedback': []}
+            messages = [{'role': 'system', 'content': INSTRUCTION},
+                        {'role': 'user', 'content': json.dumps(context)}]
+            schema = plan_schema_for_messages(messages)
+            self.assertEqual(schema['properties']['files']['minItems'], 1)
+            self.assertEqual(schema['properties']['edits']['maxItems'], 0)
+            for field in ('path', 'content'):
+                self.assertEqual(schema['properties']['files']['items']['properties'][field]['minLength'], 1)
+                del schema['properties']['files']['items']['properties'][field]['minLength']
+            del schema['properties']['files']['minItems']
+            schema['properties']['edits']['maxItems'] = baseline['properties']['edits']['maxItems']
+            self.assertEqual(schema, baseline)
+        for context in ({'task_phase': 'verify', 'source': {}, 'last_feedback': []},
+                        {'task_phase': 'independent_static_review', 'source': {}, 'last_feedback': []},
+                        {'task_phase': 'implement', 'source': None},
+                        {'task_phase': 'implement', 'source': {'other.rs': 'existing'}},
+                        {'task_phase': 'repair', 'source': {'other.rs': 1}}):
+            messages = [{'role': 'system', 'content': INSTRUCTION},
+                        {'role': 'user', 'content': json.dumps(context)}]
+            self.assertIs(plan_schema_for_messages(messages), PLAN_SCHEMA)
+        self.assertEqual(PLAN_SCHEMA, baseline)
+        from developer_review import review_schema
+        critic = review_schema()
+        self.assertEqual(critic['properties']['files']['maxItems'], 0)
+        self.assertNotIn('minItems', critic['properties']['files'])
+
     def test_host_repair_schema_requires_nonempty_change_and_keeps_all_baseline_constraints(self):
         baseline = json.loads(json.dumps(PLAN_SCHEMA))
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory) / 'project')
             job = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture')
-            self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)
+            self.assertEqual(plan_schema_for_messages(job.context())['properties']['files']['minItems'], 1)
             job.feedback = [{'profile': 'rust_build', 'ok': False}]
-            self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)  # missing application source
+            self.assertEqual(plan_schema_for_messages(job.context())['properties']['files']['minItems'], 1)
             workspace.write_file('main.rs', 'fn main() { broken(); }')
             job.feedback = []
             self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)
@@ -827,9 +953,15 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             job.history = []
             self.assertNotIn('repair_strategy', json.loads(job.context()[1]['content']))
             self.assertEqual(set(plan_schema_for_messages(job.context())), {'anyOf'})
-            # Even a strategy-bearing context cannot narrow baseline cases without
-            # current source, failed actual checks and the repair task phase.
-            for changes in ({'source': {}}, {'last_feedback': [{'ok': False, 'reason': 'edit_source_missing'}]},
+            # Missing application source requires creation independently of a
+            # repair strategy; it cannot authorize editing nonexistent files.
+            empty = [messages[0], {'role': 'user', 'content': json.dumps({**context, 'source': {}})}]
+            creation = plan_schema_for_messages(empty)
+            self.assertEqual(creation['properties']['files']['minItems'], 1)
+            self.assertEqual(creation['properties']['edits']['maxItems'], 0)
+            # A strategy cannot narrow existing-source cases without failed
+            # actual checks and the repair task phase.
+            for changes in ({'last_feedback': [{'ok': False, 'reason': 'edit_source_missing'}]},
                             {'last_feedback': [{'profile': 'rust_build', 'ok': True}]},
                             {'task_phase': 'verify'}):
                 altered = [messages[0], {'role': 'user', 'content': json.dumps({**context, **changes})}]

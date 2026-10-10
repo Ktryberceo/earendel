@@ -387,7 +387,12 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                 'local_model_timeout': 'La generazione locale non è terminata entro il tempo disponibile. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
                 'developer_deadline': 'Il lavoro sul progetto ha raggiunto il limite di tempo totale. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
             }.get(reason, 'Il progetto non ha superato build e test. I sorgenti e gli errori sono conservati; nessun eseguibile verificato.')
-            if reason == 'review_no_progress':
+            if (reason == 'correction_limit' and not any(row.get('phase') == 'check' for row in history)
+                    and any(row.get('phase') == 'source' and row.get('reason') == 'source_creation_required'
+                            for row in history)):
+                text = ('Non è stato creato un sorgente applicativo utilizzabile. Build e test non sono stati avviati. '
+                        'Il progetto e i dettagli dei tentativi sono conservati; nessun artefatto pubblicato.')
+            elif reason == 'review_no_progress':
                 text = ('La review statica del modello ha segnalato un possibile difetto; '
                         'il tentativo di correzione non ha aggiunto modifiche o nuove verifiche. '
                         'I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.')

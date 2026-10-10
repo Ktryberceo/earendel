@@ -19,6 +19,7 @@
 - Avoid repeating the full repair directive when a complete-source context exceeds its existing guard; retain the directive at the end, all source/request/API bytes and unchanged job deadlines.
 - Compact oversized repair contexts only after established reductions fail: preserve complete sources, request, API and final action, retain full diagnostic/review records and source binding. Require static review to trace conflicting pending inputs through validation; JSON verdict remains authoritative and separate from observed acceptance.
 - Stop repeated unchanged actor/review cycles after an actor opportunity and actual checks, retaining unresolved model concern and actor disagreement without exporting or forcing arbitrary edits. Bind this gate to the current job/input/model/profile/check identities; report completed review separately from incomplete review.
+- Require actual application-source creation for empty projects through the model schema and an independent host guard before checks; exclude immutable support and blank files, retain real compiler feedback and report when build/tests never started. Existing verification and read-only review remain unchanged.
 - Keep graphical Snake, native Desktop save and full Frontend/Backend acceptance open. This implementation is in an isolated development worktree; distributed 0.1.21 remains unchanged.
 
 ## Unreleased — EAR-102 first frontend increment

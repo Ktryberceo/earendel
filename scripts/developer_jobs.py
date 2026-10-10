@@ -512,7 +512,7 @@ async def _read_http_body(reader, headers):
 
 
 def plan_schema_for_messages(messages):
-    """Narrow sampling for an observed repair; never grant workspace authority."""
+    """Narrow known creation/repair sampling; never grant workspace authority."""
     if (not isinstance(messages, list) or len(messages) != 2
             or not all(isinstance(message, dict) for message in messages)
             or messages[0].get('role') != 'system' or messages[0].get('content') != INSTRUCTION
@@ -525,11 +525,20 @@ def plan_schema_for_messages(messages):
         context = json.loads(content)
     except (ValueError, RecursionError):
         return PLAN_SCHEMA
-    if not isinstance(context, dict) or context.get('task_phase') != 'repair':
+    if not isinstance(context, dict) or context.get('task_phase') not in ('implement', 'repair'):
         return PLAN_SCHEMA
     source, feedback = context.get('source'), context.get('last_feedback')
-    if (not isinstance(source, dict) or not source or not isinstance(feedback, list)
-            or not all(isinstance(path, str) and isinstance(text, str) for path, text in source.items())
+    if (not isinstance(source, dict)
+            or not all(isinstance(path, str) and isinstance(text, str) for path, text in source.items())):
+        return PLAN_SCHEMA
+    if not source:
+        creation = copy.deepcopy(PLAN_SCHEMA)
+        creation['properties']['files']['minItems'] = 1
+        creation['properties']['files']['items']['properties']['path']['minLength'] = 1
+        creation['properties']['files']['items']['properties']['content']['minLength'] = 1
+        creation['properties']['edits']['maxItems'] = 0
+        return creation
+    if (context.get('task_phase') != 'repair' or not isinstance(feedback, list)
             or not any(isinstance(row, dict) and isinstance(row.get('profile'), str)
                        and row['profile'] in PROFILES and row.get('ok') is False for row in feedback)):
         return PLAN_SCHEMA
@@ -1036,7 +1045,13 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 try:
                     failed_checks = any('profile' in row and not row.get('ok') for row in self.feedback)
                     apply_plan_changes(self.workspace, plan, self.support,
-                                       require_source_change=failed_checks)
+                        require_source_change=failed_checks and
+                        any(text.strip() for text in self.source_snapshot().values()))
+                    # Model prose and immutable prepared support are not an
+                    # application. Keep prior real feedback if creation is absent;
+                    # never run missing-source checks to manufacture evidence.
+                    if not any(text.strip() for text in self.source_snapshot().values()):
+                        raise ValueError('source_creation_required')
                 except (OSError, ValueError) as error:
                     detail = ({'plan_error': error.plan_error} if hasattr(error, 'plan_error') else {})
                     retained_checks = [row for row in self.feedback if 'profile' in row]
