@@ -873,9 +873,18 @@ This immutable prepared tool contains no game logic or application tests.'''}
             diagnostic_caps += [(cap, 1024) for cap in (4096, 2048, 1024, 512, 256)]
         # Try the established diagnostic reductions first. Only if every one
         # overflows, avoid duplicating the full late directive in required_action.
-        attempts = [(False, summary_cap, cap) for summary_cap, cap in diagnostic_caps]
-        attempts += [(True, summary_cap, cap) for summary_cap, cap in diagnostic_caps]
-        for compact_action, summary_cap, cap in attempts:
+        attempts = [(False, False, False, summary_cap, cap) for summary_cap, cap in diagnostic_caps]
+        attempts += [(True, False, False, summary_cap, cap) for summary_cap, cap in diagnostic_caps]
+        # Structural fallback only after established reductions fail: JSON
+        # whitespace carries no meaning. Binding remains in the full report and
+        # history; actor context already carries the current source/request/SDK.
+        attempts += [(True, True, compact_report, summary_cap, cap)
+                     for compact_report in (False, True)
+                     for summary_cap, cap in diagnostic_caps]
+        # Last resort: the same explicit diagnostic/report excerpts, not source
+        # or API truncation. Actual outputs and full model reports stay in history.
+        attempts += [(True, True, True, 256, cap) for cap in (512, 256)]
+        for compact_action, compact_json, compact_report, summary_cap, cap in attempts:
             compiler_errors = (rust_error_summary(self.feedback, self.workspace.root, summary_cap)
                                if rust else None)
             feedback, seen_outputs = [], set()
@@ -941,6 +950,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
                           'meaningful regression assertions without discarding correct logic or tests. '
                           + action)
                 model_review = dict(report)
+                if compact_report:
+                    model_review = {key: model_review[key] for key in
+                        ('state', 'finish', 'summary', 'summary_sha256')}
                 raw = model_review['summary'].encode()
                 if len(raw) > cap:
                     model_review['summary'] = (raw[:cap//2] + b'\n[review excerpt; middle omitted]\n'
@@ -958,7 +970,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 'required_action': 'Follow current_task below.' if compact_action else action,
                 'compiler_errors': compiler_errors, 'last_feedback': feedback,
                 **({'model_review': model_review} if concern else {}),
-                'current_task': action}, ensure_ascii=False)
+                'current_task': action}, ensure_ascii=False,
+                **({'separators': (',', ':')} if compact_json else {}))
             messages = [{'role': 'system', 'content': INSTRUCTION}, {'role': 'user', 'content': context}]
             if len(json.dumps(messages, ensure_ascii=False).encode()) <= CONTEXT_BYTES:
                 return messages

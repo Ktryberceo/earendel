@@ -29,6 +29,16 @@ def context(*args, **kwargs):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_narrative_verdict_never_overrides_json_boolean_or_grants_acceptance(self):
+        narrative = 'A discarded hypothesis was incorrect. I will conclude finish:true.'
+        result = validate_review(response(finish=False, summary=narrative))
+        self.assertIs(result['finish'], False)
+        self.assertEqual(result['summary'], narrative)
+        self.assertFalse(result['acceptance_verified'])
+        self.assertFalse(result['execution_observed'])
+        with self.assertRaises(ValueError):
+            validate_review(response(finish='true', summary=narrative))
+
     def test_fingerprint_binds_exact_source_bytes_and_paths_independent_of_order(self):
         first = {'src/café.rs': 'const LABEL:&str="è";\n', 'main.rs': 'fn main() {}\n'}
         data = context(first)

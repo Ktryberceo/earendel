@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from developer_jobs import DeveloperJob, GENERATION_LIMIT_S
+from developer_jobs import DeveloperJob, GENERATION_LIMIT_S, CONTEXT_BYTES
 from developer_runtime import job_receipt, review_receipt
 import developer_runtime as runtime
 from developer_workspace import Workspace
@@ -60,6 +60,77 @@ class MemoryWorkspace:
 
 
 class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_overflow_concern_can_repair_with_complete_source_and_real_check_statuses(self):
+        class VerboseWorkspace(MemoryWorkspace):
+            async def run(self, profile, path, **kwargs):
+                result = await super().run(profile, path, **kwargs)
+                return {**result, 'stdout': result['stdout'] + profile + 'x' * 3000}
+        workspace = VerboseWorkspace()
+        original = '// complete source\n' + 'x' * 19000
+        summary = 'α' * 1000
+        contexts, reports = [], []
+        async def actor(model, messages, timeout):
+            contexts.append(messages)
+            data = json.loads(messages[1]['content'])
+            if len(contexts) == 1:
+                return plan(original), {}
+            self.assertLessEqual(len(json.dumps(messages, ensure_ascii=False).encode()), CONTEXT_BYTES)
+            self.assertEqual(data['source'], {'main.rs': original})
+            self.assertEqual(data['request'], contract()['request'])
+            self.assertEqual(data['source_sha256']['main.rs'], hashlib.sha256(original.encode()).hexdigest())
+            self.assertEqual(list(data)[-1], 'current_task')
+            self.assertEqual(data['model_review']['summary_sha256'], hashlib.sha256(summary.encode()).hexdigest())
+            self.assertNotIn('review_fingerprint', data['model_review'])
+            self.assertFalse(data['model_review']['finish'])
+            self.assertGreater(data['model_review']['summary_omitted_bytes'], 1000)
+            for row in data['last_feedback']:
+                self.assertTrue(row['ok'])
+                self.assertGreater(row['stdout_omitted_bytes'], 2400)
+            return plan('fn main() {} // actual replacement'), {}
+        async def reviewer(model, messages, timeout):
+            reports.append(json.loads(messages[1]['content']))
+            return (verdict(False, summary) if len(reports) == 1 else verdict()), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertTrue(result['ok'])
+        self.assertEqual(len(reports), 2)
+        self.assertNotEqual(reports[0]['review_fingerprint'], reports[1]['review_fingerprint'])
+        first = next(h for h in job.history if h['phase'] == 'review')
+        self.assertEqual(first['summary'], summary)
+        self.assertEqual(first['review_fingerprint'], reports[0]['review_fingerprint'])
+        self.assertNotIn('summary_omitted_bytes', first)
+        self.assertTrue(all(h['ok'] for h in job.history if h['phase'] == 'check'))
+        self.assertTrue(all(len(h['stdout']) > 3000 for h in job.history if h['phase'] == 'check'))
+        self.assertEqual(workspace.exports, 1)
+
+    async def test_small_concern_context_keeps_existing_format_and_full_binding(self):
+        workspace = MemoryWorkspace()
+        captures = []
+        async def actor(model, messages, timeout):
+            captures.append(messages)
+            return plan('fn main() {}'), {}
+        async def reviewer(*args, **kwargs):
+            return verdict(False, 'main.rs: required observable reset behavior is absent.'), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        with patch('developer_jobs.MAX_ROUNDS', 2):
+            result = await job.run()
+        self.assertFalse(result['ok'])
+        content = captures[1][1]['content']
+        data = json.loads(content)
+        self.assertEqual(content, json.dumps(data, ensure_ascii=False))
+        self.assertEqual(data['model_review'], job.review_report)
+        self.assertEqual(data['required_action'], data['current_task'])
+        self.assertEqual(workspace.exports, 0)
+
+    def test_structural_fallback_still_rejects_oversized_complete_source(self):
+        workspace = MemoryWorkspace()
+        source = 'x' * 30000
+        workspace.files['main.rs'] = source
+        job = DeveloperJob(workspace, contract(), 'fixture')
+        with self.assertRaisesRegex(ValueError, 'project_context_too_large'):
+            job.context()
+        self.assertEqual(workspace.files['main.rs'], source)
+
     async def test_first_pass_cannot_export_until_independent_reviewer_completes(self):
         workspace = MemoryWorkspace()
         entered, release = asyncio.Event(), asyncio.Event()
