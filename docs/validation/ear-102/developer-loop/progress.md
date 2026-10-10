@@ -152,3 +152,12 @@ harmless sealed marker apps launch successfully on the host, while the current
 temporary sandbox caller returns-10661 and creates no marker. This establishes
 those two denials only; it is not universal LaunchServices or XPC isolation proof.
 Evidence:output/ear-102/developer-loop/gui-sealed-ls-canary/evidence.json.
+
+Medium U01 r3 terminated at900.004seconds with developer_deadline. Only three
+complete plans were accepted; the fourth incomplete stream produced no plan or
+artifact. Actual first/second/third generation durations172.367/240.581/
+276.109seconds, all zero thinking bytes. Third Rust build passed, but application
+test compilation failed; native game/Desktop proof remains absent. Evidence:
+output/ear-102/developer-loop/medium-u01-r3/evidence.json. The identical remaining
+outer/transport deadline also masked the last stream metrics; a bounded cleanup
+reserve inside the same total budget is being repaired.

@@ -29,6 +29,8 @@ async def main():
     parser.add_argument('--case', choices=CASES, required=True)
     parser.add_argument('--model', choices=('qwen3.5:9b', 'qwen3.8:27b'), required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--resume-from', type=Path,
+                        help='Copy sources and actual feedback from a failed owned campaign; no success is inherited.')
     args = parser.parse_args()
     if args.output.exists():
         raise SystemExit('Use a new output directory; previous attempts are preserved.')
@@ -48,6 +50,40 @@ async def main():
         raise SystemExit('Sandbox admission failed; no inference started.')
     request = {'user_message': CASES[args.case]}
     contract = developer_request(request)
+    prepared_support, resumed = None, None
+    initial_feedback = []
+    if args.resume_from:
+        # Explicit test-driver continuation, never a production/caller permission.
+        previous = args.resume_from.resolve()
+        campaign_root = (ROOT / 'output/ear-102/developer-loop').resolve()
+        if previous.parent != campaign_root or args.resume_from.is_symlink():
+            raise SystemExit('Only a retained owned developer campaign can be resumed.')
+        retained = json.loads((previous / 'evidence.json').read_text())
+        if (retained['case'] != args.case or retained['model'] != args.model
+                or retained['request_sha256'] != contract['request_sha256']
+                or retained['result']['ok']):
+            raise SystemExit('Continuation case/model/request/failure does not match.')
+        original_support = (previous / 'source-snapshot/developer-support/earendel_macos.rs').read_bytes()
+        if hashlib.sha256(original_support).hexdigest() != manifest['developer-support/earendel_macos.rs']:
+            raise SystemExit('Prepared support version changed; preserve the previous sources.')
+        seed = original_support.split(b'#[cfg(test)]\nmod tests {', 1)[0]
+        prepared_support = {'path': 'earendel_macos.rs',
+                            'source_sha256': hashlib.sha256(original_support).hexdigest(),
+                            'workspace_sha256': hashlib.sha256(seed).hexdigest()}
+        prior_workspace = Workspace(previous / 'project')
+        rows = prior_workspace.list_files()
+        for row in rows:
+            content = prior_workspace.read_file(row['path'])
+            if hashlib.sha256(content.encode()).hexdigest() != row['sha256']:
+                raise SystemExit('Retained source changed during the copy.')
+            workspace.write_file(row['path'], content)
+        checks = [h for h in retained['result']['history'] if h['phase'] == 'check']
+        if checks:
+            final_step = checks[-1]['step']
+            initial_feedback = [h for h in checks if h['step'] == final_step]
+        resumed = {'path': str(previous), 'evidence_sha256': hashlib.sha256(
+            (previous / 'evidence.json').read_bytes()).hexdigest(), 'sources': rows,
+            'native_success_inherited': False, 'artifact_success_inherited': False}
     async def notice(text):
         print(json.dumps({'elapsed_s': round(time.monotonic() - started, 3), 'phase': text}), flush=True)
     counter = 0
@@ -63,7 +99,9 @@ async def main():
         after.chmod(0o600)
         return plan, metrics
     started = time.monotonic()
-    job = DeveloperJob(workspace, contract, args.model, notify=notice, generator=generator)
+    job = DeveloperJob(workspace, contract, args.model, notify=notice, generator=generator,
+                       prepared_support=prepared_support)
+    job.feedback = initial_feedback
     task = asyncio.create_task(job.run())
     event_loop = asyncio.get_running_loop()
     event_loop.add_signal_handler(signal.SIGINT, task.cancel)
@@ -77,7 +115,7 @@ async def main():
     if payload:
         (args.output / result['name']).write_bytes(payload)
     evidence = {'case': args.case, 'model': args.model, 'request_sha256': contract['request_sha256'],
-        'source_modules': manifest,
+        'source_modules': manifest, 'resumed_failed_campaign': resumed,
         'admission': admission, 'elapsed_s': round(time.monotonic() - started, 3), 'result': result,
         'native_graphical_proof': False, 'desktop_save_proof': False}
     target = args.output / 'evidence.json'
