@@ -440,6 +440,111 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(loop.ACTIVE, {})
 
 
+class CachedVerifiedReplay(unittest.IsolatedAsyncioTestCase):
+    def cached_fixture(self, directory, retrieval_status=200, retrieved=None, published=True):
+        from test_developer_admission import fixture_loop, HEADERS
+        payload = b'owned verified zip bytes: sources + executable + tests'
+        base = Path(directory).resolve() / 'projects'
+        owner = base / hashlib.sha256(b'fixture-owner').hexdigest()[:24]
+        records = owner / '.earendel-jobs'
+        records.mkdir(parents=True)
+        user = {'id': 'cached-user', 'role': 'user', 'content': PROMPT, 'parentId': None}
+        body = {'id': 'cached-reply', 'chat_id': 'fixture-chat', 'model': 'fixture', 'user_message': user}
+        contract = developer_request(body)
+        card = {'type': 'file', 'id': 'cached file/%identity', 'name': 'progetto.zip',
+                'size': len(payload), 'content_type': 'application/zip'}
+        receipt = {'identity': {'request_sha256': contract['request_sha256'], 'model': 'fixture',
+                                'window': HEADERS['x-earendel-window']},
+                   'chat_id': body['chat_id'], 'state': 'verified_build', 'workspace_slug': 'owned-project',
+                   'user_message_id': user['id'], 'assistant_message_id': body['id'],
+                   'user_message_sha256': hashlib.sha256(user['content'].encode()).hexdigest(),
+                   'user_parent_id': None, 'file': card, 'sha256': hashlib.sha256(payload).hexdigest(),
+                   'launch_observed': False, 'desktop_saved': False}
+        record = records / (hashlib.sha256(body['id'].encode()).hexdigest() + '.json')
+        runtime.private_write(record, receipt)
+        loop = fixture_loop()
+        loop.verification = SimpleNamespace(CHAT_MODELS=['fixture'])
+        loop.declare_message = AsyncMock(return_value=published)
+        async def exchange(method, route, auth, data, **kwargs):
+            self.assertEqual(method, 'GET')  # No upload, deletion or chat mutation.
+            self.assertEqual(auth, loop.auth_from(HEADERS))
+            self.assertIsNone(data)
+            if route == '/api/v1/auths/':
+                return 200, {}, b'{"id":"fixture-owner"}'
+            if route == '/api/tasks':
+                return 200, {}, b'{"tasks":[]}'
+            self.assertEqual(route, '/api/v1/files/cached%20file%2F%25identity/content')
+            return retrieval_status, {}, payload if retrieved is None else retrieved
+        loop.exchange = AsyncMock(side_effect=exchange)
+        return base, loop, Writer(), body, HEADERS, receipt, record
+
+    async def test_identical_verified_build_replay_retrieves_same_hash_and_card_without_new_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, loop, output, body, headers, receipt, record = self.cached_fixture(directory)
+            original_record = record.read_bytes()
+            with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
+                    patch('developer_workspace.Workspace.run', AsyncMock()) as build, \
+                    patch('developer_workspace.Workspace') as workspace, \
+                    patch.object(runtime, 'DeveloperJob') as job, \
+                    patch.object(runtime, 'run_owned', AsyncMock()) as runner, \
+                    patch('developer_jobs.generate_plan', AsyncMock()) as generator:
+                for _ in range(2):
+                    self.assertTrue(await runtime.dispatch(loop, output, body, headers, None))
+                    self.assertEqual(loop.ACTIVE, {})
+                workspace.assert_not_called()
+                job.assert_not_called()
+                build.assert_not_awaited()
+                runner.assert_not_awaited()
+                generator.assert_not_awaited()
+            self.assertEqual(record.read_bytes(), original_record)
+            self.assertEqual([value[0] for value in output.values], [200, 200])
+            self.assertTrue(all(value[1] == {'status': True, 'chat_id': 'fixture-chat', 'task_ids': []}
+                                for value in output.values))
+            self.assertEqual(loop.declare_message.await_count, 2)
+            for call in loop.declare_message.await_args_list:
+                self.assertEqual(call.args[:3], ('fixture-chat', 'cached-reply', loop.auth_from(headers)))
+                self.assertIn('già verificato', call.args[3])
+                self.assertEqual(call.kwargs, {'files': [receipt['file']], 'file_event': True})
+            self.assertEqual(len(loop.exchange.await_args_list), 6)
+            self.assertFalse((base / hashlib.sha256(b'fixture-owner').hexdigest()[:24] / 'owned-project').exists())
+
+    async def test_missing_or_mutated_cached_bytes_fail_without_artifact_or_rebuild(self):
+        for status, retrieved in ((404, b'not found'), (200, b'mutated zip bytes')):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                base, loop, output, body, headers, receipt, record = self.cached_fixture(directory, status, retrieved)
+                original_record = record.read_bytes()
+                with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
+                        patch('developer_workspace.Workspace') as workspace, \
+                        patch.object(runtime, 'DeveloperJob') as job, \
+                        patch.object(runtime, 'run_owned', AsyncMock()) as runner, \
+                        patch('developer_jobs.generate_plan', AsyncMock()) as generator:
+                    self.assertTrue(await runtime.dispatch(loop, output, body, headers, None))
+                    workspace.assert_not_called()
+                    job.assert_not_called()
+                    runner.assert_not_awaited()
+                    generator.assert_not_awaited()
+                self.assertEqual(output.values[-1][0], 409)
+                self.assertIn('non è più verificabile', output.values[-1][1]['detail'])
+                loop.declare_message.assert_not_awaited()
+                self.assertEqual(record.read_bytes(), original_record)
+                self.assertEqual(loop.ACTIVE, {})
+
+    async def test_verified_cached_bytes_with_failed_publication_do_not_claim_replay_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, loop, output, body, headers, receipt, record = self.cached_fixture(directory, published=False)
+            original_record = record.read_bytes()
+            with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
+                    patch('developer_workspace.Workspace') as workspace, \
+                    patch.object(runtime, 'DeveloperJob') as job:
+                self.assertTrue(await runtime.dispatch(loop, output, body, headers, None))
+                workspace.assert_not_called()
+                job.assert_not_called()
+            self.assertEqual(output.values[-1], (409, {'status': False, 'chat_id': 'fixture-chat', 'task_ids': []}))
+            self.assertEqual(loop.declare_message.await_args.kwargs['files'], [receipt['file']])
+            self.assertEqual(record.read_bytes(), original_record)
+            self.assertEqual(loop.ACTIVE, {})
+
+
 class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
     SUPPORT = {'path': 'earendel_macos.rs', 'source_sha256': 'a'*64, 'workspace_sha256': 'b'*64}
 
