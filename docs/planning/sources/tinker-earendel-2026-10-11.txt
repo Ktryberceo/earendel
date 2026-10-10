@@ -1,0 +1,377 @@
+Tinker per Earendel
+
+Guida pratica dal primo esperimento al modello sul Mac
+
+Per Giuseppe • Preparata da Codex • 10 ottobre 2026
+
+Tinker può aiutarci ad addestrare un modello a usare meglio gli strumenti di Earendel e a correggere gli errori. Il percorso utile parte da esempi verificati e termina con una prova sul Mac: il risultato del training, da solo, non dimostra che l’app sia migliorata.
+
+Propongo di iniziare con un esperimento limitato su Light, con un budget di 50 dollari. Questa guida descrive il procedimento e le decisioni da prendere; non costituisce l’avvio di un training o di una nuova versione di Earendel.
+
+Che cosa fa Tinker
+
+Il nostro computer prepara i dati e gestisce il programma di addestramento. Tinker esegue sulle proprie GPU le operazioni che modificano il modello. Usa LoRA, un insieme di modifiche relativamente piccolo da applicare a un modello di partenza. Il risultato può essere esportato. [1, 2, 6]
+
+Il percorso completo
+
+Definiamo una capacità precisa e un modo oggettivo per verificarla.
+
+Scegliamo il modello e proviamo subito la possibilità di esportarlo sul Mac.
+
+Misuriamo il comportamento attuale su richieste nuove.
+
+Prepariamo e controlliamo gli esempi da cui il modello deve imparare.
+
+Eseguiamo un piccolo training, poi quello completo se il percorso funziona.
+
+Confrontiamo il modello originale e quello addestrato.
+
+Esportiamo il risultato e ripetiamo le prove dentro Earendel.
+
+Decidiamo se integrarlo, conservarlo come esperimento o interrompere.
+
+Il lavoro sul modello e quello sugli strumenti sono collegati: un modello più affidabile ha comunque bisogno di strumenti funzionanti per scrivere, compilare, salvare e consegnare un file.
+
+
+
+1 Scegliere che cosa migliorare
+
+Per il primo esperimento sceglierei un solo obiettivo: aumentare le richieste concluse con un file reale e verificato, usando gli strumenti disponibili. Il modello dovrebbe saper leggere un errore e compiere la correzione appropriata prima di comunicare il risultato.
+
+Un esempio concreto
+
+L’utente chiede un piccolo progetto Rust. Il comportamento desiderato è una sequenza osservabile: preparare i sorgenti, scriverli, avviare la compilazione, leggere eventuali errori, correggere e consegnare ciò che è stato effettivamente verificato. Se manca il compilatore, deve riconoscere il limite e consegnare i sorgenti con uno stato corretto.
+
+Lo stesso comportamento può essere esercitato con un frontend, un endpoint o un file Python. I controlli dipendono dalla richiesta: la compilazione non basta a dimostrare che un gioco sia giocabile o che un’interfaccia sia utile.
+
+Scegliere il modello esatto
+
+La configurazione di Earendel associa Light a qwen3.5:9b e Medium a qwen3.8:27b. Tinker elenca Qwen3.5-9B e Qwen3.8-27B. La somiglianza dei nomi è un punto di partenza; vanno controllati versione dei pesi, formato della conversazione e licenza. [7]
+
+Per contenere il costo propongo Qwen3.5-9B. Prima del training completo farei una prova minima di addestramento, esportazione e avvio locale. Se la conversione non funziona per quella versione, risolviamo questo passaggio o rivediamo la scelta prima di spendere il resto del budget.
+
+Misurare il punto di partenza
+
+Prepariamo 500 richieste di prova, separate dagli esempi di training. Sul modello originale registriamo file realmente prodotti, controlli superati, correzioni necessarie, tempo totale e risposte che dichiarano risultati inesistenti.
+
+Conserviamo modello, parametri, strumenti e richieste usati nella misura. Il confronto su Tinker misura l’effetto del training; il successivo confronto sul Mac misura il beneficio effettivo per Earendel. Le due misure non sono intercambiabili.
+
+Risultato di questa fase: un obiettivo scritto, il modello identificato, una prova minima di esportazione e una misura iniziale ripetibile.
+
+
+
+2 Preparare gli esempi giusti
+
+Un dataset è la raccolta di esempi che presentiamo al modello. Per Earendel ogni esempio dovrebbe mostrare la richiesta, gli strumenti disponibili, le azioni dell’assistente, le risposte degli strumenti e l’esito verificato. Una risposta finale ben scritta non descrive, da sola, come arrivare al risultato.
+
+Una sequenza da cui imparare
+
+Esempio illustrativo, da trasformare in dati soltanto dopo averlo eseguito e verificato:
+
+Richiesta: crea un file Rust che stampi un saluto e produci l’eseguibile.
+
+Azione: il modello scrive il sorgente attraverso lo strumento del progetto.
+
+Risultato dello strumento: la compilazione segnala un errore nel codice.
+
+Correzione: il modello interpreta l’errore, modifica il sorgente e riprova.
+
+Verifica: un controllo indipendente accerta che il programma parta e stampi il saluto.
+
+Consegna: la risposta indica il file realmente disponibile e le prove eseguite.
+
+Il modello può proporre esempi, ma un esecutore e controlli indipendenti devono verificarli. Nei dati inseriamo anche recuperi da errori, dipendenze mancanti e annullamenti. Un percorso fallito non diventa un esempio di successo soltanto perché la risposta lo descrive così.
+
+Separare apprendimento e verifica
+
+Insieme proposto
+
+Quantità
+
+Uso
+
+Training
+
+1.000 esempi
+
+Imparare
+
+Sviluppo
+
+200 esempi
+
+Scegliere impostazioni
+
+Test finale
+
+500 richieste
+
+Misurare su casi nuovi
+
+
+
+Separiamo per progetto e famiglia di problema, eliminando duplicati e varianti quasi identiche. Cambiare il nome di un file non rende nuovo un test. Una volta usati i test finali per guidare una correzione, serve una nuova serie indipendente per confermare il risultato.
+
+Usiamo progetti sintetici e dati selezionati. I token inviati a Tinker rappresentano contenuto leggibile: la tokenizzazione non anonimizza sorgenti, conversazioni o segreti. Prima dell’invio controlliamo diritti d’uso, dati personali e condizioni del servizio. [3]
+
+
+
+3 Preparare Tinker e addestrare
+
+La parte tecnica si svolge con un programma Python dedicato. La console di Tinker serve per accesso, fatturazione e monitoraggio; il programma definisce quali esempi usare e come addestrare il modello. [3]
+
+Preparazione pratica
+
+Creare l’accesso a Tinker e configurare il pagamento. Conservare la chiave di accesso fuori da documenti, dataset e repository.
+
+Preparare un ambiente separato per il programma, l’SDK di Tinker e le ricette del cookbook. L’SDK è la libreria che permette al programma di parlare con Tinker.
+
+Contare i token con il tokenizer del modello scelto. Includere istruzioni, risposte degli strumenti e formato della chat nella previsione di spesa.
+
+Versionare dati, impostazioni e verifiche. Conservare gli identificativi delle esecuzioni e i consumi.
+
+Prima una prova piccola
+
+Una prova con poche decine di esempi serve a controllare formato, chiamate agli strumenti, salvataggio ed esportazione. Può mostrare che la procedura funziona; non basta a dimostrare un miglioramento generale.
+
+Il primo metodo consigliato
+
+Partirei con SFT, cioè apprendimento supervisionato: il modello vede esempi di comportamento corretto e viene aggiornato per riprodurli. Un adapter LoRA conserva le modifiche apprese. Rank e learning rate sono impostazioni tecniche, rispettivamente la capacità dell’adapter e l’ampiezza degli aggiornamenti. Le scegliamo sulle prove di sviluppo. [2, 4]
+
+Durante il training il programma legge un gruppo di esempi, chiede a Tinker di calcolare gli aggiornamenti e li applica. Ripete il percorso per il numero di epoche scelto e salva checkpoint, cioè copie intermedie del risultato. Il checkpoint migliore va scelto sulle prove di sviluppo, non soltanto sull’ultimo passaggio. [4]
+
+Controllare spesa e interruzione
+
+Il programma deve controllare il consumo prima di inviare nuovo lavoro e conservare un margine per le richieste già in corso. Un tetto di 50 dollari è una regola del nostro esperimento da implementare; non presumiamo che Tinker blocchi automaticamente ogni addebito a quella cifra.
+
+Internet è necessario durante queste operazioni. La GPU del Mac non esegue il training remoto, ma il Mac può lavorare per preparare i dati ed eseguire le verifiche. [1, 3]
+
+
+
+4 Verificare se il modello migliora
+
+La domanda decisiva è se il modello addestrato completa più lavori nuovi, con meno errori e un costo accettabile. Una riduzione della loss, il numero che misura quanto si avvicina agli esempi durante il training, è un segnale tecnico; non dimostra il risultato per l’utente.
+
+Che cosa confrontare
+
+Misura
+
+Controllo concreto
+
+Lavori completati
+
+Esito richiesto realmente ottenuto
+
+Uso degli strumenti
+
+Chiamate valide e risultati interpretati
+
+Recupero dagli errori
+
+Correzione seguita da una nuova verifica
+
+Fedeltà della risposta
+
+Nessuna dichiarazione di successo senza risultato
+
+Tempi e risorse
+
+Tempo totale, tentativi e consumo
+
+Altri usi di Earendel
+
+Chat, documenti, Stop e prima richiesta successiva
+
+
+
+Sul test finale usiamo gli stessi strumenti, limiti, parametri e condizioni per originale e candidato. I test che giudicano il codice devono essere esterni alle risposte del modello: il candidato non può decidere da solo le regole con cui viene promosso.
+
+Una decisione leggibile
+
+Prima dell’esperimento fissiamo la soglia di miglioramento che giustifica l’integrazione. Una proposta è almeno 10 punti percentuali in più nei lavori completati, senza nuovi difetti critici e senza peggioramenti di tempi o risorse oltre il limite concordato. La soglia è una scelta di prodotto, non una promessa di Tinker.
+
+Esempio puramente illustrativo: passare da 300 a 350 successi su 500 richieste significa passare dal 60 al 70 per cento. Riportiamo i risultati per tipo di richiesta e, quando il modello varia tra esecuzioni, ripetiamo il confronto. Un vantaggio instabile richiede altre prove.
+
+Se il risultato non basta
+
+Esaminiamo i fallimenti sulle prove di sviluppo e distinguiamo gli errori del modello da quelli degli strumenti. Miglioriamo gli esempi o una sola impostazione per volta. Se il budget termina o manca un vantaggio misurabile, conserviamo il rapporto e manteniamo il modello originale.
+
+Risultato di questa fase: un confronto con numeri, esempi di successo e fallimento, consumo effettivo e una decisione motivata.
+
+
+
+5 Portare il risultato dentro Earendel
+
+Dopo la verifica su Tinker scarichiamo il checkpoint. L’adapter contiene le modifiche apprese e dipende dal modello di partenza: non può essere applicato liberamente a qualunque modello con un nome simile. [6]
+
+Dall’adapter al modello sul Mac
+
+Scaricare adapter e configurazione, registrando modello base e versione esatti.
+
+Preparare il formato per il runtime locale. Tinker documenta l’esportazione dell’adapter e la fusione con il modello base in formato Hugging Face. [6]
+
+Verificare il supporto della specifica architettura in Ollama. Il percorso può richiedere una conversione in GGUF e una quantizzazione, cioè una riduzione della precisione per contenere memoria e dimensioni. Ollama documenta l’importazione di Safetensors e GGUF. [8]
+
+Importare con un nome separato e mantenere disponibile il modello originale.
+
+Ripetere il confronto sul Mac con formato della chat, strumenti e parametri corretti.
+
+La conversione e la quantizzazione possono cambiare il comportamento. Misuriamo nuovamente qualità, velocità, RAM e contesto: il vantaggio ottenuto sul servizio remoto deve sopravvivere nella configurazione locale.
+
+La prova attraverso l’app
+
+In una copia di sviluppo di Earendel facciamo richieste reali: creare e salvare un file, correggere un errore, scaricare l’artefatto, usare Stop e completare la prima richiesta successiva. Per un frontend proviamo anche le interazioni; per un eseguibile proviamo l’avvio e la funzione richiesta.
+
+Verifichiamo l’uso offline dopo aver preparato modello e dipendenze. Il runtime finale deve funzionare senza chiamare Tinker. Una nuova installazione completamente offline è una verifica separata.
+
+Integrazione e ritorno alla versione precedente
+
+Solo dopo queste prove decidiamo se introdurre il candidato in una versione di Earendel. Conserviamo il modello precedente e un percorso verificato per ripristinarlo. La distribuzione dell’app richiede le proprie verifiche e un’autorizzazione distinta dall’esperimento.
+
+Il pacchetto da conservare comprende modello e adapter, impostazioni, versione dei dati, rapporto dei test, consumi e istruzioni per ripetere la prova. Non occorre pubblicare il modello per usarlo localmente.
+
+
+
+6 Costi e budget del primo esperimento
+
+Tutti gli importi sono in dollari USA, prima di eventuali imposte. Uso la notazione italiana: 1,463 $ significa un dollaro e 46,3 centesimi; 1.000 $ significa mille dollari. Prezzi consultati il 10 ottobre 2026. [7]
+
+Modello
+
+Input per 1 M
+
+Output per 1 M
+
+Training per 1 M
+
+Qwen3.5 9B
+
+0,30 $
+
+0,807 $
+
+1,463 $
+
+Qwen3.8 27B
+
+0,6975 $
+
+5,595 $
+
+4,103 $
+
+
+
+M indica un milione di token. Input e output riguardano la generazione; la tariffa training riguarda i passaggi di elaborazione per addestrare. Nei conti considero l’intera sequenza elaborata e non applico sconti per cache. [7]
+
+Un esempio di spesa
+
+Ipotesi: 1.000 esempi da 4.000 token complessivi, ripassati tre volte. Il training elabora circa 12 milioni di token. Gli esempi vengono proposti da Medium con 2 milioni di token input e 2 milioni output; la loro verifica è separata.
+
+La valutazione comprende 500 richieste, una volta sull’originale e una sul candidato, ciascuna con 4.000 token input e 2.000 output. I numeri seguenti sono stime calcolate, non consumi già sostenuti.
+
+Voce
+
+Training Light
+
+Training Medium
+
+Generare esempi con Medium
+
+12,59 $
+
+12,59 $
+
+Addestramento
+
+17,56 $
+
+49,24 $
+
+Confronto originale e candidato
+
+2,81 $
+
+13,98 $
+
+Totale indicativo arrotondato
+
+33 $
+
+76 $
+
+
+
+Questi totali escludono la prova minima di esportazione, le 200 prove di sviluppo, generazioni scartate, ripetizioni, storage, eventuali ambienti cloud e lavoro tecnico. Se gli esempi esistono già, la generazione può essere evitata. Lo storage Tinker costa 0,10 $ per GB al mese. [7]
+
+Propongo 50 $ per il primo esperimento Light, riducendo il volume se le verifiche extra consumano il margine. Per Medium prevederei 100–150 $. Ogni nuova esecuzione aggiunge consumo: il budget viene controllato tra le fasi e prima di inviare nuovo lavoro.
+
+Dopo l’integrazione locale, le chat eseguite sul Mac non consumano token Tinker. Restano i costi locali e l’eventuale storage mantenuto nel servizio.
+
+
+
+7 Passi successivi e parole utili
+
+Quando valutare altri metodi
+
+Il reinforcement learning, o RL, genera più tentativi e usa un punteggio per premiare quelli che raggiungono il risultato. Per Earendel richiederebbe strumenti di esecuzione e verifiche indipendenti, per esempio compilazione e test. Lo valuterei dopo il primo SFT: aumenta la complessità e moltiplica i tentativi da pagare. [5]
+
+La prompt distillation insegna un comportamento descritto da istruzioni lunghe usando esempi prodotti con quelle istruzioni. Potrebbe ridurre le regole fisse da ripetere nei prompt di Earendel. Sorgenti, richieste ed errori del progetto restano dati da fornire; la distillazione non elimina il limite di contesto. Le regole di permesso devono comunque essere applicate dagli strumenti. [9]
+
+Piccolo glossario
+
+Termine
+
+Significato pratico
+
+Token
+
+Unità di testo elaborata dal modello; non equivale a una parola
+
+Inferenza
+
+Usare il modello per produrre una risposta
+
+Fine tuning
+
+Addestrare ulteriormente un modello già esistente
+
+LoRA e adapter
+
+Modifiche apprese da applicare al modello di partenza
+
+Epoca
+
+Un passaggio completo sugli esempi di training
+
+Checkpoint
+
+Un risultato salvato durante il training
+
+Overfitting
+
+Imparare gli esempi senza riuscire su casi nuovi
+
+
+
+Fonti ufficiali
+
+I riferimenti numerati indicano le capacità documentate dei servizi. Dataset, soglie, sequenza di prove e budget operativo sono proposte specifiche per Earendel.
+
+1  Tinker e il servizio di addestramento
+
+2  LoRA spiegato da Tinker
+
+3  Accesso e primo utilizzo
+
+4  Apprendimento supervisionato
+
+5  Addestramento e verifica del codice
+
+6  Esportazione e uso fuori da Tinker
+
+7  Modelli prezzi e termini di fatturazione
+
+8  Importazione dei modelli in Ollama
+
+9  Distillazione delle istruzioni
