@@ -1584,7 +1584,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     raise ValueError('copied_data_selection_required')
                 checked = set()
                 for check in checks:
-                    identity = self.workspace.check_identity(check['profile'], check['path'])
+                    resolver = getattr(self.workspace, 'check_identity', None)
+                    identity = (resolver(check['profile'], check['path']) if callable(resolver)
+                                else (check['profile'], check['path']))
                     if identity in checked:
                         continue
                     checked.add(identity)
