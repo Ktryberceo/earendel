@@ -524,3 +524,24 @@ prestart, ack/storage failures and first recovery. Rejected admission and fallba
 do not emit a closure event. The admission fixture now acknowledges the actual
 existing endpoints. Native Arresta disappearance and first next request remain
 open. Proof:/tmp/earendel-ear102-developer-20261010/developer-ui-release-qualification.json.
+
+Frozena8a0622 now passes393 host-source tests(45.411s) and393 external bundled
+tests(53.210s),3JS/SwiftChatPolicy/14shell checks and464 source/60Resource/
+1732 sealed-file integrity. The separate Task Closure DEV retains compiled
+Swift081c8aa explicitly; previous Actual Repair DEV796eb48 remains byte-identical.
+Proof:/tmp/earendel-ear102-developer-20261010/validation-a8a0622-full-bundled/summary.json.
+Root stops only the idle47521 listener, backs up native-fixture796eb48 and points
+it to the new DEV; shared endpoints stay up. A fresh native Medium U02 request
+starts from the exact original bullet brief, chat06a409a7-5904-4b32-9a43-479ce22285bd.
+Production/module/owned queues are empty before admission. Native/game/save/
+automatic closure and first recovery outcomes remain pending.
+
+Independent qualification of repaired R2 on unchanged source5b461af8 reproduces
+four actual logic failures: turn history, tail retention on growth, retained-body
+collision, and new food on the updated head. The fixed external oracle
+SHAec4e81308df4c64933910aa4b83621cb3de37735b0498bafa5c122efa58da39d
+runs in an owned Workspace copy:13 tests,9PASS/4FAIL, original bytes unchanged.
+The food counterexample is a constructed logic fixture, not naturally observed
+native play. These tests supplement the retained native first-turn failure and
+do not become Snake-specific runtime logic.
+Proof:/tmp/earendel-ear102-developer-20261010/snake-r2-audit/result.json.
