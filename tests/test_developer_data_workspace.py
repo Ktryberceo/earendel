@@ -161,12 +161,36 @@ class DataWorkspaceSandbox(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['ok'], result)
         self.assertEqual(result['exit_code'], 1)
         report = json.loads(result['stdout'])
-        self.assertEqual(report, {'ok': False, 'reason': 'migration_failed'})
+        self.assertEqual(report, {'ok': False, 'reason': 'migration_failed',
+            'sqlite_error': {'category': 'sqlite_error', 'code': sqlite3.SQLITE_ERROR,
+                             'name': 'SQLITE_ERROR'}})
         candidates = set((self.ws.root / '.earendel-tmp').rglob('candidate.sqlite')) - before
         self.assertEqual(len(candidates), 1)
         self.assertEqual(sha(candidates.pop()), self.original_sha)
         self.assertEqual(self.current(), self.info)
         self.ws.write_file('migration.sql', MIGRATION_SQL)
+        retry = await self.stage()
+        self.assertTrue(retry['ok'], retry)
+        self.assertEqual(self.ws.promote_migration(retry)['current']['user_version'], 2)
+
+    async def test_real_sandbox_returns_safe_syntax_diagnosis_then_accepts_comment_tail_retry(self):
+        self.ws.write_file('migration.sql',
+            'ALTER TABLE contacts ADD COLUMN canonical_email TEXT NOT NULL DEFAULT lower(trim(email));')
+        before = set((self.ws.root / '.earendel-tmp').rglob('candidate.sqlite'))
+        failed = await self.stage()
+        self.assertFalse(failed['ok'], failed)
+        self.assertEqual(failed['exit_code'], 1)
+        report = json.loads(failed['stdout'])
+        self.assertEqual(report, {'ok': False, 'reason': 'migration_failed',
+            'sqlite_error': {'category': 'syntax_error', 'code': sqlite3.SQLITE_ERROR,
+                             'name': 'SQLITE_ERROR'}})
+        self.assertNotIn(str(self.base), failed['stdout'])
+        self.assertNotIn('canonical_email', failed['stdout'])
+        candidates = set((self.ws.root / '.earendel-tmp').rglob('candidate.sqlite')) - before
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(sha(candidates.pop()), self.original_sha)
+        self.assertEqual(self.current(), self.info)
+        self.ws.write_file('migration.sql', MIGRATION_SQL + '\n-- End of migration\n/* Complete */\n')
         retry = await self.stage()
         self.assertTrue(retry['ok'], retry)
         self.assertEqual(self.ws.promote_migration(retry)['current']['user_version'], 2)

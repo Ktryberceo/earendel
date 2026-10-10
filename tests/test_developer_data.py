@@ -172,6 +172,91 @@ class CopiedSQLiteTests(unittest.TestCase):
         self.assertFalse((self.project / 'elsewhere.sqlite').exists())
         self.assertFalse((self.project / 'export.sqlite').exists())
 
+    def private_diagnostic_fixture(self):
+        marker = 'PRIVATE_ROW_QZX_984'
+        connection = sqlite3.connect(self.original)
+        try:
+            connection.execute('UPDATE contacts SET name=?,email=? WHERE id=1',
+                               (marker, marker + '@example.invalid'))
+            connection.commit()
+        finally:
+            connection.close()
+        self.original_hash = digest(self.original)
+        return self.imported(), marker
+
+    def assert_diagnostic_failure(self, info, marker, sql, category, code, name):
+        migration = self.stage(info, sql)
+        old_hash = digest(migration.database)
+        report = data.run_stage_for_test(migration)
+        self.assertEqual(report, {'ok': False, 'reason': 'migration_failed',
+            'sqlite_error': {'category': category, 'code': code, 'name': name}})
+        serialized = json.dumps(report, ensure_ascii=False)
+        for private in (marker, str(self.original), str(migration.database),
+                        str(migration.sql), sql):
+            self.assertNotIn(private, serialized)
+        self.assertEqual(digest(migration.database), old_hash)
+        self.assertEqual(self.store.inspect(info['data_id']), info)
+        self.store.discard(migration)
+        return report
+
+    def test_actual_illegal_default_expression_has_safe_syntax_diagnostic_and_rollback(self):
+        info, marker = self.private_diagnostic_fixture()
+        self.assert_diagnostic_failure(info, marker,
+            'ALTER TABLE contacts ADD COLUMN canonical_email TEXT NOT NULL DEFAULT lower(trim(email));',
+            'syntax_error', sqlite3.SQLITE_ERROR, 'SQLITE_ERROR')
+
+    def test_actual_required_column_without_default_has_distinct_safe_diagnostic(self):
+        info, marker = self.private_diagnostic_fixture()
+        self.assert_diagnostic_failure(info, marker,
+            'ALTER TABLE contacts ADD COLUMN canonical_email TEXT NOT NULL;',
+            'required_column_without_default', sqlite3.SQLITE_ERROR, 'SQLITE_ERROR')
+
+    def test_actual_unique_and_not_null_constraints_expose_only_engine_constants(self):
+        info, marker = self.private_diagnostic_fixture()
+        for sql, category, code, name in (
+            ("CREATE UNIQUE INDEX contacts_email_unique ON contacts(email);"
+             "UPDATE contacts SET email=(SELECT email FROM contacts WHERE id=1) WHERE id=3;",
+             'constraint_unique', sqlite3.SQLITE_CONSTRAINT_UNIQUE, 'SQLITE_CONSTRAINT_UNIQUE'),
+            ('UPDATE contacts SET name=NULL WHERE id=1;',
+             'constraint_not_null', sqlite3.SQLITE_CONSTRAINT_NOTNULL, 'SQLITE_CONSTRAINT_NOTNULL')):
+            with self.subTest(category=category):
+                self.assert_diagnostic_failure(info, marker, sql, category, code, name)
+
+    def test_actual_forbidden_operations_and_unknown_errors_do_not_echo_sql_tokens_or_paths(self):
+        info, marker = self.private_diagnostic_fixture()
+        private_token = 'PRIVATE_ERROR_IDENTIFIER_QZX_713'
+        for sql, category, code, name in (
+            ("ATTACH DATABASE '" + str(self.base / private_token) + "' AS private_db;",
+             'forbidden_operation', sqlite3.SQLITE_AUTH, 'SQLITE_AUTH'),
+            ('PRAGMA user_version=88;', 'forbidden_operation', sqlite3.SQLITE_AUTH, 'SQLITE_AUTH'),
+            ("SELECT load_extension('" + str(self.base / private_token) + "');",
+             'forbidden_operation', sqlite3.SQLITE_ERROR, 'SQLITE_ERROR'),
+            ('SELECT ' + private_token + ' FROM contacts;',
+             'sqlite_error', sqlite3.SQLITE_ERROR, 'SQLITE_ERROR')):
+            with self.subTest(category=category, sql=sql):
+                report = self.assert_diagnostic_failure(info, marker, sql, category, code, name)
+                self.assertNotIn(private_token, json.dumps(report))
+        self.assertFalse((self.base / private_token).exists())
+
+    def test_arbitrary_error_text_and_forged_engine_attributes_are_not_serialized(self):
+        namespace = {'__name__': 'earendel_diagnostic_test'}
+        exec(compile(data.RUNNER_SOURCE, '<immutable-sql-runner>', 'exec'), namespace)
+        diagnose = namespace['sqlite_diagnostic']
+        marker = 'PRIVATE_ERROR_TEXT_QZX_619'
+        message = str(self.original) + ' ' + marker
+        error = sqlite3.OperationalError(message)
+        self.assertEqual(diagnose(error), {'category': 'sqlite_error', 'code': None, 'name': None})
+        error.sqlite_errorcode = sqlite3.SQLITE_ERROR
+        error.sqlite_errorname = marker
+        report = diagnose(error)
+        self.assertEqual(report, {'category': 'sqlite_error', 'code': sqlite3.SQLITE_ERROR, 'name': None})
+        self.assertNotIn(marker, json.dumps(report))
+        self.assertNotIn(str(self.original), json.dumps(report))
+        for invalid in (True, -1, 65536, marker):
+            error.sqlite_errorcode = invalid
+            error.sqlite_errorname = 'SQLITE_ERROR'
+            self.assertEqual(diagnose(error), {'category': 'sqlite_error', 'code': None, 'name': None})
+
     def test_single_statement_parser_handles_string_semicolons_and_rejects_partial_or_over_limit(self):
         migration = self.stage(sql="UPDATE contacts SET name='a;b' WHERE id=1; -- comment ;\nSELECT 1;")
         self.assertTrue(self.result(migration)['ok'])
@@ -181,6 +266,30 @@ class CopiedSQLiteTests(unittest.TestCase):
             report = data.run_stage_for_test(stage)
             self.assertEqual(report, {'ok': False, 'reason': reason})
             self.store.discard(stage)
+
+    def test_trailing_sql_comments_preserve_complete_migration_and_reject_unfinished_statements(self):
+        info = self.imported()
+        for tail in ('-- migration complete; no extra command',
+                     ' /* trailing ; block */ \n-- final line;\n',
+                     '-- first line\n/* second block */ -- last line'):
+            with self.subTest(tail=tail):
+                migration = self.stage(info, SQL + tail)
+                try:
+                    execution = self.result(migration)
+                    self.assertTrue(execution['ok'])
+                    self.store.verify_stage(migration, execution)
+                    with sqlite3.connect(migration.database) as check:
+                        self.assertEqual(check.execute('SELECT id,name,email FROM contacts ORDER BY id').fetchall(), ROWS)
+                        self.assertEqual(check.execute('PRAGMA user_version').fetchone()[0], 2)
+                    self.assertEqual(self.store.inspect(info['data_id']), info)
+                finally:
+                    self.store.discard(migration)
+        for tail in ('-- comment\nSELECT 1', '/* block */ SELECT 1', '/* unfinished'):
+            with self.subTest(tail=tail):
+                migration = self.stage(info, SQL + tail)
+                self.assertEqual(data.run_stage_for_test(migration), {'ok': False, 'reason': 'incomplete_sql'})
+                self.assertEqual(digest(migration.database), self.original_hash)
+                self.store.discard(migration)
 
     def test_sql_and_db_size_limits(self):
         info = self.imported()

@@ -272,6 +272,44 @@ def _inspect_database(path):
 RUNNER_SOURCE = r'''
 import hashlib, json, os, sqlite3, stat, sys, time
 
+def sqlite_diagnostic(error):
+    # Engine attributes are inert constants. Messages may contain SQL tokens,
+    # table/column identifiers, row values or paths: inspect only to classify,
+    # never return them or a substring. No near-token extraction is needed.
+    code = getattr(error, 'sqlite_errorcode', None)
+    name = getattr(error, 'sqlite_errorname', None)
+    if type(code) is not int or not 0 < code <= 65535:
+        code = None
+    allowed_names = ('SQLITE_ERROR', 'SQLITE_INTERNAL', 'SQLITE_PERM', 'SQLITE_ABORT',
+        'SQLITE_BUSY', 'SQLITE_LOCKED', 'SQLITE_NOMEM', 'SQLITE_READONLY',
+        'SQLITE_INTERRUPT', 'SQLITE_IOERR', 'SQLITE_CORRUPT', 'SQLITE_NOTFOUND',
+        'SQLITE_FULL', 'SQLITE_CANTOPEN', 'SQLITE_PROTOCOL', 'SQLITE_EMPTY',
+        'SQLITE_SCHEMA', 'SQLITE_TOOBIG', 'SQLITE_CONSTRAINT', 'SQLITE_MISMATCH',
+        'SQLITE_MISUSE', 'SQLITE_NOLFS', 'SQLITE_AUTH', 'SQLITE_FORMAT',
+        'SQLITE_RANGE', 'SQLITE_NOTADB', 'SQLITE_NOTICE', 'SQLITE_WARNING')
+    if (not isinstance(name, str) or len(name) > 64 or
+            not any(name == base or name.startswith(base + '_') for base in allowed_names) or
+            getattr(sqlite3, name, None) != code or code is None):
+        name = None
+    base_code = code & 255 if code is not None else None
+    message = str(error).casefold()
+    category = 'sqlite_error'
+    if code == getattr(sqlite3, 'SQLITE_CONSTRAINT_NOTNULL', 1299):
+        category = 'constraint_not_null'
+    elif code in (getattr(sqlite3, 'SQLITE_CONSTRAINT_UNIQUE', 2067),
+                  getattr(sqlite3, 'SQLITE_CONSTRAINT_PRIMARYKEY', 1555)):
+        category = 'constraint_unique'
+    elif base_code == sqlite3.SQLITE_CONSTRAINT:
+        category = 'constraint_other'
+    elif base_code == sqlite3.SQLITE_AUTH or message == 'not authorized to use function: load_extension':
+        category = 'forbidden_operation'
+    elif base_code == sqlite3.SQLITE_ERROR:
+        if message == 'cannot add a not null column with default value null':
+            category = 'required_column_without_default'
+        elif message.endswith(': syntax error') or message in ('syntax error', 'incomplete input'):
+            category = 'syntax_error'
+    return {'category': category, 'code': code, 'name': name}
+
 def run(database, sql_path, input_hash, sql_hash, version, cancel_event=None, seconds=30):
     deadline = time.monotonic() + min(30, seconds)
     reason = None
@@ -318,7 +356,20 @@ def run(database, sql_path, input_hash, sql_hash, version, cancel_event=None, se
                 statements.append(pending)
                 pending = ''
                 if len(statements) > 64: return {'ok': False, 'reason': 'statement_limit'}
-        if pending.strip() or not statements: return {'ok': False, 'reason': 'incomplete_sql'}
+        # A comment after the last complete statement is not another command.
+        # Only consume comment/whitespace tails; unfinished SQL still fails.
+        tail = pending.lstrip()
+        while tail:
+            if tail.startswith('--'):
+                newline = tail.find('\n')
+                tail = '' if newline < 0 else tail[newline + 1:].lstrip()
+            elif tail.startswith('/*'):
+                end = tail.find('*/', 2)
+                if end < 0: break
+                tail = tail[end + 2:].lstrip()
+            else:
+                break
+        if tail or not statements: return {'ok': False, 'reason': 'incomplete_sql'}
         connection = sqlite3.connect(database, isolation_level=None, timeout=.25)
         connection.enable_load_extension(False)
         page_size = connection.execute('PRAGMA page_size').fetchone()[0]
@@ -347,8 +398,11 @@ def run(database, sql_path, input_hash, sql_hash, version, cancel_event=None, se
         output = read(database, 8 * 1024 * 1024)
         return {'ok': True, 'input_sha256': input_hash, 'sql_sha256': sql_hash,
                 'output_sha256': hashlib.sha256(output).hexdigest(), 'user_version': version + 1}
-    except (sqlite3.Error, OSError, ValueError, UnicodeError, OverflowError):
-        return {'ok': False, 'reason': reason or 'migration_failed'}
+    except (sqlite3.Error, OSError, ValueError, UnicodeError, OverflowError) as error:
+        result = {'ok': False, 'reason': reason or 'migration_failed'}
+        if reason is None and isinstance(error, sqlite3.Error):
+            result['sqlite_error'] = sqlite_diagnostic(error)
+        return result
     finally:
         if connection is not None:
             connection.set_progress_handler(None, 0)

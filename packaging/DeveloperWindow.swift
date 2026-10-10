@@ -511,7 +511,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         if code == 0 { return "Runtime locale non raggiungibile. Riprova quando Earendel è disponibile." }
         if code == 401 || code == 403 { return "Accesso nativo ai progetti non disponibile. Riapri il pannello dalla chat autenticata." }
         let reasons = ["runtime_busy": "Il runtime è occupato. Attendi la fine del lavoro attuale.",
-                       "project_busy": "Il progetto è in lavorazione. Attendi il risultato prima di avviare l’anteprima.",
+                       "project_busy": "Il progetto è in lavorazione. Attendi il risultato prima di cambiare la copia o avviare l’anteprima.",
                        "missing_node": "Node non è disponibile sul Mac. Prepara gli strumenti locali prima di avviare l’API.",
                        "sandbox_unavailable": "L’esecuzione protetta dell’API non è disponibile su questo Mac.",
                        "api_entry_missing": "Il progetto non contiene il backend server.mjs.",

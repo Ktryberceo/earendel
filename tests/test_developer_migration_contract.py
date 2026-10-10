@@ -157,8 +157,20 @@ class MigrationContractTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, '^invalid_migration_binding$'):
             DeveloperJob(ContractWorkspace(), contract, 'unused-model', migration_binding={**BINDING, 'path': '/not-authority'})
 
-    def test_migration_schema_not_available_to_review_verify_or_foreign_system_context(self):
-        for phase in ('verify', 'independent_static_review'):
+    def test_successful_migration_check_keeps_actor_tool_available_for_final_verification(self):
+        migration = DeveloperJob(ContractWorkspace(), developer_request({'user_message': MIGRATE}),
+                                 'unused-model', migration_binding=BINDING)
+        migration.feedback = [{'profile': 'sqlite_migrate', 'path': 'migration.sql', 'ok': True}]
+        messages = migration.context()
+        self.assertEqual(json.loads(messages[1]['content'])['task_phase'], 'verify')
+        self.assertIn('sqlite_migrate', profiles(plan_schema_for_messages(messages)))
+        ordinary = DeveloperJob(ContractWorkspace(), developer_request({'user_message': REQUEST}),
+                                'unused-model')
+        ordinary.feedback = [{'profile': 'python_check', 'path': 'main.py', 'ok': True}]
+        self.assertNotIn('sqlite_migrate', profiles(plan_schema_for_messages(ordinary.context())))
+
+    def test_migration_schema_not_available_to_review_or_foreign_system_context(self):
+        for phase in ('independent_static_review', 'unrecognized'):
             messages = [{'role': 'system', 'content': INSTRUCTION},
                         {'role': 'user', 'content': json.dumps({'task_phase': phase, 'source': SOURCE,
                                                               'sqlite_migration': {'selected_data': BINDING}})}]

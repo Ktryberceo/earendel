@@ -170,6 +170,11 @@ PRAGMA, ATTACH/DETACH, extensions, triggers, virtual tables or temporary schemas
 Use the actual selected schema below; preserve existing rows and identifiers,
 and implement requested backfill/constraints/version compatibility. No database
 path, file access, Python connection code, shell command or installation is needed.
+SQLite cannot add a NOT NULL column without a default to populated rows. When
+the requested final schema forbids a DEFAULT, rebuild the table and copy/backfill
+its rows under the host-owned transaction, preserving all required constraints.
+SQLite error feedback gives a closed category and engine code/name; use it to
+change the failing source before retrying, rather than repeating unchanged SQL.
 sqlite_migrate path migration.sql is a mandatory host check, even if omitted.
 Normal Python/Node/Rust tests cannot read copied database files or stages.
 Passing this check does not promote the copy. Final static review and verified
@@ -549,7 +554,7 @@ async def _read_http_body(reader, headers):
 
 
 def plan_schema_for_messages(messages):
-    """Narrow known creation/repair sampling; never grant workspace authority."""
+    """Narrow known actor sampling; never grant workspace authority."""
     if (not isinstance(messages, list) or len(messages) != 2
             or not all(isinstance(message, dict) for message in messages)
             or messages[0].get('role') != 'system' or messages[0].get('content') != INSTRUCTION
@@ -562,7 +567,7 @@ def plan_schema_for_messages(messages):
         context = json.loads(content)
     except (ValueError, RecursionError):
         return PLAN_SCHEMA
-    if not isinstance(context, dict) or context.get('task_phase') not in ('implement', 'repair'):
+    if not isinstance(context, dict) or context.get('task_phase') not in ('implement', 'repair', 'verify'):
         return PLAN_SCHEMA
     schema = PLAN_SCHEMA
     if isinstance(context.get('sqlite_migration'), dict):
@@ -572,6 +577,8 @@ def plan_schema_for_messages(messages):
     if (not isinstance(source, dict)
             or not all(isinstance(path, str) and isinstance(text, str) for path, text in source.items())):
         return PLAN_SCHEMA
+    if context.get('task_phase') == 'verify':
+        return schema
     if not source:
         creation = copy.deepcopy(schema)
         creation['properties']['files']['minItems'] = 1

@@ -2,6 +2,10 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Return closed SQLite error categories and validated engine code/name to the developer actor so failed migrations have useful feedback without exposing messages, row values or paths. Document table rebuilds for required columns without defaults, retain explicit migration tools during final actor verification, and accept trailing SQL comments while rejecting unfinished statements.
+
+- Clarify the native busy-project notice for copied-data operations, including rollback; the refusal still preserves current data while a developer job is running.
+
 - Bind explicitly requested SQLite migrations to the authenticated native-selected project copy. Add native copy/status/confirmed rollback controls, schema-only job/review context, mandatory physical staging, and one final promotion after reviewed sources and byte-verified upload. Preserve migration receipts and truthful notices after late cancellation/publication errors; archive replay never reruns SQL. Host/source checks and native qualification remain distinct.
 
 - Add host-owned copied SQLite data, physical sandbox migration stages, source-bound final promotion, immutable previous versions and rollback/publication recovery. Preserve originals; exclude data from source ZIPs and deny generated code access to copied data. Foundation locally tested; native selection and model-generated migration remain open.
