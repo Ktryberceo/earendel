@@ -851,3 +851,15 @@ in semantic-review-wrapper.json, with this discrepancy disclosed.
 After CLI88989 exits and all shared/owned queues are empty, root starts only
 CLI79621/new medium-native-u01-r4-thinking-review-low-r1-run. No concurrent
 inference, native-success inheritance, DEV hotpatch or global setting change.
+
+
+The low-thinking review fails420.007s/local_model_timeout, zero content and no
+accepted plan,15574 thinking bytes/hashbd433370 only. Sourcee04cd547 is unchanged
+and no new artifact exists. The first serialized input is byte-identical to
+default-review input5d8b0820; the explicit sole transport request change is retained
+with exact wrapper copies. Low did not establish usable latency or review efficacy
+on this input; no production profile is adopted. CLI79621 exits0 before the next
+preflight/dispatch. Root measures the same review under existing production
+think:false with the unmodified existing transport, CLI74012/new output
+medium-native-u01-r4-review-nonthinking-r1-run. Same schema, guards, original
+brief/source/PASS feedback and420/900s budgets; efficacy remains pending.
