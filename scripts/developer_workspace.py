@@ -26,6 +26,8 @@ import threading
 import uuid
 import zipfile
 
+from developer_data import DataStore, DataError, MAX_SECONDS as MIGRATION_SECONDS
+
 MAX_FILES = 128
 MAX_FILE_BYTES = 128 * 1024
 MAX_SOURCE_BYTES = 1024 * 1024
@@ -150,6 +152,8 @@ class Workspace:
         self._api_sessions = {}
         self._lease_cancel = None
         self._lease_loop = None
+        self._data = None
+        self._migration_stages = {}
         self._sdk = None
         self._node_isolation_supported = False
         if platform.system() == 'Darwin':
@@ -528,7 +532,9 @@ class Workspace:
                  '(allow sysctl-read)', '(allow file-read-metadata)', '(allow file-read* ' + ' '.join('(subpath ' + _quote(path) + ')' for path in reads) +
                  ' (literal "/") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))',
                  '(allow file-write* (subpath ' + _quote(self.root) + ') (literal "/dev/null"))',
-                 '(deny file-write* (subpath ' + _quote(self.root / '.earendel') + '))']
+                 '(deny file-write* (subpath ' + _quote(self.root / '.earendel') + '))',
+                 '(deny file-read* (subpath ' + _quote(self.root / '.earendel/data') + '))',
+                 '(deny file-read* (subpath ' + _quote(self.root / '.earendel-tmp/data-stages') + '))']
         if compiler:
             lines.append('(allow process-fork)')
         if loopback:
@@ -546,6 +552,186 @@ class Workspace:
             # AX lookups remain denied, even when host responsibility conveys TCC trust.
             lines.extend(['(allow mach-register (local-name "com.apple.axserver"))', '(deny appleevent-send)'])
         return '\n'.join(lines)
+
+    def data_store(self):
+        """Host-only copied data, never a planner source or path capability."""
+        with self._lock:
+            if self._data is None:
+                self._data = DataStore(self.root)
+            return self._data
+
+    def import_copied_data(self, source, *, closed_confirmed=False, cancel_event=None):
+        """Native host calls only, after stopping the project's owned preview."""
+        with self._lock:
+            if self._running or self._api_sessions:
+                raise WorkspaceError('workspace_busy')
+            return self.data_store().import_selected(source, closed_confirmed=closed_confirmed,
+                                                     cancel_event=cancel_event)
+
+    def rollback_copied_data(self, data_id, *, cancel_event=None):
+        """Host-authorized pointer rollback; no SQL process or source mutation."""
+        with self._lock:
+            if self._running or self._api_sessions:
+                raise WorkspaceError('workspace_busy')
+            return self.data_store().rollback(data_id, cancel_event=cancel_event)
+
+    def _migration_policy(self, migration):
+        lines = self._policy(migration.directory).splitlines()
+        stage_denial = '(deny file-read* (subpath ' + _quote(self.root / '.earendel-tmp/data-stages') + '))'
+        lines = [line for line in lines if not line.startswith('(allow file-write*') and line != stage_denial]
+        lines.extend([
+            '(allow file-write* (subpath ' + _quote(migration.directory) + ') (literal "/dev/null"))',
+            '(deny file-write* (literal ' + _quote(migration.sql) + '))',
+            '(deny file-read* (require-all (subpath ' + _quote(self.root / '.earendel-tmp') +
+            ') (require-not (subpath ' + _quote(migration.directory) + '))))'])
+        return '\n'.join(lines)
+
+    async def _migration_probe(self, migration, cancel_event=None):
+        """Exercise the exact stage policy with host-owned synthetic canaries."""
+        canary = self.root / '.earendel/data' / ('probe-' + uuid.uuid4().hex)
+        forbidden = self.root / ('migration-probe-' + uuid.uuid4().hex + '.txt')
+        other = migration.directory.parent / ('other-' + uuid.uuid4().hex)
+        probe_private = migration.directory / ('probe-' + uuid.uuid4().hex)
+        probe_private.mkdir(mode=0o700)
+        self._atomic(canary.relative_to(self.root).as_posix(), b'owned canary', internal=True)
+        other.write_bytes(b'owned canary')
+        code = ('import errno,json,os; result={}\n'
+                'for label,path,flags in ' + repr([
+                    ('canonical_read', str(canary), os.O_RDONLY),
+                    ('other_stage_read', str(other), os.O_RDONLY),
+                    ('source_write', str(forbidden), os.O_WRONLY | os.O_CREAT),
+                    ('sql_write', str(migration.sql), os.O_WRONLY)]) + ':\n'
+                ' try: fd=os.open(path,flags,0o600)\n'
+                ' except OSError as e: result[label]=e.errno in (errno.EPERM,errno.EACCES)\n'
+                ' else: os.close(fd); result[label]=False\n'
+                'print(json.dumps(result,sort_keys=True))')
+        try:
+            result = await self._execute([self._tools['python'], '-I', '-B', '-c', code],
+                self._migration_policy(migration), probe_private, 10, cancel_event)
+            return (result['ok'] and not forbidden.exists() and json.loads(result['stdout']) ==
+                    {'canonical_read': True, 'other_stage_read': True,
+                     'source_write': True, 'sql_write': True})
+        except (ValueError, OSError):
+            return False
+        finally:
+            canary.unlink(missing_ok=True)
+            other.unlink(missing_ok=True)
+            forbidden.unlink(missing_ok=True)
+            shutil.rmtree(probe_private, ignore_errors=True)
+
+    async def stage_migration(self, data_id, expected_version, path='migration.sql',
+                              cancel_event=None, timeout=MIGRATION_SECONDS):
+        """Execute on a physical stage only. A successful check never promotes."""
+        base = {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
+                'timed_out': False, 'cancelled': False}
+        if (type(timeout) not in (int, float) or not 0 < timeout <= MIGRATION_SECONDS
+                or type(expected_version) is not int):
+            return {**base, 'reason': 'invalid_migration_timeout_or_version'}
+        if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
+            return {**base, 'reason': 'sandbox_unavailable'}
+        with self._lock:
+            if self._running or self._api_sessions:
+                return {**base, 'reason': 'workspace_busy'}
+            self._running = True
+            self._lease_cancel = asyncio.Event()
+            self._lease_loop = asyncio.get_running_loop()
+        private = self.root / '.earendel-tmp/data-stages' / uuid.uuid4().hex
+        migration = None
+        retained = False
+        deadline = asyncio.get_running_loop().time() + timeout
+        def remaining():
+            value = deadline - asyncio.get_running_loop().time()
+            if value <= 0:
+                raise TimeoutError()
+            return value
+        try:
+            self._mkdir(private.relative_to(self.root).as_posix())
+            if cancel_event is not None and cancel_event.is_set():
+                return {**base, 'cancelled': True, 'reason': 'cancelled'}
+            before = {row['path']: row['sha256'] for row in self._sources()}
+            sql = self.read_file(path)
+            async with asyncio.timeout(remaining()):
+                if not await self._probe(private, False, False):
+                    return {**base, 'reason': 'sandbox_probe_failed'}
+            remaining()
+            migration = self.data_store().prepare_migration(data_id, sql, private,
+                expected_version=expected_version, cancel_event=cancel_event)
+            async with asyncio.timeout(remaining()):
+                if not await self._migration_probe(migration, cancel_event):
+                    cancelled = self._lease_cancel.is_set() or cancel_event is not None and cancel_event.is_set()
+                    return {**base, 'cancelled': bool(cancelled),
+                            'reason': 'cancelled' if cancelled else 'migration_sandbox_probe_failed'}
+            result = await self._execute(migration.argv(self._tools['python']),
+                self._migration_policy(migration), migration.directory, remaining(), cancel_event)
+            if self._lease_cancel.is_set() or cancel_event is not None and cancel_event.is_set():
+                return {**result, 'ok': False, 'cancelled': True, 'reason': 'cancelled'}
+            if {row['path']: row['sha256'] for row in self._sources()} != before:
+                return {**result, 'ok': False, 'reason': 'sources_changed'}
+            if not result['ok']:
+                return result
+            proof = self.data_store().verify_stage(migration, result, cancel_event=cancel_event)
+            remaining()
+            stage = {'ok': True, 'migration': migration, 'execution': result, 'proof': proof}
+            self._migration_stages[migration.token] = (stage, path, before, dict(result))
+            retained = True
+            return stage
+        except (WorkspaceError, DataError) as exc:
+            return {**base, 'reason': str(exc)}
+        except TimeoutError:
+            return {**base, 'timed_out': True, 'reason': 'timeout'}
+        except OSError:
+            return {**base, 'reason': 'migration_io_error'}
+        finally:
+            if migration is not None and not retained:
+                self.data_store().discard(migration)
+            # Physical stage bytes are retained for failure evidence. No binary
+            # stage is exposed through source listing or either ZIP exporter.
+            if migration is None:
+                shutil.rmtree(private, ignore_errors=True)
+            with self._lock:
+                self._release_loopback_leases()
+                self._lease_cancel = None
+                self._lease_loop = None
+                self._running = False
+
+    def promote_migration(self, stage, cancel_event=None):
+        """Final host phase, bound to the exact successful check and sources."""
+        with self._lock:
+            migration = stage.get('migration') if isinstance(stage, dict) else None
+            pending = self._migration_stages.get(getattr(migration, 'token', None))
+            if pending is None or pending[0] is not stage:
+                raise WorkspaceError('invalid_migration_stage')
+            if self._running or self._api_sessions:
+                raise WorkspaceError('workspace_busy')
+            if {row['path']: row['sha256'] for row in self._sources()} != pending[2]:
+                raise WorkspaceError('sources_changed')
+            if _digest(self._bytes(pending[1])) != migration.sql_sha256:
+                raise WorkspaceError('sources_changed')
+            return self.data_store().promote(migration, pending[3], cancel_event=cancel_event)
+
+    def recover_migration_promotion(self, stage):
+        """Resolve an interrupted receipt publication without executing SQL again."""
+        with self._lock:
+            migration = stage.get('migration') if isinstance(stage, dict) else None
+            pending = self._migration_stages.get(getattr(migration, 'token', None))
+            if pending is None or pending[0] is not stage:
+                raise WorkspaceError('invalid_migration_stage')
+            if self._running or self._api_sessions:
+                raise WorkspaceError('workspace_busy')
+            return self.data_store().recover_promotion(migration)
+
+    def discard_migration(self, stage):
+        with self._lock:
+            migration = stage.get('migration') if isinstance(stage, dict) else None
+            pending = self._migration_stages.get(getattr(migration, 'token', None))
+            if pending is None or pending[0] is not stage:
+                raise WorkspaceError('invalid_migration_stage')
+            del self._migration_stages[migration.token]
+            try:
+                self.data_store().discard(migration)
+            except DataError as exc:
+                if str(exc) != 'invalid_stage':
+                    raise
 
     async def _execute(self, argv, policy, private, timeout, cancel_event=None, *,
                        _inherited_fds=(), _on_spawn=None):

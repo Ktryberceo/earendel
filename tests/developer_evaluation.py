@@ -62,7 +62,7 @@ async def main():
         raise SystemExit('Use a new output directory; previous attempts are preserved.')
     args.output.mkdir(parents=True, mode=0o700)
     manifest = {name: hashlib.sha256((ROOT / 'scripts' / name).read_bytes()).hexdigest()
-        for name in ('developer_intent.py', 'developer_jobs.py', 'developer_workspace.py', 'developer_review.py',
+        for name in ('developer_intent.py', 'developer_jobs.py', 'developer_data.py', 'developer_workspace.py', 'developer_review.py',
                      'developer-support/earendel_macos.rs')}
     snapshot = args.output / 'source-snapshot'
     snapshot.mkdir(mode=0o700)

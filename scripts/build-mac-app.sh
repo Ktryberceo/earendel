@@ -41,6 +41,7 @@ cp scripts/context_budget.py "${APP}/Contents/Resources/context_budget.py"
 cp scripts/calculator.py "${APP}/Contents/Resources/calculator.py"
 cp scripts/frontend_prototype.py "${APP}/Contents/Resources/frontend_prototype.py"
 cp scripts/developer_intent.py "${APP}/Contents/Resources/developer_intent.py"
+cp scripts/developer_data.py "${APP}/Contents/Resources/developer_data.py"
 cp scripts/developer_workspace.py "${APP}/Contents/Resources/developer_workspace.py"
 cp scripts/developer_jobs.py "${APP}/Contents/Resources/developer_jobs.py"
 cp scripts/developer_review.py "${APP}/Contents/Resources/developer_review.py"
@@ -102,6 +103,7 @@ required=(
   file_contract.py
   frontend_prototype.py
   developer_intent.py
+  developer_data.py
   developer_workspace.py
   developer_jobs.py
   developer_review.py
