@@ -1258,3 +1258,23 @@ Gen1 127.020s/9346contentB/9128thinkingB creates8609BmainSHAf98b422d...,
 build/testcompileFAIL; gen2 130.552s/9783contentB/2605thinkingB actualfood-init
 repair, main9036Bdd93b17f..., compiler stillrequiresDirectiontraits.
 Trialrunning; no productionadoption or nativeartifactclaim.
+
+
+Isolated Light explicit-thinking U01 closes7179exit0/developer_deadline899.003s:
+7validgenerations/14checks, lastbudget21.296s discardedthinking1354B/no content.
+Source9831BSHA26812f9ec7ed0b8dcaf23d2ada9c7432b111cf6a4afe4a9bcdf248968af5744a;
+actual build/app586560BSHAa00ec432c54d6a3bcccf8ef631a2d6a52501afdc19cec4c21de718cf850efdc6.
+Actual7testsruns6PASS/1foodFAIL; no critic/ZIP/native/Desktop. Final driver
+evidence actualactorTrue corrected/provenance distinct, reviewerFalse unchanged.
+OwnedPID=PGID22029 absent/currentPGIDmembersnone/private tmpempty, recorded
+process-start/closure; no nativeStop proof. Newthinking profile NOTadopted.
+EvidenceSHA27fa70f0a0f94312e79436b0079951d4cb29d0baadd4f5762c6a0bef200c2c45.
+Currentmemory read-only:64GiB, models27b18.283GB+9b6.816GB entirelyVRAM,
+swapused23610.19MiB; measuredhoststate, not provenfailure/speedcause or permission
+tounload models/restartsharedservices/changeguards. Sourceindependentaudit
+assigned usingfrozenoracles/privateclones only, no model feedback.
+
+Next fresh original MediumU01 from qualifiedd28, sameFalse/0/32768/420/900/
+27648B and noresume/feedback/source/nativeinheritance, newoutput
+medium-u01-source-creation-fresh-r1-run. Allpriorcampaigns/trials preserved;
+D01 remainsopen and overallFrontend/Backendgoalactive, stable0.1.21 unchanged.
