@@ -304,3 +304,27 @@ those routes; three executable JS tests cover auth/body/Request preservation
 and no identity leakage to other origins, ports or unrelated/read-only paths.
 Native retest after a separate DEV Swift build remains required.
 Evidence:native-stop-r1/evidence.json. Overall D01 remains open.
+
+Native Stop correction081c8aa passes in a separately compiled DEV. Observed
+actual developer generation is cancelled from the native Arresta control with
+“Richiesta annullata.”, terminal cancelled and zero artifacts; the very first
+subsequent source-only request produces an exact44-byte .rs attachment with
+SHA256cc8d3e634b87d4014224cccc57074707d84707899a6db5736a831f7f54baf129.
+That stopped U01 is lifecycle evidence, never a positive Snake case.
+Evidence:native-stop-r2/evidence.json. Fixture-only differences remain isolated
+ports/private auth/prepared setup skip; actual production Stop source compiled.
+
+Frozen081c8aa passes359 host tests in44.018s and359 external bundled tests in
+145.526s, all three JavaScript entrypoints, Swift ChatPolicyCheck and14 shell
+syntax checks. After native Stop/use and bundled tests the separate DEV1732
+files remain identical to its sealed build manifest, deep/strict seal passes,
+all60 source resources match and157 source hashes/HEAD remain unchanged.
+Evidence:/tmp/earendel-ear102-developer-20261010/validation-081c8aa-host/summary.json
+and validation-081c8aa-bundled/summary.json.
+
+Fresh Light U01r6 uses empty application sources, the original unchanged brief,
+the identified neutral first-context API example and explicit model-default
+thinking calibration. First proposal at149.452s is rejected as invalid_plan
+before any build. It has not passed: later correction is ongoing. Structured
+validation feedback is needed because the current generic invalid_plan reason
+does not identify the malformed field. Production settings remain unchanged.
