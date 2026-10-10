@@ -107,6 +107,14 @@ async def main():
         if checks:
             final_step = checks[-1]['step']
             initial_feedback = [h for h in checks if h['step'] == final_step]
+            # Preserve the last actual rejection after these checks, too. A
+            # continuation must not silently repeat a rejected overlapping plan.
+            rejected = next((h for h in reversed(retained['result']['history'])
+                if h.get('phase') in ('source', 'plan') and h.get('ok') is False
+                and h.get('step', 0) >= final_step), None)
+            if rejected:
+                initial_feedback.append({key: rejected[key] for key in
+                    ('ok', 'reason', 'plan_error') if key in rejected})
         resumed = {'path': str(previous), 'evidence_sha256': hashlib.sha256(
             (previous / 'evidence.json').read_bytes()).hexdigest(), 'sources': rows,
             'native_success_inherited': False, 'artifact_success_inherited': False}

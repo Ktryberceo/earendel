@@ -545,3 +545,52 @@ The food counterexample is a constructed logic fixture, not naturally observed
 native play. These tests supplement the retained native first-turn failure and
 do not become Snake-specific runtime logic.
 Proof:/tmp/earendel-ear102-developer-20261010/snake-r2-audit/result.json.
+
+Fresh native Medium U02 on qualifieda8a0622 FAILS900s/developer_deadline.
+Five complete valid plans are retained in metrics/history: step1 actual new
+10847B source34d7d397 builds, tests fail missingDebug; step2 applies three
+Debug repairs(source48d63f1b), builds and11 tests report8PASS/3FAIL. Independent
+static audit finds those three model tests incoherent: new food is compared to
+the already eaten old head, collision fixture enters the vacating tail, and a
+second direction is queued before advancing the current direction. Steps3/4/5
+are rejected before any write with edit_source_overlap; their generation takes
+146.116/141.716/149.523s. The final partial generation is discarded at the total
+ceiling. No artifact/native game/Desktop success. Original brief and sources,
+receipt/history/UI screenshots remain in native-medium-u02-r1. No timeout
+extension or acceptance relaxation is adopted from this failure; the next
+repair supplies precise conflicting-span feedback and a concrete merge action.
+
+The affected native terminal UI gate now PASSES on a8a0622: Arresta disappears
+following automatic deadline failure with backend turns empty. The very first
+subsequent same-chat Medium request creates after-auto.rs,37 exact literal UTF-8
+bytes SHA609f49b3ef2445990e5faebd9d3a57ba76d0488f3e5a916a4c7d2245000d7eac,
+actual attachment/card/download route verified; no compile/launch/Desktop save
+is authorized or claimed for that source-only request. An initial local verifier
+mistakenly expected an unrequested finalLF and is corrected against the literal;
+file bytes never change. After root quits the idle DEV, all1732 sealed bundle
+files are unchanged and deep/strict signature passes. Three preexisting packaged
+Python bytecode files remain identical; no new bytecode/resource mutation.
+Proof:native-medium-u02-r1/evidence.json/post-use-integrity.json and screenshots.
+This closes automatic-failure UI recovery, not D01 or frontend/backend delivery.
+
+Commit7293272 preserves the overlap guard and adds bounded metadata for the first
+conflict only: safe path, original global zero-based edit indices and two original
+half-open UTF-8 byte spans, no source/replacement/hash contents. Source-history
+and next feedback retain this detail and actual failed compiler/tests. Guidance
+requires ONE containing-block replacement with every change or a complete file.
+Jobs50/transport16 pass66/66 in20.351s on bundledPython3.12-B, including real Rust
+failure→overlap/zero writes→merged repair→build/test/ZIP and Unicode/32-conflict
+bounded metadata, atomic guards/noops. The first combined invocation used an
+incorrect module namespace and failed an import; the corrected existing standalone
+invocation passes, without transport-test changes. Model/native effectiveness
+and a new bundled source freeze remain pending.
+
+The preserved final U02 source48d63f1b passes all6 frozen independent logic tests.
+Its own11 model tests remain8PASS/3FAIL; combined17tests14PASS/3FAIL is not a total
+PASS or artifact acceptance. Original source/SDK/oracle hashes are unchanged.
+Proof:/tmp/earendel-ear102-developer-20261010/native-medium-u02-final-logic/summary.json.
+A copied U02 continuation adapter binds the original failed source/history/brief
+without inheriting native/game/artifact success. The existing evaluation driver
+now retains the last actual source/plan rejection after the last failed checks
+instead of dropping it during continuation. No error indices are invented for the
+old native attempt, whose metadata predates this repair.
