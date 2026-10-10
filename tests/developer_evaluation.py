@@ -29,6 +29,8 @@ async def main():
     parser.add_argument('--case', choices=CASES, required=True)
     parser.add_argument('--model', choices=('qwen3.5:9b', 'qwen3.8:27b'), required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--model-default-thinking', action='store_true',
+                        help='Explicit single-variable calibration; production default remains unchanged.')
     parser.add_argument('--resume-from', type=Path,
                         help='Copy sources and actual feedback from a failed owned campaign; no success is inherited.')
     args = parser.parse_args()
@@ -93,7 +95,8 @@ async def main():
         before = args.output / ('input-' + str(counter) + '.json')
         before.write_text(json.dumps(messages, ensure_ascii=False, indent=2))
         before.chmod(0o600)
-        plan, metrics = await generate_plan(model, messages, timeout=timeout)
+        plan, metrics = await generate_plan(model, messages, timeout=timeout,
+                                           model_default_thinking=args.model_default_thinking)
         after = args.output / ('plan-' + str(counter) + '.json')
         after.write_text(json.dumps({'plan': plan, 'metrics': metrics}, ensure_ascii=False, indent=2))
         after.chmod(0o600)
@@ -115,6 +118,8 @@ async def main():
     if payload:
         (args.output / result['name']).write_bytes(payload)
     evidence = {'case': args.case, 'model': args.model, 'request_sha256': contract['request_sha256'],
+        'generation_settings': {'think': None if args.model_default_thinking else False,
+                                'temperature': 0, 'num_ctx': 32768},
         'source_modules': manifest, 'resumed_failed_campaign': resumed,
         'admission': admission, 'elapsed_s': round(time.monotonic() - started, 3), 'result': result,
         'native_graphical_proof': False, 'desktop_save_proof': False}

@@ -106,6 +106,17 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(received[0][1]['think'], False)
         self.assertEqual(received[0][1]['format'], PLAN_SCHEMA)
 
+    async def test_explicit_model_default_calibration_retains_strict_plan_and_private_metrics(self):
+        async with server_for(wire(body_for_plan(), 'chunked')) as (port, received, _, _):
+            plan, metrics = await generate_plan(MODEL, [], port=port, model_default_thinking=True)
+        self.assertEqual(plan, PLAN)
+        self.assertIsNone(received[0][1]['think'])
+        self.assertEqual(received[0][1]['options'], {'temperature': 0, 'num_ctx': 32768})
+        self.assertEqual(metrics['thinkingbytes'], len('private reasoning 🐍'.encode()))
+        self.assertNotIn('private reasoning', json.dumps(metrics))
+        with self.assertRaisesRegex(ValueError, 'invalid_generation_settings'):
+            await generate_plan(MODEL, [], port=1, model_default_thinking='true')
+
     async def test_complete_json_without_done_never_returns_plan(self):
         async with server_for(wire(record(json.dumps(PLAN)), 'eof')) as (port, *_):
             with self.assertRaisesRegex(ValueError, '^local_model_incomplete$'):

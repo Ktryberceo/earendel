@@ -260,10 +260,13 @@ async def _read_http_body(reader, headers):
             yield chunk
 
 
-async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434):
+async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
+                        model_default_thinking=False):
     """Selected local model; only a complete done:true stream can yield a plan."""
+    if type(model_default_thinking) is not bool:
+        raise ValueError('invalid_generation_settings')
     request = json.dumps({'model': model, 'messages': messages, 'format': PLAN_SCHEMA,
-        'stream': True, 'think': False,
+        'stream': True, 'think': None if model_default_thinking else False,
         'options': {'temperature': 0, 'num_ctx': 32768}}, ensure_ascii=False).encode()
     writer = None
     started = time.monotonic()

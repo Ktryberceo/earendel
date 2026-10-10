@@ -248,3 +248,26 @@ first-success recovery.34 workspace tests pass. Positive cached replay tests in
 4cd37f3 retrieve/re-publish the same artifact twice without new job/build/inference;
 missing/mutated bytes and failed publication reject.41 runtime plus7 admission
 tests pass; native saved-chat replay remains a separate gate.
+
+Frozen ae04b37 passes351/351 host tests in67.345seconds and351/351 external
+bundled tests in69.125seconds, plus both JavaScript checks, Swift policy and
+fourteen shell syntax checks. The DEV1732-file seal/manifest remains unchanged
+after tests; sixty mapped source resources and the external harness match.
+Evidence:/tmp/earendel-ear102-developer-20261010/validation-ae04b37/summary.json.
+The S05 test observes a real rustc PID/PGID before Stop, confirms exit-9 and no
+remaining PID/group, then actual first build/test/ZIP success. No clang descendant
+was observed, so none is claimed cleaned up.
+
+Light r5 repair-focus calibration accepts two complete plans at89.016/
+175.155seconds and retains the same five compiler errors; owned Stop/cancelled
+evidence is retained at light-u01-r5-repair-r1. Reordering diagnostics alone has
+not demonstrated real-model improvement. Native Ollama/api/show currently reports
+Light thinking values false/true, default true; Medium false/low/medium/xhigh,
+default medium. The developer engine forces think:false. A prospective
+single-variable test now reuses the same failed r5 sources/feedback, original U01
+and exact model with think:null (local model default). Production remains false
+until observed evidence supports changing it. Temperature0/context32768, schema,
+420/900seconds and mandatory checks remain unchanged. Thirteen transport tests
+pass, including strict complete plans and counts/hashes without reasoning text.
+Metadata:output/ear-102/developer-loop/thinking-metadata-20261010.json;
+provider semantics:https://docs.ollama.com/capabilities/thinking.
