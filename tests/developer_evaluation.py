@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 import signal
 from pathlib import Path
 import sys
@@ -22,6 +23,29 @@ CASES = {
     'U01': 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop',
     'U02': '*\n* costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop\n*',
 }
+
+
+def record_generation_failure(directory, attempt, error):
+    """Retain only transport/validator metadata; logging cannot replace its error."""
+    metrics = getattr(error, 'metrics', {})
+    detail = getattr(error, 'plan_error', None)
+    value = {'attempt': attempt, 'exception_type': type(error).__name__,
+        'metrics': {key: metrics[key] for key in (
+            'firstcontent_ms', 'lastcontent_ms', 'outputbytes', 'thinkingbytes',
+            'thinking_sha256', 'elapsed_ms', 'load_duration', 'prompt_eval_duration',
+            'eval_duration', 'prompt_eval_count', 'eval_count', 'total_duration')
+            if isinstance(metrics, dict) and key in metrics}}
+    if isinstance(detail, dict):
+        value['plan_error'] = {key: detail[key] for key in ('field', 'reason', 'allowed', 'limits') if key in detail}
+    try:
+        payload = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
+        target = directory / ('invalid-' + str(attempt) + '.json')
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, 'wb') as output:
+            output.write(payload)
+    except (OSError, ValueError, TypeError):
+        # Disk/serialization failures must preserve the original generation error.
+        pass
 
 
 async def main():
@@ -95,8 +119,12 @@ async def main():
         before = args.output / ('input-' + str(counter) + '.json')
         before.write_text(json.dumps(messages, ensure_ascii=False, indent=2))
         before.chmod(0o600)
-        plan, metrics = await generate_plan(model, messages, timeout=timeout,
-                                           model_default_thinking=args.model_default_thinking)
+        try:
+            plan, metrics = await generate_plan(model, messages, timeout=timeout,
+                                               model_default_thinking=args.model_default_thinking)
+        except (Exception, asyncio.CancelledError) as error:
+            record_generation_failure(args.output, counter, error)
+            raise
         after = args.output / ('plan-' + str(counter) + '.json')
         after.write_text(json.dumps({'plan': plan, 'metrics': metrics}, ensure_ascii=False, indent=2))
         after.chmod(0o600)
