@@ -20,4 +20,11 @@ A new Rust graphical project may receive a local stdlib GUI support source for w
 
 The prepared GUI tool is immutable to the planner. Its complete public API and original/seeded SHA-256 identify it in model context; its implementation is a host tool, like the compiler, rather than editable application source. All admitted application sources remain complete in context. The shipped project includes the actual support bytes. SDK self-tests are excluded from the seeded tool, so only application tests count in application validation. A changed tool hash fails closed before inference; the planner cannot replace it.
 
+Reopening that tool requires the authenticated host job receipt, exact source/
+seed hashes and matching workspace bytes. A same-named user file does not become
+a host tool. Unavailable tool versions fail honestly; no silent source replacement.
+Streaming output remains bounded and requires done:true and complete HTTP framing;
+safe timing/count metrics survive timeout, while partial output cannot create files
+or a success artifact. The total900-second job deadline remains enforced.
+
 General frontend/backend role completion additionally requires the D02/D03 prospective fixtures and controlled existing-project access. No release/Applications replacement is authorized by this contract. Stable0.1.21 remains preserved.

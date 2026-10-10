@@ -75,3 +75,30 @@ identical output is referenced by hash, never represented as another successful
 check. The action schema no longer advertises disabled Cargo profiles. Rust test
 crate semantics and callback delta/unit signatures are explicit. Light U01 r4
 uses frozen snapshots/per-round plans; qualification remains open.
+
+Light U01 r4 retained four failed generations at73.924/181.555/290.096/
+392.996seconds, then owned Stop. It repeatedly retained unresolved rand imports,
+canvas scope and callback return errors. No application or Desktop proof. Its
+snapshot predates the explicit callback delta/state/unit API clarification.
+Medium U01 r1 produced no complete plan before240.005seconds; its empty timeout
+reason is retained as an implementation defect, not a model success.
+
+The next transport revision reads bounded HTTP/NDJSON fragments and accepts only
+done:true plus a validated complete plan after HTTP completion. It records first/
+last content timing, content bytes, thinking byte count/hash (no thinking text),
+and final provider counts. Ten transport tests and ten job tests pass; the outer
+job deadline no longer masks the transport's canonical timeout or safe metrics.
+The frozen Medium U01 r2 first plan completed in215.714seconds: first content at
+19.347seconds,11181outputbytes,3750tokens, zero thinking bytes. Actual Rust build
+passed; application test compilation failed on a missing Debug derive for State.
+The adaptive correction is in progress. No Snake GUI/Desktop PASS is claimed.
+
+A separate full host run passed290tests in68.160seconds; the candidate's copied
+resources under bundled Python3.12 outside the repository passed290tests in
+34.101seconds. Both precede these transport/continuation changes and do not prove
+native affected flows or final bundle qualification.
+
+Authenticated host support receipts can now reopen the immutable SDK without
+including all its implementation in application context or overwriting source.
+Matching source/seed hashes are required; changed/missing/unavailable tool versions
+fail closed. User files with the same name confer no host-tool authority.

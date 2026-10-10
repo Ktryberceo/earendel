@@ -150,6 +150,52 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data[1]['stderr_same_as_sha256'], data[0]['stderr_sha256'])
             self.assertNotIn('stderr_omitted_bytes', data[0])
 
+    async def test_transport_timeout_preserves_progress_and_has_no_artifact(self):
+        async def generator(*args, **kwargs):
+            error = TimeoutError('local_model_timeout')
+            error.metrics = {'firstcontent_ms': 12, 'outputbytes': 400, 'thinkingbytes': 0}
+            raise error
+        with tempfile.TemporaryDirectory() as directory:
+            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator)
+            result = await job.run()
+            self.assertFalse(result['ok'])
+            self.assertEqual(result['reason'], 'local_model_timeout')
+            self.assertEqual(result['metrics']['outputbytes'], 400)
+            self.assertEqual(result['history'][-1]['metrics'], result['metrics'])
+            self.assertNotIn('payload', result)
+
+    async def test_total_deadline_stops_generator_without_its_own_timer(self):
+        async def generator(*args, **kwargs):
+            await asyncio.Event().wait()
+        with tempfile.TemporaryDirectory() as directory:
+            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator)
+            job.deadline = __import__('time').monotonic() + 0.05
+            result = await job.run()
+            self.assertEqual(result['reason'], 'developer_deadline')
+            self.assertFalse(result['ok'])
+            self.assertNotIn('payload', result)
+
+    def test_authenticated_support_receipt_reopens_without_overwrite_or_context_overflow(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            original = DeveloperJob(workspace, contract(), 'fixture')
+            original.prepare_support()
+            workspace.write_file('main.rs', 'mod earendel_macos; fn main() {}')
+            receipt = {key: original.support[key] for key in ('path', 'source_sha256', 'workspace_sha256')}
+            reopened = DeveloperJob(Workspace(workspace.root), contract(), 'fixture', prepared_support=receipt)
+            context = json.loads(reopened.context()[1]['content'])
+            self.assertNotIn('earendel_macos.rs', context['source'])
+            self.assertEqual(context['source']['main.rs'], 'mod earendel_macos; fn main() {}')
+            self.assertEqual(context['host_support']['workspace_sha256'], receipt['workspace_sha256'])
+            workspace.write_file('earendel_macos.rs', 'tampered')
+            with self.assertRaisesRegex(ValueError, 'host_support_changed'):
+                DeveloperJob(workspace, contract(), 'fixture', prepared_support=receipt)
+            self.assertEqual(workspace.read_file('earendel_macos.rs'), 'tampered')
+            with self.assertRaisesRegex(ValueError, 'host_support_receipt_invalid'):
+                DeveloperJob(workspace, contract(), 'fixture', prepared_support={**receipt, 'workspace_sha256': '0'*64})
+            with self.assertRaisesRegex(ValueError, 'host_support_version_unavailable'):
+                DeveloperJob(workspace, contract(), 'fixture', prepared_support={**receipt, 'source_sha256': '0'*64})
+
 
 if __name__ == '__main__':
     unittest.main()

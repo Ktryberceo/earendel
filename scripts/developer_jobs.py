@@ -278,7 +278,7 @@ async def generate_plan(model, messages, timeout=240, port=11434):
 
 
 class DeveloperJob:
-    def __init__(self, workspace, contract, model, generator=generate_plan, notify=None):
+    def __init__(self, workspace, contract, model, generator=generate_plan, notify=None, prepared_support=None):
         self.workspace, self.contract, self.model = workspace, contract, model
         self.generator, self.notify = generator, notify
         self.cancel = asyncio.Event()
@@ -286,18 +286,25 @@ class DeveloperJob:
         self.deadline = self.started + min(contract.get('limit_s', 900), 900)
         self.history, self.feedback = [], []
         self.support = None
+        # Only the authenticated host receipt resolver supplies this argument.
+        # Model plans and caller metadata never identify a prepared host tool.
+        self.prepared_support = prepared_support
+        if prepared_support is not None:
+            self.prepare_support()
 
     def prepare_support(self):
         """Seed a general host tool only into a new, empty graphical Rust project."""
-        if (self.contract['runtime'] != 'rust' or not self.contract.get('needs_launch')
-                or self.workspace.list_files()):
+        if self.prepared_support is not None and self.contract['runtime'] != 'rust':
+            raise ValueError('host_support_runtime_mismatch')
+        paths = self.workspace.list_files()
+        if (self.prepared_support is None and
+                (self.contract['runtime'] != 'rust' or not self.contract.get('needs_launch') or paths)):
             return
         original = (Path(__file__).parent / 'developer-support' / 'earendel_macos.rs').read_bytes()
         # SDK self-tests stay in the authoritative tool source. The application
         # test executable must count only tests supplied for that application.
         payload = original.split(b'#[cfg(test)]\nmod tests {', 1)[0].decode('utf-8')
-        self.workspace.write_file('earendel_macos.rs', payload)
-        self.support = {'path': 'earendel_macos.rs',
+        definition = {'path': 'earendel_macos.rs',
             'source_sha256': hashlib.sha256(original).hexdigest(),
             'workspace_sha256': hashlib.sha256(payload.encode()).hexdigest(),
             'api': '''Use mod earendel_macos; use earendel_macos::{Application,Canvas,Color,Key};
@@ -316,6 +323,21 @@ Key enum Up,Down,Left,Right,W,A,S,D,Space,R,Escape (PartialEq,Clone,Copy).
 earendel_macos::run(title:&str,width:f64,height:f64,state:impl Application+'static)
 ->Result<(),String>. Timer ~60Hz; window resizable; Escape/close ends the loop.
 This immutable prepared tool contains no game logic or application tests.'''}
+        if self.prepared_support is not None:
+            receipt = self.prepared_support
+            keys = ('path', 'source_sha256', 'workspace_sha256')
+            if not isinstance(receipt, dict) or set(receipt) != set(keys):
+                raise ValueError('host_support_receipt_invalid')
+            if receipt['path'] != definition['path'] or receipt['source_sha256'] != definition['source_sha256']:
+                raise ValueError('host_support_version_unavailable')
+            if receipt['workspace_sha256'] != definition['workspace_sha256']:
+                raise ValueError('host_support_receipt_invalid')
+            actual = self.workspace.read_file(definition['path']).encode()
+            if hashlib.sha256(actual).hexdigest() != receipt['workspace_sha256']:
+                raise ValueError('host_support_changed')
+        else:
+            self.workspace.write_file(definition['path'], payload)
+        self.support = definition
 
     async def phase(self, value):
         if self.notify:
@@ -387,7 +409,11 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 await self.phase('Progetto: genero le modifiche.' if step == 1 else 'Progetto: correggo e verifico.')
                 try:
                     remaining = self.remaining()
-                    async with asyncio.timeout(min(240, remaining)):
+                    # The transport owns its generation timeout and records safe
+                    # stream metrics. An identical outer timer would cancel it
+                    # before it can report those observations. Keep the outer
+                    # guard for the whole job (including injected generators).
+                    async with asyncio.timeout(remaining):
                         plan, metrics = await self.generator(self.model, self.context(), timeout=min(240, remaining))
                     self.remaining()
                     validate_plan(plan)
@@ -395,7 +421,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     if str(error) in ('project_context_too_large', 'host_support_changed'):
                         raise
                     self.feedback = [{'ok': False, 'reason': str(error)}]
-                    self.history.append({'step': step, 'phase': 'plan', 'ok': False, 'reason': str(error)})
+                    self.history.append({'step': step, 'phase': 'plan', 'ok': False, 'reason': str(error),
+                        'metrics': getattr(error, 'metrics', {})})
                     continue
                 self.history.append({'step': step, 'phase': 'generation', 'metrics': metrics})
                 self.feedback = []
@@ -444,4 +471,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
             self.cancel.set()
             raise
         except (TimeoutError, OSError, ValueError) as error:
-            return {'ok': False, 'reason': str(error), 'history': self.history}
+            reason = str(error) or ('developer_deadline' if time.monotonic() >= self.deadline
+                                   else 'local_model_timeout')
+            metrics = getattr(error, 'metrics', {})
+            self.history.append({'phase': 'failure', 'ok': False, 'reason': reason, 'metrics': metrics})
+            return {'ok': False, 'reason': reason, 'metrics': metrics, 'history': self.history}
