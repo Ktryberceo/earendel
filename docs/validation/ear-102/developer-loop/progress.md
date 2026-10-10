@@ -648,3 +648,30 @@ assistant7a28afda-9232-417f-b581-a5f513177981, modulee2d4cf59, workspace
 progetto-2965f659d5f2. Request/hash, preflight, running receipt and generating
 screenshot are retained in native-medium-u02-r2. Model/ZIP/native-game/Desktop
 outcome remains pending; no recovered result is inherited.
+
+Fresh native U02r2 now returns a real verified455424-byte ZIP SHAec8fee376eb9ae9593e198f1f55f24df51b803bcc8db77a2ffe44fedc76e2410.
+Two actual valid generations take216.831s and105.763s: initial build passes but
+22 Debug errors block tests; three derived Debug repairs yield build and7/7
+application tests. Main9399bytes SHAceeb7b57; immutable SDK6c1b2d40 unchanged.
+Native terminal activity closes, Cancel/reopen/Save writes the exact archive
+to Desktop/ear102-medium-u02-r2-candidate.zip. First subsequent source-only
+request returns the exact40-byte after-success.rs SHA201dea14, with no compile.
+The original saved branch is preserved when the next repair edits that user
+turn into a sibling branch whose parent is the original project assistant;
+an unrelated source-only turn intentionally ends implicit project authority.
+
+Six frozen independent behavior conditions, adapted only to this source API,
+pass13/13 including its seven own tests. A separately frozen double-input
+condition fails: Right then Up/Left before a tick reverses into the body.
+This failure is reproduced in the actual sandboxed Desktop-extracted app:
+reset, separate Up and Left input14ms apart, screenshot Score0/GameOver.
+The earlier unsupported combined Up+Left CUA chord is excluded as evidence.
+Native movement/eating/growth/new food/R reset and Escape exit0 pass; normal
+body collision is not yet a native PASS. An owned default-deny two-second
+full400-cell probe hangs in the actual place_food and is reaped, with original
+source/SDK unchanged. Thus verified artifact is NOT playable acceptance.
+Proof:output/ear-102/developer-loop/native-medium-u02-r2{,-game}/evidence.json,
+rapid-input-observation.json and /tmp/earendel-ear102-developer-20261010/native-medium-u02-r2-audit/.
+Root freezes original main/ZIP/Desktop bytes and starts native Medium repair
+of both observed defects on the original project branch. No manual game-source
+repair, oracle weakening, deadline increase or completion claim.
