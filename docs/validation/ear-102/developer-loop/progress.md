@@ -428,3 +428,33 @@ records complete plans/failure metadata and hashes; production think:false remai
 unchanged. It inherits no artifact/game/native-save outcome.
 Evidence:output/ear-102/developer-loop/medium-u01-default-thinking-r1.
 Full new-candidate/bundled qualification is performed separately.
+
+Frozen796eb48 now passes374 host-source snapshot tests(46.257s) and374 external
+bundled tests(55.158s), both controlled byPython3.12. Three JS entrypoints,
+SwiftChatPolicy compile/check and14 shell syntax checks pass. Source/harness464
+hashes,60 mapped resources and1732 files of a separate Actual Repair DEV remain
+unchanged; deep/strict ad-hoc seal passes before/after. The compiled native Swift
+remains the081c8aa fixture; no new full Window compilation is claimed. Live181
+core hashes match796eb48; laterfcd29c4 modifies only documentation. The earlier
+Diagnostic Repair DEV is unchanged. Preparation initially classified CHANGELOG
+as a core change and stopped; that audit failure is retained before the explicit
+documentation exclusion. Proof:/tmp/earendel-ear102-developer-20261010/validation-796eb48-full-bundled/summary.json.
+Main chat subsequently quits the idle old DEV and stops only its owned listener;
+native-fixture.json is backed up and redirected to Actual Repair DEV. Its new
+listener is frozen at796eb48 with no native turn active; shared services stay up.
+
+The fresh default-thinking Medium calibration fails420.006s/local_model_timeout,
+with no complete plan or application source/artifact. First content arrives at
+241.503s;8967 output bytes and13152 thinking bytes are recorded only as metrics/
+hashes, never executable partial source or displayed reasoning. No production
+thinking change is adopted from this failure.
+Evidence:output/ear-102/developer-loop/medium-u01-default-thinking-r1/evidence.json.
+
+The original native T2 sources and actual failed checks are copied into an
+explicit owned-driver continuation adapter, medium-u01-native-r2-retained.
+Source hash3c58e321 and prepared SDK hash are verified before copying; original
+receipt/history/evidence hashes are bound in adapter evidence. No artifact or
+native success is inherited. A new Medium U01 repair campaign starts on796eb48
+with think:false and those actual checks, original brief and complete source.
+Evidence:output/ear-102/developer-loop/medium-u01-native-r2-repair-r1.
+This is recovery calibration, not fresh/native acceptance. D01 remains open.
