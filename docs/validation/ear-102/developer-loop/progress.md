@@ -710,3 +710,16 @@ added assertions duplicating prompt wording; original behavioral tests return
 byte-for-byte, and full regression qualification will cover that final snapshot.
 No model effectiveness claim is attached to prompt wording. The current native
 U01r3 still uses frozen28Resources, not this live checkout; no hotpatch occurred.
+
+Frozen94a1906 Event Capacity DEV passes one host400/400 suite49.963s(wall50.329)
+and one external bundled400/40064.809s(wall65.597), Python3.12.14-B. JS3/Swift/
+shell14 pass;464 tracked source/harness and60 Resources match before/after,
+1732 sealed files unchanged and strict/deep valid. Prior TaskClosure/a8,
+preparedb71 and current nativeLiteral28 remain sealed/byte-invariant.
+Swift081c8aa explicitly inherited. No inference/GUI/service action by qualifier.
+Proof:/tmp/earendel-ear102-developer-20261010/validation-event-capacity-full-bundled/qualification-hashes.json.
+SourceManifest5505ca6426f00f6d3ac5daf79e127b807fbb9b904e9f14e4998a96cb752e3856;
+Resources9f1ea071489356766fa18a199e13b665e5ee7b5d45d2147526e0e32406a5bc6a;
+summary6474791c5de64ba80d993f5095932f1e71c50370fdb8b500e214455b02c91dba;
+sealed71706b191ef414d90fb2698261a66a895f3c50c2c299c55d582f7cbb34a3b222.
+Native/new-model effectiveness is still open; this is qualification of tooling.
