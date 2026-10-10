@@ -2,7 +2,7 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
-- Keep an explicit development request selected when it includes a secondary instruction to preserve a literal source file. Retain the full request/hash and reject leading negation, conflicting edits, discussion and cancellation; stop inherited follow-up authorization at a cancelled user ancestor.
+- Keep an explicit development request selected when it includes a secondary instruction to preserve a literal source file. Accept complete preservation clauses followed by another recognized constraint, including “non modificare server.mjs e non installare dipendenze”, while retaining the following negation checks. Retain the full request/hash and reject leading negation, conflicting edits, discussion and cancellation; stop inherited follow-up authorization at a cancelled user ancestor.
 
 - Guide Node frontend work through small complete source batches, retaining the full requested behavior and meaningful tests before final verification. This does not change model settings or deadlines; native efficacy remains a separate gate.
 

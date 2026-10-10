@@ -37,7 +37,9 @@ _SOURCE_PRESERVATION = re.compile(
     r"\b(?:non\s+modificare|do\s+not\s+modify|don't\s+modify)\s+"
     r"(?:(?:il\s+file|the\s+file|file)\s+)?"
     r"(?P<path>(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_][A-Za-z0-9_.-]*"
-    r"\.(?:rs|py|js|mjs|cjs|ts|tsx|jsx|html|css|json))(?=\s*(?:[.;!?]|$))", re.I)
+    r"\.(?:rs|py|js|mjs|cjs|ts|tsx|jsx|html|css|json))"
+    r"(?=\s*(?:[.;!?]|$)|\s+(?:e|and)\s+(?:non\s+\w*(?:are|ere|ire)\b|"
+    r"do\s+not\b|don't\b|(?:mantieni|conserva|preserva|keep|preserve|retain)\b))", re.I)
 _FOLLOW = re.compile(r"^(?:(?:ok|s[iì]|yes|bene|va bene)[,!. ]*)?"
                      r"(?:vai|procedi|fallo|continua|go ahead|do it|continue)\b|"
                      r"^(?:e\s+poi\s+)?(?:metti|salva|compila|avvia|esegui|lancia|"

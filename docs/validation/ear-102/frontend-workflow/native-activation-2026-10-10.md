@@ -178,3 +178,113 @@ CSS781B and backend1263B stay byte-identical. f03-stage1 preserves these bytes.
 The app source adds initial loading, a name/email filter and createElement
 injection. The first test increment still omits supplying that injected DOM;
 correction is active. No follow-up/native/test PASS is claimed from source text.
+
+
+## F03 terminal sources and observed behavior
+
+The rephrased F03 job6438dcc7 ends developer_deadline. Generation1 takes
+309670.882ms and writes HTML1094B, app3580B and tests6078B; CSS781B and
+server1263B remain unchanged. Three syntax checks pass; generated tests are
+7/10. Two further plans take298426.661ms and283489.003ms and are rejected as
+source_change_required: they do not change the failing source. No final review
+or ZIP is accepted. f03-terminal preserves the exact five files and history.
+An independent unchanged copy repeats7/10, with no patch/preload adopted:
+/private/tmp/ear102-f03-readonly-test-wdcw3py8/summary.json.
+The fake DOM still omits the already injectable createElement; nonempty render
+throws and is presented as a GET/POST error. The initial GET also updates status
+without protecting newer validation/submission messages; this is a separate
+concurrency limitation to verify and repair.
+
+Native preview51390 actually displays initial GET loading, filters by name and
+email, restores all rows when cleared and includes a newly added contact in the
+active filter. Corrected-email retry after fixture503 retains inputs, succeeds,
+resets/focuses name, and immediate double Enter produces exactly one new API row.
+Actual GET confirms IDs1,2,3 for the synthetic Ada/Grace/Alan records. Native Tab
+reaches the filter. Browser390×844 shows all three rows with scrollWidth390.
+The empty message is also visible during loading: retained state distinction
+limitation, not a PASS inferred from the loading text. API data is in-memory.
+Native Stop closes the owned listener51390, then panel close returns to chat.
+f03-native-partial-proof.json records1737 unchanged sealed files/deep-strict
+signature. These observed flows are separate from the failed generated checks.
+
+## Frozen selector bundle and owned native activation
+
+Cleanbb7dfca6fb597ccd9896cc81a0808bddc932fb83 is qualified in the new isolated
+Selector DEV:517 source tests PASS82.660s and517 external-bundled tests
+PASS88.932s, bytecode disabled. All five current Swift files are recompiled;
+65 resource mappings,1737 sealed files, JS3/SwiftPolicy/shell14/deep-strict checks
+pass. All13 preceding DEV seals and native-fixture.json remain unchanged.
+Qualification summary:
+/private/tmp/earendel-ear102-developer-20261010/validation-d02-selector-repair/summary.json.
+This supersedes the pending bundled qualification above without altering the
+historical417/510 campaigns.
+
+After owned/shared queues are empty, the old417 app is quit through its native
+menu and its owned listener7923 is stopped (terminal130). The new listener is
+PID=PGID45983, owned47521, resource module revision
+75c82930fcfe9a8cbd65203706b0db252fbc483fbf404f63929b8720794e0a89.
+It reuses the actual project/history in validation-d02-native-current rather
+than copying or resetting generated sources. Its private token/key paths are
+in validation-d02-selector-repair; contents are never printed. Shared services
+and model settings are unchanged. No frozen Resources are hotpatched.
+
+First Selector DEV startup shows an empty native window while root/auth return
+200. The first restart is initially empty as well. Native Progetti locali then
+opens the actual existing project successfully; closing that panel displays the
+chat. This is observed recovery, not a demonstrated repair or first-start PASS.
+Five native Swift sources differ from the prior qualified417 copy only in
+private fixture paths; renderer/cookie causality is unproven.
+
+On the updated native app, the exact originally excluded F03 request
+6418c7993cf23a18026aae896fb7fee4e4c61c2c892cf7a41a9a4f2e3fc1d290
+now starts kind=developer, notice "Progetto: genero le modifiche.", limit900s.
+Native Arresta ends as "Richiesta annullata." Receipt1d021014 is cancelled and
+bound to that exact user-message SHA. Owned queue becomes empty and all five
+project files remain byte-identical. The prospective request/source hashes and
+active/Stop evidence are in validation-d02-selector-repair/native-selector-campaign.
+First subsequent model repair126ccc3dc25665f01d8d1b38897a9f476c81649a68d981728870ee8e5eda774e
+is frozen before native submission, retaining the full result and every existing
+assertion. It fails before developer activation: its conjoined constraint
+"non modificare server.mjs e non installare dipendenze" is outside the narrow
+complete-statement selector repair. The native generic attachment error and pure
+selection failure are preserved in first-recovery-routing-failure.json. No model
+failure or successful first recovery is claimed. The same requirements with
+the preservation constraint ended by a period are frozen as
+086a10a3f9a2c2ad24b524c6b5f9e0f1017bbe30f1d439c65610bc0136d33508
+and now start kind=developer on the updated native app; outcome remains pending.
+This proves the exact original F03 routing repair and Stop, not successful
+subsequent generation/artifact or complete F01-F03 acceptance. Stable0.1.21
+remains the distributed baseline; no release.
+
+
+## Conjoined preservation source increment and generated test repair
+
+The current source now recognizes a secondary literal-file preservation clause
+followed by a recognized Italian/English conjunction clause. Only that file
+constraint is masked for selection; subsequent exclusions still run. Original
+request/hash, leading negation, same-file contradiction, nonliteral paths,
+cancellation, foreign/assistant authority and build/launch/export flags remain
+preserved. The exact failed native request126ccc3d now routes through selector,
+file_contract/reasoning and standalone pins in source tests. Targeted26/26
+PASS0.289s on qualified bundled Python3.12/-B. The active bb7 app/Resources are
+unchanged; updated full-source/bundle/native qualification is still separate.
+
+The actual rephrased model campaign has now changed app.test.mjs to6310B,
+SHA8918d6505844e9a25f9448ec3a8e5aec93a3d551f2d103f0e9657c152929757e.
+A snapshot independent of the live project repeats8/10 generated tests PASS,
+exit1. All24 prior assertion lines remain present; app/backend/HTML/CSS bytes
+remain unchanged. The new fake DOM enables name/email filtering, but initial
+load still clears the POST failure status, and a newly added assertion expects
+inputs to remain after successful reset. These failures are retained and fed
+back to the actual model; no verifier patch or generated PASS is substituted.
+Evidence: validation-d02-selector-repair/native-selector-campaign/second-recovery-stage1.
+The campaign is still active; no final review/artifact accepted at this snapshot.
+
+
+Updated complete source suite520/520 PASS91.743s with bytecode disabled.
+conjoined-source-proof.json binds both changed source/test hashes and actual log;
+those bytes remain unchanged through the run. This is source qualification,
+not the new bundled/native conjunction gate. Current live Selector DEV post-use
+seal remains1737/1737 unchanged and deep-strict signature passes; stable0.1.21
+ZIP hash is reverified unchanged. native-selector-campaign/post-use-seal-proof.json
+retains the separate actual native/Stop and first-recovery limitations.

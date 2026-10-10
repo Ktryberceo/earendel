@@ -13,6 +13,8 @@ SNAKE = 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile
 
 F03 = "Continua a modificare il frontend Node del progetto chiamato progetto-054f3550e264. Conserva la rubrica funzionante, normalizeName, validazione, GET/POST reali, blocco doppio invio, valori dopo errore, retry e layout accessibile; non modificare server.mjs. Completa quanto manca: mostra Caricamento in corso durante GET iniziale e distingui errore da lista vuota. Aggiungi un filtro accessibile per nome o email, senza perdere i contatti quando si cancella il filtro; dopo un nuovo contatto aggiorna anche la lista filtrata. Ripara app.test.mjs mantenendo tutti gli assert e aggiungendo verifiche reali per caricamento e filtro: il retry attuale fallisce perché render usa document.createElement mentre il fake DOM del test non lo fornisce; nell'app il retry reale funziona. Prepara un ambiente DOM coerente nel test oppure rendi il rendering correttamente iniettabile, senza saltare test o sopprimere errori. Non installare dipendenze. Lavora in piccoli incrementi completi di uno o due file con finish:false finché manca una parte; mantieni il risultato completo richiesto e concludi con tutti i controlli effettivi riusciti e un archivio verificato."
 
+FIRST_RECOVERY = "Continua a modificare il frontend Node del progetto chiamato progetto-054f3550e264. Conserva la rubrica italiana responsive e tutti i requisiti precedenti: validazione accessibile, GET/POST reali, blocco doppio invio, valori dopo errore e retry, caricamento distinto da lista vuota, filtro nome/email e aggiornamento della lista filtrata; non modificare server.mjs e non installare dipendenze. Ripara il problema concreto dei test: createContactForm accetta già createElement, ma makeDom in app.test.mjs non lo restituisce. Il renderer usa li.append e textContent. Fornisci un fake DOM coerente attraverso quella dipendenza, preservando tutti gli assert esistenti e aggiungendo controlli reali su contenuto delle righe, email nel filtro, reset/focus e pulsante durante invio. Fai una prima modifica piccola e completa al test, esegui davvero i controlli, poi correggi i difetti residui dell'app per il risultato completo. Preferisci edits con SHA osservato e una stringa before univoca, evitando di riscrivere tutti i file. Usa finish:false finché manca una parte e concludi soltanto dopo controlli riusciti e archivio verificato."
+
 class DeveloperIntentTests(unittest.TestCase):
     def request(self, text, **fields):
         return developer.developer_request({'user_message': text, **fields})
@@ -107,30 +109,37 @@ class DeveloperIntentTests(unittest.TestCase):
                 self.assertIsNone(self.request(text))
 
     def test_observed_f03_secondary_constraint_preserves_original_contract_and_actual_route(self):
+        self._assert_original_request_and_actual_route(
+            F03, '6418c7993cf23a18026aae896fb7fee4e4c61c2c892cf7a41a9a4f2e3fc1d290')
+
+    def test_observed_first_recovery_conjoined_constraint_preserves_original_hash_and_route(self):
+        self._assert_original_request_and_actual_route(
+            FIRST_RECOVERY, '126ccc3dc25665f01d8d1b38897a9f476c81649a68d981728870ee8e5eda774e', needs_launch=True)
+
+    def _assert_original_request_and_actual_route(self, request, expected_sha256, *, needs_launch=False):
         import importlib.util
         import file_contract
         import reasoning
-        self.assertEqual(hashlib.sha256(F03.encode()).hexdigest(),
-                         '6418c7993cf23a18026aae896fb7fee4e4c61c2c892cf7a41a9a4f2e3fc1d290')
-        body = {'user_message': F03}
+        self.assertEqual(hashlib.sha256(request.encode()).hexdigest(), expected_sha256)
+        body = {'user_message': request}
         result = developer.developer_request(body)
-        self.assertEqual(result['request'], F03)
-        self.assertEqual(result['request_sha256'], hashlib.sha256(F03.encode()).hexdigest())
+        self.assertEqual(result['request'], request)
+        self.assertEqual(result['request_sha256'], hashlib.sha256(request.encode()).hexdigest())
         self.assertEqual(result['project_slug'], 'progetto-054f3550e264')
         self.assertEqual(result['runtime'], 'node')
         self.assertNotIn('skill_error', result)
         self.assertFalse(result['needs_build'])
-        self.assertFalse(result['needs_launch'])
+        self.assertEqual(result['needs_launch'], needs_launch)
         self.assertFalse(result['export_desktop'])
         self.assertIsNone(file_contract.requested_file(body))
-        self.assertEqual(reasoning.choose(F03).kind, 'developer')
+        self.assertEqual(reasoning.choose(request).kind, 'developer')
         turn = {}
         self.assertEqual(reasoning.attach_decision(turn, body, 100).kind, 'developer')
         self.assertEqual(turn['developer_contract'], result)
         self.assertIsNone(turn['file_contract'])
         self.assertEqual(turn['limit_s'], 900)
         self.assertFalse(turn['think'])
-        prepared = {'user_message': F03, 'tool_ids': ['write_file']}
+        prepared = {'user_message': request, 'tool_ids': ['write_file']}
         self.assertEqual(reasoning.apply_request(prepared).kind, 'developer')
         self.assertEqual(prepared['tool_ids'], [])
         spec = importlib.util.spec_from_file_location('intent_regression_pins', ROOT / 'scripts/pin-chat-models.py')
@@ -155,6 +164,56 @@ class DeveloperIntentTests(unittest.TestCase):
                 self.assertFalse(result['needs_build'])
                 self.assertFalse(result['needs_launch'])
                 self.assertFalse(result['export_desktop'])
+
+    def test_conjoined_secondary_source_constraint_accepts_only_clauses_and_retains_limits(self):
+        for constraint in ('non modificare server.mjs e non installare dipendenze.',
+                           'non modificare il file src/app.mjs e conserva i test.',
+                           'do not modify server.mjs and preserve the existing tests.',
+                           "don't modify the file src/app.mjs and keep the existing tests."):
+            text = 'Modifica il frontend Node del progetto chiamato rubrica; ' + constraint
+            with self.subTest(constraint=constraint):
+                result = self.request(text)
+                self.assertEqual(result['request'], text)
+                self.assertEqual(result['request_sha256'], hashlib.sha256(text.encode()).hexdigest())
+                self.assertEqual(result['runtime'], 'node')
+                self.assertEqual(result['limit_s'], 900)
+                self.assertFalse(result['needs_build'])
+                self.assertFalse(result['needs_launch'])
+                self.assertFalse(result['export_desktop'])
+                self.assertNotIn('skill_error', result)
+
+    def test_conjoined_constraint_preserves_negative_boundaries_and_user_only_authority(self):
+        positive = 'Modifica il frontend Node; '
+        for constraint in ('non modificare server.mjs e il progetto.',
+                           'non modificare server.mjs e non il progetto.',
+                           'non modificare ../server.mjs e non installare dipendenze.',
+                           'non modificare /tmp/server.mjs e non installare dipendenze.',
+                           'non modificare server.mjs e poi modifica server.mjs.',
+                           'non modificare server.mjs e non creare il progetto.',
+                           'non modificare server.mjs e non compilare il progetto.',
+                           'non modificare server.mjs e non avviare il progetto.',
+                           'non modificare server.mjs e non esportare sul desktop.',
+                           'non modificare server.mjs e non continuare.',
+                           'do not modify server.mjs and do not create a project.',
+                           'do not modify server.mjs and do not build the project.',
+                           'do not modify server.mjs and do not run the project.',
+                           'do not modify server.mjs and do not export to Desktop.',
+                           "don't modify server.mjs and don't create the project."):
+            with self.subTest(constraint=constraint):
+                self.assertIsNone(self.request(positive + constraint))
+        for text in ('Non modificare server.mjs e non installare dipendenze. ' + positive,
+                     "Don't modify server.mjs and keep the tests. " + positive,
+                     'Spiegami come modificare il frontend Node; non modificare server.mjs e non installare dipendenze.',
+                     positive + 'non modificare server.mjs e non installare dipendenze. Annulla tutto.',
+                     '"' + FIRST_RECOVERY + '"', '```text\n' + FIRST_RECOVERY + '\n```'):
+            with self.subTest(text=text):
+                self.assertIsNone(self.request(text))
+        self.assertIsNone(self.request('ok vai',
+            messages=[{'role': 'assistant', 'content': FIRST_RECOVERY}],
+            metadata={'developer_request': FIRST_RECOVERY}))
+        self.assertIsNone(self.request('ok vai', messages=[
+            {'role': 'user', 'content': SNAKE},
+            {'role': 'user', 'content': 'ok vai; non modificare server.mjs e non installare dipendenze.'}]))
 
     def test_leading_negative_contradictory_and_nonliteral_constraints_do_not_authorize(self):
         for text in ('Non modificare server.mjs. Modifica il frontend Node.',
