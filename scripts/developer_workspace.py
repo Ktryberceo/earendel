@@ -17,6 +17,7 @@ import re
 import resource
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -41,6 +42,55 @@ LOOPBACK_PROFILES = frozenset({'python_test', 'node_test'})
 
 class WorkspaceError(ValueError):
     """Closed reasons suitable for job feedback without provider exception text."""
+
+
+class _LoopbackLease:
+    """Host-only listener capability; never constructed from planner ports."""
+
+    def __init__(self, workspace, ipv6):
+        self._workspace = workspace
+        self._token = uuid.uuid4().hex
+        self._revoked = False
+        # SBPL accepts localhost, not numeric host addresses; reserve BOTH
+        # families so the allowed port cannot name an unrelated IPv4/IPv6 server.
+        for attempt in range(8):
+            self.listener = socket.socket(socket.AF_INET6 if ipv6 else socket.AF_INET, socket.SOCK_STREAM)
+            self._guard = None
+            try:
+                self._guard = socket.socket(socket.AF_INET if ipv6 else socket.AF_INET6, socket.SOCK_STREAM)
+                v6 = self.listener if ipv6 else self._guard
+                v6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                self.listener.bind(('::1' if ipv6 else '127.0.0.1', 0))
+                self._endpoint = self.listener.getsockname()[:2]
+                self._guard.bind(('127.0.0.1' if ipv6 else '::1', self._endpoint[1]))
+                self.listener.listen(8)
+                self._guard.listen(8)
+                break
+            except OSError:
+                self.listener.close()
+                if self._guard is not None:
+                    self._guard.close()
+                if attempt == 7:
+                    raise WorkspaceError('loopback_lease_unavailable') from None
+
+    def fileno(self):
+        return self.listener.fileno()
+
+    def close(self):
+        # Keep the port reserved until a running sandbox has been terminated.
+        workspace = self._workspace
+        with workspace._lock:
+            if workspace._loopback_leases.get(self._token) is not self or self._revoked:
+                return
+            self._revoked = True
+            workspace._probe_cache.clear()
+            if workspace._running:
+                if workspace._lease_cancel is not None:
+                    workspace._lease_loop.call_soon_threadsafe(workspace._lease_cancel.set)
+            else:
+                self.listener.close()
+                self._guard.close()
+                workspace._loopback_leases.pop(self._token, None)
 
 
 def _digest(payload):
@@ -93,6 +143,9 @@ class Workspace:
         self._retired_app_files = {}
         self._packaged_app = None
         self._probe_cache = set()
+        self._loopback_leases = {}
+        self._lease_cancel = None
+        self._lease_loop = None
         self._sdk = None
         self._node_isolation_supported = False
         if platform.system() == 'Darwin':
@@ -401,6 +454,53 @@ class Workspace:
             environment['CARGO_TARGET_' + architecture + '_APPLE_DARWIN_LINKER'] = self._tools['clang']
         return environment
 
+    def _lease_loopback_listener(self, ipv6=False):
+        """Allocate a one-run host capability, retaining its real listener/FD.
+
+        Future host API servers may use listener directly; close via the lease,
+        never close/rebind its socket while a sandbox is using the capability.
+        No caller/model port, address or persisted receipt grants this authority.
+        """
+        if type(ipv6) is not bool:
+            raise WorkspaceError('invalid_loopback_lease')
+        with self._lock:
+            if self._running:
+                raise WorkspaceError('workspace_busy')
+            lease = _LoopbackLease(self, ipv6)
+            self._loopback_leases[lease._token] = lease
+            self._probe_cache.clear()
+            return lease
+
+    def _lease_snapshot(self):
+        with self._lock:
+            rows = []
+            for token, lease in self._loopback_leases.items():
+                if lease._workspace is not self or lease._revoked:
+                    continue
+                try:
+                    other = '::1' if lease._endpoint[0] == '127.0.0.1' else '127.0.0.1'
+                    if (lease.fileno() < 0 or lease._guard.fileno() < 0
+                            or lease.listener.getsockname()[:2] != lease._endpoint
+                            or lease._guard.getsockname()[:2] != (other, lease._endpoint[1])):
+                        continue
+                    rows.append((token, lease.fileno(), lease._guard.fileno(), *lease._endpoint))
+                except OSError:
+                    continue
+            return tuple(sorted(rows))
+
+    def _release_loopback_leases(self):
+        with self._lock:
+            had_leases = bool(self._loopback_leases)
+            for lease in self._loopback_leases.values():
+                if lease._workspace is not self:
+                    continue
+                lease._revoked = True
+                lease.listener.close()
+                lease._guard.close()
+            self._loopback_leases.clear()
+            if had_leases:
+                self._probe_cache.clear()
+
     def _policy(self, private, loopback=False, gui=False, compiler=False):
         reads = ['/System/Library', '/usr/lib', '/usr/bin', '/usr/share', '/usr/libexec',
                  '/Library/Developer', '/Library/Fonts', '/Library/Frameworks',
@@ -423,8 +523,10 @@ class Workspace:
         if compiler:
             lines.append('(allow process-fork)')
         if loopback:
-            lines.append('(allow network-inbound (local ip "localhost:*"))')
-            lines.append('(allow network-outbound (remote ip "localhost:*"))')
+            for _, _, _, _, port in self._lease_snapshot():
+                endpoint = 'localhost:' + str(port)
+                lines.append('(allow network-inbound (local tcp ' + _quote(endpoint) + '))')
+                lines.append('(allow network-outbound (remote tcp ' + _quote(endpoint) + '))')
         if gui:
             services = ['com.apple.windowserver.active', 'com.apple.windowserver', 'com.apple.cfprefsd.daemon',
                         'com.apple.cfprefsd.agent', 'com.apple.FontObjectsServer', 'com.apple.fonts',
@@ -437,6 +539,9 @@ class Workspace:
         return '\n'.join(lines)
 
     async def _execute(self, argv, policy, private, timeout, cancel_event=None):
+        if any(event is not None and event.is_set() for event in (cancel_event, self._lease_cancel)):
+            return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
+                    'timed_out': False, 'cancelled': True}
         policy_path = self.root / '.earendel' / ('policy-' + uuid.uuid4().hex)
         self._atomic(policy_path.relative_to(self.root).as_posix(), policy.encode(), internal=True)
         env = self._environment(private)
@@ -498,7 +603,16 @@ class Workspace:
                 while process.returncode is None:
                     await asyncio.sleep(.02)
             wait = asyncio.create_task(direct_exit())
-            stop = asyncio.create_task(cancel_event.wait()) if cancel_event else None
+            async def stopped():
+                events = [event for event in (cancel_event, self._lease_cancel) if event is not None]
+                tasks = [asyncio.create_task(event.wait()) for event in events]
+                try:
+                    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+            stop = asyncio.create_task(stopped()) if cancel_event is not None or self._lease_cancel is not None else None
             waiting = [wait] + ([stop] if stop else [])
             done, _ = await asyncio.wait(waiting, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
             result['cancelled'] = bool(stop and stop in done)
@@ -532,6 +646,12 @@ class Workspace:
         except OSError:
             result['reason'] = 'process_unavailable'
         finally:
+            if stop:
+                stop.cancel()
+                await asyncio.gather(stop, return_exceptions=True)
+            if any(event is not None and event.is_set() for event in (cancel_event, self._lease_cancel)):
+                result['ok'] = False
+                result['cancelled'] = True
             try:
                 policy_path.unlink()
             except FileNotFoundError:
@@ -539,7 +659,7 @@ class Workspace:
         return result
 
     async def _probe(self, private, loopback, gui, compiler=False):
-        key = (loopback, gui, compiler)
+        key = (loopback, gui, compiler, self._lease_snapshot() if loopback else ())
         if key in self._probe_cache:
             return True
         # Owned canaries only; never inspect personal files to demonstrate denial.
@@ -787,6 +907,8 @@ class Workspace:
             if self._running:
                 return {'ok': False, 'reason': 'workspace_busy'}
             self._running = True
+            self._lease_cancel = asyncio.Event()
+            self._lease_loop = asyncio.get_running_loop()
         private = self.root / '.earendel-tmp' / uuid.uuid4().hex
         try:
             self._mkdir(private.relative_to(self.root).as_posix())
@@ -806,6 +928,9 @@ class Workspace:
         finally:
             shutil.rmtree(private, ignore_errors=True)
             with self._lock:
+                self._release_loopback_leases()
+                self._lease_cancel = None
+                self._lease_loop = None
                 self._running = False
 
     def artifacts(self):
@@ -850,6 +975,8 @@ class Workspace:
             if self._running:
                 return {**base, 'reason': 'workspace_busy'}
             self._running = True
+            self._lease_cancel = asyncio.Event()
+            self._lease_loop = asyncio.get_running_loop()
         private = self.root / '.earendel-tmp' / uuid.uuid4().hex
         try:
             self._mkdir(private.relative_to(self.root).as_posix())
@@ -859,6 +986,8 @@ class Workspace:
             commands, produced = self._commands(profile, path)
             loopback, gui = profile in LOOPBACK_PROFILES, profile == 'launch_gui'
             if not await self._probe(private, loopback, gui):
+                if self._lease_cancel.is_set() or cancel_event is not None and cancel_event.is_set():
+                    return {**base, 'cancelled': True, 'reason': 'cancelled'}
                 return {**base, 'reason': 'sandbox_probe_failed'}
             if profile in ('rust_build', 'rust_test') and not await self._probe(private, False, False, True):
                 return {**base, 'reason': 'sandbox_probe_failed'}
@@ -892,4 +1021,7 @@ class Workspace:
         finally:
             shutil.rmtree(private, ignore_errors=True)
             with self._lock:
+                self._release_loopback_leases()
+                self._lease_cancel = None
+                self._lease_loop = None
                 self._running = False

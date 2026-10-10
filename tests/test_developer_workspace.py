@@ -11,10 +11,12 @@ import plistlib
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, patch
 import zipfile
@@ -121,6 +123,52 @@ class FileSafety(unittest.TestCase):
         self.assertNotIn('(allow process-info-setcontrol', gui)
         self.assertNotIn('(allow process-fork)', gui)
 
+    def test_loopback_capability_is_listener_bound_not_a_port_list_or_receipt(self):
+        private = self.root / '.earendel-tmp/test'
+        self.assertNotIn('network-', self.workspace._policy(private, loopback=True))
+        with self.assertRaises(WorkspaceError):
+            self.workspace._lease_loopback_listener(ipv6=11434)
+        lease = self.workspace._lease_loopback_listener()
+        self.addCleanup(lease.close)
+        self.assertGreaterEqual(lease.fileno(), 0)
+        address, port = lease.listener.getsockname()
+        self.assertEqual(address, '127.0.0.1')
+        self.assertGreater(port, 0)
+        policy = self.workspace._policy(private, loopback=True)
+        self.assertIn('localhost:' + str(port), policy)
+        self.assertNotIn('localhost:*', policy)
+        self.assertNotIn('network-', self.workspace._policy(private))
+        original = lease._endpoint
+        lease._endpoint = ('127.0.0.1', port + 1)
+        self.assertNotIn('network-', self.workspace._policy(private, loopback=True))
+        lease._endpoint = original
+        with socket.socket(socket.AF_INET6) as alternate:
+            alternate.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            with self.assertRaises(OSError):
+                alternate.bind(('::1', port))
+        other = Workspace(Path(self.temp.name) / 'other')
+        other._loopback_leases[lease._token] = lease
+        self.assertNotIn('network-', other._policy(private, loopback=True))
+        other._release_loopback_leases()
+        self.assertGreaterEqual(lease.fileno(), 0)
+        lease.listener.close()
+        # A closed/reused FD must not revive an old capability.
+        with socket.socket() as replacement:
+            replacement.bind(('127.0.0.1', 0))
+            self.assertNotIn('network-', self.workspace._policy(private, loopback=True))
+        lease.close()
+        next_lease = self.workspace._lease_loopback_listener()
+        self.addCleanup(next_lease.close)
+        self.workspace._running = True
+        self.workspace._lease_cancel = asyncio.Event()
+        try:
+            lease.close()  # A delayed old cleanup must not cancel a new run.
+            self.assertFalse(self.workspace._lease_cancel.is_set())
+            self.assertEqual(len(self.workspace._lease_snapshot()), 1)
+        finally:
+            self.workspace._running = False
+            self.workspace._lease_cancel = None
+
 
 class ClosedAdmission(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -148,6 +196,38 @@ class ClosedAdmission(unittest.IsolatedAsyncioTestCase):
             execute.assert_not_awaited()
         self.assertFalse(self.workspace._running)
 
+    async def test_probe_cache_is_bound_to_all_actual_lease_fds_and_identity(self):
+        private = self.workspace.root / '.earendel-tmp/cache'
+        private.mkdir()
+        output = {'ok': True, 'stdout': '{"read":true,"write":true,"external":true}\nFORK_DENIED\n'}
+        with patch.object(self.workspace, '_execute', AsyncMock(return_value=output)) as execute:
+            first = self.workspace._lease_loopback_listener()
+            self.addCleanup(first.close)
+            self.assertTrue(await self.workspace._probe(private, True, False))
+            first_key = next(iter(self.workspace._probe_cache))
+            self.assertEqual(first_key[-1], self.workspace._lease_snapshot())
+            self.assertTrue(await self.workspace._probe(private, True, False))
+            self.assertEqual(execute.await_count, 1)
+            first.listener.close()
+            self.assertTrue(await self.workspace._probe(private, True, False))
+            self.assertEqual(execute.await_count, 2)
+            first.close()
+            self.assertEqual(self.workspace._probe_cache, set())
+            second = self.workspace._lease_loopback_listener()
+            self.addCleanup(second.close)
+            self.assertTrue(await self.workspace._probe(private, True, False))
+            self.assertEqual(execute.await_count, 3)
+            self.assertNotEqual(next(iter(self.workspace._probe_cache)), first_key)
+            third = self.workspace._lease_loopback_listener(ipv6=True)
+            self.addCleanup(third.close)
+            self.assertTrue(await self.workspace._probe(private, True, False))
+            self.assertEqual(execute.await_count, 4)
+            self.assertEqual(len(next(iter(self.workspace._probe_cache))[-1]), 2)
+            third.close()
+            self.assertTrue(await self.workspace._probe(private, True, False))
+            self.assertEqual(execute.await_count, 5)
+            self.assertEqual(len(next(iter(self.workspace._probe_cache))[-1]), 1)
+
 
 @unittest.skipUnless(platform.system() == 'Darwin' and Path('/usr/bin/sandbox-exec').exists(), 'real macOS sandbox required')
 class HostExecution(unittest.IsolatedAsyncioTestCase):
@@ -172,22 +252,130 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['ok'], result)
         self.assertEqual(list((self.root / '.earendel-tmp').iterdir()), [])
 
-    async def test_backend_loopback_sockets_work_but_outside_files_and_external_network_do_not(self):
+    async def test_backend_default_denies_loopback_outside_files_and_external_network(self):
         with tempfile.TemporaryDirectory(prefix='earendel-owned-canary-') as outside:
             target = Path(outside) / 'canary.txt'
             target.write_text('owned fixture')
             self.make_test_source('import socket,errno\n'
                 'with self.assertRaises(OSError) as denied: open(' + repr(str(target)) + ').read()\n'
                 'self.assertIn(denied.exception.errno,(errno.EPERM,errno.EACCES))\n'
-                'server=socket.socket(); self.addCleanup(server.close); server.bind(("127.0.0.1",0)); server.listen(1)\n'
-                'client=socket.socket(); self.addCleanup(client.close); client.settimeout(1); client.connect(server.getsockname())\n'
-                'peer,_=server.accept(); peer.close()\n'
+                'server=socket.socket(); self.addCleanup(server.close)\n'
+                'with self.assertRaises(OSError) as denied: server.bind(("127.0.0.1",0))\n'
+                'self.assertIn(denied.exception.errno,(errno.EPERM,errno.EACCES))\n'
                 'external=socket.socket(); self.addCleanup(external.close); external.settimeout(1)\n'
                 'with self.assertRaises(OSError) as denied: external.connect(("1.1.1.1",443))\n'
                 'self.assertIn(denied.exception.errno,(errno.EPERM,errno.EACCES))')
             result = await self.workspace.run('python_test')
             self.assertTrue(result['ok'], result)
             self.assertEqual(target.read_text(), 'owned fixture')
+
+    async def test_host_leased_api_only_python_and_node_ipv4_ipv6(self):
+        for ipv6 in (False, True):
+            for runtime in ('python', 'node'):
+                with self.subTest(ipv6=ipv6, runtime=runtime):
+                    if runtime == 'node' and not self.workspace._node_isolation_supported:
+                        self.skipTest('Node --test-isolation=none required')
+                    family = socket.AF_INET6 if ipv6 else socket.AF_INET
+                    address = '::1' if ipv6 else '127.0.0.1'
+                    foreign = socket.socket(family)
+                    self.addCleanup(foreign.close)
+                    foreign.bind((address, 0)); foreign.listen(1)
+                    foreign_port = foreign.getsockname()[1]
+                    # First run has no host capability: even our own reachable
+                    # canary must be denied without contacting any shared port.
+                    self.make_test_source('import socket,errno\ns=socket.socket(' + str(family) + ')\nself.addCleanup(s.close)\n'
+                        'with self.assertRaises(OSError) as e: s.connect((' + repr(address) + ',' + str(foreign_port) + '))\n'
+                        'self.assertIn(e.exception.errno,(errno.EPERM,errno.EACCES))')
+                    self.assertTrue((await self.workspace.run('python_test'))['ok'])
+                    if runtime == 'node':
+                        self.workspace.write_file('deny.test.cjs', 'const test=require("node:test"),assert=require("node:assert/strict"),net=require("node:net");\n'
+                            'test("no lease denies loopback",async()=>{await new Promise((resolve,reject)=>{const s=net.createConnection({host:' + json.dumps(address) + ',port:' + str(foreign_port) + '});s.on("connect",()=>{s.destroy();reject(new Error("default allowed"))});s.on("error",e=>{try{assert.ok(["EPERM","EACCES"].includes(e.code));resolve()}catch(e){reject(e)}})});});')
+                        self.assertTrue((await self.workspace.run('node_test', 'deny.test.cjs'))['ok'])
+                    lease = self.workspace._lease_loopback_listener(ipv6=ipv6)
+                    port = lease.listener.getsockname()[1]
+                    received = []
+                    def serve():
+                        try:
+                            lease.listener.settimeout(6)
+                            conn, _ = lease.listener.accept()
+                            with conn:
+                                conn.settimeout(3)
+                                received.append(conn.recv(64))
+                                conn.sendall(b'OWNED_API_OK')
+                        except OSError as error:
+                            received.append(type(error).__name__)
+                    worker = threading.Thread(target=serve, daemon=True)
+                    worker.start()
+                    if runtime == 'python':
+                        self.make_test_source('import socket,errno\ns=socket.socket(' + str(family) + ')\nself.addCleanup(s.close)\n'
+                            's.settimeout(3); s.connect((' + repr(address) + ',' + str(port) + ')); s.sendall(b"request"); self.assertEqual(s.recv(64),b"OWNED_API_OK")\n'
+                            'other=socket.socket(' + str(family) + '); self.addCleanup(other.close)\n'
+                            'with self.assertRaises(OSError) as e: other.connect((' + repr(address) + ',' + str(foreign_port) + '))\n'
+                            'self.assertIn(e.exception.errno,(errno.EPERM,errno.EACCES))\n'
+                            'udp=socket.socket(' + str(family) + ',socket.SOCK_DGRAM); self.addCleanup(udp.close)\n'
+                            'with self.assertRaises(OSError) as e: udp.sendto(b"denied",(' + repr(address) + ',' + str(port) + '))\n'
+                            'self.assertIn(e.exception.errno,(errno.EPERM,errno.EACCES))')
+                        result = await self.workspace.run('python_test')
+                    else:
+                        self.workspace.write_file('api.test.cjs', 'const test=require("node:test"), assert=require("node:assert/strict"),net=require("node:net");\n'
+                            'test("owned API only",async()=>{\n'
+                            'await new Promise((resolve,reject)=>{const s=net.createConnection({host:' + json.dumps(address) + ',port:' + str(port) + '}); s.setTimeout(3000,()=>{s.destroy();reject(new Error("timeout"))}); s.on("error",reject); s.on("connect",()=>s.write("request")); s.on("data",d=>{try{assert.equal(d.toString(),"OWNED_API_OK");s.end();resolve()}catch(e){s.destroy();reject(e)}})});\n'
+                            'await new Promise((resolve,reject)=>{const s=net.createConnection({host:' + json.dumps(address) + ',port:' + str(foreign_port) + '});s.on("connect",()=>{s.destroy();reject(new Error("foreign allowed"))});s.on("error",e=>{try{assert.ok(["EPERM","EACCES"].includes(e.code));resolve()}catch(e){reject(e)}})});});')
+                        result = await self.workspace.run('node_test', 'api.test.cjs')
+                    worker.join(timeout=1)
+                    self.assertTrue(result['ok'], result)
+                    self.assertEqual(received, [b'request'])
+                    self.assertEqual(lease.fileno(), -1)
+                    self.assertEqual(self.workspace._lease_snapshot(), ())
+                    self.assertEqual(self.workspace._probe_cache, set())
+
+    async def test_loopback_lease_revocation_stop_and_first_recovery(self):
+        for stop_kind in ('lease', 'thread', 'event', 'task', 'before_start'):
+            with self.subTest(stop_kind=stop_kind):
+                lease = self.workspace._lease_loopback_listener()
+                address, port = lease.listener.getsockname()
+                ready = self.root / '.earendel-tmp/lease-ready'
+                ready.unlink(missing_ok=True)
+                self.make_test_source('import pathlib,time\npathlib.Path(".earendel-tmp/lease-ready").write_text("ready")\ntime.sleep(30)')
+                cancel = asyncio.Event()
+                if stop_kind == 'before_start':
+                    cancel.set()
+                    result = await self.workspace.run('python_test', cancel_event=cancel)
+                    self.assertTrue(result['cancelled'])
+                    self.assertFalse(ready.exists())
+                    self.assertEqual(lease.fileno(), -1)
+                    self.make_test_source('self.assertEqual(1+1,2)')
+                    self.assertTrue((await self.workspace.run('python_test'))['ok'])
+                    continue
+                task = asyncio.create_task(self.workspace.run('python_test', cancel_event=cancel, timeout=8))
+                for _ in range(200):
+                    if ready.exists() or task.done(): break
+                    await asyncio.sleep(.02)
+                self.assertTrue(ready.exists())
+                if stop_kind in ('lease', 'thread'):
+                    if stop_kind == 'thread':
+                        worker = threading.Thread(target=lease.close)
+                        worker.start(); worker.join(timeout=1)
+                        self.assertFalse(worker.is_alive())
+                    else:
+                        lease.close()
+                    self.assertGreaterEqual(lease.fileno(), 0)
+                    with socket.socket() as challenger:
+                        with self.assertRaises(OSError): challenger.bind((address, port))
+                elif stop_kind == 'event':
+                    cancel.set()
+                else:
+                    task.cancel()
+                if stop_kind == 'task':
+                    with self.assertRaises(asyncio.CancelledError): await task
+                else:
+                    self.assertTrue((await task)['cancelled'])
+                self.assertEqual(lease.fileno(), -1)
+                self.assertFalse(self.workspace._running)
+                self.assertEqual(self.workspace._lease_snapshot(), ())
+                self.assertEqual(self.workspace._probe_cache, set())
+                self.make_test_source('self.assertEqual(1+1,2)')
+                self.assertTrue((await self.workspace.run('python_test'))['ok'])
 
     async def test_homebrew_variable_data_is_not_a_system_dependency_read(self):
         directory = Path('/opt/homebrew/var')
