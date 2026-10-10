@@ -876,7 +876,7 @@ class Workspace:
                 if not result['ok']:
                     break
             after = {row['path']: row['sha256'] for row in self._sources()}
-            if any(after.get(name) != digest for name, digest in before.items()):
+            if after != before:
                 self._invalidate_artifacts()
                 return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
             if result['ok']:

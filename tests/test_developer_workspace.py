@@ -543,6 +543,31 @@ class Receipt(unittest.TestCase):
         self.assertEqual(receipt.read_bytes(), b'owned protected receipt')
         self.assertFalse((self.root / 'build/moved-receipts').exists())
 
+    async def test_runtime_source_addition_invalidates_build_and_fresh_request_recovers(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        self.workspace.write_file('main.rs', 'fn main(){println!("recovered build");}')
+        self.make_test_source('from pathlib import Path\nPath("added.py").write_text("value = 1\\n")')
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        self.assertIn('build/app', self.workspace._verified)
+        result = await self.workspace.run('python_test')
+        self.assertFalse(result['ok'], result)
+        self.assertEqual(result['reason'], 'sources_changed')
+        self.assertEqual(result['artifacts'], [])
+        self.assertEqual(self.workspace.read_file('added.py'), 'value = 1\n')
+        self.assertEqual(self.workspace._verified, {})
+        with self.assertRaisesRegex(WorkspaceError, 'unverified_artifact'):
+            self.workspace._commands('launch_cli', '')
+        with zipfile.ZipFile(io.BytesIO(self.workspace.export_zip())) as archive:
+            self.assertFalse(any(name.startswith('build/') for name in archive.namelist()))
+        self.make_test_source('self.assertEqual(2 + 2, 4)')
+        self.assertTrue((await self.workspace.run('python_test'))['ok'])
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        launch = await self.workspace.run('launch_cli')
+        self.assertTrue(launch['ok'], launch)
+        self.assertIn('recovered build', launch['stdout'])
+        self.assertEqual(list((self.root / '.earendel-tmp').iterdir()), [])
+
     async def test_receipt_schema_paths_links_and_persistence_failure_are_closed(self):
         if not self.workspace._tools['rustc']:
             self.skipTest('rustc unavailable')
