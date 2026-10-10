@@ -807,3 +807,30 @@ remain unchanged. This direct CLI calibration is not registered in native turn
 queues; root tracks87516 and must await its exit before any other inference.
 Post-U01r4 EventCapacity94 has1732 identical sealed files/strict-deep PASS while
 still open; final quit gate remains separate. Calibration efficacy is pending.
+
+
+U01r3 isolated thinking repair exits0 after302.546s and one complete301.284s
+generation (firstcontent261.027s; thinking10774bytes/hash only; output1521bytes).
+It changes only two incoherent test fixtures: collision now targets a retained
+segment, and W→A before tick expects the first legal Up turn. Application prefix
+ab53fdd4 is byte-identical to the original. Own15/15 tests and independent6/6
+plus rapid input pass, but actual400-cell place_food still fails: entered-function
+marker, no return, timeout2.005968s/exit-9. OwnedPID80151/PGID is reaped, private
+temp empty. Source40183d6c and ZIP49e0906a remain unchanged. No native/Save
+proof is inherited and the calibration does not meet D01 acceptance.
+Proof:/tmp/earendel-ear102-developer-20261010/medium-native-u01-r3-thinking-repair-r1-audit/qualification-summary.json.
+
+Root starts one explicit semantic-review calibration on faithful copies of
+actual U01r4 sourcee04cd547/SDK6c1b2d40 and original four-generation history.
+The input preserves actual host verified_build and final two compiler/test PASS;
+result.ok=false denotes the independently/native-observed behavior failure only.
+No fake compiler failure or stderr is injected. The temporary wrapper explicitly
+asks for generic semantic review of input/state/data representation/rendering/
+finite capacity, while the original brief, source guards, schema and420/900s
+budgets remain unchanged. Model-default thinking is experimental, not adopted
+in production. Current94 guidance plus copied R4 application and review wrapper
+is not a single-variable A/B. CLI88989 is tracked exclusively by root because
+it does not register in native queues. Input provenance55a83c0d and future-run
+calibration-provenance.json retain the distinction. No native success or prior
+artifact acceptance is inherited; efficacy remains pending. Shared/owned queues
+are empty before dispatch; EventCapacity94 remains sealed and open, unchanged.
