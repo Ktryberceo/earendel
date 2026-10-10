@@ -1080,3 +1080,23 @@ first-context-proof.json records actual initial context and source/hash/checks.
 DirectCLI is tracked byroot; native turn queues do not register it. Event94
 listener revision9dc68b8a remains unchanged, runtime20682 separately recorded.
 No model efficacy/game/native/release/D02/D03 claim at dispatch.
+
+
+Qualified20682 resume-r3 verifies unchanged3f157020 source with own18/18/build
+PASS, but repeated same-source reviewer produces byte-identical False reports
+three times. Each incorrectly says pendingLeft is not opposite ofRight and
+step appliesLeft; actualoppositeLeft causes branch rejection and lostUp. Actor
+contests prematurecollision-consumption concern but makes no source change.
+Three complete actor/check/review rounds; rootSIGINT20308 during subsequent
+generation after deterministic nonprogress. CLI32029exit0/resultcancelled,
+PIDgone; not900sdeadline/nativeStop proof. No ZIP or behavioral acceptance.
+Next actor contexts27105B preserve source/request/checkPASS and model concern;
+context fix works mechanically, model-semantic repair does not. Full campaigns
+and original reports retained, independent readonly audit assigned.
+After shared/ownedqueuesidle, root-onlyCLI43821 starts isolated same-input
+static-review low-r1 with qualified20682 Resources. Exact review-input-1 bytes
+fromr3; private inspect-copy transport changes only actual requestthink:false
+to think:low, response_profile review, empty-actions schema,420s/temp0/ctx32768
+unchanged. Full immutable3f source and bindings preserved, no application
+execution/artifact/native proof, production settings untouched. Separate pilot
+from old default/low actor-self-review attempts, not an accepted runtime change.
