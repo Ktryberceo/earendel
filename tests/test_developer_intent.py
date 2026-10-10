@@ -58,6 +58,26 @@ class DeveloperIntentTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 self.assertIsNone(self.request(current, **fields))
 
+    def test_generic_edit_inherits_only_active_user_runtime_and_validates_combined_request(self):
+        messages = [{'role': 'user', 'content': SNAKE},
+                    {'role': 'assistant', 'content': 'Preferisci Python'}]
+        for current in ('Modifica il progetto aggiungendo una pausa',
+                        'Aggiungi un pulsante per ricominciare'):
+            with self.subTest(current=current):
+                result = self.request(current, messages=messages)
+                self.assertEqual(result['runtime'], 'rust')
+                self.assertIn(current, result['request'])
+                self.assertNotIn('skill_error', result)
+                alone = self.request(current, messages=[messages[1]])
+                if alone is not None:
+                    self.assertEqual(alone['skill_error'], 'input_invalid')
+        bad = self.request('Modifica il progetto in /Users/personal', messages=messages)
+        self.assertEqual(bad['skill_error'], 'input_invalid')
+        new = self.request('Crea una nuova app', messages=messages)
+        self.assertEqual(new['skill_error'], 'input_invalid')
+        for current in ('Non aggiungere nulla', 'Spiegami come modificare il progetto'):
+            self.assertIsNone(self.request(current, messages=messages))
+
     def test_graph_messages_only_allow_current_ancestors(self):
         messages = [{'id': 'foreign', 'role': 'user', 'content': SNAKE, 'parentId': None},
                     {'id': 'active', 'role': 'user', 'content': 'Ciao', 'parentId': None}]

@@ -4,6 +4,10 @@ ROADMAP.md owns activation/state. This technical contract extends EAR-102 to con
 
 Explicit current developer request (including costruiscimi, Rust/app/executable, frontend project or backend endpoint) activates developer.project@1.0.0. Discussion, negation, quoted instructions and historical mentions alone do not. Plain and rich-text bullet input have equivalent action meaning; retain original brief bytes. Source-only export remains write_file. Follow-up uses only the active ancestor branch and its earlier user authorization, never assistant prose as permission.
 
+Generic current edit commands can inherit the runtime from that active USER
+ancestor. They preserve both briefs and revalidate the combined request. A new
+creation, unrelated user turn or cancellation does not confer old project authority.
+
 The host orchestrator uses the exact selected existing local Ollama model and local /api/chat with a bounded JSON action schema. WebUI retains authenticated chat and artifact storage. No Docker-to-public-host listener or cloud fallback. Contract binds original request hash, user/chat/message/window, runtime/role, managed project and lifecycle budget. Caller/model cannot grant another root or choose executable argv. Same request identity reuses observed state/artifacts; changed source/authority is rejected.
 
 Managed projects initially live under Earendel's own project directory; synthetic qualification uses an explicit isolated directory. Existing-project support requires explicit project selection and copy/snapshot before editing. Never silently read personal directories, secrets or unrelated chats. Workspace operation paths are relative, reject traversal/symlinks/internal records and sensitive names; atomic writes retain recoverable previous source. Source context is bounded and complete within admitted limits; reject oversized context instead of selecting convenient fragments.

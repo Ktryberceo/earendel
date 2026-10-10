@@ -28,7 +28,8 @@ _EXCLUDE = re.compile(r"\b(?:non\s+(?:\w+\s+){0,3}(?:costru\w*|crea\w*|implement
                       r"ipotetic\w*|hypothetical|potresti\s+solo\s+descrivere)\b", re.I)
 _FOLLOW = re.compile(r"^(?:(?:ok|s[iì]|yes|bene|va bene)[,!. ]*)?"
                      r"(?:vai|procedi|fallo|continua|go ahead|do it|continue)\b|"
-                     r"^(?:e\s+poi\s+)?(?:metti|salva|compila|avvia|esegui|lancia)\b", re.I)
+                     r"^(?:e\s+poi\s+)?(?:metti|salva|compila|avvia|esegui|lancia|"
+                     r"modific\w*|aggiorn\w*|corregg\w*|ripara\w*|aggiung\w*)\b", re.I)
 _BUILD = re.compile(r'\b(?:compil\w*|build|eseguibile|executable|binario|binary)\b', re.I)
 _LAUNCH = re.compile(r'\b(?:avvia\w*|esegui\w*|lancia\w*|launch|run|start|giocabile|playable)\b', re.I)
 _DESKTOP = re.compile(r'\b(?:metti\w*|salva\w*|esporta\w*|copia\w*|put|save|export|copy)\b'
@@ -140,8 +141,14 @@ def developer_request(body):
         return None
     if not intent or _EXCLUDE.search(intent) or _source_only(intent):
         return None
+    selected = None
     if _explicit(current):
-        return _contract(current)
+        selected = _contract(current)
+        # An explicit edit can use the runtime from an active USER ancestor.
+        # New creation and invalid roots/names still retain their own failure;
+        # combining requests below repeats all input validation.
+        if selected['runtime'] is not None or not _FOLLOW.search(intent):
+            return selected
     if _FOLLOW.search(intent):
         for prior in reversed(_branch_users(body, current)):
             # A later explicit cancellation or unrelated user turn ends delegation.
@@ -149,7 +156,7 @@ def developer_request(body):
                 return _contract(prior + '\n\nRichiesta successiva dell’utente:\n' + current)
             if not _FOLLOW.search(normalize_developer_intent(prior)):
                 break
-    return None
+    return selected
 
 
 def developer_instruction(contract):
