@@ -112,6 +112,11 @@ Include actual tests for the requested behavior. The host runs mandatory build
 and tests after every source change even when you omit checks. Use finish:true
 when you have supplied the complete requested project; failed tests trigger
 correction. Rust unit tests belong in main.rs under #[cfg(test)] mod tests { use super::*; ... };
+Keep module declarations, API imports and application implementations available
+in both normal builds and --test builds; do not gate shared APIs with #[cfg(not(test))].
+Each behavior test must assert expected observable state or output. Callback
+tests must verify effects on real application state, not merely invoke a method
+or assert that unrelated state remains unchanged.
 rust_test compiles the named file as a standalone test crate, it does not import
 another main.rs or discover a tests directory. Use rust_build/rust_test with
 path main.rs. Cargo profiles are unavailable; never request them.
@@ -701,7 +706,11 @@ This immutable prepared tool contains no game logic or application tests.'''}
                         bounded[stream + '_omitted_bytes'] = len(payload) - cap
                 feedback.append(bounded)
             failed = bool(feedback and any(not item.get('ok') for item in feedback))
-            action = ('Repair the existing application: the previous plan FAILED actual host checks. '
+            action = ('Correct the rejected plan using the observed feedback below. '
+                      'No application source files are currently present. '
+                      'Create the missing requested application sources and real behavior tests. '
+                      'Do not edit nonexistent files or rewrite the prepared host support.' if failed and not snapshot else
+                      'Repair the existing application: the previous attempt FAILED. Use the observed feedback below. '
                       'Fix every current compiler/test error below before claiming completion. '
                       'Prefer exact small edits; do not repeat unchanged failing source or the initial creation. '
                       'Retain the original requested behavior and all existing unrelated files.' if failed else
@@ -764,18 +773,20 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     if str(error) in ('project_context_too_large', 'host_support_changed'):
                         raise
                     detail = ({'plan_error': error.plan_error} if hasattr(error, 'plan_error') else {})
-                    self.feedback = [{'ok': False, 'reason': str(error), **detail}]
+                    retained_checks = [row for row in self.feedback if 'profile' in row]
+                    self.feedback = [*retained_checks, {'ok': False, 'reason': str(error), **detail}]
                     self.history.append({'step': step, 'phase': 'plan', 'ok': False, 'reason': str(error), **detail,
                         'metrics': getattr(error, 'metrics', {})})
                     continue
                 self.history.append({'step': step, 'phase': 'generation', 'metrics': metrics})
-                self.feedback = []
                 try:
                     apply_plan_changes(self.workspace, plan, self.support)
                 except (OSError, ValueError) as error:
-                    self.feedback = [{'ok': False, 'reason': str(error)}]
+                    retained_checks = [row for row in self.feedback if 'profile' in row]
+                    self.feedback = [*retained_checks, {'ok': False, 'reason': str(error)}]
                     self.history.append({'step': step, 'phase': 'source', 'ok': False, 'reason': str(error)})
                     continue
+                self.feedback = []
                 await self.phase('Progetto: eseguo build e test.')
                 checks = plan['checks'] + self.mandatory_checks()
                 checked = set()

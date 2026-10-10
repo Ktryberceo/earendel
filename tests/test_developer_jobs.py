@@ -36,8 +36,14 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(detail['reason'], 'unsupported_value')
             self.assertIn('rust_build', detail['allowed'])
             self.assertNotIn('cargo_build', detail['allowed'])
+            self.assertEqual(context['source'], {})
+            self.assertIn('Correct the rejected plan', context['required_action'])
+            self.assertIn('Create the missing', context['required_action'])
+            self.assertNotIn('Repair the existing', context['required_action'])
             return {'files': [{'path': 'main.rs', 'content':
-                'fn main() {}\n#[test] fn actual_behavior() { assert_eq!(2+2,4); }'}],
+                'fn advance(value: &mut u32) { *value += 1; }\nfn main() {}\n'
+                '#[cfg(test)] mod tests { use super::*; #[test] fn actual_behavior() { '
+                'let mut value = 0; advance(&mut value); assert_eq!(value,1); } }'}],
                 'checks': [{'profile': 'rust_build', 'path': 'main.rs'}],
                 'finish': True, 'summary': 'corrected check profile'}, {}
         with tempfile.TemporaryDirectory() as directory:
@@ -57,6 +63,110 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([row['profile'] for row in checked], ['rust_build', 'rust_test'])
             self.assertTrue(all(row['ok'] for row in checked))
             self.assertIn('running 1 test', checked[1]['stdout'])
+
+    async def test_rejected_sdk_batch_then_missing_source_creation_runs_shared_callback_tests(self):
+        source = '''mod earendel_macos;
+use earendel_macos::{Application, Canvas, Key};
+#[derive(Default)] struct Value(u32);
+impl Application for Value {
+    fn tick(&mut self, _delta: f64) { self.0 += 1; }
+    fn key(&mut self, key: Key) { if key == Key::Space { self.0 = 0; } }
+    fn render(&mut self, _canvas: &Canvas) {}
+}
+fn main() -> Result<(), String> {
+    earendel_macos::run("fixture", 320.0, 180.0, Value::default())
+}
+#[cfg(test)] mod tests { use super::*;
+    #[test] fn actual_callback_effects() {
+        let mut value = Value::default(); value.tick(0.125);
+        assert_eq!(value.0, 1); value.key(Key::Space); assert_eq!(value.0, 0);
+    }
+}'''
+        contexts = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            async def generator(model, messages, timeout):
+                context = json.loads(messages[1]['content']); contexts.append(context)
+                files = [{'path': 'main.rs', 'content': source}]
+                if len(contexts) == 1:
+                    files.append({'path': 'earendel_macos.rs', 'content': 'invalid replacement SDK'})
+                else:
+                    self.assertEqual(context['source'], {})
+                    self.assertEqual(context['last_feedback'][0]['reason'], 'host_support_immutable')
+                    self.assertEqual([row['path'] for row in workspace.list_files()], ['earendel_macos.rs'])
+                    self.assertIn('No application source files are currently present', context['current_task'])
+                    self.assertIn('Create the missing', context['current_task'])
+                    self.assertNotIn('do not repeat', context['current_task'])
+                return {'files': files, 'checks': [], 'finish': True, 'summary': 'fixture'}, {}
+            job = DeveloperJob(workspace, contract(), 'fixture', generator=generator)
+            result = await job.run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(len(contexts), 2)
+            self.assertEqual(workspace.read_file('main.rs'), source)
+            self.assertEqual(hashlib.sha256(workspace.read_file('earendel_macos.rs').encode()).hexdigest(),
+                             job.support['workspace_sha256'])
+            self.assertEqual(contexts[1]['request'], job.contract['request'])
+            checked = [row for row in result['history'] if row['phase'] == 'check']
+            self.assertEqual([row['profile'] for row in checked], ['rust_build', 'rust_test'])
+            self.assertTrue(all(row['ok'] for row in checked))
+            self.assertIn('actual_callback_effects ... ok', checked[1]['stdout'])
+
+    async def test_rejected_plan_and_source_retain_real_compiler_feedback_until_repair(self):
+        source = ('fn main() { missing_function(); }\nfn advance(value: &mut u32) { *value += 1; }\n'
+                  '#[cfg(test)] mod tests { use super::*; #[test] fn observable_effect() { '
+                  'let mut value=0; advance(&mut value); assert_eq!(value,1); } }')
+        contexts = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            async def generator(model, messages, timeout):
+                context = json.loads(messages[1]['content']); contexts.append(context)
+                turn = len(contexts)
+                if turn > 1:
+                    checks = [row for row in context['last_feedback'] if 'profile' in row]
+                    self.assertEqual([row['profile'] for row in checks], ['rust_build', 'rust_test'])
+                    self.assertTrue(all(not row['ok'] for row in checks))
+                    self.assertIn('missing_function', checks[0]['stderr'])
+                    self.assertTrue('missing_function' in checks[1]['stderr'] or
+                        checks[1].get('stderr_same_as_sha256') == checks[0]['stderr_sha256'])
+                    self.assertEqual(context['source'], {'main.rs': source})
+                    self.assertEqual(workspace.read_file('main.rs'), source)
+                if turn == 2:
+                    return {'files': [{'path': 'main.rs', 'content': 1}], 'checks': [],
+                            'finish': False, 'summary': 'invalid file field'}, {}
+                if turn == 3:
+                    errors = [row for row in context['last_feedback'] if 'profile' not in row]
+                    self.assertEqual(len(errors), 1)
+                    self.assertEqual(errors[0]['reason'], 'invalid_plan')
+                    self.assertEqual(errors[0]['plan_error'], {'field': 'files[0].content',
+                        'reason': 'type_mismatch', 'allowed': ['string']})
+                    files = [{'path': 'earendel_macos.rs', 'content': 'rejected replacement'}]
+                elif turn == 4:
+                    errors = [row for row in context['last_feedback'] if 'profile' not in row]
+                    self.assertEqual(errors, [{'ok': False, 'reason': 'host_support_immutable',
+                                              'stdout': '', 'stderr': ''}])
+                    self.assertEqual(context['last_feedback'][:2], contexts[1]['last_feedback'])
+                    return {'files': [], 'edits': [{'path': 'main.rs', 'before_sha256': '0'*64,
+                        'old': 'missing_function();', 'new': ''}], 'checks': [],
+                        'finish': True, 'summary': 'stale source edit'}, {}
+                elif turn == 5:
+                    errors = [row for row in context['last_feedback'] if 'profile' not in row]
+                    self.assertEqual(errors, [{'ok': False, 'reason': 'edit_version_mismatch',
+                                              'stdout': '', 'stderr': ''}])
+                    self.assertEqual(context['last_feedback'][:2], contexts[1]['last_feedback'])
+                    return {'files': [], 'edits': [{'path': 'main.rs',
+                        'before_sha256': context['source_sha256']['main.rs'],
+                        'old': 'missing_function();', 'new': ''}], 'checks': [],
+                        'finish': True, 'summary': 'actual repair'}, {}
+                else:
+                    files = [{'path': 'main.rs', 'content': source}]
+                return {'files': files, 'checks': [], 'finish': True, 'summary': 'fixture'}, {}
+            result = await DeveloperJob(workspace, contract(), 'fixture', generator=generator).run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(len(contexts), 5)
+            checked = [row for row in result['history'] if row['phase'] == 'check']
+            self.assertEqual([row['ok'] for row in checked], [False, False, True, True])
+            self.assertIn('observable_effect ... ok', checked[-1]['stdout'])
+            self.assertEqual(workspace.read_file('main.rs'), source.replace('missing_function();', ''))
 
     async def test_first_gui_context_documentation_compiles_and_tests_actual_callbacks(self):
         brief = contract()
@@ -585,6 +695,8 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Optional edits is a top-level array', INSTRUCTION)
         self.assertIn('MUST NOT include it in files\nor edits', INSTRUCTION)
         self.assertIn('rejects the whole batch', INSTRUCTION)
+        self.assertIn('normal builds and --test builds', INSTRUCTION)
+        self.assertIn('assert expected observable state or output', INSTRUCTION)
 
     def test_legacy_schema_and_optional_exact_edits_retain_provider_contract(self):
         legacy = {'files': [], 'checks': [], 'finish': True, 'summary': 'legacy'}
