@@ -9,6 +9,7 @@ import plistlib
 import re
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -321,9 +322,16 @@ test('detached child denied',async()=>{
             info = plistlib.loads(archive.read('build/Progetto.app/Contents/Info.plist'))
             self.assertEqual(info['CFBundleExecutable'], 'Progetto')
             binary = archive.read(packaged['executable'])
-            self.assertEqual(binary, (self.root / 'build/app').read_bytes())
+            self.assertNotEqual(binary, (self.root / 'build/app').read_bytes())
+            signature = subprocess.run(['/usr/bin/codesign', '-dv', '--verbose=2',
+                                        str(self.root / packaged['path'])], capture_output=True, timeout=10)
+            self.assertIn(('Identifier=' + info['CFBundleIdentifier'] + '\n').encode(), signature.stderr)
+            self.assertIn(b'Info.plist entries=', signature.stderr)
+            self.assertEqual(subprocess.run(['/usr/bin/codesign', '--verify', '--strict',
+                str(self.root / packaged['path'])], capture_output=True, timeout=10).returncode, 0)
             self.assertEqual((archive.getinfo(packaged['executable']).external_attr >> 16) & 0o777, 0o755)
             self.assertEqual((archive.getinfo('build/Progetto.app/Contents/Info.plist').external_attr >> 16) & 0o777, 0o644)
+            self.assertEqual((archive.getinfo('build/Progetto.app/Contents/_CodeSignature/CodeResources').external_attr >> 16) & 0o777, 0o644)
         extra = self.root / 'build/Progetto.app/Contents/unverified'
         extra.write_text('unverified')
         with self.assertRaisesRegex(WorkspaceError, 'unverified_app_content'):
@@ -341,6 +349,75 @@ test('detached child denied',async()=>{
         (self.root / packaged['executable']).write_bytes(b'changed')
         with self.assertRaisesRegex(WorkspaceError, 'artifact_changed'):
             self.workspace.export_zip()
+
+    async def test_bundle_seal_tamper_modes_extras_and_stale_build_are_denied_before_launch(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        self.workspace.write_file('main.rs', 'fn main(){}')
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        package = self.workspace.package_app()
+        for row in package['files']:
+            path = self.root / row['path']
+            before = path.read_bytes()
+            path.write_bytes(b'tampered')
+            with patch.object(self.workspace, '_execute', AsyncMock()) as execute:
+                result = await self.workspace.run('launch_gui')
+                self.assertEqual(result['reason'], 'artifact_changed')
+                execute.assert_not_awaited()
+            with self.assertRaisesRegex(WorkspaceError, 'artifact_changed'):
+                self.workspace.package_app()
+            path.write_bytes(before)
+            original_mode = stat.S_IMODE(path.stat().st_mode)
+            path.chmod(0o777)
+            with self.assertRaisesRegex(WorkspaceError, 'artifact_changed'):
+                self.workspace._commands('launch_gui', '')
+            path.chmod(original_mode)
+        extra = self.root / package['path'] / 'Contents/_CodeSignature/unverified'
+        extra.write_text('unverified')
+        with self.assertRaisesRegex(WorkspaceError, 'unverified_app_content'):
+            self.workspace._commands('launch_gui', '')
+        extra.unlink()
+        self.workspace.write_file('main.rs', 'fn main(){println!("new build");}')
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        self.assertFalse(any('.app/' in row['path'] for row in self.workspace.artifacts()))
+        with self.assertRaisesRegex(WorkspaceError, 'unverified_artifact|stale_app_bundle'):
+            self.workspace._commands('launch_gui', '')
+        updated = self.workspace.package_app()
+        self.assertNotEqual(package['sha256'], updated['sha256'])
+        self.workspace.write_file('main.rs', 'fn main(){println!("third build");}')
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        resources = self.root / package['path'] / 'Contents/_CodeSignature/CodeResources'
+        resources.write_bytes(b'retired seal tampered')
+        with self.assertRaisesRegex(WorkspaceError, 'artifact_changed'):
+            self.workspace.package_app()
+        self.assertEqual(resources.read_bytes(), b'retired seal tampered')
+
+    async def test_failed_signing_or_verification_keeps_previous_sealed_bundle(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        self.workspace.write_file('main.rs', 'fn main(){}')
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        package = self.workspace.package_app()
+        previous = self.workspace.artifacts()
+        real_run = subprocess.run
+        for failing_call in (1, 2):
+            calls = []
+            def signing(argv, **kwargs):
+                self.assertEqual(argv[0], '/usr/bin/codesign')
+                self.assertEqual(set(kwargs['env']), {'PATH', 'HOME', 'TMPDIR'})
+                self.assertTrue(Path(kwargs['env']['HOME']).is_relative_to(self.workspace.root / '.earendel-tmp'))
+                self.assertNotIn('shell', kwargs)
+                calls.append(argv)
+                if len(calls) == failing_call:
+                    return subprocess.CompletedProcess(argv, 1)
+                return real_run(argv, **kwargs)
+            with patch('developer_workspace.subprocess.run', side_effect=signing):
+                with self.assertRaisesRegex(WorkspaceError, 'app_signing_failed'):
+                    self.workspace.package_app()
+            self.assertEqual(self.workspace.artifacts(), previous)
+            self.assertEqual(self.workspace._commands('launch_gui', '')[0],
+                             [[str(self.workspace.root / package['executable'])]])
+            self.assertFalse(any((self.root / '.earendel-tmp').iterdir()))
 
     async def test_bundle_identifier_distinguishes_workspace_roots(self):
         if not self.workspace._tools['rustc']:

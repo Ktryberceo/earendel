@@ -90,6 +90,7 @@ class Workspace:
         self._running = False
         self._history = {}
         self._verified = {}
+        self._retired_app_files = {}
         self._packaged_app = None
         self._probe_cache = set()
         self._sdk = None
@@ -275,8 +276,7 @@ class Workspace:
             else:
                 self._history.setdefault(relative_path, []).append(None)
             self._atomic(relative_path, payload)
-            self._verified.clear()
-            self._packaged_app = None
+            self._invalidate_artifacts()
             return {'path': relative_path, 'bytes': len(payload), 'sha256': _digest(payload)}
 
     def rollback_file(self, relative_path):
@@ -303,13 +303,13 @@ class Workspace:
                     raise WorkspaceError('source_limit')
                 self._atomic(relative_path, payload)
             versions.pop()
-            self._verified.clear()
-            self._packaged_app = None
+            self._invalidate_artifacts()
             return {'rolled_back': True}
 
     def prerequisites(self):
         return {'platform': platform.system(), 'tools': dict(self._tools),
                 'sandbox_available': platform.system() == 'Darwin' and bool(self._tools['sandbox-exec']),
+                'app_signing_available': Path('/usr/bin/codesign').is_file() and os.access('/usr/bin/codesign', os.X_OK),
                 'loopback_profiles': sorted(LOOPBACK_PROFILES), 'sdk': self._sdk,
                 'runtime_child_processes': False, 'node_test_isolation_none': self._node_isolation_supported,
                 'disabled_profiles': {'cargo_build': 'untrusted_build_script_lifecycle',
@@ -563,20 +563,24 @@ class Workspace:
             if path:
                 raise WorkspaceError('profile_path_forbidden')
             if profile == 'launch_gui' and self._packaged_app:
-                self._check_artifact(self._packaged_app['info'])
-                self._check_artifact(self._packaged_app['executable'])
+                self._check_app(self._packaged_app['path'])
+                if _digest(self._check_artifact('build/app')) != self._packaged_app['build_sha256']:
+                    raise WorkspaceError('stale_app_bundle')
                 return [[str(self.root / self._packaged_app['executable'])]], []
             self._check_artifact('build/app')
             return [[str(build / 'app')]], []
         raise WorkspaceError('unknown_profile')
 
-    def _check_artifact(self, relative):
+    def _check_artifact(self, relative, retired=False):
         previous = self._verified.get(relative)
+        if not previous and retired:
+            previous = self._retired_app_files.get(relative)
         if not previous:
             raise WorkspaceError('unverified_artifact')
         payload = self._bytes(relative, internal=True, limit=MAX_ARCHIVE_BYTES)
         info = (self.root / relative).stat(follow_symlinks=False)
-        if _digest(payload) != previous['sha256'] or (previous['executable'] and not info.st_mode & stat.S_IXUSR):
+        if (_digest(payload) != previous['sha256'] or (previous['executable'] and not info.st_mode & stat.S_IXUSR)
+                or ('mode' in previous and stat.S_IMODE(info.st_mode) != previous['mode'])):
             raise WorkspaceError('artifact_changed')
         return payload
 
@@ -588,42 +592,95 @@ class Workspace:
         self._verified[relative] = {'path': relative, 'bytes': len(payload), 'sha256': _digest(payload),
                                     'kind': 'artifact', 'executable': True}
 
+    def _invalidate_artifacts(self):
+        self._retired_app_files.update({path: dict(row) for path, row in self._verified.items()
+                                       if '.app/Contents/' in path and 'mode' in row})
+        self._verified.clear()
+
+    def _check_app(self, relative, retired=False):
+        name = Path(relative).stem
+        files = [relative + '/Contents/MacOS/' + name, relative + '/Contents/Info.plist',
+                 relative + '/Contents/_CodeSignature/CodeResources']
+        directories = {relative, relative + '/Contents', relative + '/Contents/MacOS',
+                       relative + '/Contents/_CodeSignature'}
+        app = self.root / relative
+        if app.is_symlink() or not app.is_dir():
+            raise WorkspaceError('unsafe_path')
+        for directory, dirs, names in os.walk(app, followlinks=False):
+            for child in dirs + names:
+                candidate = Path(directory) / child
+                if candidate.is_symlink() or candidate.relative_to(self.root).as_posix() not in directories | set(files):
+                    raise WorkspaceError('unverified_app_content')
+        for path in files:
+            self._check_artifact(path, retired=retired)
+        return files
+
     def package_app(self, name='Progetto'):
-        """Wrap an already verified Mach-O; no source text becomes an executable."""
+        """Seal a verified Mach-O using fixed host tooling; never execute its code."""
         if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _-]{0,63}', name):
             raise WorkspaceError('invalid_app_name')
         with self._lock:
             if self._running:
                 raise WorkspaceError('workspace_busy')
             payload = self._check_artifact('build/app')
+            if not Path('/usr/bin/codesign').is_file() or not os.access('/usr/bin/codesign', os.X_OK):
+                raise WorkspaceError('missing_codesign')
             relative = 'build/' + name + '.app'
             binary = relative + '/Contents/MacOS/' + name
             info = relative + '/Contents/Info.plist'
+            resources = relative + '/Contents/_CodeSignature/CodeResources'
             app_root = self.root / relative
             if app_root.exists() or app_root.is_symlink():
-                if app_root.is_symlink() or not app_root.is_dir():
-                    raise WorkspaceError('unsafe_path')
-                allowed_dirs = {relative, relative + '/Contents', relative + '/Contents/MacOS'}
-                for directory, dirs, names in os.walk(app_root, followlinks=False):
-                    for child in dirs + names:
-                        candidate = Path(directory) / child
-                        candidate_path = candidate.relative_to(self.root).as_posix()
-                        if candidate.is_symlink() or candidate_path not in allowed_dirs | {binary, info}:
-                            raise WorkspaceError('unverified_app_content')
-                        if candidate_path in (binary, info):
-                            self._check_artifact(candidate_path)
+                self._check_app(relative, retired=True)
             plist = plistlib.dumps({'CFBundleName': name, 'CFBundleDisplayName': name,
                 'CFBundleExecutable': name, 'CFBundleIdentifier': 'org.earendel.project.' +
                     _digest(json.dumps([str(self.root), name], separators=(',', ':')).encode())[:16],
                 'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0',
                 'LSMinimumSystemVersion': '11.0', 'NSHighResolutionCapable': True})
-            self._atomic(binary, payload, internal=True, mode=0o755)
-            self._atomic(info, plist, internal=True, mode=0o644)
-            self._record_artifact(binary)
-            self._verified[info] = {'path': info, 'bytes': len(plist), 'sha256': _digest(plist),
-                                    'kind': 'artifact', 'executable': False}
-            self._packaged_app = {'executable': binary, 'info': info}
-            rows = [dict(self._verified[path]) for path in (binary, info)]
+            private = self.root / '.earendel-tmp' / ('package-' + uuid.uuid4().hex)
+            self._mkdir(private.relative_to(self.root).as_posix())
+            staged = private / (name + '.app')
+            staged_relative = staged.relative_to(self.root).as_posix()
+            backup = private / 'previous.app'
+            try:
+                self._atomic(staged_relative + '/Contents/MacOS/' + name, payload, internal=True, mode=0o755)
+                self._atomic(staged_relative + '/Contents/Info.plist', plist, internal=True, mode=0o644)
+                environment = {'PATH': '/usr/bin:/bin', 'HOME': str(private), 'TMPDIR': str(private)}
+                for argv in (['/usr/bin/codesign', '--force', '--sign', '-', str(staged)],
+                             ['/usr/bin/codesign', '--verify', '--strict', str(staged)]):
+                    result = subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                            timeout=15, env=environment)
+                    if result.returncode != 0:
+                        raise WorkspaceError('app_signing_failed')
+                sealed = {}
+                for final, local, mode in ((binary, staged_relative + '/Contents/MacOS/' + name, 0o755),
+                        (info, staged_relative + '/Contents/Info.plist', 0o644),
+                        (resources, staged_relative + '/Contents/_CodeSignature/CodeResources', 0o644)):
+                    content = self._bytes(local, internal=True, limit=MAX_ARCHIVE_BYTES)
+                    if final == binary and content[:4] not in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xca\xfe\xba\xbe'):
+                        raise WorkspaceError('invalid_executable')
+                    os.chmod(self.root / local, mode, follow_symlinks=False)
+                    sealed[final] = {'path': final, 'bytes': len(content), 'sha256': _digest(content),
+                                     'kind': 'artifact', 'executable': mode == 0o755, 'mode': mode}
+                if self._check_artifact('build/app') != payload:
+                    raise WorkspaceError('artifact_changed')
+                if app_root.exists():
+                    self._check_app(relative, retired=True)
+                    os.rename(app_root, backup)
+                try:
+                    os.rename(staged, app_root)
+                except OSError:
+                    if backup.exists():
+                        os.rename(backup, app_root)
+                    raise
+                self._verified.update(sealed)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise WorkspaceError('app_signing_failed') from exc
+            finally:
+                shutil.rmtree(private, ignore_errors=True)
+            self._packaged_app = {'executable': binary, 'info': info, 'path': relative,
+                                  'build_sha256': _digest(payload)}
+            rows = [dict(self._verified[path]) for path in (binary, info, resources)]
             digest = _digest(json.dumps(rows, sort_keys=True, separators=(',', ':')).encode())
             return {'path': relative, 'executable': binary, 'bytes': sum(row['bytes'] for row in rows),
                     'sha256': digest, 'files': rows}
@@ -726,7 +783,7 @@ class Workspace:
                     break
             after = {row['path']: row['sha256'] for row in self._sources()}
             if any(after.get(name) != digest for name, digest in before.items()):
-                self._verified.clear()
+                self._invalidate_artifacts()
                 return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
             if result['ok']:
                 for relative in produced:
