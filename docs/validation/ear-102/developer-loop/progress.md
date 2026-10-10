@@ -369,3 +369,25 @@ The explicit campaign driver additionally stores generation failures using
 allowlisted plan-error/metric metadata in exclusive0600 files (commit0c081f5).
 Raw output, reasoning and source are not included in these additional records;
 the original exception identity and cancellation behavior are preserved.
+
+Frozen77fb641 receives a separate Diagnostic Repair DEV cloned from the081c8aa
+native-Stop build. All60 mapped resources match current source; the unchanged
+compiled Swift fixture retains only isolated port/auth/prepared-setup differences.
+Bundled jobs40/40 and transport15/15 pass, followed by full host-source368/368
+(47.467s) and external-source/current-Resources368/368 (52.809s), both controlled
+by bundledPython3.12 with bytecode disabled. These are not fullPython3.14 runs.
+Three JS entrypoints, SwiftChatPolicyCheck and14 shell syntax checks pass.
+All464 tracked source/harness files,60 mapped resources and1732 sealed DEV files
+remain unchanged before/after native use and tests; deep/strict ad-hoc seal passes.
+Evidence:/tmp/earendel-ear102-developer-20261010/validation-77fb641-full-bundled/summary.json.
+
+Fresh native Medium U01r2 is running on this frozen candidate with think:false,
+empty application sources and the original prompt. No outcome is inherited from
+the recovered game or prior attempts. A read-only11194-byte source snapshot
+(SHA25659a71f67f182a5b9e16fe7a60acb5f2de09274c287faca311ba0e85e7b26cb77)
+raises behavioral concerns: body reconstructed from head/length/direction rather
+than actual segment history, wall wrapping versus its own death test, and food
+placement before committing the next occupied head. These are static deductions
+from an intermediate proposal, not native behavior proof or a completed result.
+Evidence:output/ear-102/developer-loop/native-medium-u01-r2/evidence.json and
+/tmp/earendel-ear102-developer-20261010/native-medium-u01r2-read-audit/snapshot.json.
