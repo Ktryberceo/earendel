@@ -43,6 +43,7 @@ cp scripts/frontend_prototype.py "${APP}/Contents/Resources/frontend_prototype.p
 cp scripts/developer_intent.py "${APP}/Contents/Resources/developer_intent.py"
 cp scripts/developer_workspace.py "${APP}/Contents/Resources/developer_workspace.py"
 cp scripts/developer_jobs.py "${APP}/Contents/Resources/developer_jobs.py"
+cp scripts/developer_review.py "${APP}/Contents/Resources/developer_review.py"
 cp scripts/developer_runtime.py "${APP}/Contents/Resources/developer_runtime.py"
 cp -R scripts/developer-support "${APP}/Contents/Resources/developer-support"
 cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
@@ -98,6 +99,7 @@ required=(
   developer_intent.py
   developer_workspace.py
   developer_jobs.py
+  developer_review.py
   developer_runtime.py
   developer-support/earendel_macos.rs
   backup.sh

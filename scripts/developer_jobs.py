@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import time
 import unicodedata
+from developer_review import build_review_messages, review_schema, validate_review
 
 MAX_ROUNDS = 12
 GENERATION_LIMIT_S = 420
@@ -109,6 +110,8 @@ host_support.path already exists and is read-only: MUST NOT include it in files
 or edits. Including it rejects the whole batch before any application write.
 Match the exact supplied callback signatures, including their return types.
 Implement the actual application logic, rendering, keyboard controls and behavior tests.
+Path-dependent behavior needs real ordered history, never reconstruction from position+count.
+Derive Eq/Copy only if every field supports it: floats lack Eq; Vec lacks Copy.
 Do not replace a graphical Rust application with HTML or a terminal program.
 Canvas drawing/render requires the native GUI callback with an AppKit context.
 Never invoke drawing or render from CLI unit tests. Test actual logic/tick/key
@@ -542,11 +545,14 @@ def plan_schema_for_messages(messages):
 
 
 async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
-                        model_default_thinking=False):
+                        model_default_thinking=False, response_profile='implement'):
     """Selected local model; only a complete done:true stream can yield a plan."""
     if type(model_default_thinking) is not bool:
         raise ValueError('invalid_generation_settings')
-    request = json.dumps({'model': model, 'messages': messages, 'format': plan_schema_for_messages(messages),
+    if response_profile not in ('implement', 'review'):
+        raise ValueError('invalid_response_profile')
+    schema = review_schema(PLAN_SCHEMA) if response_profile == 'review' else plan_schema_for_messages(messages)
+    request = json.dumps({'model': model, 'messages': messages, 'format': schema,
         'stream': True, 'think': None if model_default_thinking else False,
         'options': {'temperature': 0, 'num_ctx': 32768}}, ensure_ascii=False).encode()
     writer = None
@@ -648,6 +654,8 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
             except (ValueError, UnicodeError, RecursionError):
                 raise _invalid_plan('$', 'invalid_json') from None
             plan = validate_plan(value)
+            if response_profile == 'review':
+                validate_review(plan, validator=validate_plan)
             return plan, snapshot()
     except TimeoutError:
         error = TimeoutError('local_model_timeout')
@@ -673,10 +681,19 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
                 pass
 
 
+async def generate_review(model, messages, timeout=GENERATION_LIMIT_S, port=11434):
+    """Independent no-action static reviewer, using the same owned transport."""
+    return await generate_plan(model, messages, timeout=timeout, port=port,
+                               model_default_thinking=False, response_profile='review')
+
+
 class DeveloperJob:
-    def __init__(self, workspace, contract, model, generator=generate_plan, notify=None, prepared_support=None):
+    def __init__(self, workspace, contract, model, generator=generate_plan, notify=None, prepared_support=None,
+                 reviewer=generate_review):
         self.workspace, self.contract, self.model = workspace, contract, model
         self.generator, self.notify = generator, notify
+        self.reviewer = reviewer
+        self.review_report, self.review_status = None, 'not_started'
         self.cancel = asyncio.Event()
         self.started = time.monotonic()
         self.deadline = self.started + min(contract.get('limit_s', 900), 900)
@@ -750,7 +767,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
             raise TimeoutError('developer_deadline')
         return remaining
 
-    def context(self):
+    def source_snapshot(self):
         snapshot = {}
         for entry in self.workspace.list_files():
             path = entry['path'] if isinstance(entry, dict) else entry
@@ -762,6 +779,65 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     raise ValueError('host_support_changed')
                 continue
             snapshot[path] = self.workspace.read_file(path)
+        return snapshot
+
+    def review_messages(self):
+        # Bind both immutable prepared bytes and the authoritative host SDK
+        # version; the API description alone never certifies that identity.
+        if self.support:
+            original = (Path(__file__).parent / 'developer-support' / 'earendel_macos.rs').read_bytes()
+            if hashlib.sha256(original).hexdigest() != self.support['source_sha256']:
+                raise ValueError('host_support_changed')
+        return build_review_messages(self.contract['request'], self.contract['runtime'],
+                                     self.contract['role'], self.source_snapshot(), self.support)
+
+    def current_review(self):
+        if self.review_report is None:
+            return None
+        current = json.loads(self.review_messages()[1]['content'])
+        if current['review_fingerprint'] != self.review_report['review_fingerprint']:
+            self.review_report, self.review_status = None, 'not_started'
+            return None
+        return self.review_report
+
+    async def generation(self, generator, messages):
+        remaining = self.remaining()
+        if remaining <= 1:
+            raise TimeoutError('developer_deadline')
+        generation_timeout = min(GENERATION_LIMIT_S, remaining - 1)
+        try:
+            async with asyncio.timeout(remaining):
+                result = await generator(self.model, messages, timeout=generation_timeout)
+        except TimeoutError as error:
+            if generation_timeout < GENERATION_LIMIT_S:
+                limited = TimeoutError('developer_deadline')
+                limited.metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))
+                raise limited from error
+            raise
+        self.remaining()
+        return result
+
+    async def review(self, step):
+        self.review_status = 'pending'
+        messages = self.review_messages()
+        captured = json.loads(messages[1]['content'])
+        await self.phase('Progetto: eseguo una review statica del comportamento.')
+        plan, metrics = await self.generation(self.reviewer, messages)
+        verdict = validate_review(plan, validator=validate_plan)
+        actual = json.loads(self.review_messages()[1]['content'])
+        if actual['review_fingerprint'] != captured['review_fingerprint']:
+            raise ValueError('review_source_changed')
+        self.review_report = {**verdict, 'model': self.model,
+            **{key: captured[key] for key in ('review_fingerprint', 'source_fingerprint', 'request_sha256')},
+            'summary_sha256': hashlib.sha256(verdict['summary'].encode()).hexdigest()}
+        self.review_status = 'completed' if verdict['finish'] else 'concern'
+        self.history.append({'step': step, 'phase': 'review', 'scope': 'model_static_review',
+                             **self.review_report, 'metrics': metrics})
+        return verdict['finish']
+
+    def context(self):
+        snapshot = self.source_snapshot()
+        report = self.current_review()
         # Only this job's observed consecutive source failures count. A resume
         # receipt supplies feedback, not a fabricated history of rejected edits.
         missing_streak = 0
@@ -795,7 +871,11 @@ This immutable prepared tool contains no game logic or application tests.'''}
             # Preserve all source/brief/API bytes. Only diagnostics become more
             # compact, with raw hashes and explicit omitted-cause/byte counts.
             diagnostic_caps += [(cap, 1024) for cap in (4096, 2048, 1024, 512, 256)]
-        for summary_cap, cap in diagnostic_caps:
+        # Try the established diagnostic reductions first. Only if every one
+        # overflows, avoid duplicating the full late directive in required_action.
+        attempts = [(False, summary_cap, cap) for summary_cap, cap in diagnostic_caps]
+        attempts += [(True, summary_cap, cap) for summary_cap, cap in diagnostic_caps]
+        for compact_action, summary_cap, cap in attempts:
             compiler_errors = (rust_error_summary(self.feedback, self.workspace.root, summary_cap)
                                if rust else None)
             feedback, seen_outputs = [], set()
@@ -851,6 +931,21 @@ This immutable prepared tool contains no game logic or application tests.'''}
             if failed:
                 action += (' Compare expected/actual results and fixtures with the requested '
                            'behavior before changing logic; preserve correct behavior and meaningful tests.')
+            model_review = None
+            concern = report is not None and not report['finish']
+            if concern:
+                action = ('Build/test results below are real; the separate model static reviewer '
+                          'raised the source-bound concern below, not an executed test failure. '
+                          'Compare its claimed traces with the actual code and original request; '
+                          'the reviewer may be mistaken. Repair concrete behavior defects and add '
+                          'meaningful regression assertions without discarding correct logic or tests. '
+                          + action)
+                model_review = dict(report)
+                raw = model_review['summary'].encode()
+                if len(raw) > cap:
+                    model_review['summary'] = (raw[:cap//2] + b'\n[review excerpt; middle omitted]\n'
+                                               + raw[-cap//2:]).decode('utf-8', 'replace')
+                    model_review['summary_omitted_bytes'] = len(raw) - cap
             # Keep the unchanged project as a stable prefix for local inference.
             # Preserve every source byte; current errors and task remain recent.
             context = json.dumps({'host_support': self.support, **example,
@@ -859,8 +954,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 'role': self.contract['role'], 'source': snapshot,
                 'source_sha256': {path: hashlib.sha256(text.encode()).hexdigest() for path, text in snapshot.items()},
                 'iteration': 1 + max((row.get('step', 0) for row in self.history), default=0),
-                'task_phase': 'repair' if failed else 'implement' if not feedback else 'verify', **strategy,
-                'required_action': action, 'compiler_errors': compiler_errors, 'last_feedback': feedback,
+                'task_phase': 'repair' if failed or concern else 'implement' if not feedback else 'verify', **strategy,
+                'required_action': 'Follow current_task below.' if compact_action else action,
+                'compiler_errors': compiler_errors, 'last_feedback': feedback,
+                **({'model_review': model_review} if concern else {}),
                 'current_task': action}, ensure_ascii=False)
             messages = [{'role': 'system', 'content': INSTRUCTION}, {'role': 'user', 'content': context}]
             if len(json.dumps(messages, ensure_ascii=False).encode()) <= CONTEXT_BYTES:
@@ -885,24 +982,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 self.remaining()
                 await self.phase('Progetto: genero le modifiche.' if step == 1 else 'Progetto: correggo e verifico.')
                 try:
-                    remaining = self.remaining()
-                    if remaining <= 1:
-                        raise TimeoutError('developer_deadline')
-                    generation_timeout = min(GENERATION_LIMIT_S, remaining - 1)
-                    # The transport owns its generation timeout and records safe
-                    # stream metrics. An identical outer timer would cancel it
-                    # before it can report those observations. Keep the outer
-                    # guard for the whole job (including injected generators).
-                    try:
-                        async with asyncio.timeout(remaining):
-                            plan, metrics = await self.generator(self.model, self.context(), timeout=generation_timeout)
-                    except TimeoutError as error:
-                        if generation_timeout < GENERATION_LIMIT_S:
-                            limited = TimeoutError('developer_deadline')
-                            limited.metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))
-                            raise limited from error
-                        raise
-                    self.remaining()
+                    plan, metrics = await self.generation(self.generator, self.context())
                     validate_plan(plan)
                 except ValueError as error:
                     if str(error) in ('project_context_too_large', 'host_support_changed'):
@@ -925,6 +1005,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     self.history.append({'step': step, 'phase': 'source', 'ok': False, 'reason': str(error), **detail})
                     continue
                 self.feedback = []
+                self.current_review()  # A changed path/byte/request/SDK invalidates the previous report.
                 await self.phase('Progetto: eseguo build e test.')
                 checks = plan['checks'] + self.mandatory_checks()
                 checked = set()
@@ -945,25 +1026,41 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     if self.cancel.is_set() or result.get('cancelled'):
                         raise asyncio.CancelledError()
                 if plan['finish'] and checks and all(x.get('ok') for x in self.feedback):
+                    if not await self.review(step):
+                        continue
                     self.remaining()
                     if self.contract['runtime'] == 'rust' and self.contract.get('needs_launch'):
                         self.workspace.package_app()
                     await self.phase('Progetto: verifico gli artefatti.')
                     self.remaining()
+                    if self.current_review() is None:
+                        raise ValueError('review_source_changed')
                     payload = self.workspace.export_zip()
                     self.remaining()
+                    if self.current_review() is None:
+                        raise ValueError('review_source_changed')
                     return {'ok': True, 'payload': payload, 'name': 'progetto.zip',
                         'sha256': hashlib.sha256(payload).hexdigest(), 'bytes': len(payload),
                         'history': self.history,
+                        'model_review': self.review_report,
                         'host_support': self.support,
                         'launch_observed': False, 'desktop_saved': False}
-            return {'ok': False, 'reason': 'correction_limit', 'history': self.history}
+            return {'ok': False, 'reason': 'correction_limit', 'history': self.history,
+                    'review_status': self.review_status, 'model_review': self.review_report}
         except asyncio.CancelledError:
+            if self.review_status == 'pending':
+                self.review_status = 'incomplete'
             self.cancel.set()
             raise
         except (TimeoutError, OSError, ValueError) as error:
+            review_incomplete = self.review_status == 'pending'
+            if review_incomplete:
+                self.review_status = 'incomplete'
             reason = str(error) or ('developer_deadline' if time.monotonic() >= self.deadline
                                    else 'local_model_timeout')
             metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))
-            self.history.append({'phase': 'failure', 'ok': False, 'reason': reason, 'metrics': metrics})
-            return {'ok': False, 'reason': reason, 'metrics': metrics, 'history': self.history}
+            self.history.append({'phase': 'failure', 'ok': False, 'reason': reason, 'metrics': metrics,
+                                 **({'plan_error': error.plan_error} if hasattr(error, 'plan_error') else {}),
+                                 **({'scope': 'model_static_review'} if review_incomplete else {})})
+            return {'ok': False, 'reason': reason, 'metrics': metrics, 'history': self.history,
+                    'review_status': self.review_status, 'model_review': self.review_report}

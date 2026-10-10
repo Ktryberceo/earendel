@@ -15,6 +15,8 @@
 - Close the owned native task activity only after process/upload cleanup, an idle authenticated chat and acknowledged completion; automatic-failure closure and first source-only recovery pass in the separate DEV.
 - Report bounded precise overlap and literal-edit failures; retain real compiler/tests and request complete-file repairs after repeated missing literals. Keep independent behavior and native game acceptance separate from model-authored tests.
 - Clarify actual GUI key/tick ordering and require relevant event-order and finite-capacity checks; this adds runtime facts and generic guidance, with effectiveness still subject to independent model/native proof.
+- Review generated behavior separately before export with a read-only model report bound to the current source/request/support. Preserve actual check results during repair and reject stale/incomplete reviews; model review is separate from behavioral/native acceptance.
+- Avoid repeating the full repair directive when a complete-source context exceeds its existing guard; retain the directive at the end, all source/request/API bytes and unchanged job deadlines.
 - Keep graphical Snake, native Desktop save and full Frontend/Backend acceptance open. This implementation is in an isolated development worktree; distributed 0.1.21 remains unchanged.
 
 ## Unreleased — EAR-102 first frontend increment

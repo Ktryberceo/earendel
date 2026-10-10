@@ -16,7 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from developer_intent import developer_request
-from developer_jobs import DeveloperJob, generate_plan
+from developer_jobs import DeveloperJob, generate_plan, generate_review
 from developer_workspace import Workspace
 
 CASES = {
@@ -25,7 +25,7 @@ CASES = {
 }
 
 
-def record_generation_failure(directory, attempt, error):
+def record_generation_failure(directory, attempt, error, *, prefix='invalid-'):
     """Retain only transport/validator metadata; logging cannot replace its error."""
     metrics = getattr(error, 'metrics', {})
     detail = getattr(error, 'plan_error', None)
@@ -39,7 +39,7 @@ def record_generation_failure(directory, attempt, error):
         value['plan_error'] = {key: detail[key] for key in ('field', 'reason', 'allowed', 'limits') if key in detail}
     try:
         payload = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
-        target = directory / ('invalid-' + str(attempt) + '.json')
+        target = directory / (prefix + str(attempt) + '.json')
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, 'wb') as output:
             output.write(payload)
@@ -62,7 +62,7 @@ async def main():
         raise SystemExit('Use a new output directory; previous attempts are preserved.')
     args.output.mkdir(parents=True, mode=0o700)
     manifest = {name: hashlib.sha256((ROOT / 'scripts' / name).read_bytes()).hexdigest()
-        for name in ('developer_intent.py', 'developer_jobs.py', 'developer_workspace.py',
+        for name in ('developer_intent.py', 'developer_jobs.py', 'developer_workspace.py', 'developer_review.py',
                      'developer-support/earendel_macos.rs')}
     snapshot = args.output / 'source-snapshot'
     snapshot.mkdir(mode=0o700)
@@ -121,6 +121,7 @@ async def main():
     async def notice(text):
         print(json.dumps({'elapsed_s': round(time.monotonic() - started, 3), 'phase': text}), flush=True)
     counter = 0
+    review_counter = 0
     async def generator(model, messages, timeout):
         nonlocal counter
         counter += 1
@@ -137,9 +138,24 @@ async def main():
         after.write_text(json.dumps({'plan': plan, 'metrics': metrics}, ensure_ascii=False, indent=2))
         after.chmod(0o600)
         return plan, metrics
+    async def reviewer(model, messages, timeout):
+        nonlocal review_counter
+        review_counter += 1
+        before = args.output / ('review-input-' + str(review_counter) + '.json')
+        before.write_text(json.dumps(messages, ensure_ascii=False, indent=2))
+        before.chmod(0o600)
+        try:
+            plan, metrics = await generate_review(model, messages, timeout=timeout)
+        except (Exception, asyncio.CancelledError) as error:
+            record_generation_failure(args.output, review_counter, error, prefix='invalid-review-')
+            raise
+        after = args.output / ('review-' + str(review_counter) + '.json')
+        after.write_text(json.dumps({'plan': plan, 'metrics': metrics}, ensure_ascii=False, indent=2))
+        after.chmod(0o600)
+        return plan, metrics
     started = time.monotonic()
     job = DeveloperJob(workspace, contract, args.model, notify=notice, generator=generator,
-                       prepared_support=prepared_support)
+                       prepared_support=prepared_support, reviewer=reviewer)
     job.feedback = initial_feedback
     task = asyncio.create_task(job.run())
     event_loop = asyncio.get_running_loop()
@@ -156,6 +172,9 @@ async def main():
     evidence = {'case': args.case, 'model': args.model, 'request_sha256': contract['request_sha256'],
         'generation_settings': {'think': None if args.model_default_thinking else False,
                                 'temperature': 0, 'num_ctx': 32768},
+        'review_settings': {'think': False, 'temperature': 0, 'num_ctx': 32768,
+                            'scope': 'separate_read_only_model_static_review',
+                            'acceptance_verified': False, 'execution_observed': False},
         'source_modules': manifest, 'resumed_failed_campaign': resumed,
         'admission': admission, 'elapsed_s': round(time.monotonic() - started, 3), 'result': result,
         'native_graphical_proof': False, 'desktop_save_proof': False}

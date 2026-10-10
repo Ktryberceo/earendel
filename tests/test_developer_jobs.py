@@ -16,6 +16,11 @@ from developer_intent import developer_request
 from developer_workspace import Workspace
 
 
+async def approving_reviewer(model, messages, timeout):
+    # Explicit no-inference reviewer fixture for historical actor/check proofs.
+    return {'files': [], 'checks': [], 'finish': True, 'summary': 'Fixture static review completed.'}, {}
+
+
 def contract():
     return developer_request({'user_message': 'Costruiscimi un progetto Rust compilabile e giocabile su macOS.'})
 
@@ -49,7 +54,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory) / 'project')
             brief = {**contract(), 'needs_launch': False}
-            result = await DeveloperJob(workspace, brief, 'fixture', generator=generator).run()
+            result = await DeveloperJob(workspace, brief, 'fixture', generator=generator, reviewer=approving_reviewer).run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(len(contexts), 2)
             self.assertEqual(contexts[1]['task_phase'], 'repair')
@@ -98,7 +103,7 @@ fn main() -> Result<(), String> {
                     self.assertIn('Create the missing', context['current_task'])
                     self.assertNotIn('do not repeat', context['current_task'])
                 return {'files': files, 'checks': [], 'finish': True, 'summary': 'fixture'}, {}
-            job = DeveloperJob(workspace, contract(), 'fixture', generator=generator)
+            job = DeveloperJob(workspace, contract(), 'fixture', generator=generator, reviewer=approving_reviewer)
             result = await job.run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(len(contexts), 2)
@@ -160,7 +165,7 @@ fn main() -> Result<(), String> {
                 else:
                     files = [{'path': 'main.rs', 'content': source}]
                 return {'files': files, 'checks': [], 'finish': True, 'summary': 'fixture'}, {}
-            result = await DeveloperJob(workspace, contract(), 'fixture', generator=generator).run()
+            result = await DeveloperJob(workspace, contract(), 'fixture', generator=generator, reviewer=approving_reviewer).run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(len(contexts), 5)
             checked = [row for row in result['history'] if row['phase'] == 'check']
@@ -262,7 +267,7 @@ fn main() -> Result<(), String> {
             workspace = Workspace(Path(directory) / 'project')
             admission = await workspace.admission()
             self.assertTrue(admission['ok'], admission)
-            job = DeveloperJob(workspace, contract(), 'fixture-model', generator=generator)
+            job = DeveloperJob(workspace, contract(), 'fixture-model', generator=generator, reviewer=approving_reviewer)
             result = await job.run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(len(contexts), 2)
@@ -310,7 +315,7 @@ fn main() -> Result<(), String> {
                     'finish': True, 'summary': 'Tests passed'}, {}
         with tempfile.TemporaryDirectory() as directory:
             result = await DeveloperJob(Workspace(Path(directory) / 'project'), contract(),
-                                        'fixture', generator=generator).run()
+                                        'fixture', generator=generator, reviewer=approving_reviewer).run()
             self.assertFalse(result['ok'])
             self.assertNotIn('payload', result)
             self.assertTrue(any(item.get('reason') == 'no_tests_executed' for item in result['history']))
@@ -333,7 +338,7 @@ fn main() -> Result<(), String> {
             return {'files': files, 'checks': [], 'finish': True, 'summary': 'done'}, {}
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory) / 'project')
-            job = DeveloperJob(workspace, contract(), 'fixture', generator=generator)
+            job = DeveloperJob(workspace, contract(), 'fixture', generator=generator, reviewer=approving_reviewer)
             result = await job.run()
             self.assertFalse(result['ok'])
             self.assertNotIn('earendel_macos.rs', contexts[0]['source'])
@@ -358,7 +363,7 @@ fn main() -> Result<(), String> {
                             job.cancel.set()
                         else:
                             job.deadline = 0
-                job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator, notify=notice)
+                job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator, notify=notice, reviewer=approving_reviewer)
                 if stopped:
                     with self.assertRaises(asyncio.CancelledError):
                         await job.run()
@@ -614,7 +619,7 @@ fn main() -> Result<(), String> {
             error.metrics = {'firstcontent_ms': 12, 'outputbytes': 400, 'thinkingbytes': 0}
             raise error
         with tempfile.TemporaryDirectory() as directory:
-            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator)
+            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator, reviewer=approving_reviewer)
             result = await job.run()
             self.assertFalse(result['ok'])
             self.assertEqual(result['reason'], 'local_model_timeout')
@@ -628,7 +633,7 @@ fn main() -> Result<(), String> {
             dispatched.append(True)
             await asyncio.Event().wait()
         with tempfile.TemporaryDirectory() as directory:
-            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator)
+            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator, reviewer=approving_reviewer)
             job.deadline = __import__('time').monotonic() + 1.1
             result = await job.run()
             self.assertEqual(result['reason'], 'developer_deadline')
@@ -1034,7 +1039,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             workspace = Workspace(Path(directory) / 'project')
             with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
                 result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
-                                            'fixture', generator=generator).run()
+                                            'fixture', generator=generator, reviewer=approving_reviewer).run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(write.call_count, 2)
             checked = [row for row in result['history'] if row['phase'] == 'check']
@@ -1205,7 +1210,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             workspace.write_file('main.rs', 'fn main() {}')
             async def generator(*args, **kwargs):
                 return self.plan([self.edit('main.rs', 'stale source', 'fn main()', 'fn fixed()')]), {}
-            job = DeveloperJob(workspace, contract(), 'fixture', generator=generator)
+            job = DeveloperJob(workspace, contract(), 'fixture', generator=generator, reviewer=approving_reviewer)
             with patch('developer_jobs.MAX_ROUNDS', 2), patch.object(workspace, 'run', AsyncMock()) as run:
                 result = await job.run()
             run.assert_not_awaited()
@@ -1228,7 +1233,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             return self.plan([edit]), {}
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory) / 'project')
-            result = await DeveloperJob(workspace, contract(), 'fixture', generator=generator).run()
+            result = await DeveloperJob(workspace, contract(), 'fixture', generator=generator, reviewer=approving_reviewer).run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(len(contexts), 2)
             self.assertEqual(contexts[1]['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
@@ -1298,7 +1303,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 return self.plan(files=[{'path': 'main.rs', 'content': source.replace(block, repaired)}]), {}
             with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
                 result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
-                                            'fixture', generator=generator).run()
+                                            'fixture', generator=generator, reviewer=approving_reviewer).run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(len(contexts), 4)
             self.assertEqual(write.call_count, 2)
@@ -1363,7 +1368,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 return self.plan([self.edit('main.rs', source, block, repaired)]), {}
             with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
                 result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
-                                            'fixture', generator=generator).run()
+                                            'fixture', generator=generator, reviewer=approving_reviewer).run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(len(contexts), 3)
             self.assertEqual(write.call_count, 2)
@@ -1419,7 +1424,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 return self.plan([self.edit('main.rs', source, 'missing_value()', '3')]), {}
             with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
                 result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
-                                            'fixture', generator=generator).run()
+                                            'fixture', generator=generator, reviewer=approving_reviewer).run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(len(contexts), 5)
             self.assertEqual(write.call_count, 2)
@@ -1457,7 +1462,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 return self.plan(), {}
             with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
                 result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
-                                            'fixture', generator=generator).run()
+                                            'fixture', generator=generator, reviewer=approving_reviewer).run()
             self.assertTrue(result['ok'], result)
             self.assertEqual(write.call_count, 1)
             checked = [row for row in result['history'] if row['phase'] == 'check']
@@ -1474,7 +1479,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             error.metrics = {'outputbytes': 123, 'firstcontent_ms': 10}
             raise error
         with tempfile.TemporaryDirectory() as directory:
-            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator)
+            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator, reviewer=approving_reviewer)
             job.deadline = __import__('time').monotonic() + 5
             result = await job.run()
         self.assertGreater(observed[0], 3)
@@ -1490,7 +1495,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             async def generator(model, messages, timeout):
                 return await generate_plan(model, messages, timeout=timeout, port=port)
             with tempfile.TemporaryDirectory() as directory:
-                job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), MODEL, generator=generator)
+                job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), MODEL, generator=generator, reviewer=approving_reviewer)
                 job.deadline = __import__('time').monotonic() + 1.2
                 result = await job.run()
             await asyncio.wait_for(closed.wait(), 2)
@@ -1502,7 +1507,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
     async def test_less_than_cleanup_reserve_never_dispatches_another_generation(self):
         generator = AsyncMock()
         with tempfile.TemporaryDirectory() as directory:
-            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator)
+            job = DeveloperJob(Workspace(Path(directory) / 'project'), contract(), 'fixture', generator=generator, reviewer=approving_reviewer)
             job.deadline = __import__('time').monotonic() + 0.5
             result = await job.run()
         generator.assert_not_awaited()

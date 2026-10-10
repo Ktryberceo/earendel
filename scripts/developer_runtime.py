@@ -70,6 +70,20 @@ def support_receipt(value):
     return {key: value[key] for key in ('path', 'source_sha256', 'workspace_sha256')}
 
 
+def review_receipt(job):
+    """Current job evidence only; never inherited from a caller/ancestor receipt."""
+    value = getattr(job, 'review_report', None)
+    hashes = ('review_fingerprint', 'source_fingerprint', 'request_sha256', 'summary_sha256')
+    if (not isinstance(value, dict) or value.get('state') != 'model_review_completed'
+            or type(value.get('finish')) is not bool
+            or any(not isinstance(value.get(key), str) or not re.fullmatch(r'[0-9a-f]{64}', value[key]) for key in hashes)
+            or value.get('acceptance_verified') is not False or value.get('execution_observed') is not False
+            or not isinstance(value.get('model'), str) or len(value['model']) > 128):
+        return None
+    return {key: value[key] for key in ('state', 'finish', 'model', *hashes,
+                                       'acceptance_verified', 'execution_observed')}
+
+
 def project_continuation(text):
     intent = normalize_developer_intent(text)
     continuation = re.match(r'(?:puoi\s+|per favore\s+)?(?:ok|s[iì]|vai|procedi|continua|metti|salva|compila|avvia|esegui|lancia|modific\w*|aggiorn\w*|corregg\w*|ripar\w*|aggiung\w*)\b', intent, re.I)
@@ -87,6 +101,9 @@ def job_receipt(turn, identity, state, **extra):
     support = support_receipt(getattr(job, 'support', None)) or support_receipt(turn.get('developer_host_support'))
     if support:
         value['host_support'] = support
+    review = review_receipt(job)
+    if review:
+        value['model_review'] = review
     return value
 
 
@@ -370,6 +387,12 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                 'local_model_timeout': 'La generazione locale non è terminata entro il tempo disponibile. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
                 'developer_deadline': 'Il lavoro sul progetto ha raggiunto il limite di tempo totale. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
             }.get(reason, 'Il progetto non ha superato build e test. I sorgenti e gli errori sono conservati; nessun eseguibile verificato.')
+            if result.get('review_status') in ('pending', 'incomplete') or reason.startswith('review_'):
+                text = ('La review statica del comportamento non è stata completata o non corrisponde più ai sorgenti. '
+                        'I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.')
+            elif result.get('review_status') == 'concern':
+                text = ('La review statica del modello ha segnalato un possibile difetto non risolto. '
+                        'I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.')
             await terminal_message(loop, turn, text)
             turn.update(outcome='fallita', phase='fallita', notice=text, settled=True)
             return
@@ -381,6 +404,8 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             raise asyncio.CancelledError()
         text = ('Progetto creato: sorgenti, build e test verificati. Usa Scarica per salvarlo sul Mac. '
                 'L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.')
+        if review_receipt(job):
+            text += ' La review statica del modello è completata; non certifica l’accettazione comportamentale o nativa.'
         async with asyncio.timeout(publication_remaining(turn)):
             ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'], text,
                                            files=[card], guard=turn, file_event=True)

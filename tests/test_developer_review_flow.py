@@ -1,0 +1,325 @@
+"""Candidate reviewer lifecycle using in-memory files and explicit check fixtures."""
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+import sys
+import time
+import threading
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from developer_jobs import DeveloperJob, GENERATION_LIMIT_S
+from developer_runtime import job_receipt, review_receipt
+import developer_runtime as runtime
+from developer_workspace import Workspace
+
+
+def plan(source=None, **extra):
+    return {'files': [] if source is None else [{'path': 'main.rs', 'content': source}],
+            'checks': [], 'finish': True, 'summary': 'fixture plan', **extra}
+
+
+def verdict(finish=True, summary='Observed two coherent state transitions.', **extra):
+    return {'files': [], 'checks': [], 'finish': finish, 'summary': summary, **extra}
+
+
+def contract():
+    return {'request': 'Implement a local counter with coherent ordered event history.',
+            'runtime': 'rust', 'role': 'development', 'needs_launch': False, 'limit_s': 900}
+
+
+class MemoryWorkspace:
+    """No compiler or application is run; PASS is explicit fixture feedback."""
+    root = Path('/owned-fixture/project')
+    def __init__(self):
+        self.files, self.checks, self.exports, self.packages = {}, [], 0, 0
+        self._lock, self._running = threading.RLock(), False
+    def list_files(self):
+        return [{'path': p, 'bytes': len(self.files[p].encode())} for p in sorted(self.files)]
+    def _parts(self, path):
+        return Workspace._parts(None, path)
+    def read_file(self, path):
+        return self.files[path]
+    def write_file(self, path, text):
+        self.files[path] = text
+    def rollback_file(self, path):
+        self.files.pop(path, None)
+    def prerequisites(self):
+        return {'tools': {}, 'scope': 'unit fixture'}
+    async def run(self, profile, path, **kwargs):
+        self.checks.append((profile, path, self.files['main.rs']))
+        return {'ok': True, 'exit_code': 0, 'stdout': 'running 1 tests\ntest fixture ... ok', 'stderr': ''}
+    def export_zip(self):
+        self.exports += 1
+        return json.dumps(self.files, sort_keys=True).encode()
+    def package_app(self):
+        self.packages += 1
+
+
+class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_first_pass_cannot_export_until_independent_reviewer_completes(self):
+        workspace = MemoryWorkspace()
+        entered, release = asyncio.Event(), asyncio.Event()
+        actor_calls = []
+        async def actor(*args, **kwargs):
+            actor_calls.append(args)
+            return plan('fn main() {}'), {}
+        async def reviewer(model, messages, timeout):
+            self.assertEqual(messages[0]['role'], 'system')
+            captured = json.loads(messages[1]['content'])
+            self.assertEqual(captured['source'], {'main.rs': 'fn main() {}'})
+            self.assertNotIn('last_feedback', captured)
+            self.assertLessEqual(timeout, GENERATION_LIMIT_S)
+            entered.set()
+            await release.wait()
+            return verdict(), {'outputbytes': 100}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        task = asyncio.create_task(job.run())
+        await asyncio.wait_for(entered.wait(), 1)
+        self.assertEqual(len(workspace.checks), 2)
+        self.assertTrue(all(row['ok'] for row in job.feedback))
+        self.assertEqual(workspace.exports, 0)
+        self.assertEqual(job.review_status, 'pending')
+        release.set()
+        result = await task
+        self.assertTrue(result['ok'])
+        self.assertEqual(workspace.exports, 1)
+        self.assertEqual(len(actor_calls), 1)  # No additional actor confirmation.
+        self.assertEqual(result['model_review']['state'], 'model_review_completed')
+        self.assertFalse(result['model_review']['acceptance_verified'])
+        self.assertFalse(result['launch_observed'])
+
+    async def test_reviewer_concern_preserves_check_pass_then_actual_repair_gets_new_review(self):
+        workspace = MemoryWorkspace()
+        contexts, reviews = [], []
+        async def actor(model, messages, timeout):
+            data = json.loads(messages[1]['content']); contexts.append(data)
+            if len(contexts) == 1:
+                return plan('fn value()->i32{0}\nfn main(){}'), {}
+            self.assertTrue(all(row['ok'] for row in data['last_feedback']))
+            self.assertEqual(data['task_phase'], 'repair')
+            self.assertEqual(data['model_review']['state'], 'model_review_completed')
+            self.assertFalse(data['model_review']['finish'])
+            self.assertEqual(data['source']['main.rs'], 'fn value()->i32{0}\nfn main(){}')
+            return plan('fn value()->i32{1}\nfn main(){}'), {}
+        async def reviewer(model, messages, timeout):
+            data = json.loads(messages[1]['content']); reviews.append(data)
+            if len(reviews) == 1:
+                return verdict(False, 'main.rs value returns0; increment should yield1.'), {}
+            self.assertEqual(data['source']['main.rs'], 'fn value()->i32{1}\nfn main(){}')
+            return verdict(), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertTrue(result['ok'])
+        self.assertEqual(len(workspace.checks), 4)
+        self.assertNotEqual(reviews[0]['review_fingerprint'], reviews[1]['review_fingerprint'])
+        self.assertTrue(all(row['ok'] for row in result['history'] if row['phase'] == 'check'))
+        reports = [row for row in result['history'] if row['phase'] == 'review']
+        self.assertEqual([row['finish'] for row in reports], [False, True])
+        self.assertEqual(workspace.exports, 1)
+
+    async def test_changes_during_review_invalidate_response_before_any_export(self):
+        for change in ('bytes', 'path', 'request', 'sdk_api', 'sdk_bytes'):
+            with self.subTest(change=change):
+                workspace = MemoryWorkspace()
+                async def actor(*args, **kwargs): return plan('fn main() {}'), {}
+                job = None
+                async def reviewer(*args, **kwargs):
+                    if change == 'bytes': workspace.files['main.rs'] += ' '
+                    elif change == 'path': workspace.files['added.rs'] = '// new source'
+                    elif change == 'request': job.contract['request'] += ' and reset'
+                    elif change == 'sdk_api': job.support['api'] += ' changed'
+                    else: workspace.files['earendel_macos.rs'] += ' '
+                    return verdict(), {}
+                job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+                if change.startswith('sdk'):
+                    original = (Path(__file__).resolve().parents[1] / 'scripts/developer-support/earendel_macos.rs').read_bytes()
+                    seed = original.split(b'#[cfg(test)]\nmod tests {', 1)[0].decode()
+                    workspace.files['earendel_macos.rs'] = seed
+                    job.support = {'path': 'earendel_macos.rs', 'source_sha256': hashlib.sha256(original).hexdigest(),
+                                   'workspace_sha256': hashlib.sha256(seed.encode()).hexdigest(), 'api': 'known API'}
+                result = await job.run()
+                self.assertFalse(result['ok'])
+                self.assertIn(result['reason'], ('review_source_changed', 'host_support_changed'))
+                self.assertEqual(workspace.exports, 0)
+                self.assertNotIn('payload', result)
+                self.assertEqual(result['review_status'], 'incomplete')
+
+    async def test_reviewer_actions_and_unmotivated_failure_never_write_or_run(self):
+        for bad in (verdict(files=[{'path': 'injected.rs', 'content': 'forbidden'}]),
+                    verdict(checks=[{'profile': 'rust_test', 'path': 'main.rs'}]),
+                    verdict(edits=[{'path': 'main.rs', 'before_sha256': 'a'*64, 'old': 'fn', 'new': 'bad'}]),
+                    verdict(False, ' '), verdict(True, ' ')):
+            with self.subTest(bad=bad):
+                workspace = MemoryWorkspace()
+                async def actor(*args, **kwargs): return plan('fn main() {}'), {}
+                async def reviewer(*args, **kwargs): return bad, {}
+                result = await DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer).run()
+                self.assertFalse(result['ok'])
+                self.assertEqual(workspace.files, {'main.rs': 'fn main() {}'})
+                self.assertEqual(len(workspace.checks), 2)
+                self.assertEqual(workspace.exports, 0)
+
+    async def test_caller_and_old_history_cannot_approve_new_snapshot(self):
+        workspace = MemoryWorkspace()
+        calls = []
+        async def actor(*args, **kwargs): return plan('fn main() {}'), {}
+        async def reviewer(*args, **kwargs):
+            calls.append(1)
+            return verdict(False, 'Cannot establish requested behavior.'), {}
+        body = {**contract(), 'model_review': {'finish': True, 'state': 'model_review_completed'}}
+        job = DeveloperJob(workspace, body, 'fixture', generator=actor, reviewer=reviewer)
+        job.history = [{'phase': 'review', 'finish': True, 'state': 'model_review_completed'}]
+        job.feedback = [{'profile': 'rust_build', 'ok': True}, {'profile': 'rust_test', 'ok': True}]
+        with patch('developer_jobs.MAX_ROUNDS', 1): result = await job.run()
+        self.assertEqual(calls, [1])
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['review_status'], 'concern')
+        self.assertEqual(workspace.exports, 0)
+
+    async def test_large_report_is_bound_and_excerpted_without_truncating_source(self):
+        workspace = MemoryWorkspace()
+        source = '// complete material\n' + 'x' * 18000
+        summary = '😀' * 2000
+        contexts = []
+        async def actor(model, messages, timeout):
+            data = json.loads(messages[1]['content']); contexts.append(data)
+            if len(contexts) == 1: return plan(source), {}
+            self.assertEqual(data['source']['main.rs'], source)
+            report = data['model_review']
+            self.assertGreater(report['summary_omitted_bytes'], 0)
+            self.assertEqual(report['summary_sha256'], hashlib.sha256(summary.encode()).hexdigest())
+            self.assertTrue(all(row['ok'] for row in data['last_feedback']))
+            return plan(), {}
+        async def reviewer(*args, **kwargs): return verdict(False, summary), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        with patch('developer_jobs.MAX_ROUNDS', 2): result = await job.run()
+        self.assertFalse(result['ok'])
+        self.assertEqual(job.review_report['summary'], summary)
+        self.assertEqual(workspace.files['main.rs'], source)
+        self.assertEqual(workspace.exports, 0)
+
+    async def test_outer_owner_deadline_cancels_reviewer_ignoring_inner_timeout(self):
+        workspace = MemoryWorkspace()
+        closed = asyncio.Event()
+        async def actor(*args, **kwargs): return plan('fn main() {}'), {}
+        async def reviewer(*args, **kwargs):
+            try: await asyncio.sleep(2)
+            finally: closed.set()
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        job.deadline = time.monotonic() + 1.02
+        result = await job.run()
+        self.assertEqual(result['reason'], 'developer_deadline')
+        self.assertEqual(result['review_status'], 'incomplete')
+        self.assertTrue(closed.is_set())
+        self.assertEqual(workspace.exports, 0)
+
+    def test_context_floor_uses_compact_reference_preserving_complete_late_action(self):
+        workspace = MemoryWorkspace()
+        source = '// material\n' + 'x' * 20800
+        workspace.files['main.rs'] = source
+        job = DeveloperJob(workspace, contract(), 'fixture')
+        job.feedback = [{'profile': 'rust_build', 'path': 'main.rs', 'ok': False,
+                         'stderr': 'error[E0277]: cause\n --> main.rs:1:2\n'}]
+        messages = job.context(); data = json.loads(messages[1]['content'])
+        self.assertLess(len(data['required_action']), len(data['current_task']))
+        self.assertEqual(data['source'], {'main.rs': source})
+        self.assertEqual(data['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
+        self.assertEqual(data['request'], job.contract['request'])
+        self.assertEqual(list(data)[-1], 'current_task')
+        self.assertIn('FAILED', data['current_task'])
+        self.assertEqual(data['last_feedback'][0]['ok'], False)
+        smaller = MemoryWorkspace(); smaller.files['main.rs'] = source[:100]
+        smaller_job = DeveloperJob(smaller, contract(), 'fixture'); smaller_job.feedback = job.feedback
+        normal = json.loads(smaller_job.context()[1]['content'])
+        self.assertEqual(normal['required_action'], normal['current_task'])
+        smaller.files['main.rs'] = source + 'x' * 10000
+        with self.assertRaisesRegex(ValueError, 'project_context_too_large'):
+            smaller_job.context()
+
+    async def test_stop_during_review_closes_owned_coroutine_and_never_exports(self):
+        workspace = MemoryWorkspace()
+        entered, closed = asyncio.Event(), asyncio.Event()
+        async def actor(*args, **kwargs): return plan('fn main() {}'), {}
+        async def reviewer(*args, **kwargs):
+            entered.set()
+            try: await asyncio.Event().wait()
+            finally: closed.set()
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        task = asyncio.create_task(job.run())
+        await asyncio.wait_for(entered.wait(), 1)
+        job.cancel.set(); task.cancel()
+        with self.assertRaises(asyncio.CancelledError): await task
+        self.assertTrue(closed.is_set())
+        self.assertEqual(job.review_status, 'incomplete')
+        self.assertEqual(workspace.exports, 0)
+
+    async def test_review_deadline_clamp_and_partial_metrics_are_preserved(self):
+        workspace = MemoryWorkspace()
+        observed = []
+        async def actor(*args, **kwargs): return plan('fn main() {}'), {}
+        async def reviewer(model, messages, timeout):
+            observed.append(timeout)
+            error = TimeoutError('local_model_timeout'); error.metrics = {'outputbytes': 23}
+            raise error
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        job.deadline = time.monotonic() + 4
+        result = await job.run()
+        self.assertGreater(observed[0], 2)
+        self.assertLessEqual(observed[0], 3)
+        self.assertEqual(result['reason'], 'developer_deadline')
+        self.assertEqual(result['metrics']['outputbytes'], 23)
+        self.assertEqual(result['review_status'], 'incomplete')
+        self.assertEqual(result['history'][-1]['scope'], 'model_static_review')
+        self.assertEqual(workspace.exports, 0)
+
+    async def test_change_after_review_before_export_invalidates_approval(self):
+        workspace = MemoryWorkspace()
+        async def actor(*args, **kwargs): return plan('fn main() {}'), {}
+        async def reviewer(*args, **kwargs): return verdict(), {}
+        async def notify(phase):
+            if phase == 'Progetto: verifico gli artefatti.': workspace.files['main.rs'] += ' '
+        result = await DeveloperJob(workspace, contract(), 'fixture', generator=actor,
+                                    reviewer=reviewer, notify=notify).run()
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['reason'], 'review_source_changed')
+        self.assertEqual(workspace.exports, 0)
+
+    async def test_receipt_uses_current_job_review_only_and_does_not_copy_caller_approval(self):
+        workspace = MemoryWorkspace()
+        async def actor(*args, **kwargs): return plan('fn main() {}'), {}
+        async def reviewer(*args, **kwargs): return verdict(), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        await job.run()
+        turn = {'chat_id': 'owned', 'developer_job': job}
+        receipt = job_receipt(turn, {'model': 'fixture'}, 'verified_build')
+        self.assertEqual(receipt['model_review']['state'], 'model_review_completed')
+        self.assertNotIn('summary', receipt['model_review'])
+        self.assertFalse(receipt['model_review']['acceptance_verified'])
+        self.assertNotIn('model_review', job_receipt({'chat_id': 'owned', 'developer_model_review': receipt['model_review']}, {}, 'running'))
+        job.review_report['review_fingerprint'] = 'forged'
+        self.assertIsNone(review_receipt(job))
+
+    async def test_runtime_review_failure_is_truthful_has_no_attachment_and_finishes_lifecycle(self):
+        import test_developer_runtime as fixtures
+        helper = fixtures.Boundaries()
+        for state, reason in (('incomplete', 'local_model_timeout'), ('concern', 'correction_limit')):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                loop, turn, workspace, job = helper.job_fixture()
+                job.run.return_value = {'ok': False, 'reason': reason, 'review_status': state, 'history': []}
+                with patch.object(runtime, 'DeveloperJob', return_value=job), \
+                     patch.object(runtime, 'upload', AsyncMock()) as upload:
+                    await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, Path(directory)/'record.json', {})
+                text = loop.declare_message.await_args.args[3]
+                self.assertIn('review statica', text)
+                self.assertNotIn('non ha superato build e test', text)
+                self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+                upload.assert_not_awaited()
+                self.assertTrue(turn['stopped_event'].is_set())
+                self.assertTrue(turn['stop_ok'])
+
+
+if __name__ == '__main__': unittest.main()

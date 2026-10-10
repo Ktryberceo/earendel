@@ -932,3 +932,44 @@ critic-repair-context-audit/summary.json. Specialist integrates this fallback on
 when needed, alongside separate read-only review and bundle/revision inclusion;
 frozen DEV/listener remain unchanged. All direct pilot CLIs are closed before
 local regression tests. No model-global setting, budget or oracle change.
+
+
+Independent source-only audit of final raw-critic repair1b3dc2fd keeps all
+original oracle hashes/conditions; only names/types/API/score10=onepickup adapted.
+Own18 tests retain16 PASS/two failed incoherent fixtures. Independent6/6 PASS
+verifies actual Vec history, growth/food and retained/vacating-tail collision.
+Rapid oracle FAIL: Right→Up→Left before tick loses first validUp and continues
+Right. Full400 distinct cells, terminal preservation and R/reset/nextmovement
+PASS in0.025459s, exit0; PID=PGID54720 reaped/groupempty/privateTmpempty.
+Actual model two failed fixtures request GameOver for next(9,10), absent from
+their body; other model tail tests also target a free cell, not the actual tail.
+These explanations do not excuse actual rapid-input failure. No source/oracle
+repair, export/native/overall acceptance; report and exact hashes:
+/tmp/earendel-ear102-developer-20261010/critic-repair-round2-audit/report.md.
+
+
+Candidate separate review/context implementation passes429/429 host tests
+in49.013s on Python3.12-B, owned files unchanged during the full run. After
+adding the reviewer to the existing bundle/revision assertion, routing, JS3,
+Swift ChatPolicy compile/check and shell14 pass. Candidate source/module revision
+are retained in /tmp/earendel-ear102-developer-20261010/review-candidate-host/.
+The first JS invocation used an incorrect extension and failed before its test;
+correct existing .cjs commands all pass, with failed invocation log preserved.
+
+Reviewer transport enforces empty actions and nonempty rationale; current source
+paths/bytes, original request and SDK version bind every report. Stop/deadline/
+stale source/context invalidate publication; concerns remain model claims and
+actual compiler checks remain unchanged. No extra actor confirmation after a
+valid same-source review. Evaluator now retains review inputs/responses/failures
+and snapshots developer_review.py. Build/setup/revision include the module.
+Full original source14996/SDK6c1/request74f237/API and complete late action fit
+27576bytes (27618 with prior experimental metadata) under unchanged27648guard,
+proved without inference/application execution. Full source evidence:
+/tmp/earendel-ear102-developer-20261010/critic-repair-context-candidate-audit/summary.json.
+
+Owned Event94 DEV is quit through native UI after idle queues are observed.
+App process absent, all1732 files match its seal and deep-strict codesign passes
+after quit; owned listener stays running unchanged pending qualified successor.
+Evidence:native-event-capacity-startup/event94-final-after-quit-seal.json.
+New clean-commit external-bundle qualification is next within D01; no new native
+model efficacy, accepted game, distribution or D02/D03 completion claimed.
