@@ -259,6 +259,87 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
         self.make_test_source('self.assertTrue(True)')
         self.assertTrue((await self.workspace.run('python_test'))['ok'])
 
+    async def test_stop_observed_real_rustc_group_then_first_build_test_export_succeeds(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        # Bounded, ordinary compiler work: no recursion, large allocation or dependencies.
+        functions = ''.join(f'#[inline(never)]fn f{i}(v:u64)->u64{{v.rotate_left(7).wrapping_add({i})}}\n'
+                            for i in range(1000))
+        calls = ''.join(f'v=f{i}(v);' for i in range(1000))
+        heavy = functions + 'fn main(){let mut v=1u64;' + calls + 'println!("{}",v);}'
+        self.assertLess(len(heavy.encode()), MAX_FILE_BYTES)
+        self.workspace.write_file('main.rs', heavy)
+        self.assertTrue((await self.workspace.admission())['ok'])
+        cancel = asyncio.Event()
+        started = asyncio.Event()
+        actual_spawn = asyncio.create_subprocess_exec
+        compiler = None
+        async def observe_spawn(*argv, **kwargs):
+            nonlocal compiler
+            process = await actual_spawn(*argv, **kwargs)
+            if self.workspace._tools['rustc'] in argv and str(self.workspace.root / 'main.rs') in argv:
+                compiler = process
+                started.set()
+            return process
+        # Observation wraps the real process API; no fake compiler/argv/process/result.
+        asyncio.create_subprocess_exec = observe_spawn
+        task = asyncio.create_task(self.workspace.run('rust_build', timeout=30, cancel_event=cancel))
+        observed = []
+        descendants = []
+        try:
+            await asyncio.wait_for(started.wait(), 15)
+            for _ in range(100):
+                row = subprocess.run(['/bin/ps', '-p', str(compiler.pid), '-o', 'pid=,ppid=,pgid=,comm='],
+                                     capture_output=True, timeout=2).stdout.decode().strip().split(None, 3)
+                if len(row) == 4 and Path(row[3]).name == 'rustc':
+                    observed = [int(row[0]), int(row[1]), int(row[2]), Path(row[3]).name]
+                    break
+                if task.done(): break
+                await asyncio.sleep(.005)
+            self.assertTrue(observed, 'real rustc process must be observed before Stop')
+            self.assertEqual(observed[0], compiler.pid)
+            self.assertEqual(observed[2], compiler.pid)
+            children = subprocess.run(['/usr/bin/pgrep', '-P', str(compiler.pid)], capture_output=True, timeout=2)
+            self.assertIn(children.returncode, (0, 1))
+            for child in children.stdout.decode().split():
+                row = subprocess.run(['/bin/ps', '-p', child, '-o', 'pid=,pgid=,comm='],
+                                     capture_output=True, timeout=2).stdout.decode().strip().split(None, 2)
+                if len(row) == 3:
+                    descendants.append([int(row[0]), int(row[1]), Path(row[2]).name])
+            cancel.set()
+            result = await asyncio.wait_for(task, 10)
+        finally:
+            cancel.set()
+            asyncio.create_subprocess_exec = actual_spawn
+            if not task.done():
+                await asyncio.wait_for(task, 10)
+        self.assertTrue(result['cancelled'], result)
+        self.assertFalse(result['ok'], result)
+        self.assertFalse(result['timed_out'], result)
+        self.assertFalse(any(row['kind'] == 'artifact' for row in result['artifacts']))
+        self.assertEqual(self.workspace._verified, {})
+        with self.assertRaises(ProcessLookupError): os.kill(compiler.pid, 0)
+        for _ in range(100):
+            group = subprocess.run(['/usr/bin/pgrep', '-g', str(compiler.pid)], capture_output=True, timeout=2)
+            if group.returncode == 1: break
+            self.assertEqual(group.returncode, 0)
+            await asyncio.sleep(.02)
+        self.assertEqual(group.returncode, 1, 'owned compiler process group must be empty')
+        self.assertEqual(self.workspace.read_file('main.rs'), heavy)
+        self.assertEqual(list((self.root / '.earendel-tmp').iterdir()), [])
+        small = 'fn main(){println!("first recovery");}\n#[test] fn actual(){assert_eq!(2+2,4);}'
+        self.workspace.write_file('main.rs', small)
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        self.assertTrue((await self.workspace.run('rust_test'))['ok'])
+        with zipfile.ZipFile(io.BytesIO(self.workspace.export_zip())) as archive:
+            self.assertEqual(archive.read('main.rs').decode(), small)
+            self.assertEqual(hashlib.sha256(archive.read('build/app')).hexdigest(),
+                             self.workspace._verified['build/app']['sha256'])
+            self.assertEqual((archive.getinfo('build/app').external_attr >> 16) & 0o777, 0o755)
+        print('COMPILER_STOP_EVIDENCE ' + json.dumps({'observed': observed, 'descendants': descendants,
+              'cancelled': result['cancelled'], 'exit_code': result['exit_code'], 'group_empty': True,
+              'source_bytes': len(heavy.encode()), 'following_build_test_zip': True}))
+
     async def test_session_escape_is_denied_by_real_runtime_policy(self):
         self.make_test_source('import subprocess,sys,errno\n'
             'with self.assertRaises(OSError) as denied: subprocess.Popen([sys.executable,"-I","-B","-c","import time;time.sleep(60)"],start_new_session=True)\n'
