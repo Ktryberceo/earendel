@@ -228,7 +228,7 @@ def validate_plan(value):
     return value
 
 
-def apply_plan_changes(workspace, plan, support=None):
+def apply_plan_changes(workspace, plan, support=None, require_source_change=False):
     """Preflight exact replacements, then commit using the existing guarded writer."""
     from developer_workspace import MAX_FILE_BYTES, MAX_FILES, MAX_SOURCE_BYTES
     validate_plan(plan)
@@ -284,6 +284,13 @@ def apply_plan_changes(workspace, plan, support=None):
             sizes[path] = size
         if len(sizes) > MAX_FILES or sum(sizes.values()) > MAX_SOURCE_BYTES:
             raise ValueError('source_limit')
+        # Validate the entire batch first, including hashes and immutable paths.
+        # Identical writes are not repairs and must not invalidate artifacts or
+        # create rollback versions merely by repeating the existing source.
+        changes = [(path, content) for path, content in changes
+                   if path not in existing_case.values() or workspace.read_file(path) != content]
+        if require_source_change and not changes:
+            raise ValueError('source_change_required')
         written = []
         try:
             for path, content in changes:
@@ -716,11 +723,14 @@ This immutable prepared tool contains no game logic or application tests.'''}
                       'Retain the original requested behavior and all existing unrelated files.' if failed else
                       'Implement the original requested application and real behavior tests.' if not feedback else
                       'All previous checks passed. Complete the requested behavior and request final verification.')
+            if any(item.get('reason') == 'source_change_required' for item in feedback):
+                action = 'Checks remain failed; submit an actual source repair addressing the observed errors. ' + action
             # Failed attempts previously opened with the original creation brief
             # and buried diagnostics/API after the full source. Preserve every
             # source byte, but put the current repair task and observed failures
             # before it, and repeat only the task instruction at the end.
-            context = json.dumps({'task_phase': 'repair' if failed else 'implement' if not feedback else 'verify',
+            context = json.dumps({'iteration': 1 + max((row.get('step', 0) for row in self.history), default=0),
+                'task_phase': 'repair' if failed else 'implement' if not feedback else 'verify',
                 'required_action': action, 'compiler_errors': compiler_errors, 'last_feedback': feedback,
                 'host_support': self.support, **example, 'prerequisites': self.workspace.prerequisites(),
                 'request': self.contract['request'], 'runtime': self.contract['runtime'],
@@ -780,7 +790,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     continue
                 self.history.append({'step': step, 'phase': 'generation', 'metrics': metrics})
                 try:
-                    apply_plan_changes(self.workspace, plan, self.support)
+                    failed_checks = any('profile' in row and not row.get('ok') for row in self.feedback)
+                    apply_plan_changes(self.workspace, plan, self.support,
+                                       require_source_change=failed_checks)
                 except (OSError, ValueError) as error:
                     retained_checks = [row for row in self.feedback if 'profile' in row]
                     self.feedback = [*retained_checks, {'ok': False, 'reason': str(error)}]

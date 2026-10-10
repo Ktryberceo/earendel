@@ -869,6 +869,90 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
                 self.assertIn('build/Progetto.app/Contents/MacOS/Progetto', archive.namelist())
 
+    async def test_failed_real_checks_reject_empty_and_identical_repairs_until_actual_edit(self):
+        source = ('fn value()->i32 { missing_value() }\nfn main(){println!("{}",value());}\n'
+                  '#[test] fn actual_value(){assert_eq!(value(),3);}')
+        contexts = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            async def generator(model, messages, timeout):
+                context = json.loads(messages[1]['content'])
+                contexts.append(context)
+                turn = len(contexts)
+                self.assertEqual(context['iteration'], turn)
+                if turn == 1:
+                    return self.plan(files=[{'path': 'main.rs', 'content': source}]), {}
+                checks = [row for row in context['last_feedback'] if 'profile' in row]
+                self.assertEqual([row['profile'] for row in checks], ['rust_build', 'rust_test'])
+                self.assertTrue(all(not row['ok'] for row in checks))
+                self.assertEqual(workspace.read_file('main.rs'), source)
+                self.assertEqual(context['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
+                self.assertIn('missing_value', json.dumps(context['compiler_errors']))
+                self.assertEqual([(row['path'], row['kind']) for row in workspace.artifacts()],
+                                 [('main.rs', 'source')])
+                if turn > 2:
+                    self.assertEqual(context['last_feedback'][:2], contexts[1]['last_feedback'])
+                    rejected = [row for row in context['last_feedback'] if 'profile' not in row]
+                    self.assertEqual(rejected, [{'ok': False, 'reason': 'source_change_required',
+                                                 'stdout': '', 'stderr': ''}])
+                    self.assertIn('Checks remain failed; submit an actual source repair', context['required_action'])
+                if turn == 2:
+                    return self.plan(), {}
+                if turn == 3:
+                    return self.plan(files=[{'path': 'main.rs', 'content': source}]), {}
+                if turn == 4:
+                    return self.plan([self.edit('main.rs', source, 'missing_value()', 'missing_value()')]), {}
+                self.assertEqual(turn, 5)
+                return self.plan([self.edit('main.rs', source, 'missing_value()', '3')]), {}
+            with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
+                result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
+                                            'fixture', generator=generator).run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(len(contexts), 5)
+            self.assertEqual(write.call_count, 2)
+            self.assertEqual(workspace.read_file('main.rs'), source.replace('missing_value()', '3'))
+            checked = [row for row in result['history'] if row['phase'] == 'check']
+            self.assertEqual([(row['step'], row['ok']) for row in checked],
+                             [(1, False), (1, False), (5, True), (5, True)])
+            self.assertIn('actual_value ... ok', checked[-1]['stdout'])
+            rejected = [row for row in result['history'] if row['phase'] == 'source']
+            self.assertEqual([(row['step'], row['reason']) for row in rejected],
+                             [(2, 'source_change_required'), (3, 'source_change_required'),
+                              (4, 'source_change_required')])
+            with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
+                self.assertEqual(archive.read('main.rs').decode(), workspace.read_file('main.rs'))
+                self.assertIn('build/app', archive.namelist())
+
+    async def test_unchanged_sources_after_real_passing_checks_can_request_final_verification(self):
+        source = ('fn value()->i32 { 3 }\nfn main(){println!("{}",value());}\n'
+                  '#[test] fn actual_value(){assert_eq!(value(),3);}')
+        contexts = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            async def generator(model, messages, timeout):
+                context = json.loads(messages[1]['content'])
+                contexts.append(context)
+                turn = len(contexts)
+                self.assertEqual(context['iteration'], turn)
+                if turn == 1:
+                    return {**self.plan(files=[{'path': 'main.rs', 'content': source}]), 'finish': False}, {}
+                self.assertEqual(context['task_phase'], 'verify')
+                self.assertTrue(all(row['ok'] for row in context['last_feedback']))
+                if turn == 2:
+                    return {**self.plan(files=[{'path': 'main.rs', 'content': source}]), 'finish': False}, {}
+                self.assertEqual(turn, 3)
+                return self.plan(), {}
+            with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
+                result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
+                                            'fixture', generator=generator).run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(write.call_count, 1)
+            checked = [row for row in result['history'] if row['phase'] == 'check']
+            self.assertEqual([row['step'] for row in checked], [1, 1, 2, 2, 3, 3])
+            self.assertTrue(all(row['ok'] for row in checked))
+            self.assertFalse(any(row['phase'] == 'source' for row in result['history']))
+            self.assertIn('payload', result)
+
     async def test_clamped_generation_timeout_reserves_cleanup_and_preserves_partial_metrics(self):
         observed = []
         async def generator(*args, **kwargs):
