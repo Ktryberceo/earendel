@@ -834,3 +834,20 @@ it does not register in native queues. Input provenance55a83c0d and future-run
 calibration-provenance.json retain the distinction. No native success or prior
 artifact acceptance is inherited; efficacy remains pending. Shared/owned queues
 are empty before dispatch; EventCapacity94 remains sealed and open, unchanged.
+
+
+Explicit U01r4 default-thinking semantic review exits0 with local_model_timeout
+after420.009s: zero content,15686 thinking bytes/hash04e2ab12 only, no accepted
+plan or source change and no new artifact. Originale04cd547 is preserved.
+No semantic review completion or production policy change is claimed.
+Root prepares an explicit low-thinking request adapter based on the exact existing
+generate_plan function: only request think:null/default becomes think:low.
+Provider metadata from existing local /api/show declares low supported for
+qwen3.8:27b; the pilot rejects any other model. Same review wrapper, original
+request/source/actual PASS feedback, strict schema, guards and420/900s budgets
+are retained. The unmodified driver's think:null metadata describes its explicit
+flag; actual request think:low and exact transport hashes are separately recorded
+in semantic-review-wrapper.json, with this discrepancy disclosed.
+After CLI88989 exits and all shared/owned queues are empty, root starts only
+CLI79621/new medium-native-u01-r4-thinking-review-low-r1-run. No concurrent
+inference, native-success inheritance, DEV hotpatch or global setting change.
