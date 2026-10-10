@@ -54,3 +54,21 @@ hashes are rejected before writing. Combined output limits apply and each file
 is written once under the existing rollback. Failed checks require an actual
 source difference; an empty or identical repair cannot trigger repeated checks
 or claim completion. Successful unchanged verification still reruns checks.
+
+Rejected literal edits expose only bounded safe path/global index, exact source-
+version match and occurrence count capped at2: zero is missing,2 means ambiguous.
+They reveal no old/new/source contents. Actual failed build/test feedback survives
+these rejections. After at least two consecutive observed missing-literal source
+failures, with no intervening check/source progress, the host requests complete
+application files and narrows sampling to a nonempty-files branch. Validation,
+atomic writes, immutable tools, limits and actual mandatory checks remain intact.
+A copied continuation does not invent a failure streak. Repair guidance compares
+test fixtures/expected results with requested behavior; correcting an incoherent
+test does not substitute for independent behavior or native acceptance.
+
+The model context preserves complete admitted sources and the original brief/API.
+Stable support/prerequisites/brief/runtime/source fields precede changing
+iteration/repair diagnostics; the actionable task stays last. This enables a
+prospective prefix-reuse measurement without dropping errors or changing model
+settings, lifecycle budgets or acceptance. Performance is an observed metric,
+never inferred from prompt ordering alone.

@@ -12,6 +12,8 @@
 - Reject empty or byte-identical source repairs after failed checks; preserve actual compiler feedback and supply a host-derived iteration. Successful unchanged verification still reruns mandatory checks.
 - Restrict Python/Node test network access to internal host-owned TCP listener leases; deny network by default and revoke owned leases on Stop. Actual frontend/backend API integration remains open.
 - Bind native task/chat Stop requests to the originating window. Native cancellation and the first source-only recovery request pass in the separate DEV; exact .rs export and Cancel/Desktop Save are observed.
+- Close the owned native task activity only after process/upload cleanup, an idle authenticated chat and acknowledged completion; automatic-failure closure and first source-only recovery pass in the separate DEV.
+- Report bounded precise overlap and literal-edit failures; retain real compiler/tests and request complete-file repairs after repeated missing literals. Keep independent behavior and native game acceptance separate from model-authored tests.
 - Keep graphical Snake, native Desktop save and full Frontend/Backend acceptance open. This implementation is in an isolated development worktree; distributed 0.1.21 remains unchanged.
 
 ## Unreleased — EAR-102 first frontend increment

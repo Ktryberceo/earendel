@@ -594,3 +594,37 @@ without inheriting native/game/artifact success. The existing evaluation driver
 now retains the last actual source/plan rejection after the last failed checks
 instead of dropping it during continuation. No error indices are invented for the
 old native attempt, whose metadata predates this repair.
+
+The copied native-U02 repairr1 FAILS without an artifact and is cancelled by root
+at664.972s after6 complete generations. Plan1 replaces main.rs and repairs two
+incorrect tests; build passes,10/11 tests pass, but the self-collision fixture
+still enters the vacating tail. Plan2 adds a growth block and method closure
+ahead of the existing growth block, introducing an unexpected closing delimiter
+atline149(source711c716d). Plans3–6 all bind the correct currentSHA but their old
+literal omits the actual extra brace, so edit_source_missing rejects every batch
+before writing. Root SIGINT targets only the identified owned CLI PID31813 and
+cleanup completes; partial generation metadata, sources and root-cancellation.json
+are retained. This is not deadline/PASS, a fresh request or native acceptance.
+Original native source48d63f1b and the six fixed independent tests are unchanged.
+The prospective repair supplies exact safe edit diagnostics and changes strategy
+after consecutive nonexistent-literal proposals, rather than repeating that
+failed campaign. Whole-file proposals retain every existing authority/size/
+mandatory-build/test/no-op guard. No source or test outcome is fabricated.
+
+Commit1ea367c adds missing/ambiguous-edit diagnostics bounded to safe global
+index/path, source-version match and literal occurrence count0 or2(capped),
+without contents/hashes. Actual failed checks survive rejections. Only this
+job's observed consecutive missing source failures count; generation events
+are ignored while any check/other failure resets. At>=2, with actual source and
+a failed mandatory check, sampling requests a complete nonempty-files branch.
+Baseline/first missing keep the existing choices; a resume invents no streak.
+Limits/authority/atomic/no-op/mandatory checks remain unchanged. Stable API/brief/
+source fields precede changing iteration/feedback and the repair task remains
+last, retaining all field contents. Generic guidance compares expected/actual
+and fixture with requested behavior without supplying game logic.
+Jobs55+transport16 pass71/71 in21.054s on bundledPython3.12-B: real syntax
+failure→two missing edits/no writes→complete-file repair→build/test/ZIP, precise
+private diagnostics, order/content preservation, schema/reset cases, rollback/
+no-op and actual owned HTTP format. Full source/bundled qualification and
+actual model/native effectiveness/performance remain pending.
+Proof:/tmp/earendel-literal-repair-jobs-transport.log(private0600).
