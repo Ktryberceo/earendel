@@ -427,8 +427,13 @@ class Workspace:
             lines.append('(allow network-outbound (remote ip "localhost:*"))')
         if gui:
             services = ['com.apple.windowserver.active', 'com.apple.windowserver', 'com.apple.cfprefsd.daemon',
-                        'com.apple.cfprefsd.agent', 'com.apple.FontObjectsServer', 'com.apple.fonts']
+                        'com.apple.cfprefsd.agent', 'com.apple.FontObjectsServer', 'com.apple.fonts',
+                        'com.apple.coreservices.launchservicesd', 'com.apple.CARenderServer',
+                        'com.apple.windowmanager.server', 'com.apple.tccd.system']
             lines.append('(allow mach-lookup ' + ' '.join('(global-name ' + _quote(s) + ')' for s in services) + ')')
+            # Own AX server registration lets the host inspect this app. Cross-process
+            # AX lookups remain denied, even when host responsibility conveys TCC trust.
+            lines.extend(['(allow mach-register (local-name "com.apple.axserver"))', '(deny appleevent-send)'])
         return '\n'.join(lines)
 
     async def _execute(self, argv, policy, private, timeout, cancel_event=None):

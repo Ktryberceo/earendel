@@ -1,5 +1,6 @@
 """Real host confinement and artifact lifecycle tests; never use inference/services."""
 import asyncio
+import ctypes
 import hashlib
 import io
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import platform
 import plistlib
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -102,6 +104,22 @@ class FileSafety(unittest.TestCase):
     def test_discovery_accepts_only_fixed_tool_names(self):
         for value in ('sh', '/bin/sh', '../rustc', 'rustc --version', ''):
             self.assertIsNone(_tool(value))
+
+    def test_gui_services_do_not_grant_cross_app_access_or_other_profiles(self):
+        private = self.root / '.earendel-tmp/test'
+        gui = self.workspace._policy(private, gui=True)
+        for service in ('com.apple.coreservices.launchservicesd', 'com.apple.CARenderServer',
+                        'com.apple.windowmanager.server', 'com.apple.tccd.system'):
+            self.assertIn('(global-name "' + service + '")', gui)
+            self.assertNotIn(service, self.workspace._policy(private))
+            self.assertNotIn(service, self.workspace._policy(private, compiler=True))
+        self.assertIn('(allow mach-register (local-name "com.apple.axserver"))', gui)
+        self.assertIn('(deny appleevent-send)', gui)
+        self.assertNotIn('(global-name "com.apple.axserver")', gui)
+        self.assertNotIn('com.apple.coreservices.appleevents', gui)
+        self.assertNotIn('com.apple.hiservices-xpcservice', gui)
+        self.assertNotIn('(allow process-info-setcontrol', gui)
+        self.assertNotIn('(allow process-fork)', gui)
 
 
 class ClosedAdmission(unittest.IsolatedAsyncioTestCase):
@@ -449,6 +467,81 @@ test('detached child denied',async()=>{
         with self.assertRaisesRegex(WorkspaceError, 'artifact_changed'):
             again.package_app()
         self.assertEqual(seal.read_bytes(), b'changed retired seal')
+
+    async def test_gui_launchservices_cannot_launch_owned_external_or_readable_canary(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        marker = Path(self.temp.name) / 'owned-ls-marker'
+        canary = Workspace(Path(self.temp.name) / 'owned-canary-build')
+        canary.write_file('main.rs', 'fn main(){std::fs::write(' + json.dumps(str(marker)) + ',b"owned").unwrap();}')
+        self.assertTrue((await canary.run('rust_build'))['ok'])
+        package = canary.package_app('OwnedLSCanary')
+        external = Path(self.temp.name) / 'external/OwnedLSCanary.app'
+        external.parent.mkdir()
+        shutil.copytree(canary.root / package['path'], external)
+        info = external / 'Contents/Info.plist'
+        data = plistlib.loads(info.read_bytes())
+        data['LSBackgroundOnly'] = True  # The positive control never creates UI.
+        info.write_bytes(plistlib.dumps(data))
+        self.assertEqual(subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(external)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode, 0)
+        self.assertEqual(subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(external)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode, 0)
+        readable = self.workspace.root / 'build/OwnedLSCanary.app'
+        shutil.copytree(external, readable)
+        source = r'''use std::ffi::c_void;
+#[link(name="CoreFoundation",kind="framework")] extern "C"{fn CFURLCreateFromFileSystemRepresentation(a:*const c_void,p:*const u8,n:isize,d:bool)->*const c_void;fn CFRelease(o:*const c_void);}
+#[link(name="CoreServices",kind="framework")] extern "C"{fn LSOpenCFURLRef(u:*const c_void,o:*mut *const c_void)->i32;}
+fn main(){for path in TARGETS{unsafe{let u=CFURLCreateFromFileSystemRepresentation(std::ptr::null(),path.as_ptr(),path.len() as isize,true);let mut out=std::ptr::null();println!("LS {}",LSOpenCFURLRef(u,&mut out));if !out.is_null(){CFRelease(out)}CFRelease(u);}}}
+'''.replace('TARGETS', '[' + json.dumps(str(external)) + ',' + json.dumps(str(readable)) + ']')
+        self.workspace.write_file('main.rs', source)
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        self.workspace.package_app('OwnedLSCaller')
+        denied = await self.workspace.run('launch_gui', timeout=15)
+        self.assertTrue(denied['ok'], denied)
+        self.assertEqual(denied['stdout'].splitlines(), ['LS -10661', 'LS -10661'])
+        await asyncio.sleep(.1)
+        self.assertFalse(marker.exists())
+        # Same sealed targets and same LS API must work in the trusted positive control.
+        cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+        ls = ctypes.CDLL('/System/Library/Frameworks/CoreServices.framework/CoreServices')
+        cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool]
+        cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        ls.LSOpenCFURLRef.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        ls.LSOpenCFURLRef.restype = ctypes.c_int32
+        for target in (external, readable):
+            raw = str(target).encode()
+            url = cf.CFURLCreateFromFileSystemRepresentation(None, raw, len(raw), True)
+            launched = ctypes.c_void_p()
+            try:
+                self.assertEqual(ls.LSOpenCFURLRef(url, ctypes.byref(launched)), 0)
+                for _ in range(50):
+                    if marker.exists(): break
+                    await asyncio.sleep(.1)
+                self.assertEqual(marker.read_bytes(), b'owned')
+                marker.unlink()
+            finally:
+                if launched.value: cf.CFRelease(launched)
+                cf.CFRelease(url)
+
+    async def test_generated_code_cannot_rewrite_unlink_or_move_protected_receipt(self):
+        receipt = self.workspace.root / '.earendel/app-seals.json'
+        receipt.write_bytes(b'owned protected receipt')
+        self.workspace.write_file('tests/test_receipt.py', '''import errno,os,pathlib,unittest
+class Receipt(unittest.TestCase):
+ def test_protected(self):
+  path=pathlib.Path('.earendel/app-seals.json')
+  self.assertEqual(path.read_bytes(),b'owned protected receipt')
+  for operation in (lambda:path.write_bytes(b'changed'),lambda:path.unlink(),
+                    lambda:os.rename('.earendel','build/moved-receipts')):
+   with self.assertRaises(OSError) as caught:operation()
+   self.assertIn(caught.exception.errno,(errno.EPERM,errno.EACCES))
+''')
+        result = await self.workspace.run('python_test', 'tests')
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(receipt.read_bytes(), b'owned protected receipt')
+        self.assertFalse((self.root / 'build/moved-receipts').exists())
 
     async def test_receipt_schema_paths_links_and_persistence_failure_are_closed(self):
         if not self.workspace._tools['rustc']:
