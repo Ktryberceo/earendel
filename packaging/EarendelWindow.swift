@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         chat.stopSetup()
+        chat.stopProjects {}
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/stop")!)
         request.httpMethod = "POST"
         request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
@@ -80,6 +81,8 @@ private func installMenus() {
                     action: #selector(ChatWindow.exportRuntimeDiagnostics(_:)), keyEquivalent: "")
     appMenu.items.last?.target = ChatWindow.current
     appMenu.addItem(withTitle: "Verifica Earendel…", action: #selector(ChatWindow.verifyEarendel(_:)), keyEquivalent: "").target = ChatWindow.current
+    appMenu.addItem(withTitle: italian ? "Progetti locali…" : "Local projects…",
+                   action: #selector(ChatWindow.openProjects(_:)), keyEquivalent: "").target = ChatWindow.current
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(NSMenuItem.separator())
@@ -130,6 +133,21 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var heavyReportButton: NSButton?
 
     private let verificationWindow = VerificationWindow()
+    private let developerWindow = DeveloperWindow()
+
+    @objc func openProjects(_ sender: Any?) {
+        guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else { return }
+        Task {
+            let session = await localSession()
+            await MainActor.run {
+                developerWindow.show(token: session?.token ?? "", windowID: windowSessionID)
+            }
+        }
+    }
+
+    func stopProjects(completion: @escaping () -> Void) {
+        developerWindow.stop(completion: completion)
+    }
 
     @objc func verifyEarendel(_ sender: Any?) {
         guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else {

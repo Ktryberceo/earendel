@@ -2,6 +2,9 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Add native local-project selection, bounded atomic source copying with original/secret preservation, account-bound project metadata and an isolated frontend preview. Serve actual local API requests only through a live host-owned listener capability; native preview uses a separate cookie store and no chat bridge. Stop previews before source edits, on window Stop and host shutdown.
+- Check actual JavaScript modules in imported projects instead of requiring a synthetic `main.js` entry. Native UI and complete Frontend/API acceptance remain open; this is development-only progress.
+
 - Route explicit Rust/Frontend/Backend project requests to an authenticated host job with actual source, compiler/test feedback, bounded correction and verified ZIP storage; keep source-only file exports and the accepted HTML prototype route.
 - Add controlled local workspaces, actual macOS sandbox probes, private process environments, runtime child-process denial, cancellation cleanup and compiled Mach-O app packaging. Cargo remains disabled because untrusted build scripts can escape process-group cleanup.
 - Read bounded streamed developer plans with complete-response validation and safe phase metrics; retain timeout observations. Bind follow-up projects and immutable prepared support to authenticated user-branch receipts; preserve old sources. Correct the AppKit activation guard for an already-Regular process.

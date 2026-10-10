@@ -45,6 +45,9 @@ cp scripts/developer_workspace.py "${APP}/Contents/Resources/developer_workspace
 cp scripts/developer_jobs.py "${APP}/Contents/Resources/developer_jobs.py"
 cp scripts/developer_review.py "${APP}/Contents/Resources/developer_review.py"
 cp scripts/developer_runtime.py "${APP}/Contents/Resources/developer_runtime.py"
+cp scripts/developer_projects.py "${APP}/Contents/Resources/developer_projects.py"
+cp scripts/developer_preview.py "${APP}/Contents/Resources/developer_preview.py"
+cp scripts/developer_sessions.py "${APP}/Contents/Resources/developer_sessions.py"
 cp -R scripts/developer-support "${APP}/Contents/Resources/developer-support"
 cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
@@ -82,6 +85,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/ChatPolicy.swift \
   packaging/SetupView.swift \
   packaging/VerificationWindow.swift \
+  packaging/DeveloperWindow.swift \
   packaging/EarendelWindow.swift \
   -framework Cocoa -framework WebKit
 
@@ -101,6 +105,9 @@ required=(
   developer_jobs.py
   developer_review.py
   developer_runtime.py
+  developer_projects.py
+  developer_preview.py
+  developer_sessions.py
   developer-support/earendel_macos.rs
   backup.sh
   backup-common.sh

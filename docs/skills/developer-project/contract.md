@@ -83,3 +83,21 @@ when available capacity is exhausted. This supplies runtime facts and expected
 software behavior, not game logic, application tests or semantic success proof.
 Existing guards, complete sources, SDK bytes, sampling settings and budgets stay
 unchanged; qualify effectiveness through model output and independent/native checks.
+
+
+Existing frontend project selection is native-only and authenticated by a
+separate host0600 key plus account/window, never supplied to the chat or preview.
+Import is an atomic no-overwrite snapshot of explicitly selected bounded UTF-8
+sources with descriptor-based race checks; sensitive/internal/dependency/build
+entries and known binary assets are excluded before content reads, with explicit
+counts/limits. Original source identities and bytes must remain unchanged.
+
+A frontend preview serves an admitted versioned source snapshot on retained
+host-owned paired loopback listeners. Optional API proxy authority is a live
+same-Workspace listener capability, never caller/model URLs or ports. Credentials
+and cookie/redirect response headers are not forwarded. Stop and subsequent
+source writes/checks close the preview first; window cancellation is marked
+before any awaited cleanup so late provider acknowledgements remain cancelled.
+The native renderer uses separate nonpersistent storage, no chat bridge and only
+the exact owned preview origin. An unconnected API must be reported truthfully.
+Node checks cover the actual admitted JS/CJS/MJS files in an existing project.

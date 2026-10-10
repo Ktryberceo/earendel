@@ -23,6 +23,7 @@ import portable_verification as verification
 import heavy_model
 import literal_input
 import developer_runtime
+import developer_sessions
 
 from file_contract import (requested_file, receipts, FILE_FAILURE, file_instruction,
                            SKILL_ID, SKILL_VERSION, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_tool_error,
@@ -51,7 +52,7 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", "developer_intent.py", "developer_workspace.py", "developer_jobs.py", "developer_review.py", "developer_runtime.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", "developer_intent.py", "developer_workspace.py", "developer_jobs.py", "developer_review.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -1125,6 +1126,10 @@ async def stop_window(window_id):
         if task and not task.done() and not task.cancelling() and not turn.get('developer_cleanup'):
             task.cancel()
 
+    # Mark cancellation before yielding: a late provider acknowledgement must
+    # not become successful while a preview is shutting down.
+    await asyncio.to_thread(developer_sessions.sessions().stop_window, window_id)
+
     async def finish(turn):
         if turn.get("pending_forward"):
             # single_forward will stop the provider after its late acknowledgement.
@@ -1583,6 +1588,10 @@ async def handle(reader, writer):
         method, path = request_target(head)
         headers = header_map(head)
         route = urllib.parse.urlparse(path).path
+        if route.startswith('/earendel/projects'):
+            await developer_sessions.handle_control(sys.modules[__name__], reader, writer,
+                                                   method, route, headers, rest)
+            return
         if method == 'GET' and route == '/earendel/models/heavy':
             auth = auth_from(headers)
             status, _, _ = await exchange('GET', '/api/v1/auths/', auth, None, timeout=3)
@@ -1711,6 +1720,7 @@ async def handle(reader, writer):
 
 
 async def serve():
+    await asyncio.to_thread(developer_sessions.sessions().prepare)
     last_error = None
     server = None
     for _ in range(50):
@@ -1736,6 +1746,7 @@ async def serve():
             await server.serve_forever()
     finally:
         maintenance_task.cancel()
+        await asyncio.to_thread(developer_sessions.sessions().stop_all)
 
 
 def health_payload(upstream_ok):

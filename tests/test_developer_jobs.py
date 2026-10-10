@@ -26,6 +26,26 @@ def contract():
 
 
 class JobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_existing_node_project_checks_nested_modules_without_requiring_main_js(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('src/app.mjs', 'export const add = (left, right) => left + right;')
+            workspace.write_file('app.test.mjs',
+                'import test from "node:test"; import assert from "node:assert/strict";'
+                'import {add} from "./src/app.mjs"; test("actual exported behavior",()=>assert.equal(add(2,3),5));')
+            node_contract = developer_request({'user_message': 'Modifica il frontend Node del progetto chiamato frontend-existing.'})
+            job = DeveloperJob(workspace, node_contract, 'fixture')
+            checks = job.mandatory_checks()
+            self.assertEqual({row['path'] for row in checks if row['profile'] == 'node_check'},
+                             {'src/app.mjs', 'app.test.mjs'})
+            for check in checks:
+                result = await workspace.run(check['profile'], check['path'])
+                self.assertTrue(result['ok'], result)
+            workspace.write_file('src/app.mjs', 'export const add = (left, right) => { missing syntax;')
+            result = await workspace.run('node_check', 'src/app.mjs')
+            self.assertFalse(result['ok'])
+            self.assertIn('SyntaxError', result['stderr'])
+
     async def test_creation_constraint_reaches_actual_owned_transport_with_options_unchanged(self):
         from test_developer_transport import server_for, wire, body_for_plan, MODEL, PLAN
         with tempfile.TemporaryDirectory() as directory:

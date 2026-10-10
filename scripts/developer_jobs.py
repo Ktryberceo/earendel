@@ -1021,7 +1021,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     [{'profile': 'cargo_build', 'path': ''}, {'profile': 'cargo_test', 'path': ''}])
         if runtime == 'python':
             return [{'profile': 'python_check', 'path': ''}, {'profile': 'python_test', 'path': ''}]
-        return [{'profile': 'node_check', 'path': 'main.js'}, {'profile': 'node_test', 'path': ''}]
+        paths = [row['path'] for row in self.workspace.list_files()
+                 if row['path'].endswith(('.js', '.mjs', '.cjs'))]
+        return ([{'profile': 'node_check', 'path': path} for path in paths or ['main.js']]
+                + [{'profile': 'node_test', 'path': ''}])
 
     async def run(self):
         try:

@@ -667,6 +667,10 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
                                  'user_message_sha256': hashlib.sha256(user['content'].encode()).hexdigest(),
                                  'user_parent_id': user.get('parentId')}
     turn['developer_host_support'] = (previous or {}).get('host_support') if previous and previous['workspace_slug'] == slug else None
+    # A live preview cannot race the next admitted source write/check. The host
+    # stops only previews of this authenticated account's controlled copy.
+    import developer_sessions
+    await asyncio.to_thread(developer_sessions.sessions().stop_project, owner / slug)
     from developer_workspace import Workspace
     workspace = Workspace(owner / slug)
     # Tool identity is checked before constructing the complete source context.
