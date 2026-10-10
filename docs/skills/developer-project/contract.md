@@ -12,7 +12,15 @@ The host orchestrator uses the exact selected existing local Ollama model and lo
 
 Managed projects initially live under Earendel's own project directory; synthetic qualification uses an explicit isolated directory. Existing-project support requires explicit project selection and copy/snapshot before editing. Never silently read personal directories, secrets or unrelated chats. Workspace operation paths are relative, reject traversal/symlinks/internal records and sensitive names; atomic writes retain recoverable previous source. Source context is bounded and complete within admitted limits; reject oversized context instead of selecting convenient fragments.
 
-Model plans contain files [{path,content}], checks [{profile,path}], finish boolean and summary. The summary and finish flag are data, not evidence. Host validates exact schema, writes source then runs allowlisted profiles for Rust/Python/Node. Build/test source runs under demonstrated OS confinement, minimal environment, bounded captured output, per-process timeout and owned process-group cancellation. Network denied except loopback for designated backend test profiles. No dependency/model installation or arbitrary shell command from a model. Missing tools/dependencies yield truthful actionable errors.
+Model plans contain files [{path,content}], checks [{profile,path}], finish boolean and summary. The summary and finish flag are data, not evidence. Host validates exact schema, writes source then runs allowlisted profiles for Rust/Python/Node. Build/test source runs under demonstrated OS confinement, minimal environment, bounded captured output, per-process timeout and owned process-group cancellation. Network is denied unless the host supplies an active project-bound capability for exact owned loopback listeners. A profile name alone grants no network; the model/caller cannot choose ports or access shared services. Host listener ownership must remain valid through execution, with revocation on Stop/finalization and capability-aware probe caching. No dependency/model installation or arbitrary shell command from a model. Missing tools/dependencies yield truthful actionable errors.
+
+This port-isolation requirement tightens the earlier generic loopback
+policy after the2026-10-10 owned-canary audit. Actual local API testing remains
+accepted scope: D02/D03 must integrate host-owned listener capabilities before
+those flows are activated or claimed complete. Default network denial is not
+proof of a working frontend/backend API. The internal host lease reserves both
+IPv4/IPv6 listeners on one ephemeral TCP port because SBPL accepts localhost
+rather than numeric IP filters. No caller port list or UDP authorization is used.
 
 Build/test is mandatory after each source change, including a plan with finish=false and no checks. Runtime profiles deny process-fork; Node tests use --test-isolation=none. Cargo profiles are fail-closed because user build scripts can escape process groups. New Rust projects use stdlib/root main.rs and fixed rustc/clang argv. Full admitted sources are retained in context; compiler-output excerpts have explicit omitted-byte counts/hashes and complete evidence remains retained. Source versions/build receipts in a Workspace instance require fresh build when reopening an existing directory.
 

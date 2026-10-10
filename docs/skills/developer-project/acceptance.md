@@ -8,6 +8,14 @@ S01 explicit source-only .rs export creates a real UTF-8 attachment, no invented
 
 ## D02 complete bounded frontend role
 
+L01 port-isolation prerequisite: Python/Node test profiles without host capability
+cannot reach any loopback listener. With a capability, only actual host-owned,
+project-bound listeners are reachable; an unrelated owned canary is denied.
+Prove IPv4/IPv6, closed/foreign/stale capability rejection, Stop revocation and
+first successful recovery. No shared service needs to be contacted for this
+negative proof. Actual D02/D03 API endpoints still need separate integration
+and behavioral proof; do not count isolation alone as role completion.
+
 F01 existing local project selected/copied: implement screen + accessible validated form and responsive layout. F02 actual local API integration with observable loading, empty, success and error states; keyboard interactions and desktop/mobile inspection. F03 change existing UI/code in a second turn, retained files/history, real build/check/test; failed test corrected, Stop and recovery. No hardcoded template-only oracle.
 
 ## D03 complete bounded backend role

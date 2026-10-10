@@ -381,7 +381,7 @@ All464 tracked source/harness files,60 mapped resources and1732 sealed DEV files
 remain unchanged before/after native use and tests; deep/strict ad-hoc seal passes.
 Evidence:/tmp/earendel-ear102-developer-20261010/validation-77fb641-full-bundled/summary.json.
 
-Fresh native Medium U01r2 is running on this frozen candidate with think:false,
+Fresh native Medium U01r2 starts on this frozen candidate with think:false,
 empty application sources and the original prompt. No outcome is inherited from
 the recovered game or prior attempts. A read-only11194-byte source snapshot
 (SHA25659a71f67f182a5b9e16fe7a60acb5f2de09274c287faca311ba0e85e7b26cb77)
@@ -391,3 +391,40 @@ placement before committing the next occupied head. These are static deductions
 from an intermediate proposal, not native behavior proof or a completed result.
 Evidence:output/ear-102/developer-loop/native-medium-u01-r2/evidence.json and
 /tmp/earendel-ear102-developer-20261010/native-medium-u01r2-read-audit/snapshot.json.
+It terminates at697.721s/correction_limit with no artifact. All12 plans pass
+schema validation; rounds1/2 write full source but fail actual Rust build/test.
+Rounds3–12 propose no source change and repeat the same E0308 Cell/Food errors.
+Final source11170 bytes/SHA2563c58e321a989db04ab921156584532bdb48a525a1bd88a9a5490a4a8d840aced
+and native failure screenshot/receipt/history are preserved. Commitdce5b39 adds
+a generic no-op repair guard and a real host-derived iteration: failed checks
+require actual source differences; successful unchanged verification remains
+valid and reruns the mandatory checks. Jobs42/42 pass(17.210s), including real
+Rust failure→empty/identical/old==new rejection→actual repair→build/test/ZIP.
+A read-only specialist audit confirms actual failed checks survive rejection.
+This is not yet real-model repair proof. D01 remains open.
+
+A separate bounded audit confirms that Python/Node test profiles currently allow
+all localhost ports. Two temporary host-owned canaries are reachable through
+the actual policy; they are closed afterward. No shared endpoint is contacted.
+File/external-network denial does not isolate shared localhost services. The
+contract/acceptance prospectively require exact host-owned listener capabilities,
+default denial without them, revocation and capability-aware probe caching.
+This is a D01 isolation repair and a prerequisite for D02/D03 API activation;
+local API testing remains accepted and requires later integration. Commit796eb48
+implements host-only listener leases, default network denial and capability-bound
+probe caching. SBPL rejects numeric IP addresses; the implementation reserves
+both IPv4/IPv6 on the same ephemeral TCP port before granting localhost:port.
+Both sockets stay reserved until owned process termination on revocation.
+Workspace39/39(22.048s), jobs42/42(14.314s), runtime41/41(0.550s) pass, including
+real Python/Node API canaries, foreign/default/UDP denial, closed/stale/foreign
+capabilities, thread-host Stop and first recovery. No shared endpoint contacted.
+Evidence:/tmp/earendel-ear102-developer-20261010/loopback-lease-qualification.json.
+This is isolation evidence; actual Frontend/Backend integration remains open.
+Historical native Rust attempts remain frozen77fb641.
+
+A fresh Medium U01 calibration starts on frozen796eb48 with the original brief,
+empty application sources and explicit model-default thinking. The source driver
+records complete plans/failure metadata and hashes; production think:false remains
+unchanged. It inherits no artifact/game/native-save outcome.
+Evidence:output/ear-102/developer-loop/medium-u01-default-thinking-r1.
+Full new-candidate/bundled qualification is performed separately.
