@@ -282,7 +282,10 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         if not result.get('ok'):
             reason = result.get('reason', 'developer_failed')
             private_write(record, job_receipt(turn, identity, 'failed', reason=reason))
-            text = 'Il progetto non ha superato build e test. I sorgenti e gli errori sono conservati; nessun eseguibile verificato.'
+            text = {
+                'local_model_timeout': 'La generazione locale non è terminata entro il tempo disponibile. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
+                'developer_deadline': 'Il lavoro sul progetto ha raggiunto il limite di tempo totale. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
+            }.get(reason, 'Il progetto non ha superato build e test. I sorgenti e gli errori sono conservati; nessun eseguibile verificato.')
             await terminal_message(loop, turn, text)
             turn.update(outcome='fallita', phase='fallita', notice=text, settled=True)
             return

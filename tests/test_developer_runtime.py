@@ -99,6 +99,34 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(receipt['desktop_saved'])
             self.assertIn('non sono ancora confermati', loop.declare_message.await_args.args[3])
 
+    async def test_generation_timeout_and_total_deadline_have_truthful_distinct_terminal_text(self):
+        expected = {'local_model_timeout': 'La generazione locale non è terminata',
+                    'developer_deadline': 'limite di tempo totale',
+                    'fixture_build_failed': 'non ha superato build e test'}
+        texts = []
+        for reason, phrase in expected.items():
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                loop, turn, workspace, job = self.job_fixture()
+                job.run.return_value = {'ok': False, 'reason': reason, 'history': []}
+                with patch.object(runtime, 'DeveloperJob', return_value=job), \
+                        patch.object(runtime, 'upload', AsyncMock()) as upload:
+                    record = Path(directory) / 'job.json'
+                    await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+                text = loop.declare_message.await_args.args[3]
+                texts.append(text)
+                self.assertIn(phrase, text)
+                self.assertIn('nessun eseguibile verificato', text)
+                if reason != 'fixture_build_failed':
+                    self.assertNotIn('build e test', text)
+                    self.assertIn('eventuali sorgenti', text)
+                self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+                upload.assert_not_awaited()
+                self.assertEqual(turn['outcome'], 'fallita')
+                self.assertTrue(turn['stopped_event'].is_set())
+                self.assertTrue(turn['stop_ok'])
+                self.assertEqual(json.loads(record.read_bytes())['reason'], reason)
+        self.assertEqual(len(set(texts)), 3)
+
     async def test_stop_waits_for_owned_cleanup(self):
         turn = {'stop_ok': False, 'stopped_event': asyncio.Event(),
                 'developer_job': SimpleNamespace(cancel=asyncio.Event())}
