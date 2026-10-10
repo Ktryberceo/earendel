@@ -475,7 +475,8 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             if reason in ('local_model_timeout', 'developer_deadline', 'project_context_too_large'):
                 # A prior reviewer concern must not hide the actual terminal
                 # runtime failure that stopped the next correction step.
-                pass
+                if result.get('review_status') in ('pending', 'incomplete'):
+                    text += ' La review statica del comportamento non è stata completata.'
             elif (reason == 'correction_limit' and not any(row.get('phase') == 'check' for row in history)
                     and any(row.get('phase') == 'source' and row.get('reason') == 'source_creation_required'
                             for row in history)):

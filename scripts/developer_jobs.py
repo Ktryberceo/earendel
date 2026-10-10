@@ -144,6 +144,44 @@ for the workspace default. Subsequent plans can read the full admitted
 source snapshot and feedback, preserving existing unrelated files.
 '''
 
+# Keep the established Rust/compatibility prompt byte-identical. Other local
+# runtimes need the same general contract, without instructions for Rust code
+# layout, derives or the macOS drawing SDK. Exact blocks avoid broad sentence
+# filtering that could accidentally remove behavior/testing constraints.
+RUST_INSTRUCTION_BLOCKS = (
+    '''Rust: write main.rs with runnable code and real unit tests; stdlib only unless
+the user project already has offline dependencies. For a new Rust project use
+root main.rs, no Cargo.toml, external crates or build.rs. For a new graphical macOS
+project, use the supplied earendel_macos module through its complete public API;
+do not recreate Objective-C bindings or change the host support file.
+''',
+    'Match the exact supplied callback signatures, including their return types.\n',
+    '''Derive Eq/Copy only if every field supports it: floats lack Eq; Vec lacks Copy.
+Do not replace a graphical Rust application with HTML or a terminal program.
+Canvas drawing/render requires the native GUI callback with an AppKit context.
+Never invoke drawing or render from CLI unit tests. Test actual logic/tick/key
+without drawing; native rendering and input observation are separate checks.
+''',
+    '''Rust unit tests belong in main.rs under #[cfg(test)] mod tests { use super::*; ... };
+Keep module declarations, API imports and application implementations available
+in both normal builds and --test builds; do not gate shared APIs with #[cfg(not(test))].
+''',
+    '''rust_test compiles the named file as a standalone test crate, it does not import
+another main.rs or discover a tests directory. Use rust_build/rust_test with
+path main.rs. Cargo profiles are unavailable; never request them.
+''',
+)
+NON_RUST_INSTRUCTION = INSTRUCTION
+for _rust_block in RUST_INSTRUCTION_BLOCKS:
+    if NON_RUST_INSTRUCTION.count(_rust_block) != 1:
+        raise RuntimeError('actor_instruction_block_changed')
+    NON_RUST_INSTRUCTION = NON_RUST_INSTRUCTION.replace(_rust_block, '', 1)
+
+
+def actor_instruction(runtime):
+    """Unsupported runtimes retain the established conservative instruction."""
+    return NON_RUST_INSTRUCTION if runtime in ('node', 'python') else INSTRUCTION
+
 
 NODE_PREVIEW_SPEC = '''Native Node preview serves index.html and its local HTML/CSS/JS assets. For a
 local API, server.mjs exports function handleRequest(req,res), using standard
@@ -557,7 +595,8 @@ def plan_schema_for_messages(messages):
     """Narrow known actor sampling; never grant workspace authority."""
     if (not isinstance(messages, list) or len(messages) != 2
             or not all(isinstance(message, dict) for message in messages)
-            or messages[0].get('role') != 'system' or messages[0].get('content') != INSTRUCTION
+            or messages[0].get('role') != 'system'
+            or messages[0].get('content') not in (INSTRUCTION, NON_RUST_INSTRUCTION)
             or messages[1].get('role') != 'user'):
         return PLAN_SCHEMA
     content = messages[1].get('content')
@@ -568,6 +607,9 @@ def plan_schema_for_messages(messages):
     except (ValueError, RecursionError):
         return PLAN_SCHEMA
     if not isinstance(context, dict) or context.get('task_phase') not in ('implement', 'repair', 'verify'):
+        return PLAN_SCHEMA
+    if (messages[0]['content'] == NON_RUST_INSTRUCTION
+            and context.get('runtime') not in ('node', 'python')):
         return PLAN_SCHEMA
     schema = PLAN_SCHEMA
     if isinstance(context.get('sqlite_migration'), dict):
@@ -745,6 +787,108 @@ async def generate_review(model, messages, timeout=GENERATION_LIMIT_S, port=1143
     """Independent no-action static reviewer, using the same owned transport."""
     return await generate_plan(model, messages, timeout=timeout, port=port,
                                model_default_thinking=False, response_profile='review')
+
+
+SUCCESS_FEEDBACK_DEFAULTS = {'exit_code': 0, 'timed_out': False,
+                             'cancelled': False, 'stdout': '', 'stderr': ''}
+
+
+def compact_migration_feedback(item, bounded, binding, source_hashes):
+    """Actor-only semantic fallback; the complete check/history stays untouched."""
+    if (binding is None or item.get('profile') not in PROFILES or item.get('ok') is not True
+            or type(item.get('exit_code')) is not int or item['exit_code'] != 0
+            or item.get('timed_out') is not False or item.get('cancelled') is not False):
+        return bounded, False
+    result = dict(bounded)
+    if item['profile'] == 'sqlite_migrate':
+        proof = item.get('migration_proof')
+        fields = ('name', 'type', 'not_null', 'primary_key')
+        if (not isinstance(proof, dict) or set(proof) != {'data_id', 'base_version',
+                'input_sha256', 'sql_sha256', 'runner_sha256', 'candidate'}
+                or proof['data_id'] != binding['data_id']
+                or proof['base_version'] != binding['current']['user_version']
+                or proof['input_sha256'] != binding['current']['sha256']
+                or proof['sql_sha256'] != source_hashes.get(item.get('path'))):
+            return bounded, False
+        candidate = proof['candidate']
+        if (not isinstance(candidate, dict) or set(candidate) !=
+                {'sha256', 'size', 'user_version', 'schema_sha256', 'tables'}
+                or candidate['user_version'] != proof['base_version'] + 1
+                or not isinstance(candidate['tables'], list)
+                or not all(isinstance(table, dict) and set(table) == {'name', 'row_count', 'columns'}
+                    and isinstance(table['columns'], list)
+                    and all(isinstance(column, dict) and set(column) == set(fields)
+                            for column in table['columns']) for table in candidate['tables'])):
+            return bounded, False
+        try:
+            observed = json.loads(item.get('stdout', ''))
+        except (ValueError, TypeError):
+            return bounded, False
+        if observed != {'ok': True, 'input_sha256': proof['input_sha256'],
+                'sql_sha256': proof['sql_sha256'], 'output_sha256': candidate['sha256'],
+                'user_version': candidate['user_version']}:
+            return bounded, False
+        # Input data/version and SQL hash are already present exactly once in
+        # the full selected_data and source_sha256 dictionaries. References do
+        # not grant authority; constructor/check/commit still validate the host.
+        result['migration_proof'] = {
+            'input_ref': 'sqlite_migration.selected_data',
+            'sql_sha256_ref': 'source_sha256[' + json.dumps(item['path']) + ']',
+            'runner_sha256': proof['runner_sha256'],
+            'candidate': {key: candidate[key] for key in
+                          ('sha256', 'size', 'user_version', 'schema_sha256')},
+            'table_fields': ['name', 'row_count', 'columns'],
+            'column_fields': list(fields),
+            'tables': [[table['name'], table['row_count'],
+                        [[column[key] for key in fields] for column in table['columns']]]
+                       for table in candidate['tables']]}
+        base_tables = binding['current'].get('tables')
+        if isinstance(base_tables, list) and len(base_tables) == len(candidate['tables']):
+            additions = {}
+            for index, (base, table) in enumerate(zip(base_tables, candidate['tables'])):
+                if (not isinstance(base, dict) or set(base) != {'name', 'row_count', 'columns'}
+                        or not isinstance(base['columns'], list)
+                        or base['name'] != table['name'] or base['row_count'] != table['row_count']
+                        or table['columns'][:len(base['columns'])] != base['columns']):
+                    break
+                if len(table['columns']) > len(base['columns']):
+                    additions[str(index)] = table['columns'][len(base['columns']):]
+            else:
+                # An exact schema prefix and unchanged table/row identities can
+                # be represented losslessly by the existing full input schema.
+                result['migration_proof'].pop('column_fields')
+                result['migration_proof'].pop('table_fields')
+                result['migration_proof'].pop('tables')
+                result['migration_proof']['tables_ref'] = 'sqlite_migration.selected_data.current.tables'
+                result['migration_proof']['append_columns'] = additions
+        # The successful runner JSON is a byte-proven duplicate of these same
+        # identities/outcome. Its raw bytes remain in the original feedback.
+        for key in list(result):
+            if key == 'stdout' or key.startswith('stdout_'):
+                del result[key]
+        result['stdout_ref'] = 'migration_proof'
+    elif item['profile'] == 'node_test':
+        output = item.get('stdout', '')
+        if not isinstance(output, str):
+            return bounded, False
+        counts = {}
+        for key in ('tests', 'suites', 'pass', 'fail', 'cancelled', 'skipped', 'todo'):
+            # Node's TAP and default spec reporters use different fixed marks.
+            matches = re.findall(r'^(?:# |ℹ )' + key + r' ([0-9]+)\s*$', output, re.M)
+            if len(matches) != 1:
+                return bounded, False
+            counts[key] = int(matches[0])
+        if (counts['tests'] <= 0 or counts['fail'] != 0 or counts['cancelled'] != 0
+                or counts['pass'] + counts['skipped'] + counts['todo'] != counts['tests']):
+            return bounded, False
+        for key in ('stdout', 'stdout_omitted_bytes', 'stdout_same_as_sha256'):
+            result.pop(key, None)
+        result['stdout_counts'] = counts
+        result['stdout_sha256'] = hashlib.sha256(output.encode()).hexdigest()
+    for key, value in SUCCESS_FEEDBACK_DEFAULTS.items():
+        if key in result and type(result[key]) is type(value) and result[key] == value:
+            del result[key]
+    return result, True
 
 
 class DeveloperJob:
@@ -1030,10 +1174,13 @@ This immutable prepared tool contains no game logic or application tests.'''}
         # Last resort: the same explicit diagnostic/report excerpts, not source
         # or API truncation. Actual outputs and full model reports stay in history.
         attempts += [(True, True, True, 256, cap) for cap in (512, 256)]
-        for compact_action, compact_json, compact_report, summary_cap, cap in attempts:
+        attempts = [(*attempt, False) for attempt in attempts]
+        if self.migration_binding is not None:
+            attempts += [(True, True, True, 256, cap, True) for cap in (512, 256)]
+        for compact_action, compact_json, compact_report, summary_cap, cap, compact_feedback in attempts:
             compiler_errors = (rust_error_summary(self.feedback, self.workspace.root, summary_cap)
                                if rust else None)
-            feedback, seen_outputs = [], set()
+            feedback, seen_outputs, success_defaults = [], set(), False
             for item in self.feedback:
                 bounded = {k: v for k, v in item.items() if k not in ('stdout', 'stderr', 'artifacts', 'prerequisites')}
                 for stream in ('stdout', 'stderr'):
@@ -1050,6 +1197,11 @@ This immutable prepared tool contains no game logic or application tests.'''}
                         payload[:cap//2] + b'\n[output excerpt; middle omitted]\n' + payload[-cap//2:]).decode('utf-8', 'replace')
                     if len(payload) > cap:
                         bounded[stream + '_omitted_bytes'] = len(payload) - cap
+                if compact_feedback:
+                    bounded, compacted = compact_migration_feedback(item, bounded,
+                        self.migration_binding, {path: hashlib.sha256(text.encode()).hexdigest()
+                                                for path, text in snapshot.items()})
+                    success_defaults = success_defaults or compacted
                 feedback.append(bounded)
             failed = bool(feedback and any(not item.get('ok') for item in feedback))
             action = ('Correct the rejected plan using the observed feedback below. '
@@ -1117,12 +1269,16 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 'source_sha256': {path: hashlib.sha256(text.encode()).hexdigest() for path, text in snapshot.items()},
                 'iteration': 1 + max((row.get('step', 0) for row in self.history), default=0),
                 'task_phase': 'repair' if failed or concern else 'implement' if not feedback else 'verify', **strategy,
-                'required_action': 'Follow current_task below.' if compact_action else action,
+                **({'required_action': 'Follow current_task below.' if compact_action else action}
+                   if not compact_feedback else {}),
                 'compiler_errors': compiler_errors, 'last_feedback': feedback,
+                **({'last_feedback_success_defaults': SUCCESS_FEEDBACK_DEFAULTS}
+                   if success_defaults else {}),
                 **({'model_review': model_review} if concern else {}),
                 'current_task': action}, ensure_ascii=False,
                 **({'separators': (',', ':')} if compact_json else {}))
-            messages = [{'role': 'system', 'content': INSTRUCTION}, {'role': 'user', 'content': context}]
+            messages = [{'role': 'system', 'content': actor_instruction(self.contract['runtime'])},
+                        {'role': 'user', 'content': context}]
             if len(json.dumps(messages, ensure_ascii=False).encode()) <= CONTEXT_BYTES:
                 return messages
         raise ValueError('project_context_too_large')

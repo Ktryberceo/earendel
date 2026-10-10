@@ -519,6 +519,8 @@ class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
                     await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, Path(directory)/'record.json', {})
                 text = loop.declare_message.await_args.args[3]
                 self.assertIn('review statica', text)
+                if state == 'incomplete':
+                    self.assertIn('La generazione locale non è terminata', text)
                 self.assertNotIn('non ha superato build e test', text)
                 self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
                 upload.assert_not_awaited()

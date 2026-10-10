@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Select actor instructions for the current local runtime: Node/Python omit only Rust-specific guidance, while Rust retains the original prompt. Add a last-resort, source-bound compact representation of successful SQLite/Node check feedback; keep full history, request/source/API/schema, negative review and failed checks. Budgets and execution authority remain unchanged.
+
 - Report the actual terminal context overflow, generation timeout or total deadline even after a static-review concern. Preserve the concern, failed receipt and incomplete-source recovery; no success or verified-executable claim.
 
 - Return closed SQLite error categories and validated engine code/name to the developer actor so failed migrations have useful feedback without exposing messages, row values or paths. Document table rebuilds for required columns without defaults, retain explicit migration tools during final actor verification, and accept trailing SQL comments while rejecting unfinished statements.
