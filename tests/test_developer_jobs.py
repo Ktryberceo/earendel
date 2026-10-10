@@ -11,7 +11,7 @@ import zipfile
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from developer_jobs import DeveloperJob, generate_plan, validate_plan, apply_plan_changes, PLAN_SCHEMA, INSTRUCTION, rust_error_summary, RUST_ERROR_SUMMARY_BYTES, CONTEXT_BYTES
+from developer_jobs import DeveloperJob, generate_plan, validate_plan, apply_plan_changes, PLAN_SCHEMA, INSTRUCTION, rust_error_summary, RUST_ERROR_SUMMARY_BYTES, CONTEXT_BYTES, MACOS_API_EXAMPLE_ID, MACOS_API_EXAMPLE
 from developer_intent import developer_request
 from developer_workspace import Workspace
 
@@ -21,6 +21,85 @@ def contract():
 
 
 class JobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_first_gui_context_documentation_compiles_and_tests_actual_callbacks(self):
+        brief = contract()
+        brief['request'] += '\nMantieni questo brief integrale: caffè & tè.'
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'api-example-verification')
+            job = DeveloperJob(workspace, brief, 'fixture')
+            self.assertNotIn('host_support_example', json.loads(job.context()[1]['content']))
+            job.prepare_support()
+            before = workspace.list_files()
+            sdk = workspace.read_file('earendel_macos.rs')
+            context = json.loads(job.context()[1]['content'])
+            self.assertEqual(context['host_support_example']['id'], MACOS_API_EXAMPLE_ID)
+            self.assertEqual(context['host_support_example']['code'], MACOS_API_EXAMPLE)
+            self.assertLessEqual(len(MACOS_API_EXAMPLE.splitlines()), 35)
+            self.assertEqual(context['source'], {})
+            self.assertEqual(context['source_sha256'], {})
+            self.assertEqual(context['request'], brief['request'])
+            self.assertEqual(context['last_feedback'], [])
+            self.assertEqual(workspace.list_files(), before)
+            self.assertEqual(workspace.read_file('earendel_macos.rs'), sdk)
+            self.assertNotIn('callbacks_accumulate_small_deltas', sdk)
+            self.assertNotIn('#[test]', sdk)
+            self.assertEqual(set(job.support), {'path', 'api', 'source_sha256', 'workspace_sha256'})
+            self.assertEqual((job.history, job.feedback), ([], []))
+            # Only this verification fixture writes the documentation as source.
+            # The planner itself must leave the application workspace empty.
+            workspace.write_file('main.rs', MACOS_API_EXAMPLE)
+            next_context = json.loads(job.context()[1]['content'])
+            self.assertNotIn('host_support_example', next_context)
+            self.assertEqual(next_context['source'], {'main.rs': MACOS_API_EXAMPLE})
+            self.assertEqual(next_context['request'], brief['request'])
+            for profile in ('rust_build', 'rust_test'):
+                result = await workspace.run(profile, 'main.rs')
+                self.assertTrue(result['ok'], result)
+                if profile == 'rust_test':
+                    self.assertIn('running 1 test', result['stdout'])
+                    self.assertIn('callbacks_accumulate_small_deltas ... ok', result['stdout'])
+            self.assertEqual(workspace.read_file('main.rs'), MACOS_API_EXAMPLE)
+            self.assertEqual(workspace.read_file('earendel_macos.rs'), sdk)
+
+    def test_example_absent_for_feedback_history_or_authenticated_existing_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            job = DeveloperJob(workspace, contract(), 'fixture')
+            job.prepare_support()
+            for result in ({'ok': False, 'profile': 'rust_build', 'stderr': 'error: actual failure'},
+                           {'ok': True, 'profile': 'rust_test', 'stdout': 'actual pass'}):
+                job.feedback = [result]
+                context = json.loads(job.context()[1]['content'])
+                self.assertNotIn('host_support_example', context)
+                self.assertEqual(context['source'], {})
+                self.assertEqual(context['last_feedback'][0]['ok'], result['ok'])
+            job.feedback = []
+            job.history = [{'round': 1}]
+            self.assertNotIn('host_support_example', json.loads(job.context()[1]['content']))
+            receipt = {key: job.support[key] for key in ('path', 'source_sha256', 'workspace_sha256')}
+            reopened = DeveloperJob(Workspace(workspace.root), contract(), 'fixture', prepared_support=receipt)
+            self.assertIsNotNone(reopened.support)
+            self.assertNotIn('host_support_example', json.loads(reopened.context()[1]['content']))
+
+    def test_example_absent_for_non_gui_non_rust_or_preexisting_source(self):
+        for runtime, launch, existing in (('rust', False, False), ('python', True, False),
+                                          ('node', True, False), ('rust', True, True)):
+            with self.subTest(runtime=runtime, launch=launch, existing=existing), tempfile.TemporaryDirectory() as directory:
+                workspace = Workspace(Path(directory) / 'project')
+                source = 'fn main() {} // preserve user source exactly\n'
+                if existing:
+                    workspace.write_file('main.rs', source)
+                brief = {**contract(), 'runtime': runtime, 'needs_launch': launch}
+                job = DeveloperJob(workspace, brief, 'fixture')
+                job.prepare_support()
+                before = workspace.list_files()
+                context = json.loads(job.context()[1]['content'])
+                self.assertNotIn('host_support_example', context)
+                self.assertIsNone(job.support)
+                self.assertEqual(workspace.list_files(), before)
+                self.assertEqual(context['request'], brief['request'])
+                self.assertEqual(context['source'], {'main.rs': source} if existing else {})
+
     async def test_actual_failed_build_requires_correction_then_verified_executable(self):
         plans = [
             {'files': [{'path': 'main.rs', 'content': 'fn main() { invalid_symbol(); }'}],

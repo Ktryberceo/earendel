@@ -16,6 +16,42 @@ MAX_ROUNDS = 12
 GENERATION_LIMIT_S = 420
 MAX_PLAN_BYTES = 1024 * 1024
 CONTEXT_BYTES = 27648
+MACOS_API_EXAMPLE_ID = 'earendel_macos.counter.v1'
+MACOS_API_EXAMPLE = '''mod earendel_macos;
+use earendel_macos::{Application, Canvas, Color, Key};
+#[derive(Default)]
+struct Counter { elapsed: f64, value: u64 }
+impl Application for Counter {
+    fn tick(&mut self, delta: f64) {
+        self.elapsed += delta;
+        while self.elapsed >= 0.5 {
+            self.elapsed -= 0.5; self.value += 1;
+        }
+    }
+    fn key(&mut self, key: Key) {
+        if key == Key::Space { *self = Self::default(); }
+    }
+    fn render(&mut self, canvas: &Canvas) {
+        canvas.clear(Color::rgb(0.1, 0.1, 0.1));
+        canvas.text(12.0, 24.0, 16.0, &self.value.to_string(), Color::rgb(1.0, 1.0, 1.0));
+    }
+}
+fn main() -> Result<(), String> {
+    earendel_macos::run("Counter", 320.0, 180.0, Counter::default())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn callbacks_accumulate_small_deltas() {
+        let mut state = Counter::default();
+        for _ in 0..3 { state.tick(0.125); }
+        assert_eq!(state.value, 0);
+        state.tick(0.125); assert_eq!(state.value, 1);
+        state.tick(0.125); state.key(Key::Space);
+        assert_eq!((state.elapsed, state.value), (0.0, 0));
+    }
+}'''
 PROFILES = {'rust_build', 'rust_test',
             'python_check', 'python_test', 'node_check', 'node_test'}
 PLAN_SCHEMA = {
@@ -558,6 +594,16 @@ This immutable prepared tool contains no game logic or application tests.'''}
             snapshot[path] = self.workspace.read_file(path)
         compiler_errors = (rust_error_summary(self.feedback, self.workspace.root)
                            if self.contract['runtime'] == 'rust' else None)
+        # Documentation for the first generation only: never a workspace seed,
+        # application source, receipt field or substitute for application tests.
+        example = ({'host_support_example': {
+            'id': MACOS_API_EXAMPLE_ID,
+            'purpose': 'API documentation only. Adapt callbacks to the requested application; '
+                       'supply its own behavior tests. Drawing runs only in the GUI callback.',
+            'code': MACOS_API_EXAMPLE}}
+            if self.support and self.prepared_support is None and
+               self.contract['runtime'] == 'rust' and self.contract.get('needs_launch') and
+               not snapshot and not self.feedback and not self.history else {})
         for cap in (8192, 4096, 1024):
             feedback, seen_outputs = [], set()
             for item in self.feedback:
@@ -590,7 +636,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
             # before it, and repeat only the task instruction at the end.
             context = json.dumps({'task_phase': 'repair' if failed else 'implement' if not feedback else 'verify',
                 'required_action': action, 'compiler_errors': compiler_errors, 'last_feedback': feedback,
-                'host_support': self.support, 'prerequisites': self.workspace.prerequisites(),
+                'host_support': self.support, **example, 'prerequisites': self.workspace.prerequisites(),
                 'request': self.contract['request'], 'runtime': self.contract['runtime'],
                 'role': self.contract['role'], 'source': snapshot,
                 'source_sha256': {path: hashlib.sha256(text.encode()).hexdigest() for path, text in snapshot.items()},

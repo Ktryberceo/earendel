@@ -4,6 +4,60 @@ Riferimento tecnico generale verificato sugli header locali il 2026-10-10. Targe
 
 Il modulo autorevole è [scripts/developer-support/earendel_macos.rs](../../../scripts/developer-support/earendel_macos.rs). I suoi test restano nel sorgente host; il seed applicazione può escludere il suffisso `#[cfg(test)]` per mantenere distinta la verifica del supporto dai test della logica applicativa.
 
+## Esempio API `earendel_macos.counter.v1`
+
+Questo contatore neutro illustra i callback dell'API preparata: `tick` accumula
+delta piccoli, `key` azzera lo stato e `render` disegna nel contesto AppKit.
+Ogni delta è limitato a 0.25 secondi: confrontare il singolo delta con un
+intervallo maggiore fermerebbe l'aggiornamento. Il test chiama i callback reali
+con delta di 0.125 secondi; non chiama `render` da un test CLI.
+
+```rust
+mod earendel_macos;
+use earendel_macos::{Application, Canvas, Color, Key};
+#[derive(Default)]
+struct Counter { elapsed: f64, value: u64 }
+impl Application for Counter {
+    fn tick(&mut self, delta: f64) {
+        self.elapsed += delta;
+        while self.elapsed >= 0.5 {
+            self.elapsed -= 0.5; self.value += 1;
+        }
+    }
+    fn key(&mut self, key: Key) {
+        if key == Key::Space { *self = Self::default(); }
+    }
+    fn render(&mut self, canvas: &Canvas) {
+        canvas.clear(Color::rgb(0.1, 0.1, 0.1));
+        canvas.text(12.0, 24.0, 16.0, &self.value.to_string(), Color::rgb(1.0, 1.0, 1.0));
+    }
+}
+fn main() -> Result<(), String> {
+    earendel_macos::run("Counter", 320.0, 180.0, Counter::default())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn callbacks_accumulate_small_deltas() {
+        let mut state = Counter::default();
+        for _ in 0..3 { state.tick(0.125); }
+        assert_eq!(state.value, 0);
+        state.tick(0.125); assert_eq!(state.value, 1);
+        state.tick(0.125); state.key(Key::Space);
+        assert_eq!((state.elapsed, state.value), (0.0, 0));
+    }
+}
+```
+
+Il planner riceve questo esempio identificato soltanto nel primo contesto di un
+nuovo progetto Rust grafico con supporto preparato, senza sorgenti applicative
+né feedback. Resta documentazione: non viene scritto nel progetto o nel seed
+SDK, non entra nelle ricevute e non conta come test dell'applicazione richiesta.
+Compilazione e test del callback verificano l'uso dell'API; la GUI richiede una
+prova separata. Le riparazioni e i progetti preesistenti ricevono l'API testuale
+e i propri sorgenti/risultati, senza ripetere l'esempio.
+
 ## Tipi e simboli minimi
 
 `NSObject` e `NSView` sono classi del runtime Objective-C, non tipi Rust da importare o superclassi di uno `struct`. `struct Controller: NSObject` non è sintassi Rust. Un oggetto Objective-C resta opaco; la sottoclasse si registra nel runtime.
