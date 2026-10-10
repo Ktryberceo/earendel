@@ -91,7 +91,11 @@ job deadline no longer masks the transport's canonical timeout or safe metrics.
 The frozen Medium U01 r2 first plan completed in215.714seconds: first content at
 19.347seconds,11181outputbytes,3750tokens, zero thinking bytes. Actual Rust build
 passed; application test compilation failed on a missing Debug derive for State.
-The adaptive correction is in progress. No Snake GUI/Desktop PASS is claimed.
+The correction timed out at240seconds, still emitting source: first content at
+78.325seconds,6672outputbytes, zero thinking bytes. Total r2 elapsed456.502seconds;
+no second complete plan or artifact was accepted. The next prospective generation
+limit is420seconds inside the unchanged900-second job budget. Medium r3 uses
+fresh frozen sources and the same exact U01 prompt; no Snake GUI/Desktop PASS.
 
 A separate full host run passed290tests in68.160seconds; the candidate's copied
 resources under bundled Python3.12 outside the repository passed290tests in
@@ -102,3 +106,17 @@ Authenticated host support receipts can now reopen the immutable SDK without
 including all its implementation in application context or overwriting source.
 Matching source/seed hashes are required; changed/missing/unavailable tool versions
 fail closed. User files with the same name confer no host-tool authority.
+
+Host receipts now bind continuation to the authenticated saved USER ancestry,
+workspace slug and message/parent/content identity. Unrelated turns, changed
+historical users, sibling branches, replay rebinding and new unnamed creation do
+not reuse an old project.37 runtime and7 admission tests pass after this change.
+Current generic edit commands can inherit an active USER runtime;16 selector
+tests pass. Assistant prose and caller-provided foreign histories confer no rights.
+
+The SDK activation guard was also defective: an already-Regular application
+reported activationPolicy0 before/after set0 with setter=false. The old guard
+rejected that valid state. Commit82fdca7 checks actual policy and preserves a
+failure for non-Regular state. A compiled neutral fixture/test passes on bundled
+Python3.12. A sandboxed window is observed onscreen in scoped read-only diagnostics;
+CUA still cannot bind it, so keyboard/rendering native acceptance remains open.

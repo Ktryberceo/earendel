@@ -4,6 +4,7 @@
 
 - Route explicit Rust/Frontend/Backend project requests to an authenticated host job with actual source, compiler/test feedback, bounded correction and verified ZIP storage; keep source-only file exports and the accepted HTML prototype route.
 - Add controlled local workspaces, actual macOS sandbox probes, private process environments, runtime child-process denial, cancellation cleanup and compiled Mach-O app packaging. Cargo remains disabled because untrusted build scripts can escape process-group cleanup.
+- Read bounded streamed developer plans with complete-response validation and safe phase metrics; retain timeout observations. Bind follow-up projects and immutable prepared support to authenticated user-branch receipts; preserve old sources. Correct the AppKit activation guard for an already-Regular process.
 - Keep graphical Snake, native Desktop save and full Frontend/Backend acceptance open. This implementation is in an isolated development worktree; distributed 0.1.21 remains unchanged.
 
 ## Unreleased — EAR-102 first frontend increment

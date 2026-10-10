@@ -12,6 +12,7 @@ import re
 import time
 
 MAX_ROUNDS = 12
+GENERATION_LIMIT_S = 420
 MAX_PLAN_BYTES = 1024 * 1024
 CONTEXT_BYTES = 27648
 PROFILES = {'rust_build', 'rust_test',
@@ -152,7 +153,7 @@ async def _read_http_body(reader, headers):
             yield chunk
 
 
-async def generate_plan(model, messages, timeout=240, port=11434):
+async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434):
     """Selected local model; only a complete done:true stream can yield a plan."""
     request = json.dumps({'model': model, 'messages': messages, 'format': PLAN_SCHEMA,
         'stream': True, 'think': False,
@@ -414,7 +415,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     # before it can report those observations. Keep the outer
                     # guard for the whole job (including injected generators).
                     async with asyncio.timeout(remaining):
-                        plan, metrics = await self.generator(self.model, self.context(), timeout=min(240, remaining))
+                        plan, metrics = await self.generator(self.model, self.context(), timeout=min(GENERATION_LIMIT_S, remaining))
                     self.remaining()
                     validate_plan(plan)
                 except ValueError as error:

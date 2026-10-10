@@ -30,5 +30,9 @@ a host tool. Unavailable tool versions fail honestly; no silent source replaceme
 Streaming output remains bounded and requires done:true and complete HTTP framing;
 safe timing/count metrics survive timeout, while partial output cannot create files
 or a success artifact. The total900-second job deadline remains enforced.
+The generation phase is bounded at420seconds within that total: the observed
+Medium correction spent78.325seconds before its first content and was still
+emitting source at240seconds (6672bytes). This accommodates actual full-source
+generation without accepting incomplete output or altering acceptance criteria.
 
 General frontend/backend role completion additionally requires the D02/D03 prospective fixtures and controlled existing-project access. No release/Applications replacement is authorized by this contract. Stable0.1.21 remains preserved.
