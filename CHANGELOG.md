@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Report the actual terminal context overflow, generation timeout or total deadline even after a static-review concern. Preserve the concern, failed receipt and incomplete-source recovery; no success or verified-executable claim.
+
 - Return closed SQLite error categories and validated engine code/name to the developer actor so failed migrations have useful feedback without exposing messages, row values or paths. Document table rebuilds for required columns without defaults, retain explicit migration tools during final actor verification, and accept trailing SQL comments while rejecting unfinished statements.
 
 - Clarify the native busy-project notice for copied-data operations, including rollback; the refusal still preserves current data while a developer job is running.

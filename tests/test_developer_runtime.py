@@ -128,12 +128,14 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
     async def test_generation_timeout_and_total_deadline_have_truthful_distinct_terminal_text(self):
         expected = {'local_model_timeout': 'La generazione locale non è terminata',
                     'developer_deadline': 'limite di tempo totale',
+                    'project_context_too_large': 'Il contesto del progetto è troppo grande',
                     'fixture_build_failed': 'non ha superato build e test'}
         texts = []
         for reason, phrase in expected.items():
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
                 loop, turn, workspace, job = self.job_fixture()
-                job.run.return_value = {'ok': False, 'reason': reason, 'history': []}
+                job.run.return_value = {'ok': False, 'reason': reason, 'history': [],
+                    **({'review_status': 'concern'} if reason != 'fixture_build_failed' else {})}
                 with patch.object(runtime, 'DeveloperJob', return_value=job), \
                         patch.object(runtime, 'upload', AsyncMock()) as upload:
                     record = Path(directory) / 'job.json'
@@ -151,7 +153,7 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(turn['stopped_event'].is_set())
                 self.assertTrue(turn['stop_ok'])
                 self.assertEqual(json.loads(record.read_bytes())['reason'], reason)
-        self.assertEqual(len(set(texts)), 3)
+        self.assertEqual(len(set(texts)), 4)
 
     async def test_unresolved_completed_review_does_not_claim_review_was_incomplete(self):
         loop, turn, workspace, job = self.job_fixture()

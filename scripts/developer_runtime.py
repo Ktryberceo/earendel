@@ -470,8 +470,13 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             text = {
                 'local_model_timeout': 'La generazione locale non è terminata entro il tempo disponibile. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
                 'developer_deadline': 'Il lavoro sul progetto ha raggiunto il limite di tempo totale. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
+                'project_context_too_large': 'Il contesto del progetto è troppo grande per continuare questa richiesta. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.',
             }.get(reason, 'Il progetto non ha superato build e test. I sorgenti e gli errori sono conservati; nessun eseguibile verificato.')
-            if (reason == 'correction_limit' and not any(row.get('phase') == 'check' for row in history)
+            if reason in ('local_model_timeout', 'developer_deadline', 'project_context_too_large'):
+                # A prior reviewer concern must not hide the actual terminal
+                # runtime failure that stopped the next correction step.
+                pass
+            elif (reason == 'correction_limit' and not any(row.get('phase') == 'check' for row in history)
                     and any(row.get('phase') == 'source' and row.get('reason') == 'source_creation_required'
                             for row in history)):
                 text = ('Non è stato creato un sorgente applicativo utilizzabile. Build e test non sono stati avviati. '
