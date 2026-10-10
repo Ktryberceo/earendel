@@ -1302,3 +1302,20 @@ This is observed failed verification, not finished gameplay. New read-only
 failure-diagnostic design audit separated from campaign, no external feedback
 injected. D01 remains the sole implementation/next task; D02/D03 remain queued
 and overall Frontend/Backend goal active. No release or stable-app change.
+
+
+Fresh original MediumU01 d28 closes CLI37698exit0/developer_deadline899.003s,
+five valid generations and ten actual checks. First four buildPASS/own12of14
+failfood-growth/speed; fifth buildPASS but test compile E0308Pos/Food mismatch.
+Final main13881BSHAf802d836a34273404e8a5d283abe7a879468c693818cb1767d7f4a5765ca3d75,
+evidenceSHAfdebdae1a6c5701844717bf6c719880141a00c1b9d430dd0291c5f90cdccd9d6.
+OwnedPID=PGID51959 absent/groupempty/tmpempty, processclosure recorded.
+No critic/ZIP/native/accepted gameplay. Last discardedgeneration9.261s/no
+content/thinking. Settings unchanged, originalrequest/no inheritedfeedback.
+
+User direction supersedes further Snake-only correction as current priority:
+advance D02 frontend thenD03backend while retaining D01 as open acceptance.
+No additional Snake calibration/inference or model training now. Foundation
+qualified445 remains useful progress; no falseclosure/modelimprovementclaim.
+ROADMAP records D02 as only active/next task, all original requirements/evidence
+retained and overall goal remainsactive through final acceptance.
