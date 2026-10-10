@@ -795,6 +795,24 @@ SUCCESS_FEEDBACK_DEFAULTS = {'ok': True, 'exit_code': 0, 'timed_out': False,
                              'cancelled': False, 'stdout': '', 'stderr': ''}
 
 
+def compact_actor_prerequisites(prerequisites):
+    """Project host-selected tool paths to availability, without granting tools.
+
+    Only the final actor fallback uses this view. Actual executable selection
+    stays with the host; its complete snapshot is retained with generation.
+    Unknown metadata shapes remain unchanged rather than inventing availability.
+    """
+    result = copy.deepcopy(prerequisites)
+    tools = result.get('tools')
+    if (not isinstance(tools, dict) or 'tools_available' in result
+            or not all(isinstance(name, str) and (path is None or isinstance(path, str))
+                       for name, path in tools.items())):
+        return result
+    result['tools_available'] = {name: bool(path) for name, path in tools.items()}
+    del result['tools']
+    return result
+
+
 def compact_migration_feedback(item, bounded, binding, source_hashes):
     """Actor-only semantic fallback; the complete check/history stays untouched."""
     if (binding is None or item.get('profile') not in PROFILES or item.get('ok') is not True
@@ -906,6 +924,7 @@ class DeveloperJob:
         self.started = time.monotonic()
         self.deadline = self.started + min(contract.get('limit_s', 900), 900)
         self.history, self.feedback = [], []
+        self._host_context_prerequisites = None
         self.support = None
         # Only the authenticated host receipt resolver supplies this argument.
         # Model plans and caller metadata never identify a prepared host tool.
@@ -1158,8 +1177,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
         return verdict['finish']
 
     def context(self):
+        self._host_context_prerequisites = None
         snapshot = self.source_snapshot()
         report = self.current_review()
+        actual_prerequisites = copy.deepcopy(self.workspace.prerequisites())
         # Only this job's observed consecutive source failures count. A resume
         # receipt supplies feedback, not a fabricated history of rejected edits.
         missing_streak = 0
@@ -1294,7 +1315,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 **({'sqlite_migration': {'selected_data': self.migration_binding,
                     'host_contract': SQLITE_MIGRATION_SPEC, 'source_path': 'migration.sql'}}
                    if self.migration_binding is not None else {}),
-                'prerequisites': {**self.workspace.prerequisites(),
+                'prerequisites': {**(compact_actor_prerequisites(actual_prerequisites)
+                                    if compact_feedback else actual_prerequisites),
                     **({'frontend_preview': NODE_PREVIEW_SPEC} if self.contract['runtime'] == 'node' else {})},
                 'request': self.contract['request'], 'runtime': self.contract['runtime'],
                 'role': self.contract['role'], 'source': snapshot,
@@ -1312,6 +1334,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
             messages = [{'role': 'system', 'content': actor_instruction(self.contract['runtime'])},
                         {'role': 'user', 'content': context}]
             if len(json.dumps(messages, ensure_ascii=False).encode()) <= CONTEXT_BYTES:
+                if compact_feedback:
+                    self._host_context_prerequisites = copy.deepcopy(actual_prerequisites)
                 return messages
         raise ValueError('project_context_too_large')
 
@@ -1369,9 +1393,13 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     retained_checks = [row for row in self.feedback if 'profile' in row]
                     self.feedback = [*retained_checks, {'ok': False, 'reason': str(error), **detail}]
                     self.history.append({'step': step, 'phase': 'plan', 'ok': False, 'reason': str(error), **detail,
-                        'metrics': getattr(error, 'metrics', {})})
+                        'metrics': getattr(error, 'metrics', {}),
+                        **({'host_context_prerequisites': copy.deepcopy(self._host_context_prerequisites)}
+                           if self._host_context_prerequisites is not None else {})})
                     continue
-                self.history.append({'step': step, 'phase': 'generation', 'metrics': metrics})
+                self.history.append({'step': step, 'phase': 'generation', 'metrics': metrics,
+                    **({'host_context_prerequisites': copy.deepcopy(self._host_context_prerequisites)}
+                       if self._host_context_prerequisites is not None else {})})
                 try:
                     failed_checks = any('profile' in row and not row.get('ok') for row in self.feedback)
                     apply_plan_changes(self.workspace, plan, self.support,
@@ -1464,6 +1492,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                                    else 'local_model_timeout')
             metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))
             self.history.append({'phase': 'failure', 'ok': False, 'reason': reason, 'metrics': metrics,
+                                 **({'host_context_prerequisites': copy.deepcopy(self._host_context_prerequisites)}
+                                    if self._host_context_prerequisites is not None else {}),
                                  **({'plan_error': error.plan_error} if hasattr(error, 'plan_error') else {}),
                                  **({'scope': 'model_static_review'} if review_incomplete else {})})
             return {'ok': False, 'reason': reason, 'metrics': metrics, 'history': self.history,

@@ -1,0 +1,9 @@
+# EAR-102-D03 — actor tool availability context repair
+
+2026-10-10. Only the final actor fallback projects tool paths to availability. Actual host executable selection is unchanged; the complete prerequisite snapshot is copied into an attempted generation/plan-error/failure history row. Context construction keeps feedback/history unchanged; ordinary contexts and unknown metadata retain their full prerequisites. All source/request/API/selected-data/negative review fields and budgets remain intact. This is an availability projection, not literal preservation of paths in the prompt.
+
+HOST context 13/13 PASS2.387s; actual bundled Python in a new external source harness13/13 PASS2.352s; regression178/178 PASS27.007s. Root separately verifies62/62 jobs tests22.442s. Discovery670, three new tests. Frozen actor26,152B; meaningful1,042B test-growth actor27,352B/margin296, identical HOST/bundled. Two external path lengths up to777B produce byte-identical actor27,405B/margin243. Without projection actual bundled reproduces27,533B/margin115. Unchanged guard128B/budget27,648B; maximum bounded reconsideration critic27,567B still fits. Synthetic test-growth/context proof is not new model-generated migration test evidence.
+
+[Measured results](../../../../output/ear-102/tool-availability-integration-2026-10-10/integration.json), [bundled metrics](../../../../output/ear-102/tool-availability-integration-2026-10-10/bundled-context.log), [regression log](../../../../output/ear-102/tool-availability-integration-2026-10-10/regression.log).
+
+Fresh Review Tools DEV qualification and native unchanged-Medium retry remain next. Last qualified Context copy and failed Reconsider/Selector copies retained. Full D03/B03/D02/D01 acceptance open; stable0.1.21 current, no training/model changes or release.

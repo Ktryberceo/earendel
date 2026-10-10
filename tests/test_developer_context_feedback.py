@@ -1,5 +1,6 @@
 """Frozen native post-review context, without inference, SQL, or admission."""
 import ast
+import asyncio
 import copy
 import hashlib
 import json
@@ -83,7 +84,8 @@ class ContextFeedbackTests(unittest.TestCase):
     def assert_frozen_repair_fits(self):
         original = copy.deepcopy((self.job.feedback, self.job.history, self.job.review_report))
         with patch('developer_jobs.actor_instruction', return_value=jobs.INSTRUCTION), patch(
-                'developer_jobs.compact_migration_feedback', side_effect=lambda item, bounded, *args: (bounded, False)):
+                'developer_jobs.compact_migration_feedback', side_effect=lambda item, bounded, *args: (bounded, False)), patch(
+                'developer_jobs.compact_actor_prerequisites', side_effect=copy.deepcopy):
             with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
                 self.job.context()
         messages = self.job.context()
@@ -187,6 +189,9 @@ class ContextFeedbackTests(unittest.TestCase):
         value = json.loads(messages[1]['content'])
         self.assertNotIn('sqlite_migration', value)
         self.assertNotIn('last_feedback_success_defaults', value)
+        self.assertEqual(value['prerequisites']['tools'], self.workspace.prerequisites()['tools'])
+        self.assertNotIn('tools_available', value['prerequisites'])
+        self.assertIsNone(ordinary._host_context_prerequisites)
         schema = jobs.plan_schema_for_messages(messages)
         self.assertNotIn('sqlite_migrate', json.dumps(schema))
         self.assertIn('sqlite_migrate', json.dumps(jobs.plan_schema_for_messages(self.job.context())))
@@ -256,6 +261,95 @@ class ContextFeedbackTests(unittest.TestCase):
                 self.assertEqual(value['sqlite_migration']['host_contract'], jobs.SQLITE_MIGRATION_SPEC)
                 self.assertEqual(value['prerequisites']['frontend_preview'], jobs.NODE_PREVIEW_SPEC)
                 self.assertEqual((self.job.feedback, self.job.history, self.job.review_report), original)
+
+    def test_last_fallback_is_independent_of_external_executable_path_lengths(self):
+        self.workspace.write_file('test_migration.py', MIGRATION_UNITTEST)
+        identity = json.loads(self.job.review_messages()[1]['content'])
+        for key in ('review_fingerprint', 'source_fingerprint', 'request_sha256'):
+            self.job.review_report[key] = identity[key]
+        original = copy.deepcopy((self.job.feedback, self.job.history, self.job.review_report))
+        actual = self.workspace.prerequisites()
+        original_tools = copy.deepcopy(self.workspace._tools)
+        contexts = []
+        for prefix in ('/external/Test Dev.app/Contents/Resources/' + 'directory/' * 10,
+                       '/external/' + 'long-directory/' * 50):
+            metadata = {**copy.deepcopy(actual), 'tools': {
+                name: prefix + '/bin/' + name if path else None
+                for name, path in actual['tools'].items()}}
+            # Explicit unavailable/available host-selected tools: no execution
+            # occurs through these synthetic paths or these availability facts.
+            metadata['tools']['future_host_tool'] = None
+            metadata['tools']['empty_host_tool'] = ''
+            self.workspace.prerequisites = lambda: metadata
+            with patch('developer_jobs.compact_actor_prerequisites', side_effect=copy.deepcopy):
+                with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
+                    self.job.context()
+            messages = self.job.context()
+            value = json.loads(messages[1]['content'])
+            self.assertGreaterEqual(jobs.CONTEXT_BYTES - len(json.dumps(messages, ensure_ascii=False).encode()), 128)
+            self.assertEqual(value['prerequisites']['tools_available'],
+                             {name: bool(path) for name, path in metadata['tools'].items()})
+            self.assertNotIn('tools', value['prerequisites'])
+            for key, expected in metadata.items():
+                if key != 'tools':
+                    self.assertEqual(value['prerequisites'][key], expected)
+            self.assertEqual(value['prerequisites']['frontend_preview'], jobs.NODE_PREVIEW_SPEC)
+            self.assertEqual(value['source'], {**self.sources, 'test_migration.py': MIGRATION_UNITTEST})
+            self.assertEqual(value['request'], REQUEST)
+            self.assertEqual(value['sqlite_migration']['selected_data'], BINDING)
+            self.assertEqual(value['sqlite_migration']['host_contract'], jobs.SQLITE_MIGRATION_SPEC)
+            self.assertFalse(value['model_review']['finish'])
+            self.assertEqual(self.job._host_context_prerequisites, metadata)
+            self.assertIsNot(self.job._host_context_prerequisites, metadata)
+            self.assertEqual(self.workspace._tools, original_tools)
+            self.assertEqual((self.job.feedback, self.job.history, self.job.review_report), original)
+            contexts.append(messages)
+        self.assertEqual(contexts[0], contexts[1])
+
+    def test_unknown_tool_metadata_remains_conservative_and_detached(self):
+        for metadata in ({'tools': {'python3': True}, 'sdk': {'version': 1}},
+                         {'tools': ['python3']}, {'tools': {1: '/bin/tool'}},
+                         {'tools': {'python3': '/bin/python3'}, 'tools_available': {'caller': True}},
+                         {'python3': True}):
+            with self.subTest(metadata=metadata):
+                result = jobs.compact_actor_prerequisites(metadata)
+                self.assertEqual(result, metadata)
+                self.assertIsNot(result, metadata)
+
+    def test_full_host_prerequisites_are_recorded_only_when_generation_is_attempted(self):
+        actual = copy.deepcopy(self.workspace.prerequisites())
+        self.job.context()
+        self.assertEqual(self.job._host_context_prerequisites, actual)
+        before = copy.deepcopy(self.job.history)
+        self.assertFalse(any('host_context_prerequisites' in row for row in before))
+
+        async def successful_generation(model, messages, timeout):
+            value = json.loads(messages[1]['content'])
+            self.assertEqual(value['prerequisites']['tools_available'],
+                             {name: bool(path) for name, path in actual['tools'].items()})
+            return {'files': [], 'checks': [], 'finish': False, 'summary': 'bounded fixture'}, {}
+
+        self.job.generator = successful_generation
+        with patch('developer_jobs.MAX_ROUNDS', 1), patch('developer_jobs.apply_plan_changes',
+                                                       side_effect=ValueError('fixture_source_failure')):
+            result = asyncio.run(self.job.run())
+        self.assertFalse(result['ok'])
+        row = next(row for row in self.job.history[len(before):] if row['phase'] == 'generation')
+        self.assertEqual(row['host_context_prerequisites'], actual)
+        self.assertIsNot(row['host_context_prerequisites'], self.job._host_context_prerequisites)
+        self.assertEqual(self.job.history[:len(before)], before)
+
+        async def timed_out_generation(model, messages, timeout):
+            raise TimeoutError('local_model_timeout')
+
+        self.job.generator = timed_out_generation
+        result = asyncio.run(self.job.run())
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['reason'], 'local_model_timeout')
+        failure = self.job.history[-1]
+        self.assertEqual(failure['phase'], 'failure')
+        self.assertEqual(failure['host_context_prerequisites'], actual)
+        self.assertIsNot(failure['host_context_prerequisites'], self.job._host_context_prerequisites)
 
     def test_runtime_instruction_omits_only_exact_rust_blocks_and_keeps_general_contract(self):
         original_digest = hashlib.sha256(jobs.INSTRUCTION.encode()).hexdigest()

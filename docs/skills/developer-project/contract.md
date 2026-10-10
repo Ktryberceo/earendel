@@ -79,6 +79,15 @@ prospective prefix-reuse measurement without dropping errors or changing model
 settings, lifecycle budgets or acceptance. Performance is an observed metric,
 never inferred from prompt ordering alone.
 
+Only the last actor context fallback projects host-selected executable paths to
+`tools_available` facts with the same tool names and availability; all other
+prerequisites stay intact. Executable selection remains host-owned. The complete
+prerequisite snapshot is detached and recorded with the attempted generation
+(or its failure); constructing context does not append history or change feedback.
+Ordinary contexts retain their existing full prerequisites, and unknown metadata
+shapes are left unchanged. This projection removes path-length sensitivity, not
+source/request bytes or execution restrictions.
+
 The prepared GUI API also states actual event ordering: key callbacks are
 main-thread events, several can arrive before the next tick, and pending state
 belongs to the application. Generic generation guidance asks for actual event-
