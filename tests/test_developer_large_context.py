@@ -239,6 +239,41 @@ class LargeActualContextTests(unittest.TestCase):
         self.assertIn('stderr', failed)
         self.assertEqual(failed['stderr_sha256'], hashlib.sha256(result['stderr'].encode()).hexdigest())
 
+    def test_actual_collision_survives_valid_but_failed_round_with_complete_context(self):
+        evidence = ROOT / 'output/ear-102/check-identity-repaired-dev-2026-10-10/native-retry'
+        terminal = evidence / 'terminal-freeze'
+        self.campaign = json.loads((evidence / 'campaign.json').read_text())
+        self.source = {path.relative_to(terminal / 'sources').as_posix(): path.read_text()
+                       for path in (terminal / 'sources').rglob('*') if path.is_file()}
+        self.assertEqual(sum(len(text.encode()) for text in self.source.values()), 20093)
+        for path, text in self.source.items():
+            self.workspace.write_file(path, text)
+        self.job.contract = self.campaign['contract']
+        history = json.loads((terminal / 'history.json').read_text())['history']
+        # Actual round2 rejection is followed by a valid round3 and failed
+        # checks. Stop before round4's second rejection: feedback contains no
+        # plan error, and recorded current paths need no reconstruction.
+        self.job.history = copy.deepcopy([row for row in history if row.get('step', 5) <= 3])
+        self.job.feedback = [self.relocate_traceback({key: copy.deepcopy(value)
+                             for key, value in row.items() if key not in ('step', 'phase')})
+                             for row in history if row.get('step') == 3 and row['phase'] == 'check']
+        self.assertFalse(any(row.get('reason') == 'invalid_plan' for row in self.job.feedback))
+        before = copy.deepcopy((self.job.feedback, self.job.history))
+        messages = self.job.context()
+        context = self.assert_complete(messages)
+        self.assertIs(context['repair_representation_xor'], True)
+        self.assertEqual(context['sqlite_migration']['selected_data'], self.binding)
+        self.assertNotIn('Repeated missing-literal edits', context['current_task'])
+        schema = jobs.plan_schema_for_messages(messages)
+        files, edits = schema['anyOf']
+        self.assertEqual(files['properties']['edits']['maxItems'], 0)
+        self.assertEqual(edits['properties']['files']['maxItems'], 0)
+        failed = [row for row in context['last_feedback']
+                  if row.get('profile') == 'python_test' and row.get('ok') is False]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]['path'], 'tests')
+        self.assertEqual((self.job.feedback, self.job.history), before)
+
     def test_independent_critic_full_source_contracts_fingerprint_and_freshness(self):
         messages = self.job.review_messages()
         context = self.assert_complete(messages)

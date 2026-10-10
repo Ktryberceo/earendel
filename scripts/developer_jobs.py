@@ -700,27 +700,28 @@ def plan_schema_for_messages(messages):
         creation['properties']['files']['items']['properties']['content']['minLength'] = 1
         creation['properties']['edits']['maxItems'] = 0
         return creation
-    duplicate_representation = (isinstance(feedback, list) and any(
+    current_duplicate_representation = (isinstance(feedback, list) and any(
         isinstance(row, dict) and row.get('reason') == 'invalid_plan'
         and isinstance(row.get('plan_error'), dict)
         and row['plan_error'].get('reason') == 'duplicate_path' for row in feedback))
     if (context.get('task_phase') != 'repair' or not isinstance(feedback, list)
-            or not (duplicate_representation or any(
+            or not (current_duplicate_representation or any(
                 isinstance(row, dict) and isinstance(row.get('profile'), str)
                 and row['profile'] in PROFILES and row.get('ok') is False for row in feedback))):
         return schema
+    duplicate_representation = (current_duplicate_representation
+        or context.get('repair_representation_xor') is True)
     full_files, edits = copy.deepcopy(schema), copy.deepcopy(schema)
     full_files['properties']['files']['minItems'] = 1
-    if context.get('repair_strategy') == 'complete_files_after_repeated_missing_edit':
-        return full_files
     edits['required'].append('edits')
     edits['properties']['edits']['minItems'] = 1
     if duplicate_representation:
-        # A rejected collision between files/edits made no source changes.
-        # The next attempt chooses one representation for the entire batch;
-        # ordinary valid mixed batches retain their established schema.
+        # Remember this job's collision through subsequent failed checks.
+        # Ordinary jobs retain their established valid mixed-batch schema.
         full_files['properties']['edits']['maxItems'] = 0
         edits['properties']['files']['maxItems'] = 0
+    if context.get('repair_strategy') == 'complete_files_after_repeated_missing_edit':
+        return full_files
     # The grammar converter cannot combine properties and anyOf in one node.
     # Complete object branches keep every original bound and required field.
     return {'anyOf': [full_files, edits]}
@@ -1279,6 +1280,16 @@ This immutable prepared tool contains no game logic or application tests.'''}
                        any(isinstance(row.get('profile'), str) and
                            row['profile'] in mandatory_profiles and row.get('ok') is False
                            for row in self.feedback) else {})
+        # Current-job host observations only; feedback resets after a valid
+        # plan, and resume receipts must not invent a past plan rejection.
+        if any(row.get('phase') == 'plan' and row.get('ok') is False
+                and row.get('reason') == 'invalid_plan'
+                and isinstance(row.get('plan_error'), dict)
+                and row['plan_error'].get('reason') == 'duplicate_path'
+                and isinstance(row['plan_error'].get('field'), str)
+                and re.fullmatch(r'edits\[\d+\]\.path', row['plan_error']['field'])
+                for row in self.history):
+            strategy['repair_representation_xor'] = True
         rust = self.contract['runtime'] == 'rust'
         # Documentation for the first generation only: never a workspace seed,
         # application source, receipt field or substitute for application tests.
@@ -1364,7 +1375,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                           'an exact unique literal from the current source snapshot, including '
                           'braces and whitespace, or supply the complete repaired file. '
                           'Do not reuse a fragment from an earlier or predicted source. ' + action)
-            if strategy:
+            if strategy.get('repair_strategy') == 'complete_files_after_repeated_missing_edit':
                 action = action.replace('Prefer exact small edits; do not repeat', 'Do not repeat')
                 action = ('Repeated missing-literal edits made no source progress. Supply the '
                           'complete current application file with the actual repair in files; '

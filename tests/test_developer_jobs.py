@@ -903,6 +903,129 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
     def edit(self, path, source, old, new):
         return {'path': path, 'before_sha256': hashlib.sha256(source.encode()).hexdigest(), 'old': old, 'new': new}
 
+    async def test_collision_repair_schema_survives_valid_partial_repair_and_actual_failed_checks(self):
+        from developer_jobs import decode_context
+        original = ('fn value()->i32 { missing_a() + missing_b() }\n'
+                    'fn main(){println!("{}",value());}\n'
+                    '#[test] fn actual_value(){assert_eq!(value(),3);}')
+        partial = original.replace('missing_a()', '1')
+        final = partial.replace('missing_b()', '2')
+        contexts = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            async def generator(model, messages, timeout):
+                context = decode_context(messages[1]['content'])
+                contexts.append(context)
+                turn = len(contexts)
+                if turn == 1:
+                    self.assertNotIn('repair_representation_xor', context)
+                    return self.plan(files=[{'path': 'main.rs', 'content': original}]), {}
+                if turn == 2:
+                    self.assertNotIn('repair_representation_xor', context)
+                    # Real validator rejects this collision before any write.
+                    return self.plan([self.edit('main.rs', original, 'missing_a()', '1')],
+                                     [{'path': 'main.rs', 'content': partial}]), {}
+                self.assertTrue(context['repair_representation_xor'])
+                self.assertNotIn('Repeated missing-literal edits', context['required_action'])
+                self.assertNotIn('complete current application file', context['required_action'])
+                schema = plan_schema_for_messages(messages)
+                files, edits = schema['anyOf']
+                self.assertEqual(files['properties']['edits']['maxItems'], 0)
+                self.assertEqual(edits['properties']['files']['maxItems'], 0)
+                if turn == 3:
+                    self.assertEqual(context['source']['main.rs'], original)
+                    self.assertEqual(context['last_feedback'][-1]['plan_error'],
+                                     {'field': 'edits[0].path', 'reason': 'duplicate_path'})
+                    return self.plan([self.edit('main.rs', original, 'missing_a()', '1')]), {}
+                self.assertEqual(turn, 4)
+                self.assertEqual(context['source']['main.rs'], partial)
+                # The previous valid repair reset feedback; retain only real
+                # failed compiler/test outcomes, never synthesize plan errors.
+                self.assertTrue(all('profile' in row for row in context['last_feedback']))
+                self.assertTrue(all(row['ok'] is False for row in context['last_feedback']))
+                self.assertNotIn('invalid_plan', json.dumps(context['last_feedback']))
+                return self.plan([self.edit('main.rs', partial, 'missing_b()', '2')]), {}
+            job = DeveloperJob(workspace, {**contract(), 'needs_launch': False},
+                               'fixture', generator=generator, reviewer=approving_reviewer)
+            result = await job.run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(len(contexts), 4)
+            self.assertEqual(workspace.read_file('main.rs'), final)
+            self.assertEqual([(row['step'], row['ok']) for row in result['history']
+                              if row['phase'] == 'check'],
+                             [(1, False), (1, False), (3, False), (3, False), (4, True), (4, True)])
+            self.assertEqual([row['plan_error'] for row in result['history'] if row['phase'] == 'plan'],
+                             [{'field': 'edits[0].path', 'reason': 'duplicate_path'}])
+            self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)
+            fresh = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture')
+            self.assertNotIn('repair_representation_xor', decode_context(fresh.context()[1]['content']))
+            self.assertIs(plan_schema_for_messages(fresh.context()), PLAN_SCHEMA)
+
+    def test_observed_collision_intersects_missing_edit_fallback_without_affecting_normal_mixed_plans(self):
+        from developer_jobs import decode_context
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('main.rs', 'fn main(){missing();}')
+            workspace.write_file('other.rs', 'original')
+            job = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture')
+            job.feedback = [{'profile': 'rust_build', 'ok': False}]
+            collision = {'step': 1, 'phase': 'plan', 'ok': False, 'reason': 'invalid_plan',
+                         'plan_error': {'field': 'edits[0].path', 'reason': 'duplicate_path'}}
+            missing = lambda step: {'step': step, 'phase': 'source', 'ok': False,
+                                    'reason': 'edit_source_missing'}
+            job.history = [collision, missing(2), {'step': 3, 'phase': 'generation'}, missing(3)]
+            messages = job.context()
+            context = decode_context(messages[1]['content'])
+            self.assertTrue(context['repair_representation_xor'])
+            self.assertEqual(context['repair_strategy'], 'complete_files_after_repeated_missing_edit')
+            schema = plan_schema_for_messages(messages)
+            self.assertEqual(schema['properties']['files']['minItems'], 1)
+            self.assertEqual(schema['properties']['edits']['maxItems'], 0)
+            # A different duplicate error cannot fabricate this observed
+            # files/edits collision; a new/resumed job has no rejection history.
+            for history in ([], [{**collision, 'plan_error': {'field': 'files[1].path',
+                                                           'reason': 'duplicate_path'}}],
+                            [{**collision, 'phase': 'source'}]):
+                job.history = history
+                ordinary = job.context()
+                self.assertNotIn('repair_representation_xor', decode_context(ordinary[1]['content']))
+                branches = plan_schema_for_messages(ordinary)['anyOf']
+                self.assertTrue(all(branch['properties']['edits']['maxItems'] == 32
+                                    and branch['properties']['files']['maxItems'] == 32 for branch in branches))
+            mixed = self.plan([self.edit('other.rs', 'original', 'original', 'changed')],
+                              [{'path': 'main.rs', 'content': 'fn main(){}'}])
+            validate_plan(mixed)
+            apply_plan_changes(workspace, mixed)
+            self.assertEqual(workspace.read_file('main.rs'), 'fn main(){}')
+            self.assertEqual(workspace.read_file('other.rs'), 'changed')
+            job.history = [collision]
+            job.feedback = [{'profile': 'rust_build', 'ok': True}]
+            self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)
+            job.feedback = [{'ok': False, 'reason': 'edit_source_missing'}]
+            self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)
+
+    def test_current_job_collision_marker_survives_final_framed_context(self):
+        from developer_jobs import decode_context, COMPACT_NON_RUST_INSTRUCTION, CONTEXT_FRAME_INSTRUCTION
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            source = '// ' + '"' * 16000 + '\n'
+            workspace.write_file('app.mjs', source)
+            request = 'Modifica il backend Node del progetto chiamato collision-context.'
+            job = DeveloperJob(workspace, developer_request({'user_message': request}), 'fixture')
+            job.feedback = [{'profile': 'node_test', 'ok': False, 'stderr': 'observed failure'}]
+            job.history = [{'step': 1, 'phase': 'plan', 'ok': False, 'reason': 'invalid_plan',
+                            'plan_error': {'field': 'edits[0].path', 'reason': 'duplicate_path'}}]
+            messages = job.context()
+            self.assertEqual(messages[0]['content'], COMPACT_NON_RUST_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION)
+            context = decode_context(messages[1]['content'])
+            self.assertEqual(context['source'], {'app.mjs': source})
+            self.assertEqual(context['request'], request)
+            self.assertTrue(context['repair_representation_xor'])
+            self.assertEqual(context['last_feedback'][0]['stderr'], 'observed failure')
+            files, edits = plan_schema_for_messages(messages)['anyOf']
+            self.assertEqual(files['properties']['edits']['maxItems'], 0)
+            self.assertEqual(edits['properties']['files']['maxItems'], 0)
+
     def test_empty_source_creation_schema_is_bounded_and_other_contexts_unchanged(self):
         baseline = json.loads(json.dumps(PLAN_SCHEMA))
         for phase in ('implement', 'repair'):
