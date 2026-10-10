@@ -863,3 +863,27 @@ preflight/dispatch. Root measures the same review under existing production
 think:false with the unmodified existing transport, CLI74012/new output
 medium-native-u01-r4-review-nonthinking-r1-run. Same schema, guards, original
 brief/source/PASS feedback and420/900s budgets; efficacy remains pending.
+
+
+Think:false self-review finishes17.789s in one16.362s generation, firstcontent
+2.007s, output696bytes/154tokens, zero thinking. The plan is files[] and
+finish:true; its summary asserts complete/correct behavior, including pending
+input and body collision. Actual source remains byte-identicale04cd547, so
+previous independent/native body-history and rapid-input failures remain.
+Own14/14/build PASS and new449531-byte ZIP6f14f07c are real build-only evidence;
+no new behavioral/native success is claimed. All three self-review profiles
+are rejected as a production quality repair: two timeouts, one false confirmation.
+
+Root starts a separate static critic pilotCLI98942, think:false, original request
+plus exact sourcee04/support API. A distinct reviewer system instruction asks for
+concrete input/state traces and code-derived expected/actual behavior; it omits
+prior PASS feedback to avoid treating those tests as semantic authority. The
+read-only schema constrains files/edits/checks to empty arrays and summary to
+2000characters. The exact existing generate_plan transport/strict done validation
+are retained with only its schema dependency selected for this explicit pilot.
+No application mutation/execution/export or native acceptance is inherited.
+This different prompt/context/schema is not a single-variable A/B comparison.
+Input/schema/wrapper/evidence live in medium-native-u01-r4-independent-critic-r1.
+Shared/owned queues and all prior direct CLIs are idle/closed before dispatch.
+Specialist prepares only new pure developer_review.py and dedicated guard tests;
+no runtime integration/adoption before actual critic evidence.
