@@ -8,6 +8,7 @@
 - Add compact actual Rust compiler diagnostics and a tested neutral callback example for new graphical projects. Preserve every failed proposal and keep model-default-thinking experiments separate from production settings.
 - Add precise private schema-error feedback and adaptive compiler summaries with explicit omissions; keep complete application sources and the user's brief unchanged.
 - Preserve actual compiler/test feedback when a later plan or atomic source change is rejected; distinguish rejected creation from repair of existing sources.
+- Allow multiple disjoint edits on the same original source hash, with overlap/alias/stale-hash checks, combined limits and one atomic write per file.
 - Reject empty or byte-identical source repairs after failed checks; preserve actual compiler feedback and supply a host-derived iteration. Successful unchanged verification still reruns mandatory checks.
 - Restrict Python/Node test network access to internal host-owned TCP listener leases; deny network by default and revoke owned leases on Stop. Actual frontend/backend API integration remains open.
 - Bind native task/chat Stop requests to the originating window. Native cancellation and the first source-only recovery request pass in the separate DEV; exact .rs export and Cancel/Desktop Save are observed.
@@ -241,3 +242,5 @@ Local chat on one Mac. Ollama runs natively. Open WebUI, Postgres, and Qdrant ru
 - `scripts/first-run.sh` installs Ollama if it is missing, downloads the two models, and starts the containers.
 - Secrets and the `data/` directory stay out of git.
 - No GitHub remote. Versioning is local, tagged `v0.1.0`.
+
+- EAR-102 D01: require actual nonempty repairs, safely combine disjoint edits against one source hash, and acknowledge authenticated task activity closure after cleanup. Recovered Medium builds/packages, but native Snake turn/body-history fails; task and fresh/native acceptance remain open.

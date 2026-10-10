@@ -458,3 +458,69 @@ native success is inherited. A new Medium U01 repair campaign starts on796eb48
 with think:false and those actual checks, original brief and complete source.
 Evidence:output/ear-102/developer-loop/medium-u01-native-r2-repair-r1.
 This is recovery calibration, not fresh/native acceptance. D01 remains open.
+
+The copied native-T2 recovery campaign is explicitly cancelled at442.989s after
+four complete attempts: two valid empty-change plans rejected with
+source_change_required, and two invalid proposals rejected at edits[1].path/
+duplicate_path. No application write or new check is performed; main.rs remains
+3c58e321…840aced. Actual compiler feedback survives every rejection. This proves
+the guard prevents false repair, not that the model can finish. The next repair
+addresses the overly restrictive one-edit-per-file format; the old campaign
+never receives a hot patch. Evidence:medium-u01-native-r2-repair-r1/evidence.json
+and invalid-2.json/invalid-4.json. No source/artifact/native success is inherited.
+
+Commit6d4a10d permits multiple disjoint edits to one identical path and original
+source hash. It locates every unique old span in the original source, rejects
+overlap/duplicate/alias/conflicting or stale hashes before any write and applies
+replacements from the highest offset. Each file is written once with existing
+atomic rollback and combined limits; immutable SDK and no-op guard remain.
+Temporary796-based jobs47/47(16.689s) and live-source jobs47/47(17.873s) pass under
+bundledPython3.12, including three real Rust errors repaired simultaneously,
+order/Unicode/nonrecursive replacements, negative guards, limits and rollback.
+This expands bounded edit syntax, not tests or outcome acceptance. Actual model
+compatibility remains a subsequent gate. A repair-only constrained schema is
+being prepared to require a nonempty files or edits action after real failures;
+its host validation remains authoritative. Default/positive verification stays
+unchanged. The shape must use a root anyOf of two complete object schemas, since
+llama.cpp documents that properties and anyOf cannot coexist at one schema node.
+Primary references:https://github.com/ggml-org/llama.cpp/blob/master/grammars/README.md
+and https://docs.ollama.com/capabilities/structured-outputs.
+
+The observed native failure also leaves Arresta visible after backend turns
+become empty. Read-only audit of fixture OpenWebUI0.11.4 confirms chat:completion
+with done:true updates the message but retains taskIds. The ordinary provider's
+finally removes its task and emits chat:active/active:false; the custom developer
+path returns a synthetic task ID and omits that event. Stop explicitly clears
+client taskIds, explaining why the prior Stop recovery can pass while normal
+failure remains stuck. A developer-only closure event after owned cleanup is
+being implemented; success/failure/cancel/prestart and native first recovery
+must be qualified. No frontend/backend role completion or release is claimed.
+
+Commitbf49893 selects a repair-only nonempty files/edits schema from authenticated
+host context after actual failed checks; default/positive generation stays
+unchanged. Jobs48/48 and transport16/16 pass. Actual Medium compatibility now
+passes in the copied T2 recoveryr2: three complete valid plans, no invalid plan,
+three original-source disjoint edits followed by two real corrections. Build and
+eight application tests pass; signed ZIP449083 bytes SHA256
+2657d0b5484abdb9d01379b8ced37d9a609de7adb114e721945ff82e2525f9be
+is produced after217.092s. This is recovered-source CLI evidence, not fresh/native
+chat/Desktop acceptance. Original T2 source/receipt remains preserved.
+Evidence:output/ear-102/developer-loop/medium-u01-native-r2-repair-r2/evidence.json.
+
+Controlled native execution of that exact ZIP with the current production GUI
+sandbox passes initial drawing, Up movement, wall GameOver, R reset and Escape
+exit. It FAILS body history: after the first Up, expected cells(5,9),(5,10),(4,10)
+are drawn as(5,9),(5,10),(5,11); the old tail teleports. Eight model tests do not
+cover this defect. Growth/self-collision remain unqualified. Screenshots and
+archive/source/policy hashes are retained in medium-native-game-r2/evidence.json.
+No native gameplay PASS, fresh generation, chat download/Desktop or release is
+inherited. D01 stays in_progress.
+
+Commit536ba9c supplies the authenticated terminal chat:active/active:false event
+after owned process/upload cleanup and absence of other active chat tasks, with
+true acknowledgement bounded to3s. Runtime53/admission7/routing10 tests pass,
+including real client taskIds semantics, identity/ownership, failure/cancel,
+prestart, ack/storage failures and first recovery. Rejected admission and fallback
+do not emit a closure event. The admission fixture now acknowledges the actual
+existing endpoints. Native Arresta disappearance and first next request remain
+open. Proof:/tmp/earendel-ear102-developer-20261010/developer-ui-release-qualification.json.

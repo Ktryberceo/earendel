@@ -44,3 +44,13 @@ emitting source at240seconds (6672bytes). This accommodates actual full-source
 generation without accepting incomplete output or altering acceptance criteria.
 
 General frontend/backend role completion additionally requires the D02/D03 prospective fixtures and controlled existing-project access. No release/Applications replacement is authorized by this contract. Stable0.1.21 remains preserved.
+
+Exact edits may share one identical application path when all before_sha256
+values bind the same original source. Every old span must occur exactly once in
+that original and spans must be disjoint; replacements are simultaneous, never
+searched in another edit's output. Alias paths, full-file plus edit collisions,
+immutable support, ambiguous/overlapping/duplicate spans and stale/conflicting
+hashes are rejected before writing. Combined output limits apply and each file
+is written once under the existing rollback. Failed checks require an actual
+source difference; an empty or identical repair cannot trigger repeated checks
+or claim completion. Successful unchanged verification still reruns checks.

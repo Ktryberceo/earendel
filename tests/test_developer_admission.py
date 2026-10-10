@@ -41,6 +41,19 @@ def fixture_loop():
         loop.ACTIVE[message_id] = turn
         return True, turn
     loop.begin_turn = Mock(side_effect=begin)
+    async def exchange(method, path, headers, body=None, timeout=3):
+        if headers.get('authorization') != AUTH['authorization']:
+            raise AssertionError('Fixture closure must use the owning authentication')
+        if method == 'GET' and path == '/api/tasks/chat/fixture-chat':
+            return 200, {}, b'{"task_ids":[]}'
+        if method == 'POST' and path == '/api/v1/chats/fixture-chat/messages/reply/event':
+            event = json.loads(body)
+            if event != {'type': 'chat:active', 'data': {'active': False}}:
+                raise AssertionError('Unexpected fixture closure event')
+            return 200, {}, b'true'
+        raise AssertionError('Unexpected fixture lifecycle endpoint: ' + method + ' ' + path)
+    loop.exchange = AsyncMock(side_effect=exchange)
+    loop.declare_message = AsyncMock(return_value=True)
     return loop
 
 
