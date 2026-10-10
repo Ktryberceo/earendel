@@ -11,7 +11,7 @@ import zipfile
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from developer_jobs import DeveloperJob, generate_plan, validate_plan, apply_plan_changes, PLAN_SCHEMA, INSTRUCTION
+from developer_jobs import DeveloperJob, generate_plan, validate_plan, apply_plan_changes, PLAN_SCHEMA, INSTRUCTION, rust_error_summary, RUST_ERROR_SUMMARY_BYTES, CONTEXT_BYTES
 from developer_intent import developer_request
 from developer_workspace import Workspace
 
@@ -175,6 +175,119 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(keys.index('host_support'), keys.index('source'))
             job.feedback = [{'profile': 'rust_build', 'ok': True}]
             self.assertEqual(json.loads(job.context()[1]['content'])['task_phase'], 'verify')
+
+    async def test_real_warning_heavy_compiler_errors_all_precede_cropped_raw_and_source(self):
+        source = ('fn main(){\n' + ''.join(f'let _v{i} = (1);\n' for i in range(16))
+                  + ''.join(f'unknown_{i}();\n' for i in range(16))
+                  + '}\n#[cfg(test)] mod tests { #[test] fn bad(){ test_only_unknown(); } }\n'
+                  + '/*' + 'preserved source padding ' * 360 + '*/')
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('main.rs', source)
+            actual = []
+            for profile in ('rust_build', 'rust_test'):
+                result = await workspace.run(profile, 'main.rs')
+                self.assertFalse(result['ok'], result)
+                self.assertGreater(result['stderr'].find('error['), 4096)
+                self.assertIn('warning: unnecessary parentheses', result['stderr'])
+                actual.append({'profile': profile, 'path': 'main.rs', **result})
+            job = DeveloperJob(workspace, contract(), 'fixture')
+            job.feedback = actual
+            job.history = [{'step': 1, 'phase': 'check', **row} for row in actual]
+            original_feedback, original_history = json.dumps(job.feedback), json.dumps(job.history)
+            messages = job.context()
+            context = json.loads(messages[1]['content'])
+            summary = context['compiler_errors']
+            self.assertEqual(summary['parsed_error_count'], 33)
+            self.assertEqual(summary['unique_error_count'], 17)
+            self.assertEqual(summary['deduplicated_error_count'], 16)
+            self.assertEqual(summary['omitted_error_count'], 0)
+            self.assertEqual(len(summary['errors']), 17)
+            expected = {f'cannot find function `unknown_{i}` in this scope' for i in range(16)}
+            expected.add('cannot find function `test_only_unknown` in this scope')
+            self.assertEqual({row['message'] for row in summary['errors']}, expected)
+            for row in summary['errors']:
+                self.assertEqual(row['code'], 'E0425')
+                self.assertTrue(all(location.startswith('main.rs:') for location in row['locations']))
+                self.assertEqual(row['profiles'], ['rust_test'] if 'test_only_unknown' in row['message']
+                                 else ['rust_build', 'rust_test'])
+            self.assertNotIn('warning:', json.dumps(summary))
+            self.assertEqual(context['source'], {'main.rs': source})
+            self.assertEqual(context['request'], job.contract['request'])
+            self.assertEqual(context['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
+            self.assertEqual(json.dumps(job.feedback), original_feedback)
+            self.assertEqual(json.dumps(job.history), original_history)
+            self.assertLess(len(json.dumps(messages, ensure_ascii=False).encode()), CONTEXT_BYTES)
+            keys = list(context)
+            self.assertLess(keys.index('compiler_errors'), keys.index('last_feedback'))
+            self.assertLess(keys.index('compiler_errors'), keys.index('source'))
+            self.assertTrue(any(row.get('stderr_omitted_bytes', 0) for row in context['last_feedback']))
+            for original, excerpt in zip(actual, context['last_feedback']):
+                self.assertEqual(excerpt['stderr_sha256'], hashlib.sha256(original['stderr'].encode()).hexdigest())
+                self.assertIn('[output excerpt; middle omitted]', excerpt['stderr'])
+            # An initial real error is absent from the head/tail raw excerpt,
+            # but remains available in the complete compact cause summary.
+            self.assertNotIn('unknown_0', context['last_feedback'][0]['stderr'])
+
+    def test_rust_summary_preserves_type_labels_spans_and_help_without_warning_or_source_noise(self):
+        raw = ('warning: noisy ignored\n --> /owned/main.rs:1:1\n'
+               '\x1b[31merror[E0308]\x1b[0m: mismatched types\n'
+               ' --> /owned/main.rs:12:3\n'
+               '12 | untrusted_source_text()\n'
+               '   | ^^^^^^^^^^^^^^^^^^^^^ expected `()`, found `Option<bool>`\n'
+               '   | ----- earlier borrow occurs here\n'
+               '   = note: expected unit type `()`\n'
+               '              found enum `Option<bool>`\n'
+               'help: remove this expression\n'
+               ' ::: /owned/helper.rs:2:4\n'
+               'error: aborting due to 1 previous error; 1 warning emitted\n')
+        summary = rust_error_summary([{'profile': 'rust_build', 'stderr': raw},
+                                      {'profile': 'rust_test', 'stderr': raw}], '/owned')
+        self.assertEqual(summary['parsed_error_count'], 2)
+        self.assertEqual(summary['unique_error_count'], 1)
+        error = summary['errors'][0]
+        self.assertEqual(error['locations'], ['main.rs:12:3', 'helper.rs:2:4'])
+        self.assertEqual(error['profiles'], ['rust_build', 'rust_test'])
+        self.assertIn('expected `()`, found `Option<bool>`', error['details'])
+        self.assertIn('found enum `Option<bool>`', error['details'])
+        self.assertIn('earlier borrow occurs here', error['details'])
+        self.assertIn('help: remove this expression', error['details'])
+        self.assertNotIn('untrusted_source_text', json.dumps(summary))
+        self.assertNotIn('noisy ignored', json.dumps(summary))
+        changed = raw.replace('Option<bool>', 'Option<String>')
+        distinct = rust_error_summary([{'profile': 'rust_build', 'stderr': raw},
+                                       {'profile': 'rust_test', 'stderr': changed}], '/owned')
+        self.assertEqual(distinct['unique_error_count'], 2)
+
+    def test_rust_summary_bounds_unique_causes_with_explicit_omission_count(self):
+        raw = ''.join(f'error[E0425]: missing unique_{i}\n --> /owned/main.rs:{i+1}:2\n' for i in range(200))
+        summary = rust_error_summary([{'profile': 'rust_build', 'stderr': raw}], '/owned', max_bytes=768)
+        self.assertLessEqual(len(json.dumps(summary, ensure_ascii=False).encode()), 768)
+        self.assertEqual(summary['unique_error_count'], 200)
+        self.assertEqual(summary['parsed_error_count'], 200)
+        self.assertGreater(len(summary['errors']), 0)
+        self.assertEqual(summary['omitted_error_count'], 200 - len(summary['errors']))
+        for invalid in (True, 1, -1):
+            with self.assertRaisesRegex(ValueError, 'invalid_diagnostic_limit'):
+                rust_error_summary([], max_bytes=invalid)
+        huge = rust_error_summary([{'profile': 'rust_build', 'stderr': 'error: ' + '界' * 9000}])
+        self.assertEqual(huge['unique_error_count'], 1)
+        self.assertEqual(huge['omitted_error_count'], 1)
+        self.assertEqual(huge['errors'], [])
+        self.assertLessEqual(len(json.dumps(huge, ensure_ascii=False).encode()), RUST_ERROR_SUMMARY_BYTES)
+
+    def test_summary_ignores_non_rust_profiles_and_preserves_context_fail_closed_limit(self):
+        self.assertEqual(rust_error_summary([{'profile': 'python_test', 'stderr': 'error: not Rust'}])['parsed_error_count'], 0)
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            source = '/*' + 'x' * CONTEXT_BYTES + '*/'
+            workspace.write_file('main.rs', source)
+            job = DeveloperJob(workspace, contract(), 'fixture')
+            job.feedback = [{'profile': 'rust_build', 'ok': False,
+                             'stderr': 'error[E0425]: missing function\n --> main.rs:1:1'}]
+            with self.assertRaisesRegex(ValueError, 'project_context_too_large'):
+                job.context()
+            self.assertEqual(workspace.read_file('main.rs'), source)
 
     async def test_transport_timeout_preserves_progress_and_has_no_artifact(self):
         async def generator(*args, **kwargs):

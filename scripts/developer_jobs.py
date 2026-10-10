@@ -193,6 +193,85 @@ def apply_plan_changes(workspace, plan, support=None):
             raise
 
 
+RUST_ERROR_SUMMARY_BYTES = 8192
+_RUST_ERROR = re.compile(r'^error(?:\[(E\d{4})\])?:\s*(.*)$')
+_RUST_SPAN = re.compile(r'^\s*(?:-->|:::)\s+(.+):(\d+):(\d+)\s*$')
+_ANSI_ESCAPE = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+
+
+def _rust_error_blocks(stderr, workspace_root=None):
+    """Read compiler headers/spans/notes; source excerpts and warnings are noise."""
+    current = None
+    root = str(workspace_root).rstrip('/') + '/' if workspace_root is not None else None
+    for line in _ANSI_ESCAPE.sub('', stderr).splitlines():
+        header = _RUST_ERROR.match(line)
+        if header:
+            if current is not None:
+                yield current
+            message = header.group(2)
+            # rustc's final error count is a footer, not another repair cause.
+            current = None if message.startswith('aborting due to ') else {
+                'code': header.group(1), 'message': message, 'locations': [], 'details': []}
+            continue
+        if re.match(r'^warning(?:\[[^]]+\])?:', line):
+            if current is not None:
+                yield current
+            current = None
+        if current is None:
+            continue
+        span = _RUST_SPAN.match(line)
+        if span:
+            path = span.group(1)
+            if root and path.startswith(root):
+                path = path[len(root):]
+            value = path + ':' + span.group(2) + ':' + span.group(3)
+            if value not in current['locations']:
+                current['locations'].append(value)
+            continue
+        detail = re.match(r'^\s*(?:=\s*)?(?:help|note):\s*(.+)$', line)
+        label = re.match(r'^\s*\|\s*[\^~\-]+\s+(.+)$', line)
+        continuation = re.match(r'^\s+((?:expected|found)\s+.+)$', line)
+        value = (detail.group(0).strip().lstrip('= ').strip() if detail else
+                 label.group(1) if label else continuation.group(1) if continuation else None)
+        if value:
+            value = ' '.join(value.split())
+            if value not in current['details']:
+                current['details'].append(value)
+    if current is not None:
+        yield current
+
+
+def rust_error_summary(feedback, workspace_root=None, max_bytes=RUST_ERROR_SUMMARY_BYTES):
+    """Bound actual unique Rust causes without changing the retained raw results."""
+    if type(max_bytes) is not int or max_bytes < 256:
+        raise ValueError('invalid_diagnostic_limit')
+    unique, parsed = {}, 0
+    for item in feedback:
+        profile = item.get('profile')
+        if profile not in ('rust_build', 'rust_test', 'cargo_build', 'cargo_test'):
+            continue
+        for error in _rust_error_blocks(str(item.get('stderr', '')), workspace_root):
+            parsed += 1
+            # Compiler source lines and warning differences do not affect the
+            # identity; distinct type/borrow details and locations still do.
+            key = json.dumps(error, ensure_ascii=False, sort_keys=True)
+            if key in unique:
+                if profile not in unique[key]['profiles']:
+                    unique[key]['profiles'].append(profile)
+            else:
+                unique[key] = {**error, 'profiles': [profile]}
+    summary = {'errors': [], 'parsed_error_count': parsed, 'unique_error_count': len(unique),
+               'deduplicated_error_count': parsed - len(unique), 'omitted_error_count': len(unique),
+               'max_bytes': max_bytes}
+    for error in unique.values():
+        summary['errors'].append(error)
+        summary['omitted_error_count'] -= 1
+        if len(json.dumps(summary, ensure_ascii=False).encode()) > max_bytes:
+            summary['errors'].pop()
+            summary['omitted_error_count'] += 1
+    return summary
+
+
 async def _read_http_body(reader, headers):
     """Yield bounded decoded HTTP body fragments, without buffering a full response."""
     limit, total = 2 * MAX_PLAN_BYTES, 0
@@ -477,6 +556,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     raise ValueError('host_support_changed')
                 continue
             snapshot[path] = self.workspace.read_file(path)
+        compiler_errors = (rust_error_summary(self.feedback, self.workspace.root)
+                           if self.contract['runtime'] == 'rust' else None)
         for cap in (8192, 4096, 1024):
             feedback, seen_outputs = [], set()
             for item in self.feedback:
@@ -508,7 +589,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
             # source byte, but put the current repair task and observed failures
             # before it, and repeat only the task instruction at the end.
             context = json.dumps({'task_phase': 'repair' if failed else 'implement' if not feedback else 'verify',
-                'required_action': action, 'last_feedback': feedback,
+                'required_action': action, 'compiler_errors': compiler_errors, 'last_feedback': feedback,
                 'host_support': self.support, 'prerequisites': self.workspace.prerequisites(),
                 'request': self.contract['request'], 'runtime': self.contract['runtime'],
                 'role': self.contract['role'], 'source': snapshot,
