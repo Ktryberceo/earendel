@@ -1214,3 +1214,24 @@ light-native-u01-fresh-r2-run and light-u01-fresh-r2-dispatch preserve inputs,
 plans, actualchecks/reviews and first-context proof. DirectCLI notregistered
 in nativequeue; native94listener unchanged. Model/native/Desktop efficacy
 pending. D01 staysopen; D02/D03 authorizedsequential, no release.
+
+
+Fresh LightU01r2 closes CLI15744exit0/correction_limit602.130s/12attempts:
+11valid generations+1duplicate_pathinvalid,18actualcheckentries,2sourcejections.
+Gen1 produces22536contentB/6125tokens166.459s but files[2].path duplicate;
+Gen2 writes main.rs8416B4f1b23ce... after108.874s, syntaxerror then actual
+autorepairs. Final main8492BSHA6d45e1e59ae2e55f71c9b1f8a10f824ae4783e0b31e0ebd14c33deffd7806ac2,
+actualcompilererrors stillnotresolved; no ownapplicationtest executes, critic,
+ZIP or nativeclaim. Required-source schema fixescreation but not modelcoding
+reliability. Intermediate plan2 independentreadonlyaudit retains static
+timing/direction/capacity findings, not executed acceptance or injectedfeedback.
+Its reportSHA04e8ce8b42b14d9b40a55dcfde6044ae7ef7be8cac70993759768f212c75ec8a.
+
+Bounded next calibration: actual Ollama show Lightqwen3.5:9b thinking
+values[false,true]/defaulttrue/familyqwen35/9.7B/Q4_K_M. Private transportcopy
+changes ONLY actor wirethinkFalse→explicitTrue; reviewerFalse, messages/schema/
+source/feedback/oracles/temperature0/ctx32768/420gen/900job/27648B unchanged.
+Fresh originalU01/noresume, newoutput light-u01-explicit-thinking-fresh-r1-run.
+Privatewrapper records original/experimentaltransporthashes and truthful
+actualsettings; frozen Resources unchanged. Experimental evidence, not native
+firstaction or production adoption. D01/Frontend/Backend goal staysactive.
