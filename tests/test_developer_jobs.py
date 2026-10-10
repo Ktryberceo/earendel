@@ -11,7 +11,7 @@ import zipfile
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from developer_jobs import DeveloperJob, generate_plan, validate_plan, apply_plan_changes, PLAN_SCHEMA, INSTRUCTION, rust_error_summary, RUST_ERROR_SUMMARY_BYTES, CONTEXT_BYTES, MACOS_API_EXAMPLE_ID, MACOS_API_EXAMPLE
+from developer_jobs import DeveloperJob, generate_plan, validate_plan, apply_plan_changes, PLAN_SCHEMA, INSTRUCTION, plan_schema_for_messages, rust_error_summary, RUST_ERROR_SUMMARY_BYTES, CONTEXT_BYTES, MACOS_API_EXAMPLE_ID, MACOS_API_EXAMPLE
 from developer_intent import developer_request
 from developer_workspace import Workspace
 
@@ -627,6 +627,58 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
     def edit(self, path, source, old, new):
         return {'path': path, 'before_sha256': hashlib.sha256(source.encode()).hexdigest(), 'old': old, 'new': new}
 
+    def test_host_repair_schema_requires_nonempty_change_and_keeps_all_baseline_constraints(self):
+        baseline = json.loads(json.dumps(PLAN_SCHEMA))
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            job = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture')
+            self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)
+            job.feedback = [{'profile': 'rust_build', 'ok': False}]
+            self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)  # missing application source
+            workspace.write_file('main.rs', 'fn main() { broken(); }')
+            job.feedback = []
+            self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)
+            for feedback in ([{'profile': 'rust_build', 'ok': True}],
+                             [{'ok': False, 'reason': 'invalid_plan'}],
+                             [{'profile': 'not_a_check', 'ok': False}],
+                             [{'profile': 'rust_build', 'ok': 0}]):
+                job.feedback = feedback
+                self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)
+            job.feedback = [{'profile': 'rust_build', 'ok': False}]
+            messages = job.context()
+            schema = plan_schema_for_messages(messages)
+            self.assertEqual(set(schema), {'anyOf'})
+            self.assertEqual(len(schema['anyOf']), 2)
+            files, edits = schema['anyOf']
+            self.assertEqual(files['properties']['files']['minItems'], 1)
+            self.assertIn('edits', edits['required'])
+            self.assertEqual(edits['properties']['edits']['minItems'], 1)
+            for plan, expected in ((self.plan(), False),
+                                   (self.plan(files=[{'path': 'main.rs', 'content': 'actual source'}]), True),
+                                   (self.plan([self.edit('main.rs', 'abc def', 'abc', 'A'),
+                                               self.edit('main.rs', 'abc def', 'def', 'D')]), True)):
+                validate_plan(plan)
+                satisfied = (len(plan['files']) >= files['properties']['files']['minItems']
+                             or ('edits' in plan and len(plan['edits']) >= edits['properties']['edits']['minItems']))
+                self.assertEqual(satisfied, expected)
+            # Only these two branch constraints differ from the complete base.
+            del files['properties']['files']['minItems']
+            edits['required'].remove('edits'); del edits['properties']['edits']['minItems']
+            self.assertEqual(files, baseline); self.assertEqual(edits, baseline)
+            self.assertEqual(PLAN_SCHEMA, baseline)
+            self.assertIn('nonempty files or edits containing the actual repair', messages[1]['content'])
+            for context in ({'task_phase': 'implement', 'source': {'main.rs': 'original'},
+                             'last_feedback': [{'profile': 'rust_build', 'ok': False}]},
+                            {'task_phase': 'repair', 'source': {'main.rs': 'original'},
+                             'last_feedback': [{'profile': [], 'ok': False}]}):
+                altered = [messages[0], {'role': 'user', 'content': json.dumps(context)}]
+                self.assertIs(plan_schema_for_messages(altered), PLAN_SCHEMA)
+            for value in ([], None, [messages[1]], [messages[0], {'role':'user','content':'invalid JSON'}],
+                          [messages[0], {'role':'user','content':'[' * 10000}],
+                          [messages[0], {'role':'user','content':'x'*(CONTEXT_BYTES+1)}],
+                          [{'role':'system','content':'unrelated'}, messages[1]]):
+                self.assertIs(plan_schema_for_messages(value), PLAN_SCHEMA)
+
     def test_first_validation_error_is_precise_bounded_and_contains_no_model_values(self):
         private = 'PRIVATE_MODEL_VALUE'
         base = self.plan()
@@ -812,10 +864,13 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(contexts), 2)
             self.assertEqual(context['task_phase'], 'repair')
             self.assertEqual(context['source']['main.rs'], source)
+            schema = plan_schema_for_messages(messages)
+            self.assertEqual(set(schema), {'anyOf'})
             for name in ('missing_first', 'missing_second', 'missing_third'):
                 self.assertIn(name, json.dumps(context['compiler_errors']))
             edits = [self.edit('main.rs', source, old, new) for old, new in
                      (('missing_third()', '3'), ('missing_first()', '1'), ('missing_second()', '2'))]
+            self.assertGreaterEqual(len(edits), schema['anyOf'][1]['properties']['edits']['minItems'])
             return self.plan(edits), {}
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory) / 'project')

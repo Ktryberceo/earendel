@@ -5,6 +5,7 @@ model proposes source changes and receives actual compiler/test feedback. OS
 confinement belongs to developer_workspace, not to the model's instructions.
 """
 import asyncio
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -87,6 +88,8 @@ Source paths are relative to the granted workspace. Never use external files,
 network dependencies, installation, raw shell commands or cloud services.
 Use the selected existing local runtime. You may repair files after actual
 compiler/test feedback; finish is only a request to verify, not a success claim.
+When existing application source has failed checks, submit nonempty files or
+edits containing the actual repair. An empty plan cannot repair failed checks.
 For small repairs prefer optional edits instead of repeating complete files:
 {path,before_sha256,old,new}. Use the exact observed source_sha256 for that file;
 old must be nonempty literal source occurring exactly once. No regex or shell.
@@ -478,12 +481,43 @@ async def _read_http_body(reader, headers):
             yield chunk
 
 
+def plan_schema_for_messages(messages):
+    """Narrow sampling for an observed repair; never grant workspace authority."""
+    if (not isinstance(messages, list) or len(messages) != 2
+            or not all(isinstance(message, dict) for message in messages)
+            or messages[0].get('role') != 'system' or messages[0].get('content') != INSTRUCTION
+            or messages[1].get('role') != 'user'):
+        return PLAN_SCHEMA
+    content = messages[1].get('content')
+    if not isinstance(content, str) or len(content) > CONTEXT_BYTES:
+        return PLAN_SCHEMA
+    try:
+        context = json.loads(content)
+    except (ValueError, RecursionError):
+        return PLAN_SCHEMA
+    if not isinstance(context, dict) or context.get('task_phase') != 'repair':
+        return PLAN_SCHEMA
+    source, feedback = context.get('source'), context.get('last_feedback')
+    if (not isinstance(source, dict) or not source or not isinstance(feedback, list)
+            or not all(isinstance(path, str) and isinstance(text, str) for path, text in source.items())
+            or not any(isinstance(row, dict) and isinstance(row.get('profile'), str)
+                       and row['profile'] in PROFILES and row.get('ok') is False for row in feedback)):
+        return PLAN_SCHEMA
+    full_files, edits = copy.deepcopy(PLAN_SCHEMA), copy.deepcopy(PLAN_SCHEMA)
+    full_files['properties']['files']['minItems'] = 1
+    edits['required'].append('edits')
+    edits['properties']['edits']['minItems'] = 1
+    # The grammar converter cannot combine properties and anyOf in one node.
+    # Complete object branches keep every original bound and required field.
+    return {'anyOf': [full_files, edits]}
+
+
 async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
                         model_default_thinking=False):
     """Selected local model; only a complete done:true stream can yield a plan."""
     if type(model_default_thinking) is not bool:
         raise ValueError('invalid_generation_settings')
-    request = json.dumps({'model': model, 'messages': messages, 'format': PLAN_SCHEMA,
+    request = json.dumps({'model': model, 'messages': messages, 'format': plan_schema_for_messages(messages),
         'stream': True, 'think': None if model_default_thinking else False,
         'options': {'temperature': 0, 'num_ctx': 32768}}, ensure_ascii=False).encode()
     writer = None
@@ -744,6 +778,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                       'Retain the original requested behavior and all existing unrelated files.' if failed else
                       'Implement the original requested application and real behavior tests.' if not feedback else
                       'All previous checks passed. Complete the requested behavior and request final verification.')
+            if snapshot and any(item.get('profile') in PROFILES and item.get('ok') is False for item in feedback):
+                action += ' Submit nonempty files or edits containing the actual repair.'
             if any(item.get('reason') == 'source_change_required' for item in feedback):
                 action = 'Checks remain failed; submit an actual source repair addressing the observed errors. ' + action
             # Failed attempts previously opened with the original creation brief

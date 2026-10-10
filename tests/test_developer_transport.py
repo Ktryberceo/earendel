@@ -5,10 +5,12 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from developer_jobs import generate_plan, MAX_PLAN_BYTES, PLAN_SCHEMA
+from developer_jobs import DeveloperJob, generate_plan, MAX_PLAN_BYTES, PLAN_SCHEMA
+from developer_workspace import Workspace
 
 MODEL = 'exact-selected-fixture'
 PLAN = {'files': [{'path': 'main.rs', 'content': 'fn main(){println!("caffè 🐍");}'}],
@@ -75,6 +77,51 @@ async def server_for(payload, *, stall=False, network_fragment=13):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_host_failed_repair_sends_nonempty_schema_without_changing_stream_validation_or_cancel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            source = 'fn main() { first(); second(); }'
+            workspace.write_file('main.rs', source)
+            job = DeveloperJob(workspace, {'runtime':'rust','needs_launch':False,'role':'Backend',
+                                          'request':'Repair the observed errors'}, MODEL)
+            job.feedback = [{'profile':'rust_build','path':'main.rs','ok':False,'stderr':'observed error'}]
+            repair_messages = job.context()
+            edits = [{'path':'main.rs','before_sha256':hashlib.sha256(source.encode()).hexdigest(),
+                      'old':old,'new':new} for old,new in (('first();',''),('second();',''))]
+            repair_plan = {'files':[],'edits':edits,'checks':[],'finish':True,'summary':'repair'}
+            async with server_for(wire(record(json.dumps(repair_plan), done=True), 'chunked')) as (port, received, _, _):
+                actual, _ = await generate_plan(MODEL, repair_messages, port=port)
+            self.assertEqual(actual, repair_plan)
+            request = received[0][1]
+            schema = request['format']
+            self.assertEqual(set(schema), {'anyOf'})
+            self.assertEqual(schema['anyOf'][0]['properties']['files']['minItems'], 1)
+            self.assertIn('edits', schema['anyOf'][1]['required'])
+            self.assertEqual(schema['anyOf'][1]['properties']['edits']['minItems'], 1)
+            self.assertEqual(request['messages'], repair_messages)
+            self.assertEqual(request['options'], {'temperature':0,'num_ctx':32768})
+            self.assertEqual(request['model'], MODEL)
+            self.assertIs(request['think'], False)
+            job.feedback = [{'profile':'rust_build','path':'main.rs','ok':True}]
+            async with server_for(wire(body_for_plan())) as (port, received, _, _):
+                await generate_plan(MODEL, job.context(), port=port)
+            self.assertEqual(received[0][1]['format'], PLAN_SCHEMA)
+            for body, reason in ((record(json.dumps({**repair_plan,'files':[{'path':'main.rs','content':1}]}),done=True),'invalid_plan'),
+                                 (record(json.dumps(repair_plan)), 'local_model_incomplete')):
+                async with server_for(wire(body,'eof')) as (port, received, _, _):
+                    with self.assertRaisesRegex(ValueError, '^'+reason+'$'):
+                        await generate_plan(MODEL, repair_messages, port=port)
+                self.assertEqual(received[0][1]['format'], schema)
+            payload = b'HTTP/1.1 200 OK\r\n\r\n' + record('{"files":')
+            async with server_for(payload,stall=True) as (port, received, closed, connected):
+                task = asyncio.create_task(generate_plan(MODEL, repair_messages, port=port))
+                await asyncio.wait_for(connected.wait(),2)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                await asyncio.wait_for(closed.wait(),2)
+                self.assertEqual(received[0][1]['format'], schema)
+
     async def test_complete_wrong_schema_preserves_precise_safe_diagnostic_and_final_metrics(self):
         private = 'PRIVATE_SOURCE_AND_MODEL_REASONING'
         invalid = {**PLAN, 'files': [{'path': private + '.rs', 'content': private}],
