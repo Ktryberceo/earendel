@@ -754,3 +754,41 @@ The watcher now reads source provenance from the active fixture rather than
 hardcoding old28. Request/model/receipt/binding are retained in native-medium-u01-r4.
 Model output and native acceptance remain pending; tooling qualification alone
 does not establish effective generation. D01/overall Frontend/Backend remain active.
+
+
+U01r4 on frozen94 reaches verified_build, but independent/native game FAIL.
+Actual four generations244.427/98.835/142.665/94.397s: first Eq-on-f64
+compilation fails; second removes Eq,12/14 own tests pass; third fixes the
+incoherent accumulated-delta test,13/14; fourth adds scalarlen400 guard,
+14/14. Finalmain12196bytes SHAe04cd547b3f539c9cc54bc86e546548d6c4060c7191e6611c3cfd0e2b9665e8a;
+ZIP449589bytes SHAb60e177636baf8b2f77e0288b5704dd32517993648e1981d495dd87357116799,
+filed523e7b4-270c-4cd8-a2b4-b6d92fbc832e. Actual retrieval matches; native
+Cancel/reopen/Desktop Save writes ear102-medium-u01-r4-candidate.zip exactly.
+Native Stop closes. First subsequent after-r4.rs35bytes SHA1193bc8aae50615151bb3e84062a31b60111a57f44c77b305281eba4b9c8c432
+is actual source-only retrieval with no build/run or Desktop save.
+
+The model still stores only head+len and reconstructs the body horizontally.
+Actual sandboxed saved-app observation R→Up shows a horizontal body after
+vertical movement; subsequent Left gives a false GameOver atScore0. R restart
+returns Running; Escape exits0/PID58383/groupreaped/private temp removed.
+Other old Desktop game processes5795/93829 were observed already running,
+are preserved, and are not this driver's cleanup proof. No cause/user origin
+is inferred for those processes. Source/SDK/ZIP are preserved.
+Proof:native-medium-u01-r4{,-game,-first-recovery}/evidence.json and screenshots.
+
+Independent frozen conditions adapted only to its API produce14own+1/6external
+PASS (five external FAIL), rapid-input14own+1externalFAIL. Scalarlen400 guard
+and reset pass in0.0249s default-deny probe, but occupancy is20distinct cells,
+so real400-cell condition FAIL. Adapter/projection limits are explicit: body
+ordering is absent from the source API, occupancy equality is only necessary;
+curved fixtures are constructed through actual callbacks without oracle rewrite.
+Oracles/source/SDK/ZIP/workspace remain unchanged and probe process/temp cleaned.
+Proof:/tmp/earendel-ear102-developer-20261010/native-medium-u01-r4-audit/qualification-summary.json.
+
+Prepared fixture51samples1791606653.919244–1791607161.794782 deny both external
+targets while local chat/Ollama200. Probe ends on terminal generation. This
+supports prepared offline generation/build/artifact path, not an accepted
+playable offline workflow. Stable0.1.21 ZIP rehash equals0100a965…ef24.
+Root prepares a copied real U01r3 failure for existing model-default-thinking
+repair calibration: no new global setting, model install, budget relaxation,
+native-success inheritance or efficacy claim before actual generation.
