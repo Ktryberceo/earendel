@@ -214,10 +214,93 @@ async def terminal_message(loop, turn, text):
     # It must not turn the failed publication into another unbounded task.
     try:
         async with asyncio.timeout(3):
-            return await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'],
-                                               text, files=[], file_event=True)
+            turn['developer_terminal_ack'] = bool(await loop.declare_message(
+                turn['chat_id'], turn['message_id'], turn['auth'], text, files=[], file_event=True))
     except (OSError, ValueError, TimeoutError):
+        turn['developer_terminal_ack'] = False
+    return turn['developer_terminal_ack']
+
+
+def _activity_identity(turn):
+    auth = turn.get('auth')
+    if (not turn.get('chat_id') or not turn.get('message_id') or not isinstance(auth, dict) or not auth
+            or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in auth.items())
+            or not isinstance(turn.get('window_id'), str)
+            or not re.fullmatch(r'[0-9a-fA-F-]{36}', turn['window_id'])):
+        return None
+    return (turn['chat_id'], turn['message_id'], tuple(sorted(auth.items())), turn['window_id'])
+
+
+async def release_activity(loop, turn):
+    """Close only this authenticated host turn's WebUI activity after cleanup."""
+    def owns():
+        return (turn.get('developer_activity_binding') is not None
+                and _activity_identity(turn) == turn['developer_activity_binding']
+                and getattr(loop, 'ACTIVE', {}).get(turn['message_id']) is turn
+                and turn.get('task') is asyncio.current_task())
+    def other_busy():
+        return any(other is not turn and other.get('chat_id') == turn['chat_id']
+                   and loop.turn_busy(other) for other in loop.ACTIVE.values())
+    try:
+        async with asyncio.timeout(3):
+            if not owns():
+                raise ValueError('activity_owner_mismatch')
+            if other_busy():
+                turn['developer_activity_state'] = 'deferred'
+                return True
+            # This is the existing authenticated per-chat task API, not global
+            # task discovery. Synthetic host IDs are never upstream task IDs.
+            status, _, raw = await loop.exchange('GET', '/api/tasks/chat/' + urllib.parse.quote(
+                turn['chat_id'], safe=''), turn['auth'], None, timeout=3)
+            tasks = json.loads(raw) if status == 200 else None
+            if (not isinstance(tasks, dict) or not isinstance(tasks.get('task_ids'), list)
+                    or not all(isinstance(value, str) and value for value in tasks['task_ids'])):
+                raise ValueError('activity_task_query_failed')
+            if not owns():
+                raise ValueError('activity_owner_mismatch')
+            if tasks['task_ids'] or other_busy():
+                turn['developer_activity_state'] = 'deferred'
+                return True
+            status, _, raw = await loop.exchange('POST', '/api/v1/chats/' + urllib.parse.quote(
+                turn['chat_id'], safe='') + '/messages/' + urllib.parse.quote(turn['message_id'], safe='') + '/event',
+                {**turn['auth'], 'content-type': 'application/json'},
+                json.dumps({'type': 'chat:active', 'data': {'active': False}}).encode(), timeout=3)
+            if status != 200 or raw.strip() != b'true':
+                raise ValueError('activity_event_unacknowledged')
+            if not owns():
+                raise ValueError('activity_owner_mismatch')
+            turn['developer_activity_state'] = 'released'
+            return True
+    except (OSError, ValueError, TimeoutError):
+        turn['developer_activity_state'] = 'failed'
+        turn['developer_activity_error'] = 'developer_ui_release_failed'
         return False
+
+
+async def finish_lifecycle(loop, turn, clean=True):
+    # Keep the owner cancellable until its cleanup starts, then protect this
+    # bounded acknowledgement from a second Stop cancelling it mid-publication.
+    turn['developer_cleanup'] = True
+    turn['stop_ok'] = False
+    try:
+        if turn.get('developer_activity_required') or turn.get('cancelled'):
+            released = await release_activity(loop, turn)
+        else:
+            # Rejected admission and ordinary-chat fallback never advertised a
+            # host task. Releasing their local claim must not clear WebUI work.
+            turn['developer_activity_state'] = 'not_started'
+            released = True
+        turn['stop_ok'] = bool(clean and released and turn.get('developer_terminal_ack', True))
+    finally:
+        turn['developer_lifecycle_finished'] = True
+        if not turn['stop_ok']:
+            turn['developer_activity_error'] = 'developer_ui_release_failed'
+            turn['notice'] = 'Il progetto è conservato, ma la chiusura del lavoro nell’interfaccia non è confermata.'
+            trace = turn.get('diagnostics')
+            if trace:
+                trace.emit('stop', stop_acknowledged=False)
+        turn['stopped_event'].set()
+        loop.remember(turn)
 
 
 def finish_owned(loop, turn, record, identity, chat_id, message_id, done):
@@ -234,9 +317,10 @@ def finish_owned(loop, turn, record, identity, chat_id, message_id, done):
             try:
                 await terminal_message(loop, turn, loop.CANCELLED)
             finally:
-                turn['stop_ok'] = True
-                turn['stopped_event'].set()
-                settled()
+                try:
+                    await finish_lifecycle(loop, turn)
+                finally:
+                    settled()
         turn['task'] = asyncio.create_task(cleanup())
         return
     settled()
@@ -303,6 +387,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         publication_remaining(turn)
         if not ok:
             raise ValueError('artifact_publication_failed')
+        turn['developer_terminal_ack'] = True
         turn['developer_published'] = True
         private_write(record, job_receipt(turn, identity, 'verified_build', file=card,
                               sha256=result['sha256'], launch_observed=False, desktop_saved=False))
@@ -325,6 +410,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         await terminal_message(loop, turn, text)
         turn.update(outcome='fallita', phase='fallita', notice=text, settled=True)
     finally:
+        turn['developer_cleanup'] = True
         if job:
             job.cancel.set()
         clean = True
@@ -336,9 +422,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                 clean = status in (200, 204, 404)
             except (OSError, ValueError, TimeoutError):
                 clean = False
-        turn['stop_ok'] = clean
-        turn['stopped_event'].set()
-        loop.remember(turn)
+        await finish_lifecycle(loop, turn, clean)
 
 
 async def dispatch(loop, writer, body, headers, trace):
@@ -370,6 +454,7 @@ async def dispatch(loop, writer, body, headers, trace):
         # nonempty marker is ownership, never a validated project contract.
         turn.update(developer_contract=initial or {'pending_context': True}, diagnostics=trace,
                     pending_forward=False, task=asyncio.current_task())
+        turn['developer_activity_binding'] = _activity_identity(turn)
     try:
         body = await active_context(loop, body, headers)
         if turn.get('cancelled'):
@@ -381,19 +466,12 @@ async def dispatch(loop, writer, body, headers, trace):
                 raise asyncio.CancelledError()
             return await _dispatch(loop, writer, body, headers, trace, claimed=None if borrowed else turn)
     finally:
-        if not borrowed and turn.get('task') is asyncio.current_task():
-            turn['stop_ok'] = True
-            turn['stopped_event'].set()
+        if not borrowed and turn.get('task') is asyncio.current_task() and not turn.get('developer_lifecycle_finished'):
             if turn.get('cancelled'):
                 turn.update(outcome='annullata', phase='annullata', notice=loop.CANCELLED, settled=True)
                 loop.remember(turn)
-                publish = getattr(loop, 'declare_message', None)
-                if callable(publish) and turn.get('chat_id'):
-                    try:
-                        await publish(turn['chat_id'], turn['message_id'], turn.get('auth') or {},
-                                      loop.CANCELLED, files=[], file_event=True)
-                    except (OSError, ValueError, TimeoutError):
-                        pass
+                await terminal_message(loop, turn, loop.CANCELLED)
+            await finish_lifecycle(loop, turn)
             if loop.ACTIVE.get(message_id) is turn:
                 loop.ACTIVE.pop(message_id, None)
 
@@ -440,15 +518,16 @@ async def _dispatch(loop, writer, body, headers, trace, claimed=None):
     loop.attach_decision(turn, body, time.monotonic())
     turn.update(developer_contract=contract, diagnostics=trace, pending_forward=False,
                 task=asyncio.current_task())
+    turn['developer_activity_binding'] = _activity_identity(turn)
     try:
         return await _admit(loop, writer, body, headers, trace, contract, auth, window, message_id, direct, turn)
     finally:
-        if turn.get('task') is asyncio.current_task():
-            turn['stop_ok'] = True
-            turn['stopped_event'].set()
+        if turn.get('task') is asyncio.current_task() and not turn.get('developer_lifecycle_finished'):
             if turn.get('cancelled'):
                 turn.update(outcome='annullata', phase='annullata', notice=loop.CANCELLED, settled=True)
                 loop.remember(turn)
+                await terminal_message(loop, turn, loop.CANCELLED)
+            await finish_lifecycle(loop, turn)
             if loop.ACTIVE.get(message_id) is turn:
                 loop.ACTIVE.pop(message_id, None)
 
@@ -500,6 +579,8 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
             if status == 200 and hashlib.sha256(actual).hexdigest() == previous['sha256']:
                 published = await loop.declare_message(previous['chat_id'], message_id, auth,
                     'Progetto già verificato. Usa Scarica per salvarlo.', files=[card], file_event=True)
+                turn['developer_activity_required'] = True
+                turn['developer_terminal_ack'] = bool(published)
                 writer.write(loop.reply(200 if published else 409, json.dumps({'status': bool(published), 'chat_id': previous['chat_id'], 'task_ids': []})))
                 await writer.drain()
                 return True
@@ -569,10 +650,12 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
     if status != 200:
         raise ValueError('project_chat_unavailable')
     turn['chat_id'] = chat_id
+    turn['developer_activity_binding'] = _activity_identity(turn)
     trace.skill = {'skill_id': contract['skill_id'], 'skill_version': contract['skill_version']}
     task_id = 'earendel-project-' + uuid.uuid4().hex
     response = {'status': True, 'chat_id': chat_id, 'task_ids': [task_id]}
     turn['developer_response'] = response
+    turn['developer_activity_required'] = True
     turn['provider_tasks'] = {task_id}
     private_write(record, job_receipt(turn, identity, 'running'))
     task = asyncio.create_task(run_owned(loop, body, turn, workspace, record, identity))

@@ -27,6 +27,27 @@ class Writer:
 
 
 class Boundaries(unittest.IsolatedAsyncioTestCase):
+    def track_activity(self, loop, turn):
+        original = loop.exchange
+        async def exchange(method, route, headers, data, **kwargs):
+            if method == 'GET' and route.startswith('/api/tasks/chat/'):
+                self.assertEqual(headers, turn['auth'])
+                self.assertIsNone(data)
+                return 200, {}, b'{"task_ids":[]}'
+            if method == 'POST' and route.endswith('/event') and json.loads(data).get('type') == 'chat:active':
+                self.assertEqual(headers, {**turn['auth'], 'content-type': 'application/json'})
+                self.assertEqual(json.loads(data), {'type': 'chat:active', 'data': {'active': False}})
+                return 200, {}, b'true'
+            return await original(method, route, headers, data, **kwargs)
+        loop.exchange = AsyncMock(side_effect=exchange)
+        loop.ACTIVE = {turn['message_id']: turn}
+        loop.turn_busy = lambda value: bool(value and value.get('task') and not value['task'].done())
+        turn['auth'] = turn.get('auth') or {'authorization': 'fixture'}
+        turn['window_id'] = '00000000-0000-0000-0000-000000000000'
+        turn['task'] = asyncio.current_task()
+        turn['developer_activity_binding'] = runtime._activity_identity(turn)
+        turn['developer_activity_required'] = True
+
     def job_fixture(self, exchange=None, published=True):
         loop = SimpleNamespace(exchange=exchange or AsyncMock(return_value=(200, {}, b'{}')),
             declare_message=AsyncMock(return_value=published), remember=lambda turn: None,
@@ -38,6 +59,7 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
             'prerequisites': {'tools': {'rustc': 'fixture', 'clang': 'fixture'}}}))
         job = SimpleNamespace(cancel=asyncio.Event(), run=AsyncMock(return_value={
             'ok': True, 'payload': b'fixture-zip', 'name': 'progetto.zip', 'sha256': 'fixture', 'history': []}))
+        self.track_activity(loop, turn)
         return loop, turn, workspace, job
 
     async def test_unauthenticated_request_has_no_workspace_or_generation(self):
@@ -71,6 +93,7 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
                 'stopped_event': asyncio.Event()}
         workspace = SimpleNamespace(admission=AsyncMock(return_value={'ok': False}))
         fake_job = SimpleNamespace(cancel=asyncio.Event(), run=AsyncMock())
+        self.track_activity(loop, turn)
         with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=fake_job):
             record = Path(directory) / 'record.json'
             await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {'fixture': True})
@@ -89,6 +112,7 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
             'prerequisites': {'tools': {'rustc': 'fixture', 'clang': 'fixture'}}}))
         fake_job = SimpleNamespace(cancel=asyncio.Event(), run=AsyncMock(return_value={
             'ok': True, 'payload': b'fixture', 'name': 'progetto.zip', 'sha256': 'fixture', 'history': []}))
+        self.track_activity(loop, turn)
         with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=fake_job), \
                 patch.object(runtime, 'upload', AsyncMock(return_value={'id': 'fixture-file'})):
             record = Path(directory) / 'record.json'
@@ -378,7 +402,8 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(turn['outcome'], 'fallita')
         self.assertFalse(turn.get('developer_published'))
         self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
-        self.assertEqual(loop.exchange.await_args.args[:2], ('DELETE', '/api/v1/files/owned-late-publication'))
+        self.assertEqual([call.args[:2] for call in loop.exchange.await_args_list if call.args[0] == 'DELETE'],
+                         [('DELETE', '/api/v1/files/owned-late-publication')])
 
     async def test_prestart_cancel_with_disk_full_keeps_claim_until_terminal_cleanup(self):
         from unittest.mock import Mock
@@ -440,6 +465,263 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(loop.ACTIVE, {})
 
 
+class ActivityRelease(unittest.IsolatedAsyncioTestCase):
+    track_activity = Boundaries.track_activity
+    job_fixture = Boundaries.job_fixture
+
+    async def test_completion_clears_client_task_after_success_failure_and_first_recovery(self):
+        # WebUI completion marks done but only chat:active false clears taskIds.
+        client = {'task_ids': [], 'done': False, 'cards': []}
+        for succeeds in (True, False, True):
+            loop, turn, workspace, job = self.job_fixture()
+            client.update(task_ids=['earendel-project-fixture'], done=False, cards=[])
+            completions = []
+            async def declare(*args, **kwargs):
+                client.update(done=True, cards=kwargs['files'])
+                completions.append(bool(client['task_ids']))
+                return True
+            async def exchange(method, route, headers, data, **kwargs):
+                if method == 'POST' and json.loads(data).get('type') == 'chat:completion':
+                    self.assertFalse(json.loads(data)['data']['done'])
+                    return 200, {}, b'true'
+                self.assertTrue(job.cancel.is_set(), 'owned job cleanup precedes UI release')
+                self.assertTrue(client['done'])
+                self.assertIs(loop.ACTIVE[turn['message_id']], turn)
+                if method == 'GET':
+                    self.assertEqual(route, '/api/tasks/chat/fixture-chat')
+                    return 200, {}, b'{"task_ids":[]}'
+                self.assertEqual(route, '/api/v1/chats/fixture-chat/messages/fixture-reply/event')
+                self.assertEqual(json.loads(data), {'type': 'chat:active', 'data': {'active': False}})
+                client['task_ids'] = []
+                return 200, {}, b'true'
+            loop.declare_message.side_effect = declare
+            loop.exchange.side_effect = exchange
+            if not succeeds:
+                job.run.return_value = {'ok': False, 'reason': 'local_model_timeout', 'history': []}
+            with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job), \
+                    patch.object(runtime, 'upload', AsyncMock(return_value={'id': 'verified-card'})):
+                await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, Path(directory)/'receipt.json', {})
+            self.assertEqual(completions, [True])
+            self.assertEqual(client['task_ids'], [])
+            self.assertEqual(bool(client['cards']), succeeds)
+            self.assertTrue(turn['stop_ok'])
+            self.assertEqual(turn['developer_activity_state'], 'released')
+
+    async def test_unpublished_upload_is_deleted_before_inactive_ack(self):
+        loop, turn, workspace, job = self.job_fixture(published=False)
+        calls = []
+        async def exchange(method, route, headers, data, **kwargs):
+            if method == 'POST' and json.loads(data).get('type') == 'chat:completion':
+                return 200, {}, b'true'
+            calls.append((method, route))
+            if method == 'DELETE':
+                self.assertEqual(route, '/api/v1/files/owned-unpublished')
+                return 204, {}, b''
+            self.assertEqual(calls[0][0], 'DELETE')
+            return (200, {}, b'{"task_ids":[]}') if method == 'GET' else (200, {}, b'true')
+        async def upload(*args):
+            turn['developer_upload_id'] = 'owned-unpublished'
+            return {'id': 'owned-unpublished'}
+        loop.exchange.side_effect = exchange
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job), \
+                patch.object(runtime, 'upload', side_effect=upload):
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, Path(directory)/'receipt.json', {})
+        self.assertEqual([method for method, _ in calls], ['DELETE', 'GET', 'POST'])
+        self.assertFalse(turn['stop_ok'], 'terminal storage ack failed')
+        self.assertEqual(turn['developer_activity_error'], 'developer_ui_release_failed')
+
+    async def test_stop_retains_busy_claim_until_inactive_ack(self):
+        loop, turn, _, _ = self.job_fixture()
+        entered, ack = asyncio.Event(), asyncio.Event()
+        original = loop.exchange.side_effect
+        async def exchange(method, *args, **kwargs):
+            if method == 'POST':
+                entered.set()
+                await ack.wait()
+            return await original(method, *args, **kwargs)
+        loop.exchange.side_effect = exchange
+        task = asyncio.create_task(runtime.finish_lifecycle(loop, turn))
+        turn['task'] = task
+        await entered.wait()
+        stopping = asyncio.create_task(runtime.stop_owned(turn))
+        await asyncio.sleep(0)
+        self.assertTrue(loop.turn_busy(turn))
+        self.assertFalse(turn['stopped_event'].is_set())
+        self.assertFalse(stopping.done())
+        self.assertEqual(task.cancelling(), 0)
+        ack.set()
+        self.assertTrue(await stopping)
+
+    async def test_stop_cannot_interrupt_owned_upload_deletion_before_activity_release(self):
+        loop, turn, workspace, job = self.job_fixture(published=False)
+        # First card publication fails; the terminal failure message is stored.
+        loop.declare_message.side_effect = [False, True]
+        entered, deleted = asyncio.Event(), asyncio.Event()
+        original = loop.exchange.side_effect
+        async def exchange(method, route, headers, data, **kwargs):
+            if method == 'DELETE':
+                entered.set()
+                await deleted.wait()
+                return 204, {}, b''
+            return await original(method, route, headers, data, **kwargs)
+        async def upload(*args):
+            turn['developer_upload_id'] = 'owned-cleanup'
+            return {'id': 'owned-cleanup'}
+        loop.exchange.side_effect = exchange
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job), \
+                patch.object(runtime, 'upload', side_effect=upload):
+            task = asyncio.create_task(runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace,
+                                                         Path(directory)/'receipt.json', {}))
+            turn['task'] = task
+            await entered.wait()
+            stopping = asyncio.create_task(runtime.stop_owned(turn))
+            await asyncio.sleep(0)
+            self.assertEqual(task.cancelling(), 0)
+            self.assertFalse(stopping.done())
+            deleted.set()
+            self.assertTrue(await stopping)
+        self.assertEqual(turn['outcome'], 'fallita')
+        self.assertEqual(turn['developer_activity_state'], 'released')
+
+    async def test_other_owned_or_provider_work_never_gets_cleared(self):
+        for owned in (True, False):
+            with self.subTest(owned=owned):
+                loop, turn, _, _ = self.job_fixture()
+                if owned:
+                    loop.ACTIVE['other'] = {'chat_id': turn['chat_id'], 'task': asyncio.current_task(),
+                                            'auth': {'authorization': 'other'}, 'window_id': 'other'}
+                else:
+                    loop.exchange = AsyncMock(return_value=(200, {}, b'{"task_ids":["real-provider-task"]}'))
+                await runtime.finish_lifecycle(loop, turn)
+                self.assertTrue(turn['stop_ok'])
+                self.assertEqual(turn['developer_activity_state'], 'deferred')
+                self.assertFalse(any(call.args[0] == 'POST' for call in loop.exchange.await_args_list))
+
+    async def test_new_same_chat_task_during_query_prevents_inactive(self):
+        loop, turn, _, _ = self.job_fixture()
+        async def query(*args, **kwargs):
+            loop.ACTIVE['other'] = {'chat_id': turn['chat_id'], 'task': asyncio.current_task()}
+            return 200, {}, b'{"task_ids":[]}'
+        loop.exchange.side_effect = query
+        await runtime.finish_lifecycle(loop, turn)
+        self.assertEqual(loop.exchange.await_count, 1)
+        self.assertEqual(turn['developer_activity_state'], 'deferred')
+
+    async def test_changed_identity_or_claim_cannot_emit_inactive(self):
+        changes = ('auth', 'window_id', 'chat_id', 'message_id', 'active', 'task')
+        for change in changes:
+            with self.subTest(change=change):
+                loop, turn, _, _ = self.job_fixture()
+                if change == 'active':
+                    loop.ACTIVE[turn['message_id']] = dict(turn)
+                elif change == 'task':
+                    turn['task'] = None
+                else:
+                    turn[change] = {'authorization': 'other'} if change == 'auth' else 'other'
+                await runtime.finish_lifecycle(loop, turn)
+                loop.exchange.assert_not_awaited()
+                self.assertFalse(turn['stop_ok'])
+                self.assertTrue(turn['stopped_event'].is_set())
+        loop, turn, _, _ = self.job_fixture()
+        async def replaced_during_query(*args, **kwargs):
+            loop.ACTIVE[turn['message_id']] = dict(turn)
+            return 200, {}, b'{"task_ids":[]}'
+        loop.exchange.side_effect = replaced_during_query
+        await runtime.finish_lifecycle(loop, turn)
+        self.assertEqual(loop.exchange.await_count, 1)
+        self.assertFalse(turn['stop_ok'])
+
+    async def test_bad_query_or_event_ack_is_observable_without_false_stop_success(self):
+        cases = ((500, b'{}', None), (200, b'{}', None), (200, b'{"task_ids":[1]}', None),
+                 (200, b'{"task_ids":[]}', (200, b'false')), (200, b'{"task_ids":[]}', (500, b'true')))
+        for status, raw, event in cases:
+            with self.subTest(status=status, raw=raw, event=event):
+                loop, turn, _, _ = self.job_fixture()
+                loop.remember = Mock()
+                turn['diagnostics'] = SimpleNamespace(emit=Mock())
+                responses = [(status, {}, raw)] + ([(event[0], {}, event[1])] if event else [])
+                loop.exchange = AsyncMock(side_effect=responses)
+                await runtime.finish_lifecycle(loop, turn)
+                self.assertFalse(turn['stop_ok'])
+                self.assertEqual(turn['developer_activity_state'], 'failed')
+                self.assertEqual(turn['developer_activity_error'], 'developer_ui_release_failed')
+                self.assertIn('non è confermata', turn['notice'])
+                turn['diagnostics'].emit.assert_called_once_with('stop', stop_acknowledged=False)
+                loop.remember.assert_called_once_with(turn)
+
+    async def test_inactive_http_wait_has_bounded_timeout_and_first_recovery(self):
+        loop, turn, _, _ = self.job_fixture()
+        async def stuck(*args, **kwargs):
+            await asyncio.Event().wait()
+        loop.exchange.side_effect = stuck
+        real_timeout = asyncio.timeout
+        started = time.monotonic()
+        with patch.object(runtime.asyncio, 'timeout', side_effect=lambda seconds: real_timeout(0.02)):
+            await runtime.finish_lifecycle(loop, turn)
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertFalse(turn['stop_ok'])
+        loop, turn, _, _ = self.job_fixture()
+        await runtime.finish_lifecycle(loop, turn)
+        self.assertTrue(turn['stop_ok'])
+
+    async def test_rejected_admission_never_clears_chat_activity(self):
+        loop, turn, _, _ = self.job_fixture()
+        turn.pop('developer_activity_required')
+        await runtime.finish_lifecycle(loop, turn)
+        self.assertTrue(turn['stop_ok'])
+        self.assertEqual(turn['developer_activity_state'], 'not_started')
+        loop.exchange.assert_not_awaited()
+
+    async def test_prestart_stop_event_failure_keeps_cleanup_failure_observable(self):
+        loop, turn, _, _ = self.job_fixture()
+        loop.trace_finish = Mock()
+        loop.exchange = AsyncMock(side_effect=[(200, {}, b'{"task_ids":[]}'), (200, {}, b'false')])
+        async def never_started():
+            raise AssertionError('generation must not start')
+        original = asyncio.create_task(never_started())
+        turn['task'] = original
+        original.add_done_callback(lambda done: runtime.finish_owned(loop, turn, Path('unwritten.json'), {},
+                                                                     turn['chat_id'], turn['message_id'], done))
+        with patch.object(runtime, 'private_write', side_effect=OSError('fixture_disk_full')):
+            self.assertFalse(await runtime.stop_owned(turn))
+        self.assertTrue(original.cancelled())
+        self.assertTrue(turn['task'].done())
+        self.assertTrue(turn['stopped_event'].is_set())
+        self.assertEqual(turn['developer_activity_state'], 'failed')
+        self.assertEqual(loop.ACTIVE, {})
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+
+    async def test_admission_stop_requires_inactive_event_ack_and_preserves_first_recovery(self):
+        from test_developer_admission import fixture_loop, HEADERS
+        loop, output = fixture_loop(), Writer()
+        entered = asyncio.Event()
+        async def lookup(*args):
+            entered.set()
+            await asyncio.Event().wait()
+        loop.exchange = AsyncMock(side_effect=[(200, {}, b'{"task_ids":[]}'), (200, {}, b'false')])
+        body = {'id': 'reply', 'chat_id': 'fixture-chat', 'model': 'fixture',
+                'user_message': {'id': 'user', 'role': 'user', 'content': 'ok vai', 'parentId': 'prior'}}
+        with patch.object(runtime, 'active_context', side_effect=lookup):
+            task = asyncio.create_task(runtime.dispatch(loop, output, body, HEADERS, None))
+            await entered.wait()
+            turn = loop.ACTIVE['reply']
+            turn['cancelled'] = True
+            self.assertFalse(await runtime.stop_owned(turn))
+        self.assertTrue(task.cancelled())
+        self.assertEqual(turn['developer_activity_state'], 'failed')
+        self.assertEqual(loop.ACTIVE, {})
+        self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+        loop, output = fixture_loop(), Writer()
+        entered.clear()
+        with patch.object(runtime, 'active_context', side_effect=lookup):
+            task = asyncio.create_task(runtime.dispatch(loop, output, body, HEADERS, None))
+            await entered.wait()
+            turn = loop.ACTIVE['reply']
+            turn['cancelled'] = True
+            self.assertTrue(await runtime.stop_owned(turn))
+        self.assertEqual(turn['developer_activity_state'], 'released')
+
+
 class CachedVerifiedReplay(unittest.IsolatedAsyncioTestCase):
     def cached_fixture(self, directory, retrieval_status=200, retrieved=None, published=True):
         from test_developer_admission import fixture_loop, HEADERS
@@ -466,13 +748,19 @@ class CachedVerifiedReplay(unittest.IsolatedAsyncioTestCase):
         loop.verification = SimpleNamespace(CHAT_MODELS=['fixture'])
         loop.declare_message = AsyncMock(return_value=published)
         async def exchange(method, route, auth, data, **kwargs):
-            self.assertEqual(method, 'GET')  # No upload, deletion or chat mutation.
+            if method == 'POST' and route == '/api/v1/chats/fixture-chat/messages/cached-reply/event':
+                self.assertEqual(auth, {**loop.auth_from(HEADERS), 'content-type': 'application/json'})
+                self.assertEqual(json.loads(data), {'type': 'chat:active', 'data': {'active': False}})
+                return 200, {}, b'true'
+            self.assertEqual(method, 'GET')  # No upload, deletion or new work.
             self.assertEqual(auth, loop.auth_from(HEADERS))
             self.assertIsNone(data)
             if route == '/api/v1/auths/':
                 return 200, {}, b'{"id":"fixture-owner"}'
             if route == '/api/tasks':
                 return 200, {}, b'{"tasks":[]}'
+            if route == '/api/tasks/chat/fixture-chat':
+                return 200, {}, b'{"task_ids":[]}'
             self.assertEqual(route, '/api/v1/files/cached%20file%2F%25identity/content')
             return retrieval_status, {}, payload if retrieved is None else retrieved
         loop.exchange = AsyncMock(side_effect=exchange)
@@ -505,7 +793,7 @@ class CachedVerifiedReplay(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(call.args[:3], ('fixture-chat', 'cached-reply', loop.auth_from(headers)))
                 self.assertIn('già verificato', call.args[3])
                 self.assertEqual(call.kwargs, {'files': [receipt['file']], 'file_event': True})
-            self.assertEqual(len(loop.exchange.await_args_list), 6)
+            self.assertEqual(len(loop.exchange.await_args_list), 10)
             self.assertFalse((base / hashlib.sha256(b'fixture-owner').hexdigest()[:24] / 'owned-project').exists())
 
     async def test_missing_or_mutated_cached_bytes_fail_without_artifact_or_rebuild(self):
