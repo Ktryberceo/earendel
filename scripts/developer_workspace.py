@@ -126,6 +126,73 @@ class Workspace:
         for directory in ('.earendel', '.earendel/history', '.earendel-tmp', 'build'):
             self._mkdir(directory)
         self._sources()
+        self._seal_receipt = self._read_seal_receipt()
+        if self._seal_receipt is not None:
+            receipt = self._validate_seal_receipt(self._seal_receipt)
+            # Disk receipts authorize strict replacement only, never execution/export.
+            self._retired_app_files = {row['path']: row for row in receipt['files']}
+            self._packaged_app = receipt['packaged']
+
+    def _read_seal_receipt(self):
+        try:
+            return self._bytes('.earendel/app-seals.json', internal=True, limit=MAX_FILE_BYTES)
+        except WorkspaceError as exc:
+            if str(exc) == 'file_not_found':
+                return None
+            raise WorkspaceError('invalid_app_receipt') from exc
+
+    def _validate_seal_receipt(self, payload):
+        try:
+            data = json.loads(payload)
+            if (not isinstance(data, dict) or set(data) != {'version', 'root', 'files', 'packaged'}
+                    or type(data['version']) is not int or data['version'] != 1
+                    or data['root'] != str(self.root) or not isinstance(data['files'], list)
+                    or not 3 <= len(data['files']) <= MAX_FILES):
+                raise ValueError()
+            paths = set()
+            total = 0
+            for row in data['files']:
+                if (not isinstance(row, dict) or set(row) != {'path', 'bytes', 'sha256', 'kind', 'executable', 'mode'}
+                        or not isinstance(row['path'], str) or row['path'] in paths
+                        or type(row['bytes']) is not int or not 0 <= row['bytes'] <= MAX_ARCHIVE_BYTES
+                        or not isinstance(row['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', row['sha256'])
+                        or row['kind'] != 'artifact' or type(row['executable']) is not bool
+                        or type(row['mode']) is not int or row['mode'] != (0o755 if row['executable'] else 0o644)):
+                    raise ValueError()
+                match = re.fullmatch(r'build/([A-Za-z0-9][A-Za-z0-9 _-]{0,63})\.app/Contents/(.+)', row['path'])
+                if not match or match[2] not in ('MacOS/' + match[1], 'Info.plist', '_CodeSignature/CodeResources'):
+                    raise ValueError()
+                if row['executable'] != (match[2] == 'MacOS/' + match[1]):
+                    raise ValueError()
+                paths.add(row['path'])
+                total += row['bytes']
+            if total > MAX_ARCHIVE_BYTES:
+                raise ValueError()
+            for path in paths:
+                app = path.split('/Contents/')[0]
+                if not {app + '/Contents/MacOS/' + Path(app).stem, app + '/Contents/Info.plist',
+                        app + '/Contents/_CodeSignature/CodeResources'} <= paths:
+                    raise ValueError()
+            marker = data['packaged']
+            if (not isinstance(marker, dict) or set(marker) != {'path', 'executable', 'info', 'build_sha256'}
+                    or not isinstance(marker['path'], str)
+                    or not re.fullmatch(r'build/[A-Za-z0-9][A-Za-z0-9 _-]{0,63}\.app', marker['path'])
+                    or marker['executable'] != marker['path'] + '/Contents/MacOS/' + Path(marker['path']).stem
+                    or marker['info'] != marker['path'] + '/Contents/Info.plist'
+                    or marker['executable'] not in paths or marker['info'] not in paths
+                    or not isinstance(marker['build_sha256'], str)
+                    or not re.fullmatch('[0-9a-f]{64}', marker['build_sha256'])):
+                raise ValueError()
+            return data
+        except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
+            raise WorkspaceError('invalid_app_receipt') from exc
+
+    def _restore_seal_receipt(self, previous):
+        if previous is None:
+            with self._parent('.earendel/app-seals.json', internal=True) as (parent, name):
+                os.unlink(name, dir_fd=parent)
+        else:
+            self._atomic('.earendel/app-seals.json', previous, internal=True)
 
     @contextmanager
     def _parent(self, relative, create=False, internal=False):
@@ -623,6 +690,8 @@ class Workspace:
             if self._running:
                 raise WorkspaceError('workspace_busy')
             payload = self._check_artifact('build/app')
+            if self._read_seal_receipt() != self._seal_receipt:
+                raise WorkspaceError('app_receipt_changed')
             if not Path('/usr/bin/codesign').is_file() or not os.access('/usr/bin/codesign', os.X_OK):
                 raise WorkspaceError('missing_codesign')
             relative = 'build/' + name + '.app'
@@ -642,6 +711,8 @@ class Workspace:
             staged = private / (name + '.app')
             staged_relative = staged.relative_to(self.root).as_posix()
             backup = private / 'previous.app'
+            receipt_written = False
+            promoted = False
             try:
                 self._atomic(staged_relative + '/Contents/MacOS/' + name, payload, internal=True, mode=0o755)
                 self._atomic(staged_relative + '/Contents/Info.plist', plist, internal=True, mode=0o644)
@@ -664,6 +735,19 @@ class Workspace:
                                      'kind': 'artifact', 'executable': mode == 0o755, 'mode': mode}
                 if self._check_artifact('build/app') != payload:
                     raise WorkspaceError('artifact_changed')
+                marker = {'executable': binary, 'info': info, 'path': relative,
+                          'build_sha256': _digest(payload)}
+                receipt_files = dict(self._retired_app_files)
+                receipt_files.update({path: row for path, row in self._verified.items()
+                                      if '.app/Contents/' in path and 'mode' in row})
+                receipt_files.update(sealed)
+                receipt = json.dumps({'version': 1, 'root': str(self.root),
+                    'files': [receipt_files[path] for path in sorted(receipt_files)], 'packaged': marker},
+                    sort_keys=True, separators=(',', ':')).encode()
+                self._validate_seal_receipt(receipt)
+                # Persist before replacing old bytes. Interrupted promotion fails closed.
+                self._atomic('.earendel/app-seals.json', receipt, internal=True)
+                receipt_written = True
                 if app_root.exists():
                     self._check_app(relative, retired=True)
                     os.rename(app_root, backup)
@@ -673,13 +757,18 @@ class Workspace:
                     if backup.exists():
                         os.rename(backup, app_root)
                     raise
+                promoted = True
                 self._verified.update(sealed)
+                self._seal_receipt = receipt
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise WorkspaceError('app_signing_failed') from exc
             finally:
-                shutil.rmtree(private, ignore_errors=True)
-            self._packaged_app = {'executable': binary, 'info': info, 'path': relative,
-                                  'build_sha256': _digest(payload)}
+                if receipt_written and not promoted:
+                    self._restore_seal_receipt(self._seal_receipt)
+                # A failed restore must retain the previous verified bundle for recovery.
+                if promoted or not backup.exists():
+                    shutil.rmtree(private, ignore_errors=True)
+            self._packaged_app = marker
             rows = [dict(self._verified[path]) for path in (binary, info, resources)]
             digest = _digest(json.dumps(rows, sort_keys=True, separators=(',', ':')).encode())
             return {'path': relative, 'executable': binary, 'bytes': sum(row['bytes'] for row in rows),

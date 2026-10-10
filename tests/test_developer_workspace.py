@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import platform
@@ -418,6 +419,102 @@ test('detached child denied',async()=>{
             self.assertEqual(self.workspace._commands('launch_gui', '')[0],
                              [[str(self.workspace.root / package['executable'])]])
             self.assertFalse(any((self.root / '.earendel-tmp').iterdir()))
+
+    async def test_new_workspace_rebuild_repackages_without_trusting_retired_executable(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        self.workspace.write_file('main.rs', 'fn main(){}')
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        old = self.workspace.package_app()
+        reopened = Workspace(self.root)
+        self.assertEqual(reopened.read_file('main.rs'), 'fn main(){}')
+        self.assertEqual(reopened._verified, {})
+        self.assertFalse(any(row['kind'] == 'artifact' for row in reopened.artifacts()))
+        with self.assertRaisesRegex(WorkspaceError, 'unverified_artifact'):
+            reopened._commands('launch_gui', '')
+        reopened.write_file('main.rs', 'fn main(){println!("next turn");}')
+        self.assertTrue((await reopened.run('rust_build'))['ok'])
+        with self.assertRaisesRegex(WorkspaceError, 'unverified_artifact'):
+            reopened._commands('launch_gui', '')
+        new = reopened.package_app()
+        self.assertNotEqual(old['sha256'], new['sha256'])
+        self.assertEqual(reopened._commands('launch_gui', '')[0], [[str(reopened.root / new['executable'])]])
+        with zipfile.ZipFile(io.BytesIO(reopened.export_zip())) as archive:
+            self.assertNotIn('.earendel/app-seals.json', archive.namelist())
+        # Another process may replace only the exact previous seal, never tampered bytes.
+        again = Workspace(self.root)
+        self.assertTrue((await again.run('rust_build'))['ok'])
+        seal = self.root / new['path'] / 'Contents/_CodeSignature/CodeResources'
+        seal.write_bytes(b'changed retired seal')
+        with self.assertRaisesRegex(WorkspaceError, 'artifact_changed'):
+            again.package_app()
+        self.assertEqual(seal.read_bytes(), b'changed retired seal')
+
+    async def test_receipt_schema_paths_links_and_persistence_failure_are_closed(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        self.workspace.write_file('main.rs', 'fn main(){}')
+        self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+        old = self.workspace.package_app()
+        receipt = self.root / '.earendel/app-seals.json'
+        original = receipt.read_bytes()
+        data = json.loads(original)
+        mutations = [b'not json', b'x' * (MAX_FILE_BYTES + 1)]
+        for change in ('root', 'path', 'mode', 'count', 'sha', 'marker', 'bool', 'extra'):
+            value = json.loads(original)
+            if change == 'root': value['root'] = str(self.root / '..')
+            if change == 'path': value['files'][0]['path'] = '../outside'
+            if change == 'mode': value['files'][0]['mode'] = 0o777
+            if change == 'count': value['files'] *= MAX_FILES
+            if change == 'sha': value['files'][0]['sha256'] = 'g' * 64
+            if change == 'marker': value['packaged']['path'] = 'build/Other.app'
+            if change == 'bool': value['files'][0]['bytes'] = True
+            if change == 'extra': value['extra'] = 'ignored?'
+            mutations.append(json.dumps(value).encode())
+        for content in mutations:
+            receipt.write_bytes(content)
+            with self.subTest(content=content[:30]), self.assertRaisesRegex(WorkspaceError, 'invalid_app_receipt'):
+                Workspace(self.root)
+        receipt.unlink()
+        outside = Path(self.temp.name) / 'receipt'
+        outside.write_bytes(original)
+        receipt.symlink_to(outside)
+        with self.assertRaisesRegex(WorkspaceError, 'invalid_app_receipt'):
+            Workspace(self.root)
+        receipt.unlink()
+        os.link(outside, receipt)
+        with self.assertRaisesRegex(WorkspaceError, 'invalid_app_receipt'):
+            Workspace(self.root)
+        receipt.unlink()
+        receipt.write_bytes(original)
+        reopened = Workspace(self.root)
+        reopened.write_file('main.rs', 'fn main(){println!("changed");}')
+        self.assertTrue((await reopened.run('rust_build'))['ok'])
+        before = {row['path']: (self.root / row['path']).read_bytes() for row in old['files']}
+        atomic = reopened._atomic
+        def failing(relative, *args, **kwargs):
+            if relative == '.earendel/app-seals.json':
+                raise OSError('owned injected persistence failure')
+            return atomic(relative, *args, **kwargs)
+        with patch.object(reopened, '_atomic', side_effect=failing), self.assertRaisesRegex(WorkspaceError, 'app_signing_failed'):
+            reopened.package_app()
+        self.assertEqual(receipt.read_bytes(), original)
+        self.assertEqual(before, {path: (self.root / path).read_bytes() for path in before})
+        # A later failed promotion restores both the protected receipt and old bundle.
+        rename = os.rename
+        def failing_promotion(source, destination, *args, **kwargs):
+            if Path(source).name == 'Progetto.app' and Path(source).parent.name.startswith('package-'):
+                raise OSError('owned injected promotion failure')
+            return rename(source, destination, *args, **kwargs)
+        with patch('developer_workspace.os.rename', side_effect=failing_promotion), self.assertRaisesRegex(WorkspaceError, 'app_signing_failed'):
+            reopened.package_app()
+        self.assertEqual(receipt.read_bytes(), original)
+        self.assertEqual(before, {path: (self.root / path).read_bytes() for path in before})
+        self.assertEqual(reopened._verified.keys(), {'build/app'})
+        self.assertFalse(any((self.root / '.earendel-tmp').iterdir()))
+        receipt.write_text('{}')
+        with self.assertRaisesRegex(WorkspaceError, 'app_receipt_changed'):
+            reopened.package_app()
 
     async def test_bundle_identifier_distinguishes_workspace_roots(self):
         if not self.workspace._tools['rustc']:
