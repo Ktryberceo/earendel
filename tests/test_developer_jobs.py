@@ -345,6 +345,61 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             # but remains available in the complete compact cause summary.
             self.assertNotIn('unknown_0', context['last_feedback'][0]['stderr'])
 
+    async def test_real_many_errors_shrink_summary_to_fit_complete_10k_source_and_api(self):
+        source = ('fn main(){\n' + ''.join(f'missing_main_{i:02}_with_specific_compiler_cause();\n' for i in range(28))
+                  + '}\n#[cfg(test)] mod tests { #[test] fn actual_callbacks(){\n'
+                  + ''.join(f'missing_test_{i:02}_with_specific_compiler_cause();\n' for i in range(28))
+                  + '} }\n')
+        source += '/*' + 'x' * (10648 - len(source.encode()) - 4) + '*/'
+        self.assertEqual(len(source.encode()), 10648)
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            job = DeveloperJob(workspace, contract(), 'fixture')
+            job.prepare_support()
+            sdk = workspace.read_file('earendel_macos.rs')
+            workspace.write_file('main.rs', source)
+            for profile in ('rust_build', 'rust_test'):
+                result = await workspace.run(profile, 'main.rs')
+                self.assertFalse(result['ok'], result)
+                job.feedback.append({'profile': profile, 'path': 'main.rs', **result})
+            job.history = [{'phase': 'check', **row} for row in job.feedback]
+            retained = json.dumps((job.feedback, job.history))
+            complete_summary = rust_error_summary(job.feedback, workspace.root)
+            messages = job.context()
+            context = json.loads(messages[1]['content'])
+            summary = context['compiler_errors']
+            self.assertLess(summary['max_bytes'], RUST_ERROR_SUMMARY_BYTES)
+            self.assertEqual(context['source'], {'main.rs': source})
+            self.assertEqual(context['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
+            self.assertEqual(context['request'], job.contract['request'])
+            self.assertEqual(context['host_support'], job.support)
+            self.assertNotIn('host_support_example', context)
+            self.assertEqual(summary['parsed_error_count'], complete_summary['parsed_error_count'])
+            self.assertEqual(summary['unique_error_count'], complete_summary['unique_error_count'])
+            self.assertEqual(summary['deduplicated_error_count'], complete_summary['deduplicated_error_count'])
+            self.assertGreater(summary['omitted_error_count'], complete_summary['omitted_error_count'])
+            self.assertEqual(summary['omitted_error_count'], summary['unique_error_count'] - len(summary['errors']))
+            self.assertGreater(len(summary['errors']), 0)
+            self.assertIn('missing_main_00', summary['errors'][0]['message'])
+            self.assertEqual(summary['errors'], complete_summary['errors'][:len(summary['errors'])])
+            self.assertLessEqual(len(json.dumps(summary, ensure_ascii=False).encode()), summary['max_bytes'])
+            self.assertLessEqual(len(json.dumps(messages, ensure_ascii=False).encode()), CONTEXT_BYTES)
+            for bounded, full in zip(context['last_feedback'], job.feedback):
+                self.assertEqual(bounded['stderr_sha256'], hashlib.sha256(full['stderr'].encode()).hexdigest())
+                self.assertGreater(bounded.get('stderr_omitted_bytes', 0), 0)
+            self.assertEqual(json.dumps((job.feedback, job.history)), retained)
+            self.assertEqual(workspace.read_file('main.rs'), source)
+            self.assertEqual(workspace.read_file('earendel_macos.rs'), sdk)
+
+    def test_summary_keeps_first_causes_before_later_shorter_causes(self):
+        raw = ('error[E0308]: first cause\n --> main.rs:1:1\n'
+               + 'error[E0308]: second ' + 'x' * 2000 + '\n --> main.rs:2:1\n'
+               + 'error[E0308]: third short cause\n --> main.rs:3:1\n')
+        summary = rust_error_summary([{'profile': 'rust_build', 'stderr': raw}], max_bytes=512)
+        self.assertEqual([row['message'] for row in summary['errors']], ['first cause'])
+        self.assertEqual(summary['omitted_error_count'], 2)
+        self.assertEqual(summary['unique_error_count'], 3)
+
     def test_rust_summary_preserves_type_labels_spans_and_help_without_warning_or_source_noise(self):
         raw = ('warning: noisy ignored\n --> /owned/main.rs:1:1\n'
                '\x1b[31merror[E0308]\x1b[0m: mismatched types\n'

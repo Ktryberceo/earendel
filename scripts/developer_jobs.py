@@ -372,6 +372,9 @@ def rust_error_summary(feedback, workspace_root=None, max_bytes=RUST_ERROR_SUMMA
         if len(json.dumps(summary, ensure_ascii=False).encode()) > max_bytes:
             summary['errors'].pop()
             summary['omitted_error_count'] += 1
+            # Keep compiler order: later, smaller records must not displace the
+            # first observed cause. All excluded causes remain counted above.
+            break
     return summary
 
 
@@ -660,8 +663,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     raise ValueError('host_support_changed')
                 continue
             snapshot[path] = self.workspace.read_file(path)
-        compiler_errors = (rust_error_summary(self.feedback, self.workspace.root)
-                           if self.contract['runtime'] == 'rust' else None)
+        rust = self.contract['runtime'] == 'rust'
         # Documentation for the first generation only: never a workspace seed,
         # application source, receipt field or substitute for application tests.
         example = ({'host_support_example': {
@@ -672,7 +674,14 @@ This immutable prepared tool contains no game logic or application tests.'''}
             if self.support and self.prepared_support is None and
                self.contract['runtime'] == 'rust' and self.contract.get('needs_launch') and
                not snapshot and not self.feedback and not self.history else {})
-        for cap in (8192, 4096, 1024):
+        diagnostic_caps = [(RUST_ERROR_SUMMARY_BYTES, cap) for cap in (8192, 4096, 1024)]
+        if rust:
+            # Preserve all source/brief/API bytes. Only diagnostics become more
+            # compact, with raw hashes and explicit omitted-cause/byte counts.
+            diagnostic_caps += [(cap, 1024) for cap in (4096, 2048, 1024, 512, 256)]
+        for summary_cap, cap in diagnostic_caps:
+            compiler_errors = (rust_error_summary(self.feedback, self.workspace.root, summary_cap)
+                               if rust else None)
             feedback, seen_outputs = [], set()
             for item in self.feedback:
                 bounded = {k: v for k, v in item.items() if k not in ('stdout', 'stderr', 'artifacts', 'prerequisites')}
