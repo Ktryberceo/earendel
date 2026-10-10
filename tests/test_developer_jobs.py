@@ -706,13 +706,130 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
         self.assertIn('source_sha256', INSTRUCTION)
         self.assertIn('Never invoke drawing or render from CLI unit tests', INSTRUCTION)
         edit = self.edit('main.rs', 'old', 'old', 'new')
-        for edits in ([{**edit, 'old': ''}], [{**edit, 'before_sha256': 'wrong'}], [edit, edit],
+        for edits in ([{**edit, 'old': ''}], [{**edit, 'before_sha256': 'wrong'}],
                       [{**edit, 'new': 'x'*(128*1024+1)}], [{**edit, 'regex': True}], None):
             with self.subTest(edits=type(edits).__name__):
                 with self.assertRaisesRegex(ValueError, 'invalid_plan'):
                     validate_plan({**self.plan(), 'edits': edits})
         with self.assertRaisesRegex(ValueError, 'invalid_plan'):
             validate_plan(self.plan([edit], [{'path': 'MAIN.rs', 'content': 'duplicate case alias'}]))
+
+    def test_disjoint_original_edits_are_order_independent_and_write_once_with_unicode(self):
+        source = 'caffè🌍 alpha beta gamma'
+        edits = [self.edit('main.rs', source, 'caffè🌍', '☕'),
+                 self.edit('main.rs', source, 'alpha', 'beta and longer'),
+                 self.edit('main.rs', source, 'beta', 'B'),
+                 self.edit('main.rs', source, ' gamma', '')]
+        expected = '☕ beta and longer B'
+        for order in (edits, list(reversed(edits)), [edits[i] for i in (2, 0, 3, 1)]):
+            with self.subTest(order=[item['old'] for item in order]), tempfile.TemporaryDirectory() as directory:
+                workspace = Workspace(Path(directory) / 'project')
+                workspace.write_file('main.rs', source)
+                with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
+                    apply_plan_changes(workspace, self.plan(order))
+                self.assertEqual(workspace.read_file('main.rs'), expected)
+                write.assert_called_once_with('main.rs', expected)
+                workspace.rollback_file('main.rs')
+                self.assertEqual(workspace.read_file('main.rs'), source)
+
+    def test_multiple_edits_reject_overlap_conflicting_hash_alias_and_nonoriginal_matches_atomically(self):
+        source = 'abcdef aa aa'
+        first = self.edit('main.rs', source, 'abc', 'REPLACEMENT')
+        cases = [
+            ([first, self.edit('main.rs', source, 'bcd', 'x')], 'edit_source_overlap'),
+            ([first, first], 'edit_source_overlap'),
+            ([first, self.edit('main.rs', source, 'aa', 'x')], 'edit_source_ambiguous'),
+            ([first, self.edit('main.rs', source, 'REPLACEMENT', 'x')], 'edit_source_missing'),
+            ([first, {**self.edit('main.rs', source, 'def', 'x'), 'before_sha256': '0'*64}], 'invalid_plan'),
+            ([first, self.edit('MAIN.rs', source, 'def', 'x')], 'invalid_plan'),
+            ([{**first, 'before_sha256': '0'*64},
+              {**self.edit('main.rs', source, 'def', 'x'), 'before_sha256': '0'*64}], 'edit_version_mismatch'),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('main.rs', source)
+            for edits, reason in cases:
+                with self.subTest(reason=reason), patch.object(workspace, 'write_file') as write:
+                    with self.assertRaisesRegex(ValueError, '^' + reason + '$'):
+                        apply_plan_changes(workspace, self.plan(edits, [{'path': 'new.rs', 'content': 'must not publish'}]))
+                    write.assert_not_called()
+                self.assertEqual(workspace.read_file('main.rs'), source)
+                self.assertNotIn('new.rs', [row['path'] for row in workspace.list_files()])
+            unicode_edit = self.edit('café.rs', source, 'abc', 'new')
+            with self.assertRaisesRegex(ValueError, 'invalid_plan'):
+                validate_plan(self.plan([unicode_edit, {**unicode_edit, 'path': 'cafe\u0301.rs', 'old': 'def'}]))
+            with self.assertRaisesRegex(ValueError, 'invalid_plan') as caught:
+                validate_plan(self.plan(cases[4][0]))
+            self.assertEqual(caught.exception.plan_error,
+                {'field': 'edits[1].before_sha256', 'reason': 'conflicting_source_sha256'})
+
+    def test_multi_edit_combined_limits_and_noop_reject_before_any_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            source = 'ab' + 'z'*(128*1024-3)
+            workspace.write_file('main.rs', source)
+            growing = [self.edit('main.rs', source, 'a', 'aa'), self.edit('main.rs', source, 'b', 'bb')]
+            noop = [self.edit('main.rs', source, 'a', 'a'), self.edit('main.rs', source, 'b', 'b')]
+            for edits, reason, require in ((growing, 'file_too_large', False), (noop, 'source_change_required', True)):
+                with self.subTest(reason=reason), patch.object(workspace, 'write_file') as write:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        apply_plan_changes(workspace, self.plan(edits), require_source_change=require)
+                    write.assert_not_called()
+            with patch('developer_workspace.MAX_SOURCE_BYTES', len(source.encode())), patch.object(workspace, 'write_file') as write:
+                with self.assertRaisesRegex(ValueError, 'source_limit'):
+                    apply_plan_changes(workspace, self.plan([growing[0], noop[1]]))
+                write.assert_not_called()
+            self.assertEqual(workspace.read_file('main.rs'), source)
+
+    def test_multi_edit_rollback_restores_original_once_after_later_file_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            source = 'alpha beta'; workspace.write_file('first.rs', source)
+            workspace.write_file('last.rs', 'last')
+            edits = [self.edit('first.rs', source, 'alpha', 'A'),
+                     self.edit('first.rs', source, 'beta', 'B'), self.edit('last.rs', 'last', 'last', 'changed')]
+            original_write = workspace.write_file
+            def failure(path, text):
+                if path == 'last.rs':
+                    raise OSError('owned_storage_failure')
+                return original_write(path, text)
+            with patch.object(workspace, 'write_file', side_effect=failure) as write:
+                with self.assertRaisesRegex(OSError, 'owned_storage_failure'):
+                    apply_plan_changes(workspace, self.plan(edits))
+            self.assertEqual(write.call_args_list[0].args, ('first.rs', 'A B'))
+            self.assertEqual(workspace.read_file('first.rs'), source)
+            self.assertEqual(workspace.read_file('last.rs'), 'last')
+
+    async def test_three_real_compiler_errors_repaired_simultaneously_on_original_sha(self):
+        source = ('fn first()->i32 { missing_first() }\nfn second()->i32 { missing_second() }\n'
+                  'fn third()->i32 { missing_third() }\nfn main(){println!("{}",first()+second()+third());}\n'
+                  '#[test] fn actual_values(){assert_eq!((first(),second(),third()),(1,2,3));}')
+        contexts = []
+        async def generator(model, messages, timeout):
+            context = json.loads(messages[1]['content']); contexts.append(context)
+            if len(contexts) == 1:
+                return self.plan(files=[{'path': 'main.rs', 'content': source}]), {}
+            self.assertEqual(len(contexts), 2)
+            self.assertEqual(context['task_phase'], 'repair')
+            self.assertEqual(context['source']['main.rs'], source)
+            for name in ('missing_first', 'missing_second', 'missing_third'):
+                self.assertIn(name, json.dumps(context['compiler_errors']))
+            edits = [self.edit('main.rs', source, old, new) for old, new in
+                     (('missing_third()', '3'), ('missing_first()', '1'), ('missing_second()', '2'))]
+            return self.plan(edits), {}
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
+                result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
+                                            'fixture', generator=generator).run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(write.call_count, 2)
+            checked = [row for row in result['history'] if row['phase'] == 'check']
+            self.assertEqual([(row['step'],row['ok']) for row in checked], [(1,False),(1,False),(2,True),(2,True)])
+            self.assertIn('actual_values ... ok', checked[-1]['stdout'])
+            with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
+                self.assertEqual(archive.read('main.rs').decode(), workspace.read_file('main.rs'))
+                self.assertIn('build/app', archive.namelist())
 
     def test_literal_replacement_and_stale_hash_reject_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:

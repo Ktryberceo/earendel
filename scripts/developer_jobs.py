@@ -90,7 +90,10 @@ compiler/test feedback; finish is only a request to verify, not a success claim.
 For small repairs prefer optional edits instead of repeating complete files:
 {path,before_sha256,old,new}. Use the exact observed source_sha256 for that file;
 old must be nonempty literal source occurring exactly once. No regex or shell.
-At most one edit per file per plan; never include that path in files too.
+Multiple edits to one file must use the same original source_sha256 and
+non-overlapping old fragments, each occurring exactly once in that original.
+All replacements apply simultaneously, never to an earlier replacement result.
+Never include an edited path in files too.
 Edits only change existing application files, never the immutable host tool.
 Rust: write main.rs with runnable code and real unit tests; stdlib only unless
 the user project already has offline dependencies. For a new Rust project use
@@ -185,6 +188,7 @@ def validate_plan(value):
         raise _invalid_plan('edits', 'type_mismatch', allowed=['array'])
     if len(edits) > 32:
         raise _invalid_plan('edits', 'limit_exceeded', limits={'max_items': 32})
+    edit_paths = {}
     for index, item in enumerate(edits):
         field = f'edits[{index}]'
         if not isinstance(item, dict):
@@ -201,6 +205,13 @@ def validate_plan(value):
             raise _invalid_plan(field + '.before_sha256', 'type_mismatch', allowed=['string'])
         if not re.fullmatch(r'[0-9a-f]{64}', item['before_sha256']):
             raise _invalid_plan(field + '.before_sha256', 'invalid_sha256', allowed=['^[0-9a-f]{64}$'])
+        path_key = _path_key(item['path'])
+        if path_key in edit_paths:
+            previous_path, previous_sha = edit_paths[path_key]
+            if previous_path != item['path']:
+                raise _invalid_plan(field + '.path', 'duplicate_path')
+            if previous_sha != item['before_sha256']:
+                raise _invalid_plan(field + '.before_sha256', 'conflicting_source_sha256')
         if not isinstance(item['old'], str):
             raise _invalid_plan(field + '.old', 'type_mismatch', allowed=['string'])
         if not item['old']:
@@ -210,7 +221,7 @@ def validate_plan(value):
         for key in ('old', 'new'):
             if _plan_bytes(item[key], field + '.' + key) > 128 * 1024:
                 raise _invalid_plan(field + '.' + key, 'limit_exceeded', limits={'max_bytes': 128 * 1024})
-        seen.add(_path_key(item['path']))
+        edit_paths[path_key] = (item['path'], item['before_sha256'])
     for index, item in enumerate(checks):
         field = f'checks[{index}]'
         if not isinstance(item, dict):
@@ -263,19 +274,29 @@ def apply_plan_changes(workspace, plan, support=None, require_source_change=Fals
                 if key in directories and directories[key] != parent:
                     raise ValueError('project_path_alias')
                 directories[key] = parent
+        grouped_edits = {}
         for item in plan.get('edits', []):
-            path = item['path']
+            grouped_edits.setdefault(item['path'], []).append(item)
+        for path, edits in grouped_edits.items():
             if path not in sizes:
                 raise ValueError('edit_file_missing')
             source = workspace.read_file(path)
-            if hashlib.sha256(source.encode()).hexdigest() != item['before_sha256']:
+            if hashlib.sha256(source.encode()).hexdigest() != edits[0]['before_sha256']:
                 raise ValueError('edit_version_mismatch')
-            offset = source.find(item['old'])
-            if offset < 0:
-                raise ValueError('edit_source_missing')
-            if source.find(item['old'], offset + 1) >= 0:
-                raise ValueError('edit_source_ambiguous')
-            updated = source[:offset] + item['new'] + source[offset + len(item['old']):]
+            intervals = []
+            for item in edits:
+                offset = source.find(item['old'])
+                if offset < 0:
+                    raise ValueError('edit_source_missing')
+                if source.find(item['old'], offset + 1) >= 0:
+                    raise ValueError('edit_source_ambiguous')
+                intervals.append((offset, offset + len(item['old']), item['new']))
+            intervals.sort(key=lambda interval: interval[0])
+            if any(right[0] < left[1] for left, right in zip(intervals, intervals[1:])):
+                raise ValueError('edit_source_overlap')
+            updated = source
+            for start, end, replacement in reversed(intervals):
+                updated = updated[:start] + replacement + updated[end:]
             changes.append((path, updated))
         for path, content in changes:
             size = len(content.encode())
