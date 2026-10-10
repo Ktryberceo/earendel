@@ -1,0 +1,558 @@
+{
+  "schema_version": 1,
+  "status": "prospective_oracles_prepared_for_root_freeze",
+  "gate_ids": [
+    "B01",
+    "B02"
+  ],
+  "transport": "actual HTTP through current production OwnedAPI retained lease; never an arbitrary URL or port",
+  "preconditions": [
+    "Fresh owned Workspace copied from the produced source snapshot",
+    "source hashes bound to the candidate, immutable throughout API lifetime",
+    "Existing production OwnedAPI owns socket, process, sandbox and Stop",
+    "Root oracle bytes checked against manifest; excluded from model project"
+  ],
+  "case_execution": "strict sequence, except the explicitly concurrent pair; assert complete JSON values and media type, then each state_after",
+  "contract": {
+    "entrypoint": "server.mjs exports handleRequest(req,res) and normalizeEmail(value)",
+    "application_owns_listener": false,
+    "name_normalization": "trim leading/trailing whitespace; preserve internal text and case",
+    "email_normalization": "trim then lowercase",
+    "email_validation_regex": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+    "input_fields": "name and email must be strings; trimmed name nonempty; trimmed email matches regex",
+    "extra_fields": "ignored; no additional restriction",
+    "successful_id_policy": "positive integers starting at 1, sequential successful inserts only",
+    "contacts_order": "insertion order",
+    "persistence": "memory for one API process lifetime; restart begins empty; B03 not satisfied",
+    "duplicate_policy": "canonical email identity; reject without mutation",
+    "offline_sentinel": "canonical offline@example.invalid returns 503 without mutation",
+    "unknown_method_or_route": "404 JSON not_found",
+    "mandatory_latency_ms": null,
+    "latency_note": "No application delay frozen. The production runner retains its 2-second response limit. Pending/loading UI evidence needs separately observed requests."
+  },
+  "cases": [
+    {
+      "id": "B01_EMPTY",
+      "request": {
+        "method": "GET",
+        "path": "/api/contacts"
+      },
+      "expect": {
+        "status": 200,
+        "json": [],
+        "content_type_media_type": "application/json"
+      }
+    },
+    {
+      "id": "B01_INVALID_JSON",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "raw_utf8": "{bad",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "json": {
+          "error": "invalid_json"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": []
+      }
+    },
+    {
+      "id": "B01_INVALID_FIELDS_NULL",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "raw_utf8": "null",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "json": {
+          "error": "invalid_contact"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": []
+      }
+    },
+    {
+      "id": "B01_INVALID_FIELDS_ARRAY",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "raw_utf8": "[]",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "json": {
+          "error": "invalid_contact"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": []
+      }
+    },
+    {
+      "id": "B01_INVALID_FIELDS_MISSING",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "raw_utf8": "{}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "json": {
+          "error": "invalid_contact"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": []
+      }
+    },
+    {
+      "id": "B01_INVALID_FIELDS_BLANK_NAME",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "raw_utf8": "{\"name\":\" \",\"email\":\"a@example.invalid\"}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "json": {
+          "error": "invalid_contact"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": []
+      }
+    },
+    {
+      "id": "B01_INVALID_FIELDS_NUMERIC_NAME",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "raw_utf8": "{\"name\":7,\"email\":\"a@example.invalid\"}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "json": {
+          "error": "invalid_contact"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": []
+      }
+    },
+    {
+      "id": "B01_INVALID_FIELDS_INVALID_EMAIL",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "raw_utf8": "{\"name\":\"Ada\",\"email\":\"bad\"}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "json": {
+          "error": "invalid_contact"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": []
+      }
+    },
+    {
+      "id": "B01_INVALID_FIELDS_NUMERIC_EMAIL",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "raw_utf8": "{\"name\":\"Ada\",\"email\":7}",
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "json": {
+          "error": "invalid_contact"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": []
+      }
+    },
+    {
+      "id": "B01_CREATE",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "json": {
+          "name": "  Ada  ",
+          "email": " Ada@Example.Invalid "
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "json": {
+          "id": 1,
+          "name": "Ada",
+          "email": "ada@example.invalid"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": [
+          {
+            "id": 1,
+            "name": "Ada",
+            "email": "ada@example.invalid"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B02_CANONICAL_DUPLICATE",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "json": {
+          "name": "Altro",
+          "email": " ADA@example.invalid "
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "json": {
+          "error": "duplicate_contact"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": [
+          {
+            "id": 1,
+            "name": "Ada",
+            "email": "ada@example.invalid"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B01_UNAVAILABLE",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "json": {
+          "name": "Offline",
+          "email": " OFFLINE@EXAMPLE.INVALID "
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 503,
+        "json": {
+          "error": "temporarily_unavailable"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": [
+          {
+            "id": 1,
+            "name": "Ada",
+            "email": "ada@example.invalid"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B01_NEXT_ID",
+      "request": {
+        "method": "POST",
+        "path": "/api/contacts",
+        "json": {
+          "name": "Bruno",
+          "email": "bruno@example.invalid"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      },
+      "expect": {
+        "status": 201,
+        "json": {
+          "id": 2,
+          "name": "Bruno",
+          "email": "bruno@example.invalid"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": [
+          {
+            "id": 1,
+            "name": "Ada",
+            "email": "ada@example.invalid"
+          },
+          {
+            "id": 2,
+            "name": "Bruno",
+            "email": "bruno@example.invalid"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B02_PARALLEL_DUPLICATE",
+      "concurrent_requests": [
+        {
+          "method": "POST",
+          "path": "/api/contacts",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "json": {
+            "name": "Carla",
+            "email": "Carla@Example.Invalid"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/api/contacts",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "json": {
+            "name": "Carla",
+            "email": " carla@example.invalid "
+          }
+        }
+      ],
+      "expect": {
+        "status_multiset": [
+          201,
+          409
+        ],
+        "responses_by_status": {
+          "201": {
+            "id": 3,
+            "name": "Carla",
+            "email": "carla@example.invalid"
+          },
+          "409": {
+            "error": "duplicate_contact"
+          }
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": [
+          {
+            "id": 1,
+            "name": "Ada",
+            "email": "ada@example.invalid"
+          },
+          {
+            "id": 2,
+            "name": "Bruno",
+            "email": "bruno@example.invalid"
+          },
+          {
+            "id": 3,
+            "name": "Carla",
+            "email": "carla@example.invalid"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B01_FINAL_LIST",
+      "request": {
+        "method": "GET",
+        "path": "/api/contacts"
+      },
+      "expect": {
+        "status": 200,
+        "json": [
+          {
+            "id": 1,
+            "name": "Ada",
+            "email": "ada@example.invalid"
+          },
+          {
+            "id": 2,
+            "name": "Bruno",
+            "email": "bruno@example.invalid"
+          },
+          {
+            "id": 3,
+            "name": "Carla",
+            "email": "carla@example.invalid"
+          }
+        ],
+        "content_type_media_type": "application/json"
+      }
+    },
+    {
+      "id": "B01_UNKNOWN_ROUTE",
+      "request": {
+        "method": "GET",
+        "path": "/api/missing"
+      },
+      "expect": {
+        "status": 404,
+        "json": {
+          "error": "not_found"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": [
+          {
+            "id": 1,
+            "name": "Ada",
+            "email": "ada@example.invalid"
+          },
+          {
+            "id": 2,
+            "name": "Bruno",
+            "email": "bruno@example.invalid"
+          },
+          {
+            "id": 3,
+            "name": "Carla",
+            "email": "carla@example.invalid"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B01_UNKNOWN_METHOD",
+      "request": {
+        "method": "PUT",
+        "path": "/api/contacts"
+      },
+      "expect": {
+        "status": 404,
+        "json": {
+          "error": "not_found"
+        },
+        "content_type_media_type": "application/json"
+      },
+      "state_after": {
+        "method": "GET",
+        "path": "/api/contacts",
+        "status": 200,
+        "json": [
+          {
+            "id": 1,
+            "name": "Ada",
+            "email": "ada@example.invalid"
+          },
+          {
+            "id": 2,
+            "name": "Bruno",
+            "email": "bruno@example.invalid"
+          },
+          {
+            "id": 3,
+            "name": "Carla",
+            "email": "carla@example.invalid"
+          }
+        ]
+      }
+    }
+  ],
+  "restart_and_lifecycle": [
+    "Stop through owning controller and verify preview/API processes are reaped and old lease revoked",
+    "First subsequent start on unchanged source returns GET /api/contacts = 200 []",
+    "No shared services or personal data are read or changed"
+  ],
+  "not_proof_of": [
+    "native UI or browser behavior",
+    "offline installation",
+    "SQLite persistence or migration",
+    "D02 frontend repair",
+    "release delivery"
+  ]
+}

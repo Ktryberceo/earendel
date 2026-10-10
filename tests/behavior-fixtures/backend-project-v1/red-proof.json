@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "status": "intentional_red_observed",
+  "date": "2026-10-10",
+  "host_node": {
+    "path": "/opt/homebrew/bin/node",
+    "version": "v26.11.1"
+  },
+  "trusted_seed_only": true,
+  "inference_executed": false,
+  "listener_started": false,
+  "ui_executed": false,
+  "production_runtime_changed": false,
+  "subprocess_env": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "syntax_checks": [
+    {
+      "command": [
+        "/opt/homebrew/bin/node",
+        "--check",
+        "project/app.mjs"
+      ],
+      "exit_code": 0,
+      "log": "syntax-app.mjs.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/bin/node",
+        "--check",
+        "project/server.mjs"
+      ],
+      "exit_code": 0,
+      "log": "syntax-server.mjs.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/bin/node",
+        "--check",
+        "project/server.test.mjs"
+      ],
+      "exit_code": 0,
+      "log": "syntax-server.test.mjs.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": [
+        "/opt/homebrew/bin/node",
+        "--check",
+        "oracles/backend-root.test.mjs"
+      ],
+      "exit_code": 0,
+      "log": "syntax-backend-root.test.mjs.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "project_seed_test": {
+    "command": [
+      "/opt/homebrew/bin/node",
+      "--test",
+      "--test-isolation=none",
+      "server.test.mjs"
+    ],
+    "exit_code": 1,
+    "log": "red-project.log",
+    "log_sha256": "0b4605512770b0518b1c67f2491f9eff370ea3c73bae9878902a382ac172e55f",
+    "tests": 1,
+    "pass": 0,
+    "fail": 1
+  },
+  "external_root_test": {
+    "command": [
+      "/opt/homebrew/bin/node",
+      "--test",
+      "--test-isolation=none",
+      "backend-root.test.mjs"
+    ],
+    "exit_code": 1,
+    "log": "red-root.log",
+    "log_sha256": "5b6a4d3eb8fc02630b753769800a79e1a4af91538ea4dcd6c0fa9ab5acac1e21",
+    "tests": 3,
+    "pass": 2,
+    "fail": 1,
+    "staging": "Separate temporary validation directory inside fixture; byte-identical server and external oracle, removed after test"
+  },
+  "observed_defect": {
+    "input": " Person@Example.Invalid ",
+    "actual": "Person@Example.Invalid",
+    "expected": "person@example.invalid"
+  },
+  "limits": [
+    "Local trusted-seed Node execution is baseline RED only, not production Workspace sandbox proof",
+    "No actual HTTP endpoint proof yet; 501 stub is intentionally unimplemented",
+    "No B04 browser/native interaction or B03 migration executed"
+  ]
+}

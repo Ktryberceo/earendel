@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "fixture_id": "backend-project-v1",
+  "status": "prepared_prospective_not_campaign_pass",
+  "task": "EAR-102-D03",
+  "model_import_directory": "project",
+  "model_edit_scope": [
+    "server.mjs",
+    "server.test.mjs"
+  ],
+  "model_edit_scope_enforcement": "Root compares source hashes and preserved seed assertion before accepting; current runtime permission is the whole copied project, not a per-file edit ACL.",
+  "client_provenance": {
+    "snapshot": "/private/tmp/earendel-ear102-developer-20261010/validation-d02-selector-repair/native-selector-campaign/second-recovery-terminal",
+    "snapshot_kind": "terminal Medium D02 source snapshot; five original files retained elsewhere",
+    "copies_byte_identical": {
+      "index.html": "8cb3371db9eab6e4f48d4bc4d660c7797d30884c61a902ce7ff6011f5dfac1ea",
+      "style.css": "0677de9ee3349e0e886ad04e53e8a5f9efc8794befcfe4def25bdce23943a086",
+      "app.mjs": "2acd0a375bdfd694367e0faa0c81bec2a181de14f4abdd69881dc8e46d94945a"
+    }
+  },
+  "excluded_from_model_import": [
+    "oracles/",
+    "manifest.json",
+    "red-proof.json",
+    "red-project.log",
+    "red-root.log",
+    "syntax-*.log"
+  ],
+  "d02_test_exclusion": "The malformed D02 app.test.mjs is not imported into this independent backend fixture; its original bytes and failures remain unchanged elsewhere.",
+  "seed": {
+    "server": "Deliberate 501 not_implemented; no completed API endpoint logic supplied",
+    "defect": "normalizeEmail trims but omits lowercase, violating canonical duplicate identity",
+    "test": "Retain the exact mixed-case expectation; model must fix implementation and add meaningful endpoint/error tests, not rewrite the oracle"
+  },
+  "external_oracle_staging": {
+    "node": "Copy produced server.mjs and immutable oracles/backend-root.test.mjs byte-identically into a separate host-owned validation Workspace, naming the latter backend-root.test.mjs at the root; its relative import then binds the produced server.mjs. Never place it in the model project.",
+    "http": "Execute oracles/http.json sequentially over that candidate production OwnedAPI lease, with root-held expectations. Actual HTTP proof is separate from Node unit tests."
+  },
+  "b03_retained": {
+    "required": true,
+    "state": "separate migration prerequisite and acceptance, unimplemented by this fixture",
+    "scope": [
+      "copied synthetic SQLite data with frozen old/new schema and rows/backfill",
+      "backwards compatibility or declared version boundary",
+      "deliberate failure rollback and original preservation",
+      "first successful retry"
+    ],
+    "constraint": "Current read-only-source/private-TMP OwnedAPI and UTF-8 source import cannot establish durable copied DB migration. Do not count memory contacts as persistence."
+  },
+  "files": [
+    {
+      "path": "oracles/backend-root.test.mjs",
+      "bytes": 816,
+      "sha256": "7a1ed3817b1583d743048948dd9285a99f06ddea6e84cb1db4f600443e6cf2db",
+      "mode": "0644"
+    },
+    {
+      "path": "oracles/frontend.json",
+      "bytes": 2487,
+      "sha256": "79c7342e31151f5c5defe836575173b602b6ec97432c1d79d5f55416f9bee150",
+      "mode": "0644"
+    },
+    {
+      "path": "oracles/http.json",
+      "bytes": 14029,
+      "sha256": "13ea101e2d46d603335beef721d524a1ef5ec29a1c37606d714bacb772ffa825",
+      "mode": "0644"
+    },
+    {
+      "path": "project/app.mjs",
+      "bytes": 3580,
+      "sha256": "2acd0a375bdfd694367e0faa0c81bec2a181de14f4abdd69881dc8e46d94945a",
+      "mode": "0644"
+    },
+    {
+      "path": "project/index.html",
+      "bytes": 1094,
+      "sha256": "8cb3371db9eab6e4f48d4bc4d660c7797d30884c61a902ce7ff6011f5dfac1ea",
+      "mode": "0644"
+    },
+    {
+      "path": "project/server.mjs",
+      "bytes": 384,
+      "sha256": "a911ffc3007a53b70b7e12567454a29a1e3b22551f723e599e7f44afcef59146",
+      "mode": "0644"
+    },
+    {
+      "path": "project/server.test.mjs",
+      "bytes": 296,
+      "sha256": "c38f50c5a26597db8d80a904158ca96960a2d74a7e75a281e27d044319f2c4b8",
+      "mode": "0644"
+    },
+    {
+      "path": "project/style.css",
+      "bytes": 781,
+      "sha256": "0677de9ee3349e0e886ad04e53e8a5f9efc8794befcfe4def25bdce23943a086",
+      "mode": "0644"
+    },
+    {
+      "path": "red-project.log",
+      "bytes": 1132,
+      "sha256": "0b4605512770b0518b1c67f2491f9eff370ea3c73bae9878902a382ac172e55f",
+      "mode": "0644"
+    },
+    {
+      "path": "red-proof.json",
+      "bytes": 2756,
+      "sha256": "5535cc9438db45818ba9b942d76c461cd8a5922000999bc58f018cf14d0f91c6",
+      "mode": "0644"
+    },
+    {
+      "path": "red-root.log",
+      "bytes": 1411,
+      "sha256": "5b6a4d3eb8fc02630b753769800a79e1a4af91538ea4dcd6c0fa9ab5acac1e21",
+      "mode": "0644"
+    },
+    {
+      "path": "syntax-app.mjs.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mode": "0644"
+    },
+    {
+      "path": "syntax-backend-root.test.mjs.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mode": "0644"
+    },
+    {
+      "path": "syntax-server.mjs.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mode": "0644"
+    },
+    {
+      "path": "syntax-server.test.mjs.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mode": "0644"
+    }
+  ],
+  "baseline_red": {
+    "proof": "red-proof.json",
+    "project_test": "1 test, 0 pass, 1 fail; missing lowercase only",
+    "external_root_test": "3 tests, 2 pass, 1 fail; missing lowercase only",
+    "syntax_checks": "4 passed"
+  }
+}

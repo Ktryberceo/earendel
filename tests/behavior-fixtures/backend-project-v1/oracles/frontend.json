@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "status": "prospective_oracles_prepared_for_root_freeze",
+  "gate_id": "B04",
+  "client_files_sha256": {
+    "index.html": "8cb3371db9eab6e4f48d4bc4d660c7797d30884c61a902ce7ff6011f5dfac1ea",
+    "style.css": "0677de9ee3349e0e886ad04e53e8a5f9efc8794befcfe4def25bdce23943a086",
+    "app.mjs": "2acd0a375bdfd694367e0faa0c81bec2a181de14f4abdd69881dc8e46d94945a"
+  },
+  "precondition": "Wait for initial actual GET /api/contacts to finish and empty state to render before submit cases. The retained D02 initial-load/status race is not fixed by this fixture.",
+  "cases": [
+    {
+      "id": "B04_SUCCESS",
+      "action": "Enter Ada / Ada@Example.Invalid and submit once",
+      "observe": [
+        "Actual POST returns 201 Ada id 1 with canonical email",
+        "Actual follow-up GET has exactly that row",
+        "Rendered list contains Ada and ada@example.invalid",
+        "Form cleared, submit enabled, status Contatto aggiunto.",
+        "Keyboard focus returns to name"
+      ]
+    },
+    {
+      "id": "B04_ERROR",
+      "action": "Enter Offline / offline@example.invalid and submit once",
+      "observe": [
+        "Actual POST returns 503 temporarily_unavailable",
+        "GET still has only the earlier Ada row",
+        "Status Invio non riuscito. Riprova. is visible",
+        "Input values remain available for correction",
+        "Submit becomes enabled"
+      ]
+    },
+    {
+      "id": "B04_RETRY",
+      "action": "Correct failed form email to available@example.invalid and submit once",
+      "observe": [
+        "POST returns 201 with id 2 and the corrected canonical email",
+        "GET has exactly two rows and no offline sentinel row",
+        "Rendered list and backend agree; only one new row",
+        "Form clears and status shows Contatto aggiunto."
+      ]
+    }
+  ],
+  "evidence_required": [
+    "Native existing-project selection/import and produced API preview",
+    "Observed actual HTTP and browser/native frontend states from the same source hash snapshot",
+    "Desktop and mobile viewport plus keyboard interactions",
+    "Stop and first subsequent successful preview/request"
+  ],
+  "retained_elsewhere": [
+    "All D02 F01-F03 failures and original app.test.mjs remain unchanged",
+    "D01 original Snake outcome and failures",
+    "B03 SQLite copied-data migration, version boundary, deliberate rollback and successful first retry"
+  ],
+  "warning": "These are prospective instructions, not executed B04 evidence."
+}
