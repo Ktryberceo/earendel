@@ -15,15 +15,15 @@ DEVELOPER_INPUT_HELP = ('Indica il progetto da creare o modificare e il runtime 
 
 _DEV_ACTION = re.compile(r'\b(?:costruisc\w*|costruire|realizz\w*|implement\w*|svilupp\w*|'
                      r'crea\w*|genera\w*|modific\w*|aggiorn\w*|corregg\w*|ripara\w*|'
-                     r'compil\w*|migr\w*|build|create|make|develop|modify|update|fix)\b', re.I)
+                     r'compil\w*|migr\w*|verifica|verify|check|build|create|make|develop|modify|update|fix)\b', re.I)
 _TARGET = re.compile(r'\b(?:app(?:licazione)?|progett\w*|frontend|front[ -]end|backend|back[ -]end|'
                      r'api|gioco|game|sito|website|interfaccia|programma|program|software|'
                      r'eseguibile|executable|build|project|server|servizio|service|sorgenti|sources|sqlite|database)\b', re.I)
 _EXCLUDE = re.compile(r"\b(?:non\s+(?:\w+\s+){0,3}(?:costru\w*|crea\w*|implement\w*|"
-                      r"svilupp\w*|modific\w*|compil\w*|genera\w*|esegu\w*|avvia\w*|mett\w*|salva\w*|esporta\w*|continu\w*|proced\w*)|"
+                      r"svilupp\w*|modific\w*|compil\w*|genera\w*|verific\w*|verify|check|esegu\w*|avvia\w*|mett\w*|salva\w*|esporta\w*|continu\w*|proced\w*)|"
                       r"senza\s+(?:creare|costruire|implementare|compilare)|do not|don't|"
                       r"without\s+(?:creating|building)|come\s+(?:(?:si|posso|faccio\s+a)\s+)?"
-                      r"(?:costru\w*|crea\w*|implement\w*|svilupp\w*|compil\w*)|"
+                      r"(?:costru\w*|crea\w*|implement\w*|svilupp\w*|compil\w*|verific\w*|verify|check)|"
                       r"how\s+(?:to|do|can)|spiega\w*|explain|tutorial|esempio|example|"
                       r"ipotetic\w*|hypothetical|potresti\s+solo\s+descrivere)\b", re.I)
 _CANCEL = re.compile(r'(?:^|[.;!?,])\s*(?:(?:ma|but)\s+)?'
@@ -108,6 +108,7 @@ def _source_only(intent):
 
 def _excluded(intent):
     return bool(_EXCLUDE.search(intent) or _CANCEL.search(intent)
+                or re.match(r'^(?:parliamo|discutiamo|considera|valuta|discuss|consider)\b', intent, re.I)
                 or re.match(r"^(?:non\s+|do\s+not\s+|don't\s+)migr\w*\b", intent, re.I)
                 or re.search(r'\bcome\s+(?:(?:si|posso|faccio\s+a)\s+)?migr\w*\b', intent, re.I))
 
@@ -127,6 +128,40 @@ def migration_requested(text):
                        r"^(?:(?:voglio|vorrei|puoi)\s+migrare|(?:want to|I want to|can you|could you)\s+migrate)(?![\w-])", intent, re.I)
     return bool(action and not _excluded(intent) and re.search(r'\bsqlite\b', intent, re.I)
                 and not re.search(r"\b(?:non\s+(?:\w+\s+){0,3}|do\s+not\s+|don't\s+|senza\s+)migr\w*\b", intent, re.I))
+
+
+def source_verification_requested(text):
+    """An explicit current check with global byte preservation, not a repair.
+
+    This only removes write permission. Quoted instructions, partial-file
+    constraints and conflicting requests cannot select the narrower workflow.
+    SQL must already exist when the current action requests a migration.
+    """
+    intent = normalize_developer_intent(text)
+    if (not intent or _CANCEL.search(intent)
+            or re.search(r'\b(?:spiega\w*|explain|tutorial|esempio|example|ipotetic\w*|hypothetical)\b', intent, re.I)
+            or re.match(r'^(?:parliamo|discutiamo|considera|valuta|discuss|consider|how\b|come\b)', intent, re.I)
+            or re.search(r"\b(?:non\s+|do\s+not\s+|don't\s+)(?:verific\w*|check|verify|migr\w*|conserv\w*|preserv\w*|keep|retain|mantien\w*)\b", intent, re.I)
+            or re.search(r'\b(?:aggiung\w*|add|adding|crea\w*|create|genera\w*|generate|implement\w*|ripara\w*|repair|corregg\w*|fix|riscrivi|rewrite|svilupp\w*|develop)\b', intent, re.I)
+            or re.search(r'\b(?:tranne|eccetto|except|excluding)\b', intent, re.I)
+            or re.search(r'\b(?:nuov\w*|new|additional)\s+(?:source\s+)?(?:file|test\w*|feature\w*|funzion\w*|endpoint\w*)\b', intent, re.I)
+            or re.search(r'\b(?:modific\w*|modify|edit|change|aggiorn\w*|update)\s+(?:(?:il|i|gli|the|existing)\s+)*(?:sorgenti|sources|source|file|files|codice|code)\b', intent, re.I)):
+        return False
+    preserved = False
+    for clause in re.split(r'[.!?;]', intent):
+        if re.search(r'\b(?:solo|only|tranne|eccetto|except|excluding)\b', clause, re.I):
+            continue
+        if (re.search(r'\b(?:conserva|mantieni|preserva|keep|preserve|retain)\b', clause, re.I)
+                and re.search(r'\b(?:tutti\s+(?:\w+\s+){0,4}sorgenti|all\s+(?:(?:the|existing|current|original|project)\s+)*(?:sources|source\s+files|files))\b', clause, re.I)
+                and re.search(r'\b(?:byte[ -]per[ -]byte|byte[ -]for[ -]byte|invariat\w*|unchanged|intatt\w*)\b', clause, re.I)):
+            preserved = True
+            break
+    if not preserved:
+        return False
+    if migration_requested(text):
+        return bool(re.search(r'\b(?:sql|[\w.-]+\.sql)\b.{0,35}\b(?:esistente|esistenti|existing)\b|'
+                              r'\bexisting\s+(?:sql|[\w.-]+\.sql|migration\s+(?:sql|script))\b', intent, re.I))
+    return bool(re.search(r'(?:^|[.;!?]|\b(?:e|poi|and|then))\s*(?:please\s+)?(?:verifica|verify|check)\b', intent, re.I))
 
 
 def _selection_intent(text):
@@ -172,6 +207,7 @@ def _contract(request):
               'needs_build': bool(_BUILD.search(intent) or (runtime == 'rust' and re.search(r'\b(?:giocabile|playable)\b', intent, re.I))),
               'needs_launch': bool(_LAUNCH.search(intent)), 'export_desktop': bool(_DESKTOP.search(intent)),
               'needs_migration': migration_requested(request),
+              'source_readonly': source_verification_requested(request),
               'limit_s': DEVELOPER_LIMIT_S,
               'prerequisites': {'rust': ['cargo', 'rustc'], 'python': ['python3'], 'node': ['node']}.get(runtime, [])}
     names = re.findall(r'\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+("[^"\n]*"|“[^”\n]*”|\S+)', request, re.I)
@@ -218,6 +254,7 @@ def developer_request(body):
                 # Never repeat a durable data migration from an ancestor or a
                 # bare continuation. The current request must ask for SQLite.
                 result['needs_migration'] = migration_requested(current)
+                result['source_readonly'] = source_verification_requested(current)
                 return result
             if not _FOLLOW.search(prior_intent):
                 break

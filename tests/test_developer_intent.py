@@ -16,6 +16,59 @@ F03 = "Continua a modificare il frontend Node del progetto chiamato progetto-054
 FIRST_RECOVERY = "Continua a modificare il frontend Node del progetto chiamato progetto-054f3550e264. Conserva la rubrica italiana responsive e tutti i requisiti precedenti: validazione accessibile, GET/POST reali, blocco doppio invio, valori dopo errore e retry, caricamento distinto da lista vuota, filtro nome/email e aggiornamento della lista filtrata; non modificare server.mjs e non installare dipendenze. Ripara il problema concreto dei test: createContactForm accetta già createElement, ma makeDom in app.test.mjs non lo restituisce. Il renderer usa li.append e textContent. Fornisci un fake DOM coerente attraverso quella dipendenza, preservando tutti gli assert esistenti e aggiungendo controlli reali su contenuto delle righe, email nel filtro, reset/focus e pulsante durante invio. Fai una prima modifica piccola e completa al test, esegui davvero i controlli, poi correggi i difetti residui dell'app per il risultato completo. Preferisci edits con SHA osservato e una stringa before univoca, evitando di riscrivere tutti i file. Usa finish:false finché manca una parte e concludi soltanto dopo controlli riusciti e archivio verificato."
 
 class DeveloperIntentTests(unittest.TestCase):
+    def test_source_verification_is_explicit_global_current_and_conflict_free(self):
+        positive = [
+            'Verifica il backend Node del progetto chiamato readonly. Conserva invariati tutti i sorgenti.',
+            'Verify the Node backend project named readonly. Keep all existing source files byte-for-byte.',
+            'Modifica il backend Node del progetto chiamato readonly e migra la copia SQLite con migration.sql esistente. Conserva byte per byte tutti i sorgenti.',
+            'Modify the Node backend project named readonly and migrate the SQLite copy using existing SQL. Preserve all sources unchanged.',
+        ]
+        for request in positive:
+            with self.subTest(request=request):
+                self.assertTrue(developer.source_verification_requested(request))
+                self.assertTrue(self.request(request)['source_readonly'])
+        for request in [
+            positive[0] + ' Aggiungi un nuovo test.',
+            positive[0] + ' Il risultato deve includere nuovi test.',
+            positive[1] + ' Add a new feature.',
+            positive[1] + ' The result needs an additional source file.',
+            positive[0] + ' Ripara i test falliti.',
+            positive[1] + ' Modify source files to fix the defect.',
+            positive[0].replace('tutti i sorgenti', 'server.mjs'),
+            positive[0].replace('tutti i sorgenti', 'solo tutti i sorgenti del backend'),
+            positive[0] + ' Tranne app.mjs che puoi modificare.',
+            positive[0].replace('invariati', ''),
+            positive[2].replace('esistente', 'da creare'),
+            positive[1].replace('Verify', 'Do not verify'),
+            positive[0].replace('Conserva', 'Non conserva'),
+            '> ' + positive[0], '"' + positive[0] + '"',
+            'Spiegami questo: ' + positive[0],
+            'Crea un backend Node. Conserva invariati tutti i sorgenti.',
+        ]:
+            with self.subTest(request=request):
+                self.assertFalse(developer.source_verification_requested(request))
+
+    def test_source_verification_does_not_inherit_history_or_assistant_authority(self):
+        prior = 'Verifica il backend Node del progetto chiamato readonly. Conserva invariati tutti i sorgenti.'
+        for current in ('ok vai', 'Modifica il progetto aggiungendo una pausa',
+                        'Aggiungi un test al progetto'):
+            with self.subTest(current=current):
+                selected = self.request(current, messages=[{'role': 'user', 'content': prior}])
+                self.assertIsNotNone(selected)
+                self.assertFalse(selected['source_readonly'])
+        self.assertIsNone(self.request('ok vai', messages=[{'role': 'assistant', 'content': prior}]))
+        for current in ('Come si verifica il backend Node del progetto?',
+                        'Parliamo di come verifica il backend Node del progetto.',
+                        'Discuss how to check the Node backend project.',
+                        'Non verificare il backend Node del progetto.',
+                        'Do not check the Node backend project.',
+                        '> ' + prior, '"' + prior + '"'):
+            with self.subTest(current=current):
+                self.assertIsNone(self.request(current))
+        # Current explicit verification replaces a previous implementation brief.
+        selected = self.request(prior, messages=[{'role': 'user', 'content': 'Crea un backend Node con nuovi test.'}])
+        self.assertTrue(selected['source_readonly'])
+
     def request(self, text, **fields):
         return developer.developer_request({'user_message': text, **fields})
 

@@ -1256,7 +1256,7 @@ class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
                 'user_message_sha256': hashlib.sha256(user['content'].encode()).hexdigest(),
                 'user_parent_id': user.get('parentId'), 'host_support': self.SUPPORT.copy(), **extra}
 
-    async def admit(self, directory, messages, user, receipts, extra=None):
+    async def admit(self, directory, messages, user, receipts, extra=None, job_error=None):
         from test_developer_admission import fixture_loop, HEADERS
         base = Path(directory).resolve() / 'projects'
         owner = base / hashlib.sha256(b'fixture-owner').hexdigest()[:24]
@@ -1292,7 +1292,7 @@ class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
         fake_job = SimpleNamespace(context=Mock(return_value=[]))
         with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
                 patch('developer_workspace.Workspace', side_effect=workspace), \
-                patch.object(runtime, 'DeveloperJob', return_value=fake_job) as jobs, \
+                patch.object(runtime, 'DeveloperJob', return_value=fake_job, side_effect=job_error) as jobs, \
                 patch.object(runtime, 'run_owned', AsyncMock()) as runner:
             await runtime.dispatch(loop, output, body, HEADERS, SimpleNamespace(skill=None))
             turns = runner.await_args.args[2] if runner.await_count else next(iter(loop.ACTIVE.values()), None)
@@ -1301,6 +1301,26 @@ class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
             kwargs = [call.kwargs for call in jobs.call_args_list]
         record = records / (hashlib.sha256(b'next-reply').hexdigest()+'.json')
         return selected, kwargs, json.loads(record.read_bytes()) if record.exists() else None, output, calls
+
+    async def test_source_preservation_prerequisites_are_explicit_before_chat_or_job_publication(self):
+        user = {'id': 'next-user', 'role': 'user', 'parentId': None,
+                'content': 'Verifica il backend Node del progetto chiamato readonly. Conserva invariati tutti i sorgenti.'}
+        for reason, phrase in [('source_verification_sources_required', 'sorgenti esistenti'),
+                               ('source_verification_sql_required', 'migration.sql manca o è vuoto')]:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                messages = {}
+                _, _, receipt, output, calls = await self.admit(
+                    directory, messages, user, [], job_error=ValueError(reason))
+                self.assertEqual(output.values[-1][0], 400)
+                self.assertEqual(output.values[-1][1]['reason'], reason)
+                self.assertIn(phrase, output.values[-1][1]['detail'])
+                self.assertEqual(messages, {})
+                self.assertIsNone(receipt)
+                self.assertFalse(any(method == 'POST' for method, route in calls))
+        # Other constructor/binding errors keep their original handling.
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, '^copied_data_changed$'):
+                await self.admit(directory, {}, user, [], job_error=ValueError('copied_data_changed'))
 
     async def test_original_u03_followup_reuses_saved_ancestor_project_without_per_turn_slug(self):
         messages = self.saved_messages()

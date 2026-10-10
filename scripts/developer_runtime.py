@@ -854,10 +854,24 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
             return True
         turn['developer_selected_data'] = selected_data
     # Tool identity is checked before constructing the complete source context.
-    job = DeveloperJob(workspace, contract, body['model'],
-                       prepared_support=turn['developer_host_support'],
-                       **({'migration_binding': turn['developer_selected_data']}
-                          if turn.get('developer_selected_data') is not None else {}))
+    try:
+        job = DeveloperJob(workspace, contract, body['model'],
+                           prepared_support=turn['developer_host_support'],
+                           **({'migration_binding': turn['developer_selected_data']}
+                              if turn.get('developer_selected_data') is not None else {}))
+    except ValueError as error:
+        reason = str(error)
+        detail = {
+            'source_verification_sources_required':
+                'Per verificare senza modifiche seleziona un progetto con sorgenti esistenti. Nessun sorgente viene creato o riscritto.',
+            'source_verification_sql_required':
+                'La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo turno.',
+        }.get(reason)
+        if detail is None:
+            raise
+        writer.write(loop.reply(400, json.dumps({'reason': reason, 'detail': detail})))
+        await writer.drain()
+        return True
     job.context()
     children = [child for child in (existing_user or {}).get('childrenIds') or [] if isinstance(child, str)]
     user = {**(existing_user or {}), **user, 'childrenIds': list(dict.fromkeys(children + [message_id]))}

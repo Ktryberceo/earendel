@@ -20,6 +20,10 @@ from developer_context import (framed_context, decode_context, context_size,
                                CONTEXT_FRAME_INSTRUCTION)
 from developer_python_diagnostics import python_traceback_summary
 
+SOURCE_VERIFICATION_ACTION = ('Return files:[], edits:[]. Preserve every source byte. '
+    'Run existing checks/SQL. Report failures or static disagreement; '
+    'finish:true requests host verification.')
+
 MAX_ROUNDS = 12
 GENERATION_LIMIT_S = 420
 MAX_PLAN_BYTES = 1024 * 1024
@@ -414,10 +418,15 @@ def validate_plan(value, *, migration_allowed=False):
     return value
 
 
-def apply_plan_changes(workspace, plan, support=None, require_source_change=False, *, migration_allowed=False):
+def apply_plan_changes(workspace, plan, support=None, require_source_change=False, *, migration_allowed=False,
+                       source_readonly=False):
     """Preflight exact replacements, then commit using the existing guarded writer."""
     from developer_workspace import MAX_FILE_BYTES, MAX_FILES, MAX_SOURCE_BYTES
     validate_plan(plan, migration_allowed=migration_allowed)
+    if source_readonly and (plan['files'] or plan.get('edits')):
+        # Sampling is advisory. Reject the whole batch, even identical copies,
+        # before workspace reads/writes or edit preflight can publish anything.
+        raise ValueError('source_preservation_required')
     # The workspace's reentrant lock prevents another operation on this owner
     # between hash validation and publication. No await occurs in this batch.
     with workspace._lock:
@@ -692,6 +701,12 @@ def plan_schema_for_messages(messages):
     if (not isinstance(source, dict)
             or not all(isinstance(path, str) and isinstance(text, str) for path, text in source.items())):
         return PLAN_SCHEMA
+    if (context.get('source_readonly') is True and source
+            and context.get('runtime') in ('node', 'python')):
+        verification = copy.deepcopy(schema)
+        verification['properties']['files']['maxItems'] = 0
+        verification['properties']['edits']['maxItems'] = 0
+        return verification
     if context.get('task_phase') == 'verify':
         return schema
     if not source:
@@ -1040,6 +1055,14 @@ class DeveloperJob:
             self.validate_migration_binding()
         elif contract.get('needs_migration') is True:
             raise ValueError('copied_data_selection_required')
+        self.source_readonly = (contract.get('source_readonly') is True
+                                and contract.get('runtime') in ('node', 'python'))
+        if self.source_readonly:
+            snapshot = self.source_snapshot()
+            if not any(text.strip() for text in snapshot.values()):
+                raise ValueError('source_verification_sources_required')
+            if self.migration_binding is not None and not snapshot.get('migration.sql', '').strip():
+                raise ValueError('source_verification_sql_required')
         if prepared_support is not None:
             self.prepare_support()
 
@@ -1421,7 +1444,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     model_review['summary_omitted_bytes'] = len(raw) - cap
             # Keep the unchanged project as a stable prefix for local inference.
             # Preserve every source byte; current errors and task remain recent.
+            if self.source_readonly:
+                action = SOURCE_VERIFICATION_ACTION
             context = json.dumps({'host_support': self.support, **example,
+                **({'source_readonly': True} if self.source_readonly else {}),
                 **({'sqlite_migration': {'selected_data': self.migration_binding,
                     'host_contract': SQLITE_MIGRATION_SPEC, 'source_path': 'migration.sql'}}
                    if self.migration_binding is not None else {}),
@@ -1505,7 +1531,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                             'candidate_user_version': proof['candidate']['user_version'],
                             'tables_ref': proof['tables_ref'],
                             'append_columns': proof['append_columns']}
-            if failed and not concern and all('profile' in item or
+            if not self.source_readonly and failed and not concern and all('profile' in item or
                     item.get('reason') in ('invalid_plan', 'source_change_required')
                     for item in self.feedback):
                 # This generic repair directive repeats rules already in
@@ -1522,7 +1548,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     compact['current_task'] = ('Checks remain failed; submit an actual source repair addressing '
                         'observed errors and any plan_error. Compare fixtures to request; '
                         'preserve correct behavior, meaningful tests and unrelated files.')
-            if concern and not failed and self.feedback and all('profile' in item for item in self.feedback):
+            if not self.source_readonly and concern and not failed and self.feedback and all('profile' in item for item in self.feedback):
                 # Preserve the source-bound critic and real passed checks. Only
                 # repeated protocol prose becomes concise; disagreement still
                 # requires the existing bounded independent reconsideration.
@@ -1604,7 +1630,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     failed_checks = any('profile' in row and not row.get('ok') for row in self.feedback)
                     apply_plan_changes(self.workspace, plan, self.support,
                         migration_allowed=self.migration_binding is not None,
-                        require_source_change=failed_checks and
+                        source_readonly=self.source_readonly,
+                        require_source_change=not self.source_readonly and failed_checks and
                         any(text.strip() for text in self.source_snapshot().values()))
                     # Model prose and immutable prepared support are not an
                     # application. Keep prior real feedback if creation is absent;

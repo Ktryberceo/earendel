@@ -3,17 +3,21 @@ import asyncio
 import hashlib
 import io
 import json
+import copy
 from pathlib import Path
+import platform
+import sqlite3
 import sys
 import tempfile
 import unittest
 import zipfile
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from developer_jobs import DeveloperJob, generate_plan, validate_plan, apply_plan_changes, PLAN_SCHEMA, INSTRUCTION, plan_schema_for_messages, rust_error_summary, RUST_ERROR_SUMMARY_BYTES, CONTEXT_BYTES, MACOS_API_EXAMPLE_ID, MACOS_API_EXAMPLE
 from developer_intent import developer_request
 from developer_workspace import Workspace
+from developer_context import decode_context, context_size
 
 
 async def approving_reviewer(model, messages, timeout):
@@ -23,6 +27,201 @@ async def approving_reviewer(model, messages, timeout):
 
 def contract():
     return developer_request({'user_message': 'Costruiscimi un progetto Rust compilabile e giocabile su macOS.'})
+
+
+class SourceVerificationTests(unittest.IsolatedAsyncioTestCase):
+    def sources(self):
+        root = Path(__file__).resolve().parents[1] / 'output/ear-102/review-context-dev-2026-10-10/native-retry'
+        request = (root / 'request.txt').read_text()
+        source = {p.relative_to(root / 'terminal-freeze/sources').as_posix(): p.read_text()
+                  for p in (root / 'terminal-freeze/sources').rglob('*') if p.is_file()}
+        self.assertEqual(len(request.encode()), 641)
+        self.assertEqual(sum(len(text.encode()) for text in source.values()), 20098)
+        self.assertEqual(hashlib.sha256(request.encode()).hexdigest(),
+                         '973b52218b528a4bd53967e39fe8666a846814e5d2314328305940882e76a8fe')
+        return request, source
+
+    def populate(self, workspace, source):
+        for path, text in source.items():
+            workspace.write_file(path, text)
+
+    def test_actual_full_source_context_and_grammar_use_checks_only(self):
+        request, source = self.sources()
+        selected = developer_request({'user_message': request})
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory).resolve() / 'project')
+            self.populate(workspace, source)
+            # Rendering alone needs no copied-data capability or SQL execution.
+            job = DeveloperJob(workspace, {**selected, 'needs_migration': False}, 'fixture')
+            messages = job.context()
+            context = decode_context(messages[1]['content'])
+            self.assertEqual(context['source'], source)
+            self.assertEqual(context['request'], request)
+            self.assertTrue(context['source_readonly'])
+            self.assertIn('Return files:[]', context['current_task'])
+            self.assertGreaterEqual(CONTEXT_BYTES - context_size(messages), 128)
+            schema = plan_schema_for_messages(messages)
+            self.assertEqual(schema['properties']['files']['maxItems'], 0)
+            self.assertEqual(schema['properties']['edits']['maxItems'], 0)
+            self.assertEqual(schema['required'], PLAN_SCHEMA['required'])
+            self.assertEqual(set(schema), set(PLAN_SCHEMA))
+            self.assertEqual(schema['properties']['checks'], PLAN_SCHEMA['properties']['checks'])
+            # Unknown/custom actor protocols and Rust never inherit narrowing.
+            self.assertIs(plan_schema_for_messages([{'role': 'system', 'content': 'custom'}, messages[1]]), PLAN_SCHEMA)
+            rust_context = {**context, 'runtime': 'rust'}
+            self.assertNotEqual(plan_schema_for_messages([{'role': 'system', 'content': INSTRUCTION},
+                {'role': 'user', 'content': json.dumps(rust_context)}])['properties']['files']['maxItems'], 0)
+
+    def test_host_rejects_even_identical_files_or_edits_before_any_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory).resolve() / 'project')
+            workspace.write_file('app.mjs', 'export const value = 1;\n')
+            original = workspace.read_file('app.mjs')
+            plans = [
+                {'files': [{'path': 'new.mjs', 'content': 'new'}]},
+                {'files': [{'path': 'app.mjs', 'content': original}]},
+                {'files': [{'path': 'new.mjs', 'content': 'new'}], 'edits': [{
+                    'path': 'app.mjs', 'before_sha256': hashlib.sha256(original.encode()).hexdigest(),
+                    'old': 'value = 1', 'new': 'value = 2'}]},
+                {'files': [], 'edits': [{'path': 'app.mjs',
+                    'before_sha256': hashlib.sha256(original.encode()).hexdigest(), 'old': original, 'new': original}]},
+            ]
+            for changes in plans:
+                with self.subTest(changes=changes), patch.object(workspace, 'write_file', wraps=workspace.write_file) as writer:
+                    plan = {'files': [], 'checks': [], 'finish': True, 'summary': 'prose grants no authority', **changes}
+                    with self.assertRaisesRegex(ValueError, '^source_preservation_required$'):
+                        apply_plan_changes(workspace, plan, source_readonly=True)
+                    writer.assert_not_called()
+                    self.assertEqual(workspace.read_file('app.mjs'), original)
+                    self.assertEqual([row['path'] for row in workspace.list_files()], ['app.mjs'])
+
+    def test_missing_existing_sources_or_sql_fails_before_generation_or_writes(self):
+        request, _ = self.sources()
+        selected = developer_request({'user_message': request})
+        binding = {'data_id': 'fixture', 'generation': 1, 'original_sha256': '0' * 64,
+                   'current': {'user_version': 1}}
+        for source, reason in [({}, 'source_verification_sources_required'),
+                               ({'app.mjs': 'export const value=1;'}, 'source_verification_sql_required'),
+                               ({'app.mjs': 'export const value=1;', 'migration.sql': ' \n'}, 'source_verification_sql_required')]:
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
+                workspace = Workspace(Path(directory).resolve() / 'project')
+                self.populate(workspace, source)
+                store = Mock(inspect=Mock(return_value=copy.deepcopy(binding)))
+                generator, reviewer = AsyncMock(), AsyncMock()
+                with patch.object(workspace, 'data_store', return_value=store), \
+                        patch.object(workspace, 'write_file', wraps=workspace.write_file) as writer:
+                    with self.assertRaisesRegex(ValueError, '^' + reason + '$'):
+                        DeveloperJob(workspace, selected, 'fixture', generator=generator,
+                                     reviewer=reviewer, migration_binding=binding)
+                    writer.assert_not_called()
+                    generator.assert_not_awaited()
+                    reviewer.assert_not_awaited()
+                    store.promote.assert_not_called()
+
+    @unittest.skipUnless(platform.system() == 'Darwin' and Path('/usr/bin/sandbox-exec').exists(), 'real macOS sandbox required')
+    async def test_actual_existing_sources_real_checks_stage_review_and_promotion_without_source_writes(self):
+        request, source = self.sources()
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            workspace = Workspace(base / 'project')
+            if not workspace.prerequisites()['tools']['node']:
+                self.skipTest('actual Node required')
+            self.populate(workspace, source)
+            original = base / 'closed.sqlite'
+            rows = [(1, 'Ada', ' ADA@EXAMPLE.INVALID '), (3, 'Zoë', 'zoe@example.invalid'), (9, 'Renée', 'renee@example.invalid')]
+            with sqlite3.connect(original) as db:
+                db.execute('PRAGMA user_version=1')
+                db.execute('CREATE TABLE contacts(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL)')
+                db.executemany('INSERT INTO contacts VALUES(?,?,?)', rows)
+            db.close()
+            original_sha = hashlib.sha256(original.read_bytes()).hexdigest()
+            selected = workspace.import_copied_data(original, closed_confirmed=True)
+            binding = {key: copy.deepcopy(selected[key]) for key in ('data_id', 'generation', 'original_sha256', 'current')}
+            checks = [{'profile': 'python_check', 'path': 'tests/test_migration.py'},
+                      {'profile': 'python_test', 'path': 'tests'},
+                      {'profile': 'node_test', 'path': 'server.test.mjs'}]
+            malicious = {'files': [{'path': 'tests/test_migration.py', 'content': source['tests/test_migration.py'] + '\n'}],
+                         'checks': [], 'finish': True, 'summary': 'Attempted copy rejected by host.'}
+            plan = {'files': [], 'checks': checks, 'finish': True, 'summary': 'Existing source checks; host decides success.'}
+            contexts = []
+            async def generator(model, messages, timeout):
+                context = decode_context(messages[1]['content']); contexts.append(context)
+                self.assertGreaterEqual(CONTEXT_BYTES - context_size(messages), 128)
+                self.assertEqual(context['request'], request)
+                self.assertEqual(context['source'], source)
+                self.assertEqual(context['sqlite_migration']['selected_data'], binding)
+                schema = plan_schema_for_messages(messages)
+                self.assertEqual(schema['properties']['files']['maxItems'], 0)
+                self.assertIn('sqlite_migrate', schema['properties']['checks']['items']['properties']['profile']['enum'])
+                self.assertLessEqual(timeout, 420)
+                return (malicious if len(contexts) == 1 else plan), {}
+            job = DeveloperJob(workspace, developer_request({'user_message': request}), 'fixture',
+                generator=generator, reviewer=approving_reviewer, migration_binding=binding)
+            with patch.object(workspace, 'write_file', wraps=workspace.write_file) as writer:
+                result = await job.run()
+                self.assertTrue(result['ok'], result)
+                self.assertEqual(len(contexts), 2)
+                self.assertEqual(contexts[1]['last_feedback'][-1]['reason'], 'source_preservation_required')
+                writer.assert_not_called()
+                self.assertEqual(job.source_snapshot(), source)
+                checked = [row for row in result['history'] if row['phase'] == 'check']
+                self.assertTrue(all(row['ok'] for row in checked))
+                self.assertEqual(len(checked), 7)
+                self.assertEqual(checked[-1]['profile'], 'sqlite_migrate')
+                self.assertIn('Ran 8 tests', next(row for row in checked if row['profile'] == 'python_test')['stderr'])
+                self.assertRegex(next(row for row in checked if row['profile'] == 'node_test')['stdout'], r'(?:# |ℹ )pass 9\b')
+                self.assertEqual(workspace.data_store().inspect(binding['data_id']), selected)
+                after_checks = job.context()
+                self.assertGreaterEqual(CONTEXT_BYTES - context_size(after_checks), 128)
+                self.assertEqual(decode_context(after_checks[1]['content'])['source'], source)
+                # An actual retained long critic finding is synthetic here only
+                # as a rendering concern; it confers no new observed verdict.
+                old_history = json.loads((Path(__file__).resolve().parents[1] /
+                    'output/ear-102/unchanged-context-dev-2026-10-10/native-retry/terminal-freeze/history.json').read_text())['history']
+                concern = next(row['summary'] for row in old_history if row.get('phase') == 'review')
+                approved_report = copy.deepcopy(job.review_report)
+                job.review_report = {**approved_report, 'finish': False, 'summary': concern,
+                    'summary_sha256': hashlib.sha256(concern.encode()).hexdigest()}
+                with_concern = job.context()
+                self.assertGreaterEqual(CONTEXT_BYTES - context_size(with_concern), 128)
+                decoded = decode_context(with_concern[1]['content'])
+                self.assertEqual(decoded['source'], source)
+                self.assertEqual(decoded['sqlite_migration']['selected_data'], binding)
+                self.assertFalse(decoded['model_review']['finish'])
+                self.assertTrue(decoded['source_readonly'])
+                self.assertIn('Preserve every source byte', decoded['current_task'])
+                job.review_report = approved_report
+                promoted = job.commit_migration()
+                self.assertEqual(promoted['generation'], selected['generation'] + 1)
+                self.assertEqual(promoted['current']['user_version'], 2)
+                self.assertEqual(job.commit_migration(), promoted)
+                with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
+                    self.assertEqual(set(archive.namelist()), set(source))
+                    for path, text in source.items():
+                        self.assertEqual(archive.read(path), text.encode())
+            job.close_migration()
+            self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(), original_sha)
+
+    async def test_failed_check_does_not_turn_preservation_into_source_repair(self):
+        request = 'Verifica il backend Node del progetto chiamato readonly. Conserva invariati tutti i sorgenti.'
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory).resolve() / 'project')
+            workspace.write_file('app.mjs', 'export const value=1;\n')
+            plan = {'files': [], 'checks': [], 'finish': True, 'summary': 'verify only'}
+            job = DeveloperJob(workspace, developer_request({'user_message': request}), 'fixture',
+                generator=AsyncMock(return_value=(plan, {})), reviewer=AsyncMock())
+            with patch('developer_jobs.MAX_ROUNDS', 2), patch.object(workspace, 'run',
+                AsyncMock(return_value={'ok': False, 'exit_code': 1, 'stderr': 'observed test failure'})), \
+                patch.object(workspace, 'write_file', wraps=workspace.write_file) as writer:
+                result = await job.run()
+                self.assertFalse(result['ok'])
+                self.assertNotIn('payload', result)
+                job.reviewer.assert_not_awaited()
+                writer.assert_not_called()
+                self.assertTrue(all(row.get('reason') != 'source_change_required' for row in result['history']))
+                context = decode_context(job.context()[1]['content'])
+                self.assertEqual(context['current_task'], __import__('developer_jobs').SOURCE_VERIFICATION_ACTION)
+                self.assertTrue(context['source_readonly'])
 
 
 class JobTests(unittest.IsolatedAsyncioTestCase):

@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Verify existing Node/Python projects without rewriting sources when the current request explicitly preserves every source byte. Constrain the plan to checks and independently reject writes before publication; keep real tests, SQL staging and separate review. Missing sources or existing migration SQL produce a specific prerequisite response. Ordinary creation/repair and Rust remain unchanged; fresh native efficacy is pending.
+
 - Preserve the full post-review repair context when Python checks pass and the static reviewer raises a concern. Project only exact successful verbose unittest output into counts and its raw hash; keep unknown/skipped/failed output and special edit advice unchanged.
 
 - Keep bounded Node/Python review reconsideration available for large projects by rendering known protocol text and explicit UTF-8 claim excerpts with hashes and omission counts. Preserve all source/request/data/fingerprint fields, full host history and the independent verdict; ordinary review, Rust, custom contracts and existing limits remain unchanged.
