@@ -833,6 +833,44 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 write.assert_not_called()
             self.assertEqual(workspace.read_file('main.rs'), source)
 
+    def test_overlap_reports_bounded_original_byte_spans_and_global_indices_without_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            private = 'PRIVATE_SOURCE_AND_REPLACEMENT'
+            source = '🌍 ' + private + ' abcdef'
+            workspace.write_file('main.rs', source)
+            workspace.write_file('other.rs', 'original other')
+            edits = [self.edit('other.rs', 'original other', 'original', 'changed'),
+                     self.edit('main.rs', source, 'bcd', private),
+                     self.edit('main.rs', source, 'abcdef', private)]
+            before = {str(path.relative_to(workspace.root)): hashlib.sha256(path.read_bytes()).hexdigest()
+                      for path in workspace.root.rglob('*') if path.is_file()}
+            with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
+                with self.assertRaisesRegex(ValueError, '^edit_source_overlap$') as caught:
+                    apply_plan_changes(workspace, self.plan(edits,
+                        [{'path': 'new.rs', 'content': private}]))
+                write.assert_not_called()
+            start = len(source[:source.index('abcdef')].encode())
+            expected = {'field': 'edits', 'reason': 'edit_source_overlap', 'path': 'main.rs',
+                        'edit_indices': [2, 1], 'original_spans': [
+                            {'start_byte': start, 'end_byte': start + 6},
+                            {'start_byte': start + 1, 'end_byte': start + 4}]}
+            self.assertEqual(caught.exception.plan_error, expected)
+            serialized = json.dumps(caught.exception.__dict__)
+            self.assertLess(len(serialized.encode()), 512)
+            for hidden in (private, source, edits[0]['before_sha256'], edits[1]['before_sha256']):
+                self.assertNotIn(hidden, serialized)
+            after = {str(path.relative_to(workspace.root)): hashlib.sha256(path.read_bytes()).hexdigest()
+                     for path in workspace.root.rglob('*') if path.is_file()}
+            self.assertEqual(after, before)
+            with self.assertRaisesRegex(ValueError, '^edit_source_overlap$') as many:
+                apply_plan_changes(workspace, self.plan([edits[2]] * 32))
+            self.assertEqual(many.exception.plan_error['edit_indices'], [0, 1])
+            self.assertEqual(len(many.exception.plan_error['original_spans']), 2)
+            self.assertLess(len(json.dumps(many.exception.__dict__).encode()), 512)
+            workspace.rollback_file('main.rs')
+            self.assertNotIn('main.rs', [row['path'] for row in workspace.list_files()])
+
     def test_multi_edit_rollback_restores_original_once_after_later_file_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory) / 'project')
@@ -1040,6 +1078,71 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(row['ok'] == ok for row in checks))
             with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
                 self.assertIn('build/Progetto.app/Contents/MacOS/Progetto', archive.namelist())
+
+    async def test_actual_failed_checks_overlap_precise_feedback_then_merged_repair_passes(self):
+        private = 'PRIVATE_CONTAINING_BLOCK'
+        block = '// ' + private + '\nfn value()->i32 { missing_value() }'
+        repaired = block.replace('missing_value()', '3')
+        source = block + '\nfn main(){println!("{}",value());}\n' + \
+                 '#[test] fn actual_value(){assert_eq!(value(),3);}'
+        contexts = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            async def generator(model, messages, timeout):
+                context = json.loads(messages[1]['content'])
+                contexts.append(context)
+                turn = len(contexts)
+                if turn == 1:
+                    return self.plan(files=[{'path': 'main.rs', 'content': source}]), {}
+                self.assertEqual(context['source']['main.rs'], source)
+                self.assertEqual(context['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
+                checks = [row for row in context['last_feedback'] if 'profile' in row]
+                self.assertEqual([row['profile'] for row in checks], ['rust_build', 'rust_test'])
+                self.assertTrue(all(row['ok'] is False for row in checks))
+                self.assertIn('missing_value', json.dumps(context['compiler_errors']))
+                self.assertNotIn('new.rs', context['source'])
+                if turn == 2:
+                    return self.plan([self.edit('main.rs', source, block, repaired),
+                                      self.edit('main.rs', source, 'missing_value()', '3')],
+                                     [{'path': 'new.rs', 'content': 'must not be written'}]), {}
+                self.assertEqual(turn, 3)
+                self.assertEqual(checks, contexts[1]['last_feedback'])
+                rejected = context['last_feedback'][-1]
+                self.assertEqual(rejected['reason'], 'edit_source_overlap')
+                self.assertEqual(rejected['plan_error']['edit_indices'], [0, 1])
+                start = source.index('missing_value()')
+                self.assertEqual(rejected['plan_error'], {
+                    'field': 'edits', 'reason': 'edit_source_overlap', 'path': 'main.rs',
+                    'edit_indices': [0, 1], 'original_spans': [
+                        {'start_byte': 0, 'end_byte': len(block.encode())},
+                        {'start_byte': start, 'end_byte': start + len('missing_value()')}]})
+                self.assertLess(len(json.dumps(rejected).encode()), 512)
+                for hidden in (private, source, context['source_sha256']['main.rs']):
+                    self.assertNotIn(hidden, json.dumps(rejected))
+                self.assertIn('ONE edit of the original block', context['required_action'])
+                self.assertIn('complete repaired file', context['required_action'])
+                self.assertEqual(context['required_action'], context['current_task'])
+                return self.plan([self.edit('main.rs', source, block, repaired)]), {}
+            with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
+                result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
+                                            'fixture', generator=generator).run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(len(contexts), 3)
+            self.assertEqual(write.call_count, 2)
+            self.assertEqual(workspace.read_file('main.rs'), source.replace(block, repaired))
+            checked = [row for row in result['history'] if row['phase'] == 'check']
+            self.assertEqual([(row['step'], row['ok']) for row in checked],
+                             [(1, False), (1, False), (3, True), (3, True)])
+            rejected_history = [row for row in result['history'] if row['phase'] == 'source']
+            self.assertEqual(len(rejected_history), 1)
+            self.assertEqual(rejected_history[0]['plan_error'], contexts[2]['last_feedback'][-1]['plan_error'])
+            self.assertNotIn(private, json.dumps(rejected_history))
+            with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
+                self.assertEqual(archive.read('main.rs').decode(), source.replace(block, repaired))
+                self.assertIn('build/app', archive.namelist())
+                self.assertNotIn('new.rs', archive.namelist())
+            workspace.rollback_file('main.rs')
+            self.assertEqual(workspace.read_file('main.rs'), source)
 
     async def test_failed_real_checks_reject_empty_and_identical_repairs_until_actual_edit(self):
         source = ('fn value()->i32 { missing_value() }\nfn main(){println!("{}",value());}\n'

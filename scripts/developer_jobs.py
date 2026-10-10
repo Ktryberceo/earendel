@@ -96,6 +96,8 @@ old must be nonempty literal source occurring exactly once. No regex or shell.
 Multiple edits to one file must use the same original source_sha256 and
 non-overlapping old fragments, each occurring exactly once in that original.
 All replacements apply simultaneously, never to an earlier replacement result.
+If a whole block and an inner fragment overlap, combine all changes into one
+edit of the original containing block, or supply the complete repaired file.
 Never include an edited path in files too.
 Edits only change existing application files, never the immutable host tool.
 Rust: write main.rs with runnable code and real unit tests; stdlib only unless
@@ -278,27 +280,36 @@ def apply_plan_changes(workspace, plan, support=None, require_source_change=Fals
                     raise ValueError('project_path_alias')
                 directories[key] = parent
         grouped_edits = {}
-        for item in plan.get('edits', []):
-            grouped_edits.setdefault(item['path'], []).append(item)
+        for index, item in enumerate(plan.get('edits', [])):
+            grouped_edits.setdefault(item['path'], []).append((index, item))
         for path, edits in grouped_edits.items():
             if path not in sizes:
                 raise ValueError('edit_file_missing')
             source = workspace.read_file(path)
-            if hashlib.sha256(source.encode()).hexdigest() != edits[0]['before_sha256']:
+            if hashlib.sha256(source.encode()).hexdigest() != edits[0][1]['before_sha256']:
                 raise ValueError('edit_version_mismatch')
             intervals = []
-            for item in edits:
+            for index, item in edits:
                 offset = source.find(item['old'])
                 if offset < 0:
                     raise ValueError('edit_source_missing')
                 if source.find(item['old'], offset + 1) >= 0:
                     raise ValueError('edit_source_ambiguous')
-                intervals.append((offset, offset + len(item['old']), item['new']))
+                intervals.append((offset, offset + len(item['old']), item['new'], index))
             intervals.sort(key=lambda interval: interval[0])
-            if any(right[0] < left[1] for left, right in zip(intervals, intervals[1:])):
-                raise ValueError('edit_source_overlap')
+            for left, right in zip(intervals, intervals[1:]):
+                if right[0] < left[1]:
+                    error = ValueError('edit_source_overlap')
+                    # Report only the first conflict, original plan indices and
+                    # half-open UTF-8 byte spans. Never expose source/replacements.
+                    error.plan_error = {'field': 'edits', 'reason': 'edit_source_overlap',
+                        'path': path, 'edit_indices': [left[3], right[3]],
+                        'original_spans': [{'start_byte': len(source[:start].encode()),
+                                            'end_byte': len(source[:end].encode())}
+                                           for start, end, _, _ in (left, right)]}
+                    raise error
             updated = source
-            for start, end, replacement in reversed(intervals):
+            for start, end, replacement, _ in reversed(intervals):
                 updated = updated[:start] + replacement + updated[end:]
             changes.append((path, updated))
         for path, content in changes:
@@ -782,6 +793,12 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 action += ' Submit nonempty files or edits containing the actual repair.'
             if any(item.get('reason') == 'source_change_required' for item in feedback):
                 action = 'Checks remain failed; submit an actual source repair addressing the observed errors. ' + action
+            if any(item.get('reason') == 'edit_source_overlap' for item in feedback):
+                action = ('Overlapping edits were rejected before any writes. Use the reported '
+                          'original half-open UTF-8 byte spans and zero-based edit indices: '
+                          'combine the containing block and its '
+                          'inner fragments into ONE edit of the original block with all changes, '
+                          'or supply the complete repaired file. ' + action)
             # Failed attempts previously opened with the original creation brief
             # and buried diagnostics/API after the full source. Preserve every
             # source byte, but put the current repair task and observed failures
@@ -851,9 +868,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     apply_plan_changes(self.workspace, plan, self.support,
                                        require_source_change=failed_checks)
                 except (OSError, ValueError) as error:
+                    detail = ({'plan_error': error.plan_error} if hasattr(error, 'plan_error') else {})
                     retained_checks = [row for row in self.feedback if 'profile' in row]
-                    self.feedback = [*retained_checks, {'ok': False, 'reason': str(error)}]
-                    self.history.append({'step': step, 'phase': 'source', 'ok': False, 'reason': str(error)})
+                    self.feedback = [*retained_checks, {'ok': False, 'reason': str(error), **detail}]
+                    self.history.append({'step': step, 'phase': 'source', 'ok': False, 'reason': str(error), **detail})
                     continue
                 self.feedback = []
                 await self.phase('Progetto: eseguo build e test.')
