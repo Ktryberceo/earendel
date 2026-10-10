@@ -120,3 +120,35 @@ rejected that valid state. Commit82fdca7 checks actual policy and preserves a
 failure for non-Regular state. A compiled neutral fixture/test passes on bundled
 Python3.12. A sandboxed window is observed onscreen in scoped read-only diagnostics;
 CUA still cannot bind it, so keyboard/rendering native acceptance remains open.
+
+
+Latest developer-focused regression run:117 tests pass in23.715seconds after the
+streaming, authenticated continuation, honest timeout UX and activation-policy
+changes. Full host/external-bundle runs are still historical source snapshots;
+final native qualification remains open.
+
+Medium U01 r3 first complete plan took172.367seconds (10282bytes,3289tokens,
+zero thinking bytes); actual build/test compilation failed. The second plan
+completed at413.595seconds and retained two dereference errors. The third plan
+completed before690.363seconds: actual Rust build passed; the application test
+crate failed on an immutable binding passed to render. These are retained
+compiler outcomes, not a playable game. A fourth correction is in progress
+within the same900-second budget. Each small repair currently re-emits the entire
+source; an exact, hash-bound incremental edit mechanism is being implemented
+without changing deadlines, model parameters or mandatory checks.
+
+Scoped native diagnostics showed that ad-hoc sealing the owned generated app
+corrects its NSWorkspace bundle identity; the original Rust Mach-O signing
+identifier was not the packaged app identifier. The sealed sandboxed neutral
+window is onscreen, but CUA still reports procNotFound/eligible-descriptor failure.
+Calling finishLaunching explicitly and registering the exact sealed owned bundle
+with the host did not resolve that failure. No keyboard/native PASS is claimed.
+A temporary own-process control permission also did not resolve it and is
+excluded. Targeted startup denials are retained for a minimal service comparison;
+no broader generated-app policy has been promoted.
+
+Qualified LaunchServices canaries retain a host positive control: two exact owned
+harmless sealed marker apps launch successfully on the host, while the current
+temporary sandbox caller returns-10661 and creates no marker. This establishes
+those two denials only; it is not universal LaunchServices or XPC isolation proof.
+Evidence:output/ear-102/developer-loop/gui-sealed-ls-canary/evidence.json.
