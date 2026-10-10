@@ -44,3 +44,45 @@ Next: finish this same native F01 campaign; preserve produced files and actual
 checks, then test the generated form/API/keyboard/desktop/mobile behavior and F03
 follow-up/Stop/recovery. D02 remains active, D03 follows, D01 failures are retained.
 No release delivered and no model training performed.
+
+## First terminal result and incremental recovery
+
+The original F01 request ends failed/local_model_timeout, not completion.
+Actual streamed metrics:420004.976ms elapsed, first content30867.907ms,
+last content419705.989ms,13371 output bytes,0 thinking bytes. The model emitted
+content but did not finish a valid complete plan; original and copied sources
+remain byte-identical, no build/artifact was created. The native chat displays
+the timeout and preserved-source notice. terminal.json and the immutable job
+evidence retain this failure. The production420/900s limits and model settings
+are unchanged.
+
+A same-chat/same-project follow-up retains every original frontend requirement
+and asks for small complete batches, HTML/CSS then logic/tests, finish:false
+until all requested behavior is implemented. It is frozen before submission in
+incremental-followup-prospective.json; request SHA256
+ce8152ca23ffc6d79667e8b7f0fa5844668e6f164827194bc9fa872535a2f7ab.
+This is recovery after a failed first request, not fresh-first-request success.
+
+The actual model has written HTML/CSS and app.mjs in separate increments.
+Retained snapshots incremental-stage1 and incremental-stage2 contain those exact
+bytes; backend hashc242f4e1 remains unchanged and selected originals still match.
+Later generated tests are present; the job remains active and correcting.
+No generated UI, test-repair success or full F01 acceptance is claimed yet.
+
+## Source guidance increment, separate from the frozen live app
+
+NODE_PREVIEW_SPEC now guides ordinary Node requests through one/two-path complete
+batches, retaining the full brief and meaningful tests before finish:true.
+This598-byte addition is Node-only. Actual before/after context comparison proves
+Rust context/INSTRUCTION, schema, deadline, round count and model options remain
+unchanged (node-incremental-selectivity.json). The currently running native app
+is still frozen417 and uses the explicit follow-up; it has not been hotpatched.
+The new source guidance needs fresh source/bundle/native qualification before
+ordinary-request efficacy can be claimed.
+
+An independent deterministic engine regression uses actual Node checks/test:
+two plans retain the ordinary brief/source/hash/feedback, backend and unrelated
+files, run1 then2 real unit tests, review only the final plan and export exact ZIP
+bytes. Targeted test PASS1/1 in3.836s with qualified bundled Python3.12/bytecode
+disabled. This proves engine batching, not model or native acceptance. Full
+source/bundle regressions for the updated source remain pending.

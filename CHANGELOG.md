@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Guide Node frontend work through small complete source batches, retaining the full requested behavior and meaningful tests before final verification. This does not change model settings or deadlines; native efficacy remains a separate gate.
+
 - Execute an imported/generated Node `server.mjs` handler on a retained, sandboxed host-owned listener and connect the native frontend preview to its actual API. Bound startup, requests, responses and lifetime; stop/reap the owned process on Stop or source/capability change. Preserve original project files and report missing runtime/backend prerequisites truthfully.
 - Serialize preview startup with developer edits so a late-starting API cannot race source writes; retain cleanup authority after failed startup and verify HTTP validation/error, Stop and first recovery on an actual copied project. Native/full generated-role qualification remains open.
 

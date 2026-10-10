@@ -26,6 +26,98 @@ def contract():
 
 
 class JobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_existing_node_project_incremental_plans_preserve_checks_and_finalize_only_last(self):
+        # Deterministic engine regression, not model efficacy or native UI proof.
+        request = ('Modifica il frontend Node del progetto chiamato frontend-existing. '
+                   'Completa la pagina della rubrica locale in italiano con HTML e CSS responsive, '
+                   'mantieni normalizeName e aggiungi normalizeEmail con test reali. '
+                   'Conserva il backend esistente e i file non coinvolti.')
+        fixture = Path(__file__).resolve().parent / 'behavior-fixtures' / 'frontend-project-v1'
+        original = {path.name: path.read_text() for path in fixture.iterdir() if path.is_file()}
+        original['notes.txt'] = 'Appunti esistenti da conservare.\n'
+        html = original['index.html'].replace('Pagina esistente da completare.', 'Nome ed email dei contatti.')
+        css = original['style.css'] + '\n* { box-sizing: border-box; }\nmain { overflow-wrap: anywhere; }\n'
+        logic = original['app.mjs'] + '\nexport function normalizeEmail(value) { return value.trim().toLowerCase(); }\n'
+        tests = original['app.test.mjs'] + (
+            '\nimport { normalizeEmail } from "./app.mjs";\n'
+            'test("email normalization uses actual exported logic", () => {\n'
+            '  assert.equal(normalizeEmail("  ADA@EXAMPLE.INVALID  "), "ada@example.invalid");\n'
+            '  assert.equal(normalizeEmail(""), "");\n'
+            '});\n')
+        stage_one = {**original, 'index.html': html, 'style.css': css}
+        final_source = {**stage_one, 'app.mjs': logic, 'app.test.mjs': tests}
+        plans = [
+            {'files': [{'path': 'index.html', 'content': html}, {'path': 'style.css', 'content': css}],
+             'checks': [], 'finish': False, 'summary': 'Pagina e stile; logica e test ancora da completare.'},
+            {'files': [{'path': 'app.mjs', 'content': logic}, {'path': 'app.test.mjs', 'content': tests}],
+             'checks': [], 'finish': True, 'summary': 'Logica e test completati; richiedo verifica.'}]
+        contexts = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            if not workspace.prerequisites()['tools']['node']:
+                self.skipTest('Node unavailable; actual incremental checks cannot run')
+            for path, content in original.items():
+                workspace.write_file(path, content)
+
+            async def reviewer_fixture(model, messages, timeout):
+                self.assertEqual(len(contexts), 2)
+                data = json.loads(messages[1]['content'])
+                self.assertEqual(data['request'], request)
+                self.assertEqual(data['source'], final_source)
+                self.assertTrue(job.feedback)
+                self.assertTrue(all(row['ok'] for row in job.feedback))
+                return await approving_reviewer(model, messages, timeout)
+
+            reviewer = AsyncMock(side_effect=reviewer_fixture)
+
+            async def generator(model, messages, timeout):
+                data = json.loads(messages[1]['content'])
+                contexts.append(data)
+                self.assertEqual(data['request'], request)
+                reviewer.assert_not_awaited()
+                self.assertLessEqual(len(contexts), 2)
+                expected = original if len(contexts) == 1 else stage_one
+                self.assertEqual(data['source'], expected)
+                self.assertEqual(data['source_sha256'], {
+                    path: hashlib.sha256(content.encode()).hexdigest() for path, content in expected.items()})
+                if len(contexts) == 2:
+                    self.assertEqual(len(data['last_feedback']), len(job.feedback))
+                    for observed, actual in zip(data['last_feedback'], job.feedback):
+                        retained = {key: value for key, value in actual.items()
+                                    if key not in ('artifacts', 'prerequisites')}
+                        self.assertEqual({key: observed[key] for key in retained}, retained)
+                    self.assertEqual({(row['profile'], row['path']) for row in data['last_feedback']}, {
+                        ('node_check', 'app.mjs'), ('node_check', 'app.test.mjs'),
+                        ('node_check', 'server.mjs'), ('node_test', '')})
+                    self.assertTrue(all(row['ok'] and row['exit_code'] == 0 for row in data['last_feedback']))
+                    self.assertTrue(any(line.endswith('tests 1')
+                                        for row in data['last_feedback'] if row['profile'] == 'node_test'
+                                        for line in row.get('stdout', '').splitlines()), data['last_feedback'])
+                return plans[len(contexts) - 1], {}
+
+            job = DeveloperJob(workspace, developer_request({'user_message': request}), 'fixture',
+                               generator=generator, reviewer=reviewer)
+            with patch('developer_jobs.MAX_ROUNDS', 2):
+                result = await job.run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(len(contexts), 2)
+            reviewer.assert_awaited_once()
+            for step, count in ((1, 1), (2, 2)):
+                checks = [row for row in result['history'] if row.get('step') == step and row['phase'] == 'check']
+                self.assertEqual(sorted(row['profile'] for row in checks),
+                                 ['node_check', 'node_check', 'node_check', 'node_test'])
+                self.assertTrue(all(row['ok'] and row['exit_code'] == 0 for row in checks))
+                self.assertTrue(any(line.endswith(f'tests {count}')
+                                    for row in checks if row['profile'] == 'node_test'
+                                    for line in row.get('stdout', '').splitlines()), checks)
+            reviews = [row for row in result['history'] if row['phase'] == 'review']
+            self.assertEqual([row['step'] for row in reviews], [2])
+            self.assertEqual(job.source_snapshot(), final_source)
+            with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
+                self.assertEqual(set(archive.namelist()), set(final_source))
+                for path, content in final_source.items():
+                    self.assertEqual(archive.read(path), content.encode())
+
     async def test_existing_node_project_checks_nested_modules_without_requiring_main_js(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory) / 'project')
