@@ -9,7 +9,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
-from developer_intent import developer_request, DEVELOPER_INPUT_HELP
+from developer_intent import developer_request, normalize_developer_intent, DEVELOPER_INPUT_HELP
 from developer_jobs import DeveloperJob
 
 ADMISSION = asyncio.Lock()
@@ -61,6 +61,82 @@ def record_failure(path, value):
     return True
 
 
+def support_receipt(value):
+    """Persist host tool identities only, never model instructions or caller roots."""
+    if (not isinstance(value, dict) or value.get('path') != 'earendel_macos.rs'
+            or any(not isinstance(value.get(key), str) or not re.fullmatch(r'[0-9a-f]{64}', value[key])
+                   for key in ('source_sha256', 'workspace_sha256'))):
+        return None
+    return {key: value[key] for key in ('path', 'source_sha256', 'workspace_sha256')}
+
+
+def project_continuation(text):
+    intent = normalize_developer_intent(text)
+    continuation = re.match(r'(?:puoi\s+|per favore\s+)?(?:ok|s[iì]|vai|procedi|continua|metti|salva|compila|avvia|esegui|lancia|modific\w*|aggiorn\w*|corregg\w*|ripar\w*|aggiung\w*)\b', intent, re.I)
+    creation = re.match(r'(?:(?:ok|s[iì]|bene)[,!. ]*)?(?:puoi\s+|per favore\s+)?(?:crea\w*|costruisc\w*|genera\w*|realizz\w*|svilupp\w*|implement\w*|create|make|develop)\b', intent, re.I)
+    return bool(continuation and not creation)
+
+
+def job_receipt(turn, identity, state, **extra):
+    binding = turn.get('developer_receipt') or {}
+    value = {'identity': identity, 'chat_id': turn['chat_id'], 'state': state,
+             **{key: binding[key] for key in ('workspace_slug', 'user_message_id', 'assistant_message_id',
+                                             'user_message_sha256', 'user_parent_id')
+                if key in binding}, **extra}
+    job = turn.get('developer_job')
+    support = support_receipt(getattr(job, 'support', None)) or support_receipt(turn.get('developer_host_support'))
+    if support:
+        value['host_support'] = support
+    return value
+
+
+def ancestor_project(records, chat_id, messages, user):
+    """Read only host receipts addressed by the authenticated saved ancestor chain."""
+    parent, seen = user.get('parentId'), {user['id']}
+    while parent:
+        if not isinstance(parent, str) or parent in seen:
+            raise ValueError('developer_parent_unavailable')
+        seen.add(parent)
+        message = messages.get(parent)
+        if not isinstance(message, dict) or message.get('id', parent) != parent:
+            raise ValueError('developer_parent_unavailable')
+        if message.get('role') == 'user' and developer_request({
+                'user_message': message, 'messages': list(messages.values())}) is None:
+            # An intervening unrelated/cancelled user turn ends delegation.
+            return None
+        if message.get('role') == 'assistant':
+            path = records / (hashlib.sha256(parent.encode()).hexdigest() + '.json')
+            if path.is_symlink():
+                raise ValueError('unsafe_job_record')
+            if path.exists():
+                try:
+                    receipt = json.loads(path.read_bytes())
+                except (OSError, ValueError):
+                    raise ValueError('developer_receipt_invalid') from None
+                if not isinstance(receipt, dict):
+                    raise ValueError('developer_receipt_invalid')
+                # Old receipts without project binding cannot authorize a reopen.
+                if receipt.get('workspace_slug'):
+                    previous_user = messages.get(message.get('parentId'))
+                    if (receipt.get('chat_id') != chat_id or receipt.get('assistant_message_id') != parent
+                            or not isinstance(previous_user, dict) or previous_user.get('role') != 'user'
+                            or receipt.get('user_message_id') != message.get('parentId')
+                            or previous_user.get('id', message.get('parentId')) != message.get('parentId')
+                            or not isinstance(previous_user.get('content'), str)
+                            or receipt.get('user_message_sha256') != hashlib.sha256(previous_user['content'].encode()).hexdigest()
+                            or receipt.get('user_parent_id') != previous_user.get('parentId')
+                            or receipt.get('state') not in ('running', 'failed', 'cancelled', 'verified_build')
+                            or not isinstance(receipt['workspace_slug'], str)
+                            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', receipt['workspace_slug'])):
+                        raise ValueError('developer_receipt_invalid')
+                    support = support_receipt(receipt.get('host_support'))
+                    if 'host_support' in receipt and support is None:
+                        raise ValueError('developer_receipt_invalid')
+                    return {key: receipt[key] for key in ('workspace_slug', 'user_message_id', 'assistant_message_id')} | {'host_support': support}
+        parent = message.get('parentId')
+    return None
+
+
 async def active_context(loop, body, headers):
     """Resolve only ancestors of the native current user turn, not other chats."""
     direct = body.get('user_message')
@@ -68,7 +144,7 @@ async def active_context(loop, body, headers):
     if not isinstance(direct, dict) or not chat_id or not direct.get('parentId'):
         return body
     text = str(direct.get('content') or '')
-    if not re.match(r'\s*(?:[*\-]\s*)*(?:ok|s[iì]|vai|procedi|continua|metti|salva|compila|avvia|esegui|lancia)\b', text, re.I):
+    if not project_continuation(text):
         return body
     status, _, raw = await loop.exchange('GET', '/api/v1/chats/' + urllib.parse.quote(chat_id, safe=''),
                                         headers, None, timeout=3)
@@ -151,7 +227,7 @@ def finish_owned(loop, turn, record, identity, chat_id, message_id, done):
         if loop.ACTIVE.get(message_id) is turn:
             loop.ACTIVE.pop(message_id, None)
     if done.cancelled() and not turn.get('developer_started'):
-        record_failure(record, {'identity': identity, 'chat_id': chat_id, 'state': 'cancelled'})
+        record_failure(record, job_receipt(turn, identity, 'cancelled'))
         turn.update(outcome='annullata', phase='annullata', notice=loop.CANCELLED, settled=True,
                     developer_cleanup=True, stop_ok=False)
         async def cleanup():
@@ -172,12 +248,20 @@ async def run_owned(loop, body, turn, workspace, record, identity):
     turn['developer_started'] = True
     if 'deadline' not in turn:
         turn['deadline'] = turn.get('started_at', time.monotonic()) + min(turn['developer_contract'].get('limit_s', 900), 900)
-    job = DeveloperJob(workspace, turn['developer_contract'], body['model'],
-                       notify=lambda text: event(loop, turn, text))
-    if hasattr(job, 'deadline'):
-        job.deadline = min(job.deadline, turn['deadline'])
-    turn['developer_job'] = job
+    job = None
+    async def notify(text):
+        support = support_receipt(getattr(job, 'support', None))
+        if support:
+            turn['developer_host_support'] = support
+            private_write(record, job_receipt(turn, identity, 'running'))
+        await event(loop, turn, text)
     try:
+        job = DeveloperJob(workspace, turn['developer_contract'], body['model'],
+                           notify=notify,
+                           prepared_support=turn.get('developer_host_support'))
+        if hasattr(job, 'deadline'):
+            job.deadline = min(job.deadline, turn['deadline'])
+        turn['developer_job'] = job
         publication_remaining(turn)
         await event(loop, turn, 'Verifico gli strumenti e lo spazio del progetto.')
         admission = await workspace.admission()
@@ -197,7 +281,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         private_write(record.with_name(record.stem + '-evidence.json'), {'identity': identity, 'history': history})
         if not result.get('ok'):
             reason = result.get('reason', 'developer_failed')
-            private_write(record, {'identity': identity, 'chat_id': turn['chat_id'], 'state': 'failed', 'reason': reason})
+            private_write(record, job_receipt(turn, identity, 'failed', reason=reason))
             text = 'Il progetto non ha superato build e test. I sorgenti e gli errori sono conservati; nessun eseguibile verificato.'
             await terminal_message(loop, turn, text)
             turn.update(outcome='fallita', phase='fallita', notice=text, settled=True)
@@ -217,27 +301,29 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         if not ok:
             raise ValueError('artifact_publication_failed')
         turn['developer_published'] = True
-        private_write(record, {'identity': identity, 'chat_id': turn['chat_id'], 'state': 'verified_build', 'file': card,
-                              'sha256': result['sha256'], 'launch_observed': False, 'desktop_saved': False})
+        private_write(record, job_receipt(turn, identity, 'verified_build', file=card,
+                              sha256=result['sha256'], launch_observed=False, desktop_saved=False))
         publication_remaining(turn)
         turn.update(outcome='risposta', phase='risposta', notice='', settled=True)
         trace = turn.get('diagnostics')
         if trace:
             trace.emit('artifact', tool='project_runner', tool_outcome='verified')
     except asyncio.CancelledError:
-        job.cancel.set()
-        record_failure(record, {'identity': identity, 'chat_id': turn['chat_id'], 'state': 'cancelled'})
+        if job:
+            job.cancel.set()
+        record_failure(record, job_receipt(turn, identity, 'cancelled'))
         await terminal_message(loop, turn, loop.CANCELLED)
         turn.update(outcome='annullata', phase='annullata', notice=loop.CANCELLED, settled=True)
         raise
     except (OSError, ValueError, TimeoutError):
         turn['developer_published'] = False
-        record_failure(record, {'identity': identity, 'chat_id': turn['chat_id'], 'state': 'failed', 'reason': 'job_or_publication_failed'})
+        record_failure(record, job_receipt(turn, identity, 'failed', reason='job_or_publication_failed'))
         text = 'Il progetto non è stato completato o salvato correttamente. Non dichiaro un eseguibile disponibile.'
         await terminal_message(loop, turn, text)
         turn.update(outcome='fallita', phase='fallita', notice=text, settled=True)
     finally:
-        job.cancel.set()
+        if job:
+            job.cancel.set()
         clean = True
         identity = turn.get('developer_upload_id')
         if identity and not turn.get('developer_published'):
@@ -256,7 +342,7 @@ async def dispatch(loop, writer, body, headers, trace):
     initial = developer_request(body)
     direct = body.get('user_message')
     followup = (isinstance(direct, dict) and body.get('chat_id') and direct.get('parentId')
-                and re.match(r'\s*(?:[*\-]\s*)*(?:ok|s[iì]|vai|procedi|continua|metti|salva|compila|avvia|esegui|lancia)\b', str(direct.get('content') or ''), re.I))
+                and project_continuation(str(direct.get('content') or '')))
     if initial is None and not followup:
         return False
     auth = loop.auth_from(headers)
@@ -397,7 +483,13 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
     identity = {'request_sha256': contract['request_sha256'], 'model': body['model'], 'window': window}
     if record.exists():
         previous = json.loads(record.read_bytes())
-        if previous.get('identity') != identity or (body.get('chat_id') and body['chat_id'] != previous.get('chat_id')):
+        changed_user = (previous.get('user_message_id') and isinstance(direct, dict) and
+            (direct.get('role') != 'user' or direct.get('id') != previous['user_message_id']
+             or not isinstance(direct.get('content'), str)
+             or hashlib.sha256(direct['content'].encode()).hexdigest() != previous.get('user_message_sha256')
+             or direct.get('parentId') != previous.get('user_parent_id')
+             or previous.get('assistant_message_id') != message_id))
+        if changed_user or previous.get('identity') != identity or (body.get('chat_id') and body['chat_id'] != previous.get('chat_id')):
             code, text = 409, 'La richiesta precedente ha dati diversi. Invia un nuovo turno esplicito.'
         elif previous.get('state') == 'verified_build':
             card = previous['file']
@@ -414,15 +506,12 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
         writer.write(loop.reply(code, json.dumps({'detail': text})))
         await writer.drain()
         return True
-    from developer_workspace import Workspace
-    slug = contract['project_slug'] or ('progetto-' + hashlib.sha256(message_id.encode()).hexdigest()[:12])
-    workspace = Workspace(owner / slug)
-    # Admission probes, tool readiness and actual files precede generation.
-    job = DeveloperJob(workspace, contract, body['model'])
-    job.context()
     chat_id = body.get('chat_id') or ''
     user = direct if isinstance(direct, dict) else {'id': str(uuid.uuid4()), 'role': 'user',
         'content': contract['request'], 'parentId': None, 'timestamp': int(time.time())}
+    if (not isinstance(user.get('id'), str) or not user['id'] or user.get('role') != 'user'
+            or not isinstance(user.get('content'), str)):
+        raise ValueError('developer_user_invalid')
     if not chat_id:
         chat = {'title': 'Progetto locale', 'models': [body['model']], 'messages': [],
                 'history': {'currentId': user['id'], 'messages': {user['id']: user}}, 'tags': []}
@@ -431,12 +520,43 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
         chat_id = json.loads(raw).get('id') if status == 200 else None
         if not chat_id:
             raise ValueError('project_chat_unavailable')
+        turn['chat_id'] = chat_id
     status, _, raw = await loop.exchange('GET', '/api/v1/chats/' + urllib.parse.quote(chat_id, safe=''), auth, None)
     if status != 200:
         raise ValueError('project_chat_unavailable')
     saved = json.loads(raw)['chat']
     history = saved.setdefault('history', {}).setdefault('messages', {})
-    user = {**user, 'childrenIds': [message_id]}
+    existing_user = history.get(user['id'])
+    if existing_user is not None and (not isinstance(existing_user, dict)
+            or any(existing_user.get(key) != user.get(key) for key in ('role', 'content', 'parentId'))):
+        raise ValueError('developer_turn_mismatch')
+    existing_reply = history.get(message_id)
+    if existing_reply is not None and (not isinstance(existing_reply, dict)
+            or existing_reply.get('role') != 'assistant' or existing_reply.get('parentId') != user['id']):
+        raise ValueError('developer_turn_mismatch')
+    if user.get('parentId') is not None and (not isinstance(user['parentId'], str)
+            or user['parentId'] not in history or user['parentId'] == user['id']):
+        raise ValueError('developer_parent_unavailable')
+    # An explicit current name selects an owned project. Otherwise only a host
+    # receipt on this saved branch can select a previous workspace.
+    current = developer_request({'user_message': user['content']}) or {}
+    previous = ancestor_project(records, chat_id, history, user) if project_continuation(user['content']) or current.get('project_slug') else None
+    slug = (current.get('project_slug') or (previous or {}).get('workspace_slug')
+            or contract.get('project_slug') or 'progetto-' + hashlib.sha256(message_id.encode()).hexdigest()[:12])
+    turn['chat_id'] = chat_id
+    turn['developer_receipt'] = {'workspace_slug': slug, 'user_message_id': user['id'],
+                                 'assistant_message_id': message_id,
+                                 'user_message_sha256': hashlib.sha256(user['content'].encode()).hexdigest(),
+                                 'user_parent_id': user.get('parentId')}
+    turn['developer_host_support'] = (previous or {}).get('host_support') if previous and previous['workspace_slug'] == slug else None
+    from developer_workspace import Workspace
+    workspace = Workspace(owner / slug)
+    # Tool identity is checked before constructing the complete source context.
+    job = DeveloperJob(workspace, contract, body['model'],
+                       prepared_support=turn['developer_host_support'])
+    job.context()
+    children = [child for child in (existing_user or {}).get('childrenIds') or [] if isinstance(child, str)]
+    user = {**(existing_user or {}), **user, 'childrenIds': list(dict.fromkeys(children + [message_id]))}
     history[user['id']] = user
     history[message_id] = {'id': message_id, 'parentId': user['id'], 'childrenIds': [],
         'role': 'assistant', 'model': body['model'], 'content': 'Preparo il progetto locale.', 'done': False}
@@ -451,7 +571,7 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
     response = {'status': True, 'chat_id': chat_id, 'task_ids': [task_id]}
     turn['developer_response'] = response
     turn['provider_tasks'] = {task_id}
-    private_write(record, {'identity': identity, 'chat_id': chat_id, 'state': 'running'})
+    private_write(record, job_receipt(turn, identity, 'running'))
     task = asyncio.create_task(run_owned(loop, body, turn, workspace, record, identity))
     turn['task'] = task
     def finished(done):

@@ -1,5 +1,6 @@
 """Authenticated host/storage boundaries without inference or production writes."""
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -7,7 +8,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import developer_runtime as runtime
@@ -409,6 +410,267 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(turn['task'].done())
         self.assertTrue(turn['stopped_event'].is_set())
         self.assertEqual(loop.ACTIVE, {})
+
+
+class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
+    SUPPORT = {'path': 'earendel_macos.rs', 'source_sha256': 'a'*64, 'workspace_sha256': 'b'*64}
+
+    def saved_messages(self):
+        return {'first-user': {'id': 'first-user', 'role': 'user', 'content': PROMPT, 'parentId': None},
+                'first-reply': {'id': 'first-reply', 'role': 'assistant', 'content': 'prose is not authority', 'parentId': 'first-user'},
+                'sibling-user': {'id': 'sibling-user', 'role': 'user', 'content': 'Ciao', 'parentId': 'first-reply'},
+                'sibling-reply': {'id': 'sibling-reply', 'role': 'assistant', 'content': 'other branch', 'parentId': 'sibling-user'}}
+
+    def receipt(self, messages, assistant='first-reply', **extra):
+        user_id = messages[assistant]['parentId']
+        user = messages[user_id]
+        return {'identity': {'request_sha256': hashlib.sha256(user['content'].encode()).hexdigest(),
+                             'model': 'fixture', 'window': '00000000-0000-0000-0000-000000000000'},
+                'chat_id': 'fixture-chat', 'state': 'verified_build', 'workspace_slug': 'owned-snake',
+                'user_message_id': user_id, 'assistant_message_id': assistant,
+                'user_message_sha256': hashlib.sha256(user['content'].encode()).hexdigest(),
+                'user_parent_id': user.get('parentId'), 'host_support': self.SUPPORT.copy(), **extra}
+
+    async def admit(self, directory, messages, user, receipts, extra=None):
+        from test_developer_admission import fixture_loop, HEADERS
+        base = Path(directory).resolve() / 'projects'
+        owner = base / hashlib.sha256(b'fixture-owner').hexdigest()[:24]
+        records = owner / '.earendel-jobs'
+        records.mkdir(parents=True)
+        for receipt in receipts:
+            runtime.private_write(records / (hashlib.sha256(receipt['assistant_message_id'].encode()).hexdigest()+'.json'), receipt)
+        loop, output = fixture_loop(), Writer()
+        loop.verification = SimpleNamespace(CHAT_MODELS=['fixture'])
+        loop.trace_finish = Mock()
+        loop.messages_of = lambda parsed: parsed['chat']['history']['messages']
+        loop.declare_message = AsyncMock(return_value=True)
+        calls = []
+        async def exchange(method, route, headers, data, **kwargs):
+            calls.append((method, route))
+            if route == '/api/v1/auths/':
+                return 200, {}, b'{"id":"fixture-owner"}'
+            if route == '/api/tasks':
+                return 200, {}, b'{"tasks":[]}'
+            if method == 'GET' and route == '/api/v1/chats/fixture-chat':
+                return 200, {}, json.dumps({'chat': {'history': {'messages': messages}}}).encode()
+            if method == 'POST' and route == '/api/v1/chats/fixture-chat':
+                messages.update(json.loads(data)['chat']['history']['messages'])
+                return 200, {}, b'{}'
+            raise AssertionError((method, route))
+        loop.exchange = AsyncMock(side_effect=exchange)
+        body = {'id': 'next-reply', 'chat_id': 'fixture-chat', 'model': 'fixture',
+                'user_message': user, 'messages': list(messages.values()), **(extra or {})}
+        selected = []
+        def workspace(root):
+            selected.append(root)
+            return SimpleNamespace(root=root)
+        fake_job = SimpleNamespace(context=Mock(return_value=[]))
+        with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
+                patch('developer_workspace.Workspace', side_effect=workspace), \
+                patch.object(runtime, 'DeveloperJob', return_value=fake_job) as jobs, \
+                patch.object(runtime, 'run_owned', AsyncMock()) as runner:
+            await runtime.dispatch(loop, output, body, HEADERS, SimpleNamespace(skill=None))
+            turns = runner.await_args.args[2] if runner.await_count else next(iter(loop.ACTIVE.values()), None)
+            if turns and turns.get('task'):
+                await turns['task']
+            kwargs = [call.kwargs for call in jobs.call_args_list]
+        record = records / (hashlib.sha256(b'next-reply').hexdigest()+'.json')
+        return selected, kwargs, json.loads(record.read_bytes()) if record.exists() else None, output, calls
+
+    async def test_original_u03_followup_reuses_saved_ancestor_project_without_per_turn_slug(self):
+        messages = self.saved_messages()
+        user = {'id': 'next-user', 'role': 'user', 'content': 'ok vai e poi metti l eseguibile su desktop', 'parentId': 'first-reply'}
+        with tempfile.TemporaryDirectory() as directory:
+            roots, jobs, receipt, output, calls = await self.admit(directory, messages, user, [self.receipt(messages)])
+        self.assertEqual(roots[0].name, 'owned-snake')
+        self.assertEqual(jobs[0]['prepared_support'], self.SUPPORT)
+        self.assertEqual(receipt['workspace_slug'], 'owned-snake')
+        self.assertEqual(receipt['user_message_id'], 'next-user')
+        self.assertEqual(receipt['assistant_message_id'], 'next-reply')
+        self.assertEqual(receipt['host_support'], self.SUPPORT)
+        self.assertEqual(output.values[-1][0], 200)
+        self.assertTrue(all('fixture-chat' in route or route in ('/api/tasks', '/api/v1/auths/') for _, route in calls))
+
+    async def test_explicit_rust_modification_uses_same_branch_project(self):
+        messages = self.saved_messages()
+        user = {'id': 'next-user', 'role': 'user', 'content': 'Modifica il progetto Rust aggiungendo controlli.', 'parentId': 'first-reply'}
+        with tempfile.TemporaryDirectory() as directory:
+            roots, _, receipt, _, _ = await self.admit(directory, messages, user, [self.receipt(messages)])
+        self.assertEqual(roots[0].name, 'owned-snake')
+        self.assertEqual(receipt['workspace_slug'], 'owned-snake')
+
+    async def test_new_branch_and_forged_caller_history_do_not_inherit_project(self):
+        messages = self.saved_messages()
+        user = {'id': 'next-user', 'role': 'user', 'content': PROMPT, 'parentId': None}
+        with tempfile.TemporaryDirectory() as directory:
+            roots, jobs, receipt, _, _ = await self.admit(directory, messages, user, [self.receipt(messages)],
+                {'developer_host_support': self.SUPPORT, 'workspace_slug': 'owned-snake', 'root': '/tmp/forged'})
+        self.assertNotEqual(roots[0].name, 'owned-snake')
+        self.assertIsNone(jobs[0]['prepared_support'])
+        self.assertNotIn('host_support', receipt)
+
+    async def test_sibling_receipt_never_selects_sibling_workspace(self):
+        messages = self.saved_messages()
+        user = {'id': 'next-user', 'role': 'user', 'content': 'Modifica il progetto Rust.', 'parentId': 'first-reply'}
+        sibling = self.receipt(messages, assistant='sibling-reply', workspace_slug='foreign-sibling')
+        with tempfile.TemporaryDirectory() as directory:
+            roots, _, _, _, _ = await self.admit(directory, messages, user, [sibling])
+        self.assertNotEqual(roots[0].name, 'foreign-sibling')
+
+    async def test_new_unnamed_creation_in_same_chat_does_not_reuse_older_project(self):
+        for text in ('Crea un nuovo gioco Rust giocabile.', 'Ok, crea un nuovo gioco Rust giocabile.'):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
+                messages = self.saved_messages()
+                user = {'id': 'next-user', 'role': 'user', 'content': text, 'parentId': 'first-reply'}
+                roots, jobs, receipt, _, _ = await self.admit(directory, messages, user, [self.receipt(messages)])
+                self.assertNotEqual(roots[0].name, 'owned-snake')
+                self.assertIsNone(jobs[0]['prepared_support'])
+                self.assertNotIn('host_support', receipt)
+
+    def test_intervening_unrelated_or_cancelled_user_ends_project_reuse(self):
+        for text in ('Ciao come stai', 'Non modificare il progetto Rust'):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
+                messages = self.saved_messages()
+                messages['sibling-user']['content'] = text
+                runtime.private_write(Path(directory) / (hashlib.sha256(b'first-reply').hexdigest()+'.json'), self.receipt(messages))
+                self.assertIsNone(runtime.ancestor_project(Path(directory), 'fixture-chat', messages,
+                    {'id': 'next-user', 'parentId': 'sibling-reply'}))
+
+    async def test_explicit_new_named_project_selects_owned_new_path_without_old_sdk(self):
+        messages = self.saved_messages()
+        user = {'id': 'next-user', 'role': 'user', 'content': 'Crea in Rust un progetto chiamato Nuovo.', 'parentId': 'first-reply'}
+        with tempfile.TemporaryDirectory() as directory:
+            roots, jobs, receipt, _, _ = await self.admit(directory, messages, user, [self.receipt(messages)])
+        self.assertEqual(roots[0].name, 'Nuovo')
+        self.assertIsNone(jobs[0]['prepared_support'])
+        self.assertEqual(receipt['workspace_slug'], 'Nuovo')
+
+    def test_receipt_forgery_changed_saved_user_or_cross_chat_is_rejected(self):
+        for changed in ({'chat_id': 'another-chat'}, {'workspace_slug': '../../escape'},
+                        {'user_message_id': 'sibling-user'}, {'user_message_sha256': '0'*64},
+                        {'user_parent_id': 'foreign'}, {'host_support': {'path': 'earendel_macos.rs'}},
+                        {'state': 'invented'}):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
+                messages = self.saved_messages()
+                records = Path(directory)
+                value = self.receipt(messages, **changed)
+                runtime.private_write(records / (hashlib.sha256(b'first-reply').hexdigest()+'.json'), value)
+                with self.assertRaisesRegex(ValueError, 'developer_receipt_invalid'):
+                    runtime.ancestor_project(records, 'fixture-chat', messages,
+                        {'id': 'next-user', 'parentId': 'first-reply'})
+
+    async def test_replay_cannot_rebind_same_assistant_to_different_user_identity(self):
+        messages = self.saved_messages()
+        previous = self.receipt(messages, assistant_message_id='next-reply')
+        current = {'id': 'different-user', 'role': 'user', 'content': PROMPT, 'parentId': None}
+        with tempfile.TemporaryDirectory() as directory:
+            roots, jobs, receipt, output, _ = await self.admit(directory, messages, current, [previous])
+        self.assertEqual(output.values[-1][0], 409)
+        self.assertEqual(roots, [])
+        self.assertEqual(jobs, [])
+        self.assertEqual(receipt['user_message_id'], 'first-user')
+
+    async def test_saved_current_user_parent_cannot_be_forged_to_other_branch(self):
+        messages = self.saved_messages()
+        messages['next-user'] = {'id': 'next-user', 'role': 'user', 'content': PROMPT, 'parentId': None}
+        current = {**messages['next-user'], 'parentId': 'first-reply'}
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, 'developer_turn_mismatch'):
+                await self.admit(directory, messages, current, [self.receipt(messages)])
+
+    async def test_admission_retains_saved_sibling_children(self):
+        messages = self.saved_messages()
+        user = {'id': 'next-user', 'role': 'user', 'content': 'Modifica il progetto Rust.', 'parentId': 'first-reply'}
+        messages['next-user'] = {**user, 'childrenIds': ['old-child']}
+        messages['old-child'] = {'id': 'old-child', 'role': 'assistant', 'content': 'retained', 'parentId': 'next-user'}
+        with tempfile.TemporaryDirectory() as directory:
+            await self.admit(directory, messages, user, [self.receipt(messages)])
+        self.assertEqual(messages['next-user']['childrenIds'], ['old-child', 'next-reply'])
+        self.assertEqual(messages['old-child']['content'], 'retained')
+
+    async def test_assistant_identity_cannot_overwrite_another_saved_user_branch(self):
+        messages = self.saved_messages()
+        messages['next-reply'] = {'id': 'next-reply', 'role': 'assistant', 'parentId': 'sibling-user'}
+        user = {'id': 'next-user', 'role': 'user', 'content': 'Modifica il progetto Rust.', 'parentId': 'first-reply'}
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, 'developer_turn_mismatch'):
+                await self.admit(directory, messages, user, [self.receipt(messages)])
+
+    async def test_source_only_followup_has_no_project_admission_or_generation(self):
+        from test_developer_admission import fixture_loop, HEADERS
+        loop = fixture_loop()
+        body = {'id': 'next-reply', 'chat_id': 'fixture-chat', 'user_message': {'id': 'next-user',
+                'role': 'user', 'content': 'Crea un file chiamato prova.rs con questo contenuto: fn main() {}',
+                'parentId': 'first-reply'}}
+        with patch.object(runtime, '_admit', AsyncMock()) as admit:
+            self.assertFalse(await runtime.dispatch(loop, Writer(), body, HEADERS, None))
+        admit.assert_not_awaited()
+
+    async def test_all_terminal_receipts_preserve_binding_and_sanitized_host_support(self):
+        for state in ('verified_build', 'failed', 'cancelled'):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                loop, turn, workspace, job = Boundaries().job_fixture()
+                turn['developer_receipt'] = {'workspace_slug': 'owned-snake', 'user_message_id': 'original-user',
+                    'assistant_message_id': 'fixture-reply', 'user_message_sha256': 'c'*64, 'user_parent_id': None}
+                job.support = {**self.SUPPORT, 'api': 'not persisted', 'root': '/tmp/forged'}
+                if state == 'failed':
+                    job.run.return_value = {'ok': False, 'reason': 'fixture_failure', 'history': []}
+                elif state == 'cancelled':
+                    job.run.side_effect = asyncio.CancelledError()
+                record = Path(directory) / 'job.json'
+                with patch.object(runtime, 'DeveloperJob', return_value=job) as constructor, \
+                        patch.object(runtime, 'upload', AsyncMock(return_value={'id': 'owned-file'})):
+                    if state == 'cancelled':
+                        with self.assertRaises(asyncio.CancelledError):
+                            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+                    else:
+                        await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+                value = json.loads(record.read_bytes())
+                self.assertEqual(value['state'], state)
+                self.assertEqual(value['workspace_slug'], 'owned-snake')
+                self.assertEqual(value['user_message_id'], 'original-user')
+                self.assertEqual(value['assistant_message_id'], 'fixture-reply')
+                self.assertEqual(value['host_support'], self.SUPPORT)
+                self.assertEqual(constructor.call_args.kwargs['prepared_support'], None)
+
+    async def test_runtime_passes_bound_sdk_receipt_and_reopen_failure_is_terminal(self):
+        for rejected in (False, True):
+            with self.subTest(rejected=rejected), tempfile.TemporaryDirectory() as directory:
+                loop, turn, workspace, job = Boundaries().job_fixture()
+                turn['developer_host_support'] = self.SUPPORT.copy()
+                turn['developer_receipt'] = {'workspace_slug': 'owned-snake', 'user_message_id': 'original-user',
+                                            'assistant_message_id': 'fixture-reply'}
+                job.run.return_value = {'ok': False, 'reason': 'fixture_failure', 'history': []}
+                constructor = Mock(side_effect=ValueError('host_support_changed')) if rejected else Mock(return_value=job)
+                with patch.object(runtime, 'DeveloperJob', constructor), \
+                        patch.object(runtime, 'upload', AsyncMock()) as upload:
+                    record = Path(directory) / 'job.json'
+                    await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+                self.assertEqual(constructor.call_args.kwargs['prepared_support'], self.SUPPORT)
+                upload.assert_not_awaited()
+                self.assertEqual(turn['outcome'], 'fallita')
+                self.assertTrue(turn['stopped_event'].is_set())
+                self.assertEqual(loop.declare_message.await_args.kwargs['files'], [])
+                self.assertEqual(json.loads(record.read_bytes())['host_support'], self.SUPPORT)
+
+    async def test_running_receipt_records_prepared_support_before_generation_notice(self):
+        loop, turn, workspace, job = Boundaries().job_fixture()
+        turn['developer_receipt'] = {'workspace_slug': 'owned-snake', 'user_message_id': 'original-user',
+                                    'assistant_message_id': 'fixture-reply'}
+        job.support = {**self.SUPPORT, 'api': 'not persisted'}
+        def constructor(*args, **kwargs):
+            async def run():
+                await kwargs['notify']('Progetto: genero le modifiche.')
+                return {'ok': False, 'reason': 'fixture_failure', 'history': []}
+            job.run = run
+            return job
+        writes = []
+        with patch.object(runtime, 'DeveloperJob', side_effect=constructor), \
+                patch.object(runtime, 'private_write', side_effect=lambda path, value: writes.append(value)):
+            await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, Path('unwritten.json'), {})
+        running = next(value for value in writes if value.get('state') == 'running')
+        self.assertEqual(running['host_support'], self.SUPPORT)
+        self.assertEqual(running['workspace_slug'], 'owned-snake')
 
 
 if __name__ == '__main__':
