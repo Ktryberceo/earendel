@@ -493,10 +493,24 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     if len(payload) > cap:
                         bounded[stream + '_omitted_bytes'] = len(payload) - cap
                 feedback.append(bounded)
-            context = json.dumps({'request': self.contract['request'], 'runtime': self.contract['runtime'],
-                'role': self.contract['role'], 'source': snapshot, 'last_feedback': feedback,
+            failed = bool(feedback and any(not item.get('ok') for item in feedback))
+            action = ('Repair the existing application: the previous plan FAILED actual host checks. '
+                      'Fix every current compiler/test error below before claiming completion. '
+                      'Prefer exact small edits; do not repeat unchanged failing source or the initial creation. '
+                      'Retain the original requested behavior and all existing unrelated files.' if failed else
+                      'Implement the original requested application and real behavior tests.' if not feedback else
+                      'All previous checks passed. Complete the requested behavior and request final verification.')
+            # Failed attempts previously opened with the original creation brief
+            # and buried diagnostics/API after the full source. Preserve every
+            # source byte, but put the current repair task and observed failures
+            # before it, and repeat only the task instruction at the end.
+            context = json.dumps({'task_phase': 'repair' if failed else 'implement' if not feedback else 'verify',
+                'required_action': action, 'last_feedback': feedback,
+                'host_support': self.support, 'prerequisites': self.workspace.prerequisites(),
+                'request': self.contract['request'], 'runtime': self.contract['runtime'],
+                'role': self.contract['role'], 'source': snapshot,
                 'source_sha256': {path: hashlib.sha256(text.encode()).hexdigest() for path, text in snapshot.items()},
-                'prerequisites': self.workspace.prerequisites(), 'host_support': self.support}, ensure_ascii=False)
+                'current_task': action}, ensure_ascii=False)
             messages = [{'role': 'system', 'content': INSTRUCTION}, {'role': 'user', 'content': context}]
             if len(json.dumps(messages, ensure_ascii=False).encode()) <= CONTEXT_BYTES:
                 return messages

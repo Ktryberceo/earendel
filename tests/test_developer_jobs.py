@@ -152,6 +152,30 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data[1]['stderr_same_as_sha256'], data[0]['stderr_sha256'])
             self.assertNotIn('stderr_omitted_bytes', data[0])
 
+    def test_real_compiler_failure_drives_repair_context_without_losing_sources_or_brief(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            source = 'fn main() { unresolved_function(); }\n'
+            workspace.write_file('main.rs', source)
+            job = DeveloperJob(workspace, contract(), 'fixture')
+            first = json.loads(job.context()[1]['content'])
+            self.assertEqual(first['task_phase'], 'implement')
+            result = asyncio.run(workspace.run('rust_build', 'main.rs'))
+            self.assertFalse(result['ok'])
+            job.feedback = [{'profile': 'rust_build', **result}]
+            context = json.loads(job.context()[1]['content'])
+            self.assertEqual(context['task_phase'], 'repair')
+            self.assertIn('FAILED', context['current_task'])
+            self.assertEqual(context['source']['main.rs'], source)
+            self.assertEqual(context['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
+            self.assertEqual(context['request'], job.contract['request'])
+            self.assertIn('unresolved_function', context['last_feedback'][0]['stderr'])
+            keys = list(context)
+            self.assertLess(keys.index('last_feedback'), keys.index('source'))
+            self.assertLess(keys.index('host_support'), keys.index('source'))
+            job.feedback = [{'profile': 'rust_build', 'ok': True}]
+            self.assertEqual(json.loads(job.context()[1]['content'])['task_phase'], 'verify')
+
     async def test_transport_timeout_preserves_progress_and_has_no_artifact(self):
         async def generator(*args, **kwargs):
             error = TimeoutError('local_model_timeout')

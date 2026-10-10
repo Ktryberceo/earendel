@@ -221,3 +221,30 @@ That fixture uses the frozen prospective minimal GUI policy; it is not a
 native chat→Save-to-Desktop acceptance. Fresh Light/Medium original-case
 campaigns, chat save, final regressions and D02/D03 remain open. All historical
 failures above remain evidence of their snapshots, not current root causes.
+
+Full host345/345 tests pass in60.668seconds and external bundled345/345 in
+82.698seconds on frozen bde3067, plus JavaScript, Swift ChatPolicyCheck and
+fourteen shell syntax checks. The separate DEV1732-file manifest/seal is unchanged
+after tests; app/listener stayed stopped. Evidence:
+/tmp/earendel-ear102-developer-20261010/validation-bde3067/summary.json.
+These precede later source-addition, replay and repair-context changes.
+
+Fresh Light U01 r5 accepted three complete plans at71.421/163.512/
+283.936seconds, all five compiler errors retained (missing module declaration,
+rand dependency and self in a static function). Complete diagnostic/API data
+were present, not truncated; the model changed cosmetic source while repeating
+the failures. Owned Stop preserves cancelled terminal evidence and every plan;
+no artifact/native success. The next prospective repair context puts actual
+feedback/API before complete source, names the repair task explicitly and repeats
+only that action at the end. Original brief, source bytes/hashes, schema, model
+parameters and deadlines remain unchanged.26 job tests pass, including a real
+compiler failure driving that context. An actual-model correction is still needed
+before claiming improvement.
+
+Source-addition audit found that only preexisting paths were compared after a
+check. Commit6ddf2d9 compares complete source maps: a real test adding a source
+now invalidates all build receipts, with no verified artifact in ZIP and actual
+first-success recovery.34 workspace tests pass. Positive cached replay tests in
+4cd37f3 retrieve/re-publish the same artifact twice without new job/build/inference;
+missing/mutated bytes and failed publication reject.41 runtime plus7 admission
+tests pass; native saved-chat replay remains a separate gate.
