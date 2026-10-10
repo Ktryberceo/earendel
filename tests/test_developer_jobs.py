@@ -191,6 +191,11 @@ fn main() -> Result<(), String> {
             self.assertNotIn('callbacks_accumulate_small_deltas', sdk)
             self.assertNotIn('#[test]', sdk)
             self.assertEqual(set(job.support), {'path', 'api', 'source_sha256', 'workspace_sha256'})
+            self.assertIn('several key callbacks may occur\nbefore the next tick',
+                          context['host_support']['api'])
+            self.assertIn('application owns coherent pending input state',
+                          context['host_support']['api'])
+            self.assertIn('callback does not imply a tick', context['host_support']['api'])
             self.assertEqual((job.history, job.feedback), ([], []))
             # Only this verification fixture writes the documentation as source.
             # The planner itself must leave the application workspace empty.
@@ -869,6 +874,9 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
         self.assertIn('rejects the whole batch', INSTRUCTION)
         self.assertIn('normal builds and --test builds', INSTRUCTION)
         self.assertIn('assert expected observable state or output', INSTRUCTION)
+        self.assertIn('including several inputs before one tick', INSTRUCTION)
+        self.assertIn('boundary states/full capacity when relevant', INSTRUCTION)
+        self.assertIn('capacity must handle exhaustion and terminate', INSTRUCTION)
 
     def test_legacy_schema_and_optional_exact_edits_retain_provider_contract(self):
         legacy = {'files': [], 'checks': [], 'finish': True, 'summary': 'legacy'}

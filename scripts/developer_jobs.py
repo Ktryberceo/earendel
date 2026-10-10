@@ -113,6 +113,9 @@ Do not replace a graphical Rust application with HTML or a terminal program.
 Canvas drawing/render requires the native GUI callback with an AppKit context.
 Never invoke drawing or render from CLI unit tests. Test actual logic/tick/key
 without drawing; native rendering and input observation are separate checks.
+Test actual event ordering, including several inputs before one tick, and finite
+boundary states/full capacity when relevant. Loops that search for available
+capacity must handle exhaustion and terminate.
 Python backend: stdlib HTTP server binding 127.0.0.1 and unittest tests. Node
 frontend: complete HTML/CSS/JS, accessible controls and node:test tests; real
 local API integration when requested, no invented successful responses.
@@ -704,6 +707,9 @@ class DeveloperJob:
 impl Application for YourState: fn render(&mut self, canvas:&Canvas)->() required;
 fn tick(&mut self, elapsed_seconds:f64)->() and fn key(&mut self,key:Key)->() optional.
 tick receives the elapsed DELTA for this frame (0..0.25 seconds), not total time.
+Key callbacks run on the main thread as events; several key callbacks may occur
+before the next tick. The application owns coherent pending input state; a key
+callback does not imply a tick.
 Accumulate delta in application state for slower timed actions. Canvas is only
 available in render; store application dimensions/state needed by tick or key.
 Keep state and drawing coordinate units consistent. Tests must call actual
