@@ -700,3 +700,13 @@ first-action PASS. Root starts fresh native Medium U01r3 original plain brief,
 chat8ba8757f-faaa-422d-a22c-2afd02b3a0a0/assistantcaf2e42f-efda-4c4c-a45b-e7b73115a972,
 workspaceprogetto-b73fb5cc1829, same frozen28c1238. All shared/owned turn queues
 were empty before dispatch. D01 and overall Frontend/Backend remain active.
+
+Prospective generic guidance9a1a936 adds actual SDK main-thread event timing:
+several key callbacks before a tick, application-owned pending state, and actual
+event-order/finite-capacity tests with terminating exhaustion handling. It adds
+no Snake logic, example, tool bytes, schema/config/budget or authority changes.
+Jobs/transport71/71 pass23.811s on bundled3.12-B. Root509b17e removes only newly
+added assertions duplicating prompt wording; original behavioral tests return
+byte-for-byte, and full regression qualification will cover that final snapshot.
+No model effectiveness claim is attached to prompt wording. The current native
+U01r3 still uses frozen28Resources, not this live checkout; no hotpatch occurred.

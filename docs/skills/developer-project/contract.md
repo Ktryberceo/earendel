@@ -72,3 +72,12 @@ iteration/repair diagnostics; the actionable task stays last. This enables a
 prospective prefix-reuse measurement without dropping errors or changing model
 settings, lifecycle budgets or acceptance. Performance is an observed metric,
 never inferred from prompt ordering alone.
+
+The prepared GUI API also states actual event ordering: key callbacks are
+main-thread events, several can arrive before the next tick, and pending state
+belongs to the application. Generic generation guidance asks for actual event-
+order and finite boundary/capacity tests where relevant, and terminating search
+when available capacity is exhausted. This supplies runtime facts and expected
+software behavior, not game logic, application tests or semantic success proof.
+Existing guards, complete sources, SDK bytes, sampling settings and budgets stay
+unchanged; qualify effectiveness through model output and independent/native checks.

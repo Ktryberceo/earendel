@@ -14,6 +14,7 @@
 - Bind native task/chat Stop requests to the originating window. Native cancellation and the first source-only recovery request pass in the separate DEV; exact .rs export and Cancel/Desktop Save are observed.
 - Close the owned native task activity only after process/upload cleanup, an idle authenticated chat and acknowledged completion; automatic-failure closure and first source-only recovery pass in the separate DEV.
 - Report bounded precise overlap and literal-edit failures; retain real compiler/tests and request complete-file repairs after repeated missing literals. Keep independent behavior and native game acceptance separate from model-authored tests.
+- Clarify actual GUI key/tick ordering and require relevant event-order and finite-capacity checks; this adds runtime facts and generic guidance, with effectiveness still subject to independent model/native proof.
 - Keep graphical Snake, native Desktop save and full Frontend/Backend acceptance open. This implementation is in an isolated development worktree; distributed 0.1.21 remains unchanged.
 
 ## Unreleased — EAR-102 first frontend increment
