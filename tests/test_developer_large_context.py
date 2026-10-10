@@ -6,6 +6,7 @@ regressions exercise actor/critic rendering and authority on frozen evidence.
 import copy
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -69,6 +70,16 @@ class LargeActualContextTests(unittest.TestCase):
         self.assertLessEqual(context_size(messages), jobs.CONTEXT_BYTES)
         return context
 
+    def relocate_traceback(self, result):
+        # Captured diagnostics refer to the original qualification directory.
+        # Replay their same source-relative locations in this isolated copy;
+        # frozen raw evidence and history are never modified.
+        result = copy.deepcopy(result)
+        for path in re.findall(r'  File "([^"]+/tests/test_migration.py)"', result['stderr']):
+            prefix = path[:-len('/tests/test_migration.py')]
+            result['stderr'] = result['stderr'].replace(prefix, str(self.workspace.root))
+        return result
+
     def test_actual_missing_tests_repair_preserves_all_sources_request_failures_and_authority(self):
         before = copy.deepcopy((self.job.feedback, self.job.history))
         messages = self.job.context()
@@ -88,8 +99,8 @@ class LargeActualContextTests(unittest.TestCase):
 
     def test_actual_eight_test_errors_can_return_to_repair_without_dropping_source(self):
         independent = json.loads((EVIDENCE / 'independent-python-checks.json').read_text())
-        result = next(row['result'] for row in independent['checks']
-                      if row['profile'] == 'python_test' and row['path'] == 'tests')
+        result = self.relocate_traceback(next(row['result'] for row in independent['checks']
+                      if row['profile'] == 'python_test' and row['path'] == 'tests'))
         self.assertFalse(result['ok'])
         self.assertIn('Ran 8 tests', result['stderr'])
         self.assertIn('FAILED (errors=3)', result['stderr'])
@@ -104,8 +115,12 @@ class LargeActualContextTests(unittest.TestCase):
         self.assertEqual(failed['exit_code'], 1)
         self.assertNotIn('reason', failed)
         self.assertEqual(failed['stderr_sha256'], hashlib.sha256(result['stderr'].encode()).hexdigest())
-        self.assertEqual(len(failed['stderr'].encode()) - len(b'\n[output excerpt; middle omitted]\n')
-                         + failed['stderr_omitted_bytes'], len(result['stderr'].encode()))
+        self.assertEqual(failed['stderr_raw_bytes'], len(result['stderr'].encode()))
+        self.assertEqual(failed['stderr_tracebacks'], 3)
+        self.assertEqual(failed['stderr_omitted_causes'], 0)
+        self.assertEqual(len(failed['stderr_causes']), 2)
+        self.assertIn('near "notnull": syntax error', failed['stderr_causes'][0][0])
+        self.assertIn('no such table: contacts_v2', failed['stderr_causes'][1][0])
 
     def test_non_rust_projection_retains_unknown_facts_and_host_provenance(self):
         facts = {'compiler_children': 'future_rule', 'sdk_available': 'unknown',
@@ -116,6 +131,62 @@ class LargeActualContextTests(unittest.TestCase):
         self.job.context()
         self.assertEqual(self.job._host_context_prerequisites, original)
         self.assertEqual(self.workspace.prerequisites(), original)
+
+    def test_actual_rejected_plan_preserves_checks_sources_and_allows_another_repair(self):
+        evidence = ROOT / 'output/ear-102/framed-context-dev-2026-10-10/native-retry/terminal-freeze'
+        history = json.loads((evidence / 'history.json').read_text())['history']
+        self.source = {p.relative_to(evidence / 'sources').as_posix(): p.read_text()
+                       for p in (evidence / 'sources').rglob('*') if p.is_file()}
+        for path, text in self.source.items():
+            self.workspace.write_file(path, text)
+        self.job.history = copy.deepcopy(history[:-1])
+        paths = iter(('app.mjs', 'server.mjs', 'server.test.mjs'))
+        self.job.feedback = [{**{key: copy.deepcopy(value) for key, value in row.items()
+                                if key not in ('phase', 'step')},
+                              'path': ('migration.sql' if row['profile'] == 'sqlite_migrate' else
+                                       next(paths) if row['profile'] == 'node_check' else 'tests')}
+                             for row in history if row.get('phase') == 'check']
+        rejected = next(row for row in history if row.get('phase') == 'plan')
+        self.job.feedback.append({key: copy.deepcopy(rejected[key])
+                                  for key in ('ok', 'reason', 'plan_error')})
+        self.job.feedback = [self.relocate_traceback(row) if row.get('profile') == 'python_test'
+                             else row for row in self.job.feedback]
+        before = copy.deepcopy((self.job.feedback, self.job.history))
+        messages = self.job.context()
+        context = self.assert_complete(messages)
+        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(messages), 128)
+        self.assertEqual(context['last_feedback'][-1]['plan_error'], rejected['plan_error'])
+        failed = next(row for row in context['last_feedback'] if row.get('profile') == 'python_test')
+        self.assertFalse(failed['ok'])
+        self.assertEqual(failed['stderr_sha256'], hashlib.sha256(
+            next(row['stderr'] for row in self.job.feedback if row.get('profile') == 'python_test').encode()).hexdigest())
+        self.assertEqual((self.job.feedback, self.job.history), before)
+        self.assertEqual(failed['stderr_causes'], [
+            ['sqlite3.OperationalError: near "notnull": syntax error', ['tests/test_migration.py:65']],
+            ['sqlite3.OperationalError: no such table: contacts_v2',
+             ['tests/test_migration.py:162', 'tests/test_migration.py:133']]])
+        full_files, edits = jobs.plan_schema_for_messages(messages)['anyOf']
+        self.assertEqual(full_files['properties']['edits']['maxItems'], 0)
+        self.assertEqual(edits['properties']['files']['maxItems'], 0)
+
+    def test_ordinary_mixed_disjoint_plan_schema_is_retained(self):
+        full_files, edits = jobs.plan_schema_for_messages(self.job.context())['anyOf']
+        self.assertEqual(full_files['properties']['edits']['maxItems'], 32)
+        self.assertEqual(edits['properties']['files']['maxItems'], 32)
+
+    def test_unbound_traceback_retains_raw_failure_excerpt(self):
+        independent = json.loads((EVIDENCE / 'independent-python-checks.json').read_text())
+        result = self.relocate_traceback(next(row['result'] for row in independent['checks']
+                      if row['profile'] == 'python_test' and row['path'] == 'tests'))
+        result['stderr'] = result['stderr'].replace('/tests/test_migration.py', '/unadmitted.py')
+        self.job.feedback = [{**copy.deepcopy(result), 'profile': 'python_test', 'path': 'tests'}
+                             if row['profile'] == 'python_test' else row for row in self.job.feedback]
+        context = self.assert_complete(self.job.context())
+        failed = next(row for row in context['last_feedback'] if row['profile'] == 'python_test')
+        self.assertFalse(failed['ok'])
+        self.assertNotIn('stderr_causes', failed)
+        self.assertIn('stderr', failed)
+        self.assertEqual(failed['stderr_sha256'], hashlib.sha256(result['stderr'].encode()).hexdigest())
 
     def test_independent_critic_full_source_contracts_fingerprint_and_freshness(self):
         messages = self.job.review_messages()

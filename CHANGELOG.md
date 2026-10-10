@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Preserve compact repair input after a rejected plan, keeping its exact error and previous checks. After a duplicate path refusal, constrain the next model plan to files or edits. Show bounded source-bound Python traceback causes and locations instead of losing them in log excerpts; retain complete raw output, hashes, failure state and existing limits.
+
 - Add a final complete-source framing fallback for oversized Node/Python actor and static-review input. Preserve source/request hashes and host authority, retain full check/proof/prerequisite records, and omit only recognized Rust-specific prerequisites from the Node/Python model view. Keep the Rust prompt, budgets and oversized-input refusal; native Medium efficacy remains a separate check.
 
 - Remove absolute executable path length from the final actor fallback by reporting the same host-selected tool availability. Retain complete host paths in generation provenance; preserve full sources, request, other prerequisites, history, runtime selection and unchanged context margin checks.

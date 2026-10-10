@@ -17,6 +17,7 @@ from developer_review import (build_review_messages, review_schema, validate_rev
 from developer_data import DataError
 from developer_context import (framed_context, decode_context, context_size,
                                CONTEXT_FRAME_INSTRUCTION)
+from developer_python_diagnostics import python_traceback_summary
 
 MAX_ROUNDS = 12
 GENERATION_LIMIT_S = 420
@@ -699,9 +700,14 @@ def plan_schema_for_messages(messages):
         creation['properties']['files']['items']['properties']['content']['minLength'] = 1
         creation['properties']['edits']['maxItems'] = 0
         return creation
+    duplicate_representation = (isinstance(feedback, list) and any(
+        isinstance(row, dict) and row.get('reason') == 'invalid_plan'
+        and isinstance(row.get('plan_error'), dict)
+        and row['plan_error'].get('reason') == 'duplicate_path' for row in feedback))
     if (context.get('task_phase') != 'repair' or not isinstance(feedback, list)
-            or not any(isinstance(row, dict) and isinstance(row.get('profile'), str)
-                       and row['profile'] in PROFILES and row.get('ok') is False for row in feedback)):
+            or not (duplicate_representation or any(
+                isinstance(row, dict) and isinstance(row.get('profile'), str)
+                and row['profile'] in PROFILES and row.get('ok') is False for row in feedback))):
         return schema
     full_files, edits = copy.deepcopy(schema), copy.deepcopy(schema)
     full_files['properties']['files']['minItems'] = 1
@@ -709,6 +715,12 @@ def plan_schema_for_messages(messages):
         return full_files
     edits['required'].append('edits')
     edits['properties']['edits']['minItems'] = 1
+    if duplicate_representation:
+        # A rejected collision between files/edits made no source changes.
+        # The next attempt chooses one representation for the entire batch;
+        # ordinary valid mixed batches retain their established schema.
+        full_files['properties']['edits']['maxItems'] = 0
+        edits['properties']['files']['maxItems'] = 0
     # The grammar converter cannot combine properties and anyOf in one node.
     # Complete object branches keep every original bound and required field.
     return {'anyOf': [full_files, edits]}
@@ -1422,6 +1434,25 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 compact['prerequisites']['sdk_available'] = bool(sdk)
                 del compact['prerequisites']['sdk']
             compact['prerequisites'] = non_rust_context_prerequisites(compact['prerequisites'])
+            for original, row in zip(self.feedback, compact['last_feedback']):
+                if (original.get('profile') not in ('python_test', 'python_check')
+                        or original.get('ok') is not False or 'stderr_same_as_sha256' in row):
+                    continue
+                summary = python_traceback_summary(str(original.get('stderr', '')), self.workspace.root)
+                locations = [location for error in summary['errors'] for location in error['locations']]
+                # Only ordinary tracebacks referring to the admitted source
+                # become cause projections. Unknown formats retain raw excerpts.
+                if summary['fallback'] or not locations or any(not error['locations'] for error in summary['errors']) or any(
+                        location.rsplit(':', 1)[0] not in snapshot or
+                        int(location.rsplit(':', 1)[1]) > len(snapshot[location.rsplit(':', 1)[0]].splitlines())
+                        for location in locations):
+                    continue
+                row.pop('stderr', None)
+                row.pop('stderr_omitted_bytes', None)
+                row['stderr_causes'] = [[error['exception'], error['locations']] for error in summary['errors']]
+                row['stderr_tracebacks'] = summary['parsed']
+                row['stderr_omitted_causes'] = summary['omitted']
+                row['stderr_raw_bytes'] = summary['raw_bytes']
             if self.contract['runtime'] == 'node':
                 compact['prerequisites']['frontend_preview'] = COMPACT_NODE_PREVIEW_SPEC
             if self.migration_binding is not None:
@@ -1445,12 +1476,15 @@ This immutable prepared tool contains no game logic or application tests.'''}
                             'candidate_user_version': proof['candidate']['user_version'],
                             'tables_ref': proof['tables_ref'],
                             'append_columns': proof['append_columns']}
-            if failed and not concern and all('profile' in item for item in self.feedback):
+            if failed and not concern and all('profile' in item or
+                    item.get('reason') == 'invalid_plan' for item in self.feedback):
                 # This generic check-only directive repeats rules already in
                 # the concise system contract. Special edit/source/review
                 # diagnoses keep their full specific current_task unchanged.
                 compact['current_task'] = ('Repair last_feedback failures with source changes; compare fixtures '
                     'to request. Preserve correct behavior/tests/unrelated files.')
+                if any(item.get('reason') == 'invalid_plan' for item in self.feedback):
+                    compact['current_task'] = ('Repair failed checks and plan_error; preserve behavior/tests/unrelated files.')
             messages = [{'role': 'system', 'content':
                          COMPACT_NON_RUST_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION},
                         {'role': 'user', 'content': framed_context(compact)}]

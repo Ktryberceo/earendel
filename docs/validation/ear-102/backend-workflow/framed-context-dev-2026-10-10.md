@@ -96,3 +96,53 @@ previous native output; six original sources/assertions remain protected.
 [prospective campaign](../../../../output/ear-102/framed-context-dev-2026-10-10/native-retry/campaign.json)
 and [actual identity](../../../../output/ear-102/framed-context-dev-2026-10-10/native-retry/identity.json).
 No terminal/new-test PASS/final promotion is claimed at dispatch.
+
+## Actual terminal and correction checkpoint
+
+The exact native identity ended failed `project_context_too_large`, not a
+generation timeout. First generation175.967s removes only unused `import re`
+from the test file (6570→6560bytes); all eight helpers/tests/assertions remain
+AST-identical. Actual python_test discovers8:5PASS/3OperationalError at65/133/162.
+Node9/9 and three syntax checks pass; physical SQL staging passes but is not
+promoted. Second generation297.270s is rejected before writes for
+`edits[0].path: duplicate_path`; its next input exceeds the unchanged guard.
+
+Authenticated7537B incomplete ZIP SHA069cb810 contains all seven exact current
+sources and the host report. Native failure notice/archive/link/composer recovery
+are visible. Selected copied data remains v1/generation3/three rows, original
+SHA1c1a775f; previousv2 retained, no migration promotion. All1739 sealed app files
+remain unchanged with deep-strict0; its three preexisting sealed stdlib bytecode
+files remain unchanged and no bytecode was added.
+
+[Terminal freeze](../../../../output/ear-102/framed-context-dev-2026-10-10/native-retry/terminal-freeze/manifest.json),
+[actual history](../../../../output/ear-102/framed-context-dev-2026-10-10/native-retry/terminal-freeze/history.json),
+[independent source/assertion audit](../../../../output/ear-102/framed-context-dev-2026-10-10/independent-acceptance-audit/terminal-report.md).
+
+The independent context audit identifies a532B increase after invalid_plan:
+126B feedback plus406B repeated generic directive. The correction preserves
+checks and exact structured plan_error while retaining compact instructions.
+Only after duplicate_path refusal does the next sampling schema require either
+files or edits; normal disjoint mixed batches remain supported and the host
+validator/write admission are unchanged.
+
+A new bounded pure-data Python diagnostic parser groups identical terminal
+exception text and retains every distinct source-relative line. The final actor
+fallback uses only recognized ordinary failed tracebacks within admitted source
+line bounds; unknown/unbound/ambiguous formats keep raw excerpts. Raw SHA, raw
+byte count, traceback count and omitted cause count remain explicit; complete
+raw checks/history stay unchanged. No parser output establishes PASS.
+
+Dry rendering against the actual owned20,100B seven-source project/request859B
+measures27,406B before rejection (242B margin),27,481B after rejection (167B
+margin). All three actual locations/two causes are present, omitted0. Full source
+bytes/request/data state remain unchanged; no SQL/inference/source repair occurs.
+[Accounting](../../../../output/ear-102/framed-context-dev-2026-10-10/context-repair-accounting.json).
+
+Final targeted59/59 in4.067s; jobs62/62 in22.758s using configuredHOST Python.
+Independent parser13/13 also passes. New suite discovery706; full frozen
+HOST/bundled qualification and new native efficacy remain pending. Prior system
+Python3.9 invocation fails27 async tests due missing asyncio.timeout, preserved
+at /private/tmp/ear102-plan-feedback-jobs-tests.log; configuredHOST passes.
+Two copied-traceback fixture lookups originally lacked current root binding;
+only fixture path prefixes are now relocated, leaving frozen raw evidence and
+generated sources unchanged. No model/settings/budget/assertion relaxation.
