@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Keep complete repair context after an unchanged-source refusal by compacting repeated generic instructions. Preserve the exact refusal, failed checks, all source/request bytes, meaningful-test requirements and existing context/job limits; specific edit and review diagnoses retain their advice.
+
 - Retain a job's observed file/edit collision through later valid-but-failing repair rounds. Keep its exclusive representation grammar in compact contexts and the missing-edit fallback, while preserving ordinary mixed plans, original diagnostics, all checks and execution limits.
 
 - Deduplicate equivalent Node/Python test selections by their resolved command inputs. A single-file default suite shares one execution with the same explicit file; a multi-file suite remains distinct. Preserve failed checks, full raw outputs and execution authority; record check paths in new job histories for reproducible diagnosis.

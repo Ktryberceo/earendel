@@ -1488,14 +1488,22 @@ This immutable prepared tool contains no game logic or application tests.'''}
                             'tables_ref': proof['tables_ref'],
                             'append_columns': proof['append_columns']}
             if failed and not concern and all('profile' in item or
-                    item.get('reason') == 'invalid_plan' for item in self.feedback):
-                # This generic check-only directive repeats rules already in
+                    item.get('reason') in ('invalid_plan', 'source_change_required')
+                    for item in self.feedback):
+                # This generic repair directive repeats rules already in
                 # the concise system contract. Special edit/source/review
                 # diagnoses keep their full specific current_task unchanged.
                 compact['current_task'] = ('Repair last_feedback failures with source changes; compare fixtures '
                     'to request. Preserve correct behavior/tests/unrelated files.')
                 if any(item.get('reason') == 'invalid_plan' for item in self.feedback):
                     compact['current_task'] = ('Repair failed checks and plan_error; preserve behavior/tests/unrelated files.')
+                if any(item.get('reason') == 'source_change_required' for item in self.feedback):
+                    # An unchanged repair has no edit-location advice to retain.
+                    # Keep its failure and every check in feedback; reduce only
+                    # repeated prose, never sources, diagnostics or the guard.
+                    compact['current_task'] = ('Checks remain failed; submit an actual source repair addressing '
+                        'observed errors and any plan_error. Compare fixtures to request; '
+                        'preserve correct behavior, meaningful tests and unrelated files.')
             messages = [{'role': 'system', 'content':
                          COMPACT_NON_RUST_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION},
                         {'role': 'user', 'content': framed_context(compact)}]

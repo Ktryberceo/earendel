@@ -274,6 +274,57 @@ class LargeActualContextTests(unittest.TestCase):
         self.assertEqual(failed[0]['path'], 'tests')
         self.assertEqual((self.job.feedback, self.job.history), before)
 
+    def test_actual_unchanged_repair_keeps_errors_and_complete_source_in_budget(self):
+        terminal = ROOT / 'output/ear-102/persistent-collision-dev-2026-10-10/native-retry/terminal-freeze'
+        campaign = json.loads((terminal / 'campaign-before.json').read_text())
+        self.source = {path.relative_to(terminal / 'sources').as_posix(): path.read_text()
+                       for path in (terminal / 'sources').rglob('*') if path.is_file()}
+        for path, text in self.source.items():
+            self.workspace.write_file(path, text)
+        self.job.contract = campaign['contract']
+        receipt = campaign['copied_data_receipt']
+        self.binding = {key: copy.deepcopy(receipt[key]) for key in
+                        ('data_id', 'generation', 'original_sha256')}
+        self.binding['current'] = copy.deepcopy(receipt['current']['metadata'])
+        self.job.migration_binding = self.binding
+        self.workspace.data_store.return_value.inspect.return_value = copy.deepcopy(self.binding)
+        history = json.loads((terminal / 'history.json').read_text())['history']
+        self.job.history = copy.deepcopy(history[:-1])
+        prerequisites = next(row['host_context_prerequisites'] for row in reversed(history)
+                             if row.get('phase') == 'generation')
+        self.workspace.prerequisites = Mock(return_value=copy.deepcopy(prerequisites))
+        self.job.feedback = [self.relocate_traceback({key: copy.deepcopy(value)
+                             for key, value in row.items() if key not in ('step', 'phase')})
+                             for row in history if row.get('step') == 3 and row['phase'] == 'check']
+        self.job.feedback.append({'ok': False, 'reason': 'source_change_required'})
+        self.campaign = campaign
+        before = copy.deepcopy((self.job.feedback, self.job.history, self.binding))
+        messages = self.job.context()
+        context = self.assert_complete(messages)
+        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(messages), 128)
+        self.assertEqual(context['sqlite_migration']['selected_data'], self.binding)
+        self.assertIs(context['repair_representation_xor'], True)
+        self.assertIn('actual source repair', context['current_task'])
+        self.assertIn('meaningful tests', context['current_task'])
+        self.assertEqual(context['last_feedback'][-1],
+                         {**self.job.feedback[-1], 'stdout': '', 'stderr': ''})
+        failed = next(row for row in context['last_feedback'] if row.get('profile') == 'python_test')
+        self.assertFalse(failed['ok'])
+        self.assertEqual(failed['stderr_omitted_causes'], 0)
+        self.assertEqual(failed['stderr_causes'], [
+            ['sqlite3.OperationalError: near "notnull": syntax error', ['tests/test_migration.py:65']]])
+        self.assertEqual(context['last_feedback_success_defaults'], jobs.SUCCESS_FEEDBACK_DEFAULTS)
+        self.assertEqual([(row.get('profile'), row.get('path'),
+                           row.get('ok', context['last_feedback_success_defaults']['ok']))
+                          for row in context['last_feedback']],
+                         [(row.get('profile'), row.get('path'), row['ok'])
+                          for row in self.job.feedback])
+        self.assertEqual((self.job.feedback, self.job.history, self.binding), before)
+        # A different source diagnosis still needs its own exact repair advice.
+        self.job.feedback[-1] = {'ok': False, 'reason': 'edit_source_overlap'}
+        with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
+            self.job.context()
+
     def test_independent_critic_full_source_contracts_fingerprint_and_freshness(self):
         messages = self.job.review_messages()
         context = self.assert_complete(messages)
