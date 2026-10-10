@@ -119,7 +119,11 @@ local API integration when requested, no invented successful responses.
 Include actual tests for the requested behavior. The host runs mandatory build
 and tests after every source change even when you omit checks. Use finish:true
 when you have supplied the complete requested project; failed tests trigger
-correction. Rust unit tests belong in main.rs under #[cfg(test)] mod tests { use super::*; ... };
+correction. Before changing application logic, compare expected/actual results
+and the test fixture with the requested behavior. Repair incoherent fixtures or
+assertions while preserving correct behavior and meaningful assertions. Never
+delete or ignore tests, or claim PASS without actual verification.
+Rust unit tests belong in main.rs under #[cfg(test)] mod tests { use super::*; ... };
 Keep module declarations, API imports and application implementations available
 in both normal builds and --test builds; do not gate shared APIs with #[cfg(not(test))].
 Each behavior test must assert expected observable state or output. Callback
@@ -142,6 +146,15 @@ def _invalid_plan(field, reason, **metadata):
     """Only validator-owned field names, reasons and constant bounds are exposed."""
     error = ValueError('invalid_plan')
     error.plan_error = {'field': field, 'reason': reason, **metadata}
+    return error
+
+
+def _literal_edit_error(reason, index, path, occurrences):
+    """After hash/path admission, report only bounded literal-match diagnostics."""
+    error = ValueError(reason)
+    error.plan_error = {'field': f'edits[{index}].old', 'reason': reason,
+        'path': path, 'edit_index': index, 'literal_occurrences': occurrences,
+        'count_capped_at': 2, 'source_version_matches': True}
     return error
 
 
@@ -292,9 +305,9 @@ def apply_plan_changes(workspace, plan, support=None, require_source_change=Fals
             for index, item in edits:
                 offset = source.find(item['old'])
                 if offset < 0:
-                    raise ValueError('edit_source_missing')
+                    raise _literal_edit_error('edit_source_missing', index, path, 0)
                 if source.find(item['old'], offset + 1) >= 0:
-                    raise ValueError('edit_source_ambiguous')
+                    raise _literal_edit_error('edit_source_ambiguous', index, path, 2)
                 intervals.append((offset, offset + len(item['old']), item['new'], index))
             intervals.sort(key=lambda interval: interval[0])
             for left, right in zip(intervals, intervals[1:]):
@@ -516,6 +529,8 @@ def plan_schema_for_messages(messages):
         return PLAN_SCHEMA
     full_files, edits = copy.deepcopy(PLAN_SCHEMA), copy.deepcopy(PLAN_SCHEMA)
     full_files['properties']['files']['minItems'] = 1
+    if context.get('repair_strategy') == 'complete_files_after_repeated_missing_edit':
+        return full_files
     edits['required'].append('edits')
     edits['properties']['edits']['minItems'] = 1
     # The grammar converter cannot combine properties and anyOf in one node.
@@ -741,6 +756,23 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     raise ValueError('host_support_changed')
                 continue
             snapshot[path] = self.workspace.read_file(path)
+        # Only this job's observed consecutive source failures count. A resume
+        # receipt supplies feedback, not a fabricated history of rejected edits.
+        missing_streak = 0
+        for row in reversed(self.history):
+            if row.get('phase') == 'generation':
+                continue
+            if (row.get('phase') == 'source' and row.get('ok') is False
+                    and row.get('reason') == 'edit_source_missing'):
+                missing_streak += 1
+            else:
+                break
+        mandatory_profiles = {check['profile'] for check in self.mandatory_checks()}
+        strategy = ({'repair_strategy': 'complete_files_after_repeated_missing_edit'}
+                    if missing_streak >= 2 and snapshot and
+                       any(isinstance(row.get('profile'), str) and
+                           row['profile'] in mandatory_profiles and row.get('ok') is False
+                           for row in self.feedback) else {})
         rust = self.contract['runtime'] == 'rust'
         # Documentation for the first generation only: never a workspace seed,
         # application source, receipt field or substitute for application tests.
@@ -799,17 +831,30 @@ This immutable prepared tool contains no game logic or application tests.'''}
                           'combine the containing block and its '
                           'inner fragments into ONE edit of the original block with all changes, '
                           'or supply the complete repaired file. ' + action)
-            # Failed attempts previously opened with the original creation brief
-            # and buried diagnostics/API after the full source. Preserve every
-            # source byte, but put the current repair task and observed failures
-            # before it, and repeat only the task instruction at the end.
-            context = json.dumps({'iteration': 1 + max((row.get('step', 0) for row in self.history), default=0),
-                'task_phase': 'repair' if failed else 'implement' if not feedback else 'verify',
-                'required_action': action, 'compiler_errors': compiler_errors, 'last_feedback': feedback,
-                'host_support': self.support, **example, 'prerequisites': self.workspace.prerequisites(),
+            if any(item.get('reason') in ('edit_source_missing', 'edit_source_ambiguous') for item in feedback):
+                action = ('The reported edit old literal does not match exactly once in the '
+                          'current admitted source, despite a matching source version. Copy '
+                          'an exact unique literal from the current source snapshot, including '
+                          'braces and whitespace, or supply the complete repaired file. '
+                          'Do not reuse a fragment from an earlier or predicted source. ' + action)
+            if strategy:
+                action = action.replace('Prefer exact small edits; do not repeat', 'Do not repeat')
+                action = ('Repeated missing-literal edits made no source progress. Supply the '
+                          'complete current application file with the actual repair in files; '
+                          'do not repeat an edit with a nonexistent old literal. ' + action)
+            if failed:
+                action += (' Compare expected/actual results and fixtures with the requested '
+                           'behavior before changing logic; preserve correct behavior and meaningful tests.')
+            # Keep the unchanged project as a stable prefix for local inference.
+            # Preserve every source byte; current errors and task remain recent.
+            context = json.dumps({'host_support': self.support, **example,
+                'prerequisites': self.workspace.prerequisites(),
                 'request': self.contract['request'], 'runtime': self.contract['runtime'],
                 'role': self.contract['role'], 'source': snapshot,
                 'source_sha256': {path: hashlib.sha256(text.encode()).hexdigest() for path, text in snapshot.items()},
+                'iteration': 1 + max((row.get('step', 0) for row in self.history), default=0),
+                'task_phase': 'repair' if failed else 'implement' if not feedback else 'verify', **strategy,
+                'required_action': action, 'compiler_errors': compiler_errors, 'last_feedback': feedback,
                 'current_task': action}, ensure_ascii=False)
             messages = [{'role': 'system', 'content': INSTRUCTION}, {'role': 'user', 'content': context}]
             if len(json.dumps(messages, ensure_ascii=False).encode()) <= CONTEXT_BYTES:

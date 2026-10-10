@@ -397,12 +397,50 @@ fn main() -> Result<(), String> {
             self.assertEqual(context['request'], job.contract['request'])
             self.assertIn('unresolved_function', context['last_feedback'][0]['stderr'])
             keys = list(context)
-            self.assertLess(keys.index('last_feedback'), keys.index('source'))
+            self.assertLess(keys.index('source'), keys.index('last_feedback'))
             self.assertLess(keys.index('host_support'), keys.index('source'))
             job.feedback = [{'profile': 'rust_build', 'ok': True}]
             self.assertEqual(json.loads(job.context()[1]['content'])['task_phase'], 'verify')
 
-    async def test_real_warning_heavy_compiler_errors_all_precede_cropped_raw_and_source(self):
+    def test_unchanged_project_prefix_precedes_changing_iteration_and_complete_repair_feedback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            source = '// caffè 🌍\nfn main(){missing();}'
+            workspace.write_file('main.rs', source)
+            job = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture')
+            check = {'profile': 'rust_build', 'ok': False,
+                     'stderr': 'error[E0425]: cannot find function `missing` in this scope\n --> main.rs:2:11\n'}
+            job.feedback = [check]
+            job.history = [{'step': 1, 'phase': 'check', 'ok': False}]
+            first = job.context()
+            initial = json.loads(first[1]['content'])
+            job.feedback += [{'ok': False, 'reason': 'edit_source_missing'}]
+            job.history += [{'step': 2, 'phase': 'generation'},
+                            {'step': 2, 'phase': 'source', 'ok': False, 'reason': 'edit_source_missing'}]
+            second = job.context()
+            current = json.loads(second[1]['content'])
+            stable = ['host_support', 'prerequisites', 'request', 'runtime', 'role', 'source', 'source_sha256']
+            dynamic = ['iteration', 'task_phase', 'required_action', 'compiler_errors', 'last_feedback', 'current_task']
+            self.assertEqual(list(current), stable + dynamic)
+            for field in stable:
+                self.assertEqual(current[field], initial[field])
+            self.assertEqual(first[1]['content'].split('"iteration":', 1)[0],
+                             second[1]['content'].split('"iteration":', 1)[0])
+            self.assertEqual((initial['iteration'], current['iteration']), (2, 3))
+            self.assertEqual(current['source'], {'main.rs': source})
+            self.assertEqual(current['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
+            self.assertEqual(current['compiler_errors'], initial['compiler_errors'])
+            self.assertEqual(current['last_feedback'][0], initial['last_feedback'][0])
+            self.assertEqual(current['last_feedback'][-1]['reason'], 'edit_source_missing')
+            self.assertEqual(current['current_task'], current['required_action'])
+            legacy_order = ['iteration', 'task_phase', 'required_action', 'compiler_errors', 'last_feedback'] + stable + ['current_task']
+            reordered = json.dumps({field: current[field] for field in legacy_order}, ensure_ascii=False)
+            self.assertEqual(json.loads(reordered), current)
+            self.assertEqual(len(reordered.encode()), len(second[1]['content'].encode()))
+            self.assertLessEqual(len(json.dumps(second, ensure_ascii=False).encode()), CONTEXT_BYTES)
+            self.assertEqual(set(plan_schema_for_messages(second)), {'anyOf'})
+
+    async def test_real_warning_heavy_compiler_errors_follow_full_source_and_precede_cropped_raw(self):
         source = ('fn main(){\n' + ''.join(f'let _v{i} = (1);\n' for i in range(16))
                   + ''.join(f'unknown_{i}();\n' for i in range(16))
                   + '}\n#[cfg(test)] mod tests { #[test] fn bad(){ test_only_unknown(); } }\n'
@@ -446,7 +484,7 @@ fn main() -> Result<(), String> {
             self.assertLess(len(json.dumps(messages, ensure_ascii=False).encode()), CONTEXT_BYTES)
             keys = list(context)
             self.assertLess(keys.index('compiler_errors'), keys.index('last_feedback'))
-            self.assertLess(keys.index('compiler_errors'), keys.index('source'))
+            self.assertLess(keys.index('source'), keys.index('compiler_errors'))
             self.assertTrue(any(row.get('stderr_omitted_bytes', 0) for row in context['last_feedback']))
             for original, excerpt in zip(actual, context['last_feedback']):
                 self.assertEqual(excerpt['stderr_sha256'], hashlib.sha256(original['stderr'].encode()).hexdigest())
@@ -732,6 +770,88 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 self.assertLess(len(json.dumps(detail)), 256)
                 self.assertNotIn(private, str(caught.exception) + json.dumps(caught.exception.__dict__))
 
+    def test_complete_file_strategy_requires_job_streak_and_actual_failed_mandatory_check(self):
+        baseline = json.loads(json.dumps(PLAN_SCHEMA))
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('main.rs', 'fn main() { broken(); }')
+            job = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture')
+            job.feedback = [{'profile': 'rust_build', 'ok': False}]
+            failure = lambda step: {'step': step, 'phase': 'source', 'ok': False,
+                                    'reason': 'edit_source_missing'}
+            generation = lambda step: {'step': step, 'phase': 'generation', 'metrics': {}}
+            job.history = [generation(1), failure(1), generation(2)]
+            self.assertNotIn('repair_strategy', json.loads(job.context()[1]['content']))
+            self.assertEqual(set(plan_schema_for_messages(job.context())), {'anyOf'})
+            job.history += [failure(2), generation(3)]
+            repeated = list(job.history)
+            messages = job.context()
+            context = json.loads(messages[1]['content'])
+            self.assertEqual(context['repair_strategy'], 'complete_files_after_repeated_missing_edit')
+            schema = plan_schema_for_messages(messages)
+            expected = json.loads(json.dumps(PLAN_SCHEMA))
+            expected['properties']['files']['minItems'] = 1
+            self.assertEqual(schema, expected)
+            self.assertEqual(PLAN_SCHEMA, baseline)
+            self.assertIn('meaningful assertions', INSTRUCTION)
+            self.assertIn('Never\ndelete or ignore tests', INSTRUCTION)
+            # A real check (failed or passed), another source failure, a plan
+            # failure, or a successful write breaks this job's consecutive streak.
+            for intervening in ({'phase': 'check', 'ok': False}, {'phase': 'check', 'ok': True},
+                                {'phase': 'source', 'ok': True},
+                                {'phase': 'source', 'ok': False, 'reason': 'edit_source_ambiguous'},
+                                {'phase': 'plan', 'ok': False, 'reason': 'invalid_plan'}):
+                with self.subTest(intervening=intervening):
+                    job.history = repeated + [intervening, generation(4), failure(4)]
+                    reset = job.context()
+                    self.assertNotIn('repair_strategy', json.loads(reset[1]['content']))
+                    self.assertEqual(set(plan_schema_for_messages(reset)), {'anyOf'})
+            job.history = repeated
+            for feedback in ([], [{'profile': 'rust_build', 'ok': True}],
+                             [{'ok': False, 'reason': 'edit_source_missing'}],
+                             [{'profile': 'rust_build', 'ok': 0}]):
+                with self.subTest(feedback=feedback):
+                    job.feedback = feedback
+                    self.assertNotIn('repair_strategy', json.loads(job.context()[1]['content']))
+                    self.assertIs(plan_schema_for_messages(job.context()), PLAN_SCHEMA)
+            job.feedback = [{'profile': 'node_check', 'ok': False}]
+            self.assertNotIn('repair_strategy', json.loads(job.context()[1]['content']))
+            # Resuming with a failed receipt does not fabricate source-failure history.
+            job.feedback = [{'profile': 'rust_build', 'ok': False},
+                            {'ok': False, 'reason': 'edit_source_missing'}]
+            job.history = []
+            self.assertNotIn('repair_strategy', json.loads(job.context()[1]['content']))
+            self.assertEqual(set(plan_schema_for_messages(job.context())), {'anyOf'})
+            # Even a strategy-bearing context cannot narrow baseline cases without
+            # current source, failed actual checks and the repair task phase.
+            for changes in ({'source': {}}, {'last_feedback': [{'ok': False, 'reason': 'edit_source_missing'}]},
+                            {'last_feedback': [{'profile': 'rust_build', 'ok': True}]},
+                            {'task_phase': 'verify'}):
+                altered = [messages[0], {'role': 'user', 'content': json.dumps({**context, **changes})}]
+                self.assertIs(plan_schema_for_messages(altered), PLAN_SCHEMA)
+
+    async def test_complete_file_strategy_is_sent_to_owned_transport_without_changing_model_options(self):
+        from test_developer_transport import server_for, wire, body_for_plan, MODEL, PLAN
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('main.rs', 'fn main(){missing();}')
+            job = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, MODEL)
+            job.feedback = [{'profile': 'rust_build', 'ok': False}]
+            job.history = [{'step': 1, 'phase': 'source', 'ok': False, 'reason': 'edit_source_missing'},
+                           {'step': 2, 'phase': 'generation'},
+                           {'step': 2, 'phase': 'source', 'ok': False, 'reason': 'edit_source_missing'}]
+            messages = job.context()
+            async with server_for(wire(body_for_plan())) as (port, received, closed, connected):
+                plan, metrics = await generate_plan(MODEL, messages, port=port, timeout=2)
+            self.assertEqual(plan, PLAN)
+            request = received[0][1]
+            expected = json.loads(json.dumps(PLAN_SCHEMA))
+            expected['properties']['files']['minItems'] = 1
+            self.assertEqual(request['format'], expected)
+            self.assertEqual(request['messages'], messages)
+            self.assertEqual(request['model'], MODEL)
+            self.assertEqual(request['options'], {'temperature': 0, 'num_ctx': 32768})
+
     def test_valid_plan_boundaries_and_explicit_container_instruction_remain_unchanged(self):
         cases = [self.plan(files=[{'path': str(i), 'content': ''} for i in range(32)]),
                  {**self.plan(), 'summary': 'x' * 2000,
@@ -940,10 +1060,51 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory) / 'project')
             workspace.write_file('main.rs', 'aaa')
-            for old, reason in (('aa', 'edit_source_ambiguous'), ('absent', 'edit_source_missing')):
-                with self.subTest(old=old), self.assertRaisesRegex(ValueError, reason):
+            for old, reason, count in (('aa', 'edit_source_ambiguous', 2), ('absent', 'edit_source_missing', 0)):
+                with self.subTest(old=old), self.assertRaisesRegex(ValueError, reason) as caught:
                     apply_plan_changes(workspace, self.plan([self.edit('main.rs', 'aaa', old, 'new')]))
+                self.assertEqual(caught.exception.plan_error, {'field': 'edits[0].old', 'reason': reason,
+                    'path': 'main.rs', 'edit_index': 0, 'literal_occurrences': count,
+                    'count_capped_at': 2, 'source_version_matches': True})
                 self.assertEqual(workspace.read_file('main.rs'), 'aaa')
+
+    def test_literal_failure_reports_global_index_without_contents_and_changes_no_batch_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            private = 'PRIVATE_CURRENT_SOURCE'
+            source = '🌍 ' + private + ' abcdef ' + 'aa ' * 20
+            workspace.write_file('main.rs', source)
+            workspace.write_file('other.rs', 'other original')
+            before = {str(path.relative_to(workspace.root)): hashlib.sha256(path.read_bytes()).hexdigest()
+                      for path in workspace.root.rglob('*') if path.is_file()}
+            for old, reason, count in (('PRIVATE_MISSING_OLD', 'edit_source_missing', 0),
+                                      ('aa', 'edit_source_ambiguous', 2)):
+                edits = [self.edit('other.rs', 'other original', 'original', 'changed'),
+                         self.edit('main.rs', source, 'abcdef', 'changed'),
+                         self.edit('main.rs', source, old, 'PRIVATE_NEW_CONTENT')]
+                with self.subTest(reason=reason), patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
+                    with self.assertRaisesRegex(ValueError, '^' + reason + '$') as caught:
+                        apply_plan_changes(workspace, self.plan(edits,
+                            [{'path': 'new.rs', 'content': 'PRIVATE_NEW_FILE'}]))
+                    write.assert_not_called()
+                self.assertEqual(caught.exception.plan_error, {'field': 'edits[2].old', 'reason': reason,
+                    'path': 'main.rs', 'edit_index': 2, 'literal_occurrences': count,
+                    'count_capped_at': 2, 'source_version_matches': True})
+                metadata = json.dumps(caught.exception.__dict__)
+                self.assertLess(len(metadata.encode()), 512)
+                for hidden in (private, source, 'PRIVATE_MISSING_OLD', 'PRIVATE_NEW_CONTENT',
+                               'PRIVATE_NEW_FILE', edits[2]['before_sha256']):
+                    self.assertNotIn(hidden, metadata)
+                after = {str(path.relative_to(workspace.root)): hashlib.sha256(path.read_bytes()).hexdigest()
+                         for path in workspace.root.rglob('*') if path.is_file()}
+                self.assertEqual(after, before)
+            stale = {**self.edit('main.rs', source, 'PRIVATE_MISSING_OLD', 'new'),
+                     'before_sha256': '0' * 64}
+            with self.assertRaisesRegex(ValueError, 'edit_version_mismatch') as caught:
+                apply_plan_changes(workspace, self.plan([stale]))
+            self.assertFalse(hasattr(caught.exception, 'plan_error'))
+            workspace.rollback_file('main.rs')
+            self.assertNotIn('main.rs', [row['path'] for row in workspace.list_files()])
 
     def test_invalid_second_edit_changes_no_files_including_new_full_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1078,6 +1239,83 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(row['ok'] == ok for row in checks))
             with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
                 self.assertIn('build/Progetto.app/Contents/MacOS/Progetto', archive.namelist())
+
+    async def test_real_syntax_failure_repeated_missing_literals_require_complete_repair(self):
+        private = 'PRIVATE_CURRENT_SOURCE'
+        block = 'fn value()->i32 { 3 }\n}\nfn main() {}'
+        repaired = 'fn value()->i32 { 3 }\nfn main() {}'
+        source = '// ' + private + '\n' + block + '\n#[test] fn actual_value(){assert_eq!(value(),3);}'
+        contexts = []
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            async def generator(model, messages, timeout):
+                context = json.loads(messages[1]['content'])
+                contexts.append(context)
+                turn = len(contexts)
+                if turn == 1:
+                    return self.plan(files=[{'path': 'main.rs', 'content': source}]), {}
+                self.assertEqual(context['source']['main.rs'], source)
+                self.assertEqual(context['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
+                checks = [row for row in context['last_feedback'] if 'profile' in row]
+                self.assertEqual([row['profile'] for row in checks], ['rust_build', 'rust_test'])
+                self.assertTrue(all(row['ok'] is False for row in checks))
+                self.assertIn('unexpected closing delimiter', json.dumps(context['compiler_errors']))
+                self.assertNotIn('new.rs', context['source'])
+                if turn == 2:
+                    # Correct version, but imagined old fragment omits the extra brace.
+                    return self.plan([self.edit('main.rs', source, repaired, 'PRIVATE_NEW_CONTENT')],
+                                     [{'path': 'new.rs', 'content': 'must not be written'}]), {}
+                self.assertIn(turn, (3, 4))
+                self.assertEqual(checks, contexts[1]['last_feedback'])
+                reason, count = 'edit_source_missing', 0
+                rejected = context['last_feedback'][-1]
+                self.assertEqual(rejected['reason'], reason)
+                self.assertEqual(rejected['plan_error'], {'field': 'edits[0].old', 'reason': reason,
+                    'path': 'main.rs', 'edit_index': 0, 'literal_occurrences': count,
+                    'count_capped_at': 2, 'source_version_matches': True})
+                self.assertLess(len(json.dumps(rejected).encode()), 512)
+                for hidden in (private, 'PRIVATE_NEW_CONTENT', source, context['source_sha256']['main.rs']):
+                    self.assertNotIn(hidden, json.dumps(rejected))
+                self.assertIn('current source snapshot, including braces and whitespace', context['required_action'])
+                self.assertIn('exact unique literal', context['required_action'])
+                self.assertIn('complete repaired file', context['required_action'])
+                self.assertEqual(context['required_action'], context['current_task'])
+                if turn == 3:
+                    self.assertNotIn('repair_strategy', context)
+                    self.assertIn('anyOf', plan_schema_for_messages(messages))
+                    return self.plan([self.edit('main.rs', source, repaired, 'PRIVATE_NEW_CONTENT')]), {}
+                self.assertEqual(context['repair_strategy'], 'complete_files_after_repeated_missing_edit')
+                self.assertIn('complete current application file', context['required_action'])
+                self.assertNotIn('Prefer exact small edits', context['required_action'])
+                schema = plan_schema_for_messages(messages)
+                self.assertNotIn('anyOf', schema)
+                self.assertEqual(schema['properties']['files']['minItems'], 1)
+                unchanged = self.plan(files=[{'path': 'main.rs', 'content': source}])
+                with patch.object(workspace, 'write_file', wraps=workspace.write_file) as rejected_write:
+                    with self.assertRaisesRegex(ValueError, 'source_change_required'):
+                        apply_plan_changes(workspace, unchanged, require_source_change=True)
+                    rejected_write.assert_not_called()
+                return self.plan(files=[{'path': 'main.rs', 'content': source.replace(block, repaired)}]), {}
+            with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
+                result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
+                                            'fixture', generator=generator).run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(len(contexts), 4)
+            self.assertEqual(write.call_count, 2)
+            checked = [row for row in result['history'] if row['phase'] == 'check']
+            self.assertEqual([(row['step'], row['ok']) for row in checked],
+                             [(1, False), (1, False), (4, True), (4, True)])
+            rejected = [row for row in result['history'] if row['phase'] == 'source']
+            self.assertEqual([row['reason'] for row in rejected], ['edit_source_missing', 'edit_source_missing'])
+            for row, context in zip(rejected, contexts[2:]):
+                self.assertEqual(row['plan_error'], context['last_feedback'][-1]['plan_error'])
+            self.assertNotIn(private, json.dumps(rejected))
+            with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
+                self.assertEqual(archive.read('main.rs').decode(), source.replace(block, repaired))
+                self.assertIn('build/app', archive.namelist())
+                self.assertNotIn('new.rs', archive.namelist())
+            workspace.rollback_file('main.rs')
+            self.assertEqual(workspace.read_file('main.rs'), source)
 
     async def test_actual_failed_checks_overlap_precise_feedback_then_merged_repair_passes(self):
         private = 'PRIVATE_CONTAINING_BLOCK'
