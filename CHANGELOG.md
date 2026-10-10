@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Keep an explicit development request selected when it includes a secondary instruction to preserve a literal source file. Retain the full request/hash and reject leading negation, conflicting edits, discussion and cancellation; stop inherited follow-up authorization at a cancelled user ancestor.
+
 - Guide Node frontend work through small complete source batches, retaining the full requested behavior and meaningful tests before final verification. This does not change model settings or deadlines; native efficacy remains a separate gate.
 
 - Execute an imported/generated Node `server.mjs` handler on a retained, sandboxed host-owned listener and connect the native frontend preview to its actual API. Bound startup, requests, responses and lifetime; stop/reap the owned process on Stop or source/capability change. Preserve original project files and report missing runtime/backend prerequisites truthfully.

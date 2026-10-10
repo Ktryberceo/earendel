@@ -11,6 +11,7 @@ import developer_intent as developer
 
 SNAKE = 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop'
 
+F03 = "Continua a modificare il frontend Node del progetto chiamato progetto-054f3550e264. Conserva la rubrica funzionante, normalizeName, validazione, GET/POST reali, blocco doppio invio, valori dopo errore, retry e layout accessibile; non modificare server.mjs. Completa quanto manca: mostra Caricamento in corso durante GET iniziale e distingui errore da lista vuota. Aggiungi un filtro accessibile per nome o email, senza perdere i contatti quando si cancella il filtro; dopo un nuovo contatto aggiorna anche la lista filtrata. Ripara app.test.mjs mantenendo tutti gli assert e aggiungendo verifiche reali per caricamento e filtro: il retry attuale fallisce perché render usa document.createElement mentre il fake DOM del test non lo fornisce; nell'app il retry reale funziona. Prepara un ambiente DOM coerente nel test oppure rendi il rendering correttamente iniettabile, senza saltare test o sopprimere errori. Non installare dipendenze. Lavora in piccoli incrementi completi di uno o due file con finish:false finché manca una parte; mantieni il risultato completo richiesto e concludi con tutti i controlli effettivi riusciti e un archivio verificato."
 
 class DeveloperIntentTests(unittest.TestCase):
     def request(self, text, **fields):
@@ -104,6 +105,117 @@ class DeveloperIntentTests(unittest.TestCase):
                      'Crea un progetto Rust ma non metterlo sul desktop'):
             with self.subTest(text=text):
                 self.assertIsNone(self.request(text))
+
+    def test_observed_f03_secondary_constraint_preserves_original_contract_and_actual_route(self):
+        import importlib.util
+        import file_contract
+        import reasoning
+        self.assertEqual(hashlib.sha256(F03.encode()).hexdigest(),
+                         '6418c7993cf23a18026aae896fb7fee4e4c61c2c892cf7a41a9a4f2e3fc1d290')
+        body = {'user_message': F03}
+        result = developer.developer_request(body)
+        self.assertEqual(result['request'], F03)
+        self.assertEqual(result['request_sha256'], hashlib.sha256(F03.encode()).hexdigest())
+        self.assertEqual(result['project_slug'], 'progetto-054f3550e264')
+        self.assertEqual(result['runtime'], 'node')
+        self.assertNotIn('skill_error', result)
+        self.assertFalse(result['needs_build'])
+        self.assertFalse(result['needs_launch'])
+        self.assertFalse(result['export_desktop'])
+        self.assertIsNone(file_contract.requested_file(body))
+        self.assertEqual(reasoning.choose(F03).kind, 'developer')
+        turn = {}
+        self.assertEqual(reasoning.attach_decision(turn, body, 100).kind, 'developer')
+        self.assertEqual(turn['developer_contract'], result)
+        self.assertIsNone(turn['file_contract'])
+        self.assertEqual(turn['limit_s'], 900)
+        self.assertFalse(turn['think'])
+        prepared = {'user_message': F03, 'tool_ids': ['write_file']}
+        self.assertEqual(reasoning.apply_request(prepared).kind, 'developer')
+        self.assertEqual(prepared['tool_ids'], [])
+        spec = importlib.util.spec_from_file_location('intent_regression_pins', ROOT / 'scripts/pin-chat-models.py')
+        pins = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pins)
+        for installed in (pins.budget_source(), pins.file_tool_source()):
+            namespace = {}
+            exec(compile(installed, 'installed-f03-routing', 'exec'), namespace)
+            self.assertEqual(namespace['developer_request'](body), result)
+            self.assertIsNone(namespace['requested_file'](body))
+
+    def test_secondary_literal_source_constraints_select_without_implied_lifecycle_authority(self):
+        for constraint in ('non modificare server.mjs.', 'non modificare il file src/app.mjs.',
+                           'do not modify server.mjs.', "don't modify the file src/app.mjs.",
+                           'non modificare build.rs.'):
+            text = 'Modifica il frontend Node del progetto chiamato rubrica. ' + constraint
+            with self.subTest(constraint=constraint):
+                result = self.request(text)
+                self.assertEqual(result['request'], text)
+                self.assertEqual(result['request_sha256'], hashlib.sha256(text.encode()).hexdigest())
+                self.assertEqual(result['runtime'], 'node')
+                self.assertFalse(result['needs_build'])
+                self.assertFalse(result['needs_launch'])
+                self.assertFalse(result['export_desktop'])
+
+    def test_leading_negative_contradictory_and_nonliteral_constraints_do_not_authorize(self):
+        for text in ('Non modificare server.mjs. Modifica il frontend Node.',
+                     'Non modificare server.mjs.',
+                     'Modifica il frontend Node e server.mjs; non modificare server.mjs.',
+                     'Modifica il frontend Node; non modificare server.mjs. Poi modifica server.mjs.',
+                     'Modifica il frontend Node; non modificare il progetto.',
+                     'Modifica il frontend Node; non modificare ../server.mjs.',
+                     'Modifica il frontend Node; non modificare /tmp/server.mjs.',
+                     'Modifica il frontend Node; non modificare tutti i file.',
+                     'Modifica il frontend Node; non voglio non modificare server.mjs.',
+                     'Modifica il frontend Node; non modificare server.mjs e il progetto.'):
+            with self.subTest(text=text):
+                self.assertIsNone(self.request(text))
+
+    def test_secondary_source_constraint_never_overrides_discussion_or_cancellation(self):
+        positive = 'Modifica il frontend Node; non modificare server.mjs. '
+        for text in ('Spiegami come modificare il frontend Node; non modificare server.mjs.',
+                     'How to modify a Node frontend; do not modify server.mjs.',
+                     'Un esempio: modifica il frontend Node; non modificare server.mjs.',
+                     positive + 'Non continuare.', positive + 'Non procedere.',
+                     positive + 'Annulla tutto.', positive + 'Stop.',
+                     positive + 'Cancel.', positive + 'Cancel the task.',
+                     positive + 'Stop this work.',
+                     positive + 'Non compilare il progetto.',
+                     positive + 'Non avviare il progetto.',
+                     positive + 'Non esportare sul desktop.'):
+            with self.subTest(text=text):
+                self.assertIsNone(self.request(text))
+
+    def test_cancel_and_stop_button_requirements_are_not_work_cancellations(self):
+        for requirement in ('Cancel button closes the dialog.', 'Stop button pauses the timer.',
+                            'Il pulsante Annulla chiude il dialogo.', 'Il pulsante Stop ferma il timer.'):
+            text = 'Modifica il frontend Node; non modificare server.mjs. ' + requirement
+            with self.subTest(requirement=requirement):
+                result = self.request(text)
+                self.assertEqual(result['request'], text)
+                self.assertEqual(result['runtime'], 'node')
+                self.assertNotIn('skill_error', result)
+
+    def test_secondary_constraints_in_quoted_data_and_metadata_grant_no_authority(self):
+        text = 'Modifica il frontend Node; non modificare server.mjs.'
+        for current in ('"' + text + '"', '`' + text + '`',
+                        '```text\n' + text + '\n```', '> ' + text, 'Ciao'):
+            with self.subTest(current=current):
+                self.assertIsNone(self.request(current, metadata={'developer_request': text},
+                    messages=[{'role': 'assistant', 'content': text}]))
+
+    def test_excluded_followup_ancestor_is_a_barrier_and_wrong_branch_stays_untrusted(self):
+        for prior in ('ok vai, non creare il progetto', 'ok vai; non modificare server.mjs.',
+                      'ok vai; non continuare.', 'ok vai; annulla tutto.',
+                      'ok vai; spiegami come implementare il progetto'):
+            with self.subTest(prior=prior):
+                messages = [{'role': 'user', 'content': SNAKE}, {'role': 'user', 'content': prior}]
+                self.assertIsNone(self.request('ok vai', messages=messages))
+        messages = [
+            {'id': 'foreign', 'role': 'user', 'content': F03, 'parentId': None},
+            {'id': 'active', 'role': 'user', 'content': 'Ciao', 'parentId': None}]
+        self.assertIsNone(developer.developer_request({'messages': messages,
+            'user_message': {'content': 'ok vai', 'parentId': 'active'},
+            'metadata': {'developer_request': F03}}))
 
     def test_quoted_code_and_examples_are_data(self):
         for text in ('"' + SNAKE + '"', '“' + SNAKE + '”', "'" + SNAKE + "'",

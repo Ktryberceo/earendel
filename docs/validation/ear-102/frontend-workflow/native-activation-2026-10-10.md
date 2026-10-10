@@ -66,8 +66,11 @@ This is recovery after a failed first request, not fresh-first-request success.
 The actual model has written HTML/CSS and app.mjs in separate increments.
 Retained snapshots incremental-stage1 and incremental-stage2 contain those exact
 bytes; backend hashc242f4e1 remains unchanged and selected originals still match.
-Later generated tests are present; the job remains active and correcting.
-No generated UI, test-repair success or full F01 acceptance is claimed yet.
+The recovery ultimately ends developer_deadline after the total job limit.
+Retained incremental-terminal sources contain5 actual files: HTML916B, CSS781B,
+app2649B, tests3047B and unchanged server1263B. Final checks have3 syntax PASS
+and generated tests5/6 PASS; retry assertion fails. No final review/ZIP accepted.
+Native behavior was subsequently exercised separately as recorded below.
 
 ## Source guidance increment, separate from the frozen live app
 
@@ -86,3 +89,92 @@ files, run1 then2 real unit tests, review only the final plan and export exact Z
 bytes. Targeted test PASS1/1 in3.836s with qualified bundled Python3.12/bytecode
 disabled. This proves engine batching, not model or native acceptance. Full
 source/bundle regressions for the updated source remain pending.
+
+
+## Observed generated frontend, separate from generated-test acceptance
+
+Native generated preview displays the contacts form/list. Empty name and invalid
+email show explicit errors. Actual submit shows pending status and a disabled
+button. On a fresh owned API (preview59105), offline@example.invalid produces
+an error while name/email remain; correcting email to grace@example.invalid and
+pressing Return twice immediately succeeds, resets inputs, focuses name and
+shows “Contatto aggiunto.” and Grace Hopper. Actual GET200 contains exactly one
+row, id1, with these synthetic values. Tab visibly moves focus name→email.
+The same owned preview inspected at390×844 has document/body scrollWidth390
+and a readable full-width form/list. This is browser responsive evidence,
+separate from the native desktop observation. Native Stop acknowledges cleanup;
+first restart renders the generated page. Sources/original backend stay retained.
+
+The old preview57338 later returns502 invalid_preview_capability after the API's
+disclosed5-minute lifetime. The panel still says API started/loaded: retained
+status limitation, not repaired. Its subsequent failed retry is not attributed
+to the fixture503 case. The successful/error flow above uses fresh59105 only.
+Original first blank preview remains unresolved. API contacts are in-memory and
+reset at API restart; no durable-contact claim.
+
+Independent unchanged-test reproduction on a separate copy gives5/6 PASS.
+A diagnostic-only preload adds the missing document.createElement used by render
+and gets6/6 with identical app/test bytes/asserts. This isolates the incomplete
+fake DOM; it is not adopted as generated acceptance. Evidence:
+/private/tmp/ear102-f01-dom-diagnostic-lzspqjz5/summary.json.
+The native positive retry above verifies behavior independently.
+
+native-generated-partial-proof.json records1737 unchanged sealed files, deep
+strict signature PASS and unchanged stable0.1.21 ZIP. No release delivered.
+
+## Follow-up routing observation
+
+The frozen F03 request6418c7993cf23a18026aae896fb7fee4e4c61c2c892cf7a41a9a4f2e3fc1d290
+asks to preserve the working form, add initial GET loading/name-email filter
+and repair the DOM tests without dropping assertions. Its secondary constraint
+“non modificare server.mjs” matches global _EXCLUDE; developer_request returns
+None and native chat shows the generic failed-attachment notice. This request
+never starts a developer job; no model failure is attributed to it.
+Pure reproduction retained in f03-routing-diagnosis.json.
+
+The same requirements rephrased “mantieni server.mjs invariato” are frozen as
+request9a8773125a83db2c337b89df93f4695e49feeb4d31682eddf822a17b7302d031
+and submitted natively in the same chat/project. Owned task-loop confirms
+kind=developer, active work. Original failed request/bytes remain retained.
+No follow-up behavior or generated-test correction is accepted before result.
+
+## Frozen Node-guidance bundle qualification
+
+Clean2db3d8479dbfcbfc9b0d72807eb1f0272a6c920b is independently archived and
+qualified in validation-d02-node-guidance:510 source tests PASS76.020s and510
+external bundled tests PASS89.538s with bytecode disabled. All5 current Swift
+files are actually compiled into a NEW isolated Node Guidance DEV app/unique ID;
+65 resource mappings and the full sealed bundle remain unchanged. JS3,
+SwiftPolicy, shell14 and deep-strict signing checks pass. All12 preceding DEV
+seals, native-fixture.json and live source/harness hashes remain unchanged.
+This qualification does not start UI/listeners/inference or create credentials.
+Current native campaign continues on frozen417; ordinary-request efficacy of
+new guidance still needs observed native execution. No distribution/notarization
+or stable replacement occurred. Qualification summary:
+/private/tmp/earendel-ear102-developer-20261010/validation-d02-node-guidance/summary.json.
+
+
+## Conservative selector repair, source only
+
+The selector now masks only complete secondary preservation constraints on
+literal relative source filenames, after an earlier positive developer action.
+The full original request/hash, including every constraint, is preserved for
+execution. Contradictory mentions, leading negation, discussion, cancelled work,
+nonliteral paths and unrelated/foreign/assistant history remain barriers.
+Cancelled follow-up ancestors now stop inheritance even when they start “ok vai”.
+Cancel/Stop button requirements do not cancel a task. No lifecycle/export
+permission derives from a preserved filename such as build.rs.
+
+Targeted bundled-Python3.12/-B tests23/23 PASS0.241s include the exact frozen F03
+through developer selector, file_contract/reasoning/attach/apply and generated
+standalone pins. Updated full source517/517 PASS79.723s with bytecode disabled;
+selector-repair-source-proof.json binds source/test/log hashes. Updated bundled
+and native repair qualification remains pending, separate from the previously
+qualified510-test Node-guidance bundle. The currently
+running417 native listener has not been hotpatched.
+
+The actual rephrased F03 job has now written HTML1094B, app3580B and tests6078B;
+CSS781B and backend1263B stay byte-identical. f03-stage1 preserves these bytes.
+The app source adds initial loading, a name/email filter and createElement
+injection. The first test increment still omits supplying that injected DOM;
+correction is active. No follow-up/native/test PASS is claimed from source text.

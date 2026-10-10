@@ -20,12 +20,24 @@ _TARGET = re.compile(r'\b(?:app(?:licazione)?|progett\w*|frontend|front[ -]end|b
                      r'api|gioco|game|sito|website|interfaccia|programma|program|software|'
                      r'eseguibile|executable|build|project|server|servizio|service|sorgenti|sources)\b', re.I)
 _EXCLUDE = re.compile(r"\b(?:non\s+(?:\w+\s+){0,3}(?:costru\w*|crea\w*|implement\w*|"
-                      r"svilupp\w*|modific\w*|compil\w*|genera\w*|esegu\w*|avvia\w*|mett\w*|salva\w*|esporta\w*)|"
+                      r"svilupp\w*|modific\w*|compil\w*|genera\w*|esegu\w*|avvia\w*|mett\w*|salva\w*|esporta\w*|continu\w*|proced\w*)|"
                       r"senza\s+(?:creare|costruire|implementare|compilare)|do not|don't|"
                       r"without\s+(?:creating|building)|come\s+(?:(?:si|posso|faccio\s+a)\s+)?"
                       r"(?:costru\w*|crea\w*|implement\w*|svilupp\w*|compil\w*)|"
                       r"how\s+(?:to|do|can)|spiega\w*|explain|tutorial|esempio|example|"
                       r"ipotetic\w*|hypothetical|potresti\s+solo\s+descrivere)\b", re.I)
+_CANCEL = re.compile(r'(?:^|[.;!?,])\s*(?:(?:ma|but)\s+)?'
+                     r'(?:annulla(?:\s+(?:(?:la|il|questa|questo)\s+)?'
+                     r'(?:richiesta|lavoro|progetto|task|operazione|tutto))?|'
+                     r'cancel(?:\s+(?:(?:the|this)\s+)?(?:request|task|work|job|operation|everything|it))?|'
+                     r'ferma\s+(?:il\s+)?(?:lavoro|progetto|task)|'
+                     r'stop(?:\s+(?:(?:the|this)\s+)?(?:work|task|job|operation|everything|it))?)'
+                     r'(?=\s*(?:[.;!?]|$))', re.I)
+_SOURCE_PRESERVATION = re.compile(
+    r"\b(?:non\s+modificare|do\s+not\s+modify|don't\s+modify)\s+"
+    r"(?:(?:il\s+file|the\s+file|file)\s+)?"
+    r"(?P<path>(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_][A-Za-z0-9_.-]*"
+    r"\.(?:rs|py|js|mjs|cjs|ts|tsx|jsx|html|css|json))(?=\s*(?:[.;!?]|$))", re.I)
 _FOLLOW = re.compile(r"^(?:(?:ok|s[iì]|yes|bene|va bene)[,!. ]*)?"
                      r"(?:vai|procedi|fallo|continua|go ahead|do it|continue)\b|"
                      r"^(?:e\s+poi\s+)?(?:metti|salva|compila|avvia|esegui|lancia|"
@@ -92,14 +104,38 @@ def _source_only(intent):
             and not _TARGET.search(target_head))
 
 
-def _explicit(text):
+def _excluded(intent):
+    return bool(_EXCLUDE.search(intent) or _CANCEL.search(intent))
+
+
+def _selection_intent(text):
+    """Keep narrow secondary source-preservation constraints out of selection.
+
+    Only an earlier explicit positive project action permits masking. Leading
+    negations, discussion, contradictory file mentions and other exclusions
+    remain barriers. Original request bytes still carry every constraint.
+    """
     intent = normalize_developer_intent(text)
-    return bool(intent and not _EXCLUDE.search(intent) and not _source_only(intent)
+    selected = intent
+    for match in _SOURCE_PRESERVATION.finditer(intent):
+        prefix = selected[:match.start()]
+        other = intent[:match.start()] + intent[match.end():]
+        same_path = re.search(r'(?<![\w./-])' + re.escape(match['path']) + r'(?![\w/-])', other, re.I)
+        if (not _excluded(prefix) and not _source_only(prefix) and not same_path
+                and re.search(r'(?:[.;,:!?]\s*(?:(?:ma|but)\s+)?|\b(?:e|and|ma|but)\s+)$', prefix, re.I)
+                and _DEV_ACTION.search(prefix) and _TARGET.search(prefix)):
+            selected = selected[:match.start()] + ' ' * (match.end() - match.start()) + selected[match.end():]
+    return selected
+
+
+def _explicit(text):
+    intent = _selection_intent(text)
+    return bool(intent and not _excluded(intent) and not _source_only(intent)
                 and _DEV_ACTION.search(intent) and _TARGET.search(intent))
 
 
 def _contract(request):
-    intent = normalize_developer_intent(request)
+    intent = _selection_intent(request)
     front = bool(re.search(r'\b(?:frontend|front[ -]end|sito|website|interfaccia)\b', intent, re.I))
     back = bool(re.search(r'\b(?:backend|back[ -]end|api|server|servizio|service)\b', intent, re.I))
     role = 'frontend' if front and not back else 'backend' if back and not front else 'development'
@@ -134,12 +170,12 @@ def developer_request(body):
     if not isinstance(body, dict):
         return None
     current = _current(body)
-    intent = normalize_developer_intent(current)
+    intent = _selection_intent(current)
     # Preserve the independently validated EAR-102 prototype entry, including
     # its malformed-input error path. Free-form frontend projects select here.
     if re.match(r'(?:crea un prototipo frontend|create a frontend prototype)\b', intent, re.I):
         return None
-    if not intent or _EXCLUDE.search(intent) or _source_only(intent):
+    if not intent or _excluded(intent) or _source_only(intent):
         return None
     selected = None
     if _explicit(current):
@@ -152,9 +188,12 @@ def developer_request(body):
     if _FOLLOW.search(intent):
         for prior in reversed(_branch_users(body, current)):
             # A later explicit cancellation or unrelated user turn ends delegation.
+            prior_intent = _selection_intent(prior)
+            if _excluded(prior_intent):
+                break
             if _explicit(prior):
                 return _contract(prior + '\n\nRichiesta successiva dell’utente:\n' + current)
-            if not _FOLLOW.search(normalize_developer_intent(prior)):
+            if not _FOLLOW.search(prior_intent):
                 break
     return selected
 
