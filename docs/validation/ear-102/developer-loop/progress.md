@@ -1235,3 +1235,26 @@ Fresh originalU01/noresume, newoutput light-u01-explicit-thinking-fresh-r1-run.
 Privatewrapper records original/experimentaltransporthashes and truthful
 actualsettings; frozen Resources unchanged. Experimental evidence, not native
 firstaction or production adoption. D01/Frontend/Backend goal staysactive.
+
+
+Independent finalLightU01r2 audit: reportSHAa700d65e3dd8728c66338985e7c0bccd5fc589d8316313ac7082cfffd2168785,
+readoutSHA175b2b866ac767ae87c7ceef3386b278bbcb7e2353cbc02719dac0b06e6f39db,
+/tmp/earendel-ear102-developer-20261010/light-fresh-u01-r2-final-audit.
+18compilerinvocations=9build+9testcompileall exit1, no applicationtestbinaryruns.
+FinalE0308 expects&SnakeState but receives&Vec, E0277Box/Application persists.
+No critic/ZIP, exactbuild/tmpempty; OS PID absent so no descendantcleanupclaim.
+Maxcontext27597B, allcampaignfiles preserved; finalsource differs fromplan2
+so staticintermediatefindings not automatically acceptanceonnewSHA.
+
+Thinking calibration actually dispatchedCLI7179, ownedPID=PGID22029
+recorded process-start beforecleanup, sameexact first messages asFalse r2,
+U01hash74f237/context9629B/empty source/feedback/review. Actualshared/ownedqueues
+empty atdispatch and runtime sample; directCLI remains outside nativequeue.
+Readonlywrapperaudit confirms oneASTconstantNone→True in privateflagbranch,
+revieworiginalglobals staysFalse; frozenmodulefunctionsunchanged. WrapperSHA
+b2d5c821ec102711d2ea0f6c79712d08af7e3678421b7a8794c896d34a210cfd.
+/tmp/earendel-ear102-developer-20261010/light-thinking-wrapper-audit.
+Gen1 127.020s/9346contentB/9128thinkingB creates8609BmainSHAf98b422d...,
+build/testcompileFAIL; gen2 130.552s/9783contentB/2605thinkingB actualfood-init
+repair, main9036Bdd93b17f..., compiler stillrequiresDirectiontraits.
+Trialrunning; no productionadoption or nativeartifactclaim.
