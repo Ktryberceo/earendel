@@ -161,3 +161,28 @@ test compilation failed; native game/Desktop proof remains absent. Evidence:
 output/ear-102/developer-loop/medium-u01-r3/evidence.json. The identical remaining
 outer/transport deadline also masked the last stream metrics; a bounded cleanup
 reserve inside the same total budget is being repaired.
+
+
+Commit1b02cdb adds optional exact incremental edits, using observed source hashes,
+a unique literal match and one edit per path. Stale/ambiguous/missing/unsafe/
+immutable-tool/NFC-case aliases and file-directory collisions reject before any
+write; a storage failure rolls back completed writes. Mandatory build/test still
+run after every round.25 job,12 transport,38 runtime and7 admission tests pass,
+including a real failed Rust compile repaired by a small edit and successful
+build/test/ZIP. A one-second transport/cleanup reserve stays inside the unchanged
+900-second budget and preserves partial timeout metrics.
+
+Commit8f6307f seals generated app packages with fixed host codesign arguments,
+verifies strictly, then promotes the staged app. The signed binary, Info.plist and
+CodeResources have verified hashes/modes; unsigned build/app stays distinct.
+Failed signing preserves the old package. Retired package hashes only authorize
+strict replacement after edits; they never authorize export/launch or a fallback.
+Actual edit/build/repackage and retired-tamper tests pass;28 workspace tests pass.
+This packaging proof does not establish keyboard or game behavior.
+
+The next real Medium campaign copies only admitted sources and actual last-round
+feedback from the failed r3 campaign, with the original exact U01 request/model
+and unchanged SDK identity. Previous plans, partial streams and artifacts are
+not accepted as new success. Evidence will be retained separately at
+output/ear-102/developer-loop/medium-u01-r3-repair-r1. This tests recovery of that
+work; fresh-request and native acceptance remain separate.
