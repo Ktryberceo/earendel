@@ -266,7 +266,14 @@ pub fn run(title: &str, width: f64, height: f64, application: impl Application +
         let app = send_id(class(b"NSApplication\0"), b"sharedApplication\0");
         if app.is_null() { return Err("Cannot initialize NSApplication".into()); }
         let policy: unsafe extern "C" fn(Id, Sel, isize) -> bool = std::mem::transmute(objc_msgSend as *const ());
-        if !policy(app, selector(b"setActivationPolicy:\0"), 0) { return Err("Cannot activate native application".into()); }
+        let current_policy: unsafe extern "C" fn(Id, Sel) -> isize = std::mem::transmute(objc_msgSend as *const ());
+        // AppKit can return NO when the requested Regular policy is already active.
+        if current_policy(app, selector(b"activationPolicy\0")) != 0 {
+            policy(app, selector(b"setActivationPolicy:\0"), 0);
+            if current_policy(app, selector(b"activationPolicy\0")) != 0 {
+                return Err("Cannot activate native application".into());
+            }
+        }
         let frame = Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width, height } };
         let init_window: unsafe extern "C" fn(Id, Sel, Rect, usize, usize, bool) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
