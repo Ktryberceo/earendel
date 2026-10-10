@@ -792,3 +792,18 @@ playable offline workflow. Stable0.1.21 ZIP rehash equals0100a965…ef24.
 Root prepares a copied real U01r3 failure for existing model-default-thinking
 repair calibration: no new global setting, model install, budget relaxation,
 native-success inheritance or efficacy claim before actual generation.
+
+
+Copied U01r3 failure input is prepared faithfully without inference, with
+source origin28 and original history0d422a6f preserved. Provenance388aa5d5…
+explicitly separates format conversion from actual model/native evidence.
+After a second idle-queue preflight, root starts only existing developer_evaluation
+with --model-default-thinking --resume-from, modelqwen3.8:27b, bundled3.12-B,
+new output medium-native-u01-r3-thinking-repair-r1-run (exec87516).
+Seed/main2674ceee and actual13/15 compiler/test feedback are unchanged.
+Modern94 guide is combined with old28 source: no single-variable A/B claim.
+Generation420/job900 limits, guards, source authority and production settings
+remain unchanged. This direct CLI calibration is not registered in native turn
+queues; root tracks87516 and must await its exit before any other inference.
+Post-U01r4 EventCapacity94 has1732 identical sealed files/strict-deep PASS while
+still open; final quit gate remains separate. Calibration efficacy is pending.
