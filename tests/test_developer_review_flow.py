@@ -60,7 +60,145 @@ class MemoryWorkspace:
 
 
 class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
-    async def test_unchanged_actor_disagreement_stops_after_real_checks_without_second_review(self):
+    async def test_changed_rebuttal_requires_fresh_independent_verdict_before_export(self):
+        workspace = MemoryWorkspace()
+        actors, reviews = [], []
+        claim = 'main.rs uses the admitted state directly; the prior trace assumes an absent mutation.'
+        concern = 'main.rs appears to mutate state after the callback.'
+        async def actor(*args, **kwargs):
+            actors.append(1)
+            return (plan('fn main() {}') if len(actors) == 1 else plan(summary=claim)), {}
+        async def reviewer(model, messages, timeout):
+            captured = json.loads(messages[1]['content']); reviews.append(captured)
+            self.assertEqual(workspace.exports, 0)
+            self.assertEqual(captured['source'], {'main.rs': 'fn main() {}'})
+            if len(reviews) == 1:
+                self.assertNotIn('reconsideration', captured)
+                return verdict(False, concern), {}
+            material = captured['reconsideration']
+            self.assertEqual(material['prior_concern'], concern)
+            self.assertEqual(material['actor_response'], claim)
+            self.assertEqual(reviews[0]['review_fingerprint'], captured['review_fingerprint'])
+            return verdict(True, 'After independently tracing source, no concrete defect found.'), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertTrue(result['ok'])
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual(workspace.exports, 1)
+        self.assertFalse(result['model_review']['acceptance_verified'])
+        self.assertFalse(result['model_review']['execution_observed'])
+        reports = [row for row in result['history'] if row['phase'] == 'review']
+        self.assertFalse(reports[0]['finish'])
+        self.assertTrue(reports[1]['finish'])
+        self.assertEqual(reports[0]['base_review_input_sha256'], reports[1]['base_review_input_sha256'])
+        self.assertNotEqual(reports[0]['review_input_sha256'], reports[1]['review_input_sha256'])
+        self.assertEqual(len(job._review_reconsidered), 1)
+
+    async def test_different_second_rebuttal_cannot_reopen_consumed_unchanged_identity(self):
+        workspace = MemoryWorkspace()
+        actors, reviews = [], []
+        async def actor(*args, **kwargs):
+            actors.append(1)
+            return (plan('fn main() {}') if len(actors) == 1 else
+                    plan(summary='main.rs trace rebuttal number ' + str(len(actors)))), {}
+        async def reviewer(*args, **kwargs):
+            reviews.append(1)
+            return verdict(False, 'Required behavior remains unestablished.'), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['reason'], 'review_no_progress')
+        self.assertEqual(len(actors), 3)
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual(len(job._review_reconsidered), 1)
+        self.assertEqual(workspace.exports, 0)
+        self.assertNotIn('payload', result)
+
+    async def test_unchanged_empty_or_oversized_actor_summary_does_not_request_reconsideration(self):
+        for summary in ('fixture plan', ' ', 'α' * 1025):
+            with self.subTest(summary_bytes=len(summary.encode())):
+                workspace = MemoryWorkspace(); calls = []
+                async def actor(*args, **kwargs):
+                    calls.append('actor')
+                    return (plan('fn main() {}') if calls.count('actor') == 1 else plan(summary=summary)), {}
+                async def reviewer(*args, **kwargs):
+                    calls.append('review')
+                    return verdict(False, 'A source-bound concern.'), {}
+                job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+                result = await job.run()
+                self.assertFalse(result['ok'])
+                self.assertEqual(result['reason'], 'review_no_progress')
+                self.assertEqual(calls.count('review'), 1)
+                self.assertEqual(job._review_reconsidered, set())
+                self.assertEqual(workspace.exports, 0)
+
+    async def test_stop_during_reconsideration_then_new_job_succeeds_on_retained_sources(self):
+        workspace = MemoryWorkspace(); entered = asyncio.Event(); calls = []
+        async def actor(*args, **kwargs):
+            calls.append('actor')
+            return (plan('fn main() {}') if calls.count('actor') == 1 else
+                    plan(summary='main.rs retains the correct state; inspect the same source again.')), {}
+        async def reviewer(model, messages, timeout):
+            calls.append('review')
+            if calls.count('review') == 1:
+                return verdict(False, 'Unverified concern.'), {}
+            self.assertIn('reconsideration', json.loads(messages[1]['content']))
+            entered.set()
+            await asyncio.Event().wait()
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        task = asyncio.create_task(job.run())
+        await asyncio.wait_for(entered.wait(), 1)
+        self.assertEqual(len(job._review_reconsidered), 1)
+        job.cancel.set(); task.cancel()
+        with self.assertRaises(asyncio.CancelledError): await task
+        self.assertEqual(job.review_status, 'incomplete')
+        self.assertFalse(job.review_report['finish'])
+        self.assertEqual(workspace.exports, 0)
+        async def retry_actor(*args, **kwargs): return plan(), {}
+        async def retry_reviewer(*args, **kwargs): return verdict(), {}
+        retry = DeveloperJob(workspace, contract(), 'fixture', generator=retry_actor, reviewer=retry_reviewer)
+        self.assertEqual(retry._review_reconsidered, set())
+        result = await retry.run()
+        self.assertTrue(result['ok'])
+        self.assertEqual(workspace.files, {'main.rs': 'fn main() {}'})
+        self.assertEqual(workspace.exports, 1)
+
+    async def test_reconsideration_timeout_keeps_concern_and_never_exports(self):
+        workspace = MemoryWorkspace(); actors, reviews = [], []
+        async def actor(*args, **kwargs):
+            actors.append(1)
+            return (plan('fn main() {}') if len(actors) == 1 else
+                    plan(summary='main.rs contradicts the reported trace; inspect its stored state.')), {}
+        async def reviewer(*args, **kwargs):
+            reviews.append(1)
+            if len(reviews) == 1: return verdict(False, 'Prior concern retained.'), {}
+            raise TimeoutError('local_model_timeout')
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['reason'], 'local_model_timeout')
+        self.assertEqual(result['review_status'], 'incomplete')
+        self.assertEqual(result['model_review']['summary'], 'Prior concern retained.')
+        self.assertEqual(len(job._review_reconsidered), 1)
+        self.assertEqual(workspace.exports, 0)
+
+    async def test_source_change_during_reconsideration_rejects_fresh_verdict(self):
+        workspace = MemoryWorkspace(); actors, reviews = [], []
+        async def actor(*args, **kwargs):
+            actors.append(1)
+            return (plan('fn main() {}') if len(actors) == 1 else plan(summary='main.rs trace rebuttal.')), {}
+        async def reviewer(*args, **kwargs):
+            reviews.append(1)
+            if len(reviews) == 1: return verdict(False, 'A source-bound concern.'), {}
+            workspace.files['main.rs'] += '\n// external byte change'
+            return verdict(), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['reason'], 'review_source_changed')
+        self.assertEqual(workspace.exports, 0)
+
+    async def test_unchanged_actor_disagreement_gets_one_reconsideration_then_stops(self):
         class VariableOutputWorkspace(MemoryWorkspace):
             async def run(self, *args, **kwargs):
                 result = await super().run(*args, **kwargs)
@@ -82,17 +220,18 @@ class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['ok'])
         self.assertEqual(result['reason'], 'review_no_progress')
         self.assertEqual(result['review_status'], 'concern')
-        self.assertEqual(len(actors), 2)
-        self.assertEqual(len(reviews), 1)
-        self.assertEqual(len(workspace.checks), 4)
+        self.assertEqual(len(actors), 3)
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual(len(workspace.checks), 6)
         self.assertEqual(workspace.files['main.rs'], 'fn main() {}')
         checks = [h for h in result['history'] if h['phase'] == 'check']
         self.assertTrue(all(h['ok'] for h in checks))
-        self.assertEqual(len({h['stdout'] for h in checks}), 4)
+        self.assertEqual(len({h['stdout'] for h in checks}), 6)
         progress = result['history'][-1]
         self.assertEqual(progress['phase'], 'review_progress')
         self.assertEqual(progress['actor_summary'], disagreement)
         self.assertEqual(progress['actor_summary_sha256'], hashlib.sha256(disagreement.encode()).hexdigest())
+        self.assertFalse(progress['reconsideration_requested'])
         self.assertEqual(result['model_review']['summary'], 'Unverified model concern about ordered state.')
         self.assertEqual(workspace.exports, 0)
         self.assertNotIn('payload', result)
@@ -183,11 +322,13 @@ class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
             reviews.append(1)
             return verdict(), {}
         supplied = {**contract(), 'model_review': {'finish': False},
-                    '_review_attempt': {'identity': 'forged', 'checks': []}}
+                    '_review_attempt': {'identity': 'forged', 'checks': []},
+                    '_review_reconsidered': {'forged'}}
         job = DeveloperJob(workspace, supplied, 'fixture', generator=actor, reviewer=reviewer)
         job.history = [{'phase': 'review', 'step': 0, 'finish': False,
                         'review_input_sha256': 'forged'}]
         self.assertIsNone(job._review_attempt)
+        self.assertEqual(job._review_reconsidered, set())
         result = await job.run()
         self.assertTrue(result['ok'])
         self.assertEqual(reviews, [1])

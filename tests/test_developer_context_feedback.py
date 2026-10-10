@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import developer_jobs as jobs
 from developer_intent import developer_request
 from developer_workspace import Workspace
+from developer_review import with_reconsideration, RECONSIDERATION_BYTES
 
 EVIDENCE = ROOT / 'output/ear-102/sqlite-context-repair-2026-10-10'
 REQUEST = 'Modifica il backend Node del progetto chiamato progetto-26ffee7cb180 e migra la copia SQLite selezionata da v1 a v2. Conserva i sorgenti esistenti e le assertion dei test. Produci migration.sql e test significativi: aggiungi canonical_email TEXT NOT NULL senza DEFAULT, backfill lower(trim(email)) e indice UNIQUE su canonical_email; conserva id, name, email e tutte le righe. Transazione e user_version sono controllati dall’host: non gestirli nel SQL. Dichiara compatibile il vecchio reader e incompatibile il vecchio INSERT a tre colonne. Non installare dipendenze.'
@@ -72,6 +73,11 @@ class ContextFeedbackTests(unittest.TestCase):
         report = next(row for row in self.history if row.get('phase') == 'review')
         self.job.review_report = {k: copy.deepcopy(v) for k, v in report.items()
                                  if k not in ('step', 'phase', 'scope', 'metrics')}
+        # Historical concern predates the Node host-contract binding. Rebind
+        # this fixture identity only; it is not a newly executed model review.
+        identity = json.loads(self.job.review_messages()[1]['content'])
+        for key in ('review_fingerprint', 'source_fingerprint', 'request_sha256'):
+            self.job.review_report[key] = identity[key]
         self.job.review_status = 'concern'
 
     def assert_frozen_repair_fits(self):
@@ -113,7 +119,7 @@ class ContextFeedbackTests(unittest.TestCase):
         self.assertEqual(node['stdout_counts'], {'tests': 9, 'suites': 0, 'pass': 9, 'fail': 0,
                                                'cancelled': 0, 'skipped': 0, 'todo': 0})
         self.assertEqual(node['stdout_sha256'], hashlib.sha256(self.job.feedback[0]['stdout'].encode()).hexdigest())
-        self.assertTrue(node['ok'])
+        self.assertTrue(node.get('ok', value['last_feedback_success_defaults']['ok']))
         self.assertEqual(value['last_feedback_success_defaults'], jobs.SUCCESS_FEEDBACK_DEFAULTS)
 
     def test_frozen_terminal_real_workspace_prerequisites_overflow_then_fit(self):
@@ -159,7 +165,7 @@ class ContextFeedbackTests(unittest.TestCase):
         self.assertTrue(compacted)
         self.assertEqual(result['stdout_counts']['tests'], 3)
         self.assertEqual(result['stdout_counts']['pass'], 1)
-        self.assertTrue(result['ok'])
+        self.assertTrue(result.get('ok', jobs.SUCCESS_FEEDBACK_DEFAULTS['ok']))
 
     def test_foreign_or_stale_migration_proof_stays_integral(self):
         item = next(row for row in self.job.feedback if row['profile'] == 'sqlite_migrate')
@@ -208,11 +214,48 @@ class ContextFeedbackTests(unittest.TestCase):
         self.assertEqual(value['request'], REQUEST)
         self.assertEqual(value['sqlite_migration']['selected_data'], BINDING)
         self.assertEqual(value['sqlite_migration']['host_contract'], jobs.SQLITE_MIGRATION_SPEC)
+        self.assertIn('Python sqlite3/unittest, synthetic DBs; python_test tests', jobs.SQLITE_MIGRATION_SPEC)
         self.assertEqual(value['prerequisites']['frontend_preview'], jobs.NODE_PREVIEW_SPEC)
         self.assertFalse(value['model_review']['finish'])
         self.assertEqual(value['task_phase'], 'repair')
         self.assertEqual((self.job.feedback, self.job.history, self.job.review_report), original)
         self.assertIn('sqlite_migrate', json.dumps(jobs.plan_schema_for_messages(messages)))
+        # Every elided outcome field is explicitly recoverable, never guessed.
+        defaults = value['last_feedback_success_defaults']
+        for row, full in zip(value['last_feedback'], self.job.feedback):
+            for field in ('ok', 'exit_code', 'timed_out', 'cancelled'):
+                self.assertEqual(row.get(field, defaults[field]), full[field])
+        base = self.job.review_messages()
+        maximum = with_reconsideration(base, {'prior_concern': self.job.review_report['summary'],
+            'actor_response': 'x' * 1952 + 'α' * 48,
+            'base_review_input_sha256': self.job.review_identity(base)})
+        self.assertLessEqual(len(json.dumps(maximum, ensure_ascii=False).encode()), jobs.CONTEXT_BYTES)
+        critic = json.loads(maximum[1]['content'])
+        self.assertEqual(critic['source'], value['source'])
+        self.assertEqual(critic['request'], REQUEST)
+        self.assertEqual(critic['runtime_environment'], jobs.NODE_PREVIEW_SPEC)
+
+    def test_success_defaults_do_not_change_failed_timed_cancelled_feedback(self):
+        for outcome in ({'ok': False, 'exit_code': 1, 'timed_out': False, 'cancelled': False},
+                        {'ok': False, 'exit_code': -15, 'timed_out': True, 'cancelled': False},
+                        {'ok': False, 'exit_code': -15, 'timed_out': False, 'cancelled': True}):
+            with self.subTest(outcome=outcome):
+                row = {'profile': 'python_test', 'path': 'tests', 'stdout': 'Ran 1 test; synthetic failure',
+                       'stderr': 'specific failure remains', **outcome}
+                self.job.feedback = [*self.job.feedback[:5], row]
+                original = copy.deepcopy((self.job.feedback, self.job.history, self.job.review_report))
+                value = json.loads(self.job.context()[1]['content'])
+                actual = value['last_feedback'][-1]
+                for field, expected in row.items():
+                    self.assertEqual(actual[field], expected)
+                self.assertEqual(value['task_phase'], 'repair')
+                self.assertFalse(value['model_review']['finish'])
+                self.assertEqual(value['source'], self.sources)
+                self.assertEqual(value['request'], REQUEST)
+                self.assertEqual(value['sqlite_migration']['selected_data'], BINDING)
+                self.assertEqual(value['sqlite_migration']['host_contract'], jobs.SQLITE_MIGRATION_SPEC)
+                self.assertEqual(value['prerequisites']['frontend_preview'], jobs.NODE_PREVIEW_SPEC)
+                self.assertEqual((self.job.feedback, self.job.history, self.job.review_report), original)
 
     def test_runtime_instruction_omits_only_exact_rust_blocks_and_keeps_general_contract(self):
         original_digest = hashlib.sha256(jobs.INSTRUCTION.encode()).hexdigest()

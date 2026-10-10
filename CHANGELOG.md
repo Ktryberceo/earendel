@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Permit one bounded independent reconsideration of an unchanged-source actor rebuttal after successful checks. Bind Node host execution facts to the reviewer, retain full source/request and all negative reports, and keep a fresh verdict mandatory before verified export or copied-data promotion. Guide standard-library synthetic SQLite tests while preserving API assertions; no model training or budget change.
+
 - Select actor instructions for the current local runtime: Node/Python omit only Rust-specific guidance, while Rust retains the original prompt. Add a last-resort, source-bound compact representation of successful SQLite/Node check feedback; keep full history, request/source/API/schema, negative review and failed checks. Budgets and execution authority remain unchanged.
 
 - Report the actual terminal context overflow, generation timeout or total deadline even after a static-review concern. Preserve the concern, failed receipt and incomplete-source recovery; no success or verified-executable claim.

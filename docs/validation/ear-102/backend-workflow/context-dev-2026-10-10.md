@@ -25,3 +25,7 @@ A deliberately failed SQL copy preserves physical v1; first exact retry and expl
 ## Next D03 action
 
 Permit one bounded critic reconsideration of a meaningful actor rebuttal, retaining current review authority and Stop/deadline behavior; bind the missing Node host contract to review identity and guide standard-library SQLite migration tests. Qualify the resulting source increment and repeat the same native project through actual review, publication, promotion and rollback/first retry. Preserve every failure, all source/assertion/oracle bytes, stable ZIP and original data. No release or model training.
+
+## Subsequent equivalent fixture-session native recovery
+
+After same-user credential refresh, the unchanged Context DEV was reopened. Initial blank launch remains reproduced; opening the local project panel and closing it again recovers the chat composer at47521/. Native **Stato dati** refresh confirms v1/generation1/contacts3 and6sourcefiles0excluded. No new inference or promotion was run. The DEV was quit through its own menu after this check, while owned listener12095 remains idle. All1,738sealedfiles remain identical. This verifies limited session resumption/data preservation, not this failed campaign's missing final ZIP Save or a production-auth repair.

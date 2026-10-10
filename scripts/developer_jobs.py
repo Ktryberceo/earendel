@@ -12,7 +12,8 @@ from pathlib import Path
 import re
 import time
 import unicodedata
-from developer_review import build_review_messages, review_schema, validate_review
+from developer_review import (build_review_messages, review_schema, validate_review,
+                              with_reconsideration, RECONSIDERATION_BYTES)
 from developer_data import DataError
 
 MAX_ROUNDS = 12
@@ -215,6 +216,7 @@ SQLite error feedback gives a closed category and engine code/name; use it to
 change the failing source before retrying, rather than repeating unchanged SQL.
 sqlite_migrate path migration.sql is a mandatory host check, even if omitted.
 Normal Python/Node/Rust tests cannot read copied database files or stages.
+SQLite tests: Python sqlite3/unittest, synthetic DBs; python_test tests.
 Passing this check does not promote the copy. Final static review and verified
 source upload precede the host's one atomic promotion; any earlier failure/Stop
 leaves the current copy unchanged. Previous immutable versions allow rollback.
@@ -789,7 +791,7 @@ async def generate_review(model, messages, timeout=GENERATION_LIMIT_S, port=1143
                                model_default_thinking=False, response_profile='review')
 
 
-SUCCESS_FEEDBACK_DEFAULTS = {'exit_code': 0, 'timed_out': False,
+SUCCESS_FEEDBACK_DEFAULTS = {'ok': True, 'exit_code': 0, 'timed_out': False,
                              'cancelled': False, 'stdout': '', 'stderr': ''}
 
 
@@ -899,6 +901,7 @@ class DeveloperJob:
         self.reviewer = reviewer
         self.review_report, self.review_status = None, 'not_started'
         self._review_attempt = None  # Current job only; never restored from receipts/history.
+        self._review_reconsidered = set()  # One opportunity per unchanged base input, job-local.
         self.cancel = asyncio.Event()
         self.started = time.monotonic()
         self.deadline = self.started + min(contract.get('limit_s', 900), 900)
@@ -1085,6 +1088,27 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     and previous['identity'] == self.review_identity(self.review_messages())
                     and previous['checks'] == self.check_identity())
 
+    def reconsideration(self, actor_summary):
+        """A changed, bounded response requests inspection; it never grants PASS."""
+        previous = self._review_attempt
+        if previous is None or not isinstance(actor_summary, str) or not actor_summary.strip():
+            return None
+        try:
+            payload = actor_summary.encode()
+        except UnicodeError:
+            return None
+        identity = previous['identity']
+        digest = hashlib.sha256(payload).hexdigest()
+        if (len(payload) > RECONSIDERATION_BYTES or identity in self._review_reconsidered
+                or digest == previous.get('actor_summary_sha256')
+                or actor_summary == previous['report']['summary']):
+            return None
+        # Consume before constructing/calling the critic. Timeout, Stop or an
+        # invalid response cannot reopen the same unchanged project's allowance.
+        self._review_reconsidered.add(identity)
+        return {'prior_concern': previous['report']['summary'],
+                'actor_response': actor_summary, 'base_review_input_sha256': identity}
+
     async def generation(self, generator, messages):
         remaining = self.remaining()
         if remaining <= 1:
@@ -1102,11 +1126,14 @@ This immutable prepared tool contains no game logic or application tests.'''}
         self.remaining()
         return result
 
-    async def review(self, step):
+    async def review(self, step, *, actor_summary=None, reconsideration=None):
+        base_messages = self.review_messages()
+        captured = json.loads(base_messages[1]['content'])
+        identity, reviewer = self.review_identity(base_messages), self.reviewer
+        messages = (with_reconsideration(base_messages, reconsideration)
+                    if reconsideration is not None else base_messages)
+        input_identity = self.review_identity(messages)
         self.review_status = 'pending'
-        messages = self.review_messages()
-        captured = json.loads(messages[1]['content'])
-        identity, reviewer = self.review_identity(messages), self.reviewer
         await self.phase('Progetto: eseguo una review statica del comportamento.')
         plan, metrics = await self.generation(self.reviewer, messages)
         verdict = validate_review(plan, validator=validate_plan)
@@ -1120,9 +1147,14 @@ This immutable prepared tool contains no game logic or application tests.'''}
             'summary_sha256': hashlib.sha256(verdict['summary'].encode()).hexdigest()}
         self.review_status = 'completed' if verdict['finish'] else 'concern'
         self._review_attempt = {'identity': identity, 'checks': self.check_identity(),
-                                'report': self.review_report, 'reviewer': reviewer}
+                                'report': self.review_report, 'reviewer': reviewer,
+                                'actor_summary_sha256': hashlib.sha256((actor_summary or '').encode()).hexdigest()}
         self.history.append({'step': step, 'phase': 'review', 'scope': 'model_static_review',
-                             **self.review_report, 'metrics': metrics})
+                             **self.review_report, 'metrics': metrics,
+                             'review_input_sha256': input_identity,
+                             'base_review_input_sha256': identity,
+                             **({'reconsideration': copy.deepcopy(reconsideration)}
+                                if reconsideration is not None else {})})
         return verdict['finish']
 
     def context(self):
@@ -1203,7 +1235,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                                                 for path, text in snapshot.items()})
                     success_defaults = success_defaults or compacted
                 feedback.append(bounded)
-            failed = bool(feedback and any(not item.get('ok') for item in feedback))
+            failed = bool(self.feedback and any(not item.get('ok') for item in self.feedback))
             action = ('Correct the rejected plan using the observed feedback below. '
                       'No application source files are currently present. '
                       'Create the missing requested application sources and real behavior tests. '
@@ -1382,7 +1414,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     if self.cancel.is_set() or result.get('cancelled'):
                         raise asyncio.CancelledError()
                 if plan['finish'] and checks and all(x.get('ok') for x in self.feedback):
+                    reconsideration = None
                     if self.review_no_progress():
+                        reconsideration = self.reconsideration(plan['summary'])
                         # The actor may disagree with a mistaken critic. Preserve
                         # that response without forcing arbitrary edits or treating
                         # either model's prose as verified behavioral acceptance.
@@ -1390,10 +1424,12 @@ This immutable prepared tool contains no game logic or application tests.'''}
                             'scope': 'model_static_review', 'ok': False, 'reason': 'review_no_progress',
                             'review_input_sha256': self._review_attempt['identity'],
                             'actor_summary': plan['summary'],
-                            'actor_summary_sha256': hashlib.sha256(plan['summary'].encode()).hexdigest()})
-                        return {'ok': False, 'reason': 'review_no_progress', 'history': self.history,
-                                'review_status': self.review_status, 'model_review': self.review_report}
-                    if not await self.review(step):
+                            'actor_summary_sha256': hashlib.sha256(plan['summary'].encode()).hexdigest(),
+                            'reconsideration_requested': reconsideration is not None})
+                        if reconsideration is None:
+                            return {'ok': False, 'reason': 'review_no_progress', 'history': self.history,
+                                    'review_status': self.review_status, 'model_review': self.review_report}
+                    if not await self.review(step, actor_summary=plan['summary'], reconsideration=reconsideration):
                         continue
                     self.remaining()
                     if self.contract['runtime'] == 'rust' and self.contract.get('needs_launch'):
