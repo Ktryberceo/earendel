@@ -1,27 +1,80 @@
 import Cocoa
 import WebKit
 import Darwin
+import UniformTypeIdentifiers
 
 /// Native project controls are kept separate from the untrusted project preview.
 final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, URLSessionTaskDelegate {
+    private struct SelectedData {
+        let id: String
+        let generation: Int
+        let version: Int
+        let tables: [(name: String, rows: Int)]
+
+        static func integer(_ value: Any?, maximum: Int = 2_147_483_647) -> Int? {
+            guard let number = value as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue.isFinite, number.doubleValue >= 0,
+                  number.doubleValue <= Double(maximum),
+                  number.doubleValue.rounded(.down) == number.doubleValue else { return nil }
+            return number.intValue
+        }
+
+        init?(_ value: [String: Any]) {
+            guard Set(value.keys) == Set(["data_id", "generation", "original_sha256", "current"]),
+                  let id = value["data_id"] as? String,
+                  id.range(of: "^data-[a-f0-9]{32}$", options: .regularExpression) != nil,
+                  let generation = Self.integer(value["generation"]), generation > 0,
+                  let original = value["original_sha256"] as? String,
+                  original.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+                  let current = value["current"] as? [String: Any],
+                  let version = Self.integer(current["user_version"], maximum: 2_147_483_646),
+                  let hash = current["sha256"] as? String,
+                  hash.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+                  let values = current["tables"] as? [[String: Any]], values.count <= 64 else { return nil }
+            var tables: [(name: String, rows: Int)] = []
+            for table in values {
+                guard let name = table["name"] as? String,
+                      name.range(of: "^[A-Za-z_][A-Za-z0-9_]{0,63}$", options: .regularExpression) != nil,
+                      let rows = Self.integer(table["row_count"], maximum: 8_388_608) else { return nil }
+                tables.append((name, rows))
+            }
+            self.id = id; self.generation = generation; self.version = version; self.tables = tables
+        }
+
+        var summary: String {
+            var counts = tables.prefix(3).map {
+                let name = $0.name.count > 24 ? String($0.name.prefix(24)) + "…" : $0.name
+                return "\(name): \($0.rows) righe"
+            }
+            if tables.count > 3 { counts.append("altre \(tables.count - 3) tabelle") }
+            return "SQLite · versione \(version) · \(tables.count) tabelle · generazione \(generation)"
+                + (counts.isEmpty ? "" : "\n" + counts.joined(separator: " · "))
+        }
+    }
+
     private struct Project {
         let id: String
         let name: String
         let files: Int
         let excluded: Int
+        var selectedData: SelectedData?
 
         init?(_ value: [String: Any]) {
             guard let id = value["project_id"] as? String,
                   id.range(of: "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$", options: .regularExpression) != nil,
                   let name = value["name"] as? String,
-                  let files = value["file_count"] as? Int,
-                  let excluded = value["excluded_count"] as? Int,
-                  files >= 0, excluded >= 0 else { return nil }
+                  let files = SelectedData.integer(value["file_count"]),
+                  let excluded = SelectedData.integer(value["excluded_count"]) else { return nil }
             self.id = id; self.name = name; self.files = files; self.excluded = excluded
+            if let raw = value["selected_data"], !(raw is NSNull) {
+                guard let data = raw as? [String: Any], let selected = SelectedData(data) else { return nil }
+                selectedData = selected
+            }
         }
     }
 
-    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1020, height: 760),
+    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1020, height: 840),
                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     private let projectsMenu = NSPopUpButton(frame: .zero, pullsDown: false)
     private let importButton = NSButton(title: "Importa cartella…", target: nil, action: nil)
@@ -29,8 +82,12 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private let copyButton = NSButton(title: "Copia nome per la chat", target: nil, action: nil)
     private let previewButton = NSButton(title: "Avvia anteprima", target: nil, action: nil)
     private let stopButton = NSButton(title: "Stop anteprima", target: nil, action: nil)
+    private let importDataButton = NSButton(title: "Copia database…", target: nil, action: nil)
+    private let inspectDataButton = NSButton(title: "Stato dati", target: nil, action: nil)
+    private let rollbackDataButton = NSButton(title: "Ripristina versione precedente", target: nil, action: nil)
     private let status = NSTextField(wrappingLabelWithString: "Seleziona una cartella per creare una copia di lavoro locale.")
     private let projectDetails = NSTextField(wrappingLabelWithString: "Nessun progetto selezionato.")
+    private let dataDetails = NSTextField(wrappingLabelWithString: "Nessuna copia SQLite selezionata.")
     private let activity = NSProgressIndicator()
     private let preview: WKWebView
     private var projects: [Project] = []
@@ -39,6 +96,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private var busy = false
     private var pickerOpen = false
     private var folderPicker: NSOpenPanel?
+    private var confirmationAlert: NSAlert?
+    private var dialogGeneration = UUID()
     private var previewActive = false
     private var apiConnected = false
     private var previewOrigin: URL?
@@ -62,7 +121,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         super.init()
         panel.title = "Progetti · Earendel"
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 760, height: 600)
+        panel.minSize = NSSize(width: 760, height: 780)
         panel.delegate = self
         preview.navigationDelegate = self
         preview.uiDelegate = self
@@ -71,12 +130,15 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         projectsMenu.setAccessibilityLabel("Progetto di lavoro")
         projectsMenu.target = self; projectsMenu.action = #selector(selectProject)
         projectDetails.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su una copia: la cartella originale resta invariata. La chat modifica il progetto usando il suo nome; l’anteprima mostra il frontend.")
+        dataDetails.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su copie locali di progetti Frontend e Backend: gli originali restano invariati. La chat usa il nome del progetto; l’anteprima mostra il frontend e, quando disponibile, la sua API locale.")
         let projectRow = NSStackView(views: [projectsMenu, refreshButton, importButton])
         projectRow.orientation = .horizontal; projectRow.spacing = 10
         let actionRow = NSStackView(views: [copyButton, previewButton, stopButton, activity])
         actionRow.orientation = .horizontal; actionRow.spacing = 10
-        let stack = NSStackView(views: [introduction, projectRow, projectDetails, actionRow, status, preview])
+        let dataRow = NSStackView(views: [importDataButton, inspectDataButton, rollbackDataButton])
+        dataRow.orientation = .horizontal; dataRow.spacing = 10
+        let stack = NSStackView(views: [introduction, projectRow, projectDetails, dataRow, dataDetails, actionRow, status, preview])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         panel.contentView!.addSubview(stack)
@@ -88,18 +150,23 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             introduction.widthAnchor.constraint(equalTo: stack.widthAnchor),
             projectRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
             projectDetails.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            dataDetails.widthAnchor.constraint(equalTo: stack.widthAnchor),
             status.widthAnchor.constraint(equalTo: stack.widthAnchor),
             preview.widthAnchor.constraint(equalTo: stack.widthAnchor),
             preview.heightAnchor.constraint(greaterThanOrEqualToConstant: 300),
             projectsMenu.widthAnchor.constraint(greaterThanOrEqualToConstant: 320)
         ])
         projectsMenu.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for button in [importButton, refreshButton, copyButton, previewButton, stopButton] { button.target = self }
+        for button in [importButton, refreshButton, copyButton, previewButton, stopButton,
+                       importDataButton, inspectDataButton, rollbackDataButton] { button.target = self }
         importButton.action = #selector(importProject)
         refreshButton.action = #selector(refreshProjects)
         copyButton.action = #selector(copyProjectName)
         previewButton.action = #selector(startPreview)
         stopButton.action = #selector(stopPreview)
+        importDataButton.action = #selector(importData)
+        inspectDataButton.action = #selector(inspectData)
+        rollbackDataButton.action = #selector(rollbackData)
         renderSelection(); updateControls(); panel.center()
     }
 
@@ -115,9 +182,15 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     /// Completion means the request finished; status still reports an unacknowledged Stop honestly.
     func stop(completion: (() -> Void)? = nil) {
         if let completion = completion { stopCompletions.append(completion) }
-        folderPicker?.cancel(nil)
-        clearPreview()
         stopRequested = true
+        dialogGeneration = UUID()
+        let picker = folderPicker; let alert = confirmationAlert
+        folderPicker = nil; confirmationAlert = nil; pickerOpen = false
+        picker?.cancel(nil)
+        if let alert = alert, panel.attachedSheet === alert.window {
+            panel.endSheet(alert.window, returnCode: .cancel)
+        }
+        clearPreview()
         status.stringValue = "Arresto dell’anteprima locale…"
         updateControls()
         if !busy { performStop() }
@@ -141,20 +214,32 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         projectsMenu.isEnabled = available && !previewActive
         copyButton.isEnabled = available && selectedProject != nil
         previewButton.isEnabled = available && selectedProject != nil && !previewActive
-        stopButton.isEnabled = !stopRequested && (previewActive || busy)
+        importDataButton.isEnabled = available && selectedProject != nil && !previewActive
+        inspectDataButton.isEnabled = available && selectedProject != nil && !previewActive
+        rollbackDataButton.isEnabled = available && selectedProject?.selectedData != nil && !previewActive
+        stopButton.isEnabled = !stopRequested && (previewActive || busy || pickerOpen)
         if busy || stopRequested { activity.startAnimation(nil) } else { activity.stopAnimation(nil) }
     }
 
     private func renderSelection() {
         if let project = selectedProject {
-            projectDetails.stringValue = "\(project.id) · \(project.files) file copiati · \(project.excluded) esclusi\nIn chat: Modifica il frontend Node del progetto chiamato \(project.id) …"
-        } else { projectDetails.stringValue = "Nessun progetto selezionato. Importa una cartella frontend locale." }
+            let guidance = project.selectedData == nil
+                ? "Modifica il frontend o il backend Node del progetto chiamato \(project.id) …"
+                : "Modifica il backend Node del progetto chiamato \(project.id) e migra la copia SQLite selezionata …"
+            projectDetails.stringValue = "\(project.id) · \(project.files) file copiati · \(project.excluded) esclusi\nIn chat: \(guidance)"
+            if let selected = project.selectedData {
+                dataDetails.stringValue = selected.summary + "\nOriginale preservato; le migrazioni conservano la versione precedente della copia."
+            } else { dataDetails.stringValue = "Nessuna copia SQLite selezionata. Arresta l’anteprima prima di copiare un database chiuso." }
+        } else {
+            projectDetails.stringValue = "Nessun progetto selezionato. Importa una cartella Frontend o Backend locale."
+            dataDetails.stringValue = "Seleziona un progetto per lavorare su una copia SQLite."
+        }
     }
 
     @objc private func selectProject() { renderSelection(); updateControls() }
 
     @objc private func copyProjectName() {
-        guard !busy, let project = selectedProject else { return }
+        guard !busy, !pickerOpen, !stopRequested, let project = selectedProject else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(project.id, forType: .string)
         status.stringValue = "Nome copiato: \(project.id). Incollalo nella richiesta in chat."
@@ -170,7 +255,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 let parsed = values.compactMap(Project.init)
                 if parsed.count == values.count {
                     self.replaceProjects(parsed, selectedID: previous)
-                    self.status.stringValue = parsed.isEmpty ? "Nessuna copia di lavoro. Importa una cartella frontend." : "Progetti locali aggiornati."
+                    self.status.stringValue = parsed.isEmpty ? "Nessuna copia di lavoro. Importa una cartella Frontend o Backend." : "Progetti locali aggiornati."
                 } else { self.status.stringValue = "Elenco progetti non valido. Riprova." }
             } else { self.status.stringValue = self.failure(code, value) }
             self.endAction()
@@ -180,15 +265,17 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     @objc private func importProject() {
         guard !busy, !pickerOpen, !previewActive, !stopRequested else { return }
         let picker = NSOpenPanel()
-        picker.title = "Crea una copia del progetto frontend"
+        picker.title = "Crea una copia del progetto Frontend o Backend"
         picker.message = "Scegli una sola cartella. Earendel copia i sorgenti ammessi nella propria area di lavoro, escludendo dipendenze, segreti e file non ammessi. L’originale resta invariato."
         picker.prompt = "Crea copia"
         picker.canChooseDirectories = true; picker.canChooseFiles = false
         picker.allowsMultipleSelection = false; picker.canCreateDirectories = false
         folderPicker = picker
+        let generation = dialogGeneration
         pickerOpen = true; updateControls()
         picker.beginSheetModal(for: panel) { [weak self] result in
             guard let self = self else { return }
+            guard self.dialogGeneration == generation else { return }
             self.folderPicker = nil
             self.pickerOpen = false
             guard result == .OK, let folder = picker.url, folder.isFileURL,
@@ -212,6 +299,111 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         projectsMenu.addItems(withTitles: projects.map { "\($0.name) · \($0.id)" })
         if let index = projects.firstIndex(where: { $0.id == selectedID }) { projectsMenu.selectItem(at: index) }
         renderSelection()
+    }
+
+    @objc private func importData() {
+        guard !busy, !pickerOpen, !previewActive, !stopRequested,
+              let project = selectedProject else { return }
+        let picker = NSOpenPanel()
+        picker.title = "Copia un database SQLite chiuso"
+        picker.message = "Scegli un solo file SQLite, massimo 8 MiB. Earendel userà una copia separata dai sorgenti e dagli ZIP; il database originale resta invariato."
+        picker.prompt = "Seleziona database"
+        picker.canChooseFiles = true; picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = false; picker.canCreateDirectories = false
+        picker.allowedContentTypes = ["sqlite", "sqlite3", "db"].compactMap { UTType(filenameExtension: $0) }
+        folderPicker = picker
+        pickerOpen = true
+        let generation = dialogGeneration
+        updateControls()
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            guard let self = self, self.dialogGeneration == generation else { return }
+            self.folderPicker = nil; self.pickerOpen = false
+            guard response == .OK, let file = picker.url, file.isFileURL,
+                  !self.stopRequested, !self.closeRequested,
+                  self.selectedProject?.id == project.id else { self.updateControls(); return }
+            self.confirm("Il database è chiuso in tutte le app?",
+                         message: "Prima di continuare, chiudi tutte le app e i processi che usano questo database. Conferma soltanto quando è davvero chiuso. Earendel copia il file nella propria area dati; l’originale resta invariato.",
+                         button: "È chiuso: crea copia") { [weak self] in
+                guard let self = self, self.selectedProject?.id == project.id else { return }
+                self.dataAction("/data/import", projectID: project.id,
+                    body: ["project_id": project.id, "path": file.path, "closed_confirmed": true],
+                    progress: "Creazione della copia SQLite…", success: "Copia SQLite pronta.")
+            }
+        }
+    }
+
+    @objc private func inspectData() {
+        guard !busy, !pickerOpen, !previewActive, !stopRequested,
+              let project = selectedProject else { return }
+        dataAction("/data/inspect", projectID: project.id, body: ["project_id": project.id],
+                   progress: "Verifica della copia SQLite…", success: "Stato dati aggiornato.", allowEmpty: true)
+    }
+
+    @objc private func rollbackData() {
+        guard !busy, !pickerOpen, !previewActive, !stopRequested,
+              let project = selectedProject, project.selectedData != nil else { return }
+        confirm("Ripristinare la versione precedente della copia?",
+                message: "Se è disponibile una versione precedente, Earendel la rende corrente e conserva anche la copia attuale. Il database originale resta invariato. Questo cambia la versione usata dalle prossime migrazioni.",
+                button: "Ripristina copia precedente") { [weak self] in
+            guard let self = self, self.selectedProject?.id == project.id else { return }
+            self.dataAction("/data/rollback", projectID: project.id, body: ["project_id": project.id],
+                            progress: "Ripristino della copia SQLite…", success: "Versione precedente ripristinata.")
+        }
+    }
+
+    private func confirm(_ title: String, message: String, button: String, action: @escaping () -> Void) {
+        guard !busy, !pickerOpen, !previewActive, !stopRequested, !closeRequested else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title; alert.informativeText = message
+        alert.addButton(withTitle: button); alert.addButton(withTitle: "Annulla")
+        confirmationAlert = alert; pickerOpen = true
+        let generation = dialogGeneration
+        updateControls()
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self = self, self.dialogGeneration == generation else { return }
+            self.confirmationAlert = nil; self.pickerOpen = false
+            guard response == .alertFirstButtonReturn, !self.stopRequested, !self.closeRequested else {
+                self.updateControls(); return
+            }
+            action()
+            self.updateControls()
+        }
+    }
+
+    private func dataAction(_ suffix: String, projectID: String, body: [String: Any],
+                            progress: String, success: String, allowEmpty: Bool = false) {
+        guard !busy, !pickerOpen, !previewActive, !stopRequested, !closeRequested,
+              selectedProject?.id == projectID else { return }
+        begin(progress)
+        request(suffix, method: "POST", body: body) { [weak self] code, value in
+            guard let self = self else { return }
+            if (200...201).contains(code), self.applyData(value, projectID: projectID, allowEmpty: allowEmpty) {
+                if let data = self.selectedProject?.selectedData {
+                    self.status.stringValue = success + " " + data.summary.replacingOccurrences(of: "\n", with: " · ")
+                } else { self.status.stringValue = "Nessuna copia SQLite selezionata per questo progetto." }
+            } else if (200...299).contains(code) {
+                self.status.stringValue = "Il runtime non ha restituito uno stato dati valido. Riprova Stato dati."
+            } else { self.status.stringValue = self.failure(code, value) }
+            self.endAction()
+        }
+    }
+
+    private func applyData(_ value: [String: Any], projectID: String, allowEmpty: Bool) -> Bool {
+        guard value["project_id"] as? String == projectID,
+              let index = projects.firstIndex(where: { $0.id == projectID }),
+              let raw = value["selected_data"] else { return false }
+        let selected: SelectedData?
+        if raw is NSNull {
+            guard allowEmpty else { return false }
+            selected = nil
+        } else {
+            guard let metadata = raw as? [String: Any], let data = SelectedData(metadata) else { return false }
+            selected = data
+        }
+        projects[index].selectedData = selected
+        renderSelection()
+        return true
     }
 
     @objc private func startPreview() {
@@ -329,8 +521,25 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                        "api_stop_pending": "Arresto dell’API ancora da confermare. Riprova Stop.",
                        "project_not_found": "La copia del progetto non è disponibile. Aggiorna l’elenco.",
                        "preview_prerequisite": "Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali.",
-                       "unsafe_project": "Cartella non ammessa. Scegli un progetto frontend senza collegamenti o file sensibili.",
-                       "project_too_large": "Progetto oltre i limiti di importazione. Scegli una cartella sorgente più piccola."]
+                       "unsafe_project": "Cartella non ammessa. Scegli un progetto Frontend o Backend senza collegamenti o file sensibili.",
+                       "project_too_large": "Progetto oltre i limiti di importazione. Scegli una cartella sorgente più piccola.",
+                       "workspace_busy": "Il progetto è in lavorazione o ha un’anteprima attiva. Arrestala e attendi prima di modificare la copia dati.",
+                       "data_busy": "La copia SQLite è in lavorazione. Attendi la fine della migrazione prima di riprovare.",
+                       "closed_source_required": "Chiudi tutte le app e i processi che usano il database, poi conferma la copia del file chiuso.",
+                       "sqlite_sidecar": "Il database ha file di lavoro SQLite associati. Chiudilo completamente in tutte le app prima di riprovare.",
+                       "unsafe_file": "File non ammesso. Scegli un database SQLite locale di tua proprietà, senza collegamenti.",
+                       "unsafe_path": "Percorso non ammesso. Scegli un database locale senza collegamenti simbolici.",
+                       "file_changed": "Il file è cambiato durante l’operazione. Chiudi il database in tutte le app e riprova.",
+                       "file_limit": "Database oltre il limite di 8 MiB o file vuoto. Scegli un database SQLite più piccolo.",
+                       "invalid_sqlite": "Il file non è un database SQLite valido o non ha superato il controllo di integrità.",
+                       "unsupported_schema": "Questo schema SQLite contiene trigger o tabelle virtuali, attualmente non supportati.",
+                       "schema_identifier": "Lo schema SQLite usa nomi o tipi non supportati da questa copia di lavoro.",
+                       "schema_limit": "Lo schema SQLite supera i limiti di tabelle o colonne supportati.",
+                       "selected_data_required": "Seleziona prima una copia SQLite con Copia database.",
+                       "invalid_selected_data": "La selezione SQLite non è più valida. Aggiorna Stato dati prima di riprovare.",
+                       "invalid_receipt": "Il runtime non ha confermato l’integrità dello stato dati. Nessun ripristino confermato.",
+                       "previous_unavailable": "La copia SQLite non ha ancora una versione precedente da ripristinare.",
+                       "receipt_publication_failed": "Aggiornamento dello stato dati non confermato. Usa Stato dati per verificare la versione effettiva."]
         return reasons[value["reason"] as? String ?? ""] ?? "Operazione non riuscita (HTTP \(code)). Il runtime non ha confermato il risultato."
     }
 

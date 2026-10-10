@@ -13,6 +13,7 @@ import re
 import time
 import unicodedata
 from developer_review import build_review_messages, review_schema, validate_review
+from developer_data import DataError
 
 MAX_ROUNDS = 12
 GENERATION_LIMIT_S = 420
@@ -55,7 +56,7 @@ mod tests {
     }
 }'''
 PROFILES = {'rust_build', 'rust_test',
-            'python_check', 'python_test', 'node_check', 'node_test'}
+            'python_check', 'python_test', 'node_check', 'node_test', 'sqlite_migrate'}
 PLAN_SCHEMA = {
     'type': 'object', 'additionalProperties': False,
     'required': ['files', 'checks', 'finish', 'summary'],
@@ -74,7 +75,7 @@ PLAN_SCHEMA = {
         'checks': {'type': 'array', 'maxItems': 8, 'items': {
             'type': 'object', 'additionalProperties': False,
             'required': ['profile', 'path'], 'properties': {
-                'profile': {'type': 'string', 'enum': sorted(PROFILES)},
+                'profile': {'type': 'string', 'enum': sorted(PROFILES - {'sqlite_migrate'})},
                 'path': {'type': 'string'}}}},
         'finish': {'type': 'boolean'}, 'summary': {'type': 'string'},
     },
@@ -161,6 +162,22 @@ request is implemented. Do not narrow the request or substitute TODOs,
 placeholder responses or prose for working code.
 '''
 
+SQLITE_MIGRATION_SPEC = '''The host granted a copied SQLite database for this current request.
+Write migration.sql as complete SQL statements ending in semicolons. The host
+opens the database, owns BEGIN/COMMIT/ROLLBACK, increments user_version once and
+executes SQL on a physical staged copy. Never include transactions, savepoints,
+PRAGMA, ATTACH/DETACH, extensions, triggers, virtual tables or temporary schemas.
+Use the actual selected schema below; preserve existing rows and identifiers,
+and implement requested backfill/constraints/version compatibility. No database
+path, file access, Python connection code, shell command or installation is needed.
+sqlite_migrate path migration.sql is a mandatory host check, even if omitted.
+Normal Python/Node/Rust tests cannot read copied database files or stages.
+Passing this check does not promote the copy. Final static review and verified
+source upload precede the host's one atomic promotion; any earlier failure/Stop
+leaves the current copy unchanged. Previous immutable versions allow rollback.
+Limits: 8 MiB database, 128 KiB SQL, 64 statements, total stage at most30 seconds.
+'''
+
 def _path_key(path):
     return unicodedata.normalize('NFC', path).casefold()
 
@@ -188,7 +205,7 @@ def _plan_bytes(text, field):
         raise _invalid_plan(field, 'invalid_utf8') from None
 
 
-def validate_plan(value):
+def validate_plan(value, *, migration_allowed=False):
     required = ('files', 'checks', 'finish', 'summary')
     if not isinstance(value, dict):
         raise _invalid_plan('$', 'type_mismatch', allowed=['object'])
@@ -271,19 +288,22 @@ def validate_plan(value):
             raise _invalid_plan(field, 'fields_mismatch', allowed=['profile', 'path'])
         if not isinstance(item['profile'], str):
             raise _invalid_plan(field + '.profile', 'type_mismatch', allowed=['string'])
-        if item['profile'] not in PROFILES:
-            raise _invalid_plan(field + '.profile', 'unsupported_value', allowed=sorted(PROFILES))
+        profiles = PROFILES if migration_allowed is True else PROFILES - {'sqlite_migrate'}
+        if item['profile'] not in profiles:
+            raise _invalid_plan(field + '.profile', 'unsupported_value', allowed=sorted(profiles))
         if not isinstance(item['path'], str):
             raise _invalid_plan(field + '.path', 'type_mismatch', allowed=['string'])
+        if item['profile'] == 'sqlite_migrate' and item['path'] not in ('', 'migration.sql'):
+            raise _invalid_plan(field + '.path', 'unsupported_value', allowed=['', 'migration.sql'])
     if _plan_bytes(json.dumps(value, ensure_ascii=False), '$') > MAX_PLAN_BYTES:
         raise _invalid_plan('$', 'limit_exceeded', limits={'max_bytes': MAX_PLAN_BYTES})
     return value
 
 
-def apply_plan_changes(workspace, plan, support=None, require_source_change=False):
+def apply_plan_changes(workspace, plan, support=None, require_source_change=False, *, migration_allowed=False):
     """Preflight exact replacements, then commit using the existing guarded writer."""
     from developer_workspace import MAX_FILE_BYTES, MAX_FILES, MAX_SOURCE_BYTES
-    validate_plan(plan)
+    validate_plan(plan, migration_allowed=migration_allowed)
     # The workspace's reentrant lock prevents another operation on this owner
     # between hash validation and publication. No await occurs in this batch.
     with workspace._lock:
@@ -544,12 +564,16 @@ def plan_schema_for_messages(messages):
         return PLAN_SCHEMA
     if not isinstance(context, dict) or context.get('task_phase') not in ('implement', 'repair'):
         return PLAN_SCHEMA
+    schema = PLAN_SCHEMA
+    if isinstance(context.get('sqlite_migration'), dict):
+        schema = copy.deepcopy(PLAN_SCHEMA)
+        schema['properties']['checks']['items']['properties']['profile']['enum'].append('sqlite_migrate')
     source, feedback = context.get('source'), context.get('last_feedback')
     if (not isinstance(source, dict)
             or not all(isinstance(path, str) and isinstance(text, str) for path, text in source.items())):
         return PLAN_SCHEMA
     if not source:
-        creation = copy.deepcopy(PLAN_SCHEMA)
+        creation = copy.deepcopy(schema)
         creation['properties']['files']['minItems'] = 1
         creation['properties']['files']['items']['properties']['path']['minLength'] = 1
         creation['properties']['files']['items']['properties']['content']['minLength'] = 1
@@ -558,8 +582,8 @@ def plan_schema_for_messages(messages):
     if (context.get('task_phase') != 'repair' or not isinstance(feedback, list)
             or not any(isinstance(row, dict) and isinstance(row.get('profile'), str)
                        and row['profile'] in PROFILES and row.get('ok') is False for row in feedback)):
-        return PLAN_SCHEMA
-    full_files, edits = copy.deepcopy(PLAN_SCHEMA), copy.deepcopy(PLAN_SCHEMA)
+        return schema
+    full_files, edits = copy.deepcopy(schema), copy.deepcopy(schema)
     full_files['properties']['files']['minItems'] = 1
     if context.get('repair_strategy') == 'complete_files_after_repeated_missing_edit':
         return full_files
@@ -679,7 +703,10 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
                 value = json.loads(''.join(content))
             except (ValueError, UnicodeError, RecursionError):
                 raise _invalid_plan('$', 'invalid_json') from None
-            plan = validate_plan(value)
+            branches = schema.get('anyOf', [schema])
+            migration_allowed = any('sqlite_migrate' in branch['properties']['checks']['items']['properties']['profile']['enum']
+                                    for branch in branches)
+            plan = validate_plan(value, migration_allowed=migration_allowed)
             if response_profile == 'review':
                 validate_review(plan, validator=validate_plan)
             return plan, snapshot()
@@ -715,7 +742,7 @@ async def generate_review(model, messages, timeout=GENERATION_LIMIT_S, port=1143
 
 class DeveloperJob:
     def __init__(self, workspace, contract, model, generator=generate_plan, notify=None, prepared_support=None,
-                 reviewer=generate_review):
+                 reviewer=generate_review, migration_binding=None):
         self.workspace, self.contract, self.model = workspace, contract, model
         self.generator, self.notify = generator, notify
         self.reviewer = reviewer
@@ -729,8 +756,65 @@ class DeveloperJob:
         # Only the authenticated host receipt resolver supplies this argument.
         # Model plans and caller metadata never identify a prepared host tool.
         self.prepared_support = prepared_support
+        self.migration_binding = None
+        self._migration_stage = None
+        self._migration_ready = False
+        self.migration_result = None
+        if migration_binding is not None:
+            if contract.get('needs_migration') is not True:
+                raise ValueError('migration_not_requested')
+            self.migration_binding = copy.deepcopy(migration_binding)
+            self.validate_migration_binding()
+        elif contract.get('needs_migration') is True:
+            raise ValueError('copied_data_selection_required')
         if prepared_support is not None:
             self.prepare_support()
+
+    def validate_migration_binding(self):
+        """Only the authenticated host resolver supplies copied-data identity."""
+        binding = self.migration_binding
+        if (not isinstance(binding, dict) or set(binding) !=
+                {'data_id', 'generation', 'original_sha256', 'current'}):
+            raise ValueError('invalid_migration_binding')
+        actual = self.workspace.data_store().inspect(binding['data_id'])
+        if {key: actual[key] for key in binding} != binding:
+            raise ValueError('copied_data_changed')
+
+    def close_migration(self):
+        stage, self._migration_stage = self._migration_stage, None
+        self._migration_ready = False
+        if stage is not None:
+            self.workspace.discard_migration(stage)
+
+    def commit_migration(self):
+        """Runtime final phase, after reviewed sources were byte-verified/uploaded."""
+        if self.migration_binding is None:
+            return None
+        if self.migration_result is not None:
+            return copy.deepcopy(self.migration_result)
+        if not self._migration_ready or self._migration_stage is None:
+            raise ValueError('migration_not_verified')
+        if self.cancel.is_set():
+            raise DataError('cancelled')
+        self.validate_migration_binding()
+        if self.current_review() is None:
+            raise ValueError('review_source_changed')
+        try:
+            result = self.workspace.promote_migration(self._migration_stage, cancel_event=self.cancel)
+        except DataError as error:
+            if str(error) != 'receipt_publication_failed':
+                raise
+            try:
+                result = self.workspace.recover_migration_promotion(self._migration_stage)
+            except DataError:
+                observed = self.workspace.data_store().inspect(self.migration_binding['data_id'])
+                candidate = self._migration_stage['proof']['candidate']
+                if (observed['generation'] == self.migration_binding['generation'] + 1
+                        and observed['current']['sha256'] == candidate['sha256']):
+                    self.migration_result = {**observed, 'publication_pending': True}
+                raise
+        self.migration_result = result
+        return copy.deepcopy(result)
 
     def prepare_support(self):
         """Seed a general host tool only into a new, empty graphical Rust project."""
@@ -816,7 +900,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
             if hashlib.sha256(original).hexdigest() != self.support['source_sha256']:
                 raise ValueError('host_support_changed')
         return build_review_messages(self.contract['request'], self.contract['runtime'],
-                                     self.contract['role'], self.source_snapshot(), self.support)
+                                     self.contract['role'], self.source_snapshot(), self.support,
+                                     **({'selected_data': self.migration_binding,
+                                         'migration_environment': SQLITE_MIGRATION_SPEC}
+                                        if self.migration_binding is not None else {}))
 
     def current_review(self):
         if self.review_report is None:
@@ -1013,6 +1100,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
             # Keep the unchanged project as a stable prefix for local inference.
             # Preserve every source byte; current errors and task remain recent.
             context = json.dumps({'host_support': self.support, **example,
+                **({'sqlite_migration': {'selected_data': self.migration_binding,
+                    'host_contract': SQLITE_MIGRATION_SPEC, 'source_path': 'migration.sql'}}
+                   if self.migration_binding is not None else {}),
                 'prerequisites': {**self.workspace.prerequisites(),
                     **({'frontend_preview': NODE_PREVIEW_SPEC} if self.contract['runtime'] == 'node' else {})},
                 'request': self.contract['request'], 'runtime': self.contract['runtime'],
@@ -1034,25 +1124,49 @@ This immutable prepared tool contains no game logic or application tests.'''}
         runtime = self.contract['runtime']
         if runtime == 'rust':
             paths = [x['path'] if isinstance(x, dict) else x for x in self.workspace.list_files()]
-            return ([{'profile': 'rust_build', 'path': 'main.rs'}, {'profile': 'rust_test', 'path': 'main.rs'}]
-                    if 'main.rs' in paths or 'Cargo.toml' not in paths else
-                    [{'profile': 'cargo_build', 'path': ''}, {'profile': 'cargo_test', 'path': ''}])
-        if runtime == 'python':
-            return [{'profile': 'python_check', 'path': ''}, {'profile': 'python_test', 'path': ''}]
-        paths = [row['path'] for row in self.workspace.list_files()
-                 if row['path'].endswith(('.js', '.mjs', '.cjs'))]
-        return ([{'profile': 'node_check', 'path': path} for path in paths or ['main.js']]
-                + [{'profile': 'node_test', 'path': ''}])
+            checks = ([{'profile': 'rust_build', 'path': 'main.rs'}, {'profile': 'rust_test', 'path': 'main.rs'}]
+                      if 'main.rs' in paths or 'Cargo.toml' not in paths else
+                      [{'profile': 'cargo_build', 'path': ''}, {'profile': 'cargo_test', 'path': ''}])
+        elif runtime == 'python':
+            checks = [{'profile': 'python_check', 'path': ''}, {'profile': 'python_test', 'path': ''}]
+        else:
+            paths = [row['path'] for row in self.workspace.list_files()
+                     if row['path'].endswith(('.js', '.mjs', '.cjs'))]
+            checks = ([{'profile': 'node_check', 'path': path} for path in paths or ['main.js']]
+                      + [{'profile': 'node_test', 'path': ''}])
+        if self.migration_binding is not None:
+            checks.append({'profile': 'sqlite_migrate', 'path': 'migration.sql'})
+        return checks
+
+    async def check(self, check, remaining):
+        if check['profile'] != 'sqlite_migrate':
+            return await self.workspace.run(check['profile'], check['path'],
+                cancel_event=self.cancel, timeout=min(120, remaining))
+        if self.migration_binding is None:
+            raise ValueError('copied_data_selection_required')
+        self.validate_migration_binding()
+        self.close_migration()
+        stage = await self.workspace.stage_migration(self.migration_binding['data_id'],
+            self.migration_binding['current']['user_version'], 'migration.sql',
+            cancel_event=self.cancel, timeout=min(30, remaining))
+        if not stage.get('ok'):
+            return stage
+        self._migration_stage = stage
+        # Only inert metadata goes to the model, history and receipt. The
+        # stage capability and private filesystem paths remain host-only.
+        return {**stage['execution'], 'migration_proof': copy.deepcopy(stage['proof']),
+                'promoted': False}
 
     async def run(self):
         try:
             self.prepare_support()
             for step in range(1, MAX_ROUNDS + 1):
                 self.remaining()
+                self.close_migration()
                 await self.phase('Progetto: genero le modifiche.' if step == 1 else 'Progetto: correggo e verifico.')
                 try:
                     plan, metrics = await self.generation(self.generator, self.context())
-                    validate_plan(plan)
+                    validate_plan(plan, migration_allowed=self.migration_binding is not None)
                 except ValueError as error:
                     if str(error) in ('project_context_too_large', 'host_support_changed'):
                         raise
@@ -1066,6 +1180,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 try:
                     failed_checks = any('profile' in row and not row.get('ok') for row in self.feedback)
                     apply_plan_changes(self.workspace, plan, self.support,
+                        migration_allowed=self.migration_binding is not None,
                         require_source_change=failed_checks and
                         any(text.strip() for text in self.source_snapshot().values()))
                     # Model prose and immutable prepared support are not an
@@ -1082,7 +1197,11 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 self.feedback = []
                 self.current_review()  # A changed path/byte/request/SDK invalidates the previous report.
                 await self.phase('Progetto: eseguo build e test.')
-                checks = plan['checks'] + self.mandatory_checks()
+                # Run SQL once, last, against the final source snapshot. Caller
+                # checks cannot select a different SQL file or data identity.
+                checks = [check for check in plan['checks'] if check['profile'] != 'sqlite_migrate'] + self.mandatory_checks()
+                if any(check['profile'] == 'sqlite_migrate' for check in plan['checks']) and self.migration_binding is None:
+                    raise ValueError('copied_data_selection_required')
                 checked = set()
                 for check in checks:
                     identity = (check['profile'], check['path'])
@@ -1090,8 +1209,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                         continue
                     checked.add(identity)
                     remaining = self.remaining()
-                    result = await self.workspace.run(check['profile'], check['path'],
-                        cancel_event=self.cancel, timeout=min(120, remaining))
+                    result = await self.check(check, remaining)
                     output = str(result.get('stdout', '')) + str(result.get('stderr', ''))
                     if (check['profile'].endswith('_test') and result.get('ok')
                             and re.search(r'(?:running 0 tests|Ran 0 tests|# tests 0)', output)):
@@ -1125,6 +1243,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     self.remaining()
                     if self.current_review() is None:
                         raise ValueError('review_source_changed')
+                    self._migration_ready = self.migration_binding is not None
                     return {'ok': True, 'payload': payload, 'name': 'progetto.zip',
                         'sha256': hashlib.sha256(payload).hexdigest(), 'bytes': len(payload),
                         'history': self.history,
@@ -1150,3 +1269,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                                  **({'scope': 'model_static_review'} if review_incomplete else {})})
             return {'ok': False, 'reason': reason, 'metrics': metrics, 'history': self.history,
                     'review_status': self.review_status, 'model_review': self.review_report}
+
+        finally:
+            if not self._migration_ready:
+                self.close_migration()

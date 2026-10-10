@@ -45,7 +45,7 @@ def _canonical(value):
 
 
 def build_review_messages(request, runtime, role, source, host_support,
-                          *, context_bytes=None):
+                          *, context_bytes=None, selected_data=None, migration_environment=None):
     """Capture complete admitted source bytes; fail closed on existing bounds.
 
     Lazy dependencies avoid a cycle when DeveloperJob later imports this module.
@@ -105,6 +105,17 @@ def build_review_messages(request, runtime, role, source, host_support,
         host_support = dict(host_support)
     binding = {'request_sha256': _sha(request_bytes), 'runtime': runtime, 'role': role,
                'source_fingerprint': fingerprint, 'host_support': host_support}
+    migration_context = {}
+    if selected_data is not None:
+        if (not isinstance(selected_data, dict) or set(selected_data) !=
+                {'data_id', 'generation', 'original_sha256', 'current'}
+                or not isinstance(migration_environment, str) or not migration_environment):
+            raise ValueError('invalid_review_data')
+        # This immutable schema/count context is supplied by the host job, never
+        # interpreted as a file path or a grant to the read-only reviewer.
+        migration_context = {'selected_data': copy.deepcopy(selected_data),
+                             'migration_environment': migration_environment}
+        binding.update(migration_context)
     context = {'request': request, 'runtime': runtime, 'role': role,
                'source': snapshot, 'source_sha256': digests,
                'host_support': host_support, 'source_fingerprint': fingerprint,
@@ -112,6 +123,7 @@ def build_review_messages(request, runtime, role, source, host_support,
                'request_sha256': binding['request_sha256'],
                'task_phase': 'independent_static_review',
                'observed_behavior': 'Not executed by this reviewer. Static source inspection only.'}
+    context.update(migration_context)
     messages = [{'role': 'system', 'content': REVIEW_INSTRUCTION},
                 {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
     if len(json.dumps(messages, ensure_ascii=False).encode('utf-8')) > context_bytes:

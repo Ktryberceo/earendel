@@ -15,8 +15,9 @@ import stat
 import threading
 import uuid
 
-from developer_workspace import Workspace
+from developer_workspace import Workspace, WorkspaceError
 from developer_api import OwnedAPI, OwnedAPIError
+from developer_data import DataError
 
 
 class ProjectSessionError(ValueError):
@@ -110,9 +111,83 @@ class ProjectSessions:
                     rows = workspace.list_files()
                 except (ProjectSessionError, ValueError, OSError):
                     continue
-                projects.append({'project_id': value['project_id'], 'name': value['name'],
-                                 'file_count': len(rows), 'excluded_count': value['excluded_count']})
+                project = {'project_id': value['project_id'], 'name': value['name'],
+                           'file_count': len(rows), 'excluded_count': value['excluded_count']}
+                binding = self._selected_data_binding(workspace)
+                if binding is not None:
+                    project['selected_data'] = binding
+                projects.append(project)
             return {'projects': projects}
+
+    @staticmethod
+    def _selected_data_binding(workspace):
+        """Resolve the private selection and validate its actual current receipt."""
+        try:
+            with workspace._parent('.earendel/selected-data.json', internal=True) as (parent, name):
+                try:
+                    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                         dir_fd=parent)
+                except FileNotFoundError:
+                    return None
+                with os.fdopen(descriptor, 'rb') as source:
+                    info = os.fstat(source.fileno())
+                    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                            or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+                        raise ValueError()
+                    raw = source.read(1025)
+            reference = json.loads(raw)
+            if (len(raw) > 1024 or not isinstance(reference, dict)
+                    or set(reference) != {'format', 'data_id', 'original_sha256'}
+                    or type(reference['format']) is not int or reference['format'] != 1
+                    or not isinstance(reference['data_id'], str)
+                    or not re.fullmatch(r'data-[0-9a-f]{32}', reference['data_id'])
+                    or not isinstance(reference['original_sha256'], str)
+                    or not re.fullmatch(r'[0-9a-f]{64}', reference['original_sha256'])):
+                raise ValueError()
+        except (ValueError, OSError, WorkspaceError):
+            raise DataError('invalid_selected_data') from None
+        # inspect re-reads the protected receipt and immutable SQLite version;
+        # stale/corrupt selections remain errors, never "no data selected".
+        actual = workspace.data_store().inspect(reference['data_id'])
+        if actual['original_sha256'] != reference['original_sha256']:
+            raise DataError('invalid_selected_data')
+        return {key: actual[key] for key in ('data_id', 'generation', 'original_sha256', 'current')}
+
+    def migration_binding(self, user, project_id):
+        """Host-only frozen job input: metadata only, no binary path capability."""
+        with self._lock:
+            workspace, _ = self._project(user, project_id)
+            return self._selected_data_binding(workspace)
+
+    def import_selected_data(self, user, window, project_id, path, closed_confirmed):
+        if closed_confirmed is not True:
+            raise DataError('closed_source_required')
+        if (not isinstance(path, str) or not path or len(path.encode('utf-8')) > 4096
+                or not Path(path).is_absolute()):
+            raise ProjectSessionError('invalid_selected_data')
+        with self._lock:
+            workspace, _ = self._project(user, project_id)
+            self.stop_project(workspace.root)
+            actual = workspace.import_copied_data(Path(path), closed_confirmed=True)
+            reference = {key: actual[key] for key in ('data_id', 'original_sha256')}
+            reference = dict(format=1, **reference)
+            workspace._atomic('.earendel/selected-data.json',
+                              json.dumps(reference, sort_keys=True, separators=(',', ':')).encode(),
+                              internal=True)
+            return {'project_id': project_id, 'selected_data': self._selected_data_binding(workspace)}
+
+    def inspect_selected_data(self, user, project_id):
+        return {'project_id': project_id, 'selected_data': self.migration_binding(user, project_id)}
+
+    def rollback_selected_data(self, user, window, project_id):
+        with self._lock:
+            workspace, _ = self._project(user, project_id)
+            self.stop_project(workspace.root)
+            binding = self._selected_data_binding(workspace)
+            if binding is None:
+                raise ProjectSessionError('selected_data_required')
+            workspace.rollback_copied_data(binding['data_id'])
+            return {'project_id': project_id, 'selected_data': self._selected_data_binding(workspace)}
 
     def import_selected(self, user, window, path):
         from developer_projects import import_project
@@ -214,7 +289,8 @@ async def handle_control(loop, reader, writer, method, route, headers, rest):
     """Only exact native control routes; never forward them to the chat server."""
     import asyncio
     routes = {'/earendel/projects', '/earendel/projects/import', '/earendel/projects/preview',
-              '/earendel/projects/preview/stop'}
+              '/earendel/projects/preview/stop', '/earendel/projects/data/import',
+              '/earendel/projects/data/inspect', '/earendel/projects/data/rollback'}
     if route not in routes:
         writer.write(loop.reply(404, '{}'))
         await writer.drain()
@@ -251,6 +327,36 @@ async def handle_control(loop, reader, writer, method, route, headers, rest):
                 result = await asyncio.to_thread(controller.start_preview, user, window, body['project_id'])
         elif method == 'POST' and route == '/earendel/projects/preview/stop' and not body:
             result = await asyncio.to_thread(controller.stop_window, window, user)
+        elif method == 'POST' and route == '/earendel/projects/data/inspect' and set(body) == {'project_id'}:
+            result = await asyncio.to_thread(controller.inspect_selected_data, user, body['project_id'])
+        elif method == 'POST' and ((route == '/earendel/projects/data/import'
+                and set(body) == {'project_id', 'path', 'closed_confirmed'}) or
+                (route == '/earendel/projects/data/rollback' and set(body) == {'project_id'})):
+            if (loop.developer_runtime.ADMISSION.locked() or any(loop.turn_busy(turn)
+                    and turn.get('developer_contract') for turn in loop.ACTIVE.values())):
+                raise ProjectSessionError('project_busy')
+            async with loop.developer_runtime.ADMISSION:
+                if route == '/earendel/projects/data/import':
+                    call = asyncio.to_thread(controller.import_selected_data, user, window,
+                                             body['project_id'], body['path'], body['closed_confirmed'])
+                else:
+                    call = asyncio.to_thread(controller.rollback_selected_data, user, window, body['project_id'])
+                operation = asyncio.create_task(call)
+                try:
+                    result = await asyncio.shield(operation)
+                except asyncio.CancelledError as cancelled:
+                    # A synchronous pointer mutation retains admission until its
+                    # worker finishes, even if the native request goes away.
+                    while not operation.done():
+                        try:
+                            await asyncio.shield(operation)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:
+                            break
+                    if operation.done() and not operation.cancelled():
+                        operation.exception()
+                    raise cancelled
         else:
             raise ProjectSessionError('invalid_project_request')
         code = 200
@@ -261,6 +367,10 @@ async def handle_control(loop, reader, writer, method, route, headers, rest):
         code = 403 if str(error) == 'native_selection_required' else 409 if str(error) == 'project_busy' else 400
         result = {'reason': str(error),
                   'detail': 'Operazione non completata. Seleziona un progetto locale valido e riprova.'}
+    except (DataError, WorkspaceError) as error:
+        code = 409 if str(error) in ('data_busy', 'workspace_busy') else 400
+        result = {'reason': str(error),
+                  'detail': 'Operazione sui dati non completata. Seleziona un database locale chiuso e riprova.'}
     except (ValueError, OSError):
         # Closed product errors; no provider exception, absolute path or secret.
         code, result = 400, {'reason': 'project_operation_failed',

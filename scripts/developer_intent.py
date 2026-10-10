@@ -15,10 +15,10 @@ DEVELOPER_INPUT_HELP = ('Indica il progetto da creare o modificare e il runtime 
 
 _DEV_ACTION = re.compile(r'\b(?:costruisc\w*|costruire|realizz\w*|implement\w*|svilupp\w*|'
                      r'crea\w*|genera\w*|modific\w*|aggiorn\w*|corregg\w*|ripara\w*|'
-                     r'compil\w*|build|create|make|develop|modify|update|fix)\b', re.I)
+                     r'compil\w*|migr\w*|build|create|make|develop|modify|update|fix)\b', re.I)
 _TARGET = re.compile(r'\b(?:app(?:licazione)?|progett\w*|frontend|front[ -]end|backend|back[ -]end|'
                      r'api|gioco|game|sito|website|interfaccia|programma|program|software|'
-                     r'eseguibile|executable|build|project|server|servizio|service|sorgenti|sources)\b', re.I)
+                     r'eseguibile|executable|build|project|server|servizio|service|sorgenti|sources|sqlite|database)\b', re.I)
 _EXCLUDE = re.compile(r"\b(?:non\s+(?:\w+\s+){0,3}(?:costru\w*|crea\w*|implement\w*|"
                       r"svilupp\w*|modific\w*|compil\w*|genera\w*|esegu\w*|avvia\w*|mett\w*|salva\w*|esporta\w*|continu\w*|proced\w*)|"
                       r"senza\s+(?:creare|costruire|implementare|compilare)|do not|don't|"
@@ -107,7 +107,26 @@ def _source_only(intent):
 
 
 def _excluded(intent):
-    return bool(_EXCLUDE.search(intent) or _CANCEL.search(intent))
+    return bool(_EXCLUDE.search(intent) or _CANCEL.search(intent)
+                or re.match(r"^(?:non\s+|do\s+not\s+|don't\s+)migr\w*\b", intent, re.I)
+                or re.search(r'\bcome\s+(?:(?:si|posso|faccio\s+a)\s+)?migr\w*\b', intent, re.I))
+
+
+def migration_requested(text):
+    """Current explicit SQLite action only; selected data is not authorization."""
+    intent = _selection_intent(text)
+    # Project names and filenames are data, not durable-action verbs. A bare
+    # infinitive inside discussion does not authorize changing copied data.
+    intent = re.sub(r'\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+\S+', ' ', intent, flags=re.I)
+    intent = re.sub(r'\b[\w.-]+\.(?:sql|sqlite|sqlite3|db)\b', ' ', intent, flags=re.I)
+    if re.match(r'^(?:parliamo|discutiamo|considera|valuta|discuss|consider)\b', intent, re.I):
+        return False
+    action = re.search(r"(?:^|[.;!?]|\b(?:e|poi|and|then))\s*"
+                       r"(?:(?:ok|s[iì]|puoi|per favore|please)\s+)*"
+                       r"(?:migra(?:la|lo)?|migrate)(?![\w-])|"
+                       r"^(?:(?:voglio|vorrei|puoi)\s+migrare|(?:want to|I want to|can you|could you)\s+migrate)(?![\w-])", intent, re.I)
+    return bool(action and not _excluded(intent) and re.search(r'\bsqlite\b', intent, re.I)
+                and not re.search(r"\b(?:non\s+(?:\w+\s+){0,3}|do\s+not\s+|don't\s+|senza\s+)migr\w*\b", intent, re.I))
 
 
 def _selection_intent(text):
@@ -152,6 +171,7 @@ def _contract(request):
               'role': role, 'runtime': runtime, 'project_slug': None,
               'needs_build': bool(_BUILD.search(intent) or (runtime == 'rust' and re.search(r'\b(?:giocabile|playable)\b', intent, re.I))),
               'needs_launch': bool(_LAUNCH.search(intent)), 'export_desktop': bool(_DESKTOP.search(intent)),
+              'needs_migration': migration_requested(request),
               'limit_s': DEVELOPER_LIMIT_S,
               'prerequisites': {'rust': ['cargo', 'rustc'], 'python': ['python3'], 'node': ['node']}.get(runtime, [])}
     names = re.findall(r'\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+("[^"\n]*"|“[^”\n]*”|\S+)', request, re.I)
@@ -194,7 +214,11 @@ def developer_request(body):
             if _excluded(prior_intent):
                 break
             if _explicit(prior):
-                return _contract(prior + '\n\nRichiesta successiva dell’utente:\n' + current)
+                result = _contract(prior + '\n\nRichiesta successiva dell’utente:\n' + current)
+                # Never repeat a durable data migration from an ancestor or a
+                # bare continuation. The current request must ask for SQLite.
+                result['needs_migration'] = migration_requested(current)
+                return result
             if not _FOLLOW.search(prior_intent):
                 break
     return selected

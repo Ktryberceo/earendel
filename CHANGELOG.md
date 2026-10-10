@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Bind explicitly requested SQLite migrations to the authenticated native-selected project copy. Add native copy/status/confirmed rollback controls, schema-only job/review context, mandatory physical staging, and one final promotion after reviewed sources and byte-verified upload. Preserve migration receipts and truthful notices after late cancellation/publication errors; archive replay never reruns SQL. Host/source checks and native qualification remain distinct.
+
 - Add host-owned copied SQLite data, physical sandbox migration stages, source-bound final promotion, immutable previous versions and rollback/publication recovery. Preserve originals; exclude data from source ZIPs and deny generated code access to copied data. Foundation locally tested; native selection and model-generated migration remain open.
 
 - Preserve usable failed-job work as a separately labelled incomplete source ZIP, excluding all build/executable/app/internal output. Keep the failed outcome, verify stored/retrieved bytes, preserve cancellation/owned-upload cleanup and replay the same stored snapshot without inference. Failure finalization is bounded separately from the unchanged model/job deadline.

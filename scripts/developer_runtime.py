@@ -105,7 +105,22 @@ def job_receipt(turn, identity, state, **extra):
     review = review_receipt(job)
     if review:
         value['model_review'] = review
+    migration = getattr(job, 'migration_result', None) or turn.get('developer_migration_result')
+    if migration:
+        value['sqlite_migration'] = migration
     return value
+
+
+def migration_notice(turn):
+    migration = getattr(turn.get('developer_job'), 'migration_result', None) or turn.get('developer_migration_result')
+    if not migration:
+        return ''
+    version = migration['current']['user_version']
+    if migration.get('publication_pending') is True:
+        return (f' È stata osservata la copia SQLite alla versione {version}, ma la persistenza non è confermata. '
+                'L’originale e la versione precedente sono conservati; verifica Stato dati in Progetti locali prima di riprovare.')
+    return (f' La copia SQLite è già aggiornata alla versione {version}; '
+            'l’originale e la versione precedente sono conservati. Usa Stato dati o Ripristina versione precedente in Progetti locali.')
 
 
 def ancestor_project(records, chat_id, messages, user):
@@ -425,7 +440,9 @@ async def run_owned(loop, body, turn, workspace, record, identity):
     try:
         job = DeveloperJob(workspace, turn['developer_contract'], body['model'],
                            notify=notify,
-                           prepared_support=turn.get('developer_host_support'))
+                           prepared_support=turn.get('developer_host_support'),
+                           **({'migration_binding': turn['developer_selected_data']}
+                              if turn.get('developer_selected_data') is not None else {}))
         if hasattr(job, 'deadline'):
             job.deadline = min(job.deadline, turn['deadline'])
         turn['developer_job'] = job
@@ -482,13 +499,22 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             card = await upload(loop, turn, result)
         if turn.get('cancelled'):
             raise asyncio.CancelledError()
+        if turn.get('developer_selected_data') is not None:
+            publication_remaining(turn)
+            # Promotion happens only after actual checks, current static review
+            # and authenticated upload/retrieval of the exact source archive.
+            turn['developer_migration_result'] = job.commit_migration()
+            private_write(record, job_receipt(turn, identity, 'running'))
         text = ('Progetto creato: sorgenti, build e test verificati. Usa Scarica per salvarlo sul Mac. '
                 'L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.')
+        text += migration_notice(turn)
         if review_receipt(job):
             text += ' La review statica del modello è completata; non certifica l’accettazione comportamentale o nativa.'
         async with asyncio.timeout(publication_remaining(turn)):
             ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'], text,
                                            files=[card], guard=turn, file_event=True)
+        if turn.get('cancelled'):
+            raise asyncio.CancelledError()
         publication_remaining(turn)
         if not ok:
             raise ValueError('artifact_publication_failed')
@@ -505,14 +531,16 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         if job:
             job.cancel.set()
         record_failure(record, job_receipt(turn, identity, 'cancelled'))
-        await terminal_message(loop, turn, loop.CANCELLED)
-        turn.update(outcome='annullata', phase='annullata', notice=loop.CANCELLED, settled=True)
+        text = loop.CANCELLED + migration_notice(turn)
+        await terminal_message(loop, turn, text)
+        turn.update(outcome='annullata', phase='annullata', notice=text, settled=True)
         raise
     except (OSError, ValueError, TimeoutError):
         turn['developer_published'] = False
         record_failure(record, job_receipt(turn, identity, 'failed',
                                          reason=turn.get('developer_failure_reason', 'job_or_publication_failed')))
-        text = 'Il progetto non è stato completato o salvato correttamente. Non dichiaro un eseguibile disponibile.'
+        text = ('Il progetto non è stato completato o salvato correttamente. Non dichiaro un eseguibile disponibile.'
+                + migration_notice(turn))
         await terminal_message(loop, turn, text)
         turn.update(outcome='fallita', phase='fallita', notice=text, settled=True)
     finally:
@@ -520,12 +548,17 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         if job:
             job.cancel.set()
         clean = True
+        if job and hasattr(job, 'close_migration'):
+            try:
+                job.close_migration()
+            except (OSError, ValueError):
+                clean = False
         identity = turn.get('developer_upload_id')
         if identity and not turn.get('developer_published'):
             try:
                 status, _, _ = await loop.exchange('DELETE', '/api/v1/files/' + urllib.parse.quote(identity, safe=''),
                                                  turn['auth'], None, timeout=3)
-                clean = status in (200, 204, 404)
+                clean = clean and status in (200, 204, 404)
             except (OSError, ValueError, TimeoutError):
                 clean = False
         await finish_lifecycle(loop, turn, clean)
@@ -681,15 +714,32 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
             code, text = 409, 'La richiesta precedente ha dati diversi. Invia un nuovo turno esplicito.'
         elif previous.get('state') == 'verified_build':
             card = previous['file']
-            status, _, actual = await loop.exchange('GET', '/api/v1/files/' + urllib.parse.quote(card['id'], safe='') + '/content', auth, None)
-            if status == 200 and hashlib.sha256(actual).hexdigest() == previous['sha256']:
-                published = await loop.declare_message(previous['chat_id'], message_id, auth,
-                    'Progetto già verificato. Usa Scarica per salvarlo.', files=[card], file_event=True)
-                turn['developer_activity_required'] = True
-                turn['developer_terminal_ack'] = bool(published)
-                writer.write(loop.reply(200 if published else 409, json.dumps({'status': bool(published), 'chat_id': previous['chat_id'], 'task_ids': []})))
-                await writer.drain()
-                return True
+            replay_deadline = time.monotonic() + SOURCE_FINALIZATION_SECONDS
+            try:
+                async with asyncio.timeout(SOURCE_FINALIZATION_SECONDS):
+                    status, _, actual = await loop.exchange('GET', '/api/v1/files/' + urllib.parse.quote(card['id'], safe='') + '/content', auth, None)
+                    if time.monotonic() >= replay_deadline:
+                        raise TimeoutError('source_finalization_timeout')
+                    if turn.get('cancelled'):
+                        raise asyncio.CancelledError()
+                    if status == 200 and hashlib.sha256(actual).hexdigest() == previous['sha256']:
+                        text = 'Progetto già verificato. Usa Scarica per salvarlo.'
+                        if previous.get('sqlite_migration'):
+                            text += (' Questa richiesta ha già eseguito la migrazione della copia SQLite; '
+                                     'non la rieseguo. Verifica la versione attuale con Stato dati in Progetti locali.')
+                        published = await loop.declare_message(previous['chat_id'], message_id, auth,
+                            text, files=[card], guard=turn, file_event=True)
+                        if time.monotonic() >= replay_deadline:
+                            raise TimeoutError('source_finalization_timeout')
+                        if turn.get('cancelled'):
+                            raise asyncio.CancelledError()
+                        turn['developer_activity_required'] = True
+                        turn['developer_terminal_ack'] = bool(published)
+                        writer.write(loop.reply(200 if published else 409, json.dumps({'status': bool(published), 'chat_id': previous['chat_id'], 'task_ids': []})))
+                        await writer.drain()
+                        return True
+            except (OSError, ValueError, TimeoutError):
+                pass
             code, text = 409, 'L’artefatto precedente non è più verificabile. Il progetto resta conservato.'
         elif previous.get('state') == 'failed' and isinstance(previous.get('partial_export'), dict):
             partial = previous['partial_export']
@@ -786,9 +836,22 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
     await asyncio.to_thread(developer_sessions.sessions().stop_project, owner / slug)
     from developer_workspace import Workspace
     workspace = Workspace(owner / slug)
+    if contract.get('needs_migration') is True:
+        try:
+            selected_data = developer_sessions.sessions().migration_binding(user_id, slug)
+            if selected_data is None:
+                raise ValueError('copied_data_selection_required')
+        except (OSError, ValueError):
+            writer.write(loop.reply(400, json.dumps({'detail':
+                'Seleziona una copia SQLite chiusa in Progetti locali → Copia database prima di chiedere la migrazione.'})))
+            await writer.drain()
+            return True
+        turn['developer_selected_data'] = selected_data
     # Tool identity is checked before constructing the complete source context.
     job = DeveloperJob(workspace, contract, body['model'],
-                       prepared_support=turn['developer_host_support'])
+                       prepared_support=turn['developer_host_support'],
+                       **({'migration_binding': turn['developer_selected_data']}
+                          if turn.get('developer_selected_data') is not None else {}))
     job.context()
     children = [child for child in (existing_user or {}).get('childrenIds') or [] if isinstance(child, str)]
     user = {**(existing_user or {}), **user, 'childrenIds': list(dict.fromkeys(children + [message_id]))}

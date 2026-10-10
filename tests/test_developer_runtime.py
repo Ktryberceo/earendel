@@ -844,7 +844,10 @@ class CachedVerifiedReplay(unittest.IsolatedAsyncioTestCase):
             for call in loop.declare_message.await_args_list:
                 self.assertEqual(call.args[:3], ('fixture-chat', 'cached-reply', loop.auth_from(headers)))
                 self.assertIn('già verificato', call.args[3])
-                self.assertEqual(call.kwargs, {'files': [receipt['file']], 'file_event': True})
+                self.assertEqual({key: value for key, value in call.kwargs.items() if key != 'guard'},
+                                 {'files': [receipt['file']], 'file_event': True})
+                self.assertEqual(call.kwargs['guard']['message_id'], body['id'])
+                self.assertEqual(call.kwargs['guard']['auth'], loop.auth_from(headers))
             self.assertEqual(len(loop.exchange.await_args_list), 10)
             self.assertFalse((base / hashlib.sha256(b'fixture-owner').hexdigest()[:24] / 'owned-project').exists())
 
