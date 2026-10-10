@@ -675,3 +675,28 @@ rapid-input-observation.json and /tmp/earendel-ear102-developer-20261010/native-
 Root freezes original main/ZIP/Desktop bytes and starts native Medium repair
 of both observed defects on the original project branch. No manual game-source
 repair, oracle weakening, deadline increase or completion claim.
+
+Actual native U02r2 repairr1 completes on the original project parent while
+the first-success .rs branch remains preserved. Two valid model generations
+127.009s/80.224s: first new main7b7eed4a passes build/full-board test but its
+new rapid-input test fails Some(Left) vs Some(Up); second fixes actual queue
+semantics and passes9/9 application tests. Main10741bytes SHAb6d80aa712308be0b309a05fc2892bf4481d8139f5ef8d0bf3a8171edab53168;
+ZIP455735bytes SHA578446f75a9a7d5ce9d57bdafd1bf595528f2ea44b5907e71ac7b10793b65ea9.
+Native Save writes Desktop/ear102-medium-u02-r2-repaired.zip exactly, preserving
+the failed candidate. Its extracted sandboxed app now passes the original
+R→Up/Left rapid sequence, movement/food/growth, WASD second-food Score2/body
+collision GameOver, R restart and Escape exit0. The observation driver gains
+finally cleanup only; prior empty home/tmp residue is removed explicitly and
+recorded. This is not a production cleanup fix. Old ZIP/source remain intact.
+
+Disjoint frozen external conditions pass:9+6=15/15,9+seventh=10/10,
+9+fullboard=10/10. Actual full-board probe returns in0.0251s with terminal state
+and reset playable, exit0/PID=PGID8038 reaped. Source/SDK/ZIP/oracles unchanged.
+The terminal draw remains generic Game Over; no native full-board/victory claim.
+Proof:output/ear-102/developer-loop/native-medium-u02-r2-repair-r1/evidence.json,
+native-medium-u02-r2-repaired-game/ and /tmp/earendel-ear102-developer-20261010/native-medium-u02-r2-repaired-audit/qualification-summary.json.
+This is model-driven recovery after observed defects, not a fresh original
+first-action PASS. Root starts fresh native Medium U01r3 original plain brief,
+chat8ba8757f-faaa-422d-a22c-2afd02b3a0a0/assistantcaf2e42f-efda-4c4c-a45b-e7b73115a972,
+workspaceprogetto-b73fb5cc1829, same frozen28c1238. All shared/owned turn queues
+were empty before dispatch. D01 and overall Frontend/Backend remain active.
