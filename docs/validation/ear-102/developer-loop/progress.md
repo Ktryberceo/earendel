@@ -628,3 +628,23 @@ private diagnostics, order/content preservation, schema/reset cases, rollback/
 no-op and actual owned HTTP format. Full source/bundled qualification and
 actual model/native effectiveness/performance remain pending.
 Proof:/tmp/earendel-literal-repair-jobs-transport.log(private0600).
+
+Frozen28c1238 now passes400 host-source tests(47.775s/48.101wall) and400 external
+bundled tests(55.653s/56.218wall), bothPython3.12.14-B/no bytecode. JS3,
+SwiftChatPolicyCheck and shell14 pass. All464 source/harness files,60 mapped
+Resources and1732 sealed bundle files match before/after; deep/strict signatures
+pass. Old qualifieda8 and preparedb71 remain byte-identical. Literal Repair DEV
+is separate and inherits compiledSwift081c8aa explicitly.
+Proof:/tmp/earendel-ear102-developer-20261010/validation-28c1238-full-bundled/summary.json
+and qualification-hashes.json. This qualifies the implementation, not model output.
+
+Root checks shared47322 tasks,47321 turns and owned47521 turns empty, stops only
+the idle owned listener40212(exit130/KeyboardInterrupt retained), backs up
+native-fixture-a8a0622-before-28c1238.json and starts a new owned listener from
+qualified28c1238 Resources. Shared production Earendel/stack remain untouched.
+Root launches only the new DEV and selects Medium through the observed selector.
+Fresh original U02 bullet request starts native chat6d30e4d6-07c5-4d6e-b66e-48708e41e5fe,
+assistant7a28afda-9232-417f-b581-a5f513177981, modulee2d4cf59, workspace
+progetto-2965f659d5f2. Request/hash, preflight, running receipt and generating
+screenshot are retained in native-medium-u02-r2. Model/ZIP/native-game/Desktop
+outcome remains pending; no recovered result is inherited.
