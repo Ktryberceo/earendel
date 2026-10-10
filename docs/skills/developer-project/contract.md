@@ -101,3 +101,24 @@ before any awaited cleanup so late provider acknowledgements remain cancelled.
 The native renderer uses separate nonpersistent storage, no chat bridge and only
 the exact owned preview origin. An unconnected API must be reported truthfully.
 Node checks cover the actual admitted JS/CJS/MJS files in an existing project.
+
+
+The native preview action may start an admitted Node server.mjs exporting
+handleRequest(req,res). The application supplies endpoint logic through standard
+Node HTTP request/response objects; a fixed host runner owns the server and passes
+the retained listener descriptor directly, with no close/rebind or planner port.
+The same Workspace capability attaches to the preview proxy. Startup is bounded
+at10 seconds, runtime at300 seconds, request/response at64KiB/1MiB and response
+handling at2 seconds. Missing handler/local dependency and timeout are errors,
+not fabricated API responses. No dependency installation occurs.
+
+The API process uses the existing demonstrated macOS confinement, private
+HOME/TMP, denied process-fork/external/unrelated-loopback access, and read-only
+project sources. Host internal records/builds/other private runs are unreadable.
+Source identities and bytes are checked at startup and during execution; changes
+or capability revocation cancel/reap the owned process. Stop retains the port
+reservation until the child/group is reaped, then closes descriptors and removes
+its temporary directory/policy. The controller serializes preview startup with
+existing developer admission and stops both API and preview before new edits.
+This handler execution does not itself prove frontend interactions, generated
+backend correctness or SQLite migration support.

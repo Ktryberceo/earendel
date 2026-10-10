@@ -144,6 +144,15 @@ source snapshot and feedback, preserving existing unrelated files.
 '''
 
 
+NODE_PREVIEW_SPEC = '''Native Node preview serves index.html and its local HTML/CSS/JS assets. For a
+local API, server.mjs exports function handleRequest(req,res), using standard
+Node HTTP request/response objects. The host imports that handler and owns the
+listener: do not call listen(), choose ports, or start another server process.
+Frontend requests use same-origin /api/... paths. Existing backend files remain
+unchanged unless the user explicitly asks to change them. Missing local modules
+must be reported; do not install dependencies or invent placeholder responses.
+'''
+
 def _path_key(path):
     return unicodedata.normalize('NFC', path).casefold()
 
@@ -996,7 +1005,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
             # Keep the unchanged project as a stable prefix for local inference.
             # Preserve every source byte; current errors and task remain recent.
             context = json.dumps({'host_support': self.support, **example,
-                'prerequisites': self.workspace.prerequisites(),
+                'prerequisites': {**self.workspace.prerequisites(),
+                    **({'frontend_preview': NODE_PREVIEW_SPEC} if self.contract['runtime'] == 'node' else {})},
                 'request': self.contract['request'], 'runtime': self.contract['runtime'],
                 'role': self.contract['role'], 'source': snapshot,
                 'source_sha256': {path: hashlib.sha256(text.encode()).hexdigest() for path, text in snapshot.items()},

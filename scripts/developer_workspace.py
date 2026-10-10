@@ -84,7 +84,10 @@ class _LoopbackLease:
                 return
             self._revoked = True
             workspace._probe_cache.clear()
-            if workspace._running:
+            api_cancel = workspace._api_sessions.get(self._token)
+            if api_cancel is not None:
+                api_cancel()
+            elif workspace._running:
                 if workspace._lease_cancel is not None:
                     workspace._lease_loop.call_soon_threadsafe(workspace._lease_cancel.set)
             else:
@@ -144,6 +147,7 @@ class Workspace:
         self._packaged_app = None
         self._probe_cache = set()
         self._loopback_leases = {}
+        self._api_sessions = {}
         self._lease_cancel = None
         self._lease_loop = None
         self._sdk = None
@@ -380,7 +384,7 @@ class Workspace:
         if len(payload) > MAX_FILE_BYTES:
             raise WorkspaceError('file_too_large')
         with self._lock:
-            if self._running:
+            if self._running or self._api_sessions:
                 raise WorkspaceError('workspace_busy')
             self._parts(relative_path)
             rows = self._sources()
@@ -401,7 +405,7 @@ class Workspace:
 
     def rollback_file(self, relative_path):
         with self._lock:
-            if self._running:
+            if self._running or self._api_sessions:
                 raise WorkspaceError('workspace_busy')
             self._parts(relative_path)
             versions = self._history.get(relative_path)
@@ -495,9 +499,14 @@ class Workspace:
                 if lease._workspace is not self:
                     continue
                 lease._revoked = True
+                api_cancel = self._api_sessions.get(lease._token)
+                if api_cancel is not None:
+                    api_cancel()
+                    continue
                 lease.listener.close()
                 lease._guard.close()
-            self._loopback_leases.clear()
+            self._loopback_leases = {token: lease for token, lease in self._loopback_leases.items()
+                                      if token in self._api_sessions}
             if had_leases:
                 self._probe_cache.clear()
 
@@ -538,13 +547,13 @@ class Workspace:
             lines.extend(['(allow mach-register (local-name "com.apple.axserver"))', '(deny appleevent-send)'])
         return '\n'.join(lines)
 
-    async def _execute(self, argv, policy, private, timeout, cancel_event=None):
+    async def _execute(self, argv, policy, private, timeout, cancel_event=None, *,
+                       _inherited_fds=(), _on_spawn=None):
         if any(event is not None and event.is_set() for event in (cancel_event, self._lease_cancel)):
             return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
                     'timed_out': False, 'cancelled': True}
         policy_path = self.root / '.earendel' / ('policy-' + uuid.uuid4().hex)
         self._atomic(policy_path.relative_to(self.root).as_posix(), policy.encode(), internal=True)
-        env = self._environment(private)
         def limits():
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
             resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_ARCHIVE_BYTES, MAX_ARCHIVE_BYTES))
@@ -556,9 +565,10 @@ class Workspace:
         drains = []
         stop = None
         try:
+            env = self._environment(private)
             process = await asyncio.create_subprocess_exec(self._tools['sandbox-exec'], '-f', str(policy_path),
                 *argv, cwd=self.root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                start_new_session=True, preexec_fn=limits)
+                start_new_session=True, preexec_fn=limits, pass_fds=_inherited_fds)
             async def drain(stream):
                 head = bytearray()
                 tail = bytearray()
@@ -597,6 +607,8 @@ class Workspace:
                 marker = '\n[... ' + str(omitted) + ' bytes omitted ...]\n'
                 return first_text + marker + last_text
             drains = [asyncio.create_task(drain(process.stdout)), asyncio.create_task(drain(process.stderr))]
+            if _on_spawn is not None:
+                _on_spawn(process)
             async def direct_exit():
                 # asyncio Process.wait can await pipe EOF held by descendants.
                 # Observe the reaped direct child, then kill its whole group.
@@ -646,6 +658,16 @@ class Workspace:
         except OSError:
             result['reason'] = 'process_unavailable'
         finally:
+            # Spawn callbacks and startup setup may fail after the real child
+            # exists. Always terminate/reap before releasing policy/capability.
+            if process is not None and process.returncode is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                await process.wait()
+                if drains:
+                    await asyncio.gather(*drains, return_exceptions=True)
             if stop:
                 stop.cancel()
                 await asyncio.gather(stop, return_exceptions=True)
@@ -812,7 +834,7 @@ class Workspace:
         if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _-]{0,63}', name):
             raise WorkspaceError('invalid_app_name')
         with self._lock:
-            if self._running:
+            if self._running or self._api_sessions:
                 raise WorkspaceError('workspace_busy')
             payload = self._check_artifact('build/app')
             if self._read_seal_receipt() != self._seal_receipt:
@@ -904,7 +926,7 @@ class Workspace:
         if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
             return {'ok': False, 'reason': 'sandbox_unavailable', 'prerequisites': self.prerequisites()}
         with self._lock:
-            if self._running:
+            if self._running or self._api_sessions:
                 return {'ok': False, 'reason': 'workspace_busy'}
             self._running = True
             self._lease_cancel = asyncio.Event()
@@ -943,7 +965,7 @@ class Workspace:
 
     def export_zip(self):
         with self._lock:
-            if self._running:
+            if self._running or self._api_sessions:
                 raise WorkspaceError('workspace_busy')
             rows = self.artifacts()
             if sum(row['bytes'] for row in rows) > MAX_ARCHIVE_BYTES:
@@ -972,7 +994,7 @@ class Workspace:
         if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
             return {**base, 'reason': 'sandbox_unavailable', 'prerequisites': self.prerequisites()}
         with self._lock:
-            if self._running:
+            if self._running or self._api_sessions:
                 return {**base, 'reason': 'workspace_busy'}
             self._running = True
             self._lease_cancel = asyncio.Event()

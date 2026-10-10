@@ -85,6 +85,134 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.controller.stop_window(WINDOW, 'account')
         self.assertFalse(self.controller._previews)
 
+    def test_selected_real_node_backend_is_proxied_stopped_and_recovered(self):
+        import urllib.request
+        import urllib.error
+        server = """let items = [];
+export function handleRequest(req, res) {
+  res.setHeader('Content-Type', 'application/json');
+  if (req.method === 'GET' && req.url === '/api/items') {
+    res.end(JSON.stringify(items)); return;
+  }
+  if (req.method === 'POST' && req.url === '/api/items') {
+    let data = '';
+    req.on('data', chunk => data += chunk);
+    req.on('end', () => {
+      let value;
+      try { value = JSON.parse(data); } catch { value = {}; }
+      if (typeof value.name !== 'string' || !value.name.trim()) {
+        res.statusCode = 422; res.end(JSON.stringify({error:'name_required'})); return;
+      }
+      items.push({name:value.name.trim()});
+      res.statusCode = 201; res.end(JSON.stringify(items.at(-1)));
+    }); return;
+  }
+  res.statusCode = 404; res.end(JSON.stringify({error:'not_found'}));
+}
+"""
+        (self.original / 'server.mjs').write_text(server)
+        before = {path.name: path.read_bytes() for path in self.original.iterdir()}
+        project = self.controller.import_selected('account', WINDOW, str(self.original))
+        first = self.controller.start_preview('account', WINDOW, project['project_id'])
+        self.assertIs(first['api_connected'], True)
+        def get(receipt):
+            with urllib.request.urlopen(receipt['url'] + 'api/items', timeout=3) as response:
+                return response.status, json.loads(response.read())
+        self.assertEqual(get(first), (200, []))
+        request = urllib.request.Request(first['url'] + 'api/items',
+            data=b'{"name":"  Locale  "}', headers={'Content-Type':'application/json'})
+        with urllib.request.urlopen(request, timeout=3) as response:
+            self.assertEqual((response.status, json.loads(response.read())), (201, {'name':'Locale'}))
+        bad = urllib.request.Request(first['url'] + 'api/items',
+            data=b'{"name":" "}', headers={'Content-Type':'application/json'})
+        with self.assertRaises(urllib.error.HTTPError) as result:
+            urllib.request.urlopen(bad, timeout=3)
+        self.assertEqual(result.exception.code, 422)
+        self.assertEqual(json.loads(result.exception.read()), {'error':'name_required'})
+        result.exception.close()
+        self.assertEqual(get(first), (200, [{'name':'Locale'}]))
+        original_api = self.controller._previews[('account', WINDOW)][2]
+        self.controller.stop_window(WINDOW, 'account')
+        self.assertFalse(original_api.busy)
+        with self.assertRaises(OSError):
+            get(first)
+        recovered = self.controller.start_preview('account', WINDOW, project['project_id'])
+        self.assertEqual(get(recovered), (200, []))
+        self.assertEqual({path.name:path.read_bytes() for path in self.original.iterdir()}, before)
+
+    def test_shutdown_attempts_every_owned_api_and_retains_failed_cleanup_for_retry(self):
+        (self.original / 'server.mjs').write_text(
+            'export function handleRequest(req,res) { res.end("ok"); }')
+        first = self.controller.import_selected('account', WINDOW, str(self.original))
+        second = self.controller.import_selected('account', OTHER_WINDOW, str(self.original))
+        self.controller.start_preview('account', WINDOW, first['project_id'])
+        self.controller.start_preview('account', OTHER_WINDOW, second['project_id'])
+        first_api = self.controller._previews[('account', WINDOW)][2]
+        second_api = self.controller._previews[('account', OTHER_WINDOW)][2]
+        with patch.object(first_api, 'stop', side_effect=RuntimeError('owned_stop_failure')):
+            with self.assertRaisesRegex(RuntimeError,'owned_stop_failure'):
+                self.controller.stop_all()
+        self.assertTrue(first_api.busy)
+        self.assertFalse(second_api.busy)
+        self.assertEqual(list(self.controller._previews), [('account', WINDOW)])
+        self.controller.stop_all()
+        self.assertFalse(first_api.busy)
+        self.assertFalse(self.controller._previews)
+
+    async def test_preview_admission_serializes_actual_start_before_next_edit_stop(self):
+        import threading
+        project = self.controller.import_selected('account', WINDOW, str(self.original))
+        admission = asyncio.Lock()
+        entered, release = threading.Event(), threading.Event()
+        order = []
+        original_start = self.controller.start_preview
+        def delayed_start(*args):
+            entered.set()
+            if not release.wait(3):
+                raise RuntimeError('test_release_missing')
+            receipt = original_start(*args)
+            order.append('preview_started')
+            return receipt
+        class Writer:
+            value = b''
+            def write(self, value): self.value += value
+            async def drain(self): pass
+        async def exchange(*args, **kwargs):
+            return 200, {}, b'{"id":"account"}'
+        async def read_body(*args):
+            return json.dumps({'project_id':project['project_id']}).encode()
+        loop = types.SimpleNamespace(auth_from=lambda headers:{}, exchange=exchange,
+            WINDOW_HEADER='x-earendel-window', read_body=read_body,
+            developer_runtime=types.SimpleNamespace(ADMISSION=admission), ACTIVE={},
+            turn_busy=lambda turn:False,
+            reply=lambda code,body:json.dumps({'code':code,'body':json.loads(body)}).encode())
+        writer = Writer()
+        headers = {'x-earendel-window':WINDOW, 'x-earendel-native':self.key}
+        async def admitted_edit():
+            async with admission:
+                workspace, _ = self.controller._project('account', project['project_id'])
+                await asyncio.to_thread(self.controller.stop_project, workspace.root)
+                workspace.write_file('index.html','<title>Next edit</title>')
+                order.append('next_edit')
+        with patch('developer_sessions.sessions', return_value=self.controller), patch.object(
+                self.controller,'start_preview',side_effect=delayed_start):
+            control = asyncio.create_task(handle_control(loop,None,writer,'POST',
+                '/earendel/projects/preview',headers,b''))
+            edit = None
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait,1))
+                self.assertTrue(admission.locked())
+                edit = asyncio.create_task(admitted_edit())
+                await asyncio.sleep(.02)
+                self.assertEqual(order,[])
+            finally:
+                release.set()
+                await control
+                if edit is not None: await edit
+        self.assertEqual(json.loads(writer.value)['code'],200)
+        self.assertEqual(order,['preview_started','next_edit'])
+        self.assertFalse(self.controller._previews)
+
     async def test_actual_control_route_rejects_missing_native_key_before_folder_read(self):
         class Writer:
             value = b''

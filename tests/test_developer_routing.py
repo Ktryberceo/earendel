@@ -139,7 +139,7 @@ class DeveloperRoutingTests(unittest.TestCase):
 
     def test_bundle_copy_validation_and_runtime_fingerprints_include_all_developer_modules(self):
         names = ['developer_intent.py', 'developer_workspace.py', 'developer_jobs.py', 'developer_review.py',
-                 'developer_runtime.py', 'developer_projects.py', 'developer_preview.py', 'developer_sessions.py']
+                 'developer_runtime.py', 'developer_projects.py', 'developer_preview.py', 'developer_sessions.py', 'developer_api.py']
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()
         setup = (ROOT / 'scripts/mac-setup.sh').read_text()
         runtime = (ROOT / 'scripts/runtime_diagnostics.py').read_text()

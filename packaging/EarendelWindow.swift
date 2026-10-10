@@ -36,7 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/stop")!)
         request.httpMethod = "POST"
         request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
-        request.timeoutInterval = 10
+        // Allow the bounded preview/API startup and process cleanup to finish
+        // before the native application replies to the quit request.
+        request.timeoutInterval = 40
         URLSession.shared.dataTask(with: request) { _, response, error in
             if error != nil || (response as? HTTPURLResponse)?.statusCode != 200 {
                 NSLog("Earendel: cancellation was not acknowledged on quit")

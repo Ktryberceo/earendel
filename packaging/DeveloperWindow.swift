@@ -319,6 +319,14 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         if code == 0 { return "Runtime locale non raggiungibile. Riprova quando Earendel è disponibile." }
         if code == 401 || code == 403 { return "Accesso nativo ai progetti non disponibile. Riapri il pannello dalla chat autenticata." }
         let reasons = ["runtime_busy": "Il runtime è occupato. Attendi la fine del lavoro attuale.",
+                       "project_busy": "Il progetto è in lavorazione. Attendi il risultato prima di avviare l’anteprima.",
+                       "missing_node": "Node non è disponibile sul Mac. Prepara gli strumenti locali prima di avviare l’API.",
+                       "sandbox_unavailable": "L’esecuzione protetta dell’API non è disponibile su questo Mac.",
+                       "api_entry_missing": "Il progetto non contiene il backend server.mjs.",
+                       "api_startup_failed": "API non avviata. Controlla che server.mjs esporti handleRequest e che le dipendenze siano disponibili localmente.",
+                       "api_startup_timeout": "L’API non ha completato l’avvio. Controlla il backend e riprova.",
+                       "api_source_changed": "Il progetto è cambiato durante l’avvio. Riavvia l’anteprima dopo aver completato le modifiche.",
+                       "api_stop_pending": "Arresto dell’API ancora da confermare. Riprova Stop.",
                        "project_not_found": "La copia del progetto non è disponibile. Aggiorna l’elenco.",
                        "preview_prerequisite": "Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali.",
                        "unsafe_project": "Cartella non ammessa. Scegli un progetto frontend senza collegamenti o file sensibili.",
@@ -369,8 +377,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard previewOrigin != nil, previewActive, !stopRequested else { return }
         status.stringValue = apiConnected
-            ? "Anteprima caricata. API locale collegata."
-            : "Anteprima caricata. Nessuna API locale collegata."
+            ? "Anteprima caricata. API locale avviata (durata massima 5 minuti)."
+            : "Anteprima caricata. Nessuna API locale avviata (durata massima 5 minuti)."
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { previewFailed(error) }

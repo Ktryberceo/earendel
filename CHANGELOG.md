@@ -2,6 +2,9 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Execute an imported/generated Node `server.mjs` handler on a retained, sandboxed host-owned listener and connect the native frontend preview to its actual API. Bound startup, requests, responses and lifetime; stop/reap the owned process on Stop or source/capability change. Preserve original project files and report missing runtime/backend prerequisites truthfully.
+- Serialize preview startup with developer edits so a late-starting API cannot race source writes; retain cleanup authority after failed startup and verify HTTP validation/error, Stop and first recovery on an actual copied project. Native/full generated-role qualification remains open.
+
 - Add native local-project selection, bounded atomic source copying with original/secret preservation, account-bound project metadata and an isolated frontend preview. Serve actual local API requests only through a live host-owned listener capability; native preview uses a separate cookie store and no chat bridge. Stop previews before source edits, on window Stop and host shutdown.
 - Check actual JavaScript modules in imported projects instead of requiring a synthetic `main.js` entry. Native UI and complete Frontend/API acceptance remain open; this is development-only progress.
 

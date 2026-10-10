@@ -16,6 +16,7 @@ import threading
 import uuid
 
 from developer_workspace import Workspace
+from developer_api import OwnedAPI, OwnedAPIError
 
 
 class ProjectSessionError(ValueError):
@@ -138,31 +139,63 @@ class ProjectSessions:
             workspace, _ = self._project(user, project_id)
             # Editing/checking the same copy must stop its preview first.
             self.stop_project(workspace.root)
-            preview = FrontendPreview(workspace)
-            result = preview.start()
-            self._previews[(user, window)] = (workspace.root, preview)
-            return {**result, 'api_connected': preview.api is not None}
+            api = OwnedAPI(workspace) if any(row['path'] == 'server.mjs' for row in workspace.list_files()) else None
+            preview = None
+            try:
+                lease = api.start() if api is not None else None
+                preview = FrontendPreview(workspace, api=lease)
+                result = preview.start()
+            except BaseException:
+                # Preserve cleanup authority if a startup failure cannot yet be
+                # reaped, so native Stop can retry the exact owned resources.
+                self._previews[(user, window)] = (workspace.root, preview, api)
+                self._stop_resources(preview, api)
+                del self._previews[(user, window)]
+                raise
+            self._previews[(user, window)] = (workspace.root, preview, api)
+            return {**result, 'api_connected': api is not None}
+
+    @staticmethod
+    def _stop_resources(preview, api):
+        # Attempt both cleanups even when one is pending; retain the session on
+        # failure so the next explicit Stop can retry rather than hide a leak.
+        error = None
+        for resource in (preview, api):
+            if resource is not None:
+                try:
+                    resource.stop()
+                except Exception as failure:
+                    error = error or failure
+        if error is not None:
+            raise error
 
     def stop_window(self, window, user=None):
         with self._lock:
-            for key, (_, preview) in list(self._previews.items()):
+            for key, (_, preview, api) in list(self._previews.items()):
                 if key[1] == window and (user is None or key[0] == user):
-                    preview.stop()
+                    self._stop_resources(preview, api)
                     del self._previews[key]
             return {'stopped': True}
 
     def stop_project(self, root):
         with self._lock:
-            for key, (owned_root, preview) in list(self._previews.items()):
+            for key, (owned_root, preview, api) in list(self._previews.items()):
                 if Path(root).absolute() == owned_root:
-                    preview.stop()
+                    self._stop_resources(preview, api)
                     del self._previews[key]
 
     def stop_all(self):
         with self._lock:
-            for _, preview in list(self._previews.values()):
-                preview.stop()
-            self._previews.clear()
+            error = None
+            for key, (_, preview, api) in list(self._previews.items()):
+                try:
+                    self._stop_resources(preview, api)
+                except Exception as failure:
+                    error = error or failure
+                else:
+                    del self._previews[key]
+            if error is not None:
+                raise error
 
 
 _sessions = None
@@ -211,12 +244,19 @@ async def handle_control(loop, reader, writer, method, route, headers, rest):
         elif method == 'POST' and route == '/earendel/projects/preview' and set(body) == {'project_id'}:
             if loop.developer_runtime.ADMISSION.locked() or any(loop.turn_busy(turn) and turn.get('developer_contract') for turn in loop.ACTIVE.values()):
                 raise ProjectSessionError('project_busy')
-            result = await asyncio.to_thread(controller.start_preview, user, window, body['project_id'])
+            # Serialize preview startup with admitted edits: the busy check and
+            # lock acquisition have no intervening yield. A later developer job
+            # stops this completed startup before touching the copied sources.
+            async with loop.developer_runtime.ADMISSION:
+                result = await asyncio.to_thread(controller.start_preview, user, window, body['project_id'])
         elif method == 'POST' and route == '/earendel/projects/preview/stop' and not body:
             result = await asyncio.to_thread(controller.stop_window, window, user)
         else:
             raise ProjectSessionError('invalid_project_request')
         code = 200
+    except OwnedAPIError as error:
+        code, result = 400, {'reason': str(error),
+                             'detail': 'API locale non avviata. Controlla server.mjs e le dipendenze locali, poi riprova.'}
     except ProjectSessionError as error:
         code = 403 if str(error) == 'native_selection_required' else 409 if str(error) == 'project_busy' else 400
         result = {'reason': str(error),
