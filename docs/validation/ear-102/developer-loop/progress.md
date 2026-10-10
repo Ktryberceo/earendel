@@ -186,3 +186,38 @@ and unchanged SDK identity. Previous plans, partial streams and artifacts are
 not accepted as new success. Evidence will be retained separately at
 output/ear-102/developer-loop/medium-u01-r3-repair-r1. This tests recovery of that
 work; fresh-request and native acceptance remain separate.
+
+That recovered Medium campaign completed one real generation in188.662seconds,
+total189.956seconds, with3115outputtokens/9783bytes and zero thinking bytes.
+Rust build and nine application tests pass; the model re-emitted the whole
+main.rs, so this is not a measured incremental-edit performance gain. Its real
+ZIP is453979bytes, SHA256
+3ea3129c63725fa1b3d221daeff7aee9b89c50c357d0eef518d25974e2c82728.
+The SDK contains no Snake behavior; application logic and tests are generated.
+One render unit test uses a CLI context and is not native rendering evidence.
+
+Scoped GUI diagnosis found that the owned AX server needs the TCCD system query
+service to validate a trusted automation client. This is IPC, not a new TCC
+grant or privacy-settings change. Commit bde3067 promotes only LaunchServices,
+CARenderServer, windowmanager and tccd.system lookups plus own local AX server
+registration; AppleEvent sending remains denied. An AE-lookup ablation still
+accepts CUA input. The neutral fixture passes Space/resize/Escape with exit0.
+Qualified owned LaunchServices canaries pass host positive controls and deny
+sandbox launches; a peer AX caller has trusted status but no AX value and an
+exact denied per-pid axserver lookup. No universal LaunchServices/XPC or privacy
+claim is inferred. Outside file/network/fork/process-group denials remain.
+33 workspace tests pass in17.697seconds; retired bundle replacement metadata
+persist across new Workspace instances without granting execution/export rights.
+A crash between receipt write and promotion can require manual owned recovery;
+mismatches fail closed. No automatic crash recovery is claimed.
+
+The actual recovered Medium Snake ZIP was extracted with original bytes/modes
+and strict ad-hoc signature verification in an isolated owned fixture. Native
+CUA observations show arrows moving the snake, eating with score0→1/body3→4/new
+food, collision/Game Over, R returning to score0/body3/Ready, then WASD movement.
+Escape exits0 without timeout/cancellation. Five screenshots and their hashes
+are retained in output/ear-102/developer-loop/medium-native-game-r1/evidence.json.
+That fixture uses the frozen prospective minimal GUI policy; it is not a
+native chat→Save-to-Desktop acceptance. Fresh Light/Medium original-case
+campaigns, chat save, final regressions and D02/D03 remain open. All historical
+failures above remain evidence of their snapshots, not current root causes.
