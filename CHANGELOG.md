@@ -6,6 +6,8 @@
 - Add controlled local workspaces, actual macOS sandbox probes, private process environments, runtime child-process denial, cancellation cleanup and compiled Mach-O app packaging. Cargo remains disabled because untrusted build scripts can escape process-group cleanup.
 - Read bounded streamed developer plans with complete-response validation and safe phase metrics; retain timeout observations. Bind follow-up projects and immutable prepared support to authenticated user-branch receipts; preserve old sources. Correct the AppKit activation guard for an already-Regular process.
 - Add compact actual Rust compiler diagnostics and a tested neutral callback example for new graphical projects. Preserve every failed proposal and keep model-default-thinking experiments separate from production settings.
+- Add precise private schema-error feedback and adaptive compiler summaries with explicit omissions; keep complete application sources and the user's brief unchanged.
+- Preserve actual compiler/test feedback when a later plan or atomic source change is rejected; distinguish rejected creation from repair of existing sources.
 - Bind native task/chat Stop requests to the originating window. Native cancellation and the first source-only recovery request pass in the separate DEV; exact .rs export and Cancel/Desktop Save are observed.
 - Keep graphical Snake, native Desktop save and full Frontend/Backend acceptance open. This implementation is in an isolated development worktree; distributed 0.1.21 remains unchanged.
 

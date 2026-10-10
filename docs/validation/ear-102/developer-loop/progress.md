@@ -342,9 +342,30 @@ context/feedback proof, not evidence that the model now repairs the game.
 Evidence:/tmp/earendel-ear102-developer-20261010/r6-context-components-before.json
 and r6-context-components-after.json. Production thinking stays unchanged.
 
-Fresh Medium U01 begins through the native chat on frozen081c8aa with normal
-production think:false and empty application sources. It has written a complete
-main.rs and is correcting actual failed checks. The current DEV remains frozen;
-the newer diagnostic changes are not hot-patched into this running campaign.
-Evidence:output/ear-102/developer-loop/native-medium-u01-r1/evidence.json.
-No fresh-game or native ZIP/Desktop outcome is established yet; D01 remains open.
+Fresh native Medium U01 on frozen081c8aa fails at523.445s/correction_limit.
+Normal production think:false and empty application sources produce8941-byte
+main.rs; actual Rust build passes but test compilation reports24 missing-Debug
+errors. The12-round history alternates six invalid plans with six accepted
+unchanged-source plans; the same tests keep failing. Raw invalid proposals are
+unavailable in this frozen runtime, so their exact invalid field is unknown.
+The native chat displays failure with no verified executable or attachment.
+The separate DEV is quit and its idle owned listener stopped; stable/shared
+services are untouched. Receipt/history/source hashes and screenshot are retained
+in output/ear-102/developer-loop/native-medium-u01-r1.
+
+Inspection finds the invalid-plan branch replaces actual compiler feedback with
+the plan error although sources have not changed. Commit411f236 preserves the
+current real checks alongside one latest plan/source rejection, resetting only
+after changes are applied successfully. It distinguishes rejected creation
+without application sources, documents shared normal/--test imports and requires
+observable assertions. Jobs40/40 (18.895s), transport15/15 (0.617s) and a real
+five-turn failure/rejection/stale-edit/correct-edit/build/test sequence pass.
+Initial failures of the newly written tests are retained; their dedup/empty-stream
+expectations were corrected, without adapting runtime behavior to the tests.
+The old attempt never receives a hot patch. No fresh-game/native ZIP/Desktop
+success is established; D01 and the overall Frontend/Backend goal remain open.
+
+The explicit campaign driver additionally stores generation failures using
+allowlisted plan-error/metric metadata in exclusive0600 files (commit0c081f5).
+Raw output, reasoning and source are not included in these additional records;
+the original exception identity and cancellation behavior are preserved.
