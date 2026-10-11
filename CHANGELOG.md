@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 bounded developer workflow locally verified
 
+- Complete authorized cleanup: remove 173 verified unused duplicate bundles/source copies/caches, retain releases and reconstructible proof, and close obsolete test apps/listeners/containers. Observe 6.43 GiB net APFS availability increase; shared services and protected primary work preserved. [Evidence](docs/validation/ear-102/cleanup-2026-10-11.md).
+
 - Reject unfinished unchanged writable proposals that repeat already completed passing canonical checks in the same job. Effective edits, new checks and final verification remain fresh; readonly, migration and interrupted batches are excluded. Report correction limits accurately when observed build/tests passed. Native efficacy/release pending.
 
 - After a completed negative independent reconsideration on unchanged writable source/check identity, require actual source repair before repeating checks. Preserve first critic disagreement, readonly verification and pending/timeout distinctions; never treat a model concern as host test failure or supply arbitrary feature changes. Native efficacy/release pending.
