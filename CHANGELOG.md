@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Respect an explicitly requested repair representation: complete files for requested rewrites or coupled repairs, exact edits for local changes. Remove the unconditional small-edit preference; retain full-file fallback authority, unchanged-source and SDK guards, read-only verification and current limits. Native efficacy is still unverified.
+
 - After repeated host-observed unchanged-source refusals with failed mandatory checks, request complete repaired application files. Retain refusal of identical sources, full source/error context, immutable support, read-only verification and existing model/job limits. Native model efficacy remains a separate acceptance gate.
 
 - Close bounded D02 frontend and D03 backend acceptance locally: visible forms/loading/error/API integration, produced API/seed repair, copied-data migration/compatibility/rollback/recovery, native source Save and prepared isolated offline workflow. Preserve failed attempts and the unchanged distributed0.1.21; original Rust/Desktop acceptance remains open.

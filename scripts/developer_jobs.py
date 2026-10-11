@@ -1414,10 +1414,14 @@ This immutable prepared tool contains no game logic or application tests.'''}
                       'Do not edit nonexistent files or rewrite the prepared host support.' if failed and not snapshot else
                       'Repair the existing application: the previous attempt FAILED. Use the observed feedback below. '
                       'Fix every current compiler/test error below before claiming completion. '
-                      'Prefer exact small edits; do not repeat unchanged failing source or the initial creation. '
+                      'Do not repeat unchanged failing source. '
                       'Retain the original requested behavior and all existing unrelated files.' if failed else
                       'Implement the original requested application and real behavior tests.' if not feedback else
                       'All previous checks passed. Complete the requested behavior and request final verification.')
+            if failed and snapshot and not strategy.get('repair_strategy'):
+                action = ('Follow the user\'s explicit requested representation before general preferences. '
+                          'Use complete application files for requested rewrites or coupled repairs; '
+                          'use exact edits for local repairs. ' + action)
             if snapshot and any(item.get('profile') in PROFILES and item.get('ok') is False for item in feedback):
                 action += ' Submit nonempty files or edits containing the actual repair.'
             if any(item.get('reason') == 'source_change_required' for item in feedback):
@@ -1435,12 +1439,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
                           'braces and whitespace, or supply the complete repaired file. '
                           'Do not reuse a fragment from an earlier or predicted source. ' + action)
             if strategy.get('repair_strategy') == 'complete_files_after_repeated_missing_edit':
-                action = action.replace('Prefer exact small edits; do not repeat', 'Do not repeat')
                 action = ('Repeated missing-literal edits made no source progress. Supply the '
                           'complete current application file with the actual repair in files; '
                           'do not repeat an edit with a nonexistent old literal. ' + action)
             if strategy.get('repair_strategy') == 'complete_files_after_repeated_unchanged_source':
-                action = action.replace('Prefer exact small edits; do not repeat', 'Do not repeat')
                 action = ('Repeated proposals made no effective source changes while required checks '
                           'remain failed. Supply the complete current application file with the actual '
                           'repair in files, without edits. Identical source is still rejected. ' + action)

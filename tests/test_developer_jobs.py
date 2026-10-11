@@ -1425,6 +1425,77 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 altered = [messages[0], {'role': 'user', 'content': json.dumps({**context, **changes})}]
                 self.assertIs(plan_schema_for_messages(altered), PLAN_SCHEMA)
 
+    def test_repair_representation_honors_request_and_keeps_fallback_and_readonly_authority(self):
+        source = 'fn main() { missing_value(); }'
+        feedback = [{'profile': 'rust_build', 'path': 'main.rs', 'ok': False, 'exit_code': 1,
+                     'stderr': 'error[E0425]: cannot find function `missing_value` in this scope'}]
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('main.rs', source)
+            for request in ('Riscrivi per intero il solo main.rs, conservando i test.\n',
+                            'Correggi soltanto la chiamata errata in main.rs.'):
+                with self.subTest(request=request):
+                    job = DeveloperJob(workspace, {**contract(), 'request': request,
+                                                    'needs_launch': False}, 'fixture')
+                    job.feedback = copy.deepcopy(feedback)
+                    messages = job.context()
+                    context = decode_context(messages[1]['content'])
+                    self.assertEqual(messages[0]['content'], INSTRUCTION)
+                    self.assertEqual(context['request'], request)
+                    self.assertEqual(context['source'], {'main.rs': source})
+                    self.assertEqual(context['source_sha256']['main.rs'], hashlib.sha256(source.encode()).hexdigest())
+                    self.assertEqual(job.feedback, feedback)
+                    self.assertEqual(context['last_feedback'][0]['stderr'], feedback[0]['stderr'])
+                    self.assertEqual(context['required_action'], context['current_task'])
+                    self.assertIn('explicit requested representation before general preferences', context['current_task'])
+                    self.assertIn('complete application files for requested rewrites or coupled repairs', context['current_task'])
+                    self.assertIn('exact edits for local repairs', context['current_task'])
+                    self.assertNotIn('Prefer exact small edits', context['current_task'])
+                    self.assertNotIn('initial creation', context['current_task'])
+                    self.assertEqual(set(plan_schema_for_messages(messages)), {'anyOf'})
+                    # A files/edits collision narrows representation branches,
+                    # but does not override the user's choice of either branch.
+                    job.history = [{'step': 1, 'phase': 'plan', 'ok': False,
+                                    'reason': 'invalid_plan', 'plan_error': {
+                                        'field': 'edits[0].path', 'reason': 'duplicate_path'}}]
+                    collision_messages = job.context()
+                    collision_context = decode_context(collision_messages[1]['content'])
+                    self.assertTrue(collision_context['repair_representation_xor'])
+                    self.assertNotIn('repair_strategy', collision_context)
+                    self.assertEqual(collision_context['current_task'], context['current_task'])
+                    self.assertEqual(collision_context['request'], request)
+                    self.assertEqual(collision_context['source'], context['source'])
+                    self.assertEqual(collision_context['last_feedback'], context['last_feedback'])
+                    branches = plan_schema_for_messages(collision_messages)['anyOf']
+                    self.assertTrue(any(branch['properties']['files']['maxItems'] == 0
+                                        for branch in branches))
+                    self.assertTrue(any(branch['properties']['edits']['maxItems'] == 0
+                                        for branch in branches))
+                    # Observed fallback requirements take precedence over the
+                    # ordinary choice of local edits versus complete files.
+                    for reason in ('edit_source_missing', 'source_change_required'):
+                        job.history = [{'step': step, 'phase': 'source', 'ok': False, 'reason': reason}
+                                       for step in (1, 2)]
+                        narrowed = job.context()
+                        action = decode_context(narrowed[1]['content'])['current_task']
+                        self.assertIn('complete current application file with the actual repair', action)
+                        self.assertNotIn('exact edits for local repairs', action)
+                        schema = plan_schema_for_messages(narrowed)
+                        self.assertEqual(schema['properties']['files']['minItems'], 1)
+                        if reason == 'source_change_required':
+                            self.assertEqual(schema['properties']['edits']['maxItems'], 0)
+            readonly = DeveloperJob(workspace, {**contract(), 'request': 'Riscrivi main.rs completo.',
+                                                'runtime': 'node', 'role': 'frontend',
+                                                'source_readonly': True}, 'fixture')
+            readonly.feedback = [{'profile': 'node_test', 'ok': False}]
+            readonly_messages = readonly.context()
+            action = decode_context(readonly_messages[1]['content'])['current_task']
+            self.assertEqual(action, __import__('developer_jobs').SOURCE_VERIFICATION_ACTION)
+            self.assertNotIn('coupled repairs', action)
+            schema = plan_schema_for_messages(readonly_messages)
+            self.assertEqual(schema['properties']['files']['maxItems'], 0)
+            self.assertEqual(schema['properties']['edits']['maxItems'], 0)
+
     def test_unchanged_source_strategy_requires_consecutive_host_rejections_and_failed_mandatory_check(self):
         baseline = copy.deepcopy(PLAN_SCHEMA)
         source = 'fn main() { missing_value(); }'
@@ -1901,6 +1972,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             contexts.append(data)
             if len(contexts) == 1:
                 return {'files': [{'path': 'main.rs', 'content': source}], 'checks': [], 'finish': False, 'summary': 'needs verification'}, {}
+            self.assertIn('exact edits for local repairs', data['current_task'])
             edit = {'path': 'main.rs', 'before_sha256': data['source_sha256']['main.rs'], 'old': 'undefined_symbol()', 'new': '3'}
             return self.plan([edit]), {}
         with tempfile.TemporaryDirectory() as directory:
@@ -2087,6 +2159,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                                                  'stdout': '', 'stderr': ''}])
                     self.assertIn('Checks remain failed; submit an actual source repair', context['required_action'])
                 if turn == 2:
+                    self.assertIn('explicit requested representation before general preferences', context['current_task'])
                     return self.plan(), {}
                 if turn == 3:
                     return self.plan(files=[{'path': 'main.rs', 'content': source}]), {}
