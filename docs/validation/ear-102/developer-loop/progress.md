@@ -1374,3 +1374,8 @@ Fresh original native Light43eacc3c ends correction_limit after12 generations, t
 ### Fresh original Medium U01 running,2026-10-11
 
 Fresh original native Medium U01 starts03:47UTC in new chatf54e8732/user7d9bcd57/assistant3cfb5c6a/projectprogetto-1e8577def95f. Exact83B/SHA74f2375b original request, parentnull/no history/steering; no inherited Light source/check/review. UI Arc Medium and stored qwen3.8:27b match; original False/temperature0/ctx32768/420generation900total12rounds/27648B unchanged. Own task-loop and shared WebUI tasks idle before dispatch; existing Medium available/no download or shared restart. Prospective acceptance/oracle bytes unchanged; postdispatch1740seal/deepstrict0 confirms qualified8bb49dc/module7ed5ff51/listener8451. Observer16539 is live; model is generating, only immutable SDK present at binding. No source/build/gameplay/Desktop PASS claimed. Goal ACTIVE/D01 sole next task; stable0.1.21 and closed local D02/D03 unchanged. [Bounded proof](repair-guidance-dev-2026-10-11.md#fresh-original-native-medium).
+
+
+### Bounded Rust check-identity repair,2026-10-11
+
+Bounded Rust check-identity correction implemented: observed equivalent default/main.rs checks no longer duplicate actual argv within an iteration, build/test/distinct entrypoints and invalid admission retained. Four new tests, targeted20/20 PASS6.779s/zero skip; configured host discovery745/import-errors0. Full frozen qualification/native efficacy pending; current Medium remains on immutable8bb49dc. No model/SDK/source-template/settings/limits/oracle changes. D01 sole active/next task;0.1.21 unchanged. [Proof](rust-check-identity-dev-2026-10-11.md).

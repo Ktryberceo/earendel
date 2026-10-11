@@ -58,9 +58,74 @@ class CheckIdentityTests(unittest.TestCase):
         self.assertNotEqual(self.workspace.check_identity('python_test', ''),
                             self.workspace.check_identity('python_test', 'other'))
 
+    def test_rust_check_identity_uses_entire_admitted_command_sequence(self):
+        for path in ('main.rs', 'other.rs'):
+            self.workspace.write_file(path, 'fn main() {}\n')
+        self.workspace._tools.update({'rustc': '/fixture/rustc', 'clang': '/fixture/clang'})
+        self.workspace._sdk = '/fixture/sdk'
+        for profile in ('rust_build', 'rust_test'):
+            commands, _ = self.workspace._commands(profile, '')
+            identity = self.workspace.check_identity(profile, '')
+            self.assertEqual(identity, (profile, tuple(tuple(argv) for argv in commands)))
+            self.assertEqual(identity, self.workspace.check_identity(profile, 'main.rs'))
+            self.assertNotEqual(identity, self.workspace.check_identity(profile, 'other.rs'))
+        self.assertNotEqual(self.workspace.check_identity('rust_build', ''),
+                            self.workspace.check_identity('rust_test', 'main.rs'))
+        test_commands, _ = self.workspace._commands('rust_test', '')
+        self.assertEqual(len(test_commands), 2)
+        self.assertEqual(test_commands[1], [str(self.workspace.root / 'build/tests')])
+        with patch.object(self.workspace, '_execute', side_effect=AssertionError('identity never executes')):
+            self.workspace.check_identity('rust_test', '')
+        self.assertFalse(self.workspace._running)
+        self.assertEqual(self.workspace._verified, {})
+
+    def test_rust_check_identity_invalid_inputs_and_missing_prerequisites_remain_raw(self):
+        self.workspace.write_file('main.rs', 'fn main() {}\n')
+        self.workspace._tools.update({'rustc': '/fixture/rustc', 'clang': '/fixture/clang'})
+        self.workspace._sdk = '/fixture/sdk'
+        for profile in ('rust_build', 'rust_test'):
+            for path in ('missing.rs', '../main.rs', './main.rs', '.env', 'a//b.rs'):
+                with self.subTest(profile=profile, path=path):
+                    self.assertEqual(self.workspace.check_identity(profile, path), (profile, path))
+                    with self.assertRaises(WorkspaceError):
+                        self.workspace._commands(profile, path)
+            for tool, reason in (('rustc', 'missing_rustc'), ('clang', 'missing_macos_sdk')):
+                with patch.dict(self.workspace._tools, {tool: None}):
+                    self.assertEqual(self.workspace.check_identity(profile, ''), (profile, ''))
+                    with self.assertRaisesRegex(WorkspaceError, '^' + reason + '$'):
+                        self.workspace._commands(profile, '')
+            with patch.object(self.workspace, '_sdk', None):
+                self.assertEqual(self.workspace.check_identity(profile, 'main.rs'), (profile, 'main.rs'))
+                with self.assertRaisesRegex(WorkspaceError, '^missing_macos_sdk$'):
+                    self.workspace._commands(profile, 'main.rs')
+
+    def test_rust_check_identity_rechecks_source_admission_without_caching(self):
+        self.workspace.write_file('main.rs', 'fn main() {}\n')
+        self.workspace._tools.update({'rustc': '/fixture/rustc', 'clang': '/fixture/clang'})
+        self.workspace._sdk = '/fixture/sdk'
+        admitted = self.workspace.check_identity('rust_build', '')
+        outside = Path(self.temp.name) / 'outside.rs'
+        outside.write_text('fn main() {}\n')
+        (self.workspace.root / 'main.rs').unlink()
+        (self.workspace.root / 'main.rs').symlink_to(outside)
+        for profile in ('rust_build', 'rust_test'):
+            for path in ('', 'main.rs'):
+                self.assertEqual(self.workspace.check_identity(profile, path), (profile, path))
+                with self.assertRaises(WorkspaceError):
+                    self.workspace._commands(profile, path)
+        (self.workspace.root / 'main.rs').unlink()
+        self.workspace.write_file('main.rs', 'fn main() {}\n')
+        self.assertEqual(self.workspace.check_identity('rust_build', ''), admitted)
+        (self.workspace.root / 'foreign.bin').write_bytes(b'\xff')
+        for profile in ('rust_build', 'rust_test'):
+            self.assertEqual(self.workspace.check_identity(profile, ''), (profile, ''))
+        with self.assertRaises(WorkspaceError):
+            self.workspace._sources()
+        self.assertEqual(outside.read_text(), 'fn main() {}\n')
+
     def test_other_profiles_keep_raw_identity_even_when_defaults_exist(self):
         self.workspace.write_file('main.rs', '// source\n')
-        for profile in ('rust_build', 'rust_test', 'cargo_build', 'cargo_test', 'node_check',
+        for profile in ('cargo_build', 'cargo_test', 'node_check',
                         'python_check', 'launch_gui', 'launch_cli', 'sqlite_migrate', 'unknown'):
             for path in ('', 'main.rs', '../invalid'):
                 self.assertEqual(self.workspace.check_identity(profile, path), (profile, path))

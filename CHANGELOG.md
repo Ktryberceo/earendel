@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Deduplicate admitted Rust default and explicit entrypoint checks by their complete host-owned command sequence. Keep build/test and different files distinct; invalid inputs retain original rejection. No model, SDK or lifecycle-budget change.
+
 - Respect an explicitly requested repair representation: complete files for requested rewrites or coupled repairs, exact edits for local changes. Remove the unconditional small-edit preference; retain full-file fallback authority, unchanged-source and SDK guards, read-only verification and current limits. Native efficacy is still unverified.
 
 - After repeated host-observed unchanged-source refusals with failed mandatory checks, request complete repaired application files. Retain refusal of identical sources, full source/error context, immutable support, read-only verification and existing model/job limits. Native model efficacy remains a separate acceptance gate.

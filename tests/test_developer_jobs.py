@@ -225,6 +225,36 @@ class SourceVerificationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class JobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rust_default_explicit_and_mandatory_checks_execute_each_profile_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            prerequisites = workspace.prerequisites()
+            if (prerequisites['platform'] != 'Darwin' or not prerequisites['sandbox_available']
+                    or not prerequisites['tools']['rustc'] or not prerequisites['tools']['clang']
+                    or not prerequisites['sdk']):
+                self.skipTest('Actual Rust compiler and macOS sandbox/SDK required')
+            source = 'fn main() {}\n#[test] fn arithmetic(){assert_eq!(2+3,5);}\n'
+            plan = {'files': [{'path': 'main.rs', 'content': source}],
+                'checks': [{'profile': profile, 'path': path}
+                           for profile in ('rust_build', 'rust_test') for path in ('', 'main.rs')],
+                'finish': True, 'summary': 'Request actual verification.'}
+            job = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture',
+                generator=AsyncMock(return_value=(plan, {})), reviewer=approving_reviewer)
+            with patch.object(workspace, 'run', wraps=workspace.run) as runner:
+                result = await job.run()
+            self.assertTrue(result['ok'], result)
+            self.assertEqual([(call.args[0], call.args[1]) for call in runner.call_args_list],
+                             [('rust_build', ''), ('rust_test', '')])
+            checks = [row for row in result['history'] if row['phase'] == 'check']
+            self.assertEqual([(row['profile'], row['path']) for row in checks],
+                             [('rust_build', ''), ('rust_test', '')])
+            self.assertTrue(all(row['ok'] for row in checks))
+            self.assertIn('running 1 test', checks[1]['stdout'])
+            digest = hashlib.sha256(source.encode()).hexdigest()
+            for row in checks:
+                self.assertEqual(next(item['sha256'] for item in row['artifacts']
+                                      if item['path'] == 'main.rs'), digest)
+
     async def test_explicit_single_node_test_and_mandatory_suite_execute_once(self):
         request = 'Modifica il backend Node del progetto chiamato identity-check.'
         with tempfile.TemporaryDirectory() as directory:

@@ -919,13 +919,15 @@ class Workspace:
 
         Node test identities retain the exact ordered file arguments produced
         by _commands, so a multi-file suite never aliases one of its members.
+        Rust identities retain every argv in the full command sequence, so the
+        default entrypoint aliases main.rs without conflating build and test.
         Invalid inputs keep their raw identity and still reach run's original
         rejection; this method neither executes nor changes check authority.
         """
         raw = (profile, path)
         if not isinstance(profile, str) or not isinstance(path, str):
             return raw
-        if profile not in ('node_test', 'python_test'):
+        if profile not in ('node_test', 'python_test', 'rust_build', 'rust_test'):
             return raw
         with self._lock:
             try:
@@ -933,6 +935,8 @@ class Workspace:
                 # Preserve that rejection for foreign/symlink/binary entries.
                 self._sources()
                 commands, _ = self._commands(profile, path)
+                if profile in ('rust_build', 'rust_test'):
+                    return (profile, tuple(tuple(argv) for argv in commands))
                 if profile == 'python_test':
                     return (profile, path or 'tests')
                 files = tuple(Path(value).relative_to(self.root).as_posix()
