@@ -1425,6 +1425,83 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 altered = [messages[0], {'role': 'user', 'content': json.dumps({**context, **changes})}]
                 self.assertIs(plan_schema_for_messages(altered), PLAN_SCHEMA)
 
+    def test_unchanged_source_strategy_requires_consecutive_host_rejections_and_failed_mandatory_check(self):
+        baseline = copy.deepcopy(PLAN_SCHEMA)
+        source = 'fn main() { missing_value(); }'
+        failure = lambda step: {'step': step, 'phase': 'source', 'ok': False,
+                                'reason': 'source_change_required'}
+        generation = lambda step: {'step': step, 'phase': 'generation', 'metrics': {}}
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('main.rs', source)
+            job = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, 'fixture')
+            failed = [{'profile': 'rust_build', 'ok': False, 'stderr': 'actual compiler failure'}]
+            job.feedback = copy.deepcopy(failed)
+            job.history = [generation(1), failure(1), generation(2)]
+            self.assertNotIn('repair_strategy', decode_context(job.context()[1]['content']))
+            job.history += [failure(2), generation(3)]
+            repeated = copy.deepcopy(job.history)
+            messages = job.context()
+            context = decode_context(messages[1]['content'])
+            self.assertEqual(context['repair_strategy'], 'complete_files_after_repeated_unchanged_source')
+            self.assertEqual(context['source'], {'main.rs': source})
+            self.assertEqual(job.feedback, failed)
+            self.assertEqual(context['last_feedback'][0]['stderr'], failed[0]['stderr'])
+            self.assertIn('no effective source changes', context['current_task'])
+            self.assertIn('Identical source is still rejected', context['current_task'])
+            self.assertNotIn('missing-literal', context['current_task'])
+            self.assertNotIn('Prefer exact small edits', context['current_task'])
+            expected = copy.deepcopy(PLAN_SCHEMA)
+            expected['properties']['files']['minItems'] = 1
+            expected['properties']['edits']['maxItems'] = 0
+            self.assertEqual(plan_schema_for_messages(messages), expected)
+            # Only generation events can be skipped when counting the streak.
+            for intervening in ({'phase': 'check', 'ok': False}, {'phase': 'check', 'ok': True},
+                                {'phase': 'source', 'ok': True},
+                                {'phase': 'source', 'ok': False, 'reason': 'edit_source_missing'},
+                                {'phase': 'plan', 'ok': False, 'reason': 'invalid_plan'},
+                                {'phase': 'review', 'finish': False}, {'phase': 'other'}):
+                with self.subTest(intervening=intervening):
+                    job.history = repeated + [intervening, generation(4), failure(4)]
+                    self.assertNotIn('repair_strategy', decode_context(job.context()[1]['content']))
+            job.history = repeated
+            for feedback in ([], [{'profile': 'rust_build', 'ok': True}],
+                             [{'ok': False, 'reason': 'source_change_required'}],
+                             [{'profile': 'node_check', 'ok': False}],
+                             [{'profile': 'rust_build', 'ok': 0}]):
+                with self.subTest(feedback=feedback):
+                    job.feedback = feedback
+                    self.assertNotIn('repair_strategy', decode_context(job.context()[1]['content']))
+            # Failed receipt feedback alone does not invent this job's history.
+            job.feedback = failed
+            job.history = []
+            self.assertNotIn('repair_strategy', decode_context(job.context()[1]['content']))
+            job.history = repeated
+            workspace.write_file('main.rs', '   ')
+            self.assertNotIn('repair_strategy', decode_context(job.context()[1]['content']))
+            # The immutable SDK is excluded, so SDK-only state is still creation.
+            workspace = Workspace(Path(directory) / 'sdk-only')
+            empty = DeveloperJob(workspace, contract(), 'fixture')
+            empty.prepare_support()
+            empty.feedback, empty.history = failed, repeated
+            empty_messages = empty.context()
+            self.assertEqual(decode_context(empty_messages[1]['content'])['source'], {})
+            self.assertNotIn('repair_strategy', decode_context(empty_messages[1]['content']))
+            self.assertEqual(plan_schema_for_messages(empty_messages)['properties']['files']['minItems'], 1)
+            # Read-only verification never activates a source repair strategy.
+            workspace = Workspace(Path(directory) / 'readonly')
+            workspace.write_file('app.mjs', 'export const value = 1;')
+            readonly = DeveloperJob(workspace, {**contract(), 'runtime': 'node', 'role': 'frontend',
+                                                'source_readonly': True}, 'fixture')
+            readonly.feedback = [{'profile': 'node_test', 'ok': False}]
+            readonly.history = repeated
+            readonly_messages = readonly.context()
+            self.assertNotIn('repair_strategy', decode_context(readonly_messages[1]['content']))
+            readonly_schema = plan_schema_for_messages(readonly_messages)
+            self.assertEqual(readonly_schema['properties']['files']['maxItems'], 0)
+            self.assertEqual(readonly_schema['properties']['edits']['maxItems'], 0)
+            self.assertEqual(PLAN_SCHEMA, baseline)
+
     async def test_complete_file_strategy_is_sent_to_owned_transport_without_changing_model_options(self):
         from test_developer_transport import server_for, wire, body_for_plan, MODEL, PLAN
         with tempfile.TemporaryDirectory() as directory:
@@ -1432,20 +1509,25 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             workspace.write_file('main.rs', 'fn main(){missing();}')
             job = DeveloperJob(workspace, {**contract(), 'needs_launch': False}, MODEL)
             job.feedback = [{'profile': 'rust_build', 'ok': False}]
-            job.history = [{'step': 1, 'phase': 'source', 'ok': False, 'reason': 'edit_source_missing'},
-                           {'step': 2, 'phase': 'generation'},
-                           {'step': 2, 'phase': 'source', 'ok': False, 'reason': 'edit_source_missing'}]
-            messages = job.context()
-            async with server_for(wire(body_for_plan())) as (port, received, closed, connected):
-                plan, metrics = await generate_plan(MODEL, messages, port=port, timeout=2)
-            self.assertEqual(plan, PLAN)
-            request = received[0][1]
-            expected = json.loads(json.dumps(PLAN_SCHEMA))
-            expected['properties']['files']['minItems'] = 1
-            self.assertEqual(request['format'], expected)
-            self.assertEqual(request['messages'], messages)
-            self.assertEqual(request['model'], MODEL)
-            self.assertEqual(request['options'], {'temperature': 0, 'num_ctx': 32768})
+            for reason in ('edit_source_missing', 'source_change_required'):
+                with self.subTest(reason=reason):
+                    job.history = [{'step': 1, 'phase': 'source', 'ok': False, 'reason': reason},
+                                   {'step': 2, 'phase': 'generation'},
+                                   {'step': 2, 'phase': 'source', 'ok': False, 'reason': reason}]
+                    messages = job.context()
+                    async with server_for(wire(body_for_plan())) as (port, received, closed, connected):
+                        plan, metrics = await generate_plan(MODEL, messages, port=port, timeout=2)
+                    self.assertEqual(plan, PLAN)
+                    request = received[0][1]
+                    expected = json.loads(json.dumps(PLAN_SCHEMA))
+                    expected['properties']['files']['minItems'] = 1
+                    if reason == 'source_change_required':
+                        expected['properties']['edits']['maxItems'] = 0
+                    self.assertEqual(request['format'], expected)
+                    self.assertEqual(request['messages'], messages)
+                    self.assertEqual(request['model'], MODEL)
+                    self.assertEqual(request['think'], False)
+                    self.assertEqual(request['options'], {'temperature': 0, 'num_ctx': 32768})
 
     def test_valid_plan_boundaries_and_explicit_container_instruction_remain_unchanged(self):
         cases = [self.plan(files=[{'path': str(i), 'content': ''} for i in range(32)]),
@@ -2009,9 +2091,15 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 if turn == 3:
                     return self.plan(files=[{'path': 'main.rs', 'content': source}]), {}
                 if turn == 4:
-                    return self.plan([self.edit('main.rs', source, 'missing_value()', 'missing_value()')]), {}
+                    self.assertEqual(context['repair_strategy'], 'complete_files_after_repeated_unchanged_source')
+                    schema = plan_schema_for_messages(messages)
+                    self.assertEqual(schema['properties']['files']['minItems'], 1)
+                    self.assertEqual(schema['properties']['edits']['maxItems'], 0)
+                    # Even after fallback, repeating the full file is no repair.
+                    return self.plan(files=[{'path': 'main.rs', 'content': source}]), {}
                 self.assertEqual(turn, 5)
-                return self.plan([self.edit('main.rs', source, 'missing_value()', '3')]), {}
+                self.assertEqual(context['repair_strategy'], 'complete_files_after_repeated_unchanged_source')
+                return self.plan(files=[{'path': 'main.rs', 'content': source.replace('missing_value()', '3')}]), {}
             with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
                 result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
                                             'fixture', generator=generator, reviewer=approving_reviewer).run()

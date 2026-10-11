@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- After repeated host-observed unchanged-source refusals with failed mandatory checks, request complete repaired application files. Retain refusal of identical sources, full source/error context, immutable support, read-only verification and existing model/job limits. Native model efficacy remains a separate acceptance gate.
+
 - Close bounded D03 backend acceptance locally: produced API/seed repair, copied-data migration/compatibility/rollback/recovery, native verified source Save and prepared isolated offline workflow. Preserve failed attempts and the unchanged distributed0.1.21; full frontend/Rust acceptance remains open.
 
 - Keep static review focused on concrete source behavior when a request also asks for host checks. Unreported execution evidence remains unknown; preserve independent negative verdicts and separate host/native acceptance. Preserve the existing complete-context margin in the compact reconsideration view.

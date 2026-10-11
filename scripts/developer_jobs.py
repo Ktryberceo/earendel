@@ -738,6 +738,9 @@ def plan_schema_for_messages(messages):
         edits['properties']['files']['maxItems'] = 0
     if context.get('repair_strategy') == 'complete_files_after_repeated_missing_edit':
         return full_files
+    if context.get('repair_strategy') == 'complete_files_after_repeated_unchanged_source':
+        full_files['properties']['edits']['maxItems'] = 0
+        return full_files
     # The grammar converter cannot combine properties and anyOf in one node.
     # Complete object branches keep every original bound and required field.
     return {'anyOf': [full_files, edits]}
@@ -1321,6 +1324,21 @@ This immutable prepared tool contains no game logic or application tests.'''}
                        any(isinstance(row.get('profile'), str) and
                            row['profile'] in mandatory_profiles and row.get('ok') is False
                            for row in self.feedback) else {})
+        unchanged_streak = 0
+        for row in reversed(self.history):
+            if row.get('phase') == 'generation':
+                continue
+            if (row.get('phase') == 'source' and row.get('ok') is False
+                    and row.get('reason') == 'source_change_required'):
+                unchanged_streak += 1
+            else:
+                break
+        if (unchanged_streak >= 2 and not self.source_readonly
+                and any(text.strip() for text in snapshot.values())
+                and any(isinstance(row.get('profile'), str)
+                        and row['profile'] in mandatory_profiles and row.get('ok') is False
+                        for row in self.feedback)):
+            strategy = {'repair_strategy': 'complete_files_after_repeated_unchanged_source'}
         # Current-job host observations only; feedback resets after a valid
         # plan, and resume receipts must not invent a past plan rejection.
         if any(row.get('phase') == 'plan' and row.get('ok') is False
@@ -1421,6 +1439,11 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 action = ('Repeated missing-literal edits made no source progress. Supply the '
                           'complete current application file with the actual repair in files; '
                           'do not repeat an edit with a nonexistent old literal. ' + action)
+            if strategy.get('repair_strategy') == 'complete_files_after_repeated_unchanged_source':
+                action = action.replace('Prefer exact small edits; do not repeat', 'Do not repeat')
+                action = ('Repeated proposals made no effective source changes while required checks '
+                          'remain failed. Supply the complete current application file with the actual '
+                          'repair in files, without edits. Identical source is still rejected. ' + action)
             if failed:
                 action += (' Compare expected/actual results and fixtures with the requested '
                            'behavior before changing logic; preserve correct behavior and meaningful tests.')
