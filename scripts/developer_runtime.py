@@ -511,7 +511,10 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             # and authenticated upload/retrieval of the exact source archive.
             turn['developer_migration_result'] = job.commit_migration()
             private_write(record, job_receipt(turn, identity, 'running'))
-        text = ('Progetto creato: sorgenti, build e test verificati. Usa Scarica per salvarlo sul Mac. '
+        built = any(row.get('phase') == 'check' and row.get('ok') is True
+                    and row.get('profile') in ('rust_build', 'cargo_build') for row in history)
+        verification = 'build e test superati' if built else 'controlli sui sorgenti e test superati'
+        text = (f'Progetto verificato: {verification}. Usa Scarica per salvarlo sul Mac. '
                 'L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.')
         text += migration_notice(turn)
         if review_receipt(job):

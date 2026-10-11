@@ -125,6 +125,55 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(receipt['desktop_saved'])
             self.assertIn('non sono ancora confermati', loop.declare_message.await_args.args[3])
 
+    async def test_success_publication_describes_observed_checks_without_inventing_creation_or_build(self):
+        cases = [
+            ('Verifica il backend Node del progetto chiamato readonly. Conserva invariati tutti i sorgenti.',
+             ('node_check', 'node_test'), False),
+            ('Verifica il backend Python del progetto chiamato readonly. Conserva invariati tutti i sorgenti.',
+             ('python_check', 'python_test'), False),
+            ('Crea un backend Node con build e test.', ('node_check', 'node_test'), False),
+            (PROMPT, ('rust_build', 'rust_test'), True),
+        ]
+        for prompt, profiles, built in cases:
+            with self.subTest(prompt=prompt), tempfile.TemporaryDirectory() as directory:
+                loop, turn, workspace, job = self.job_fixture()
+                turn['developer_contract'] = developer_request({'user_message': prompt})
+                self.assertIsNotNone(turn['developer_contract'])
+                if 'readonly' in prompt:
+                    self.assertTrue(turn['developer_contract']['source_readonly'])
+                    self.assertFalse(turn['developer_contract']['needs_build'])
+                workspace.admission.return_value['prerequisites']['tools'].update(
+                    node='fixture', python='fixture')
+                job.run.return_value['history'] = [
+                    {'step': 1, 'phase': 'check', 'profile': profile, 'ok': True, 'exit_code': 0}
+                    for profile in profiles]
+                # Even an earlier failed build is not evidence of a successful build.
+                if not built:
+                    job.run.return_value['history'].insert(0,
+                        {'step': 0, 'phase': 'check', 'profile': 'rust_build', 'ok': False, 'exit_code': 1})
+                job.migration_result = {'current': {'user_version': 2}}
+                card = {'id': 'fixture-file', 'name': 'progetto.zip'}
+                with patch.object(runtime, 'DeveloperJob', return_value=job), \
+                        patch.object(runtime, 'upload', AsyncMock(return_value=card)) as upload:
+                    record = Path(directory) / 'job.json'
+                    await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+                text = loop.declare_message.await_args.args[3]
+                self.assertIn('Progetto verificato:', text)
+                self.assertNotIn('creato', text)
+                if built:
+                    self.assertIn('build e test superati', text)
+                else:
+                    self.assertIn('controlli sui sorgenti e test superati', text)
+                    self.assertNotIn('build', text)
+                self.assertIn('copia SQLite è già aggiornata alla versione 2', text)
+                self.assertIn('non sono ancora confermati', text)
+                self.assertEqual(loop.declare_message.await_args.kwargs['files'], [card])
+                upload.assert_awaited_once()
+                self.assertEqual(json.loads(record.read_bytes())['state'], 'verified_build')
+                self.assertEqual(turn['outcome'], 'risposta')
+                self.assertTrue(turn['stop_ok'])
+                self.assertTrue(turn['stopped_event'].is_set())
+
     async def test_generation_timeout_and_total_deadline_have_truthful_distinct_terminal_text(self):
         expected = {'local_model_timeout': 'La generazione locale non è terminata',
                     'developer_deadline': 'limite di tempo totale',

@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Describe successful project verification using observed checks: claim build only after a successful Rust/Cargo build, and avoid claiming newly created sources for an existing project. Preserve migration, review and save limitations.
+
 - Verify existing Node/Python projects without rewriting sources when the current request explicitly preserves every source byte. Constrain the plan to checks and independently reject writes before publication; keep real tests, SQL staging and separate review. Missing sources or existing migration SQL produce a specific prerequisite response. Ordinary creation/repair and Rust remain unchanged; fresh native efficacy is pending.
 
 - Preserve the full post-review repair context when Python checks pass and the static reviewer raises a concern. Project only exact successful verbose unittest output into counts and its raw hash; keep unknown/skipped/failed output and special edit advice unchanged.
