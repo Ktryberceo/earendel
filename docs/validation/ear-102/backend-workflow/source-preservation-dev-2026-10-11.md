@@ -85,3 +85,15 @@ Next bounded D03 repair: clarify reviewer versus host evidence scope, preserving
 ## Reviewer scope correction implemented; fresh qualification pending
 
 Ordinary/framed/reconsidered static review now explicitly separates concrete source behavior from host execution and native acceptance. Unreported host/native evidence is unknown, never inferred absent. The pure context builder does not claim checks were executed or passed; no negative verdict is overridden, no source/request/fingerprint/authority/model/budget changes. Required two concrete traces remain. Root repeats19/19 review tests PASS under configuredPython3.12 (0.010s); discovery739. Earlier test-fixture framing assertion failure is retained in specialist history, not a product failure or PASS. New immutable DEV/fullqualification and actualnative success-message proof remain pending; failed9b15 staysnegative.
+
+
+## Review Scope DEV full-HOST failure retained
+
+Frozen d6080b663c3b7e03103a892604c0d1384d59be65 builds/signs fiveSwift/68Resources/1740files but HOST739 in117.300s fails1error+1failure: maximumreview context now uses supported framing while one test calls JSON-only loads; changedinstruction changes reviewinputidentity while another asserts oldhistoricalinputhash. Bundledsuite was not run; app neveractivated/inference notrun. CLI73290 reaped1; failedcandidate1740bytes exact/deepstrict0 preserved, noqualification retry or reseal. [Preservation](../../../../output/ear-102/review-scope-dev-2026-10-11/failed-full-host/terminal-failure-preservation.json). Targeted19PASS does not override fullsuite failure. Repair existing test assumptions with exactsemantic/budget/source/fingerprint checks and historicalhash retained; then qualifydistinctrepairedDEV. Prior20cf functionalproofs and9b15negative unchanged.
+
+
+## Context integration corrected without relaxing limits
+
+Production decoder/context_size replaces JSON-only test parsing; conciseNode/SQLite norms are checkedexactly together with fullnormSHA and source/request/selecteddata/fingerprint equality. Historical criticinputc10ac0b19a6f62504b9bd44bfafae5b1b048afa8a49bbb9df78c6b6670f12cac remains historical; correctedordinaryprompt has a distinct identity and unchanged data/hostbinding. Newcompactscopewording initially left only421B; it was shortened, preserving evidenceunknownnotabsent in observed_behavior and bothrequiredtraces. Actual20097Bsource reconsideration now27128/27648B,520Bmargin; required512B unchanged. Specialist47/47 review/contextfeedback/largecontext tests PASS, discovery739; failedfullcandidate not activated or retried. NewdistinctqualifiedDEV and actualnative effect remainrequired.
+
+Root independently repeats all42 context-pattern tests PASS5.036s under configuredPython3.12; this is targetedintegration, not newfullqualification.

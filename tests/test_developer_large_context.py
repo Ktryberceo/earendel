@@ -426,11 +426,18 @@ class LargeActualContextTests(unittest.TestCase):
     def test_actual_concern_can_receive_bounded_reconsideration_without_losing_source_or_authority(self):
         self.configure_actual_passed_checks_with_static_concern()
         base = self.job.review_messages()
-        original = decode_context(base[1]['content'])
-        self.assertEqual(self.job.review_identity(base), self.actual_review_input_sha256)
+        original = self.assert_complete(base)
+        # The historical model report retains its original input identity. The
+        # corrected reviewer instruction is a new input, not a replay of it.
+        self.assertEqual(self.actual_review_input_sha256,
+                         'c10ac0b19a6f62504b9bd44bfafae5b1b048afa8a49bbb9df78c6b6670f12cac')
+        current_input_sha256 = self.job.review_identity(base)
+        self.assertNotEqual(current_input_sha256, self.actual_review_input_sha256)
+        for key in ('review_fingerprint', 'source_fingerprint', 'request_sha256'):
+            self.assertEqual(original[key], self.job.review_report[key])
         material = {'prior_concern': self.job.review_report['summary'],
                     'actor_response': 'é' * 48 + 'x' * 1952,
-                    'base_review_input_sha256': self.job.review_identity(base)}
+                    'base_review_input_sha256': current_input_sha256}
         before = copy.deepcopy((base, material, self.job.review_report, self.job.history))
         messages = with_reconsideration(base, material)
         context = decode_context(messages[1]['content'])

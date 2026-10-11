@@ -68,8 +68,8 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(captured['source'], source)
             for key in ('review_fingerprint', 'source_fingerprint', 'request_sha256', 'observed_behavior'):
                 self.assertEqual(captured[key], original[key])
-            self.assertIn('The host verifies requested execution', built[0]['content'])
-            self.assertIn('judge concrete code defects, not host completion', built[0]['content'])
+            self.assertIn('host verifies', built[0]['content'].lower())
+            self.assertIn('not host completion', built[0]['content'])
             self.assertIn('two distinct nontrivial', built[0]['content'])
             self.assertLessEqual(context_size(built), CONTEXT_BYTES)
         negative = validate_review(response(finish=False, summary=material['prior_concern']))

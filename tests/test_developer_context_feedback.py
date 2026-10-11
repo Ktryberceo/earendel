@@ -16,6 +16,7 @@ import developer_jobs as jobs
 from developer_intent import developer_request
 from developer_workspace import Workspace
 from developer_review import with_reconsideration, RECONSIDERATION_BYTES
+from developer_context import decode_context, context_size
 
 EVIDENCE = ROOT / 'output/ear-102/sqlite-context-repair-2026-10-10'
 REQUEST = 'Modifica il backend Node del progetto chiamato progetto-26ffee7cb180 e migra la copia SQLite selezionata da v1 a v2. Conserva i sorgenti esistenti e le assertion dei test. Produci migration.sql e test significativi: aggiungi canonical_email TEXT NOT NULL senza DEFAULT, backfill lower(trim(email)) e indice UNIQUE su canonical_email; conserva id, name, email e tutte le righe. Transazione e user_version sono controllati dall’host: non gestirli nel SQL. Dichiara compatibile il vecchio reader e incompatibile il vecchio INSERT a tre colonne. Non installare dipendenze.'
@@ -234,11 +235,18 @@ class ContextFeedbackTests(unittest.TestCase):
         maximum = with_reconsideration(base, {'prior_concern': self.job.review_report['summary'],
             'actor_response': 'x' * 1952 + 'α' * 48,
             'base_review_input_sha256': self.job.review_identity(base)})
-        self.assertLessEqual(len(json.dumps(maximum, ensure_ascii=False).encode()), jobs.CONTEXT_BYTES)
-        critic = json.loads(maximum[1]['content'])
+        self.assertLessEqual(context_size(maximum), jobs.CONTEXT_BYTES)
+        critic = decode_context(maximum[1]['content'])
         self.assertEqual(critic['source'], value['source'])
         self.assertEqual(critic['request'], REQUEST)
-        self.assertEqual(critic['runtime_environment'], jobs.NODE_PREVIEW_SPEC)
+        self.assertEqual(critic['runtime_environment'], jobs.COMPACT_NODE_PREVIEW_SPEC)
+        self.assertEqual(critic['migration_environment'], jobs.COMPACT_SQLITE_MIGRATION_SPEC)
+        for field, full in (('runtime_environment', jobs.NODE_PREVIEW_SPEC),
+                            ('migration_environment', jobs.SQLITE_MIGRATION_SPEC)):
+            self.assertEqual(critic['host_contract_bindings'][field], hashlib.sha256(full.encode()).hexdigest())
+        original_critic = decode_context(base[1]['content'])
+        for key in ('review_fingerprint', 'source_fingerprint', 'request_sha256', 'selected_data'):
+            self.assertEqual(critic[key], original_critic[key])
 
     def test_success_defaults_do_not_change_failed_timed_cancelled_feedback(self):
         for outcome in ({'ok': False, 'exit_code': 1, 'timed_out': False, 'cancelled': False},

@@ -2,7 +2,7 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
-- Keep static review focused on concrete source behavior when a request also asks for host checks. Unreported execution evidence remains unknown; preserve independent negative verdicts and separate host/native acceptance.
+- Keep static review focused on concrete source behavior when a request also asks for host checks. Unreported execution evidence remains unknown; preserve independent negative verdicts and separate host/native acceptance. Preserve the existing complete-context margin in the compact reconsideration view.
 
 - Describe successful project verification using observed checks: claim build only after a successful Rust/Cargo build, and avoid claiming newly created sources for an existing project. Preserve migration, review and save limitations.
 
