@@ -254,6 +254,25 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(turn['stop_ok'])
                 self.assertEqual(json.loads(record.read_bytes())['reason'], 'correction_limit')
 
+    async def test_correction_limit_does_not_report_failed_checks_when_all_observed_checks_passed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            loop, turn, workspace, job = self.job_fixture()
+            job.run.return_value = {'ok': False, 'reason': 'correction_limit', 'review_status': 'not_started',
+                'history': [{'phase': 'check', 'profile': 'rust_build', 'ok': True},
+                            {'phase': 'check', 'profile': 'rust_test', 'ok': True}]}
+            with patch.object(runtime, 'DeveloperJob', return_value=job), \
+                    patch.object(runtime, 'upload', AsyncMock()) as upload:
+                record = Path(directory) / 'job.json'
+                await runtime.run_owned(loop, {'model': 'fixture'}, turn, workspace, record, {})
+            text = loop.declare_message.await_args.args[3]
+            self.assertIn('limite dei tentativi di correzione', text)
+            self.assertIn('senza completare la verifica finale', text)
+            self.assertNotIn('non ha superato build e test', text)
+            self.assertIn('nessun eseguibile verificato', text)
+            self.assertEqual(turn['outcome'], 'fallita')
+            self.assertEqual(json.loads(record.read_bytes())['reason'], 'correction_limit')
+            upload.assert_not_awaited()
+
     async def test_stop_waits_for_owned_cleanup(self):
         turn = {'stop_ok': False, 'stopped_event': asyncio.Event(),
                 'developer_job': SimpleNamespace(cancel=asyncio.Event())}

@@ -60,6 +60,98 @@ class MemoryWorkspace:
 
 
 class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unfinished_repeated_passes_require_new_source_or_new_canonical_check(self):
+        class AliasWorkspace(MemoryWorkspace):
+            def check_identity(self, profile, path=''):
+                return profile, path or 'main.rs'
+        workspace = AliasWorkspace()
+        original, repaired = 'fn main() { let value = 1; }', 'fn main() { let value = 2; }'
+        workspace.files = {'main.rs': original, 'other.rs': 'fn main() {}'}
+        actors, reviews = [], []
+        async def actor(model, messages, timeout):
+            context = json.loads(messages[1]['content']); actors.append(context)
+            turn = len(actors)
+            if turn > 2 and turn <= 5:
+                self.assertEqual(context['last_feedback'][-1]['reason'], 'unfinished_verification_no_progress')
+                self.assertIn('finish:true requests fresh checks and review', context['current_task'])
+                self.assertEqual(len(workspace.checks), 2)
+            if turn == 1 or turn == 2:
+                return plan(finish=False), {}
+            if turn == 3:
+                return plan(original, finish=False), {}
+            if turn == 4:
+                return plan(finish=False, edits=[{'path': 'main.rs',
+                    'before_sha256': hashlib.sha256(original.encode()).hexdigest(),
+                    'old': 'value = 1', 'new': 'value = 1'}]), {}
+            if turn == 5:
+                return plan(finish=False, checks=[{'profile': 'rust_test', 'path': 'other.rs'}]), {}
+            if turn == 6:
+                self.assertEqual(len(workspace.checks), 5)
+                # Reordering and the real host alias cannot invent new work.
+                return plan(finish=False, checks=[{'profile': 'rust_test', 'path': ''},
+                    {'profile': 'rust_test', 'path': 'other.rs'}]), {}
+            if turn == 7:
+                self.assertEqual(context['last_feedback'][-1]['reason'], 'unfinished_verification_no_progress')
+                self.assertEqual(len(workspace.checks), 5)
+                return plan(repaired, finish=False), {}
+            if turn == 8:
+                self.assertEqual(len(workspace.checks), 7)
+                # A -> B -> A is an effective edit, even though A passed earlier.
+                return plan(original, finish=False), {}
+            if turn == 9:
+                self.assertEqual(len(workspace.checks), 9)
+                return plan(repaired, finish=False), {}
+            self.assertEqual(turn, 10)
+            self.assertEqual(len(workspace.checks), 11)
+            return plan(), {}
+        async def reviewer(*args, **kwargs):
+            reviews.append(1)
+            self.assertEqual(workspace.files['main.rs'], repaired)
+            self.assertEqual(len(workspace.checks), 13)  # Fresh checks, never cached PASS.
+            return verdict(), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(len(actors), 10)
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual([r['step'] for r in result['history'] if r['phase'] == 'source'], [2, 3, 4, 6])
+        self.assertEqual(workspace.files['other.rs'], 'fn main() {}')
+        self.assertEqual(workspace.exports, 1)
+
+    async def test_readonly_unfinished_rechecks_remain_fresh(self):
+        workspace = MemoryWorkspace(); workspace.files['main.rs'] = 'fn main() {}'
+        calls = []
+        async def actor(*args, **kwargs):
+            calls.append(1)
+            return plan(finish=len(calls) == 3), {}
+        job = DeveloperJob(workspace, {**contract(), 'runtime': 'node', 'source_readonly': True},
+                           'fixture', generator=actor, reviewer=AsyncMock(return_value=(verdict(), {})))
+        result = await job.run()
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(len(workspace.checks), 6)
+        self.assertEqual(job._completed_check_batches, {})
+        self.assertFalse(any(r.get('reason') == 'unfinished_verification_no_progress' for r in result['history']))
+
+    async def test_interrupted_check_batch_is_not_completed_and_fresh_job_verifies_after_stop(self):
+        class InterruptedWorkspace(MemoryWorkspace):
+            async def run(self, profile, path, **kwargs):
+                result = await super().run(profile, path, **kwargs)
+                if len(self.checks) == 2:
+                    return {**result, 'ok': False, 'cancelled': True}
+                return result
+        workspace = InterruptedWorkspace(); workspace.files['main.rs'] = 'fn main() {}'
+        actor = AsyncMock(return_value=(plan(finish=False), {}))
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor)
+        with self.assertRaises(asyncio.CancelledError):
+            await job.run()
+        self.assertEqual(job._completed_check_batches, {})
+        recovered = DeveloperJob(workspace, contract(), 'fixture',
+            generator=AsyncMock(return_value=(plan(), {})), reviewer=AsyncMock(return_value=(verdict(), {})))
+        result = await recovered.run()
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(len(workspace.checks), 4)
+        self.assertEqual(workspace.exports, 1)
+
     async def test_completed_negative_reconsideration_requires_actual_repair_before_rechecks(self):
         workspace = MemoryWorkspace(); actors, reviews = [], []
         original, repaired = 'fn main() { let value = 1; }', 'fn main() { let value = 2; }'

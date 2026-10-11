@@ -2284,11 +2284,14 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(context['iteration'], turn)
                 if turn == 1:
                     return {**self.plan(files=[{'path': 'main.rs', 'content': source}]), 'finish': False}, {}
-                self.assertEqual(context['task_phase'], 'verify')
-                self.assertTrue(all(row['ok'] for row in context['last_feedback']))
                 if turn == 2:
+                    self.assertEqual(context['task_phase'], 'verify')
+                    self.assertTrue(all(row['ok'] for row in context['last_feedback']))
                     return {**self.plan(files=[{'path': 'main.rs', 'content': source}]), 'finish': False}, {}
                 self.assertEqual(turn, 3)
+                self.assertEqual(context['task_phase'], 'repair')
+                self.assertEqual(context['last_feedback'][-1]['reason'], 'unfinished_verification_no_progress')
+                self.assertTrue(all(row['ok'] for row in context['last_feedback'] if 'profile' in row))
                 return self.plan(), {}
             with patch.object(workspace, 'write_file', wraps=workspace.write_file) as write:
                 result = await DeveloperJob(workspace, {**contract(), 'needs_launch': False},
@@ -2296,9 +2299,11 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result['ok'], result)
             self.assertEqual(write.call_count, 1)
             checked = [row for row in result['history'] if row['phase'] == 'check']
-            self.assertEqual([row['step'] for row in checked], [1, 1, 2, 2, 3, 3])
+            self.assertEqual([row['step'] for row in checked], [1, 1, 3, 3])
             self.assertTrue(all(row['ok'] for row in checked))
-            self.assertFalse(any(row['phase'] == 'source' for row in result['history']))
+            rejected = [row for row in result['history'] if row['phase'] == 'source']
+            self.assertEqual([(row['step'], row['reason']) for row in rejected],
+                             [(2, 'unfinished_verification_no_progress')])
             self.assertIn('payload', result)
 
     async def test_clamped_generation_timeout_reserves_cleanup_and_preserves_partial_metrics(self):

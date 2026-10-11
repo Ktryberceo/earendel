@@ -492,6 +492,10 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             elif result.get('review_status') == 'concern':
                 text = ('La review statica del modello ha segnalato un possibile difetto non risolto. '
                         'I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.')
+            elif (reason == 'correction_limit' and any(row.get('phase') == 'check' for row in history)
+                    and all(row.get('ok') for row in history if row.get('phase') == 'check')):
+                text = ('Il progetto ha raggiunto il limite dei tentativi di correzione senza completare la verifica finale. '
+                        'I sorgenti e i risultati reali di build e test sono conservati; nessun eseguibile verificato.')
             published = await publish_incomplete_sources(loop, turn, workspace, record, identity, reason, text)
             if published:
                 text = incomplete_text(text)

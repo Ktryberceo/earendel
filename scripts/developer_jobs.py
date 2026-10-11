@@ -1062,6 +1062,7 @@ class DeveloperJob:
         self._review_attempt = None  # Current job only; never restored from receipts/history.
         self._review_reconsidered = set()  # One opportunity per unchanged base input, job-local.
         self._review_reconsideration_completed = set()  # Valid completed verdicts only, never pending/timeout.
+        self._completed_check_batches = {}  # Job-local progress observations, never artifact/cache proof.
         self.cancel = asyncio.Event()
         self.started = time.monotonic()
         self.deadline = self.started + min(contract.get('limit_s', 900), 900)
@@ -1486,6 +1487,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 action = ('Checks remain failed; submit an actual source repair addressing the observed errors. '
                           if any(item.get('profile') in PROFILES and item.get('ok') is False for item in feedback)
                           else 'The unfinished repair made no effective source change. Submit the actual repair. ') + action
+            if any(item.get('reason') == 'unfinished_verification_no_progress' for item in feedback):
+                action = ('These checks already passed on unchanged source. With finish:false, change source '
+                          'or add a genuinely new check. If ready, finish:true requests fresh checks and review; '
+                          'it is not acceptance. Complete the original requested behavior and meaningful tests.')
             if any(item.get('reason') == 'edit_source_overlap' for item in feedback):
                 action = ('Overlapping edits were rejected before any writes. Use the reported '
                           'original half-open UTF-8 byte spans and zero-based edit indices: '
@@ -1628,7 +1633,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                             'tables_ref': proof['tables_ref'],
                             'append_columns': proof['append_columns']}
             if not self.source_readonly and failed and not concern and all('profile' in item or
-                    item.get('reason') in ('invalid_plan', 'source_change_required')
+                    item.get('reason') in ('invalid_plan', 'source_change_required', 'unfinished_verification_no_progress')
                     for item in self.feedback):
                 # This generic repair directive repeats rules already in
                 # the concise system contract. Special edit/source/review
@@ -1644,6 +1649,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     compact['current_task'] = ('Checks remain failed; submit an actual source repair addressing '
                         'observed errors and any plan_error. Compare fixtures to request; '
                         'preserve correct behavior, meaningful tests and unrelated files.')
+                if any(item.get('reason') == 'unfinished_verification_no_progress' for item in self.feedback):
+                    compact['current_task'] = ('Checks already passed: finish:false changes source or adds new checks; '
+                        'finish:true requests fresh checks/review. Complete requested behavior/tests.')
             if not self.source_readonly and concern and not failed and self.feedback and all('profile' in item for item in self.feedback):
                 # Preserve the source-bound critic and real passed checks. Only
                 # repeated protocol prose becomes concise; disagreement still
@@ -1701,6 +1709,31 @@ This immutable prepared tool contains no game logic or application tests.'''}
         return {**stage['execution'], 'migration_proof': copy.deepcopy(stage['proof']),
                 'promoted': False}
 
+    def verification_binding(self):
+        # Migration staging has its own mutable data lifecycle. Do not suppress
+        # its checks using source-only observations; readonly requests also keep
+        # their established verification flow.
+        if self.source_readonly or self.migration_binding is not None:
+            return None
+        source = self.source_snapshot()
+        if self.support:
+            original = (Path(__file__).parent / 'developer-support' / 'earendel_macos.rs').read_bytes()
+            if hashlib.sha256(original).hexdigest() != self.support['source_sha256']:
+                raise ValueError('host_support_changed')
+        binding = {'source': {path: hashlib.sha256(text.encode()).hexdigest()
+                              for path, text in source.items()},
+                   'request': self.contract['request'], 'runtime': self.contract['runtime'],
+                   'role': self.contract['role'], 'model': self.model,
+                   'host_support': self.support, 'prerequisites': self.workspace.prerequisites()}
+        return hashlib.sha256(json.dumps(binding, ensure_ascii=False, sort_keys=True,
+            separators=(',', ':')).encode()).hexdigest()
+
+    def canonical_check(self, check):
+        resolver = getattr(self.workspace, 'check_identity', None)
+        identity = (resolver(check['profile'], check['path']) if callable(resolver)
+                    else (check['profile'], check['path']))
+        return json.dumps(identity, sort_keys=True)
+
     async def run(self):
         try:
             self.prepare_support()
@@ -1731,6 +1764,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     unfinished_review_repair = (not plan['finish'] and report is not None
                                                 and not report['finish'])
                     exhausted_review_repair = self.review_repair_required()
+                    before_binding = self.verification_binding()
                     apply_plan_changes(self.workspace, plan, self.support,
                         migration_allowed=self.migration_binding is not None,
                         source_readonly=self.source_readonly,
@@ -1742,6 +1776,15 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     # never run missing-source checks to manufacture evidence.
                     if not any(text.strip() for text in self.source_snapshot().values()):
                         raise ValueError('source_creation_required')
+                    # Applying validated files/edits first observes effective
+                    # bytes, including identical files and no-op edits. A new
+                    # canonical check remains useful work on unchanged source.
+                    checks = [check for check in plan['checks'] if check['profile'] != 'sqlite_migrate'] + self.mandatory_checks()
+                    binding = self.verification_binding()
+                    identities = {self.canonical_check(check) for check in checks}
+                    if (not plan['finish'] and binding is not None and binding == before_binding and identities
+                            and identities <= self._completed_check_batches.get(binding, set())):
+                        raise ValueError('unfinished_verification_no_progress')
                 except (OSError, ValueError) as error:
                     detail = ({'plan_error': error.plan_error} if hasattr(error, 'plan_error') else {})
                     retained_checks = [row for row in self.feedback if 'profile' in row]
@@ -1753,14 +1796,11 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 await self.phase('Progetto: eseguo build e test.')
                 # Run SQL once, last, against the final source snapshot. Caller
                 # checks cannot select a different SQL file or data identity.
-                checks = [check for check in plan['checks'] if check['profile'] != 'sqlite_migrate'] + self.mandatory_checks()
                 if any(check['profile'] == 'sqlite_migrate' for check in plan['checks']) and self.migration_binding is None:
                     raise ValueError('copied_data_selection_required')
                 checked = set()
                 for check in checks:
-                    resolver = getattr(self.workspace, 'check_identity', None)
-                    identity = (resolver(check['profile'], check['path']) if callable(resolver)
-                                else (check['profile'], check['path']))
+                    identity = self.canonical_check(check)
                     if identity in checked:
                         continue
                     checked.add(identity)
@@ -1775,6 +1815,11 @@ This immutable prepared tool contains no game logic or application tests.'''}
                                          'path': check['path'], **result})
                     if self.cancel.is_set() or result.get('cancelled'):
                         raise asyncio.CancelledError()
+                if (binding is not None and checked and self.remaining() > 0
+                        and all(row.get('ok') and not row.get('timed_out')
+                                and not row.get('cancelled') for row in self.feedback)
+                        and binding == self.verification_binding()):
+                    self._completed_check_batches.setdefault(binding, set()).update(checked)
                 if plan['finish'] and checks and all(x.get('ok') for x in self.feedback):
                     reconsideration = None
                     if self.review_no_progress():
