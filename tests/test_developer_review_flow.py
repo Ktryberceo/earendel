@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from developer_jobs import DeveloperJob, GENERATION_LIMIT_S, CONTEXT_BYTES, plan_schema_for_messages
+from developer_jobs import DeveloperJob, GENERATION_LIMIT_S, CONTEXT_BYTES, MAX_ROUNDS, plan_schema_for_messages
 from developer_runtime import job_receipt, review_receipt
 import developer_runtime as runtime
 from developer_workspace import Workspace
@@ -60,6 +60,79 @@ class MemoryWorkspace:
 
 
 class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_completed_negative_reconsideration_requires_actual_repair_before_rechecks(self):
+        workspace = MemoryWorkspace(); actors, reviews = [], []
+        original, repaired = 'fn main() { let value = 1; }', 'fn main() { let value = 2; }'
+        async def actor(model, messages, timeout):
+            context = json.loads(messages[1]['content']); actors.append(context)
+            turn = len(actors)
+            if turn == 1:
+                return plan(original), {}
+            if turn == 2:
+                self.assertNotIn('review_repair_required', context)
+                self.assertTrue(any(branch['properties']['finish']['enum'] == [True]
+                                    for branch in plan_schema_for_messages(messages)['anyOf']))
+                return plan(summary='The existing source already establishes the requested value.'), {}
+            self.assertTrue(context['review_repair_required'])
+            self.assertEqual(len(workspace.checks), 4)
+            self.assertIn('Independent reconsideration completed', context['current_task'])
+            self.assertIn('do not make arbitrary changes', context['current_task'])
+            branches = plan_schema_for_messages(messages)['anyOf']
+            self.assertTrue(all(branch['properties']['finish']['enum'] == [False] for branch in branches))
+            self.assertTrue(all(branch['properties']['files'].get('minItems') == 1
+                                or branch['properties']['edits'].get('minItems') == 1 for branch in branches))
+            if turn == 3:
+                # A generator ignoring the dynamic grammar still cannot recheck
+                # unchanged source or reopen the same critic contestation.
+                return plan(summary='A second unchanged completion claim.'), {}
+            self.assertEqual(turn, 4)
+            self.assertEqual(context['last_feedback'][-1]['reason'], 'source_change_required')
+            return plan(repaired), {}
+        async def reviewer(model, messages, timeout):
+            context = json.loads(messages[1]['content']); reviews.append(context)
+            if len(reviews) < 3:
+                self.assertEqual(context['source']['main.rs'], original)
+                self.assertEqual('reconsideration' in context, len(reviews) == 2)
+                return verdict(False, 'Requested state change remains absent.'), {}
+            self.assertEqual(context['source']['main.rs'], repaired)
+            self.assertNotIn('reconsideration', context)
+            return verdict(), {}
+        job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(len(actors), 4)
+        self.assertEqual(len(reviews), 3)
+        self.assertEqual(len(workspace.checks), 6)
+        self.assertEqual(len(job._review_reconsideration_completed), 1)
+        self.assertFalse(job.review_repair_required())
+        self.assertEqual([row['step'] for row in result['history'] if row['phase'] == 'source'], [3])
+        self.assertEqual(workspace.files['main.rs'], repaired)
+        self.assertEqual(workspace.exports, 1)
+
+    async def test_readonly_completed_reconsideration_never_requires_source_changes(self):
+        workspace = MemoryWorkspace(); workspace.files['main.rs'] = 'fn main() {}'
+        actors, reviews = [], []
+        async def actor(model, messages, timeout):
+            context = json.loads(messages[1]['content']); actors.append(context)
+            self.assertNotIn('review_repair_required', context)
+            self.assertNotIn('anyOf', plan_schema_for_messages(messages))
+            return plan(summary='Trace the unchanged source, attempt ' + str(len(actors))), {}
+        async def reviewer(*args, **kwargs):
+            reviews.append(1)
+            return verdict(False, 'The static concern remains unresolved.'), {}
+        job = DeveloperJob(workspace, {**contract(), 'runtime': 'node', 'source_readonly': True},
+                           'fixture', generator=actor, reviewer=reviewer)
+        result = await job.run()
+        self.assertEqual(result['reason'], 'review_no_progress')
+        self.assertEqual(len(actors), 3)
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual(len(workspace.checks), 6)
+        self.assertEqual(len(job._review_reconsideration_completed), 1)
+        self.assertFalse(job.review_repair_required())
+        self.assertFalse(any(row.get('reason') == 'source_change_required' for row in result['history']))
+        self.assertEqual(workspace.files['main.rs'], 'fn main() {}')
+        self.assertEqual(workspace.exports, 0)
+
     def test_critic_progress_uses_host_rust_alias_identity_without_conflating_other_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory).resolve() / 'project')
@@ -197,10 +270,14 @@ class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
         job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
         result = await job.run()
         self.assertFalse(result['ok'])
-        self.assertEqual(result['reason'], 'review_no_progress')
-        self.assertEqual(len(actors), 3)
+        self.assertEqual(result['reason'], 'correction_limit')
+        self.assertEqual(len(actors), MAX_ROUNDS)
         self.assertEqual(len(reviews), 2)
         self.assertEqual(len(job._review_reconsidered), 1)
+        self.assertEqual(len(job._review_reconsideration_completed), 1)
+        self.assertEqual(len(workspace.checks), 4)
+        self.assertTrue(all(row['reason'] == 'source_change_required' for row in result['history']
+                            if row['phase'] == 'source'))
         self.assertEqual(workspace.exports, 0)
         self.assertNotIn('payload', result)
 
@@ -239,6 +316,7 @@ class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(job.run())
         await asyncio.wait_for(entered.wait(), 1)
         self.assertEqual(len(job._review_reconsidered), 1)
+        self.assertEqual(job._review_reconsideration_completed, set())
         job.cancel.set(); task.cancel()
         with self.assertRaises(asyncio.CancelledError): await task
         self.assertEqual(job.review_status, 'incomplete')
@@ -248,6 +326,7 @@ class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
         async def retry_reviewer(*args, **kwargs): return verdict(), {}
         retry = DeveloperJob(workspace, contract(), 'fixture', generator=retry_actor, reviewer=retry_reviewer)
         self.assertEqual(retry._review_reconsidered, set())
+        self.assertEqual(retry._review_reconsideration_completed, set())
         result = await retry.run()
         self.assertTrue(result['ok'])
         self.assertEqual(workspace.files, {'main.rs': 'fn main() {}'})
@@ -270,6 +349,7 @@ class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['review_status'], 'incomplete')
         self.assertEqual(result['model_review']['summary'], 'Prior concern retained.')
         self.assertEqual(len(job._review_reconsidered), 1)
+        self.assertEqual(job._review_reconsideration_completed, set())
         self.assertEqual(workspace.exports, 0)
 
     async def test_source_change_during_reconsideration_rejects_fresh_verdict(self):
@@ -286,9 +366,10 @@ class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await job.run()
         self.assertFalse(result['ok'])
         self.assertEqual(result['reason'], 'review_source_changed')
+        self.assertEqual(job._review_reconsideration_completed, set())
         self.assertEqual(workspace.exports, 0)
 
-    async def test_unchanged_actor_disagreement_gets_one_reconsideration_then_stops(self):
+    async def test_unchanged_actor_disagreement_gets_one_reconsideration_then_requires_repair(self):
         class VariableOutputWorkspace(MemoryWorkspace):
             async def run(self, *args, **kwargs):
                 result = await super().run(*args, **kwargs)
@@ -308,20 +389,21 @@ class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
         job = DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer)
         result = await job.run()
         self.assertFalse(result['ok'])
-        self.assertEqual(result['reason'], 'review_no_progress')
+        self.assertEqual(result['reason'], 'correction_limit')
         self.assertEqual(result['review_status'], 'concern')
-        self.assertEqual(len(actors), 3)
+        self.assertEqual(len(actors), MAX_ROUNDS)
         self.assertEqual(len(reviews), 2)
-        self.assertEqual(len(workspace.checks), 6)
+        self.assertEqual(len(workspace.checks), 4)
         self.assertEqual(workspace.files['main.rs'], 'fn main() {}')
         checks = [h for h in result['history'] if h['phase'] == 'check']
         self.assertTrue(all(h['ok'] for h in checks))
-        self.assertEqual(len({h['stdout'] for h in checks}), 6)
-        progress = result['history'][-1]
+        self.assertEqual(len({h['stdout'] for h in checks}), 4)
+        progress = next(row for row in result['history'] if row['phase'] == 'review_progress')
         self.assertEqual(progress['phase'], 'review_progress')
         self.assertEqual(progress['actor_summary'], disagreement)
         self.assertEqual(progress['actor_summary_sha256'], hashlib.sha256(disagreement.encode()).hexdigest())
-        self.assertFalse(progress['reconsideration_requested'])
+        self.assertTrue(progress['reconsideration_requested'])
+        self.assertEqual(result['history'][-1]['reason'], 'source_change_required')
         self.assertEqual(result['model_review']['summary'], 'Unverified model concern about ordered state.')
         self.assertEqual(workspace.exports, 0)
         self.assertNotIn('payload', result)

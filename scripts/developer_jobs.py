@@ -740,10 +740,11 @@ def plan_schema_for_messages(messages):
         if context.get('repair_representation_xor') is True:
             full_files['properties']['edits']['maxItems'] = 0
             edits['properties']['files']['maxItems'] = 0
+        completion = [] if context.get('review_repair_required') is True else [complete]
         if context.get('repair_strategy') == 'complete_files_after_repeated_unchanged_source':
             full_files['properties']['edits']['maxItems'] = 0
-            return {'anyOf': [full_files, complete]}
-        return {'anyOf': [full_files, edits, complete]}
+            return {'anyOf': [full_files, *completion]}
+        return {'anyOf': [full_files, edits, *completion]}
     if (context.get('task_phase') != 'repair' or not isinstance(feedback, list)
             or not (current_duplicate_representation or failed_checks)):
         return schema
@@ -1060,6 +1061,7 @@ class DeveloperJob:
         self.review_report, self.review_status = None, 'not_started'
         self._review_attempt = None  # Current job only; never restored from receipts/history.
         self._review_reconsidered = set()  # One opportunity per unchanged base input, job-local.
+        self._review_reconsideration_completed = set()  # Valid completed verdicts only, never pending/timeout.
         self.cancel = asyncio.Event()
         self.started = time.monotonic()
         self.deadline = self.started + min(contract.get('limit_s', 900), 900)
@@ -1280,6 +1282,12 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     and previous['identity'] == self.review_identity(self.review_messages())
                     and previous['checks'] == self.check_identity())
 
+    def review_repair_required(self):
+        """A completed unresolved contestation leaves repair, not another empty completion."""
+        return bool(not self.source_readonly and self.review_status == 'concern'
+                    and self.review_no_progress()
+                    and self._review_attempt['identity'] in self._review_reconsideration_completed)
+
     def reconsideration(self, actor_summary):
         """A changed, bounded response requests inspection; it never grants PASS."""
         previous = self._review_attempt
@@ -1341,6 +1349,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
         self._review_attempt = {'identity': identity, 'checks': self.check_identity(),
                                 'report': self.review_report, 'reviewer': reviewer,
                                 'actor_summary_sha256': hashlib.sha256((actor_summary or '').encode()).hexdigest()}
+        if reconsideration is not None:
+            self._review_reconsideration_completed.add(identity)
         self.history.append({'step': step, 'phase': 'review', 'scope': 'model_static_review',
                              **self.review_report, 'metrics': metrics,
                              'review_input_sha256': input_identity,
@@ -1353,6 +1363,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
         self._host_context_prerequisites = None
         snapshot = self.source_snapshot()
         report = self.current_review()
+        review_repair_required = self.review_repair_required()
         actual_prerequisites = copy.deepcopy(self.workspace.prerequisites())
         # Only this job's observed consecutive source failures count. A resume
         # receipt supplies feedback, not a fabricated history of rejected edits.
@@ -1507,7 +1518,12 @@ This immutable prepared tool contains no game logic or application tests.'''}
                           'the reviewer may be mistaken. Repair concrete behavior defects and add '
                           'meaningful regression assertions without discarding correct logic or tests. '
                           + action)
-                if not self.source_readonly:
+                if review_repair_required:
+                    action += (' Independent reconsideration completed and the same source-bound concern remains '
+                               'unresolved. Repair concrete defects against the request with changed source; '
+                               'another unchanged completion cannot resolve it. Preserve correct behavior '
+                               'and tests; do not make arbitrary changes merely to satisfy a critic.')
+                elif not self.source_readonly:
                     action += (' With finish:false, submit nonempty files or edits with an effective source change. '
                                'If the concern is mistaken and no repair is needed, use finish:true and explain '
                                'the disagreement against the original request and actual source; the host '
@@ -1538,6 +1554,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 'source_sha256': {path: hashlib.sha256(text.encode()).hexdigest() for path, text in snapshot.items()},
                 'iteration': 1 + max((row.get('step', 0) for row in self.history), default=0),
                 'task_phase': 'repair' if failed or concern else 'implement' if not feedback else 'verify', **strategy,
+                **({'review_repair_required': True} if review_repair_required else {}),
                 **({'required_action': 'Follow current_task below.' if compact_action else action}
                    if not compact_feedback else {}),
                 'compiler_errors': compiler_errors, 'last_feedback': feedback,
@@ -1631,7 +1648,10 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 # Preserve the source-bound critic and real passed checks. Only
                 # repeated protocol prose becomes concise; disagreement still
                 # requires the existing bounded independent reconsideration.
-                compact['current_task'] = ('Checks passed. Trace possibly mistaken static concern against source/request; '
+                compact['current_task'] = (
+                    'Reconsideration unresolved. Repair concrete defects with changed source; preserve correct behavior/tests.'
+                    if review_repair_required else
+                    'Checks passed. Trace possibly mistaken static concern against source/request; '
                     'finish:false changes source; finish:true explains disagreement.')
             messages = [{'role': 'system', 'content':
                          COMPACT_NON_RUST_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION},
@@ -1710,10 +1730,12 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     report = self.current_review()
                     unfinished_review_repair = (not plan['finish'] and report is not None
                                                 and not report['finish'])
+                    exhausted_review_repair = self.review_repair_required()
                     apply_plan_changes(self.workspace, plan, self.support,
                         migration_allowed=self.migration_binding is not None,
                         source_readonly=self.source_readonly,
-                        require_source_change=not self.source_readonly and (failed_checks or unfinished_review_repair) and
+                        require_source_change=not self.source_readonly and
+                        (failed_checks or unfinished_review_repair or exhausted_review_repair) and
                         any(text.strip() for text in self.source_snapshot().values()))
                     # Model prose and immutable prepared support are not an
                     # application. Keep prior real feedback if creation is absent;

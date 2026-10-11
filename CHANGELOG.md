@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- After a completed negative independent reconsideration on unchanged writable source/check identity, require actual source repair before repeating checks. Preserve first critic disagreement, readonly verification and pending/timeout distinctions; never treat a model concern as host test failure or supply arbitrary feature changes. Native efficacy/release pending.
+
 - Reject unfinished source repairs that make no effective change after a source-bound static concern, before repeating build/tests. Keep completed-plan bounded reconsideration for mistaken reviewers and read-only verification. Use host command identity for review-progress checks so Rust entrypoint aliases cannot reopen unchanged review. Native efficacy/release remain pending.
 
 - Recognize the current immutable Earendel graphics library in imported Rust GUI projects only after an exact byte comparison with the bundled host tool. Bind its identity before worker execution, preserve application sources and different library versions, and return a specific context-size error before generation when admission still overflows. Native acceptance and release remain pending.

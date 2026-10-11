@@ -400,6 +400,27 @@ class LargeActualContextTests(unittest.TestCase):
         self.assertFalse(next(row for row in context['last_feedback']
                               if row['profile'] == 'sqlite_migrate')['promoted'])
         self.assertEqual((self.job.feedback, self.job.history, self.job.review_report, self.binding), original)
+
+    def test_large_passed_python_context_retains_completed_reconsideration_repair(self):
+        self.configure_actual_passed_checks_with_static_concern()
+        identity = self.job.review_identity(self.job.review_messages())
+        self.job._review_attempt = {'identity': identity, 'checks': self.job.check_identity(),
+                                   'report': self.job.review_report, 'reviewer': self.job.reviewer}
+        self.job._review_reconsidered.add(identity)
+        self.job._review_reconsideration_completed.add(identity)
+        self.assertTrue(self.job.review_repair_required())
+        original = copy.deepcopy((self.job.feedback, self.job.history, self.job.review_report, self.binding))
+        messages = self.job.context()
+        context = self.assert_complete(messages)
+        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(messages), 64)
+        self.assertTrue(context['review_repair_required'])
+        self.assertFalse(context['model_review']['finish'])
+        self.assertIn('concrete defects', context['current_task'])
+        self.assertIn('changed source', context['current_task'])
+        self.assertIn('preserve', context['current_task'].lower())
+        branches = jobs.plan_schema_for_messages(messages)['anyOf']
+        self.assertTrue(all(row['properties']['finish']['enum'] == [False] for row in branches))
+        self.assertEqual((self.job.feedback, self.job.history, self.job.review_report, self.binding), original)
         self.job.feedback.append({'ok': False, 'reason': 'edit_source_overlap'})
         with self.assertRaisesRegex(ValueError, '^project_context_too_large$'):
             self.job.context()
