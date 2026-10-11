@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Reject unfinished source repairs that make no effective change after a source-bound static concern, before repeating build/tests. Keep completed-plan bounded reconsideration for mistaken reviewers and read-only verification. Use host command identity for review-progress checks so Rust entrypoint aliases cannot reopen unchanged review. Native efficacy/release remain pending.
+
 - Recognize the current immutable Earendel graphics library in imported Rust GUI projects only after an exact byte comparison with the bundled host tool. Bind its identity before worker execution, preserve application sources and different library versions, and return a specific context-size error before generation when admission still overflows. Native acceptance and release remain pending.
 
 - Clarify static-review control flow: honor guards and early returns, identify reachable expected/actual behavior differences with input preconditions and first divergent branch, and name unresolved conditions. Preserve negative verdicts, independent review and host/native acceptance; model efficacy remains unverified.

@@ -720,10 +720,32 @@ def plan_schema_for_messages(messages):
         isinstance(row, dict) and row.get('reason') == 'invalid_plan'
         and isinstance(row.get('plan_error'), dict)
         and row['plan_error'].get('reason') == 'duplicate_path' for row in feedback))
+    failed_checks = isinstance(feedback, list) and any(
+        isinstance(row, dict) and isinstance(row.get('profile'), str)
+        and row['profile'] in PROFILES and row.get('ok') is False for row in feedback)
+    report = context.get('model_review')
+    if (context.get('task_phase') == 'repair' and source
+            and context.get('source_readonly') is not True
+            and isinstance(report, dict) and report.get('finish') is False
+            and not failed_checks and not current_duplicate_representation):
+        # A static concern is not a failed executed check. Unfinished repair
+        # needs source, while finish:true retains bounded critic disagreement.
+        complete, full_files, edits = (copy.deepcopy(schema) for _ in range(3))
+        complete['properties']['finish']['enum'] = [True]
+        for repair in (full_files, edits):
+            repair['properties']['finish']['enum'] = [False]
+        full_files['properties']['files']['minItems'] = 1
+        edits['required'].append('edits')
+        edits['properties']['edits']['minItems'] = 1
+        if context.get('repair_representation_xor') is True:
+            full_files['properties']['edits']['maxItems'] = 0
+            edits['properties']['files']['maxItems'] = 0
+        if context.get('repair_strategy') == 'complete_files_after_repeated_unchanged_source':
+            full_files['properties']['edits']['maxItems'] = 0
+            return {'anyOf': [full_files, complete]}
+        return {'anyOf': [full_files, edits, complete]}
     if (context.get('task_phase') != 'repair' or not isinstance(feedback, list)
-            or not (current_duplicate_representation or any(
-                isinstance(row, dict) and isinstance(row.get('profile'), str)
-                and row['profile'] in PROFILES and row.get('ok') is False for row in feedback))):
+            or not (current_duplicate_representation or failed_checks)):
         return schema
     duplicate_representation = (current_duplicate_representation
         or context.get('repair_representation_xor') is True)
@@ -1238,9 +1260,18 @@ This immutable prepared tool contains no game logic or application tests.'''}
             separators=(',', ':')).encode()).hexdigest()
 
     def check_identity(self):
-        return sorted((row['profile'], row.get('path', ''), row.get('ok'), row.get('exit_code'),
-                       bool(row.get('timed_out')), bool(row.get('cancelled')))
-                      for row in self.feedback if 'profile' in row)
+        resolver = getattr(self.workspace, 'check_identity', None)
+        rows = []
+        for row in self.feedback:
+            if 'profile' not in row:
+                continue
+            identity = (resolver(row['profile'], row.get('path', '')) if callable(resolver)
+                        else (row['profile'], row.get('path', '')))
+            # Actual host command identity keeps entrypoint aliases equivalent.
+            # JSON also orders valid command tuples alongside raw rejected paths.
+            rows.append((json.dumps(identity, sort_keys=True), row.get('ok'), row.get('exit_code'),
+                         bool(row.get('timed_out')), bool(row.get('cancelled'))))
+        return sorted(rows)
 
     def review_no_progress(self):
         report, previous = self.current_review(), self._review_attempt
@@ -1351,9 +1382,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 break
         if (unchanged_streak >= 2 and not self.source_readonly
                 and any(text.strip() for text in snapshot.values())
-                and any(isinstance(row.get('profile'), str)
+                and (report is not None and not report['finish'] or any(isinstance(row.get('profile'), str)
                         and row['profile'] in mandatory_profiles and row.get('ok') is False
-                        for row in self.feedback)):
+                        for row in self.feedback))):
             strategy = {'repair_strategy': 'complete_files_after_repeated_unchanged_source'}
         # Current-job host observations only; feedback resets after a valid
         # plan, and resume receipts must not invent a past plan rejection.
@@ -1441,7 +1472,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
             if snapshot and any(item.get('profile') in PROFILES and item.get('ok') is False for item in feedback):
                 action += ' Submit nonempty files or edits containing the actual repair.'
             if any(item.get('reason') == 'source_change_required' for item in feedback):
-                action = 'Checks remain failed; submit an actual source repair addressing the observed errors. ' + action
+                action = ('Checks remain failed; submit an actual source repair addressing the observed errors. '
+                          if any(item.get('profile') in PROFILES and item.get('ok') is False for item in feedback)
+                          else 'The unfinished repair made no effective source change. Submit the actual repair. ') + action
             if any(item.get('reason') == 'edit_source_overlap' for item in feedback):
                 action = ('Overlapping edits were rejected before any writes. Use the reported '
                           'original half-open UTF-8 byte spans and zero-based edit indices: '
@@ -1460,7 +1493,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                           'do not repeat an edit with a nonexistent old literal. ' + action)
             if strategy.get('repair_strategy') == 'complete_files_after_repeated_unchanged_source':
                 action = ('Repeated proposals made no effective source changes while required checks '
-                          'remain failed. Supply the complete current application file with the actual '
+                          'or the static concern remain unresolved. Supply the complete current application file with the actual '
                           'repair in files, without edits. Identical source is still rejected. ' + action)
             if failed:
                 action += (' Compare expected/actual results and fixtures with the requested '
@@ -1474,6 +1507,11 @@ This immutable prepared tool contains no game logic or application tests.'''}
                           'the reviewer may be mistaken. Repair concrete behavior defects and add '
                           'meaningful regression assertions without discarding correct logic or tests. '
                           + action)
+                if not self.source_readonly:
+                    action += (' With finish:false, submit nonempty files or edits with an effective source change. '
+                               'If the concern is mistaken and no repair is needed, use finish:true and explain '
+                               'the disagreement against the original request and actual source; the host '
+                               'permits only bounded independent reconsideration, not a success claim.')
                 model_review = dict(report)
                 if compact_report:
                     model_review = {key: model_review[key] for key in
@@ -1593,8 +1631,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 # Preserve the source-bound critic and real passed checks. Only
                 # repeated protocol prose becomes concise; disagreement still
                 # requires the existing bounded independent reconsideration.
-                compact['current_task'] = ('Checks passed. Verify possibly mistaken static concern against '
-                    'source/request; repair real defects or explain disagreement.')
+                compact['current_task'] = ('Checks passed. Trace possibly mistaken static concern against source/request; '
+                    'finish:false changes source; finish:true explains disagreement.')
             messages = [{'role': 'system', 'content':
                          COMPACT_NON_RUST_INSTRUCTION + CONTEXT_FRAME_INSTRUCTION},
                         {'role': 'user', 'content': framed_context(compact)}]
@@ -1669,10 +1707,13 @@ This immutable prepared tool contains no game logic or application tests.'''}
                        if self._host_context_prerequisites is not None else {})})
                 try:
                     failed_checks = any('profile' in row and not row.get('ok') for row in self.feedback)
+                    report = self.current_review()
+                    unfinished_review_repair = (not plan['finish'] and report is not None
+                                                and not report['finish'])
                     apply_plan_changes(self.workspace, plan, self.support,
                         migration_allowed=self.migration_binding is not None,
                         source_readonly=self.source_readonly,
-                        require_source_change=not self.source_readonly and failed_checks and
+                        require_source_change=not self.source_readonly and (failed_checks or unfinished_review_repair) and
                         any(text.strip() for text in self.source_snapshot().values()))
                     # Model prose and immutable prepared support are not an
                     # application. Keep prior real feedback if creation is absent;

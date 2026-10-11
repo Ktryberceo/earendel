@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from developer_jobs import DeveloperJob, GENERATION_LIMIT_S, CONTEXT_BYTES
+from developer_jobs import DeveloperJob, GENERATION_LIMIT_S, CONTEXT_BYTES, plan_schema_for_messages
 from developer_runtime import job_receipt, review_receipt
 import developer_runtime as runtime
 from developer_workspace import Workspace
@@ -60,6 +60,96 @@ class MemoryWorkspace:
 
 
 class ReviewFlowTests(unittest.IsolatedAsyncioTestCase):
+    def test_critic_progress_uses_host_rust_alias_identity_without_conflating_other_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory).resolve() / 'project')
+            for name in ('main.rs', 'other.rs'):
+                workspace.write_file(name, 'fn main() {}\n')
+            workspace._tools.update({'rustc': '/fixture/rustc', 'clang': '/fixture/clang'})
+            workspace._sdk = '/fixture/sdk'
+            job = DeveloperJob(workspace, contract(), 'fixture')
+            def identity(path):
+                job.feedback = [{'profile': 'rust_test', 'path': path, 'ok': True, 'exit_code': 0}]
+                with patch.object(workspace, '_execute', side_effect=AssertionError('identity is read-only')):
+                    return job.check_identity()
+            default = identity('')
+            self.assertEqual(default, identity('main.rs'))
+            self.assertNotEqual(default, identity('other.rs'))
+            self.assertNotEqual(default, identity('missing.rs'))
+            job.feedback += [{'profile': 'rust_test', 'path': 'main.rs', 'ok': True, 'exit_code': 0}]
+            self.assertEqual(len(job.check_identity()), 2)
+            self.assertFalse(workspace._running)
+
+    async def test_unfinished_static_repair_rejects_empty_identical_and_noop_edits_before_rechecks(self):
+        workspace = MemoryWorkspace()
+        original, repaired = 'fn main() { let value = 1; }', 'fn main() { let value = 2; }'
+        actors, reviews = [], []
+        async def actor(model, messages, timeout):
+            context = json.loads(messages[1]['content']); actors.append(context)
+            turn = len(actors)
+            if turn == 1:
+                return plan(original), {}
+            self.assertFalse(context['model_review']['finish'])
+            self.assertEqual(context['source']['main.rs'], original)
+            checks = [row for row in context['last_feedback'] if 'profile' in row]
+            self.assertTrue(all(row['ok'] for row in checks))
+            self.assertEqual(len(workspace.checks), 2)
+            self.assertIn('With finish:false', context['current_task'])
+            self.assertIn('finish:true and explain', context['current_task'])
+            branches = plan_schema_for_messages(messages)['anyOf']
+            self.assertTrue(any(branch['properties']['finish'].get('enum') == [True]
+                                and branch['properties']['files'].get('minItems', 0) == 0 for branch in branches))
+            for branch in branches:
+                if branch['properties']['finish']['enum'] == [False]:
+                    self.assertTrue(branch['properties']['files'].get('minItems') == 1
+                                    or branch['properties']['edits'].get('minItems') == 1)
+            if turn > 2:
+                self.assertEqual(context['last_feedback'][-1]['reason'], 'source_change_required')
+                self.assertNotIn('Checks remain failed', context['current_task'])
+            if turn == 2:
+                return plan(finish=False), {}
+            if turn == 3:
+                return plan(original, finish=False), {}
+            if turn == 4:
+                self.assertEqual(context['repair_strategy'], 'complete_files_after_repeated_unchanged_source')
+                return plan(finish=False, edits=[{'path': 'main.rs',
+                    'before_sha256': hashlib.sha256(original.encode()).hexdigest(),
+                    'old': original, 'new': original}]), {}
+            self.assertEqual(turn, 5)
+            return plan(repaired), {}
+        async def reviewer(model, messages, timeout):
+            context = json.loads(messages[1]['content']); reviews.append(context)
+            return (verdict(False, 'The source retains the old value.') if len(reviews) == 1 else verdict()), {}
+        result = await DeveloperJob(workspace, contract(), 'fixture', generator=actor, reviewer=reviewer).run()
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(workspace.files, {'main.rs': repaired})
+        self.assertEqual(len(workspace.checks), 4)
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual([row['step'] for row in result['history'] if row['phase'] == 'source'], [2, 3, 4])
+        self.assertTrue(all(row['ok'] for row in result['history'] if row['phase'] == 'check'))
+        self.assertEqual(workspace.exports, 1)
+
+    async def test_source_readonly_static_concern_never_forces_edits_or_unchanged_repair_grammar(self):
+        workspace = MemoryWorkspace(); workspace.files['main.rs'] = 'fn main() {}'
+        actors = []
+        async def actor(model, messages, timeout):
+            context = json.loads(messages[1]['content']); actors.append(context)
+            if len(actors) > 1:
+                self.assertFalse(context['model_review']['finish'])
+                self.assertNotIn('anyOf', plan_schema_for_messages(messages))
+                self.assertNotIn('With finish:false', context['current_task'])
+            return plan(finish=len(actors) != 2), {}
+        async def reviewer(*args, **kwargs):
+            return verdict(False, 'A static concern without an executed failure.'), {}
+        with patch('developer_jobs.MAX_ROUNDS', 3):
+            result = await DeveloperJob(workspace, {**contract(), 'runtime': 'node', 'source_readonly': True},
+                                        'fixture', generator=actor, reviewer=reviewer).run()
+        self.assertFalse(result['ok'])
+        self.assertEqual(workspace.files, {'main.rs': 'fn main() {}'})
+        self.assertEqual(len(workspace.checks), 6)
+        self.assertFalse(any(row.get('reason') == 'source_change_required' for row in result['history']))
+        self.assertEqual(workspace.exports, 0)
+
     async def test_changed_rebuttal_requires_fresh_independent_verdict_before_export(self):
         workspace = MemoryWorkspace()
         actors, reviews = [], []
