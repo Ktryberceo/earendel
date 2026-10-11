@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — EAR-102 developer workflow in progress
+## Unreleased — EAR-102 bounded developer workflow locally verified
 
 - Reject unfinished unchanged writable proposals that repeat already completed passing canonical checks in the same job. Effective edits, new checks and final verification remain fresh; readonly, migration and interrupted batches are excluded. Report correction limits accurately when observed build/tests passed. Native efficacy/release pending.
 
@@ -18,7 +18,9 @@
 
 - After repeated host-observed unchanged-source refusals with failed mandatory checks, request complete repaired application files. Retain refusal of identical sources, full source/error context, immutable support, read-only verification and existing model/job limits. Native model efficacy remains a separate acceptance gate.
 
-- Close bounded D02 frontend and D03 backend acceptance locally: visible forms/loading/error/API integration, produced API/seed repair, copied-data migration/compatibility/rollback/recovery, native source Save and prepared isolated offline workflow. Preserve failed attempts and the unchanged distributed0.1.21; original Rust/Desktop acceptance remains open.
+- Close bounded D01 usable native Light/Medium source/build/save/basic-use/continued-change acceptance under the user-approved declared-defects criterion. Preserve the failed optional timer improvement and historical game edge cases; this is not a universal generation or new-release claim. [Completion audit](docs/validation/ear-102/developer-loop/completion-audit-2026-10-11.md).
+
+- Close bounded D02 frontend and D03 backend acceptance locally: visible forms/loading/error/API integration, produced API/seed repair, copied-data migration/compatibility/rollback/recovery, native source Save and prepared isolated offline workflow. Preserve failed attempts and the unchanged distributed0.1.21; bounded Rust/Desktop basic-use acceptance also verified2026-10-11; declared generated-program defects and distribution remain separate.
 
 - Keep static review focused on concrete source behavior when a request also asks for host checks. Unreported execution evidence remains unknown; preserve independent negative verdicts and separate host/native acceptance. Preserve the existing complete-context margin in the compact reconsideration view.
 
