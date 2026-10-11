@@ -862,6 +862,7 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
                            prepared_support=turn['developer_host_support'],
                            **({'migration_binding': turn['developer_selected_data']}
                               if turn.get('developer_selected_data') is not None else {}))
+        job.context()
     except ValueError as error:
         reason = str(error)
         detail = {
@@ -869,13 +870,20 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
                 'Per verificare senza modifiche seleziona un progetto con sorgenti esistenti. Nessun sorgente viene creato o riscritto.',
             'source_verification_sql_required':
                 'La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo turno.',
+            'project_context_too_large':
+                'Il contesto del progetto è troppo grande per questa richiesta. I sorgenti restano invariati; seleziona una copia con i file necessari e riprova.',
         }.get(reason)
         if detail is None:
             raise
         writer.write(loop.reply(400, json.dumps({'reason': reason, 'detail': detail})))
         await writer.drain()
         return True
-    job.context()
+    identified_support = support_receipt(getattr(job, 'support', None))
+    if identified_support is not None:
+        # Bind the admitted tool bytes into the initial receipt and worker.
+        # A later SDK change must fail the existing receipt check, not be
+        # reclassified as ordinary application source by a second constructor.
+        turn['developer_host_support'] = identified_support
     children = [child for child in (existing_user or {}).get('childrenIds') or [] if isinstance(child, str)]
     user = {**(existing_user or {}), **user, 'childrenIds': list(dict.fromkeys(children + [message_id]))}
     history[user['id']] = user

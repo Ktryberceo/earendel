@@ -225,6 +225,55 @@ class SourceVerificationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class JobTests(unittest.IsolatedAsyncioTestCase):
+    def test_native_imported_rust_sources_admit_complete_application_without_sdk_duplication(self):
+        root = Path(__file__).resolve().parent / 'fixtures/imported-rust-v1'
+        source = (root / 'main.rs').read_text()
+        sdk = (Path(__file__).resolve().parents[1] / 'scripts/developer-support/earendel_macos.rs').read_text().split(
+            '#[cfg(test)]\nmod tests {', 1)[0]
+        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),
+                         'b48917d99173b5e1fc08f99c17de343ac24659895bc11330523540b726666fc5')
+        self.assertEqual(hashlib.sha256(sdk.encode()).hexdigest(),
+                         '6c1b2d4046a068513d3f09fe59602e0d553a96c9ef2541e33ffe317e27f7918f')
+        brief = developer_request({'user_message': (root / 'request-template.txt').read_text().replace(
+            '{project_slug}', 'progetto-a225dfa3ee85')})
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory).resolve() / 'imported')
+            workspace.write_file('main.rs', source)
+            workspace.write_file('earendel_macos.rs', sdk)
+            before = workspace.list_files()
+            job = DeveloperJob(workspace, brief, 'fixture')
+            messages = job.context()
+            context = decode_context(messages[1]['content'])
+            self.assertEqual(context['source'], {'main.rs': source})
+            self.assertEqual(context['request'], brief['request'])
+            self.assertEqual(context['host_support']['workspace_sha256'], before[0]['sha256'])
+            self.assertLessEqual(context_size(messages), CONTEXT_BYTES)
+            self.assertNotIn('host_support_example', context)
+            self.assertEqual(workspace.list_files(), before)
+            with self.assertRaisesRegex(ValueError, 'host_support_immutable'):
+                apply_plan_changes(workspace, {'files': [{'path': 'earendel_macos.rs', 'content': sdk}],
+                    'edits': [], 'checks': [], 'finish': False, 'summary': 'Attempt SDK replacement'}, support=job.support)
+            workspace.write_file('earendel_macos.rs', sdk + '\n// changed import\n')
+            with self.assertRaisesRegex(ValueError, 'host_support_changed'):
+                job.context()
+            receipt = {key: job.support[key] for key in ('path', 'source_sha256', 'workspace_sha256')}
+            with self.assertRaisesRegex(ValueError, 'host_support_changed'):
+                DeveloperJob(workspace, brief, 'fixture', prepared_support=receipt)
+
+    def test_imported_sdk_name_or_other_version_cannot_grant_host_identity(self):
+        sdk_root = Path(__file__).resolve().parents[1] / 'scripts/developer-support/earendel_macos.rs'
+        current = sdk_root.read_text().split('#[cfg(test)]\nmod tests {', 1)[0]
+        for sdk, graphical in ((current + '\n// other version\n', True), ('fn fake() {}', True), (current, False)):
+            with self.subTest(graphical=graphical, size=len(sdk)), tempfile.TemporaryDirectory() as directory:
+                workspace = Workspace(Path(directory).resolve() / 'imported')
+                workspace.write_file('main.rs', 'fn main() {}')
+                workspace.write_file('earendel_macos.rs', sdk)
+                before = workspace.list_files()
+                job = DeveloperJob(workspace, {**contract(), 'needs_launch': graphical}, 'fixture')
+                self.assertIsNone(job.support)
+                self.assertEqual(job.source_snapshot()['earendel_macos.rs'], sdk)
+                self.assertEqual(workspace.list_files(), before)
+
     async def test_rust_default_explicit_and_mandatory_checks_execute_each_profile_once(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Workspace(Path(directory) / 'project')

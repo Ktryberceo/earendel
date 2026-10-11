@@ -1305,7 +1305,8 @@ class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
                 'user_message_sha256': hashlib.sha256(user['content'].encode()).hexdigest(),
                 'user_parent_id': user.get('parentId'), 'host_support': self.SUPPORT.copy(), **extra}
 
-    async def admit(self, directory, messages, user, receipts, extra=None, job_error=None):
+    async def admit(self, directory, messages, user, receipts, extra=None, job_error=None, context_error=None,
+                    adopted_support=None):
         from test_developer_admission import fixture_loop, HEADERS
         base = Path(directory).resolve() / 'projects'
         owner = base / hashlib.sha256(b'fixture-owner').hexdigest()[:24]
@@ -1338,7 +1339,7 @@ class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
         def workspace(root):
             selected.append(root)
             return SimpleNamespace(root=root)
-        fake_job = SimpleNamespace(context=Mock(return_value=[]))
+        fake_job = SimpleNamespace(context=Mock(return_value=[], side_effect=context_error), support=adopted_support)
         with patch.dict(runtime.os.environ, {'EARENDEL_PROJECTS_DIR': str(base)}), \
                 patch('developer_workspace.Workspace', side_effect=workspace), \
                 patch.object(runtime, 'DeveloperJob', return_value=fake_job, side_effect=job_error) as jobs, \
@@ -1350,6 +1351,33 @@ class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
             kwargs = [call.kwargs for call in jobs.call_args_list]
         record = records / (hashlib.sha256(b'next-reply').hexdigest()+'.json')
         return selected, kwargs, json.loads(record.read_bytes()) if record.exists() else None, output, calls
+
+    async def test_oversized_admission_context_is_explicit_without_generation_or_job_publication(self):
+        user = {'id': 'next-user', 'role': 'user', 'content': PROMPT, 'parentId': None}
+        messages = {'next-user': user.copy()}
+        with tempfile.TemporaryDirectory() as directory:
+            selected, jobs, receipt, output, calls = await self.admit(directory, messages, user, [],
+                context_error=ValueError('project_context_too_large'))
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(len(jobs), 1)
+        self.assertIsNone(receipt)
+        self.assertEqual(output.values[0][0], 400)
+        self.assertEqual(output.values[0][1]['reason'], 'project_context_too_large')
+        self.assertIn('sorgenti restano invariati', output.values[0][1]['detail'])
+        self.assertNotIn(('POST', '/api/v1/chats/fixture-chat'), calls)
+        self.assertEqual(messages, {'next-user': user})
+
+    async def test_host_identified_import_is_bound_before_worker_and_running_receipt(self):
+        user = {'id': 'next-user', 'role': 'user', 'content': PROMPT, 'parentId': None}
+        messages = {'next-user': user.copy()}
+        with tempfile.TemporaryDirectory() as directory:
+            _, jobs, receipt, output, _ = await self.admit(directory, messages, user, [],
+                extra={'host_support': {'path': 'caller-library.rs'}},
+                adopted_support={**self.SUPPORT, 'api': 'host documentation'})
+        self.assertIsNone(jobs[0]['prepared_support'])
+        self.assertEqual(output.values[0][0], 200)
+        self.assertEqual(receipt['state'], 'running')
+        self.assertEqual(receipt['host_support'], self.SUPPORT)
 
     async def test_source_preservation_prerequisites_are_explicit_before_chat_or_job_publication(self):
         user = {'id': 'next-user', 'role': 'user', 'parentId': None,

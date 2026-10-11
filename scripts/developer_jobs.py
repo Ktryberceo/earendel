@@ -1068,6 +1068,10 @@ class DeveloperJob:
                 raise ValueError('source_verification_sql_required')
         if prepared_support is not None:
             self.prepare_support()
+        else:
+            # An imported project has no ancestor job receipt. Recognize only
+            # the exact current host tool before admission builds its context.
+            self.prepare_support(imported_only=True)
 
     def validate_migration_binding(self):
         """Only the authenticated host resolver supplies copied-data identity."""
@@ -1115,14 +1119,19 @@ class DeveloperJob:
         self.migration_result = result
         return copy.deepcopy(result)
 
-    def prepare_support(self):
-        """Seed a general host tool only into a new, empty graphical Rust project."""
+    def prepare_support(self, *, imported_only=False):
+        """Seed empty projects or recognize an exact imported graphical Rust tool."""
         if self.prepared_support is not None and self.contract['runtime'] != 'rust':
             raise ValueError('host_support_runtime_mismatch')
-        paths = self.workspace.list_files()
         if (self.prepared_support is None and
-                (self.contract['runtime'] != 'rust' or not self.contract.get('needs_launch') or paths)):
+                (self.contract['runtime'] != 'rust' or not self.contract.get('needs_launch'))):
             return
+        paths = self.workspace.list_files()
+        if self.prepared_support is None:
+            if paths and not any(row['path'] == 'earendel_macos.rs' for row in paths):
+                return
+            if imported_only and not paths:
+                return
         original = (Path(__file__).parent / 'developer-support' / 'earendel_macos.rs').read_bytes()
         # SDK self-tests stay in the authoritative tool source. The application
         # test executable must count only tests supplied for that application.
@@ -1162,7 +1171,14 @@ This immutable prepared tool contains no game logic or application tests.'''}
             if hashlib.sha256(actual).hexdigest() != receipt['workspace_sha256']:
                 raise ValueError('host_support_changed')
         else:
-            self.workspace.write_file(definition['path'], payload)
+            if paths:
+                # Neither caller metadata nor a filename grants host-tool
+                # identity. Keep different versions as ordinary source; never
+                # replace, truncate or silently trust imported tool bytes.
+                if self.workspace.read_file(definition['path']).encode() != payload.encode():
+                    return
+            else:
+                self.workspace.write_file(definition['path'], payload)
         self.support = definition
 
     async def phase(self, value):

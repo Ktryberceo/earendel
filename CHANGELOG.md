@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 developer workflow in progress
 
+- Recognize the current immutable Earendel graphics library in imported Rust GUI projects only after an exact byte comparison with the bundled host tool. Bind its identity before worker execution, preserve application sources and different library versions, and return a specific context-size error before generation when admission still overflows. Native acceptance and release remain pending.
+
 - Clarify static-review control flow: honor guards and early returns, identify reachable expected/actual behavior differences with input preconditions and first divergent branch, and name unresolved conditions. Preserve negative verdicts, independent review and host/native acceptance; model efficacy remains unverified.
 
 - Deduplicate admitted Rust default and explicit entrypoint checks by their complete host-owned command sequence. Keep build/test and different files distinct; invalid inputs retain original rejection. No model, SDK or lifecycle-budget change.
