@@ -18,3 +18,17 @@ THIRD96413ea4 failedcorrection_limit12gens03:27:49UTC; actualcompilePASSsteps5/6
 Fresh original Light U01 chat2165a9c9/usera636e54d/assistant43eacc3c/projectprogetto-7f458749fabd dispatched03:32UTC with exact83B/SHA74f2375b and no steering/history, observer91783 active; source8bb49dc/module7ed5ff51/listener8451 session76448. Same model/settings/420generation900total12rounds/oracles; native Desktop/playability outcome pending.
 
 [Qualification](../../../../output/ear-102/repair-guidance-dev-2026-10-11/summary.json), [third terminal](../../../../output/ear-102/d01-resume-2026-10-11/native-light-fullfile-recovery/terminal/summary.json), [fresh original dispatch](../../../../output/ear-102/d01-resume-2026-10-11/native-light-u01-guidance/campaign.json). Stable0.1.21 remains unchanged; no new release/notarization/receiving-Mac claim.
+
+
+## Independent intermediate observations
+
+Two independent intermediate snapshot audits are retained while observer91783 remains active. First main8190B/SHAac73fbf1995e fails compilation with six errors; later main8475B/SHA2dbfc398c432 reduces these to two unresolved rand imports/calls. Five defined tests cannot execute because compilation fails. Separate read-only fixtures preserve sources/SDK byteexact. Static review still identifies delta accumulation, board dimensions, pending input/reversal, restart and food/full-capacity defects. These are intermediate observations, not final job/native/gameplay evidence; no live source, SDK, oracle or model setting changed.
+
+[First audit](../../../../output/ear-102/d01-resume-2026-10-11/native-light-u01-guidance/intermediate-check-audit/check-results.json), [later audit](../../../../output/ear-102/d01-resume-2026-10-11/native-light-u01-guidance/intermediate-check-audit-2dbfc398c432/check-results.json), [source manifest](../../../../output/ear-102/d01-resume-2026-10-11/native-light-u01-guidance/intermediate-audit-manifest.json).
+
+
+### Fresh original terminal outcome
+
+Fresh original native Light43eacc3c ends correction_limit after12 generations, terminal observed03:42:48UTC, observer91783 exit0/idle/storage_errors0. Of28 actual check events only rust_build step8 passes; no rust_test passes. Final main10765B/SHA6a0e6a763b5a fails two undefined Lcg references and spawn_food arity (3expected/5supplied). Actual8184B incompleteZIP/SHA597b0ab93935 matches both final sources; native chat displays the truthful incomplete-source/no-verified-executable card. No current playable binary or Desktop acceptance; final source/build repair remains open. Stable0.1.21 unchanged; overall goal ACTIVE, D01 sole next task. [Terminal proof](../../../../output/ear-102/d01-resume-2026-10-11/native-light-u01-guidance/terminal/summary.json).
+
+Independent terminal audit on a distinct source copy confirms both build/test compilation FAIL with these three errors; none of the five defined tests executes. Final source/copy/SDK remain byteexact. Static behavioral defects remain; no gameplay execution claimed. [Final audit](../../../../output/ear-102/d01-resume-2026-10-11/native-light-u01-guidance/terminal-check-audit/check-results.json).
