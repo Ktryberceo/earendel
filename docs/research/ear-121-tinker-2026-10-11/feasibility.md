@@ -221,4 +221,4 @@ Metriche: successo del lavoro richiesto e artefatto reale; schema/call validi; r
 
 Decisioni da prendere **prima di una futura esecuzione**, senza interrompere la consegna di questo studio: quale solo percorso EAR-102 congelare; come confermare base Tinker esatta; autorizzazione account/upload dei soli dati sintetici e budget per fase; risorse/finestra dedicata; soglie prodotto e trattamento statistico; eventuale macchina/disco per Medium; chi autorizza integrazione e release. Nessuna richiesta di approvazione è necessaria per leggere il rapporto.
 
-Lo studio documentale è consegnato; la chiusura formale di EAR-121-A richiede l'integrazione della proposta da parte del proprietario della roadmap. **La baseline resta 0.1.21, nessuna nuova versione è stata consegnata e l'unico prossimo task resta EAR-102-D03.**
+Lo studio documentale è consegnato e integrato in ROADMAP.md: EAR-121-A completato l’11 ottobre 2026; il pilota resta differito con le condizioni sopra. La baseline resta 0.1.21 e nessuna nuova versione è stata consegnata. Priorità, proprietà e prossimo task sono definiti esclusivamente in ROADMAP.md.
