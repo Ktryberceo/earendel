@@ -1,6 +1,6 @@
 # Earendel — authoritative product roadmap
 
-Updated: 2026-10-11. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
+Updated: 2026-10-12. This file is the **single source of truth for priority, task state, active ownership, delivery baseline and the next session**. User instructions can change priorities; record the decision here before continuing. Conversations and other documents must not become competing task lists.
 
 ## Product purpose — autonomy when the network disappears
 
@@ -90,10 +90,13 @@ Do not confuse repository HEAD with a distributed release. The baseline stays he
 
 **Bounded EAR-102 developer closure and cleanup authorization,2026-10-11:** after both user confirmations, actual saved Light/Medium app use closes the remaining native usability gate. Accepted Light5d5525b1→0896982b application changes clamp elapsed time and correct instructions; actual same-chat rebuild/tests/native basic controls observed. Additional timer improvement4a27ceee fails/correction_limit after6 passing builds and final10of11 tests; incomplete7441B ZIP retained, no updated executable PASS. Apply the explicit user criterion of useful software with declared defects, not perfection of generated programs: D01/D02/D03 locally verified; broader roles, generated timer/Snake improvements and distribution remain retained. User now explicitly requests deep cleanup of unused test resources/archives/repository after “002”, resolved from the active context as EAR-102. Cleanup is the only next action; no release or training. [Audit](docs/validation/ear-102/developer-loop/completion-audit-2026-10-11.md).
 
+**Prompt catalog delivery, 2026-10-12:** user requests one offline HTML containing all future prompts and progress, refreshed at every session closure before proceeding with EAR-102-R01. Delivered `docs/planning/sessioni-earendel.html` with copy/search controls and a deterministic stdlib generator; normal prompts follow OpenAI guidance, future tasks remain scoping, EAR-121-A research is already complete. This documentation session does not activate R01, install resources, run inference or deliver a new app. Baseline0.1.21 unchanged.
+
 ## Document authority
 
 - **ROADMAP.md:** the only ordered backlog, current task/status and session handoff.
 - **AGENTS.md:** instructions for working on the repository; points here for priorities.
+- **docs/planning/sessioni-earendel.html:** user-facing offline session/prompt catalog, generated from this roadmap by `python3 scripts/build-session-hub.py`. It is a projection, not another task queue; `--check` must pass at every session closure. Keep the same primary-repository file path for pins/bookmarks.
 - **docs/reliability-plan.md:** technical requirements referenced by task ID; section order is not a second roadmap.
 - **docs/creative-capabilities.md**, **docs/video-capabilities.md**, **docs/skills/**: designs/specifications, not authorization to start or proof of implementation.
 - **docs/release-*.md**, **docs/validation/**: historical release/test evidence with its limits.
@@ -111,6 +114,8 @@ Do not confuse repository HEAD with a distributed release. The baseline stays he
 7. Close this task's row and this file's handoff: outcome, changed scope, evidence paths, commit/branch when available, release/not shipped, remaining blockers and exactly one next task. A session may leave a task unfinished; the following session resumes it instead of starting another feature. No automatic chain into the next task just because time remains.
 
 **Mandatory closure gate:** a roadmap task is not closed until this file has been updated in the same change set as the work, before the final session report. Update its row/state, completion date and evidence links; clear or retain active ownership correctly; update the distributed baseline only if a new artifact was actually delivered; refresh the handoff and exactly one next task. A chat message, CHANGELOG entry, passing test or code commit alone never replaces this update. Apply this rule to every task, including future deferred tasks when activated. If work remains incomplete, record the remaining work here and keep the same task as next.
+
+**Session HTML closure gate, user direction 2026-10-12:** after updating this roadmap, run `python3 scripts/build-session-hub.py` and `python3 scripts/build-session-hub.py --check`. Include the generated `docs/planning/sessioni-earendel.html` in the same change set. When working in a managed worktree, refresh the primary consultable HTML and its owned roadmap/generator changes after checking file identity and preserving unrelated work. Update progress and the sole next prompt; retain deferred task prompts as scoping until activated. Reopen/reload the same HTML path rather than creating dated copies. Do not claim automatic background synchronization: the session-closing agent performs regeneration.
 
 A task is bounded by an outcome, not a guaranteed number of hours. One session targets one task; a difficult task can span sessions. Planning and research are recorded as such, never as shipped product improvements. No promise of zero regressions: use explicit release gates and preserved baselines to reduce and contain them.
 
@@ -405,7 +410,7 @@ Exact pre-consolidation snapshots from commit `73c5971` are retained as historic
 
 | Field | Latest record |
 |---|---|
-| Date / scope | 2026-10-11 — bounded D01/D02/D03 locally verified; EAR-102-CLEAN completed locally |
+| Date / scope | 2026-10-12 — offline session/prompt HTML delivered; bounded D01/D02/D03 and cleanup retain their local closure dates |
 | Result | D02 F01–F03/L01 locallycomplete: original F01 generation plus native render correction15/15/retained14tests25asserts; actual loading/empty/validation/pending/503values/FIRSTretry/name-email/duplicate prevention/keyboard390×844/Stop/FIRSTrestart/Save4803B. Retained F03 independent3/3 and13/13/native flows. D03 B01–B04 locallycomplete with actual API/physicalSQLite/rollback/recovery/replay/prepared-isolated-offline proof. Original failures retained; bounded D01 native usability also verified. [Frontend closure](docs/validation/ear-102/frontend-workflow/resume-2026-10-11.md#bounded-d02-local-closure), [backend closure](docs/validation/ear-102/backend-workflow/source-preservation-dev-2026-10-11.md). |
 | Delivered baseline | **0.1.21** unchanged; all prior releases/Applications preserved, no new version delivered |
 | Owner / branch | No active owner after closure; Codex/session `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`; `codex/ear-102-developer-roles` in retained clean managed worktree |

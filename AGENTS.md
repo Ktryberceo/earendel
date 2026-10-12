@@ -25,6 +25,8 @@ For a distributable app, follow the final-ZIP gates in ROADMAP.md: bundled tests
 
 ## Session closure
 
+At every session closure, after updating ROADMAP.md, regenerate `docs/planning/sessioni-earendel.html` with `python3 scripts/build-session-hub.py`, then run it with `--check`. Include the HTML in the same change set. Preserve its stable primary-repository path for the user’s pinned copy; when working in a managed worktree, refresh the primary consultable copy after checking current file identity and preserving unrelated changes. The HTML is a generated projection of ROADMAP.md, never a second queue. Future tasks keep scoping prompts until activated; never leave an outdated next prompt after closure.
+
 **A task is not complete until ROADMAP.md is updated.** Before the final response, include the roadmap update in the same change set: task state, completion date, evidence links, active owner, delivered baseline where applicable, handoff and exactly one next task. Never close a task only in chat or CHANGELOG. If a task is unfinished, record the remaining work and resume it next session. This applies to every current and future roadmap task.
 
 Update the task state, compact handoff and exactly one next action **in ROADMAP.md**. Keep specifications technical and free of competing task-status lists. Update CHANGELOG for actual changes, README if externally visible behavior/navigation changes, and release/validation evidence as applicable. Point the parent registry to this roadmap; do not maintain a second ordered backlog there. State whether a new version was actually delivered or the prior baseline remains current.
