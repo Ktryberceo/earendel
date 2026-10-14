@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 bounded developer workflow locally verified
 
+- Activate EAR-102-R02 and record the environment prerequisite blocker before build/inference: stock native setup can mutate shared resources, no prepared isolated macOS environment identified. Preserve shared services and all37 archive hashes; no candidate or new release. [Preflight](docs/validation/ear-102/r02-environment-2026-10-15.md).
+
 - Complete EAR-102-R01 candidate preparation documentation: source/provenance inventory, historical DEV availability gap, final-ZIP import/native/security gates, evidence reuse, prerequisites and declared limits. Preserve all37 release archive hashes and distributed0.1.21; R02 remains a queued proposal requiring activation. No application build, inference or release. [Contract](docs/planning/ear-102-r01-candidate-contract.md).
 
 - Add an offline session/prompt HTML generated from ROADMAP.md, with next-session copy, deferred scoping prompts, searchable catalog and linked progress evidence. Make regeneration/freshness verification part of every session closure; app baseline unchanged.
