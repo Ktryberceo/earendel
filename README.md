@@ -10,6 +10,10 @@ This copy runs on a MacBook Pro with an M2 Max and 64 GB of memory. What you kee
 
 Versioning is local git. There is no GitHub remote. The source version is in `VERSION`; the distributed baseline is recorded only in ROADMAP.md.
 
+## EAR-102 candidate preparation
+
+The source version0.1.22 is a candidate, not a delivered update; distributed0.1.21 remains current. The candidate includes the bounded developer workspace/source/build/artifact, frontend/API and copied-SQLite workflows already verified locally. Python is bundled; Rust/Cargo with Apple tools and Node are separate prerequisites for the corresponding developer projects. Generated-program defects and timeouts remain declared, not a universal correctness guarantee. Docker-isolated portable tests and ZIP preparation do not prove the native app flow: final Mac UI/use and post-use integrity gates remain separate and the candidate must not replace Applications yet. [Candidate contract](docs/planning/ear-102-r01-candidate-contract.md).
+
 ## First-launch delivery, 0.1.13
 
 The native preparation screen uses the Earendel Night/Ice palette and five explicit phases. Download percentages and transfer rates come from actual bytes; unknown-duration work uses an animated indicator and elapsed time. Technical output is expandable. Failed setup automatically exports a redacted diagnostic ZIP to Downloads (with a private Application Support fallback), with Retry and Show report actions. Diagnostics stay local and are never transmitted automatically. The binary-plist DMG mounting failure reported on the receiving Mac is fixed and the downloaded installer is retained on mount failure.
@@ -66,7 +70,7 @@ That writes `dist/Earendel-<VERSION>.zip`. The app uses Developer ID signing; th
 
 The double-click installs Docker and Ollama if they are missing, downloads Arc Light, Arc Medium, `qwen3-embedding:4b` and `qwen3-vl:8b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
 
-On this Mac, where the chat is already running, the same double-click only opens it.
+On this Mac, double-click also runs preparation checks even when the chat is already running; it can install support resources or change model residency. Do not use an unqualified candidate against the shared stack for isolated testing.
 
 From this folder, the same installer is:
 

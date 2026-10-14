@@ -31,6 +31,10 @@ At every session closure, after updating ROADMAP.md, regenerate `docs/planning/s
 
 Update the task state, compact handoff and exactly one next action **in ROADMAP.md**. Keep specifications technical and free of competing task-status lists. Update CHANGELOG for actual changes, README if externally visible behavior/navigation changes, and release/validation evidence as applicable. Point the parent registry to this roadmap; do not maintain a second ordered backlog there. State whether a new version was actually delivered or the prior baseline remains current.
 
+## End-of-session cleanup
+
+User direction2026-10-15: at every session closure, clean unneeded Earendel material instead of accumulating junk on the Mac. Inventory and label resources created by the session; retain one required candidate ZIP, compact unique evidence and source provenance. After copying required proof, remove owned disposable containers/networks/volumes (only those created by this task), expanded bundles, harness/source copies, build intermediates and temporary caches. Verify process/open-file ownership before removal and record remaining paths/resources. Preserve shared Docker/Ollama/services, models, personal data, protected worktrees and stable/prior releases; no global prune or deletion of preexisting resources by assumption. This cleanup instruction does not authorize application launch, distribution or changes to shared services.
+
 ## Runtime boundaries
 
 Ollama is native; the local task module normally listens on 47321 and Open WebUI on 47322; Postgres, Qdrant and SearXNG support the local stack. Inspect current state before acting. Never log credentials or dump .env. Use the repository's existing fixtures/tests and scripts rather than inventing new production entry points solely for tests.
