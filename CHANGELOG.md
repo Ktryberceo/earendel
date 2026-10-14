@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 bounded developer workflow locally verified
 
+- Complete EAR-102-R01 candidate preparation documentation: source/provenance inventory, historical DEV availability gap, final-ZIP import/native/security gates, evidence reuse, prerequisites and declared limits. Preserve all37 release archive hashes and distributed0.1.21; R02 remains a queued proposal requiring activation. No application build, inference or release. [Contract](docs/planning/ear-102-r01-candidate-contract.md).
+
 - Add an offline session/prompt HTML generated from ROADMAP.md, with next-session copy, deferred scoping prompts, searchable catalog and linked progress evidence. Make regeneration/freshness verification part of every session closure; app baseline unchanged.
 
 - Complete authorized cleanup: remove 173 verified unused duplicate bundles/source copies/caches, retain releases and reconstructible proof, and close obsolete test apps/listeners/containers. Observe 6.43 GiB net APFS availability increase; shared services and protected primary work preserved. [Evidence](docs/validation/ear-102/cleanup-2026-10-11.md).

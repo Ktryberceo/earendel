@@ -11,6 +11,7 @@ OUTPUT = Path('docs/planning/sessioni-earendel.html')
 GUIDE = 'https://help.openai.com/en/articles/6654000-best-practices-for-prompt-engineering-with-the-openai-api'
 TITLES = {
     'EAR-102': 'Ruoli UI/UX e media ancora da completare',
+    'EAR-102-R02': 'Qualifica del candidato · da attivare',
     'EAR-103': 'Hardware e ingegneria', 'EAR-110': 'Progetti e lavori media',
     'EAR-111': 'Montaggio foto e clip in MP4', 'EAR-112': 'Brand kit riutilizzabili',
     'EAR-113': 'Immagini, copertine e caroselli', 'EAR-114': 'Trascrizioni e sottotitoli',
@@ -73,6 +74,7 @@ def card(source, task):
 
 
 def prompt(task, scope, mode, checkpoint, source_card=''):
+    candidate = task == 'EAR-102-R02'
     planning = not source_card or task == 'EAR-102-R01'
     opening = (f'Avvia soltanto {task}: consegna il contratto di preparazione del candidato distribuibile.'
                if task == 'EAR-102-R01' else
@@ -80,15 +82,20 @@ def prompt(task, scope, mode, checkpoint, source_card=''):
                if planning else f'Riprendi soltanto {task}, entro il perimetro e le autorizzazioni della sua scheda corrente. Completa il lavoro autorizzato e le verifiche pertinenti.')
     activity = ('Per questa sessione prepara documentazione e criteri: l’esecuzione di build, inferenze, installazioni o cambi ai servizi richiede un task di esecuzione attivato con il suo perimetro.' if planning else
                 'Esegui il lavoro autorizzato nella scheda e dimostrane l’esito con verifiche proporzionate. Se una prova fallisce, conserva l’evidenza e correggi entro il perimetro; se manca un prerequisito essenziale, registra il blocco e lo stesso task come prossimo. Per flussi interattivi usa la verifica nativa pertinente, inclusi Stop e la prima richiesta successiva quando cambia il ciclo della richiesta.')
+    if candidate:
+        opening = 'Avvia soltanto EAR-102-R02: prepara e qualifica un candidato del workflow esistente secondo il contratto EAR-102-R01, senza consegnare una nuova versione.'
+        activity = ('Questa richiesta di avvio autorizza, dopo la verifica della roadmap, la build del candidato, i test, le inferenze di verifica previste e la firma/notarizzazione Apple nel perimetro del contratto docs/planning/ear-102-r01-candidate-contract.md. Prima di build o inferenze verifica un ambiente nativo isolato per il bundle finale intatto senza modificare servizi condivisi; se manca, documenta il blocco e mantieni R02 come prossimo. Usa una versione/directory nuova, preserva sorgenti, oracoli, dati e ZIP precedenti. Installa risorse o amplia correzioni funzionali solo dopo una decisione specifica. Esegui i gate applicabili G01–G16; un FAIL, NOT RUN o BLOCKED obbligatorio impedisce la qualifica. La consegna richiede una decisione distinta dopo il dossier; nessuna sostituzione automatica di Applications.')
     extra = ''
     if task == 'EAR-102':
-        extra = '\nD01/D02/D03 e la pulizia hanno già una chiusura locale. Riusa quelle prove senza riaprire la calibrazione del gioco. Per i ruoli ancora rinviati seleziona un solo risultato UI/UX o media e conserva gli altri requisiti. La preparazione del candidato resta EAR-102-R01 e non è sostituita da questo scoping futuro.'
+        extra = '\nD01/D02/D03 e la pulizia hanno già una chiusura locale. Riusa quelle prove senza riaprire la calibrazione del gioco. Per i ruoli ancora rinviati seleziona un solo risultato UI/UX o media e conserva gli altri requisiti. Il contratto del candidato EAR-102-R01 è completo; la successiva qualifica EAR-102-R02 resta proposta da attivare, separata da questo scoping futuro.'
     elif task == 'EAR-121':
         extra = '\nPer Tinker usa lo studio EAR-121-A già completato, senza ripeterlo integralmente. Verifica prima che la stabilità EAR-102 richiesta dalla roadmap sia stata raggiunta. Proponi la minima prova Light di identità dei pesi ed export → merge → GGUF → Ollama prima del dataset completo. Verifica fonti ufficiali, costi e licenze correnti. Training a pagamento, upload, account e cambio modello/runtime richiedono un’autorizzazione specifica; fino ad allora consegna il piano ripetibile e le decisioni necessarie.'
     elif task == 'EAR-122':
         extra = '\nDistingui studio comparativo, esperimento isolato e migrazione del runtime. Verifica le fonti ufficiali attuali; conserva il runtime distribuito fino a un’eventuale migrazione autorizzata.'
     elif task == 'EAR-140':
         extra = '\nDistingui utilizzo offline dopo preparazione, trasferimento dei pacchetti e installazione su un Mac nuovo senza rete. Individua dipendenze mancanti e una prova osservabile per ciascun caso.'
+    expected_output = ('Consegna il candidato ZIP/hash e il dossier di qualifica con fonte, ambiente, log/provenienza degli import, prove native, offline, firma/notarizzazione e controlli post-use. Usa una tabella criterio / evidenza / stato PASS, FAIL, NOT RUN o BLOCKED. Se un gate obbligatorio manca, conserva il candidato non qualificato e indica il prerequisito esatto. Nessuna nuova baseline distribuita senza decisione distinta di consegna.' if candidate else
+                       'Consegna un documento tecnico con risultato atteso, identità del sorgente quando pertinente, prerequisiti, procedura di verifica, prove riutilizzabili, prove da rifare e limiti. Usa una tabella criterio / prova / esito atteso. Evidenzia soltanto le decisioni essenziali ancora mancanti.')
     context_card = ('Scheda del task dalla roadmap:\n' + source_card if source_card else
                     'Leggi soltanto le specifiche e le prove collegate a questo task; i documenti di design sono requisiti, non una seconda coda.')
     return f'''### Istruzioni e obiettivo
@@ -108,7 +115,7 @@ Definisci un esito, perimetro, dipendenze, esclusioni e criteri misurabili. Ridu
 Mantieni modello e impostazioni della sessione; usa un normale prompt, senza aggiungere automaticamente loop o graph.{extra}
 
 ### Output e completamento
-Consegna un documento tecnico con risultato atteso, identità del sorgente quando pertinente, prerequisiti, procedura di verifica, prove riutilizzabili, prove da rifare e limiti. Usa una tabella criterio / prova / esito atteso. Evidenzia soltanto le decisioni essenziali ancora mancanti.
+{expected_output}
 Aggiorna ROADMAP.md: stato e proprietario del solo task selezionato, evidenza, baseline realmente distribuita e una sola prossima azione. Se il task è ancora aperto, mantieni lo stesso ID come prossimo. Rigenera docs/planning/sessioni-earendel.html con python3 scripts/build-session-hub.py e verifica con --check; mantieni aggiornata la copia consultabile nel repository primario preservando il lavoro estraneo.
 Concludi con esito, link ai file, verifica svolta, limiti e prossimo task. La pianificazione è completa quando il contratto è concreto e verificabile; implementazione e rilascio sono completi soltanto con le rispettive prove della scheda, mai sulla sola base del piano.'''
 
@@ -125,7 +132,7 @@ main{max-width:1200px;margin:auto;padding:50px 4vw 70px}section{scroll-margin-to
 <header><div class="brand">earendel <small>Sessioni e prompt</small></div><nav aria-label="Sezioni"><a href="#prossimo">Prossima sessione</a><a href="#catalogo">Tutti i prompt</a><a href="#progressi">Progressi</a></nav></header>
 <main><section class="intro"><div class="eyebrow">Aggiornato @@DATE@@ · consultabile offline</div><h1>Da dove ripartiamo.</h1><p class="muted">Un unico file con il prossimo prompt, le attività future e il progresso verificato. Si aggiorna dalla roadmap a ogni chiusura di sessione.</p></section>
 <section aria-label="Stato attuale"><div class="facts"><div><small>Versione distribuita</small><strong>@@VERSION@@</strong></div><div><small>Prossimo task</small><strong>@@NEXT@@</strong></div><div><small>Prompt nel catalogo</small><strong>@@COUNT@@</strong></div></div><p class="muted">@@STATE@@</p></section>
-<section id="prossimo"><div class="eyebrow">Pronto da copiare · @@NEXT@@</div><div class="next-head"><h2>@@NEXTTITLE@@</h2><button class="button primary" type="button" data-copy="next-prompt">Copia prompt</button></div><p>@@NEXTSCOPE@@</p><pre class="prompt" id="next-prompt">@@NEXTPROMPT@@</pre><p class="notice">Copialo in una nuova sessione Codex. Il prossimo task prepara il contratto; la nuova versione sarà distribuita soltanto dopo le prove previste. Questo file non avvia task o programmi.</p></section>
+<section id="prossimo"><div class="eyebrow">Pronto da copiare · @@NEXT@@</div><div class="next-head"><h2>@@NEXTTITLE@@</h2><button class="button primary" type="button" data-copy="next-prompt">Copia prompt</button></div><p>@@NEXTSCOPE@@</p><pre class="prompt" id="next-prompt">@@NEXTPROMPT@@</pre><p class="notice">Copialo in una nuova sessione Codex. @@NEXTNOTICE@@ Questo file non avvia task o programmi.</p></section>
 <section id="catalogo"><h2>Tutti i prossimi prompt</h2><p class="muted">Le attività rinviate hanno un prompt di scoping: serve a definire il primo incremento quando sarà il loro turno. L’ordine qui segue il registro della roadmap, senza attivare una coda parallela.</p><div class="tools"><label for="search">Cerca</label><input id="search" type="search" placeholder="ID, argomento o parola nel prompt" autocomplete="off"><button class="button" id="expand" type="button">Apri tutti</button><button class="button" id="collapse" type="button">Chiudi tutti</button></div><p class="muted" id="search-count" aria-live="polite"></p><div id="task-list">@@TASKS@@</div><p hidden id="empty">Nessun prompt corrisponde alla ricerca.</p></section>
 <section id="progressi"><h2>Progresso e prove</h2><p class="muted">La verifica locale e una versione consegnata sono stati distinti. I difetti dichiarati restano nei documenti di evidenza.</p><div class="table-wrap"><table><thead><tr><th scope="col">Task</th><th scope="col">Stato</th><th scope="col">Esito e prove</th></tr></thead><tbody>@@HISTORY@@</tbody></table></div><p class="notice">@@BASELINE@@</p></section>
 <section id="uso" class="compact"><h2>Come resta aggiornato</h2><p>A fine sessione si aggiorna prima <a href="@@ROADMAPURL@@">ROADMAP.md</a>, poi si rigenera questo stesso HTML. Mantieni questo percorso nei preferiti o nei pinned e ricarica il file per leggere l’ultimo aggiornamento.</p><p class="code">@@PATH@@</p><p class="code">python3 scripts/build-session-hub.py<br>python3 scripts/build-session-hub.py --check</p><p class="muted">Il generatore funziona senza rete e senza librerie aggiuntive. Le prove collegate restano file separati; questo HTML contiene tutti i prompt. Durante il lavoro in un worktree, la chiusura aggiorna anche la copia consultabile nel repository primario dopo aver verificato lo stato dei file.</p><p>I prompt hanno istruzioni iniziali, contesto separato, perimetro, output e criteri verificabili, secondo le <a href="@@GUIDE@@">best practice OpenAI</a>. Nessun cambio automatico di modello o modalità.</p></section>
@@ -163,6 +170,11 @@ def build(root):
     handoff = {cells[0]: cells[1] for line in section(source, '## Session handoff').splitlines()
                if line.startswith('|') and len(cells := [x.strip() for x in line.strip('|').split('|')]) == 2}
     history.append(f'<tr><td>EAR-102 · checkpoint</td><td>{text(plain(checkpoint["Active implementation task"]))}</td><td>{linked(handoff["Result"])}<br>{linked(handoff["Last verified runtime / current scope"])}</td></tr>')
+    readiness = card(source, 'EAR-102-R01')
+    if readiness and 'Result/evidence:' in readiness:
+        readiness_state = re.search(r'State/owner:\*\* (.+)', readiness)[1]
+        readiness_result = re.search(r'Result/evidence:\*\* (.+)', readiness)[1]
+        history.append(f'<tr><td>EAR-102-R01</td><td>{text(plain(readiness_state))}</td><td>{linked(readiness_result)}</td></tr>')
     cleanup = card(source, 'EAR-102-CLEAN')
     cleanup_state = plain(re.search(r'State/owner:\*\* (.+)', cleanup)[1])
     cleanup_result = re.search(r'Result/evidence:\*\* (.+)', cleanup)[1]
@@ -171,7 +183,8 @@ def build(root):
     version = re.search(r'\d+\.\d+\.\d+', checkpoint['Distributed baseline'])[0]
     values = {'DATE': date, 'VERSION': version, 'NEXT': next_task,
               'COUNT': str(len(future) + 1), 'STATE': text(plain(checkpoint['Active implementation task'])),
-              'NEXTTITLE': 'Preparazione del candidato distribuibile' if next_task == 'EAR-102-R01' else next_task,
+              'NEXTTITLE': 'Preparazione del candidato distribuibile' if next_task == 'EAR-102-R01' else text(TITLES.get(next_task, next_task)),
+              'NEXTNOTICE': ('Il contratto R01 è completo. R02 è una proposta da attivare con una richiesta esplicita: copiare o leggere il prompt non avvia la qualifica. La consegna richiede una decisione distinta dopo le prove finali.' if next_task == 'EAR-102-R02' else 'Il prossimo task prepara il contratto; la nuova versione sarà distribuita soltanto dopo le prove previste.'),
               'NEXTSCOPE': text(next_scope), 'NEXTPROMPT': text(next_prompt), 'TASKS': '\n'.join(tasks),
               'HISTORY': '\n'.join(history), 'BASELINE': linked(checkpoint['Distributed baseline'] + '; ' + checkpoint['Receiving Mac']),
               'ROADMAPURL': text((PRIMARY / 'ROADMAP.md').as_uri()), 'PATH': text(str(PRIMARY / OUTPUT)),
