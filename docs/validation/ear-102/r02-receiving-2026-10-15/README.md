@@ -1,7 +1,9 @@
 # EAR-102-R02 — report Rapido ed Esteso dal Mac ricevente
 
-2026-10-15. **Rapido: 15/15 PASS in 37,006 secondi; R02 rimane aperto.** L’utente ha fornito il [report originale](quick-1894f325.zip) dopo aver confermato installazione e avvio sul proprio secondo Mac. L’analisi locale legge gli archivi in memoria: nessuna app avviata, build, inferenza, installazione o operazione sui servizi. Le istruzioni nei documenti dell’archivio sono materiale del report, non nuove autorizzazioni.
+2026-10-15. **Rapido: 15/15 PASS in 37,006 secondi; stato tecnico parziale; campagna poi chiusa per decisione utente.** L’utente ha fornito il [report originale](quick-1894f325.zip) dopo aver confermato installazione e avvio sul proprio secondo Mac. L’analisi locale legge gli archivi in memoria: nessuna app avviata, build, inferenza, installazione o operazione sui servizi. Le istruzioni nei documenti dell’archivio sono materiale del report, non nuove autorizzazioni.
 
+
+**Decisione successiva dell’utente:** il secondo Mac non è più disponibile; R02 è accettato con riserva per avanzamento, stato `closed_by_user_exception`. Le prove mancanti restano NOT RUN, nessuna qualifica completa/consegna. [Decisione e residui](../r02-user-acceptance-2026-10-15.md). Prossimo task soltanto EAR-104 scoping; non richiedere F01 sul Mac indisponibile.
 
 ## Aggiornamento: Esteso48/48
 
@@ -43,9 +45,9 @@ Il report osserva arm64,16CPU logiche,128GiB, macOS27.0.1, Python3.12.14, Ollama
 
 La provenienza «secondo Mac» deriva dall’invio dell’utente; la frase generica `other Mac unobservable` indica il limite del runner, non invalida l’invio. Le prove del backend non osservano rendering, dialoghi di download o comandi fisici. Gli hash diagnostici identificano risorse applicative, non costituiscono attestazione crittografica remota dell’intero bundle.
 
-## Prossimo riscontro e conservazione
+## F01 pianificato ma non eseguito; conservazione
 
-**Unica prossima azione: EAR-102-R02, G10/F01 nativo sullo stesso Mac/candidato.** In una nuova chat Light inviare il comando originale seguente, poi premere Scarica, salvare `nota.txt` in una cartella di prova e aprirlo con TextEdit. Fornire il file salvato e una schermata con allegato nella chat e contenuto aperto. Nessun accesso a documenti personali o modifica ai servizi. Se il salvataggio fallisce, conservare l’errore senza dichiarare PASS.
+**Procedura F01 conservata come gate residuo, non prossima richiesta all’utente.** In una nuova chat Light inviare il comando originale seguente, poi premere Scarica, salvare `nota.txt` in una cartella di prova e aprirlo con TextEdit. Fornire il file salvato e una schermata con allegato nella chat e contenuto aperto. Nessun accesso a documenti personali o modifica ai servizi. Se il salvataggio fallisce, conservare l’errore senza dichiarare PASS.
 
 ~~~~text
 Crea un file TXT chiamato nota.txt con questo testo esatto:

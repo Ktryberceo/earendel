@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 bounded developer workflow locally verified
 
+- Close the R02 campaign by explicit user exception after Quick15/15 and Extended48/48; retain unrun native/developer/offline/post-use gates as NOT RUN, no complete qualification/delivery. Select EAR-104 bounded REA scoping and prepare a structured new-session prompt; stable0.1.21 preserved. [Decision](docs/validation/ear-102/r02-user-acceptance-2026-10-15.md).
+
 - Verify receiving-Mac Extended report48/48 in441.314s, matching Quick environment and final-ZIP build/fixture; three Stop/recovery and30/90/180s idle-recovery cycles pass, cleanup released. Retain native/developer/offline/post-use gates; next native literal TXT Save/viewer check. No service changes/build/delivery or temporary resources. [Evidence](docs/validation/ear-102/r02-receiving-2026-10-15/README.md).
 
 - Inspect user-supplied receiving-Mac Quick report:15/15 PASS in37.006s, Stop/first recovery and cleanup released; bind diagnostic build and fixture to unchanged final0.1.22 ZIP. Record actual runtime/model differences; Extended/native/developer/offline/post-use gates remain open. No build, service operation, temporary resource or delivery. [Evidence](docs/validation/ear-102/r02-receiving-2026-10-15/README.md).
