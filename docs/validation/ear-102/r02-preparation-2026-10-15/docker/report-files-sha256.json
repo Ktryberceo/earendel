@@ -1,0 +1,18 @@
+{
+  "source-manifest.json": "bc59bf43a9e252b8e439293297a90172aae664ec8fc0c83e27f5fe4b6c299538",
+  "execution-status.json": "87a77cdabf5d52c48feea32850fe36c79533586be0b179f910fa6b5863a57c27",
+  "source-integrity.json": "0d83190b9470a02c79da007a2aeff9245706dd80cd053e869ae1ee589a724c71",
+  "r1-portable-report.json": "9b94cf469cfe10dc761c6549b7ce358fc298c1b55962bba170efa9928e003153",
+  "source-identity.json": "9e18df610479201ac6872e11ec652b9805d45e3758ea492be5c8d7bbdd326398",
+  "excluded-tests.json": "e7085ab1a03ca6357c46241ec43f16130d0bc9bffa17fe7f85c94840df888f34",
+  "portable-selection-notes.json": "5097a7dad968a81f6e9f04bc00aeabf0ddeef888e78b8f9d2f32c4ae653f8061",
+  "container-config.json": "76c8a3cab271387a9895583d82ed2967018c43d3733368ff5a16207310ef1374",
+  "execution-commands.json": "7aa74d644b64d30cd50bb146e54a6d590cca7c66a1deec56ba1dfcb905c04d9b",
+  "image-identity.json": "28d14952df13028f5fa85c9b2f4b89d1df0b447fc07ac7d922fff928b8fde36e",
+  "portable-report.json": "70273922dbd8d12bbd3c6ffb2efe32cac8413d21a1cd7c2b614ec405e059a353",
+  "r1-container-config.json": "3c8bd6d2a69a0a6df2d96b8e98ca046a942cf16763a7ab0e8a311b2c8ae5f4cb",
+  "r1-portable-tests.log": "7a674180e3d04855f215393eaa33539b81492b869ea0df45d52712eabe450903",
+  "owned-containers-terminal.json": "7e86e816029e65fc823c38c011fea10d80c1ccd3c690c554f47eda392ac4e12d",
+  "r1-execution-status.json": "0a583e4233fc406e9a69fa7a5094d503f36e43bb09537a1a82e51d20f2622f6b",
+  "portable-tests.log": "7743ed31f052eaafdbe036511a294407b190990643a7b8294100593b82809ef9"
+}

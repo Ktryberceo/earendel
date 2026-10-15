@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 bounded developer workflow locally verified
 
+- Prepare unopened0.1.22 candidate under revised EAR-102-R02 P1: Docker-isolated portable452PASS/64skip, HOST759/759 and extracted-bundle759/759, actual import/resource provenance, signed/notarized Accepted and pre-use integrity. Declare developer prerequisites/candidate status; final native/post-use gates and delivery remain separate. Clean task-owned containers/temp/harness/bundle duplicates; retain one ZIP+SHA, compact evidence and all prior releases/shared services. [Dossier](docs/validation/ear-102/r02-preparation-2026-10-15/README.md).
+
 - Activate EAR-102-R02 and record the environment prerequisite blocker before build/inference: stock native setup can mutate shared resources, no prepared isolated macOS environment identified. Preserve shared services and all37 archive hashes; no candidate or new release. [Preflight](docs/validation/ear-102/r02-environment-2026-10-15.md).
 
 - Complete EAR-102-R01 candidate preparation documentation: source/provenance inventory, historical DEV availability gap, final-ZIP import/native/security gates, evidence reuse, prerequisites and declared limits. Preserve all37 release archive hashes and distributed0.1.21; R02 remains a queued proposal requiring activation. No application build, inference or release. [Contract](docs/planning/ear-102-r01-candidate-contract.md).

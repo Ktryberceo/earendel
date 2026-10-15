@@ -1,0 +1,438 @@
+[
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_actual_missing_tests_repair_preserves_all_sources_request_failures_and_authority",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_actual_eight_test_errors_can_return_to_repair_without_dropping_source",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_non_rust_projection_retains_unknown_facts_and_host_provenance",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_actual_rejected_plan_preserves_checks_sources_and_allows_another_repair",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_ordinary_mixed_disjoint_plan_schema_is_retained",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_actual_plan_feedback_checks_fit_after_exact_command_dedup",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_unbound_traceback_retains_raw_failure_excerpt",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_actual_collision_survives_valid_but_failed_round_with_complete_context",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_actual_unchanged_repair_keeps_errors_and_complete_source_in_budget",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_independent_critic_full_source_contracts_fingerprint_and_freshness",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_actual_passed_python_tests_and_static_concern_fit_without_promoting_or_discarding_source",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_large_passed_python_context_retains_completed_reconsideration_repair",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_python_success_projection_rejects_unknown_skipped_failed_and_inconsistent_reports",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_actual_concern_can_receive_bounded_reconsideration_without_losing_source_or_authority",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_oversized_reconsideration_stays_closed",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_large_context.LargeActualContextTests.test_rust_instruction_is_original_and_unknown_host_api_not_compacted",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_frozen_terminal_real_workspace_prerequisites_overflow_then_fit",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_frozen_terminal_minimal_prerequisites_overflow_then_fit",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_invalid_node_counts_and_failed_results_are_not_compacted",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_tap_counts_are_observed_not_inferred_from_exit_zero",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_foreign_or_stale_migration_proof_stays_integral",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_ordinary_context_and_tool_authority_are_unchanged",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_node_real_workspace_retains_frozen_sources_plus_meaningful_test_with_margin",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_success_defaults_do_not_change_failed_timed_cancelled_feedback",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_last_fallback_is_independent_of_external_executable_path_lengths",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_unknown_tool_metadata_remains_conservative_and_detached",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_full_host_prerequisites_are_recorded_only_when_generation_is_attempted",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_runtime_instruction_omits_only_exact_rust_blocks_and_keeps_general_contract",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_context_feedback.ContextFeedbackTests.test_compact_instruction_schema_requires_known_consistent_runtime",
+    "reason": "requires retained native-history/raw evidence outside the copied portable source"
+  },
+  {
+    "id": "test_developer_jobs.SourceVerificationTests.test_actual_full_source_context_and_grammar_use_checks_only",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.SourceVerificationTests.test_host_rejects_even_identical_files_or_edits_before_any_write",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.SourceVerificationTests.test_missing_existing_sources_or_sql_fails_before_generation_or_writes",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.SourceVerificationTests.test_actual_existing_sources_real_checks_stage_review_and_promotion_without_source_writes",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.SourceVerificationTests.test_failed_check_does_not_turn_preservation_into_source_repair",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_native_imported_rust_sources_admit_complete_application_without_sdk_duplication",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_imported_sdk_name_or_other_version_cannot_grant_host_identity",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_rust_default_explicit_and_mandatory_checks_execute_each_profile_once",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_explicit_single_node_test_and_mandatory_suite_execute_once",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_existing_node_project_incremental_plans_preserve_checks_and_finalize_only_last",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_existing_node_project_checks_nested_modules_without_requiring_main_js",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_creation_constraint_reaches_actual_owned_transport_with_options_unchanged",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_empty_creation_ignoring_schema_is_rejected_before_checks_with_only_sdk",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_rejected_empty_creation_then_real_failed_create_and_actual_edit_succeeds",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_blank_application_file_is_not_creation_evidence",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_invalid_plan_feedback_repairs_named_field_before_actual_build_and_test",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_rejected_sdk_batch_then_missing_source_creation_runs_shared_callback_tests",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_rejected_plan_and_source_retain_real_compiler_feedback_until_repair",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_first_gui_context_documentation_compiles_and_tests_actual_callbacks",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_example_absent_for_feedback_history_or_authenticated_existing_project",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_example_absent_for_non_gui_non_rust_or_preexisting_source",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_actual_failed_build_requires_correction_then_verified_executable",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_stop_closes_only_owned_generation_socket",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_zero_tests_never_produces_successful_artifact",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_model_cannot_grant_shell_or_add_arbitrary_flags",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_support_is_identified_complete_api_immutable_and_has_no_application_tests",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_final_phase_deadline_or_stop_never_returns_successful_payload",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_compiler_feedback_retains_middle_errors_and_deduplicates_identical_output",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_real_compiler_failure_drives_repair_context_without_losing_sources_or_brief",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_unchanged_project_prefix_precedes_changing_iteration_and_complete_repair_feedback",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_real_warning_heavy_compiler_errors_follow_full_source_and_precede_cropped_raw",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_real_many_errors_shrink_summary_to_fit_complete_10k_source_and_api",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_summary_keeps_first_causes_before_later_shorter_causes",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_rust_summary_preserves_type_labels_spans_and_help_without_warning_or_source_noise",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_rust_summary_bounds_unique_causes_with_explicit_omission_count",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_summary_ignores_non_rust_profiles_and_preserves_context_fail_closed_limit",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_transport_timeout_preserves_progress_and_has_no_artifact",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_total_deadline_stops_generator_without_its_own_timer",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.JobTests.test_authenticated_support_receipt_reopens_without_overwrite_or_context_overflow",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_collision_repair_schema_survives_valid_partial_repair_and_actual_failed_checks",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_observed_collision_intersects_missing_edit_fallback_without_affecting_normal_mixed_plans",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_current_job_collision_marker_survives_final_framed_context",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_empty_source_creation_schema_is_bounded_and_other_contexts_unchanged",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_host_repair_schema_requires_nonempty_change_and_keeps_all_baseline_constraints",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_first_validation_error_is_precise_bounded_and_contains_no_model_values",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_complete_file_strategy_requires_job_streak_and_actual_failed_mandatory_check",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_repair_representation_honors_request_and_keeps_fallback_and_readonly_authority",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_unchanged_source_strategy_requires_consecutive_host_rejections_and_failed_mandatory_check",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_complete_file_strategy_is_sent_to_owned_transport_without_changing_model_options",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_valid_plan_boundaries_and_explicit_container_instruction_remain_unchanged",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_legacy_schema_and_optional_exact_edits_retain_provider_contract",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_disjoint_original_edits_are_order_independent_and_write_once_with_unicode",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_multiple_edits_reject_overlap_conflicting_hash_alias_and_nonoriginal_matches_atomically",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_multi_edit_combined_limits_and_noop_reject_before_any_write",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_overlap_reports_bounded_original_byte_spans_and_global_indices_without_source",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_multi_edit_rollback_restores_original_once_after_later_file_failure",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_three_real_compiler_errors_repaired_simultaneously_on_original_sha",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_literal_replacement_and_stale_hash_reject_before_writing",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_ambiguous_overlapping_matches_and_missing_old_are_rejected",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_literal_failure_reports_global_index_without_contents_and_changes_no_batch_files",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_invalid_second_edit_changes_no_files_including_new_full_file",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_unsafe_missing_and_sdk_paths_never_admit_changes",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_existing_case_alias_cannot_overwrite_and_rollback_another_source_identity",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_unicode_equivalent_file_and_parent_paths_are_rejected_before_write",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_planned_and_existing_file_directory_collisions_fail_before_any_write",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_growing_edit_over_file_limit_changes_nothing",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_write_failure_rolls_back_completed_existing_and_new_files",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_rejected_edit_has_no_build_and_retains_real_failure_feedback",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_actual_compiler_failure_is_repaired_by_small_edit_and_reverified_every_round",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_real_syntax_failure_repeated_missing_literals_require_complete_repair",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_actual_failed_checks_overlap_precise_feedback_then_merged_repair_passes",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_failed_real_checks_reject_empty_and_identical_repairs_until_actual_edit",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_unchanged_sources_after_real_passing_checks_can_request_final_verification",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_clamped_generation_timeout_reserves_cleanup_and_preserves_partial_metrics",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_real_partial_stream_clamped_by_job_retains_metrics_without_deadline_race",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_jobs.IncrementalPlans.test_less_than_cleanup_reserve_never_dispatches_another_generation",
+    "reason": "mixed real macOS compiler/sandbox integration plus retained historical-source fixture dependencies; whole module deferred to HOST/final bundled"
+  },
+  {
+    "id": "test_developer_python_diagnostics.PythonDiagnosticsTests.test_frozen_full_actual_eight_test_stderr_preserved_read_only",
+    "reason": "requires retained native stderr evidence outside copied portable source"
+  },
+  {
+    "id": "test_developer_sessions.SessionTests.test_selected_real_node_backend_is_proxied_stopped_and_recovered",
+    "reason": "real OwnedAPI requires macOS sandbox and Node; not a portable Linux test"
+  },
+  {
+    "id": "test_developer_sessions.SessionTests.test_shutdown_attempts_every_owned_api_and_retains_failed_cleanup_for_retry",
+    "reason": "real OwnedAPI setup requires macOS sandbox and Node"
+  },
+  {
+    "id": "test_developer_workspace.ClosedAdmission.test_failed_probe_never_executes_source_and_recovers",
+    "reason": "positive Darwin sandbox probe ordering; Linux fails closed at sandbox admission earlier"
+  }
+]

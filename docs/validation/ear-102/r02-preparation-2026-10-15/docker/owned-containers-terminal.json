@@ -1,0 +1,22 @@
+[
+  {
+    "id": "35e2df7d336ca7b7668c75283c4b0594f49d714b2705394fefd81a33d62308a2",
+    "name": "/earendel-r02-portable-20261015",
+    "running": false,
+    "exit": 1,
+    "network": "none",
+    "ports": {},
+    "mounts": [],
+    "label": "EAR-102-R02"
+  },
+  {
+    "id": "75028cc58197afb2272e5b17535d202839c6001b213399abffe6812282cffd05",
+    "name": "/earendel-r02-portable-r2-20261015",
+    "running": false,
+    "exit": 0,
+    "network": "none",
+    "ports": {},
+    "mounts": [],
+    "label": "EAR-102-R02"
+  }
+]

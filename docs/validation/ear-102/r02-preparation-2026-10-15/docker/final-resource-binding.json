@@ -1,0 +1,207 @@
+{
+  "scripts/backup-common.sh": {
+    "docker_sha256": "75b2fff8e17330902e28b73627de2af9de972ea957ed500ae55e9e2107e096ca",
+    "final_resource_sha256": "75b2fff8e17330902e28b73627de2af9de972ea957ed500ae55e9e2107e096ca",
+    "equal": true
+  },
+  "scripts/backup-extract.py": {
+    "docker_sha256": "00d26ecbe7eb76b6db7325d305350f9e7596f6f270bffd0bb9fe7c064e58698b",
+    "final_resource_sha256": "00d26ecbe7eb76b6db7325d305350f9e7596f6f270bffd0bb9fe7c064e58698b",
+    "equal": true
+  },
+  "scripts/backup-state.py": {
+    "docker_sha256": "d08b9d9a044df250c72baef11ea0140ca681cba9aacb43a8730ee2a1332bbe7f",
+    "final_resource_sha256": "d08b9d9a044df250c72baef11ea0140ca681cba9aacb43a8730ee2a1332bbe7f",
+    "equal": true
+  },
+  "scripts/backup.sh": {
+    "docker_sha256": "f99cc9e25ade1f465fd82c83f81306fb4585db8fe861956a4ca412cdc783add8",
+    "final_resource_sha256": "f99cc9e25ade1f465fd82c83f81306fb4585db8fe861956a4ca412cdc783add8",
+    "equal": true
+  },
+  "scripts/calculator.py": {
+    "docker_sha256": "fb02b564b81727210283f574ae30daa3fa4f2558c68cc1d565aaaba78f6d77d7",
+    "final_resource_sha256": "fb02b564b81727210283f574ae30daa3fa4f2558c68cc1d565aaaba78f6d77d7",
+    "equal": true
+  },
+  "scripts/chat_context.py": {
+    "docker_sha256": "d5c1a30201c419fd7cdccbfd5b12fa3f67cc5f644cb59a7011a8fcba88bd3e2c",
+    "final_resource_sha256": "d5c1a30201c419fd7cdccbfd5b12fa3f67cc5f644cb59a7011a8fcba88bd3e2c",
+    "equal": true
+  },
+  "scripts/context_budget.py": {
+    "docker_sha256": "1081b603086db410aaed1f2bfb693cc68a9214cc074d35d1a5ec0f575c6e7ec6",
+    "final_resource_sha256": "1081b603086db410aaed1f2bfb693cc68a9214cc074d35d1a5ec0f575c6e7ec6",
+    "equal": true
+  },
+  "scripts/developer-support/earendel_macos.rs": {
+    "docker_sha256": "80799dc6df352e38a37be84db0a67a39f8d4056f12603a46af07b53233a5c4db",
+    "final_resource_sha256": "80799dc6df352e38a37be84db0a67a39f8d4056f12603a46af07b53233a5c4db",
+    "equal": true
+  },
+  "scripts/developer_api.py": {
+    "docker_sha256": "511003587c5d709e5f0fa07a0547763feef9dc4d6a7e267a5b50902e15c14a97",
+    "final_resource_sha256": "511003587c5d709e5f0fa07a0547763feef9dc4d6a7e267a5b50902e15c14a97",
+    "equal": true
+  },
+  "scripts/developer_context.py": {
+    "docker_sha256": "e073f85d7ef89d76ff6d845f527583984c4f0584259e5661981915c39aca401d",
+    "final_resource_sha256": "e073f85d7ef89d76ff6d845f527583984c4f0584259e5661981915c39aca401d",
+    "equal": true
+  },
+  "scripts/developer_data.py": {
+    "docker_sha256": "1a8e2fe7e963fdd69fd2f339fb6a1da5e29e65f0e9d27236ef6d507e915421a1",
+    "final_resource_sha256": "1a8e2fe7e963fdd69fd2f339fb6a1da5e29e65f0e9d27236ef6d507e915421a1",
+    "equal": true
+  },
+  "scripts/developer_intent.py": {
+    "docker_sha256": "4d875e02743037e2477a795862ace8e62ef99b26986af18537361045254604b9",
+    "final_resource_sha256": "4d875e02743037e2477a795862ace8e62ef99b26986af18537361045254604b9",
+    "equal": true
+  },
+  "scripts/developer_jobs.py": {
+    "docker_sha256": "ba5910d4c1fa7de75b8bbf9a67fd7ee70a9d0938ea09d1af5d1d641a63c3ddc6",
+    "final_resource_sha256": "ba5910d4c1fa7de75b8bbf9a67fd7ee70a9d0938ea09d1af5d1d641a63c3ddc6",
+    "equal": true
+  },
+  "scripts/developer_preview.py": {
+    "docker_sha256": "b62a48af38e304763dd4e56f0549c0cb9923e7a573ac70cd5a78f43968ac33d1",
+    "final_resource_sha256": "b62a48af38e304763dd4e56f0549c0cb9923e7a573ac70cd5a78f43968ac33d1",
+    "equal": true
+  },
+  "scripts/developer_projects.py": {
+    "docker_sha256": "93218fc11269c82fd97ee28cb73613b6041d217daabb4e44b19aa89558ee5562",
+    "final_resource_sha256": "93218fc11269c82fd97ee28cb73613b6041d217daabb4e44b19aa89558ee5562",
+    "equal": true
+  },
+  "scripts/developer_python_diagnostics.py": {
+    "docker_sha256": "6bb182bbeae9fc3be2738e6c4b588beb9f600dd4e78946d240339c5ac07be815",
+    "final_resource_sha256": "6bb182bbeae9fc3be2738e6c4b588beb9f600dd4e78946d240339c5ac07be815",
+    "equal": true
+  },
+  "scripts/developer_review.py": {
+    "docker_sha256": "2219cd04200422dd0854801cc355184e46ed6ad1395a076cef381ec9e8919592",
+    "final_resource_sha256": "2219cd04200422dd0854801cc355184e46ed6ad1395a076cef381ec9e8919592",
+    "equal": true
+  },
+  "scripts/developer_runtime.py": {
+    "docker_sha256": "1d22d9c40768cee55fca9006f9e7f70e7da88ad5ea4c15fa4ca34ff3ded981df",
+    "final_resource_sha256": "1d22d9c40768cee55fca9006f9e7f70e7da88ad5ea4c15fa4ca34ff3ded981df",
+    "equal": true
+  },
+  "scripts/developer_sessions.py": {
+    "docker_sha256": "17b55f5476103c41f577c41b5f4b392a7e5847091a97fd05ff5d205618c50998",
+    "final_resource_sha256": "17b55f5476103c41f577c41b5f4b392a7e5847091a97fd05ff5d205618c50998",
+    "equal": true
+  },
+  "scripts/developer_workspace.py": {
+    "docker_sha256": "03e81998c72c036853745a352f9465326b92f5181625786e80d649899b1f9c3b",
+    "final_resource_sha256": "03e81998c72c036853745a352f9465326b92f5181625786e80d649899b1f9c3b",
+    "equal": true
+  },
+  "scripts/file_contract.py": {
+    "docker_sha256": "25c0668abf81e735f30807659a81362f8c28128d252cbb7bf268c22899275b04",
+    "final_resource_sha256": "25c0668abf81e735f30807659a81362f8c28128d252cbb7bf268c22899275b04",
+    "equal": true
+  },
+  "scripts/frontend_prototype.py": {
+    "docker_sha256": "34ebd805469594d9e416932981d3ab37b013c33227d1701eeabbd1a98b0fc1c4",
+    "final_resource_sha256": "34ebd805469594d9e416932981d3ab37b013c33227d1701eeabbd1a98b0fc1c4",
+    "equal": true
+  },
+  "scripts/heavy_model.py": {
+    "docker_sha256": "43e9592c6cc08a04dac4abf41da027c41cd153277c2c11369f83a22f31502c7d",
+    "final_resource_sha256": "43e9592c6cc08a04dac4abf41da027c41cd153277c2c11369f83a22f31502c7d",
+    "equal": true
+  },
+  "scripts/install-ollama-limits.sh": {
+    "docker_sha256": "f96e3d33f11c4f0074aaf40694ba6c88d52950eb9a7846c2791348c17813f8f0",
+    "final_resource_sha256": "f96e3d33f11c4f0074aaf40694ba6c88d52950eb9a7846c2791348c17813f8f0",
+    "equal": true
+  },
+  "scripts/installer_io.py": {
+    "docker_sha256": "0752f84553431d2136d09843d9f3736ff577de51808d21479b4f2c30f242fe0f",
+    "final_resource_sha256": "0752f84553431d2136d09843d9f3736ff577de51808d21479b4f2c30f242fe0f",
+    "equal": true
+  },
+  "scripts/literal_input.py": {
+    "docker_sha256": "112c627933e9be763365eef1941d72090756ba362d1e54654978826c9d7b21ba",
+    "final_resource_sha256": "112c627933e9be763365eef1941d72090756ba362d1e54654978826c9d7b21ba",
+    "equal": true
+  },
+  "scripts/mac-setup.sh": {
+    "docker_sha256": "4b8d87fde3d38f79718e715614a2cc84c32955c3ec48cd42ea4cf4819f3bfeaf",
+    "final_resource_sha256": "4b8d87fde3d38f79718e715614a2cc84c32955c3ec48cd42ea4cf4819f3bfeaf",
+    "equal": true
+  },
+  "scripts/pin-chat-models.py": {
+    "docker_sha256": "21d81de4a838b7a7071002a160bc33bc372d1cb7a0bd25f605463823fad6cebd",
+    "final_resource_sha256": "21d81de4a838b7a7071002a160bc33bc372d1cb7a0bd25f605463823fad6cebd",
+    "equal": true
+  },
+  "scripts/portable_verification.py": {
+    "docker_sha256": "35b7e8c5494a74fc8ee1002085640b9cf812c1ef2f6b729798c780723ba49b1e",
+    "final_resource_sha256": "35b7e8c5494a74fc8ee1002085640b9cf812c1ef2f6b729798c780723ba49b1e",
+    "equal": true
+  },
+  "scripts/prepare_models.py": {
+    "docker_sha256": "508e06a7ecbce4bfa5e5f7c6085aa2c0e1b099f221a8adb2f4e7dc269ddb3195",
+    "final_resource_sha256": "508e06a7ecbce4bfa5e5f7c6085aa2c0e1b099f221a8adb2f4e7dc269ddb3195",
+    "equal": true
+  },
+  "scripts/reasoning.py": {
+    "docker_sha256": "8fae599f6c49bb33447966c32b55e95dd842bb3e7fe5b06b7b19003531bafba5",
+    "final_resource_sha256": "8fae599f6c49bb33447966c32b55e95dd842bb3e7fe5b06b7b19003531bafba5",
+    "equal": true
+  },
+  "scripts/resident_model.py": {
+    "docker_sha256": "2ceffc3389d54a75c4ff02a2c5d762e1e359be5023833da9a2960671db01e979",
+    "final_resource_sha256": "2ceffc3389d54a75c4ff02a2c5d762e1e359be5023833da9a2960671db01e979",
+    "equal": true
+  },
+  "scripts/restore.sh": {
+    "docker_sha256": "18873269c6e6b7af74e8fe93a34c153e4ace6bad8a856de6209ff7bfb179eea2",
+    "final_resource_sha256": "18873269c6e6b7af74e8fe93a34c153e4ace6bad8a856de6209ff7bfb179eea2",
+    "equal": true
+  },
+  "scripts/runtime_diagnostics.py": {
+    "docker_sha256": "df82a6b45f9673fb1f04309714439308a2404a3d9671cc92fe25f4e86fe84eba",
+    "final_resource_sha256": "df82a6b45f9673fb1f04309714439308a2404a3d9671cc92fe25f4e86fe84eba",
+    "equal": true
+  },
+  "scripts/see_image_filter.py": {
+    "docker_sha256": "1384c68ad866f1fb17bdb082c77a7ac809e575c52dbcbde125f696f810474517",
+    "final_resource_sha256": "1384c68ad866f1fb17bdb082c77a7ac809e575c52dbcbde125f696f810474517",
+    "equal": true
+  },
+  "scripts/setup-runner.py": {
+    "docker_sha256": "424a69ced4bb20e2e6838de68856fc610d77ae05b7c7187cc5f71f2720e34a2d",
+    "final_resource_sha256": "424a69ced4bb20e2e6838de68856fc610d77ae05b7c7187cc5f71f2720e34a2d",
+    "equal": true
+  },
+  "scripts/setup_diagnostics.py": {
+    "docker_sha256": "bf4abcf62c9e01bbec93f97d2b0bdae79520a6cd67929723302233c0324e3eb8",
+    "final_resource_sha256": "bf4abcf62c9e01bbec93f97d2b0bdae79520a6cd67929723302233c0324e3eb8",
+    "equal": true
+  },
+  "scripts/task_loop.py": {
+    "docker_sha256": "c8580cb587dc9c72248c802c5cd278b750c51831e607f53a3432b6b1c4cfb98a",
+    "final_resource_sha256": "c8580cb587dc9c72248c802c5cd278b750c51831e607f53a3432b6b1c4cfb98a",
+    "equal": true
+  },
+  "scripts/verification-fixtures/extended-v1.json": {
+    "docker_sha256": "445ccc676fdb4db7d5ea93dd4fb9c916f3a5bed47602ab334cc4951da12ea4c9",
+    "final_resource_sha256": "445ccc676fdb4db7d5ea93dd4fb9c916f3a5bed47602ab334cc4951da12ea4c9",
+    "equal": true
+  },
+  "scripts/verification-fixtures/quick-v1.json": {
+    "docker_sha256": "e8708c7b56ad52bd5aac951d960e6033cb93c858edfcaa6067ddd57614ad7b18",
+    "final_resource_sha256": "e8708c7b56ad52bd5aac951d960e6033cb93c858edfcaa6067ddd57614ad7b18",
+    "equal": true
+  },
+  "scripts/write_file_tool.py": {
+    "docker_sha256": "79ee31749821411a3953a106ff76f0396c290a306aa2d63621d8ebcf9be2046f",
+    "final_resource_sha256": "79ee31749821411a3953a106ff76f0396c290a306aa2d63621d8ebcf9be2046f",
+    "equal": true
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "at_utc": "2026-10-15T00:05:58.611173+00:00",
+  "cleanup_scope": "Only own P1 temporary roots, byte-identical expanded apps, redundant proof copies and empty logs",
+  "open_file_checks_before_removal": [
+    {
+      "path": "/private/tmp/earendel-r02-packaging-20261015",
+      "argv": [
+        "lsof",
+        "-nP",
+        "+D",
+        "/private/tmp/earendel-r02-packaging-20261015"
+      ],
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "path": "/Users/user/.codex/worktrees/ear-102-r01-contract/earendel/dist/ear-102-r02-candidate-20261015-p1/Earendel.app",
+      "argv": [
+        "lsof",
+        "-nP",
+        "+D",
+        "/Users/user/.codex/worktrees/ear-102-r01-contract/earendel/dist/ear-102-r02-candidate-20261015-p1/Earendel.app"
+      ],
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": ""
+    }
+  ],
+  "removed_paths": [
+    "/private/tmp/earendel-r02-packaging-20261015",
+    "/Users/user/.codex/worktrees/ear-102-r01-contract/earendel/dist/ear-102-r02-candidate-20261015-p1/Earendel.app",
+    "/Users/user/.codex/worktrees/ear-102-r01-contract/earendel/dist/ear-102-r02-candidate-20261015-p1/notarization-0.1.22.json"
+  ],
+  "removed_logical_bytes": 336786783,
+  "empty_logs_removed": [
+    "shell-first-run.log",
+    "shell-install-continue.log",
+    "swift-policy-compile.log",
+    "shell-check-backup.log",
+    "shell-mac-setup.log",
+    "shell-install-ollama-limits.log",
+    "shell-notarize-mac-app.log",
+    "shell-check-web.log",
+    "pre-use-codesign.log",
+    "shell-backup.log",
+    "shell-check-metal.log",
+    "shell-backup-common.log",
+    "shell-install-backup.log",
+    "shell-build-mac-app.log",
+    "shell-bundle-python.log",
+    "shell-restore.log"
+  ],
+  "old_snapshot_files_preserved_compressed_then_removed": [
+    "earendel-r01-primary-before.json",
+    "earendel-r02-primary-before.json"
+  ],
+  "temporary_root_absent": true,
+  "assembled_app_absent": true,
+  "docker_task_label_remaining": "",
+  "retained_candidate_directory": "/Users/user/.codex/worktrees/ear-102-r01-contract/earendel/dist/ear-102-r02-candidate-20261015-p1",
+  "retained_candidate_files": [
+    "Earendel-0.1.22.zip",
+    "Earendel-0.1.22.zip.sha256"
+  ],
+  "candidate_zip_sha256": "de25de9ca03fe58cc1de095a96e762641fc84833efd767a79bba92df168c9d83",
+  "shared_images_volumes_networks_models_and_data_removed": false,
+  "df_after": "Filesystem   1024-blocks       Used Available Capacity  iused      ifree %iused  Mounted on\n/dev/disk3s5  1948455240 1732177996 180007388    91% 12975411 1800073880    1%   /System/Volumes/Data\n",
+  "note": "Logical removed bytes are not APFS recovered-space attribution; runtime/tool caches that predated this run are preserved"
+}

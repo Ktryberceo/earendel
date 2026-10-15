@@ -1,0 +1,23 @@
+{
+  "start_attach_exit": 0,
+  "timed_out": false,
+  "container_state": {
+    "Status": "exited",
+    "Running": false,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 0,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-10-14T23:58:22.69669451Z",
+    "FinishedAt": "2026-10-14T23:58:32.204545Z",
+    "Health": {
+      "Status": "unhealthy",
+      "FailingStreak": 0,
+      "Log": []
+    }
+  },
+  "report_copy_exit": 0
+}

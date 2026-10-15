@@ -1,0 +1,17 @@
+Executable=/private/tmp/earendel-r02-packaging-20261015/final-extracted/Earendel-0.1.22/Earendel.app/Contents/MacOS/Earendel
+Identifier=com.formray.earendel
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=1216 flags=0x10000(runtime) hashes=31+3 location=embedded
+Signature size=9054
+Authority=Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=15 Oct 2026 at 1:58:43 AM
+Notarization Ticket=stapled
+Info.plist entries=13
+TeamIdentifier=G82L8GHKMW
+Runtime Version=27.0.0
+Sealed Resources version=2 rules=13 files=1720
+Internal requirements count=1 size=180
+Total signatures=1
+Chosen signature=1

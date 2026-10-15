@@ -1,0 +1,9 @@
+{
+  "Id": "sha256:9591b13f13843c7721c2b8eaf7382846c81b3ffe126526d1888d1fed50c6a33f",
+  "RepoDigests": [
+    "ghcr.io/open-webui/open-webui@sha256:9591b13f13843c7721c2b8eaf7382846c81b3ffe126526d1888d1fed50c6a33f"
+  ],
+  "Os": "linux",
+  "Architecture": "arm64",
+  "Created": "2026-09-21T19:29:03.578148152Z"
+}

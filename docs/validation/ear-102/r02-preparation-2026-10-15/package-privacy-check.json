@@ -1,0 +1,9 @@
+{
+  "zip_sha256": "de25de9ca03fe58cc1de095a96e762641fc84833efd767a79bba92df168c9d83",
+  "checked_payload_entries": 45,
+  "forbidden_private_entries": [],
+  "known_fixture_path_token_or_dev_identifier_hits": [],
+  "bundle_identifier": "com.formray.earendel",
+  "candidate_instructions_marked_not_delivered": true,
+  "scope": "known task fixture paths/key-file names and DEV identity; not a universal secret scanner; source/resource hashes separately verified"
+}

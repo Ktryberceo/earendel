@@ -1,0 +1,55 @@
+{
+  "observed_at_utc": "2026-10-14T23:59:51.807869+00:00",
+  "scope": "remove only owned two stopped portable-test containers and temporary source/report directory after main copied evidence",
+  "evidence_preserved_in": "/Users/user/.codex/worktrees/ear-102-r01-contract/earendel/docs/validation/ear-102/r02-preparation-2026-10-15/docker",
+  "open_file_check": {
+    "command": [
+      "/usr/sbin/lsof",
+      "-nP",
+      "+D",
+      "/private/tmp/earendel-r02-docker-20261015"
+    ],
+    "exit": 1,
+    "references": []
+  },
+  "before": [
+    {
+      "id": "35e2df7d336ca7b7668c75283c4b0594f49d714b2705394fefd81a33d62308a2",
+      "name": "/earendel-r02-portable-20261015",
+      "running": false,
+      "label": "EAR-102-R02"
+    },
+    {
+      "id": "75028cc58197afb2272e5b17535d202839c6001b213399abffe6812282cffd05",
+      "name": "/earendel-r02-portable-r2-20261015",
+      "running": false,
+      "label": "EAR-102-R02"
+    }
+  ],
+  "removals": [
+    {
+      "argv": [
+        "docker",
+        "rm",
+        "35e2df7d336ca7b7668c75283c4b0594f49d714b2705394fefd81a33d62308a2"
+      ],
+      "exit": 0,
+      "removed_id": "35e2df7d336ca7b7668c75283c4b0594f49d714b2705394fefd81a33d62308a2"
+    },
+    {
+      "argv": [
+        "docker",
+        "rm",
+        "75028cc58197afb2272e5b17535d202839c6001b213399abffe6812282cffd05"
+      ],
+      "exit": 0,
+      "removed_id": "75028cc58197afb2272e5b17535d202839c6001b213399abffe6812282cffd05"
+    }
+  ],
+  "temporary_directory": "/private/tmp/earendel-r02-docker-20261015",
+  "temporary_directory_removed": true,
+  "task_label_residual_containers": [],
+  "images_removed": false,
+  "preexisting_resources_modified": false,
+  "all_probe_containers_used_rm": true
+}

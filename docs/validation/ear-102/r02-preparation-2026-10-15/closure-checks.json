@@ -1,0 +1,15 @@
+{
+  "html_next": "EAR-102-R02, separate P2 decision; prepared P1 reused",
+  "deferred_scoping_prompts": 16,
+  "html_unique_ids": true,
+  "local_contract_dossier_links_resolve": true,
+  "app_source_delta_after_build": [],
+  "documentation_generator_delta_only": [
+    "scripts/build-session-hub.py"
+  ],
+  "primary_unrelated_tracked_files_unchanged": 398,
+  "historical_developer_worktree_clean": true,
+  "candidate_not_delivered": true,
+  "temporary_packaging_root_absent": true,
+  "docker_task_label_zero": true
+}

@@ -1,0 +1,14 @@
+{
+  "Contents/Resources/python/lib/python3.12/encodings/__pycache__/__init__.cpython-312.pyc": {
+    "sha256": "58a13d4756cf99ac4d4aab58e41954896a1b69076e7684f46700c6d157b29610",
+    "origin": "unchanged file in pinned CPython archive"
+  },
+  "Contents/Resources/python/lib/python3.12/encodings/__pycache__/aliases.cpython-312.pyc": {
+    "sha256": "640e20a5c812832ae92eb89d769d967cd7a73ac29d36cbc95535c1dfc51b1a2a",
+    "origin": "unchanged file in pinned CPython archive"
+  },
+  "Contents/Resources/python/lib/python3.12/encodings/__pycache__/utf_8.cpython-312.pyc": {
+    "sha256": "81d3eb4d2f6c593100e85baa712616eca085ae7e05ae1dbf4ebac7409c8c8f1b",
+    "origin": "unchanged file in pinned CPython archive"
+  }
+}
