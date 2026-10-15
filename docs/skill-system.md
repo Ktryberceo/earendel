@@ -14,6 +14,10 @@ A professional role groups smaller, testable skills. Frontend engineer, backend 
 | Media manager | Plan content, adapt approved assets to channels, organize deliverables | Complete brief-aligned assets and formats |
 | Media editor | Edit clips/audio and compose titles/overlays | Playable verified media, inspected content and technical properties |
 
+## Fundamental cross-role skill: REA
+
+User requirement2026-10-15: [REA — Reverse Engineer Anything](https://github.com/morluto/rea) must be a fundamental capability of Earendel and its engines. Preserve this as a shared skill/tool layer across Light, Medium and Heavy, rather than a role name or a personal Codex installation. It must analyze selected software/artifacts locally, explain findings with verifiable evidence and support subsequent development. Instructions alone do not supply the executable tools or change model weights. The [technical integration requirement](planning/rea-core-skill.md) records dependencies, a bounded first static JavaScript/Electron increment and acceptance; native/dynamic/other-format requirements remain retained. ROADMAP.md owns EAR-104 priority and activation; no runtime installation or implementation is claimed here.
+
 ## Versioned skill package
 
 Each skill carries activation and exclusion rules, required inputs/defaults, procedure, tools/dependencies/permissions, expected output contract, validation checks, examples and positive/negative/error test fixtures. A SKILL.md can describe the method, with supporting scripts/assets/schemas where needed. The product must enforce permissions and result validation in code; prose is not a security boundary or proof that tools exist.

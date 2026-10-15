@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 bounded developer workflow locally verified
 
+- Record the user-required REA integration as foundational shared skill/tool capability EAR-104, with pinned upstream reference, bounded static-analysis proposal, dependencies and measurable acceptance. Documentation only; current candidate/runtime and EAR-102-R02 priority unchanged. [Requirement](docs/planning/rea-core-skill.md).
+
 - Run the unchanged0.1.22 candidate in a restrictive macOS sandbox: observe native startup/setup-denial UI and local diagnostics, normal quit, unchanged1,725-entry bundle/ZIP and valid signature/staple/Gatekeeper afterward. Full native workflows remain blocked by shared setup/11434 paths; no inference, service changes or delivery. Remove owned expanded app/temporaries; preserve stable0.1.21 and all37 prior archives. [Native evidence](docs/validation/ear-102/r02-native-2026-10-15/README.md).
 
 - Prepare unopened0.1.22 candidate under revised EAR-102-R02 P1: Docker-isolated portable452PASS/64skip, HOST759/759 and extracted-bundle759/759, actual import/resource provenance, signed/notarized Accepted and pre-use integrity. Declare developer prerequisites/candidate status; final native/post-use gates and delivery remain separate. Clean task-owned containers/temp/harness/bundle duplicates; retain one ZIP+SHA, compact evidence and all prior releases/shared services. [Dossier](docs/validation/ear-102/r02-preparation-2026-10-15/README.md).

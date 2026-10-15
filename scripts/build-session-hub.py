@@ -12,7 +12,7 @@ GUIDE = 'https://help.openai.com/en/articles/6654000-best-practices-for-prompt-e
 TITLES = {
     'EAR-102': 'Ruoli UI/UX e media ancora da completare',
     'EAR-102-R02': 'Qualifica del candidato',
-    'EAR-103': 'Hardware e ingegneria', 'EAR-110': 'Progetti e lavori media',
+    'EAR-103': 'Hardware e ingegneria', 'EAR-104': 'REA · skill fondamentale di analisi software', 'EAR-110': 'Progetti e lavori media',
     'EAR-111': 'Montaggio foto e clip in MP4', 'EAR-112': 'Brand kit riutilizzabili',
     'EAR-113': 'Immagini, copertine e caroselli', 'EAR-114': 'Trascrizioni e sottotitoli',
     'EAR-115': 'Editing e mix audio', 'EAR-116': 'Adattamento dei contenuti',
@@ -91,6 +91,8 @@ def prompt(task, scope, mode, checkpoint, source_card=''):
     extra = ''
     if task == 'EAR-102':
         extra = '\nD01/D02/D03 e la pulizia hanno già una chiusura locale. Riusa quelle prove senza riaprire la calibrazione del gioco. Per i ruoli ancora rinviati seleziona un solo risultato UI/UX o media e conserva gli altri requisiti. Il contratto del candidato EAR-102-R01 è completo; per lo stato e le autorizzazioni della qualifica EAR-102-R02 consulta il checkpoint corrente, separato da questo scoping futuro.'
+    elif task == 'EAR-104':
+        extra = '\nREA è un requisito fondamentale accettato per Earendel e i suoi motori: leggi docs/planning/rea-core-skill.md e docs/skill-system.md. Definisci il primo incremento di analisi statica JavaScript/Electron con strumenti locali reali e prove esportabili; verifica versione, dipendenze e compatibilità del runtime. Distingui istruzioni, adattatore MCP/CLI e pesi dei modelli; conserva analisi nativa, dinamica e altri formati per incrementi successivi. Non installare tool o modificare il candidato EAR-102-R02 durante lo scoping.'
     elif task == 'EAR-121':
         extra = '\nPer Tinker usa lo studio EAR-121-A già completato, senza ripeterlo integralmente. Verifica prima che la stabilità EAR-102 richiesta dalla roadmap sia stata raggiunta. Proponi la minima prova Light di identità dei pesi ed export → merge → GGUF → Ollama prima del dataset completo. Verifica fonti ufficiali, costi e licenze correnti. Training a pagamento, upload, account e cambio modello/runtime richiedono un’autorizzazione specifica; fino ad allora consegna il piano ripetibile e le decisioni necessarie.'
     elif task == 'EAR-122':
