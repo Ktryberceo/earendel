@@ -1,0 +1,152 @@
+{
+  "source_store": "/Users/user/.ollama/models",
+  "private_store": "/private/tmp/earendel-r02-vm-20261015/provider/models",
+  "models": [
+    {
+      "model": "qwen3.5:9b",
+      "manifest_sha256": "9cda952e5d8f43bd4ddd3954c82e404e6cc286e04ceb77fa536f9f7113d7b28d",
+      "manifest_relative": "models/manifests/registry.ollama.ai/library/qwen3.5/9b",
+      "blobs": [
+        {
+          "digest": "sha256:be595b49fe22012bd1f5605ec14c7ffa58331783a88a4fd8c22e5fc8ec42cf9f",
+          "bytes": 475,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "be595b49fe22012bd1f5605ec14c7ffa58331783a88a4fd8c22e5fc8ec42cf9f"
+        },
+        {
+          "digest": "sha256:dec52a44569a2a25341c4e4d3fee25846eed4f6f0b936278e3a3c900bb99d37c",
+          "bytes": 6594462816,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "dec52a44569a2a25341c4e4d3fee25846eed4f6f0b936278e3a3c900bb99d37c"
+        },
+        {
+          "digest": "sha256:7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2",
+          "bytes": 11355,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2"
+        },
+        {
+          "digest": "sha256:9371364b27a52acac9d87f88bd93c9db1174d8d6ec57f6888925cdc1788871ff",
+          "bytes": 65,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "9371364b27a52acac9d87f88bd93c9db1174d8d6ec57f6888925cdc1788871ff"
+        },
+        {
+          "digest": "sha256:ff48aba880b8178e0322aedb40a494c8898fa73cafa4b0d330181fc6f0cf1a90",
+          "bytes": 464,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "ff48aba880b8178e0322aedb40a494c8898fa73cafa4b0d330181fc6f0cf1a90"
+        },
+        {
+          "digest": "sha256:2e16a80fe3d77d431d295466415848403c8c266667ee5d7d8991ee445b4e1311",
+          "bytes": 741,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "2e16a80fe3d77d431d295466415848403c8c266667ee5d7d8991ee445b4e1311"
+        },
+        {
+          "digest": "sha256:c97eb11d70b1acdc88af01eef566c1fe4f7fbe93eb1afc06871132f293ff425a",
+          "bytes": 940,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "c97eb11d70b1acdc88af01eef566c1fe4f7fbe93eb1afc06871132f293ff425a"
+        }
+      ]
+    },
+    {
+      "model": "qwen3.8:27b",
+      "manifest_sha256": "22130167c4c20e20c7b71454612966ca8e8171e9b3cc8ab6ce8aa6cbfec79643",
+      "manifest_relative": "models/manifests/registry.ollama.ai/library/qwen3.8/27b",
+      "blobs": [
+        {
+          "digest": "sha256:492b2922d38e553cabc2d319345644ed482874fbf5e5c9e4495cbf8e17b0cf5f",
+          "bytes": 215,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "492b2922d38e553cabc2d319345644ed482874fbf5e5c9e4495cbf8e17b0cf5f"
+        },
+        {
+          "digest": "sha256:ac3714bfdddeca31351f2752bf1a63f266f4df87c0b68c895e44945ca704448e",
+          "bytes": 931146016,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "ac3714bfdddeca31351f2752bf1a63f266f4df87c0b68c895e44945ca704448e"
+        },
+        {
+          "digest": "sha256:f5f1dd8920d417aac2718b0bda3403da274301efdd6760b4f0f4b864ff2ad57d",
+          "bytes": 16810714464,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "f5f1dd8920d417aac2718b0bda3403da274301efdd6760b4f0f4b864ff2ad57d"
+        },
+        {
+          "digest": "sha256:4c6a8e842ef0d8504549facfb03f1273a8d0022991519bc1888522cc1a5517d1",
+          "bytes": 11345,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "4c6a8e842ef0d8504549facfb03f1273a8d0022991519bc1888522cc1a5517d1"
+        },
+        {
+          "digest": "sha256:906ee87bde6cff7bf3c3b1550f55cbbec261e027187fbb9f511f908ffc418334",
+          "bytes": 114,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "906ee87bde6cff7bf3c3b1550f55cbbec261e027187fbb9f511f908ffc418334"
+        }
+      ]
+    },
+    {
+      "model": "qwen3-embedding:4b",
+      "manifest_sha256": "df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907",
+      "manifest_relative": "models/manifests/registry.ollama.ai/library/qwen3-embedding/4b",
+      "blobs": [
+        {
+          "digest": "sha256:2ca34c70bbf2dc85cb69688daf0b423bdc361504ea29d7f5a35c19f739d8ee0d",
+          "bytes": 265,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "2ca34c70bbf2dc85cb69688daf0b423bdc361504ea29d7f5a35c19f739d8ee0d"
+        },
+        {
+          "digest": "sha256:2b0cf8f17b4c723c27303015383c27ec4bf2d8314bb677d05e920dd70bb0f16b",
+          "bytes": 2496703776,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "2b0cf8f17b4c723c27303015383c27ec4bf2d8314bb677d05e920dd70bb0f16b"
+        }
+      ]
+    },
+    {
+      "model": "qwen3-vl:8b",
+      "manifest_sha256": "901cae73216286ea8c5aba8b46d307ff7188f737285ec500c795a12f05225d28",
+      "manifest_relative": "models/manifests/registry.ollama.ai/library/qwen3-vl/8b",
+      "blobs": [
+        {
+          "digest": "sha256:17e666fbe4f4c95d19936e9e4089c50c980df275d2937734edbe2a8e7f02eb40",
+          "bytes": 551,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "17e666fbe4f4c95d19936e9e4089c50c980df275d2937734edbe2a8e7f02eb40"
+        },
+        {
+          "digest": "sha256:ed12a4674d727a74ac4816c906094ea9d3119fbea46ca93288c3ce4ffbe38c55",
+          "bytes": 6140392576,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "ed12a4674d727a74ac4816c906094ea9d3119fbea46ca93288c3ce4ffbe38c55"
+        },
+        {
+          "digest": "sha256:7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2",
+          "bytes": 11355,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2"
+        },
+        {
+          "digest": "sha256:7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2",
+          "bytes": 11355,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2"
+        },
+        {
+          "digest": "sha256:f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2",
+          "bytes": 42,
+          "copy_mode": "APFS cp -c own writable clone",
+          "verified_sha256": "f6417cb1e26962991f8e875a93f3cb0f92bc9b4955e004881251ccbf934a19d2"
+        }
+      ]
+    }
+  ],
+  "heavy_copied": false,
+  "source_store_mutated": false,
+  "copied_logical_bytes": 32973449816,
+  "note": "Only clones written; no model pull or shared Ollama request"
+}

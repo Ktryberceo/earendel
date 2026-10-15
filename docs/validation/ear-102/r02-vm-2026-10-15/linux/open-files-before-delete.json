@@ -1,0 +1,11 @@
+{
+  "argv": [
+    "lsof",
+    "-nP",
+    "+D",
+    "/private/tmp/earendel-r02-vm-20261015/linux"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": ""
+}

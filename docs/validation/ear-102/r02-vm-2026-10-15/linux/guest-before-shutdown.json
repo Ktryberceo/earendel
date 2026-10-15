@@ -1,0 +1,26 @@
+{
+  "at_utc": "2026-10-15T08:38:22.675755+00:00",
+  "argv": [
+    "ssh",
+    "-F",
+    "/dev/null",
+    "-i",
+    "/private/tmp/earendel-r02-vm-20261015/linux/id_ed25519",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=5",
+    "-o",
+    "StrictHostKeyChecking=yes",
+    "-o",
+    "UserKnownHostsFile=/private/tmp/earendel-r02-vm-20261015/linux/known_hosts",
+    "earendel@10.211.55.6",
+    "cloud-init status --format json; ps -eo pid,ppid,comm,args | awk '/[a]pt-get|[d]pkg|[c]loud-init/ {print}'; command -v docker || true; systemctl is-active docker || true; sudo tail -20 /var/log/cloud-init-output.log"
+  ],
+  "exit": 0,
+  "stdout": "{\n  \"boot_status_code\": \"enabled-by-generator\",\n  \"datasource\": \"nocloud\",\n  \"detail\": \"DataSourceNoCloud [seed=/dev/sr0]\",\n  \"errors\": [],\n  \"extended_status\": \"done\",\n  \"init\": {\n    \"errors\": [],\n    \"finished\": 11.13,\n    \"recoverable_errors\": {},\n    \"start\": 9.87\n  },\n  \"init-local\": {\n    \"errors\": [],\n    \"finished\": 8.23,\n    \"recoverable_errors\": {},\n    \"start\": 7.42\n  },\n  \"last_update\": \"Thu, 01 Jan 1970 00:02:49 +0000\",\n  \"modules-config\": {\n    \"errors\": [],\n    \"finished\": 12.57,\n    \"recoverable_errors\": {},\n    \"start\": 12.08\n  },\n  \"modules-final\": {\n    \"errors\": [],\n    \"finished\": 169.46,\n    \"recoverable_errors\": {},\n    \"start\": 20.07\n  },\n  \"recoverable_errors\": {},\n  \"stage\": null,\n  \"status\": \"done\"\n}\n   3008    3007 bash            bash -c cloud-init status --format json; ps -eo pid,ppid,comm,args | awk '/[a]pt-get|[d]pkg|[c]loud-init/ {print}'; command -v docker || true; systemctl is-active docker || true; sudo tail -20 /var/log/cloud-init-output.log\n/usr/bin/docker\nactive\nCreated symlink /etc/systemd/system/multi-user.target.wants/docker.service \u2192 /usr/lib/systemd/system/docker.service.\n\nCreated symlink /etc/systemd/system/sockets.target.wants/docker.socket \u2192 /usr/lib/systemd/system/docker.socket.\n\nProcessing triggers for dbus (1.14.10-4ubuntu4.1) ...\nProcessing triggers for ufw (0.36.2-6) ...\nProcessing triggers for man-db (2.12.0-4build2) ...\n\nRunning kernel seems to be up-to-date.\n\nNo services need to be restarted.\n\nNo containers need to be restarted.\n\nNo user sessions are running outdated binaries.\n\nNo VM guests are running outdated hypervisor (qemu) binaries on this host.\nSynchronizing state of ssh.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.\nExecuting: /usr/lib/systemd/systemd-sysv-install enable ssh\nCreated symlink /etc/systemd/system/sshd.service \u2192 /usr/lib/systemd/system/ssh.service.\nCreated symlink /etc/systemd/system/multi-user.target.wants/ssh.service \u2192 /usr/lib/systemd/system/ssh.service.\nCloud-init v. 26.1-0ubuntu1~24.04.1 finished at Thu, 15 Oct 2026 08:38:08 +0000. Datasource DataSourceNoCloud [seed=/dev/sr0].  Up 169.44 seconds\n",
+  "stderr": "",
+  "scope": "read-only status immediately before authorized normal shutdown"
+}

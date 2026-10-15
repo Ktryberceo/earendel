@@ -1,0 +1,37 @@
+{
+  "owned_vm_uuid": "c4e47136-72fb-43fa-9c4d-decf525c384d",
+  "owned_vm_path": "/Users/user/Parallels/macOS.macvm",
+  "restore_image": "/Users/user/Downloads/UniversalMac_27.0.1_26A434_Restore.ipsw",
+  "ownership": "Initial registered VM inventory empty; this exact restore image downloaded through our assistant, creation timestamp2026-10-15T10:37:18+0200 during task; no personal guest data",
+  "reason": "User selects already-prepared second Mac; this VM no longer needed",
+  "steps": [
+    {
+      "argv": [
+        "stop",
+        "c4e47136-72fb-43fa-9c4d-decf525c384d",
+        "--noforce"
+      ],
+      "exit_code": 255,
+      "stdout": "Stopping the VM...\n",
+      "stderr": "Failed to stop the VM: Unable to complete the operation. This operation cannot be completed because \"macOS\" is in the \"starting\" state.\n"
+    },
+    {
+      "argv": [
+        "stop",
+        "c4e47136-72fb-43fa-9c4d-decf525c384d",
+        "--kill"
+      ],
+      "exit_code": 255,
+      "stdout": "Stopping the VM...\n",
+      "stderr": "Failed to stop the VM: Operation failed. Failed to execute the operation.\n"
+    }
+  ],
+  "state_after_stop": [
+    {
+      "uuid": "c4e47136-72fb-43fa-9c4d-decf525c384d",
+      "status": "stopping",
+      "ip_configured": "-",
+      "name": "macOS"
+    }
+  ]
+}

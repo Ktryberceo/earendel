@@ -1,0 +1,12 @@
+{
+  "iso_sha256": "9b6d3437321df65db7685fb4b69555a3ae34f01f703e124b4fdc401aec51c325",
+  "user": "earendel",
+  "authentication": "ed25519 public key only; no password",
+  "private_key_stored_only": "/private/tmp/earendel-r02-vm-20261015/linux/id_ed25519",
+  "packages": [
+    "openssh-server",
+    "docker.io",
+    "docker-compose-v2"
+  ],
+  "mac": "00:1c:42:6f:92:6a"
+}

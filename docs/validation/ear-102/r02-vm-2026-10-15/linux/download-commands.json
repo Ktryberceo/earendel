@@ -1,0 +1,79 @@
+[
+  {
+    "argv": [
+      "curl",
+      "--fail",
+      "--location",
+      "--retry",
+      "2",
+      "--max-time",
+      "900",
+      "--silent",
+      "--show-error",
+      "--output",
+      "/private/tmp/earendel-r02-vm-20261015/linux/SHA256SUMS",
+      "https://cloud-images.ubuntu.com/noble/current/SHA256SUMS"
+    ],
+    "started_at_utc": "2026-10-15T08:30:20.168123+00:00",
+    "exit": 0,
+    "stderr": "",
+    "bytes": 7381,
+    "sha256": "b61a6497608cdea66f54968d52d3457365b0645ccb2b1371c8f092ecce806183"
+  },
+  {
+    "argv": [
+      "curl",
+      "--fail",
+      "--location",
+      "--retry",
+      "2",
+      "--max-time",
+      "900",
+      "--silent",
+      "--show-error",
+      "--output",
+      "/private/tmp/earendel-r02-vm-20261015/linux/SHA256SUMS.gpg",
+      "https://cloud-images.ubuntu.com/noble/current/SHA256SUMS.gpg"
+    ],
+    "started_at_utc": "2026-10-15T08:30:20.490185+00:00",
+    "exit": 0,
+    "stderr": "",
+    "bytes": 833,
+    "sha256": "1703eef53a392af8f6834716afacc15f74eac14f07aa8d916c1fe5dc219419d1"
+  },
+  {
+    "argv": [
+      "curl",
+      "--fail",
+      "--location",
+      "--retry",
+      "2",
+      "--max-time",
+      "900",
+      "--silent",
+      "--show-error",
+      "--output",
+      "/private/tmp/earendel-r02-vm-20261015/linux/ubuntu-cloudimage-keyring.gpg",
+      "https://cloud-images.ubuntu.com/project/ubuntu-cloudimage-keyring.gpg"
+    ],
+    "started_at_utc": "2026-10-15T08:30:20.751534+00:00",
+    "exit": 22,
+    "stderr": "curl: (22) The requested URL returned error: 404\n"
+  },
+  {
+    "argv": [
+      "curl",
+      "--fail",
+      "--location",
+      "--max-time",
+      "60",
+      "--silent",
+      "--show-error",
+      "--output",
+      "/private/tmp/earendel-r02-vm-20261015/linux/cloudimage-signing-key.asc",
+      "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xD2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"
+    ],
+    "exit": 0,
+    "stderr": ""
+  }
+]

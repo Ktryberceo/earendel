@@ -1,0 +1,30 @@
+{
+  "at_utc": "2026-10-15T08:36:23.271187+00:00",
+  "scope": "own redundant verified source/download/conversion files only; running native HDD and VM preserved",
+  "lsof_exit": 1,
+  "references": [],
+  "removed": [
+    {
+      "path": "/private/tmp/earendel-r02-vm-20261015/linux/ubuntu-arm64.vmdk",
+      "logical_bytes": 1986330624,
+      "allocated_bytes_before": 2000551936
+    },
+    {
+      "path": "/private/tmp/earendel-r02-vm-20261015/linux/working-cloud.img",
+      "logical_bytes": 620233088,
+      "allocated_bytes_before": 637001728
+    },
+    {
+      "path": "/private/tmp/earendel-r02-vm-20261015/linux/noble-server-cloudimg-arm64.img",
+      "logical_bytes": 620224512,
+      "allocated_bytes_before": 621240320
+    }
+  ],
+  "retained": [
+    "native Ubuntu.hdd and descriptor",
+    "VMpvm",
+    "cloud-init ISO until cloud-init complete/detach",
+    "own SSH key/knownhosts",
+    "logs and public provenance"
+  ]
+}

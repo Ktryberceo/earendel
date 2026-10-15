@@ -1,0 +1,14 @@
+{
+  "pid": 21021,
+  "process": "",
+  "owned_open_files": [],
+  "method": "No further signal needed: owned macOS VM app had already exited after asynchronous CLI stop; no shared process signaled",
+  "vm_registry_after": [
+    {
+      "uuid": "c4e47136-72fb-43fa-9c4d-decf525c384d",
+      "status": "stopped",
+      "ip_configured": "-",
+      "name": "macOS"
+    }
+  ]
+}

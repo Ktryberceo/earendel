@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 bounded developer workflow locally verified
 
+- Prepare then remove task-owned Parallels/Linux/private-provider fixtures after user selects an existing second Mac. Supply unchanged0.1.22 candidate for private testing; user confirms startup, exact runtime/native reports still pending. Remove both VMs, restore image, cloned models and tool archives; keep shared services/baseline0.1.21 intact. [Evidence](docs/validation/ear-102/r02-vm-2026-10-15/README.md).
+
 - Record the user-required REA integration as foundational shared skill/tool capability EAR-104, with pinned upstream reference, bounded static-analysis proposal, dependencies and measurable acceptance. Documentation only; current candidate/runtime and EAR-102-R02 priority unchanged. [Requirement](docs/planning/rea-core-skill.md).
 
 - Run the unchanged0.1.22 candidate in a restrictive macOS sandbox: observe native startup/setup-denial UI and local diagnostics, normal quit, unchanged1,725-entry bundle/ZIP and valid signature/staple/Gatekeeper afterward. Full native workflows remain blocked by shared setup/11434 paths; no inference, service changes or delivery. Remove owned expanded app/temporaries; preserve stable0.1.21 and all37 prior archives. [Native evidence](docs/validation/ear-102/r02-native-2026-10-15/README.md).

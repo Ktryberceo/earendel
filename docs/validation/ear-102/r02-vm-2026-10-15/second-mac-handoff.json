@@ -1,0 +1,20 @@
+{
+  "user_selected_existing_second_mac": true,
+  "user_reported": "M4 Pro,128GB RAM,current macOS; Earendel already installed",
+  "hardware_observation": "reported by user, not independently inspected",
+  "candidate_zip": "/Users/user/.codex/worktrees/ear-102-r01-contract/earendel/dist/ear-102-r02-candidate-20261015-p1/Earendel-0.1.22.zip",
+  "zip_bytes": 26069421,
+  "zip_sha256": "de25de9ca03fe58cc1de095a96e762641fc84833efd767a79bba92df168c9d83",
+  "purpose": "private candidate qualification only, not release delivery",
+  "first_native_steps": [
+    "Quit currently running Earendel normally",
+    "Extract exact candidate ZIP in separate test folder, preserve Applications stable",
+    "Launch extracted Earendel.app and observe setup/login/chat",
+    "Report whether chat opens and Arc Light answers; bind further checks to candidate identity"
+  ],
+  "receiving_mac_native_result": "User reports installed and started; launch confirmed by user only, exact running-version/backend binding and native flows pending",
+  "shared_host_services_mutated": false,
+  "rea": "after R02",
+  "user_confirmation_date": "2026-10-15",
+  "next_required_evidence": "Native Quick profile report ZIP after version binding; actual chat rendering and first arithmetic observation; remaining full gate matrix retained"
+}

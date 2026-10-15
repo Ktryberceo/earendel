@@ -1,0 +1,7 @@
+{
+  "zip_sha256": "de25de9ca03fe58cc1de095a96e762641fc84833efd767a79bba92df168c9d83",
+  "source_head": "b14f73e16096223b533f2a6b4015310b6fd1594a",
+  "extracted_app": "/private/tmp/earendel-r02-vm-20261015/candidate/Earendel-0.1.22/Earendel.app",
+  "resources": "/private/tmp/earendel-r02-vm-20261015/candidate/Earendel-0.1.22/Earendel.app/Contents/Resources",
+  "notes": "Exact ZIP extraction for guest transfer/assets; no app source changed; VM guest will extract exact ZIP itself"
+}

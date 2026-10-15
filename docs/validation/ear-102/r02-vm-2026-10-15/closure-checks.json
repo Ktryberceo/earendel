@@ -1,0 +1,14 @@
+{
+  "primary_unrelated_tracked_unchanged": 398,
+  "primary_owned_documents_match": true,
+  "primary_head_unchanged": true,
+  "html_check_both_repositories": true,
+  "local_technical_links_resolve": true,
+  "task": "EAR-102-R02 incomplete; user-confirmed startup on existing second Mac; awaiting native Quick report",
+  "all_task_vms_absent": true,
+  "temporary_root_absent": true,
+  "shared_container_metadata_unchanged": false,
+  "shared_lifecycle_observation": "docker-lifecycle-observation.json; no task update/restart command",
+  "all37_prior_archive_hashes_unchanged": true,
+  "no_qualified_delivery": true
+}

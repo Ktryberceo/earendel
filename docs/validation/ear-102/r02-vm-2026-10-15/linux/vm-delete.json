@@ -1,0 +1,11 @@
+{
+  "argv": [
+    "prlctl",
+    "delete",
+    "2067ea19-ddce-4e91-babe-eb662d03bb59"
+  ],
+  "exit": 0,
+  "stdout": "Removing the VM...\nThe VM has been successfully removed.\n",
+  "stderr": "",
+  "at_utc": "2026-10-15T08:39:59.571521+00:00"
+}

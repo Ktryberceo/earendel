@@ -1,0 +1,15 @@
+{
+  "pid": 12256,
+  "pgid": 12256,
+  "host": "127.0.0.1:11435",
+  "binary": "/Applications/Ollama.app/Contents/Resources/ollama",
+  "binary_sha256": "76535100c7aaf5aa94fe749b1bf0cfe3a702fa0743c7421fed059b783f4969de",
+  "private_model_store": "/private/tmp/earendel-r02-vm-20261015/provider/models",
+  "shared_provider_contacted": false,
+  "global_launchctl_or_config_changed": false,
+  "context": 32768,
+  "model_slots": 2,
+  "profile": "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* (subpath \"/private/tmp/earendel-r02-vm-20261015/provider\"))\n(allow file-write* (literal \"/dev/null\"))\n(deny network-outbound)\n(allow network-outbound (remote ip \"127.0.0.1:*\"))\n",
+  "ready": false,
+  "exit_code": 65
+}

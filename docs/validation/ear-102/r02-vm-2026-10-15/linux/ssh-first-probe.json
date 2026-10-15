@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "ssh",
+    "-F",
+    "/dev/null",
+    "-i",
+    "/private/tmp/earendel-r02-vm-20261015/linux/id_ed25519",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=5",
+    "-o",
+    "StrictHostKeyChecking=accept-new",
+    "-o",
+    "UserKnownHostsFile=/private/tmp/earendel-r02-vm-20261015/linux/known_hosts",
+    "earendel@10.211.55.6",
+    "id; uname -a; cloud-init status --format json"
+  ],
+  "exit": 0,
+  "stdout": "uid=1000(earendel) gid=1000(earendel) groups=1000(earendel),4(adm),27(sudo)\nLinux earendel-r02-linux 6.8.0-142-generic #142-Ubuntu SMP PREEMPT_DYNAMIC Wed Sep  2 14:30:29 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux\n{\n  \"boot_status_code\": \"enabled-by-generator\",\n  \"datasource\": \"nocloud\",\n  \"detail\": \"DataSourceNoCloud [seed=/dev/sr0]\",\n  \"errors\": [],\n  \"extended_status\": \"running\",\n  \"init\": {\n    \"errors\": [],\n    \"finished\": 11.13,\n    \"recoverable_errors\": {},\n    \"start\": 9.87\n  },\n  \"init-local\": {\n    \"errors\": [],\n    \"finished\": 8.23,\n    \"recoverable_errors\": {},\n    \"start\": 7.42\n  },\n  \"last_update\": \"Thu, 01 Jan 1970 00:00:20 +0000\",\n  \"modules-config\": {\n    \"errors\": [],\n    \"finished\": 12.57,\n    \"recoverable_errors\": {},\n    \"start\": 12.08\n  },\n  \"modules-final\": {\n    \"errors\": [],\n    \"finished\": null,\n    \"recoverable_errors\": {},\n    \"start\": 20.07\n  },\n  \"recoverable_errors\": {},\n  \"stage\": \"modules-final\",\n  \"status\": \"running\"\n}\n",
+  "stderr": "Warning: Permanently added '10.211.55.6' (ED25519) to the list of known hosts.\n",
+  "at_utc": "2026-10-15T08:35:47.820533+00:00"
+}

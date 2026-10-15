@@ -1,0 +1,74 @@
+<MigrationReport dyn_lists="">
+ <AppVersion>27.0.3-58680</AppVersion>
+ <OperationInfo dyn_lists="">
+  <Type>vmware2v</Type>
+  <Start>2026-10-15 08:33:08</Start>
+  <End>2026-10-15 08:33:08</End>
+  <Result>0</Result>
+  <VmUuid></VmUuid>
+  <VmName></VmName>
+  <DiskName>ubuntu-arm64.vmdk</DiskName>
+  <Details>Disk conversion.</Details>
+ </OperationInfo>
+ <MigrationSettings dyn_lists="">
+  <Method>disk2vm</Method>
+  <AutologonChoise></AutologonChoise>
+  <IntegrationChoise></IntegrationChoise>
+  <DocsMigrationMode>0</DocsMigrationMode>
+  <BrowserSettingsMigrationMode>0</BrowserSettingsMigrationMode>
+  <Mode></Mode>
+ </MigrationSettings>
+ <MigrationSource dyn_lists="">
+  <OsType>9</OsType>
+  <OsNumber>2314</OsNumber>
+  <Os>Ubuntu 24.04</Os>
+  <AutologonState>0</AutologonState>
+  <UsersCount>0</UsersCount>
+  <AdminsCount>0</AdminsCount>
+  <EmptyPassCount>0</EmptyPassCount>
+  <NeedInstallCd>0</NeedInstallCd>
+  <PowerCablePlugged>0</PowerCablePlugged>
+  <FirewallEnabled>0</FirewallEnabled>
+ </MigrationSource>
+ <SourceHardwareInfo dyn_lists="">
+  <HddCount>0</HddCount>
+  <DvdCount>0</DvdCount>
+ </SourceHardwareInfo>
+</MigrationReport>
+<MigrationReport dyn_lists="">
+ <AppVersion>27.0.3-58680</AppVersion>
+ <OperationInfo dyn_lists="">
+  <Type>vmware2v</Type>
+  <Start>2026-10-15 08:33:43</Start>
+  <End>2026-10-15 08:33:43</End>
+  <Result>0</Result>
+  <VmUuid></VmUuid>
+  <VmName></VmName>
+  <DiskName>ubuntu-arm64.vmdk</DiskName>
+  <Details>Disk conversion.</Details>
+ </OperationInfo>
+ <MigrationSettings dyn_lists="">
+  <Method>disk2vm</Method>
+  <AutologonChoise></AutologonChoise>
+  <IntegrationChoise></IntegrationChoise>
+  <DocsMigrationMode>0</DocsMigrationMode>
+  <BrowserSettingsMigrationMode>0</BrowserSettingsMigrationMode>
+  <Mode></Mode>
+ </MigrationSettings>
+ <MigrationSource dyn_lists="">
+  <OsType>9</OsType>
+  <OsNumber>2314</OsNumber>
+  <Os>Ubuntu 24.04</Os>
+  <AutologonState>0</AutologonState>
+  <UsersCount>0</UsersCount>
+  <AdminsCount>0</AdminsCount>
+  <EmptyPassCount>0</EmptyPassCount>
+  <NeedInstallCd>0</NeedInstallCd>
+  <PowerCablePlugged>0</PowerCablePlugged>
+  <FirewallEnabled>0</FirewallEnabled>
+ </MigrationSource>
+ <SourceHardwareInfo dyn_lists="">
+  <HddCount>0</HddCount>
+  <DvdCount>0</DvdCount>
+ </SourceHardwareInfo>
+</MigrationReport>

@@ -1,0 +1,27 @@
+{
+  "purpose": "Isolated provider capability probe, not EAR-102 generated-software acceptance",
+  "endpoint": "http://127.0.0.1:11435/api/chat",
+  "request_sha256": "c7320bb342bbe6f9d60e5b5829354553c4bd17b617dc6a6c8fc3c0cc84bf0f6d",
+  "model": "qwen3.5:9b",
+  "num_ctx": 32768,
+  "elapsed_s": 11.992,
+  "response": {
+    "model": "qwen3.5:9b",
+    "created_at": "2026-10-15T08:32:41.714386Z",
+    "message": {
+      "role": "assistant",
+      "content": "",
+      "thinking": "Thinking Process:\n\n1.  **"
+    },
+    "done": true,
+    "done_reason": "length",
+    "total_duration": 11973232959,
+    "load_duration": 11470293375,
+    "prompt_eval_count": 15,
+    "prompt_eval_cached_count": 0,
+    "prompt_eval_duration": 304682000,
+    "eval_count": 8,
+    "eval_duration": 193449000
+  },
+  "success": true
+}

@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "ssh",
+    "-F",
+    "/dev/null",
+    "-i",
+    "/private/tmp/earendel-r02-vm-20261015/linux/id_ed25519",
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=5",
+    "-o",
+    "StrictHostKeyChecking=yes",
+    "-o",
+    "UserKnownHostsFile=/private/tmp/earendel-r02-vm-20261015/linux/known_hosts",
+    "earendel@10.211.55.6",
+    "python3 -c 'import json,os,platform;from pathlib import Path;print(json.dumps({\"platform\":platform.platform(),\"architecture\":platform.machine(),\"memtotal\":Path(\"/proc/meminfo\").read_text().splitlines()[0],\"root_df\":os.statvfs(\"/\").f_blocks*os.statvfs(\"/\").f_frsize}))'; findmnt -rn -t prl_fs,virtiofs,9p; df -B1 /; lsblk -J -o NAME,SIZE,TYPE,MOUNTPOINTS"
+  ],
+  "exit": 0,
+  "stdout": "{\"platform\": \"Linux-6.8.0-142-generic-aarch64-with-glibc2.39\", \"architecture\": \"aarch64\", \"memtotal\": \"MemTotal:        3994336 kB\", \"root_df\": 23843045376}\nFilesystem       1B-blocks       Used   Available Use% Mounted on\n/dev/nvme0n1p1 23843045376 1959325696 21866942464   9% /\n{\n   \"blockdevices\": [\n      {\n         \"name\": \"sr0\",\n         \"size\": \"900K\",\n         \"type\": \"rom\",\n         \"mountpoints\": [\n             null\n         ]\n      },{\n         \"name\": \"nvme0n1\",\n         \"size\": \"24G\",\n         \"type\": \"disk\",\n         \"mountpoints\": [\n             null\n         ],\n         \"children\": [\n            {\n               \"name\": \"nvme0n1p1\",\n               \"size\": \"23G\",\n               \"type\": \"part\",\n               \"mountpoints\": [\n                   \"/\"\n               ]\n            },{\n               \"name\": \"nvme0n1p15\",\n               \"size\": \"99M\",\n               \"type\": \"part\",\n               \"mountpoints\": [\n                   \"/boot/efi\"\n               ]\n            },{\n               \"name\": \"nvme0n1p16\",\n               \"size\": \"923M\",\n               \"type\": \"part\",\n               \"mountpoints\": [\n                   \"/boot\"\n               ]\n            }\n         ]\n      }\n   ]\n}\n",
+  "stderr": "",
+  "at_utc": "2026-10-15T08:36:52.338882+00:00"
+}
