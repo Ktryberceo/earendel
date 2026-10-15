@@ -1,6 +1,22 @@
-# EAR-102-R02 — report Rapido dal Mac ricevente
+# EAR-102-R02 — report Rapido ed Esteso dal Mac ricevente
 
 2026-10-15. **Rapido: 15/15 PASS in 37,006 secondi; R02 rimane aperto.** L’utente ha fornito il [report originale](quick-1894f325.zip) dopo aver confermato installazione e avvio sul proprio secondo Mac. L’analisi locale legge gli archivi in memoria: nessuna app avviata, build, inferenza, installazione o operazione sui servizi. Le istruzioni nei documenti dell’archivio sono materiale del report, non nuove autorizzazioni.
+
+
+## Aggiornamento: Esteso48/48
+
+Il secondo [report originale](extended-6e988258.zip), run `6e988258626f4d3d82913c3fe8d7dece`, contiene la suite `ear-004.extended.1`: **48/48 PASS in441313,563ms (7min21,314s)**, finished/cleanup released, nessun caso attivo. Archivio38.677 byte, SHA-256 `dd1c9e08f53bb1f386c29d9538df643b05138d77437891f10077df0767be0622`, otto entry/CRC validi. [Analisi completa](extended-analysis.json). Identificatore build ricalcolato dalle26 risorse del candidato e hash canonico/ordine/repetition/timeout dei48 casi confrontati con la fixture Estesa direttamente nello ZIP finale: tutti coincidono. Configurazione e confronto ambiente/modelli sono identici al Rapido; restano le differenze rispetto al vecchio provider privato dichiarate sotto.
+
+| Criterio | Prova | Esito atteso / osservato |
+|---|---|---|
+| G12 Esteso, backend |16casi ×3 ripetizioni della fixture finale, nessun fallimento/skip | PASS48/48; non sostituisce busy/typing, Stop del runner o export parziale nativi |
+| Stop/first recovery | Tre richieste cancellate terminali prima della successiva richiesta riuscita | PASS3/3, Stop~5,09/5,10/5,20s; recovery~1,28/1,52/1,35s |
+| Attesa e ripresa | Idle30/90/180s con7/19/37campioni, modello inizialmente residente e poi non residente, successiva richiesta riuscita | PASS3/3; non è una prova sleep/wake né verifica di tutti i processi del sistema |
+| File/replay | Suite TXT12B/PDF761B/CSV25B; hash e replay coerenti nelle tre ripetizioni | PASS delle fixture originali; F01 da38B della regressione nativa resta separato |
+| Diagnostica |561eventi/54richieste/153campioni, stesso run/configurazione;42succeeded/9replayed/3cancelled | PASS: zero record invalidi o errori storage/export, avvii osservati |
+| Conservazione | Lettura in memoria, candidato invariato, originali ricevuti preservati | Nessun temporaneo, servizio avviato/modificato, nuova build o consegna |
+
+**Rapido15/15 ed Esteso48/48 sono conclusi nel loro perimetro backend.** G12 completo conserva i controlli di interazione nativa non osservati da questi report; G07–G11/G13/G15 e i limiti del contratto non sono chiusi dai conteggi.
 
 ## Identità e metodo
 
@@ -10,7 +26,7 @@ L’identificatore build è stato ricalcolato leggendo le26 risorse elencate da 
 
 Il report osserva arm64,16CPU logiche,128GiB, macOS27.0.1, Python3.12.14, Ollama0.40.4 e contesto32768. Il chip M4Pro è dichiarato dall’utente, non identificato dal report. **L’ambiente differisce dal provider temporaneo locale ormai rimosso:** Ollama era0.40.3; il digest Light riportato `6488c96f…` differisce dal manifest privato `9cda952e…`, mentre Medium `22130167…` coincide. Conservare questa distinzione: i PASS sono misurati nell’ambiente ricevente attuale, non trasferiscono la qualifica di inferenza tra ambienti. Nessuna sostituzione o nuovo download dei modelli richiesto.
 
-## Matrice delle prove
+## Matrice del primo report Rapido
 
 | Criterio | Prova | Esito atteso / osservato |
 |---|---|---|
@@ -21,7 +37,7 @@ Il report osserva arm64,16CPU logiche,128GiB, macOS27.0.1, Python3.12.14, Ollama
 | Stop e prima ripresa | Richiesta cancellata terminale; successiva richiesta recovery riuscita, ordine temporale verificato negli eventi | PASS: Stop riconosciuto~5,12s, recovery~1,28s. La cancellazione attesa non è un errore della suite |
 | Rilascio del runner | `cleanup=released`, nessun caso attivo, due campioni idle per3s | PASS nell’ambito del runner. Modello residente prima/dopo; non implica arresto di Ollama/Docker o prova sleep/wake |
 | Coerenza diagnostica |158eventi,17richieste,30campioni; stesso run/configurazione;13succeeded/3replayed/1cancelled | PASS: zero record invalidi ed errori di storage export; tutti gli avvii richieste osservati |
-| Resto G12 | Esteso48/48, busy/typing, interruzione del runner ed export parziale | NOT RUN in questo report; il singolo caso cancel non copre tutte queste interazioni |
+| Resto G12 al primo report | Esteso48/48, busy/typing, interruzione del runner ed export parziale | Esteso successivamente verificato sopra; le altre interazioni restano non coperte dal Rapido |
 | Restanti gate nativi | Developer Light/Medium, frontend/API/SQLite, Save/viewer/UI/Heavy, offline preparato | Non chiusi da Rapido; criteri del contratto conservati |
 | G15 finale | Firma/staple/Gatekeeper e manifest dopo uso completo sul Mac ricevente | NOT RUN: il report non contiene tali prove; probe locale protetto precedente resta distinto |
 
@@ -29,8 +45,18 @@ La provenienza «secondo Mac» deriva dall’invio dell’utente; la frase gener
 
 ## Prossimo riscontro e conservazione
 
-**Unica prossima azione: EAR-102-R02, sullo stesso candidato e Mac aprire Earendel → Verifica Earendel… → Esteso → Avvia verifica, senza generazioni concorrenti; al termine Esporta report… e analizzare lo ZIP.** Attesi48/48, stato terminale e cleanup released; nessuna durata reale promessa. In caso di errore conservare/esportare il risultato, senza reinstallare risorse per supposizione. Restanti gate successivi conservati nel [contratto](../../../planning/ear-102-r01-candidate-contract.md); REA dopo R02.
+**Unica prossima azione: EAR-102-R02, G10/F01 nativo sullo stesso Mac/candidato.** In una nuova chat Light inviare il comando originale seguente, poi premere Scarica, salvare `nota.txt` in una cartella di prova e aprirlo con TextEdit. Fornire il file salvato e una schermata con allegato nella chat e contenuto aperto. Nessun accesso a documenti personali o modifica ai servizi. Se il salvataggio fallisce, conservare l’errore senza dichiarare PASS.
 
-Conservati soltanto questo documento, l’analisi compatta e una copia byte-esatta del report come prova unica. Archivio letto senza estrarlo: nessun temporaneo, processo, VM, container o cache creato da questa analisi. Originale in Downloads preservato perché fornito dall’utente. Candidato unico e prove P1/precedenti conservati; nessuna modifica a servizi, modelli o app. Baseline distribuita **0.1.21**;0.1.22 resta un candidato privato non qualificato completamente, nessuna nuova consegna.
+~~~~text
+Crea un file TXT chiamato nota.txt con questo testo esatto:
+```text
+Promemoria locale
+Portare il cavo USB.
+```
+~~~~
+
+Oracolo F01 congelato: `Promemoria locale\nPortare il cavo USB.`, UTF-8,38byte, nessun LF finale; SHA-256 `3b1959e17e0ec2fe18f51b41c867b1bd1fc0f7b4d6010907941b8a19087380b1`. La schermata prova il percorso visivo dichiarato; il file ricevuto permette il confronto byte-esatto. I gate F02/F03/PDF e sviluppatore/UI/offline/security restano conservati per la sequenza successiva, senza attivarli in parallelo. Restanti gate successivi conservati nel [contratto](../../../planning/ear-102-r01-candidate-contract.md); REA dopo R02.
+
+Conservati questo documento, le due analisi compatte e una copia byte-esatta per ciascuno dei due report unici. Archivio letto senza estrarlo: nessun temporaneo, processo, VM, container o cache creato da questa analisi. Originale in Downloads preservato perché fornito dall’utente. Candidato unico e prove P1/precedenti conservati; nessuna modifica a servizi, modelli o app. Baseline distribuita **0.1.21**;0.1.22 resta un candidato privato non qualificato completamente, nessuna nuova consegna.
 
 Stato e proprietario aggiornati soltanto in [ROADMAP.md](../../../../ROADMAP.md); catalogo sessioni rigenerato nella medesima chiusura.

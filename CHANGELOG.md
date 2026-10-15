@@ -2,6 +2,8 @@
 
 ## Unreleased — EAR-102 bounded developer workflow locally verified
 
+- Verify receiving-Mac Extended report48/48 in441.314s, matching Quick environment and final-ZIP build/fixture; three Stop/recovery and30/90/180s idle-recovery cycles pass, cleanup released. Retain native/developer/offline/post-use gates; next native literal TXT Save/viewer check. No service changes/build/delivery or temporary resources. [Evidence](docs/validation/ear-102/r02-receiving-2026-10-15/README.md).
+
 - Inspect user-supplied receiving-Mac Quick report:15/15 PASS in37.006s, Stop/first recovery and cleanup released; bind diagnostic build and fixture to unchanged final0.1.22 ZIP. Record actual runtime/model differences; Extended/native/developer/offline/post-use gates remain open. No build, service operation, temporary resource or delivery. [Evidence](docs/validation/ear-102/r02-receiving-2026-10-15/README.md).
 
 - Prepare then remove task-owned Parallels/Linux/private-provider fixtures after user selects an existing second Mac. Supply unchanged0.1.22 candidate for private testing; user confirms startup, exact runtime/native reports still pending. Remove both VMs, restore image, cloned models and tool archives; keep shared services/baseline0.1.21 intact. [Evidence](docs/validation/ear-102/r02-vm-2026-10-15/README.md).
