@@ -1,0 +1,232 @@
+{
+  "shared_metadata_before": "/earendel-open-webui|976a2241567e53a8894bbbd58e9733ebebd5e6b5b284fe40eac83b2724e80031|running|2026-10-11T13:06:36.539072216Z|1|healthy\n/earendel-postgres|ab3a2d7f708518d60f40681d41691bea8ded4762546338bcc67aec95e637da1d|running|2026-10-11T13:06:28.996342379Z|0|healthy\n/earendel-qdrant|dd37115a4f6f0960dafa0957ddffc15a0938d95759303d018e9d691b89f04c91|running|2026-10-11T13:06:28.994421212Z|0|healthy\n/earendel-searxng|c67646e87c539366c506d142a4b4de027f26657a768d743f81ade79b0ce2c095|running|2026-10-11T13:06:29.017807754Z|0|healthy",
+  "shared_metadata_after": "/earendel-open-webui|976a2241567e53a8894bbbd58e9733ebebd5e6b5b284fe40eac83b2724e80031|running|2026-10-11T13:06:36.539072216Z|1|healthy\n/earendel-postgres|ab3a2d7f708518d60f40681d41691bea8ded4762546338bcc67aec95e637da1d|running|2026-10-11T13:06:28.996342379Z|0|healthy\n/earendel-qdrant|dd37115a4f6f0960dafa0957ddffc15a0938d95759303d018e9d691b89f04c91|running|2026-10-11T13:06:28.994421212Z|0|healthy\n/earendel-searxng|c67646e87c539366c506d142a4b4de027f26657a768d743f81ade79b0ce2c095|running|2026-10-11T13:06:29.017807754Z|0|healthy",
+  "shared_metadata_unchanged": true,
+  "ollama_process_after": "1089 Sun Oct 11 15:06:01 2026     /Applications/Ollama.app/Contents/Resources/ollama",
+  "archive_results": [
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/Earendel-0.1.9.zip",
+      "expected_sha256": "d77ccc645dec24853b13c054c4ef2ca112cc4aed49c9d3af6d82111b02dab5a7",
+      "actual_sha256": "d77ccc645dec24853b13c054c4ef2ca112cc4aed49c9d3af6d82111b02dab5a7",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/Earendel-0.1.8.zip",
+      "expected_sha256": "be5ba135418a7fa0cf084b6a23e49e5fb868c475dc111f7f0d7602e30f20bd7a",
+      "actual_sha256": "be5ba135418a7fa0cf084b6a23e49e5fb868c475dc111f7f0d7602e30f20bd7a",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/Earendel-0.1.10.zip",
+      "expected_sha256": "08fd78b4995da761df3c84921633c39000638f6696961bfb72678b16ef8f7ff2",
+      "actual_sha256": "08fd78b4995da761df3c84921633c39000638f6696961bfb72678b16ef8f7ff2",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-002-closure-final/Earendel-0.1.16.zip",
+      "expected_sha256": "3df27d2d5a02ec751e14f084f747c17d443e33a44b1e5355b2eb2f15f3682393",
+      "actual_sha256": "3df27d2d5a02ec751e14f084f747c17d443e33a44b1e5355b2eb2f15f3682393",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-006-release/Earendel-0.1.20.zip",
+      "expected_sha256": "de4286e78a4bc46a577d2841d88fc94ad6208a33e288b9dc2e1c2275331e7fa6",
+      "actual_sha256": "de4286e78a4bc46a577d2841d88fc94ad6208a33e288b9dc2e1c2275331e7fa6",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-004-dev/Earendel-0.1.17.zip",
+      "expected_sha256": "5ff5da86208909b197baa7c6a347e59e99645da92d67da8137ab547f92943377",
+      "actual_sha256": "5ff5da86208909b197baa7c6a347e59e99645da92d67da8137ab547f92943377",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-003-final-verified/Earendel-0.1.17.zip",
+      "expected_sha256": "62a8b938b55ffd5a52e665d0682f520afaf1c25fa42435d864ba82f5b0417ef2",
+      "actual_sha256": "62a8b938b55ffd5a52e665d0682f520afaf1c25fa42435d864ba82f5b0417ef2",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-101-candidate-20261009-r5/Earendel-0.1.21.zip",
+      "expected_sha256": "775039b67aebb536c0fa3300e5afded592d63e8c8464a9b54c2f66eafe606fa2",
+      "actual_sha256": "775039b67aebb536c0fa3300e5afded592d63e8c8464a9b54c2f66eafe606fa2",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-101-candidate-20261009-r2/Earendel-0.1.21.zip",
+      "expected_sha256": "702de49b2f781672b47705f9ef75f15d168775798edc10908c77dfa8bb192ba5",
+      "actual_sha256": "702de49b2f781672b47705f9ef75f15d168775798edc10908c77dfa8bb192ba5",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-101-candidate-20261009-r3/Earendel-0.1.21.zip",
+      "expected_sha256": "efb462f36781363395cf32b04c7a42cc0d08f68c8efa1cedde85b9a3bed5f1dd",
+      "actual_sha256": "efb462f36781363395cf32b04c7a42cc0d08f68c8efa1cedde85b9a3bed5f1dd",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-101-candidate-20261009-r4/Earendel-0.1.21.zip",
+      "expected_sha256": "d512056b0a3280442f22734ede620c69b852c49a9a86a0e846d72d16e5fc334c",
+      "actual_sha256": "d512056b0a3280442f22734ede620c69b852c49a9a86a0e846d72d16e5fc334c",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-003-dev/Earendel-0.1.17.zip",
+      "expected_sha256": "1368a19b7ae4e82bd94002af51a7633a71aa2c00cc2eb4fba6d37ecd51a48630",
+      "actual_sha256": "1368a19b7ae4e82bd94002af51a7633a71aa2c00cc2eb4fba6d37ecd51a48630",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-002-closure-verified/Earendel-0.1.16.zip",
+      "expected_sha256": "d6eecf5926285156bea8afd6d5436469fef750e5706836b9e5fd05fecf19275b",
+      "actual_sha256": "d6eecf5926285156bea8afd6d5436469fef750e5706836b9e5fd05fecf19275b",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-005-release/Earendel-0.1.19.zip",
+      "expected_sha256": "467ea8b2887518b4789633a0d109999da2ce876d6afeff9d077f13d62172e6bd",
+      "actual_sha256": "467ea8b2887518b4789633a0d109999da2ce876d6afeff9d077f13d62172e6bd",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-101-candidate-20261009/Earendel-0.1.21.zip",
+      "expected_sha256": "d0378ebafbe3f075642ae2c8124db0423b124f7f59165cfa3a4879c9e5931464",
+      "actual_sha256": "d0378ebafbe3f075642ae2c8124db0423b124f7f59165cfa3a4879c9e5931464",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-001/Earendel-0.1.14.zip",
+      "expected_sha256": "4d0cdbd2b7cebf9b0b3cae73213f29583ad9f41bef7451873270efa040ed4baf",
+      "actual_sha256": "4d0cdbd2b7cebf9b0b3cae73213f29583ad9f41bef7451873270efa040ed4baf",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-005-delivery/Earendel-0.1.19.zip",
+      "expected_sha256": "1cf19621e6a612ec73e677c4a518b024dc231f40ee2a5a9ed25bfdfe5fc26c1e",
+      "actual_sha256": "1cf19621e6a612ec73e677c4a518b024dc231f40ee2a5a9ed25bfdfe5fc26c1e",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-006-candidate/Earendel-0.1.20.zip",
+      "expected_sha256": "de4286e78a4bc46a577d2841d88fc94ad6208a33e288b9dc2e1c2275331e7fa6",
+      "actual_sha256": "de4286e78a4bc46a577d2841d88fc94ad6208a33e288b9dc2e1c2275331e7fa6",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-003-dev5/Earendel-0.1.17.zip",
+      "expected_sha256": "73c203119e3b866d3d5df99aa7b5f0f277dcd668d12b83f7131c2e1b99061513",
+      "actual_sha256": "73c203119e3b866d3d5df99aa7b5f0f277dcd668d12b83f7131c2e1b99061513",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-003-dev2/Earendel-0.1.17.zip",
+      "expected_sha256": "259e39529bfa4a74d29b9ffd73fdc28c58520bb070d195d2695680d39e256f7c",
+      "actual_sha256": "259e39529bfa4a74d29b9ffd73fdc28c58520bb070d195d2695680d39e256f7c",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/setup-recovery/Earendel-0.1.13.zip",
+      "expected_sha256": "6aff00e4f6d71504d50e421213726b01dc8f78949cd19fa8fa977b653676ac25",
+      "actual_sha256": "6aff00e4f6d71504d50e421213726b01dc8f78949cd19fa8fa977b653676ac25",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-003-dev3/Earendel-0.1.17.zip",
+      "expected_sha256": "2e6400cd7ad56d3f6e464682ee6562b15741db886379473878d26d61e8f8899a",
+      "actual_sha256": "2e6400cd7ad56d3f6e464682ee6562b15741db886379473878d26d61e8f8899a",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-003-dev4/Earendel-0.1.17.zip",
+      "expected_sha256": "e7ab01838b1f001be6202658137d141982219df1247a137aa93400b09dc92562",
+      "actual_sha256": "e7ab01838b1f001be6202658137d141982219df1247a137aa93400b09dc92562",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-004-final/Earendel-0.1.18.zip",
+      "expected_sha256": "390f16dcfc412b21a1729b8031295bf39d95a1c889c7a715481727b387411eff",
+      "actual_sha256": "390f16dcfc412b21a1729b8031295bf39d95a1c889c7a715481727b387411eff",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/model-readiness/Earendel-0.1.12.zip",
+      "expected_sha256": "6436821f215cb89ff4d4a6e16fed9c48464a78546e8c662235f43b2e31dde6bd",
+      "actual_sha256": "6436821f215cb89ff4d4a6e16fed9c48464a78546e8c662235f43b2e31dde6bd",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-101-candidate-20261009-r8/Earendel-0.1.21.zip",
+      "expected_sha256": "0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24",
+      "actual_sha256": "0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-101-candidate-20261009-r6/Earendel-0.1.21.zip",
+      "expected_sha256": "001174b1c6e5bdba8d9e6cb178e42bc7d4e2f666128222550800d7e543d343c9",
+      "actual_sha256": "001174b1c6e5bdba8d9e6cb178e42bc7d4e2f666128222550800d7e543d343c9",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-101-candidate-20261009-r7/Earendel-0.1.21.zip",
+      "expected_sha256": "d917d555c0a41a811e17090271cab3198b3a6a16b7a6d23209d118d7c48cdbeb",
+      "actual_sha256": "d917d555c0a41a811e17090271cab3198b3a6a16b7a6d23209d118d7c48cdbeb",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-005-candidate/Earendel-0.1.19.zip",
+      "expected_sha256": "a8318b73994e74fee5d281aef151f8e94592c935dec1d1843104cb02102d59ae",
+      "actual_sha256": "a8318b73994e74fee5d281aef151f8e94592c935dec1d1843104cb02102d59ae",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-002-final/Earendel-0.1.15.zip",
+      "expected_sha256": "219c0b9ae66be9b012317845d1d836c0df3aad26d55182c5224427cf444ce4b2",
+      "actual_sha256": "219c0b9ae66be9b012317845d1d836c0df3aad26d55182c5224427cf444ce4b2",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-005-final/Earendel-0.1.19.zip",
+      "expected_sha256": "bc5376317a65792cc169cdc7bd17b90ce14a2247e38e34fcdc76022f1ac099fc",
+      "actual_sha256": "bc5376317a65792cc169cdc7bd17b90ce14a2247e38e34fcdc76022f1ac099fc",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/first-launch/Earendel-0.1.11.zip",
+      "expected_sha256": "1e6203eb70c86923e85743c2fc35b83d209973794ee172d3ba02db9c0c883288",
+      "actual_sha256": "1e6203eb70c86923e85743c2fc35b83d209973794ee172d3ba02db9c0c883288",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-002/Earendel-0.1.15.zip",
+      "expected_sha256": "5c0ab8d319beae471d78209bc806aa23318f39b301ca75ed8b53dcb88e89d5fe",
+      "actual_sha256": "5c0ab8d319beae471d78209bc806aa23318f39b301ca75ed8b53dcb88e89d5fe",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-101-release/Earendel-0.1.21.zip",
+      "expected_sha256": "0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24",
+      "actual_sha256": "0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-003-final/Earendel-0.1.17.zip",
+      "expected_sha256": "3da8db82b43c7a68436e076f414ed1976dc2a4823c2195b62e77015d561fd16e",
+      "actual_sha256": "3da8db82b43c7a68436e076f414ed1976dc2a4823c2195b62e77015d561fd16e",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-001-final/Earendel-0.1.14.zip",
+      "expected_sha256": "24945f76f62205f4673673722eaa38424b46bfceb789f9d3ba76902d47e7f00e",
+      "actual_sha256": "24945f76f62205f4673673722eaa38424b46bfceb789f9d3ba76902d47e7f00e",
+      "match": true
+    },
+    {
+      "path": "/Users/user/Repos/Formray/earendel/dist/ear-004-candidate/Earendel-0.1.18.zip",
+      "expected_sha256": "317182efcf4373ee5d8364097c24a802f0aa3622deba874ea08cc3cf70e5cd2e",
+      "actual_sha256": "317182efcf4373ee5d8364097c24a802f0aa3622deba874ea08cc3cf70e5cd2e",
+      "match": true
+    }
+  ],
+  "all37_archives_unchanged": true,
+  "note": "No service restart/configuration/inference invoked; enforced sandbox denies all network and setup shell. Metadata does not prove every possible data byte unchanged."
+}

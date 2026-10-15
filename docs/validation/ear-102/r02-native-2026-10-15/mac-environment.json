@@ -1,0 +1,13 @@
+{
+  "parallels_cli_exists": true,
+  "new_environment_created": false,
+  "argv": [
+    "/Applications/Parallels Desktop.app/Contents/MacOS/prlctl",
+    "list",
+    "--all",
+    "--json"
+  ],
+  "exit_code": 0,
+  "stdout": "[\n\n]\n",
+  "stderr": ""
+}

@@ -1,0 +1,14 @@
+{
+  "argv": [
+    "sandbox-exec",
+    "-f",
+    "/private/tmp/earendel-r02-native-20261015/native.sb",
+    "/private/tmp/earendel-r02-native-20261015/extracted/Earendel-0.1.22/Earendel.app/Contents/Resources/python/bin/python3.12",
+    "-B",
+    "-c",
+    "owned sandbox capability probe"
+  ],
+  "exit_code": 0,
+  "stdout": "{\"own_write\": true, \"outside_write_denied\": true, \"network_denied\": true, \"setup_shell_denied\": true}\n",
+  "stderr": ""
+}

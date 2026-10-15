@@ -1,0 +1,19 @@
+{
+  "primary_unrelated_tracked_files_unchanged": 398,
+  "primary_head_unchanged": "d9a92db06a1247259ce7e9cfbd0237b0eedc0ada",
+  "primary_owned_documents_match_worktree": [
+    "ROADMAP.md",
+    "scripts/build-session-hub.py",
+    "docs/planning/sessioni-earendel.html",
+    "docs/planning/ear-102-r01-candidate-contract.md"
+  ],
+  "html_generated_and_check_pass_both_repositories": true,
+  "html_unique_ids": true,
+  "local_dossier_contract_links_resolve": true,
+  "app_runtime_delta": [],
+  "candidate_not_delivered": true,
+  "temporary_root_absent": true,
+  "remaining_gate": "EAR-102-R02 full native workflows require separate macOS setup/11434 environment; permission P2 retained",
+  "candidate_zip_retained_only_in_original_worktree_directory": true,
+  "independent_readonly_evidence_review": "One G15 wording corrected: subchecks pass only; formal G15 remains incomplete. No other substantial error found."
+}
