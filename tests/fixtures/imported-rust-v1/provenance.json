@@ -3,7 +3,7 @@
   "source_main_sha256": "b48917d99173b5e1fc08f99c17de343ac24659895bc11330523540b726666fc5",
   "source_campaign": "native-medium-review-trace-reverify/a01f107f unchanged b489 accepted source",
   "sdk_origin": "Current authoritative scripts/developer-support/earendel_macos.rs, excluding its own test module",
-  "sdk_workspace_sha256": "6c1b2d4046a068513d3f09fe59602e0d553a96c9ef2541e33ffe317e27f7918f",
+  "sdk_workspace_sha256": "e3eb26984f665cbe6d7d0cb81937180b20376ed3ac0d338a5cb1b61fed625e28",
   "request_template_sha256": "ae4986105c87b3d12da1323e1c1300f4fc1bc580762b46e5e91a9968cee28731",
   "source_bytes_unchanged": true
 }

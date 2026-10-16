@@ -17,6 +17,7 @@ import unicodedata
 from developer_review import (build_review_messages, review_schema, validate_review,
                               with_reconsideration, RECONSIDERATION_BYTES)
 from runtime_diagnostics import clean_job_progress
+from developer_intent import DEVELOPER_LIMIT_S
 from developer_data import DataError
 from developer_context import (framed_context, decode_context, context_size,
                                CONTEXT_FRAME_INSTRUCTION)
@@ -29,7 +30,7 @@ SOURCE_VERIFICATION_ACTION = ('Return files:[], edits:[]. Preserve every source 
 _STREAM_PROGRESS = ContextVar('developer_stream_progress', default=None)
 
 MAX_ROUNDS = 12
-GENERATION_LIMIT_S = 420
+GENERATION_LIMIT_S = 900
 MAX_PLAN_BYTES = 1024 * 1024
 CONTEXT_BYTES = 27648
 MACOS_API_EXAMPLE_ID = 'earendel_macos.counter.v1'
@@ -1108,7 +1109,7 @@ class DeveloperJob:
         self._completed_check_batches = {}  # Job-local progress observations, never artifact/cache proof.
         self.cancel = asyncio.Event()
         self.started = time.monotonic()
-        self.deadline = self.started + min(contract.get('limit_s', 900), 900)
+        self.deadline = self.started + min(contract.get('limit_s', DEVELOPER_LIMIT_S), DEVELOPER_LIMIT_S)
         self.history, self.feedback = [], []
         self.progress_observer = None
         self._progress = {'phase': 'preparing', 'round': 0, 'round_limit': MAX_ROUNDS,
@@ -1233,6 +1234,23 @@ Color::rgba(f64,f64,f64,f64), components 0..1.
 Key enum Up,Down,Left,Right,W,A,S,D,Space,R,Escape (PartialEq,Clone,Copy).
 earendel_macos::run(title:&str,width:f64,height:f64,state:impl Application+'static)
 ->Result<(),String>. Timer ~60Hz; window resizable; Escape/close ends the loop.
+Screen reading (main display, needs macOS Screen Recording permission):
+earendel_macos::ScreenSampler::start(max_width:usize,max_height:usize,
+interval_seconds:f64)->ScreenSampler captures on a background thread, never
+blocking tick/render; sizes 1..=1024, interval 0.1..=10 s. Store it in state.
+sampler.latest()->Option<Result<ScreenSample,String>> takes the newest result
+(None if nothing new since the previous call); Err text explains a missing
+permission, show it in the window. ScreenSample{width:usize,height:usize,
+pixels:Vec<[u8;3]>} row-major from top-left, RGB 0..=255; get(x,y)->Option<[u8;3]>.
+earendel_macos::capture_screen(max_width,max_height)->Result<ScreenSample,String>
+is the blocking single capture (100-400 ms): never call it from tick or render.
+Put pixel analysis in pure functions over &[[u8;3]] and unit test them with
+synthetic pixels; tests must not start a sampler or capture the screen.
+ScreenSampler is not Clone/Copy/Default/Debug/PartialEq: never derive those on
+a struct holding it. Pattern: field sampler:Option<ScreenSampler> (None in tests);
+main: App{sampler:Some(ScreenSampler::start(160,100,0.5)),..}; in tick:
+match self.sampler.as_ref().and_then(|s| s.latest()) { Some(Ok(sample)) =>
+analyze &sample.pixels, Some(Err(text)) => store text, None => keep values }.
 This immutable prepared tool contains no game logic or application tests.'''}
         if self.prepared_support is not None:
             receipt = self.prepared_support

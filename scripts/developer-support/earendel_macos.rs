@@ -1,4 +1,4 @@
-//! General AppKit canvas for model-written applications, without external crates.
+//! General AppKit canvas and main-display sampling for model-written applications, without external crates.
 //! macOS arm64 only. Main-thread callbacks, top-left coordinates, 60 Hz timer.
 //! Closing the window or pressing Escape stops `run`; no gameplay is supplied.
 //! ABI source: docs/skills/developer-project/macos-rust-reference.md.
@@ -12,7 +12,8 @@ use std::ffi::{c_char, c_void, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 type Id = *mut c_void;
 type Sel = *mut c_void;
@@ -49,6 +50,106 @@ unsafe extern "C" {
 }
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {}
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayCreateImage(display: u32) -> *const c_void;
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+    fn CGImageGetWidth(image: *const c_void) -> usize;
+    fn CGImageGetHeight(image: *const c_void) -> usize;
+    fn CGImageRelease(image: *const c_void);
+    fn CGColorSpaceCreateDeviceRGB() -> *const c_void;
+    fn CGColorSpaceRelease(space: *const c_void);
+    fn CGBitmapContextCreate(data: *mut c_void, width: usize, height: usize, bits: usize,
+                             row_bytes: usize, space: *const c_void, info: u32) -> *const c_void;
+    fn CGContextDrawImage(context: *const c_void, rect: Rect, image: *const c_void);
+    fn CGContextRelease(context: *const c_void);
+}
+
+/// Main display pixels scaled down, row-major from the top-left, RGB 0..=255.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenSample { pub width: usize, pub height: usize, pub pixels: Vec<[u8; 3]> }
+impl ScreenSample {
+    /// Pixel at column x, row y (top-left origin).
+    pub fn get(&self, x: usize, y: usize) -> Option<[u8; 3]> {
+        if x < self.width && y < self.height { self.pixels.get(y * self.width + x).copied() } else { None }
+    }
+}
+
+/// Largest size within max_width x max_height that keeps the display aspect ratio.
+fn sample_size(display_width: usize, display_height: usize, max_width: usize, max_height: usize) -> (usize, usize) {
+    if display_width == 0 || display_height == 0 { return (0, 0); }
+    let scale = (max_width as f64 / display_width as f64).min(max_height as f64 / display_height as f64).min(1.0);
+    (((display_width as f64 * scale).round() as usize).max(1), ((display_height as f64 * scale).round() as usize).max(1))
+}
+
+/// Captures the main display, downscaled to at most max_width x max_height (each 1..=1024).
+/// Costs several milliseconds: call it from tick a few times per second, not every frame.
+/// Without macOS Screen Recording permission it asks once and returns Err.
+pub fn capture_screen(max_width: usize, max_height: usize) -> Result<ScreenSample, String> {
+    if !(1..=1024).contains(&max_width) || !(1..=1024).contains(&max_height) {
+        return Err("Sample size must be between 1 and 1024".into());
+    }
+    unsafe {
+        if !CGPreflightScreenCaptureAccess() {
+            CGRequestScreenCaptureAccess();
+            return Err("Screen Recording permission required: System Settings > Privacy & Security > Screen Recording".into());
+        }
+        let image = CGDisplayCreateImage(CGMainDisplayID());
+        if image.is_null() { return Err("Cannot capture the main display".into()); }
+        let (width, height) = sample_size(CGImageGetWidth(image), CGImageGetHeight(image), max_width, max_height);
+        if width == 0 { CGImageRelease(image); return Err("Main display has no pixels".into()); }
+        let mut buffer = vec![0u8; width * height * 4];
+        let space = CGColorSpaceCreateDeviceRGB();
+        // 8-bit RGBX, alpha ignored (kCGImageAlphaNoneSkipLast).
+        let context = CGBitmapContextCreate(buffer.as_mut_ptr().cast(), width, height, 8, width * 4, space, 5);
+        CGColorSpaceRelease(space);
+        if context.is_null() { CGImageRelease(image); return Err("Cannot create sampling bitmap".into()); }
+        CGContextDrawImage(context, Rect { origin: Point { x: 0.0, y: 0.0 },
+                                           size: Size { width: width as f64, height: height as f64 } }, image);
+        CGContextRelease(context);
+        CGImageRelease(image);
+        let pixels = buffer.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
+        Ok(ScreenSample { width, height, pixels })
+    }
+}
+
+/// Repeats capture_screen on a background thread so tick/render never block.
+/// Dropping the sampler stops the thread after its current capture.
+pub struct ScreenSampler {
+    latest: Arc<Mutex<Option<Result<ScreenSample, String>>>>,
+    stopped: Arc<AtomicBool>,
+}
+impl ScreenSampler {
+    /// Starts sampling every interval_seconds (clamped to 0.1..=10).
+    pub fn start(max_width: usize, max_height: usize, interval_seconds: f64) -> Self {
+        let interval = if interval_seconds.is_finite() { interval_seconds.clamp(0.1, 10.0) } else { 1.0 };
+        let latest = Arc::new(Mutex::new(None));
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (slot, stop) = (Arc::clone(&latest), Arc::clone(&stopped));
+        let spawned = std::thread::Builder::new().name("earendel-screen-sampler".into()).spawn(move || {
+            while !stop.load(Ordering::Acquire) {
+                let result = capture_screen(max_width, max_height);
+                let denied = result.is_err();
+                if let Ok(mut value) = slot.lock() { *value = Some(result); }
+                // Permission errors repeat until granted; re-check slowly.
+                std::thread::sleep(Duration::from_secs_f64(if denied { interval.max(2.0) } else { interval }));
+            }
+        });
+        if let Err(error) = spawned {
+            if let Ok(mut value) = latest.lock() { *value = Some(Err(format!("Cannot start screen sampler: {error}"))); }
+        }
+        Self { latest, stopped }
+    }
+    /// Takes the newest result since the previous call: None if nothing new arrived.
+    pub fn latest(&self) -> Option<Result<ScreenSample, String>> {
+        self.latest.lock().ok().and_then(|mut value| value.take())
+    }
+}
+impl Drop for ScreenSampler {
+    fn drop(&mut self) { self.stopped.store(true, Ordering::Release); }
+}
 
 /// Physical ANSI W/A/S/D/R keys and layout-independent arrows, space, Escape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,4 +422,18 @@ mod tests {
     struct Empty;
     impl Application for Empty { fn render(&mut self, _: &Canvas) {} }
     #[test] fn invalid_dimensions_fail_before_appkit() { assert!(run("Fixture", f64::NAN, 400.0, Empty).is_err()); }
+    #[test] fn sample_size_keeps_aspect_and_bounds() {
+        assert_eq!(sample_size(4112, 2658, 160, 160), (160, 103));
+        assert_eq!(sample_size(100, 50, 400, 400), (100, 50));
+        assert_eq!(sample_size(0, 50, 10, 10), (0, 0));
+    }
+    #[test] fn invalid_sample_size_fails_before_capture() {
+        assert!(capture_screen(0, 10).is_err());
+        assert!(capture_screen(10, 2048).is_err());
+    }
+    #[test] fn sample_get_is_bounded() {
+        let sample = ScreenSample { width: 2, height: 1, pixels: vec![[1, 2, 3], [4, 5, 6]] };
+        assert_eq!(sample.get(1, 0), Some([4, 5, 6]));
+        assert_eq!(sample.get(2, 0), None);
+    }
 }

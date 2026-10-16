@@ -20,6 +20,10 @@ LABELS = {LIGHT: "Arc Light", MEDIUM: "Arc Medium", HEAVY: "Arc Heavy",
           REQUIRED[2]: "Documenti", REQUIRED[3]: "Immagini"}
 # Rounded-up sizes of the current weights, plus a separate working-space reserve.
 SIZES = dict(zip((*REQUIRED, HEAVY), (6.7, 17.8, 2.6, 6.2, 22.7)))
+# Light/Medium default tags are MLX nvfp4 weights. On M1/M2 GPUs Ollama 0.40.x's
+# MLX runner panics or stalls mid-generation, so Earendel installs the GGUF
+# (llama.cpp Metal) weights of the same models under the pinned names.
+SOURCES = {LIGHT: "qwen3.5:9b-q4_K_M", MEDIUM: "qwen3.8:27b-q4_K_M"}
 
 
 def report(phase, message, detail="", percent=None):
@@ -28,8 +32,21 @@ def report(phase, message, detail="", percent=None):
 
 
 def installed():
+    """Installed model names mapped to their weight format (gguf, safetensors)."""
     with urllib.request.urlopen(resident.OLLAMA_URL + "/api/tags", timeout=10) as response:
-        return {item.get("name") for item in json.load(response).get("models", [])}
+        return {item.get("name"): (item.get("details") or {}).get("format")
+                for item in json.load(response).get("models", [])}
+
+
+def current(model, models):
+    return model in models and (model not in SOURCES or models[model] == "gguf")
+
+
+def ollama(path, body, method="POST"):
+    request = urllib.request.Request(resident.OLLAMA_URL + path, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method=method)
+    with urllib.request.urlopen(request, timeout=120) as response:
+        response.read()
 
 
 def pull(model):
@@ -46,7 +63,8 @@ def pull(model):
 
 def _pull(model):
     label = LABELS[model]
-    if model in installed():
+    models = installed()
+    if current(model, models):
         if model == HEAVY:
             heavy_model.write_state("installed")
         report("downloaded", f"Download già completato: {label}.")
@@ -66,9 +84,15 @@ def _pull(model):
                            "libera spazio e premi Riprova. I dati già scaricati vengono riutilizzati.")
     if model == HEAVY:
         heavy_model.write_state("downloading")
+    source = SOURCES.get(model, model)
+    if model in models:
+        # Earendel-pinned name with incompatible MLX weights: replace, never keep both.
+        report("downloading", f"Sostituisco {label} con la versione compatibile…",
+               "I pesi MLX precedenti non sono affidabili su questo Mac.")
+        ollama("/api/delete", {"model": model}, method="DELETE")
     report("downloading", f"Scarico {label}…", "La prima preparazione richiede Internet. Il tempo dipende dalla connessione.")
     request = urllib.request.Request(resident.OLLAMA_URL + "/api/pull",
-        data=json.dumps({"model": model, "stream": True}).encode(),
+        data=json.dumps({"model": source, "stream": True}).encode(),
         headers={"Content-Type": "application/json"})
     success, last = False, 0.0
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -88,7 +112,11 @@ def _pull(model):
                     heavy_model.write_state("downloading", detail=detail, percent=percent)
                 report("downloading", f"Scarico {label}…", detail, percent)
                 last = now
-    if not success or model not in installed():
+    if success and source != model:
+        # Same blobs under the pinned name; the source tag is only an alias.
+        ollama("/api/copy", {"source": source, "destination": model})
+        ollama("/api/delete", {"model": source}, method="DELETE")
+    if not success or not current(model, installed()):
         raise RuntimeError(f"Download di {label} incompleto. Premi Riprova per riprenderlo.")
     if model == HEAVY:
         heavy_model.write_state("installed")

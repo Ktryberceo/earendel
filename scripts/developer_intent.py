@@ -8,7 +8,10 @@ import re
 
 DEVELOPER_ID = 'developer.project'
 DEVELOPER_VERSION = '1.0.0'
-DEVELOPER_LIMIT_S = 900
+# Local 27B models generate ~8-10 tokens/s on an M2 Max: one complete Rust file
+# takes ~7 minutes and each repair round several more. Fifteen minutes allowed
+# only one repair; an hour lets the compile/fix loop actually converge.
+DEVELOPER_LIMIT_S = 3600
 DEVELOPER_INPUT_HELP = ('Indica il progetto da creare o modificare e il runtime '
                         '(Rust, Python o Node). Usa un nome progetto ASCII con lettere, '
                         'numeri, trattini o underscore; Earendel sceglie una workspace locale controllata.')
@@ -46,7 +49,13 @@ _FOLLOW = re.compile(r"^(?:(?:ok|s[iì]|yes|bene|va bene)[,!. ]*)?"
                      r"modific\w*|aggiorn\w*|corregg\w*|ripara\w*|aggiung\w*)\b", re.I)
 _BUILD = re.compile(r'\b(?:compil\w*|build|eseguibile|executable|binario|binary)\b', re.I)
 _LAUNCH = re.compile(r'\b(?:avvia\w*|esegui\w*|lancia\w*|launch|run|start|giocabile|playable)\b', re.I)
-_DESKTOP = re.compile(r'\b(?:metti\w*|salva\w*|esporta\w*|copia\w*|put|save|export|copy)\b'
+# A Rust program the user wants to see is a native window app, even when the
+# request never says "avvia/esegui". Command-line or library requests stay CLI.
+_RUST_VISIBLE = re.compile(r'\b(?:finestr\w*|window\w*|desktop|scrivania|schermo|screen|mostr\w*|'
+                           r'visualizz\w*|contatore|counter|grafic\w*|gui|display|show\w*|disegn\w*|draw\w*|'
+                           r'tempo reale|real[- ]time)\b', re.I)
+_RUST_CLI = re.compile(r'\b(?:riga di comando|command[- ]line|cli|terminale|terminal|librer\w*|library|crate)\b', re.I)
+_DESKTOP = re.compile(r'\b(?:mett\w*|salva\w*|esporta\w*|copia\w*|put|save|export|copy)\b'
                       r'.{0,120}\b(?:desktop|scrivania)\b|'
                       r'\b(?:eseguibile|binario|executable)\b.{0,30}\b(?:sul|su|on|to)\s+(?:the\s+)?(?:desktop|scrivania)\b', re.I)
 _SLUG = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z')
@@ -201,11 +210,13 @@ def _contract(request):
         if re.search(pattern, intent, re.I):
             runtimes.add(runtime)
     runtime = next(iter(runtimes)) if len(runtimes) == 1 else (None if runtimes else 'node' if role == 'frontend' else 'python' if role == 'backend' else None)
+    graphical = runtime == 'rust' and bool(_RUST_VISIBLE.search(intent)) and not _RUST_CLI.search(intent)
     result = {'skill_id': DEVELOPER_ID, 'skill_version': DEVELOPER_VERSION,
               'request': request, 'request_sha256': hashlib.sha256(request.encode('utf-8')).hexdigest(),
               'role': role, 'runtime': runtime, 'project_slug': None,
-              'needs_build': bool(_BUILD.search(intent) or (runtime == 'rust' and re.search(r'\b(?:giocabile|playable)\b', intent, re.I))),
-              'needs_launch': bool(_LAUNCH.search(intent)), 'export_desktop': bool(_DESKTOP.search(intent)),
+              'needs_build': bool(_BUILD.search(intent) or graphical
+                                  or (runtime == 'rust' and re.search(r'\b(?:giocabile|playable)\b', intent, re.I))),
+              'needs_launch': bool(_LAUNCH.search(intent) or graphical), 'export_desktop': bool(_DESKTOP.search(intent)),
               'needs_migration': migration_requested(request),
               'source_readonly': source_verification_requested(request),
               'limit_s': DEVELOPER_LIMIT_S,

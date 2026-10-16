@@ -85,7 +85,7 @@ class DeveloperIntentTests(unittest.TestCase):
             self.assertTrue(result['needs_build'])
             self.assertTrue(result['needs_launch'])
             self.assertTrue(result['export_desktop'])
-            self.assertEqual(result['limit_s'], 900)
+            self.assertEqual(result['limit_s'], 3600)
             self.assertNotIn('skill_error', result)
         semantic = lambda r: {k: v for k, v in r.items() if k not in ('request', 'request_sha256')}
         self.assertEqual(semantic(results[0]), semantic(results[1]))
@@ -190,7 +190,7 @@ class DeveloperIntentTests(unittest.TestCase):
         self.assertEqual(reasoning.attach_decision(turn, body, 100).kind, 'developer')
         self.assertEqual(turn['developer_contract'], result)
         self.assertIsNone(turn['file_contract'])
-        self.assertEqual(turn['limit_s'], 900)
+        self.assertEqual(turn['limit_s'], 3600)
         self.assertFalse(turn['think'])
         prepared = {'user_message': request, 'tool_ids': ['write_file']}
         self.assertEqual(reasoning.apply_request(prepared).kind, 'developer')
@@ -229,7 +229,7 @@ class DeveloperIntentTests(unittest.TestCase):
                 self.assertEqual(result['request'], text)
                 self.assertEqual(result['request_sha256'], hashlib.sha256(text.encode()).hexdigest())
                 self.assertEqual(result['runtime'], 'node')
-                self.assertEqual(result['limit_s'], 900)
+                self.assertEqual(result['limit_s'], 3600)
                 self.assertFalse(result['needs_build'])
                 self.assertFalse(result['needs_launch'])
                 self.assertFalse(result['export_desktop'])
@@ -408,6 +408,25 @@ class DeveloperIntentTests(unittest.TestCase):
         self.assertTrue(result['needs_launch'])
         self.assertTrue(result['export_desktop'])
         self.assertNotIn('prerequisites_available', result)
+
+    def test_visible_rust_software_is_graphical_without_launch_keywords(self):
+        # First real user request that failed: no "avvia/esegui", infinitive "mettere".
+        text = ('allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che '
+                'costruisca un piccola rete neurale per calcolare in tempo reale quanti colori ci sono '
+                'sullo schermo e lo mostri in un contatore semplice RGB')
+        result = self.request(text)
+        self.assertEqual(result['runtime'], 'rust')
+        self.assertNotIn('skill_error', result)
+        self.assertTrue(result['needs_build'])
+        self.assertTrue(result['needs_launch'])
+        self.assertTrue(result['export_desktop'])
+        for text in ('Crea una app Rust con una finestra che mostra un orologio',
+                     'Build a Rust app that shows a counter in a window'):
+            with self.subTest(text=text):
+                self.assertTrue(self.request(text)['needs_launch'])
+        for text in ('Crea un progetto Rust', 'Crea un programma Rust da riga di comando che mostra la versione'):
+            with self.subTest(text=text):
+                self.assertFalse(self.request(text)['needs_launch'])
 
     def test_current_user_precedence_rich_text_and_latest_user(self):
         messages = [{'role': 'user', 'content': SNAKE}]

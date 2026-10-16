@@ -95,7 +95,7 @@ class LargeActualContextTests(unittest.TestCase):
         self.assertIn('anyOf', schema)
         self.assertIn('sqlite_migrate', json.dumps(schema))
         self.assertEqual(jobs.CONTEXT_BYTES, 27648)
-        self.assertEqual(jobs.GENERATION_LIMIT_S, 420)
+        self.assertEqual(jobs.GENERATION_LIMIT_S, 900)
 
     def test_actual_eight_test_errors_can_return_to_repair_without_dropping_source(self):
         independent = json.loads((EVIDENCE / 'independent-python-checks.json').read_text())

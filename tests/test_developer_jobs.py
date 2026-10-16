@@ -153,7 +153,7 @@ class SourceVerificationTests(unittest.IsolatedAsyncioTestCase):
                 schema = plan_schema_for_messages(messages)
                 self.assertEqual(schema['properties']['files']['maxItems'], 0)
                 self.assertIn('sqlite_migrate', schema['properties']['checks']['items']['properties']['profile']['enum'])
-                self.assertLessEqual(timeout, 420)
+                self.assertLessEqual(timeout, 900)
                 return (malicious if len(contexts) == 1 else plan), {}
             job = DeveloperJob(workspace, developer_request({'user_message': request}), 'fixture',
                 generator=generator, reviewer=approving_reviewer, migration_binding=binding)
@@ -233,7 +233,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),
                          'b48917d99173b5e1fc08f99c17de343ac24659895bc11330523540b726666fc5')
         self.assertEqual(hashlib.sha256(sdk.encode()).hexdigest(),
-                         '6c1b2d4046a068513d3f09fe59602e0d553a96c9ef2541e33ffe317e27f7918f')
+                         'e3eb26984f665cbe6d7d0cb81937180b20376ed3ac0d338a5cb1b61fed625e28')
         brief = developer_request({'user_message': (root / 'request-template.txt').read_text().replace(
             '{project_slug}', 'progetto-a225dfa3ee85')})
         with tempfile.TemporaryDirectory() as directory:

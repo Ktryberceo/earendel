@@ -22,6 +22,9 @@ from developer_workspace import Workspace
 CASES = {
     'U01': 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop',
     'U02': '*\n* costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop\n*',
+    'U03': ('allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che costruisca '
+            'un piccola rete neurale per calcolare in tempo reale quanti colori ci sono sullo schermo e lo '
+            'mostri in un contatore semplice RGB'),
 }
 
 
@@ -51,7 +54,7 @@ def record_generation_failure(directory, attempt, error, *, prefix='invalid-'):
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--case', choices=CASES, required=True)
-    parser.add_argument('--model', choices=('qwen3.5:9b', 'qwen3.8:27b'), required=True)
+    parser.add_argument('--model', choices=('qwen3.5:9b', 'qwen3.8:27b', 'qwen3.5:9b-q4_K_M', 'qwen3.8:27b-q4_K_M'), required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--model-default-thinking', action='store_true',
                         help='Explicit single-variable calibration; production default remains unchanged.')

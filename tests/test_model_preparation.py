@@ -28,14 +28,14 @@ class PreparationTests(unittest.TestCase):
             self.assertTrue(resident.dual_residency())
 
     def test_installed_models_are_not_pulled_again(self):
-        with patch.object(prep, 'installed', return_value=set(prep.REQUIRED)), \
+        with patch.object(prep, 'installed', return_value={m: 'gguf' for m in prep.REQUIRED}), \
              patch.object(prep.urllib.request, 'urlopen') as request, \
              contextlib.redirect_stdout(io.StringIO()):
             prep.pull(prep.MEDIUM)
         request.assert_not_called()
 
     def test_download_does_not_start_without_disk_space(self):
-        with patch.object(prep, 'installed', return_value=set()), \
+        with patch.object(prep, 'installed', return_value={}), \
              patch.object(prep.shutil, 'disk_usage') as disk, \
              patch.object(prep.urllib.request, 'urlopen') as request:
             disk.return_value.free = 1
@@ -108,10 +108,18 @@ class PreparationTests(unittest.TestCase):
             def log_message(self, *args): pass
             def do_GET(self):
                 self.send_response(200); self.end_headers()
-                self.wfile.write(json.dumps({'models': [{'name': prep.MEDIUM}] if state['installed'] else []}).encode())
-            def do_POST(self):
-                self.rfile.read(int(self.headers['Content-Length']))
+                self.wfile.write(json.dumps({'models': [{'name': prep.MEDIUM, 'details': {'format': 'gguf'}}]
+                                             if state['installed'] else []}).encode())
+            def do_DELETE(self):
+                state.setdefault('deleted', []).append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
                 self.send_response(200); self.end_headers()
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                self.send_response(200); self.end_headers()
+                if self.path == '/api/copy':
+                    state.setdefault('copies', []).append(body)
+                    return
+                state.setdefault('pulled', []).append(body['model'])
                 state['attempt'] += 1
                 self.wfile.write(b'{"status":"pulling","total":100,"completed":45}\n')
                 if state['attempt'] == 1:
@@ -131,11 +139,41 @@ class PreparationTests(unittest.TestCase):
                 prep.pull(prep.MEDIUM)
                 prep.pull(prep.MEDIUM)
             self.assertEqual(state['attempt'], 2)
+            self.assertEqual(state['pulled'], [prep.SOURCES[prep.MEDIUM]] * 2)
+            self.assertEqual(state['copies'], [{'source': prep.SOURCES[prep.MEDIUM], 'destination': prep.MEDIUM}])
+            self.assertEqual(state['deleted'], [{'model': prep.SOURCES[prep.MEDIUM]}])
             events = [json.loads(line.removeprefix('EARENDEL_MODEL ')) for line in output.getvalue().splitlines()]
             self.assertTrue(any(e['percent'] == 45 for e in events))
             self.assertEqual(events[-1]['phase'], 'downloaded')
         finally:
             server.shutdown(); server.server_close(); worker.join()
+
+    def test_mlx_weights_under_pinned_name_are_replaced_by_gguf(self):
+        calls = []
+        states = [{prep.MEDIUM: 'safetensors'}, {prep.MEDIUM: 'gguf'}]
+        class Pull(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+        def urlopen(request, timeout=None):
+            calls.append((request.get_method(), request.full_url.rsplit('/', 1)[-1], json.loads(request.data)))
+            return Pull(b'{"status":"success"}\n')
+        with patch.object(prep, 'installed', side_effect=states), \
+             patch.object(prep.shutil, 'disk_usage') as disk, \
+             patch.object(prep.urllib.request, 'urlopen', side_effect=urlopen), \
+             contextlib.redirect_stdout(io.StringIO()):
+            disk.return_value.free = 100_000_000_000
+            prep.pull(prep.MEDIUM)
+        source = prep.SOURCES[prep.MEDIUM]
+        self.assertEqual(calls, [('DELETE', 'delete', {'model': prep.MEDIUM}),
+                                 ('POST', 'pull', {'model': source, 'stream': True}),
+                                 ('POST', 'copy', {'source': source, 'destination': prep.MEDIUM}),
+                                 ('DELETE', 'delete', {'model': source})])
+
+    def test_gguf_under_pinned_name_and_unmapped_models_are_current(self):
+        self.assertTrue(prep.current(prep.MEDIUM, {prep.MEDIUM: 'gguf'}))
+        self.assertFalse(prep.current(prep.MEDIUM, {prep.MEDIUM: 'safetensors'}))
+        self.assertTrue(prep.current(prep.HEAVY, {prep.HEAVY: None}))
+        self.assertFalse(prep.current(prep.LIGHT, {}))
 
 
 if __name__ == '__main__':

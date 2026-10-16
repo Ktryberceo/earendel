@@ -9,7 +9,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
-from developer_intent import developer_request, normalize_developer_intent, DEVELOPER_INPUT_HELP
+from developer_intent import developer_request, normalize_developer_intent, DEVELOPER_INPUT_HELP, DEVELOPER_LIMIT_S
 from developer_jobs import DeveloperJob
 from runtime_diagnostics import clean_job_progress
 from rea_intent import rea_request
@@ -472,7 +472,7 @@ def finish_owned(loop, turn, record, identity, chat_id, message_id, done):
 async def run_owned(loop, body, turn, workspace, record, identity):
     turn['developer_started'] = True
     if 'deadline' not in turn:
-        turn['deadline'] = turn.get('started_at', time.monotonic()) + min(turn['developer_contract'].get('limit_s', 900), 900)
+        turn['deadline'] = turn.get('started_at', time.monotonic()) + min(turn['developer_contract'].get('limit_s', DEVELOPER_LIMIT_S), DEVELOPER_LIMIT_S)
     job = None
     async def notify(text):
         support = support_receipt(getattr(job, 'support', None))

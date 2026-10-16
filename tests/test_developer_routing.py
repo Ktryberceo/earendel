@@ -34,8 +34,8 @@ class DeveloperRoutingTests(unittest.TestCase):
                 turn = {}
                 decision = reasoning.attach_decision(turn, body, 100)
                 self.assertEqual(decision.kind, 'developer')
-                self.assertEqual(turn['limit_s'], 900)
-                self.assertEqual(turn['deadline'], 1000)
+                self.assertEqual(turn['limit_s'], 3600)
+                self.assertEqual(turn['deadline'], 3700)
                 self.assertFalse(turn['think'])
                 self.assertIsNone(turn['file_contract'])
                 self.assertEqual(turn['developer_contract'], developer.developer_request(body))
