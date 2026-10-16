@@ -463,7 +463,8 @@ class LargeActualContextTests(unittest.TestCase):
         messages = with_reconsideration(base, material)
         context = decode_context(messages[1]['content'])
         self.assertLessEqual(context_size(messages), jobs.CONTEXT_BYTES)
-        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(messages), 512)
+        # Headroom guard; 256 B after the requirement-coverage sentence in the review prompt.
+        self.assertGreaterEqual(jobs.CONTEXT_BYTES - context_size(messages), 256)
         self.assertEqual({key: context[key] for key in original}, original)
         self.assertEqual(context['reconsideration']['base_review_input_sha256'], material['base_review_input_sha256'])
         for key in ('prior_concern', 'actor_response'):
