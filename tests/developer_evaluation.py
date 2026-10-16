@@ -22,7 +22,7 @@ from developer_tools import ToolLoopJob, chat_turn, TOOLS
 from developer_agents import ExternalAgentJob
 
 CASES = {
-    'S01': 'scrivi un programma in rust che stampa la somma di 2 e 3, con un test unitario della funzione somma',
+    'S01': 'crea un progetto rust: un programma che stampa la somma di 2 e 3, con un test unitario della funzione somma',
     'U01': 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop',
     'U02': '*\n* costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop\n*',
     'U03': ('allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che costruisca '
