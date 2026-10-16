@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import subprocess
 import time
 
 from developer_jobs import MACOS_API_EXAMPLE, MACOS_API_EXAMPLE_ID, apply_plan_changes, generate_review
@@ -80,26 +81,123 @@ Tests: node --test --test-isolation=none <the test files>
 Both must succeed with at least one test.'''
 
 
-def sandbox_profile(workdir, agent_home, readable, model_port=11434):
-    """SBPL for the agent process and every command it runs. Later rules win."""
-    home = str(Path.home())
+def sandbox_profile(workdir, agent_home, readable, model_port):
+    """SBPL for the agent process and every command it runs. Later rules win.
+
+    Network: only the filtering model proxy. No unix sockets (e.g. a Docker
+    socket), no LaunchServices/AppleEvents/pasteboard, so nothing can be handed
+    to an unsandboxed process. Writes: the scratch directory and agent home only.
+    Reads: no file contents or listings under the user's home, /Volumes or other
+    temp directories except the scratch directory, agent home, toolchains and the
+    agent binary; stat metadata stays readable for path resolution.
+    """
+    home = Path.home()
     quote = lambda path: json.dumps(str(Path(path).resolve()))
-    allowed_reads = ' '.join(f'(subpath {quote(p)})' for p in [workdir, agent_home, *readable])
+    reads = [workdir, agent_home, home / '.cargo/bin', home / '.rustup/toolchains', *readable]
+    allowed_reads = ' '.join(f'(subpath {quote(p)})' for p in reads)
     return f'''(version 1)
 (allow default)
 (deny network-outbound)
 (allow network-outbound (remote ip "localhost:{model_port}"))
-(allow network-outbound (remote unix-socket))
+(deny appleevent-send)
+(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd")
+       (global-name-prefix "com.apple.lsd.") (global-name "com.apple.pasteboard.1"))
+(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript")
+       (literal "/usr/bin/pbcopy") (literal "/usr/bin/pbpaste"))
 (deny file-write*)
 (allow file-write* (subpath {quote(workdir)}) (subpath {quote(agent_home)})
-       (subpath "/private/var/folders") (literal "/dev/null") (literal "/dev/tty")
-       (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))
-(deny file-read* (subpath {json.dumps(home)}))
-(allow file-read* {allowed_reads})
+       (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))
+(deny file-read* (subpath {quote(home)}) (subpath "/Volumes") (subpath "/private/var/folders"))
+(allow file-read* {allowed_reads} (literal {quote(home / '.rustup/settings.toml')})
+       (literal {quote(home / '.rustup')}) (literal {quote(home / '.cargo')}))
+(allow file-read-metadata)
 '''
 
 
-def agent_command(name, binary, model, prompt, workdir, agent_home):
+# Model traffic only: inference and the read-only metadata agents need to start.
+# Pull, push, create, copy, delete and blob uploads are refused.
+PROXY_ROUTES = {('GET', '/api/version'), ('GET', '/api/tags'), ('GET', '/api/ps'), ('GET', '/v1/models'),
+                ('POST', '/api/show'), ('POST', '/api/chat'), ('POST', '/v1/chat/completions'),
+                ('POST', '/v1/responses')}
+PROXY_BODY_BYTES = 8 * 1024 * 1024
+
+
+class ModelProxy:
+    """Loopback HTTP proxy to Ollama that admits only PROXY_ROUTES for the pinned model."""
+
+    def __init__(self, model, upstream_port=11434):
+        self.model, self.upstream_port = model, upstream_port
+        self.server, self.port, self.refused = None, None, []
+
+    async def start(self):
+        self.server = await asyncio.start_server(self.handle, '127.0.0.1', 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return self
+
+    async def close(self):
+        if self.server:
+            self.server.close()
+            await self.server.wait_closed()
+
+    def refuse(self, writer, status, reason):
+        self.refused.append(reason)
+        body = json.dumps({'error': 'earendel_proxy_' + reason}).encode()
+        writer.write(f'HTTP/1.1 {status} Refused\r\nContent-Type: application/json\r\n'
+                     f'Content-Length: {len(body)}\r\nConnection: close\r\n\r\n'.encode() + body)
+
+    async def handle(self, reader, writer):
+        upstream = None
+        try:
+            head = await reader.readuntil(b'\r\n\r\n')
+            lines = head.decode('iso-8859-1').split('\r\n')
+            method, target = lines[0].split(' ')[:2]
+            path = target.split('?', 1)[0]
+            headers = {}
+            for line in lines[1:]:
+                if ':' in line:
+                    key, value = line.split(':', 1)
+                    headers[key.strip().lower()] = value.strip()
+            if (method, path) not in PROXY_ROUTES:
+                return self.refuse(writer, 403, 'route')
+            if 'chunked' in headers.get('transfer-encoding', '').lower():
+                return self.refuse(writer, 411, 'chunked_request')
+            length = int(headers.get('content-length', '0') or 0)
+            if length > PROXY_BODY_BYTES:
+                return self.refuse(writer, 413, 'body_size')
+            body = await reader.readexactly(length) if length else b''
+            if method == 'POST':
+                value = json.loads(body or b'{}')
+                if value.get('model', value.get('name')) != self.model:
+                    return self.refuse(writer, 403, 'model')
+            kept = [line for line in lines[1:] if line and line.split(':', 1)[0].strip().lower()
+                    not in ('connection', 'keep-alive', 'proxy-connection', 'host')]
+            request = '\r\n'.join([f'{method} {target} HTTP/1.1', f'Host: 127.0.0.1:{self.upstream_port}',
+                                   *kept, 'Connection: close', '', '']).encode() + body
+            up_reader, upstream = await asyncio.open_connection('127.0.0.1', self.upstream_port)
+            upstream.write(request)
+            await upstream.drain()
+            while chunk := await up_reader.read(65536):
+                writer.write(chunk)
+                await writer.drain()
+        except (ValueError, OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            pass
+        finally:
+            for stream in (upstream, writer):
+                if stream:
+                    stream.close()
+
+
+def remaining_processes(workdir):
+    """PIDs that still hold the scratch directory open (cwd or files), excluding this process."""
+    try:
+        result = subprocess.run(['/usr/sbin/lsof', '-t', '+D', str(workdir)], capture_output=True,
+                                text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [int(pid) for pid in result.stdout.split() if pid.isdigit() and int(pid) != os.getpid()]
+
+
+def agent_command(name, binary, model, prompt, workdir, agent_home, model_port=11434):
     """argv and environment for one headless agent pass; no shell interpolation."""
     agent_home = Path(agent_home)
     env = {'HOME': str(agent_home), 'TMPDIR': str(agent_home / 'tmp') + '/', 'LANG': 'en_US.UTF-8',
@@ -107,7 +205,8 @@ def agent_command(name, binary, model, prompt, workdir, agent_home):
                                     '/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']),
            'NO_COLOR': '1', 'RUSTUP_HOME': str(Path.home() / '.rustup'), 'CARGO_HOME': str(Path.home() / '.cargo')}
     if name == 'codex':
-        env['CODEX_HOME'] = str(agent_home / 'codex')
+        env.update({'CODEX_HOME': str(agent_home / 'codex'), 'CODEX_OSS_PORT': str(model_port),
+                    'CODEX_OSS_BASE_URL': f'http://127.0.0.1:{model_port}/v1'})
         argv = [binary, 'exec', '--oss', '--local-provider', 'ollama', '-m', model,
                 '--dangerously-bypass-approvals-and-sandbox', '--skip-git-repo-check',
                 '--json', '-C', str(workdir), prompt]
@@ -117,14 +216,14 @@ def agent_command(name, binary, model, prompt, workdir, agent_home):
             '$schema': 'https://opencode.ai/config.json', 'autoupdate': False, 'share': 'disabled',
             'permission': {'edit': 'allow', 'bash': 'allow', 'webfetch': 'deny'},
             'provider': {'ollama': {'npm': '@ai-sdk/openai-compatible', 'name': 'Ollama',
-                                    'options': {'baseURL': 'http://127.0.0.1:11434/v1'},
+                                    'options': {'baseURL': f'http://127.0.0.1:{model_port}/v1'},
                                     'models': {model: {'name': model}}}}}))
         env.update({'OPENCODE_CONFIG': str(config), 'OPENCODE_DISABLE_AUTOUPDATE': '1',
                     'OPENCODE_DISABLE_MODELS_FETCH': '1', 'OPENCODE_DISABLE_LSP_DOWNLOAD': '1'})
         argv = [binary, 'run', '--model', 'ollama/' + model, '--format', 'json', '--auto',
                 '--dir', str(workdir), prompt]
     elif name == 'goose':
-        env.update({'GOOSE_PROVIDER': 'ollama', 'GOOSE_MODEL': model, 'OLLAMA_HOST': 'http://127.0.0.1:11434',
+        env.update({'GOOSE_PROVIDER': 'ollama', 'GOOSE_MODEL': model, 'OLLAMA_HOST': f'http://127.0.0.1:{model_port}',
                     'GOOSE_MODE': 'auto', 'GOOSE_DISABLE_KEYRING': '1', 'GOOSE_TELEMETRY_ENABLED': 'false'})
         argv = [binary, 'run', '--no-session', '--with-builtin', 'developer', '--provider', 'ollama',
                 '--model', model, '--output-format', 'json', '-t', prompt]
@@ -210,11 +309,12 @@ class ExternalAgentJob(ToolLoopJob):
         timeout = self.remaining() - CHECK_RESERVE_S
         if timeout <= 60:
             raise TimeoutError('developer_deadline')
-        argv, env = agent_command(self.agent, self.binary, self.model, prompt, self.workdir, self.agent_home)
+        proxy = await ModelProxy(self.model).start()
+        argv, env = agent_command(self.agent, self.binary, self.model, prompt, self.workdir, self.agent_home,
+                                  proxy.port)
         profile = self.agent_home / 'sandbox.sb'
-        readable = [Path(self.binary).parent, Path.home() / '.rustup', Path.home() / '.cargo',
-                    *self.readable]
-        profile.write_text(sandbox_profile(self.workdir, self.agent_home, readable))
+        profile.write_text(sandbox_profile(self.workdir, self.agent_home,
+                                           [Path(self.binary).parent, *self.readable], proxy.port))
         started = time.monotonic()
         process = await asyncio.create_subprocess_exec(
             '/usr/bin/sandbox-exec', '-f', str(profile), *argv, cwd=self.workdir, env=env,
@@ -233,6 +333,16 @@ class ExternalAgentJob(ToolLoopJob):
             stdout, stderr = await process.communicate()
             if not timed_out:
                 raise
+        finally:
+            await proxy.close()
+        # A child that left the process group (setsid) is still sandboxed, but must
+        # not keep changing the scratch directory while the host imports from it.
+        survivors = remaining_processes(self.workdir)
+        for pid in survivors:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         elapsed = time.monotonic() - started
         if self.log_dir:
             for stream, data in (('stdout', stdout), ('stderr', stderr)):
@@ -240,7 +350,8 @@ class ExternalAgentJob(ToolLoopJob):
                 target.write_bytes(data)
                 target.chmod(0o600)
         record = {'pass': index, 'exit_code': process.returncode, 'timed_out': timed_out,
-                  'elapsed_s': round(elapsed, 1), 'stdout_bytes': len(stdout), 'stderr_bytes': len(stderr),
+                  'elapsed_s': round(elapsed, 1), 'killed_survivors': len(survivors),
+                  'proxy_refused': proxy.refused[:20], 'stdout_bytes': len(stdout), 'stderr_bytes': len(stderr),
                   'stdout_tail': stdout[-OUTPUT_TAIL_BYTES:].decode('utf-8', 'replace'),
                   'stderr_tail': stderr[-4096:].decode('utf-8', 'replace')}
         return record
