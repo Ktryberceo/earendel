@@ -19,8 +19,10 @@ from developer_intent import developer_request
 from developer_jobs import DeveloperJob, generate_plan, generate_review
 from developer_workspace import Workspace
 from developer_tools import ToolLoopJob, chat_turn, TOOLS
+from developer_agents import ExternalAgentJob
 
 CASES = {
+    'S01': 'scrivi un programma in rust che stampa la somma di 2 e 3, con un test unitario della funzione somma',
     'U01': 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop',
     'U02': '*\n* costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop\n*',
     'U03': ('allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che costruisca '
@@ -82,20 +84,26 @@ async def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--model-default-thinking', action='store_true',
                         help='Explicit single-variable calibration; production default remains unchanged.')
-    parser.add_argument('--actor', choices=('plan', 'tools'), default='plan',
-                        help='Explicit opt-in: tools runs the prototype tool-call actor (developer_tools.py).')
+    parser.add_argument('--actor', choices=('plan', 'tools', 'codex', 'opencode', 'goose'), default='plan',
+                        help='Explicit opt-in: tools runs the prototype tool-call actor (developer_tools.py); '
+                             'codex/opencode/goose run that external agent (developer_agents.py).')
+    parser.add_argument('--agent-binary', type=Path, help='Pinned external agent executable.')
     parser.add_argument('--resume-from', type=Path,
                         help='Copy sources and actual feedback from a failed owned campaign; no success is inherited.')
     args = parser.parse_args()
-    if args.actor == 'tools' and (args.resume_from or args.model_default_thinking):
-        raise SystemExit('The tool-loop prototype has no resume or thinking calibration.')
+    if args.actor != 'plan' and (args.resume_from or args.model_default_thinking):
+        raise SystemExit('The tool-loop and agent prototypes have no resume or thinking calibration.')
+    agent = args.actor in ('codex', 'opencode', 'goose')
+    if agent and not (args.agent_binary and args.agent_binary.is_file()):
+        raise SystemExit('External agents need --agent-binary.')
     if args.output.exists():
         raise SystemExit('Use a new output directory; previous attempts are preserved.')
     args.output.mkdir(parents=True, mode=0o700)
     manifest = {name: hashlib.sha256((ROOT / 'scripts' / name).read_bytes()).hexdigest()
         for name in ('developer_intent.py', 'developer_jobs.py', 'developer_data.py', 'developer_workspace.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py',
                      'developer-support/earendel_macos.rs')
-        + (('developer_tools.py',) if args.actor == 'tools' else ())}
+        + (('developer_tools.py',) if args.actor != 'plan' else ())
+        + (('developer_agents.py',) if args.actor in ('codex', 'opencode', 'goose') else ())}
     snapshot = args.output / 'source-snapshot'
     snapshot.mkdir(mode=0o700)
     for name in manifest:
@@ -201,7 +209,11 @@ async def main():
         after.chmod(0o600)
         return reply, metrics
     started = time.monotonic()
-    if args.actor == 'tools':
+    if agent:
+        job = ExternalAgentJob(workspace, contract, args.model, args.actor, args.agent_binary,
+                               args.output / 'agent-work', args.output / 'agent-home', notify=notice,
+                               reviewer=reviewer, log_dir=args.output)
+    elif args.actor == 'tools':
         job = ToolLoopJob(workspace, contract, args.model, chat=chat, notify=notice,
                           reviewer=reviewer)
     else:
@@ -224,7 +236,11 @@ async def main():
         transcript.chmod(0o600)
     if payload:
         (args.output / result['name']).write_bytes(payload)
-    evidence = {'case': args.case, 'model': args.model, 'actor': args.actor,
+    agent_binary = ({'path': str(args.agent_binary.resolve()), 'sha256': hashlib.sha256(
+        args.agent_binary.resolve().read_bytes()).hexdigest()} if agent else None)
+    if agent:
+        result['agent_passes'] = job.passes
+    evidence = {'case': args.case, 'model': args.model, 'actor': args.actor, 'agent_binary': agent_binary,
         'request_sha256': contract['request_sha256'],
         'generation_settings': {'think': None if args.model_default_thinking else False,
                                 'temperature': 0, 'num_ctx': 32768,
@@ -241,8 +257,8 @@ async def main():
     target.chmod(0o600)
     print(json.dumps({'ok': result['ok'], 'reason': result.get('reason'), 'rounds':
         len([h for h in result['history'] if h['phase'] == 'generation']),
-        **({key: result.get(key) for key in ('turns', 'finish_attempts', 'tool_counts')}
-           if args.actor == 'tools' else {}), 'evidence': str(target)}), flush=True)
+        **({key: result.get(key) for key in ('turns', 'finish_attempts', 'tool_counts', 'passes', 'agent_seconds')
+            if key in result} if args.actor != 'plan' else {}), 'evidence': str(target)}), flush=True)
 
 
 if __name__ == '__main__':
