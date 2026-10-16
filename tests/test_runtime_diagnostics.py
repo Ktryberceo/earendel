@@ -38,6 +38,23 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.store.directory.stat().st_mode & 0o777, 0o700)
 
+    def test_job_progress_schema_bounds_and_export_privacy(self):
+        unsafe = {'phase':'generation','round':2,'round_limit':12,'output_bytes':64,
+                  'thinking_bytes':24,'last_fragment_age_ms':None,'prompt':'PRIVATE',
+                  'source':'PRIVATE','rounds':9999,'checks_started':True,'checks_failed':-1,
+                  'checks_completed':float('inf'),'phase_elapsed_ms':float('nan')}
+        safe = d.clean_job_progress(unsafe)
+        self.assertEqual(safe, {'phase':'generation','round':2,'round_limit':12,
+                              'output_bytes':64,'thinking_bytes':24,'last_fragment_age_ms':None})
+        self.assertEqual(d.clean_job_progress({'phase':'PRIVATE','round':2}),{})
+        self.store.emit({'event':'step','job_phase':safe.pop('phase'), **safe, 'prompt':'PRIVATE',
+                         'round':9999, 'checks_failed':-1, 'checks_started':True})
+        with zipfile.ZipFile(self.store.export(self.root/'progress.zip')) as archive:
+            events = json.loads(archive.read('events.json'))
+            self.assertNotIn('PRIVATE',json.dumps(events))
+            self.assertEqual(events[0]['job_phase'],'generation')
+            self.assertNotIn('round',events[0]); self.assertNotIn('checks_started',events[0])
+
     def test_age_size_and_idle_rotation(self):
         self.store.emit({'event':'request','request_id':'a'*32})
         self.now += d.AGE + 1

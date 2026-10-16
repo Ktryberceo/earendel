@@ -1,0 +1,104 @@
+{
+  "task": "EAR-104-I01",
+  "date": "2026-10-15",
+  "original_full_suite": "815 tests,1 failure; evidence unchanged, not converted to PASS",
+  "original_targeted": "1 test,worker observation failure; evidence unchanged",
+  "corrected_diagnostic": {
+    "tests_run": 1,
+    "result": "FAIL unchanged worker-observation assertion; worker Stop NOT ATTEMPTED",
+    "duration_seconds": 30.289,
+    "event_count": 189,
+    "inventory_count": 36,
+    "snapshot_count": 36,
+    "inventory_seconds": {
+      "min": 0.247071,
+      "median": 0.3200345,
+      "max": 1.067132
+    },
+    "observations": [
+      "compiler Stop and first resume passed unchanged assertions",
+      "root64885 and compiler64910/64911 have coherent UID/run-token/executable",
+      "snapshot reports descendant64932; immediate kernel identity is None before it could be registered",
+      "no live registered worker rejected by _same observed"
+    ],
+    "limit": "_identity conflates gone and unreadable; the final short-lived child executable was unavailable. Prior external sample established Node children lasting about0.36s. This diagnostic establishes stale discovery and missed observation, not a failed worker cancellation."
+  },
+  "fix": {
+    "scope": "supervisor only; no bundle/UI/other module or test changes",
+    "method": "libproc proc_listchildpids on already verified job parents, bounded32..4096 PID slots and8 ancestry levels; PPID/UID/run-token/executable checks unchanged",
+    "global_ps_discovery": false,
+    "upstream_rea_private_ps_unchanged": true,
+    "sdk_header": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/libproc.h",
+    "sdk_header_sha256": "246d87709fc6b9157ce5cf3c475656ac48e0e1ae8bbdc46cf45acd34294448cd",
+    "signature": "int proc_listchildpids(pid_t ppid, void *buffer, int buffersize); returns PID count; buffersize is bytes",
+    "primary_implementation_reference": "https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.c#L80",
+    "new_dependency": false
+  },
+  "source_qualification": {
+    "command": "EARENDEL_REA_TOOLS_DIR=<private-tools> PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 <build6-bundled-python> -B -m unittest discover -s tests -p test_rea_adapter.py -v",
+    "result": "13/13 PASS",
+    "duration_seconds": 49.39,
+    "python": "build6 bundled Python3.12",
+    "scope": "updated source runtime; this is not a newly qualified sealed app or release",
+    "tests": [
+      "test_literal_import_escape_rejected",
+      "test_manifest_main_escape_rejected",
+      "test_source_mutation_rejected",
+      "test_prompt_injection_is_not_executed",
+      "test_missing_tools_no_fallback_or_download",
+      "test_cancel_before_prepare",
+      "test_invalid_seed_does_not_spawn",
+      "test_kernel_identity_has_run_token",
+      "test_real_static_cli_complete_evidence",
+      "test_real_stop_and_first_resume",
+      "test_real_stop_compiler_and_detached_worker",
+      "test_parent_sandbox_refusal_is_specific_and_cleanup_confirmed",
+      "test_real_output_overflow_fails_without_json_success"
+    ],
+    "stop_test": "original test_real_stop_compiler_and_detached_worker unchanged; live compiler/worker,cancel<=10s,cleanup and immediate first resume all passed",
+    "nested_parent_sandbox": "specific failclosed refusal and confirmed cleanup passed; no fallback introduced"
+  },
+  "hashes": {
+    "adapter": "0250e45ced9036050daaea87a61f378e43c33a86143b45e1fbdf41a21ccfe243",
+    "test_unchanged": "99c4a1d62e93734d758e40329360f1df61f2915878b20c951e2834f9265c0322",
+    "fixture_unchanged": "0e2986e8ec8d9a0d47dcbf612c35441ad547e6805218e8ad70007e34ab812837"
+  },
+  "inference_executed": false,
+  "target_executed": false,
+  "shared_services_touched": false,
+  "remaining_owned_processes": [],
+  "harness_cleanup": [
+    {
+      "path": "/private/tmp/ear104-worker-diagnostic-yvz1109x",
+      "inode": 377315747,
+      "uid": 501,
+      "lsof_exit": 1,
+      "open_file_rows": 0,
+      "removed": true
+    },
+    {
+      "path": "/private/tmp/ear104-worker-diagnostic-light-vigp4yzc",
+      "inode": 377318825,
+      "uid": 501,
+      "lsof_exit": 1,
+      "open_file_rows": 0,
+      "removed": true
+    }
+  ],
+  "diagnostic_archive": {
+    "path": "output/ear-104/native/worker-ownership-diagnostics.tar.gz",
+    "bytes": 251275,
+    "sha256": "760efd0563257317039730c1b62ca8c83821e209b6fbe0dde0ad05419e43f17e",
+    "members": {
+      "initial-instrumentation/diagnose.py": "f0e87c30925effbbb7791d6deb74c8c1f752a1b25bfb316946ecfeb9a7062fc0",
+      "initial-instrumentation/summary.json": "9524bc0b4e50af4b5eace79fd54171d78de2282b2616260aa1116e690213d2c9",
+      "initial-instrumentation/integrity.json": "4e7cfc30fa690b58fe252ed69821d02169266b3244ba391f73833d6a35f728ba",
+      "initial-instrumentation/diagnosis.json": "8857f81f235839f624a835d2781e739d93f7632348a554b064855e161762823a",
+      "initial-instrumentation/events.jsonl.gz": "b8a130c229b4377be37f545b340b86740417b70424a303bc42c3e7064d904a45",
+      "corrected-instrumentation/diagnose.py": "b13e97a48258d3c2082baac708b68837fa084ffccd10913a8a4c8a06279db4bd",
+      "corrected-instrumentation/summary.json": "776bbd147f7893a21dc5c627891671cd50b6e6c1de357e956996128f30611947",
+      "corrected-instrumentation/integrity.json": "f6878542045ea220f30ecb84d2bf6941a0fe16f68e3d38b5ad581f2e6b4ce222",
+      "corrected-instrumentation/events.jsonl.gz": "6531960477585fb301e496c5d8aa26a2a06836291b523d67619beed6059f94a9"
+    }
+  }
+}

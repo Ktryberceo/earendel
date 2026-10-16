@@ -6,6 +6,7 @@ confinement belongs to developer_workspace, not to the model's instructions.
 """
 import asyncio
 import copy
+from contextvars import ContextVar
 import hashlib
 import json
 import math
@@ -15,6 +16,7 @@ import time
 import unicodedata
 from developer_review import (build_review_messages, review_schema, validate_review,
                               with_reconsideration, RECONSIDERATION_BYTES)
+from runtime_diagnostics import clean_job_progress
 from developer_data import DataError
 from developer_context import (framed_context, decode_context, context_size,
                                CONTEXT_FRAME_INSTRUCTION)
@@ -23,6 +25,8 @@ from developer_python_diagnostics import python_traceback_summary
 SOURCE_VERIFICATION_ACTION = ('Return files:[], edits:[]. Preserve every source byte. '
     'Run existing checks/SQL. Report failures or static disagreement; '
     'finish:true requests host verification.')
+
+_STREAM_PROGRESS = ContextVar('developer_stream_progress', default=None)
 
 MAX_ROUNDS = 12
 GENERATION_LIMIT_S = 420
@@ -770,16 +774,36 @@ def plan_schema_for_messages(messages):
 
 
 async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
-                        model_default_thinking=False, response_profile='implement'):
+                        model_default_thinking=False, response_profile='implement', *,
+                        response_schema=None, response_validator=None, structured_presence_penalty=None,
+                        structured_thinking=None):
     """Selected local model; only a complete done:true stream can yield a plan."""
     if type(model_default_thinking) is not bool:
         raise ValueError('invalid_generation_settings')
-    if response_profile not in ('implement', 'review'):
+    if response_profile not in ('implement', 'review', 'structured'):
         raise ValueError('invalid_response_profile')
-    schema = review_schema(PLAN_SCHEMA) if response_profile == 'review' else plan_schema_for_messages(messages)
+    if structured_presence_penalty is not None and (response_profile != 'structured'
+            or type(structured_presence_penalty) not in (int, float)
+            or structured_presence_penalty != 0):
+        raise ValueError('invalid_generation_settings')
+    if structured_thinking is not None and (response_profile != 'structured'
+            or type(structured_thinking) is not bool or structured_thinking is not True):
+        raise ValueError('invalid_generation_settings')
+    if response_profile == 'structured':
+        if not isinstance(response_schema, dict) or not callable(response_validator):
+            raise ValueError('invalid_response_profile')
+        schema = response_schema
+    else:
+        if response_schema is not None or response_validator is not None:
+            raise ValueError('invalid_response_profile')
+        schema = review_schema(PLAN_SCHEMA) if response_profile == 'review' else plan_schema_for_messages(messages)
+    options = {'temperature': 0, 'num_ctx': 32768}
+    if structured_presence_penalty is not None:
+        options['presence_penalty'] = 0
     request = json.dumps({'model': model, 'messages': messages, 'format': schema,
-        'stream': True, 'think': None if model_default_thinking else False,
-        'options': {'temperature': 0, 'num_ctx': 32768}}, ensure_ascii=False).encode()
+        'stream': True, 'think': (structured_thinking if structured_thinking is not None
+                                else None if model_default_thinking else False),
+        'options': options}, ensure_ascii=False).encode()
     writer = None
     started = time.monotonic()
     metrics = {'firstcontent_ms': None, 'lastcontent_ms': None,
@@ -829,6 +853,9 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
             content.append(fragment)
         metrics['thinkingbytes'] += len(thinking_bytes)
         thought_hash.update(thinking_bytes)
+        observer = _STREAM_PROGRESS.get()
+        if observer and (fragment_bytes or thinking_bytes):
+            observer({'outputbytes': metrics['outputbytes'], 'thinkingbytes': metrics['thinkingbytes']})
         if response['done']:
             final = response
 
@@ -878,6 +905,13 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
                 value = json.loads(''.join(content))
             except (ValueError, UnicodeError, RecursionError):
                 raise _invalid_plan('$', 'invalid_json') from None
+            if response_profile == 'structured':
+                try:
+                    validated = response_validator(value)
+                except ValueError as error:
+                    error.response_value = value
+                    raise
+                return validated, snapshot()
             branches = schema.get('anyOf', [schema])
             migration_allowed = any('sqlite_migrate' in branch['properties']['checks']['items']['properties']['profile']['enum']
                                     for branch in branches)
@@ -907,6 +941,15 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
                     await writer.wait_closed()
             except (OSError, TimeoutError):
                 pass
+
+
+async def generate_structured(model, messages, schema, validator, timeout=GENERATION_LIMIT_S, port=11434, *,
+                              presence_penalty=None, thinking=None):
+    """Shared local stream/limits; capability schema confers no developer actions."""
+    return await generate_plan(model, messages, timeout=timeout, port=port,
+                               response_profile='structured', response_schema=schema,
+                               response_validator=validator, structured_presence_penalty=presence_penalty,
+                               structured_thinking=thinking)
 
 
 async def generate_review(model, messages, timeout=GENERATION_LIMIT_S, port=11434):
@@ -1067,6 +1110,14 @@ class DeveloperJob:
         self.started = time.monotonic()
         self.deadline = self.started + min(contract.get('limit_s', 900), 900)
         self.history, self.feedback = [], []
+        self.progress_observer = None
+        self._progress = {'phase': 'preparing', 'round': 0, 'round_limit': MAX_ROUNDS,
+                          'output_bytes': 0, 'thinking_bytes': 0, 'checks_started': 0,
+                          'checks_completed': 0, 'checks_passed': 0, 'checks_failed': 0}
+        self._phase_at = self._last_event = self.started
+        self._last_fragment = None
+        self._progress_emitted_at = None
+        self._stream_previous = {'outputbytes': 0, 'thinkingbytes': 0}
         self._host_context_prerequisites = None
         self.support = None
         # Only the authenticated host receipt resolver supplies this argument.
@@ -1206,6 +1257,42 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 self.workspace.write_file(definition['path'], payload)
         self.support = definition
 
+    def progress_snapshot(self, now=None):
+        now = time.monotonic() if now is None else now
+        age = lambda when: min(3600000, max(0, int((now - when) * 1000)))
+        return clean_job_progress({**self._progress, 'phase_elapsed_ms': age(self._phase_at),
+            'last_event_age_ms': age(self._last_event),
+            'last_fragment_age_ms': None if self._last_fragment is None else age(self._last_fragment)})
+
+    def progress_event(self, phase=None, *, force=True, **counts):
+        now = time.monotonic()
+        if phase is not None:
+            self._progress['phase'] = phase
+            self._phase_at = now
+        self._progress.update(counts)
+        self._last_event = now
+        if (self.progress_observer and (force or self._progress_emitted_at is None
+                or now - self._progress_emitted_at >= 1)):
+            # Observability is never allowed to change generation/check outcomes.
+            try:
+                self.progress_observer(self.progress_snapshot(now))
+            except Exception:
+                pass
+            self._progress_emitted_at = now
+
+    def stream_progress(self, value):
+        changed = False
+        for source, target in (('outputbytes', 'output_bytes'), ('thinkingbytes', 'thinking_bytes')):
+            current = value.get(source)
+            if type(current) is int and self._stream_previous[source] <= current <= MAX_PLAN_BYTES:
+                delta = current - self._stream_previous[source]
+                self._progress[target] += delta
+                self._stream_previous[source] = current
+                changed = changed or delta > 0
+        if changed:
+            self._last_fragment = time.monotonic()
+            self.progress_event(force=False)
+
     async def phase(self, value):
         if self.notify:
             await self.notify(value)
@@ -1315,6 +1402,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
         if remaining <= 1:
             raise TimeoutError('developer_deadline')
         generation_timeout = min(GENERATION_LIMIT_S, remaining - 1)
+        self._stream_previous = {'outputbytes': 0, 'thinkingbytes': 0}
+        token = _STREAM_PROGRESS.set(self.stream_progress)
         try:
             async with asyncio.timeout(remaining):
                 result = await generator(self.model, messages, timeout=generation_timeout)
@@ -1324,6 +1413,9 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 limited.metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))
                 raise limited from error
             raise
+        finally:
+            _STREAM_PROGRESS.reset(token)
+            self.progress_event(force=True)
         self.remaining()
         return result
 
@@ -1335,6 +1427,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     if reconsideration is not None else base_messages)
         input_identity = self.review_identity(messages)
         self.review_status = 'pending'
+        self.progress_event('review')
         await self.phase('Progetto: eseguo una review statica del comportamento.')
         plan, metrics = await self.generation(self.reviewer, messages)
         verdict = validate_review(plan, validator=validate_plan)
@@ -1740,6 +1833,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
             for step in range(1, MAX_ROUNDS + 1):
                 self.remaining()
                 self.close_migration()
+                self.progress_event('generation', round=step)
                 await self.phase('Progetto: genero le modifiche.' if step == 1 else 'Progetto: correggo e verifico.')
                 try:
                     plan, metrics = await self.generation(self.generator, self.context())
@@ -1793,6 +1887,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     continue
                 self.feedback = []
                 self.current_review()  # A changed path/byte/request/SDK invalidates the previous report.
+                self.progress_event('check')
                 await self.phase('Progetto: eseguo build e test.')
                 # Run SQL once, last, against the final source snapshot. Caller
                 # checks cannot select a different SQL file or data identity.
@@ -1805,11 +1900,15 @@ This immutable prepared tool contains no game logic or application tests.'''}
                         continue
                     checked.add(identity)
                     remaining = self.remaining()
+                    self.progress_event(checks_started=self._progress['checks_started'] + 1)
                     result = await self.check(check, remaining)
                     output = str(result.get('stdout', '')) + str(result.get('stderr', ''))
                     if (check['profile'].endswith('_test') and result.get('ok')
                             and re.search(r'(?:running 0 tests|Ran 0 tests|# tests 0)', output)):
                         result = {**result, 'ok': False, 'reason': 'no_tests_executed'}
+                    self.progress_event(checks_completed=self._progress['checks_completed'] + 1,
+                        **{('checks_passed' if result.get('ok') else 'checks_failed'):
+                            self._progress['checks_passed' if result.get('ok') else 'checks_failed'] + 1})
                     self.feedback.append({'profile': check['profile'], 'path': check['path'], **result})
                     self.history.append({'step': step, 'phase': 'check', 'profile': check['profile'],
                                          'path': check['path'], **result})
@@ -1841,6 +1940,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     self.remaining()
                     if self.contract['runtime'] == 'rust' and self.contract.get('needs_launch'):
                         self.workspace.package_app()
+                    self.progress_event('export')
                     await self.phase('Progetto: verifico gli artefatti.')
                     self.remaining()
                     if self.current_review() is None:

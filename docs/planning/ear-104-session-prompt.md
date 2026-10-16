@@ -1,3 +1,5 @@
+> Fotografia storica dello scoping, concluso2026-10-15. EAR-104-I01 è già attivo e il loop autonomo con successiva consegna qualificata è autorizzato2026-10-16; valgono stato e confini correnti di [ROADMAP.md](../../ROADMAP.md). Questo testo conserva il prompt originale e le restrizioni dell’epoca: non usarlo per riattivare I01, ripetere lo scoping o negare autorizzazioni successive.
+
 Avvia soltanto EAR-104: definisci il primo incremento concreto per integrare REA come capacità fondamentale comune di Earendel e dei suoi motori. Questa sessione consegna il contratto tecnico pronto per implementazione.
 
 ### Istruzioni

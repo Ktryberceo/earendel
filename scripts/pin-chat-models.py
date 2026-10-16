@@ -263,16 +263,17 @@ def budget_source():
     contract = Path(__file__).with_name("file_contract.py").read_text(encoding="utf-8")
     contract = "\n".join(line for line in contract.split("\n") if not line.startswith(("from frontend_prototype import ", 'from developer_intent import ')))
     calculator = CALCULATOR_PATH.read_text(encoding="utf-8")
+    rea = Path(__file__).with_name('rea_intent.py').read_text(encoding='utf-8')
     reasoning = REASONING_PATH.read_text(encoding="utf-8")
     budget = BUDGET_PATH.read_text(encoding="utf-8")
     budget = budget.replace("CHAT_NUM_CTX = 32768", f"CHAT_NUM_CTX = {CHAT_NUM_CTX}", 1)
     reasoning = reasoning.replace("from calculator import answer_matches, extract\n", "", 1)
     reasoning = reasoning.replace("from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n", "", 1)
-    reasoning = '\n'.join(line for line in reasoning.split('\n') if not line.startswith('from developer_intent import '))
+    reasoning = '\n'.join(line for line in reasoning.split('\n') if not line.startswith(('from developer_intent import ', 'from rea_intent import ')))
     budget = budget.replace("from reasoning import _text_of, apply_request, choose\n", "", 1)
     budget = budget.replace("from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE\n", "", 1)
     budget = "\n".join(line for line in budget.split("\n") if not line.startswith(("from file_contract import ", "from frontend_prototype import ", 'from developer_intent import ')))
-    return developer + '\n' + frontend + "\n" + contract + "\n" + calculator + "\n" + reasoning + "\n" + budget
+    return developer + '\n' + rea + '\n' + frontend + "\n" + contract + "\n" + calculator + "\n" + reasoning + "\n" + budget
 
 
 def ensure_budget_filter(token):

@@ -11,6 +11,17 @@ from pathlib import Path
 
 from developer_intent import developer_request, normalize_developer_intent, DEVELOPER_INPUT_HELP
 from developer_jobs import DeveloperJob
+from runtime_diagnostics import clean_job_progress
+from rea_intent import rea_request
+
+
+def project_request(body):
+    """Pure capability selection; a REA request never grants developer actions."""
+    return rea_request(body) or developer_request(body)
+
+
+def is_rea(contract):
+    return isinstance(contract, dict) and contract.get("skill_id") == "rea.static.feature"
 
 ADMISSION = asyncio.Lock()
 SOURCE_FINALIZATION_SECONDS = 10
@@ -18,6 +29,32 @@ SOURCE_FINALIZATION_SECONDS = 10
 
 async def stop_owned(turn):
     job = turn.get('developer_job')
+    if turn.get('rea_cleanup_blocked'):
+        if job is None:
+            return False
+        try:
+            async with asyncio.timeout(10):
+                await job.close()
+            if not job.cleanup_ok:
+                return False
+            turn['rea_cleanup_blocked'] = False
+            path = turn.get('rea_record_path')
+            if path:
+                value = json.loads(Path(path).read_bytes())
+                value['cleanup_unconfirmed'] = False
+                private_write(Path(path), value)
+            loop = turn.get('rea_loop')
+            if loop is None:
+                return False
+            turn['task'] = asyncio.current_task()
+            await finish_lifecycle(loop, turn, True)
+            if loop.ACTIVE.get(turn['message_id']) is turn:
+                loop.ACTIVE.pop(turn['message_id'], None)
+            return bool(turn.get('stop_ok'))
+        except (OSError, ValueError, TimeoutError):
+            turn['rea_cleanup_blocked'] = True
+            return False
+
     if job:
         job.cancel.set()
     task = turn.get('task')
@@ -99,6 +136,10 @@ def job_receipt(turn, identity, state, **extra):
                                              'user_message_sha256', 'user_parent_id')
                 if key in binding}, **extra}
     job = turn.get('developer_job')
+    snapshot = getattr(job, 'progress_snapshot', None)
+    progress = clean_job_progress(snapshot()) if callable(snapshot) else {}
+    if progress:
+        value['progress'] = progress
     support = support_receipt(getattr(job, 'support', None)) or support_receipt(turn.get('developer_host_support'))
     if support:
         value['host_support'] = support
@@ -381,7 +422,9 @@ async def finish_lifecycle(loop, turn, clean=True):
     turn['developer_cleanup'] = True
     turn['stop_ok'] = False
     try:
-        if turn.get('developer_activity_required') or turn.get('cancelled'):
+        if turn.get('rea_cleanup_blocked') and not clean:
+            released = False
+        elif turn.get('developer_activity_required') or turn.get('cancelled'):
             released = await release_activity(loop, turn)
         else:
             # Rejected admission and ordinary-chat fallback never advertised a
@@ -405,7 +448,7 @@ def finish_owned(loop, turn, record, identity, chat_id, message_id, done):
     """A cancelled coroutine may never enter run_owned's try/finally."""
     def settled():
         loop.trace_finish(turn)
-        if loop.ACTIVE.get(message_id) is turn:
+        if loop.ACTIVE.get(message_id) is turn and not turn.get('rea_cleanup_blocked'):
             loop.ACTIVE.pop(message_id, None)
     if done.cancelled() and not turn.get('developer_started'):
         record_failure(record, job_receipt(turn, identity, 'cancelled'))
@@ -446,6 +489,13 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         if hasattr(job, 'deadline'):
             job.deadline = min(job.deadline, turn['deadline'])
         turn['developer_job'] = job
+        def observe_progress(value):
+            trace = turn.get('diagnostics')
+            safe = clean_job_progress(value)
+            if trace and safe:
+                phase = safe.pop('phase')
+                trace.emit('step', job_phase=phase, **safe)
+        job.progress_observer = observe_progress
         publication_remaining(turn)
         await event(loop, turn, 'Verifico gli strumenti e lo spazio del progetto.')
         admission = await workspace.admission()
@@ -578,7 +628,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
 
 
 async def dispatch(loop, writer, body, headers, trace):
-    initial = developer_request(body)
+    initial = project_request(body)
     direct = body.get('user_message')
     followup = (isinstance(direct, dict) and body.get('chat_id') and direct.get('parentId')
                 and project_continuation(str(direct.get('content') or '')))
@@ -611,7 +661,7 @@ async def dispatch(loop, writer, body, headers, trace):
         body = await active_context(loop, body, headers)
         if turn.get('cancelled'):
             raise asyncio.CancelledError()
-        if developer_request(body) is None:
+        if project_request(body) is None:
             return False
         async with ADMISSION:
             if turn.get('cancelled'):
@@ -630,11 +680,13 @@ async def dispatch(loop, writer, body, headers, trace):
 
 async def _dispatch(loop, writer, body, headers, trace, claimed=None):
     """Return False for ordinary chat; fail closed before developer host effects."""
-    contract = developer_request(body)
+    contract = project_request(body)
     if contract is None:
         return False
     if contract.get('skill_error'):
-        writer.write(loop.reply(400, json.dumps({'detail': DEVELOPER_INPUT_HELP})))
+        detail = (contract.get('help') or 'Seleziona il progetto in Progetti locali e indica la caratteristica dopo i due punti.'
+                  if is_rea(contract) else DEVELOPER_INPUT_HELP)
+        writer.write(loop.reply(400, json.dumps({'reason': contract['skill_error'], 'detail': detail})))
         await writer.drain()
         return True
     auth = loop.auth_from(headers)
@@ -711,6 +763,20 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
     if records.is_symlink():
         raise ValueError('unsafe_job_directory')
     records.mkdir(mode=0o700, exist_ok=True)
+    if is_rea(contract):
+        # A failed ownership cleanup survives backend restart. Never admit a new
+        # analysis merely because its former coroutine/CLI disappeared.
+        for stale in records.glob('*.json'):
+            if stale.is_symlink():
+                raise ValueError('unsafe_job_record')
+            if stale.stat().st_size > 1024 * 1024:
+                continue
+            value = json.loads(stale.read_bytes())
+            if value.get('capability') == 'rea.static.feature' and value.get('cleanup_unconfirmed') is True:
+                writer.write(loop.reply(409, json.dumps({'reason': 'cleanup_unconfirmed', 'detail':
+                    'La chiusura di una precedente analisi non è confermata. Usa Stop se il lavoro è ancora visibile; dopo un riavvio serve una verifica delle risorse registrate prima di riprendere.'})))
+                await writer.drain()
+                return True
     record = records / (hashlib.sha256(message_id.encode()).hexdigest() + '.json')
     if record.is_symlink():
         raise ValueError('unsafe_job_record')
@@ -725,7 +791,7 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
              or previous.get('assistant_message_id') != message_id))
         if changed_user or previous.get('identity') != identity or (body.get('chat_id') and body['chat_id'] != previous.get('chat_id')):
             code, text = 409, 'La richiesta precedente ha dati diversi. Invia un nuovo turno esplicito.'
-        elif previous.get('state') == 'verified_build':
+        elif previous.get('state') in ('verified_build', 'verified_analysis'):
             card = previous['file']
             replay_deadline = time.monotonic() + SOURCE_FINALIZATION_SECONDS
             try:
@@ -736,7 +802,9 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
                     if turn.get('cancelled'):
                         raise asyncio.CancelledError()
                     if status == 200 and hashlib.sha256(actual).hexdigest() == previous['sha256']:
-                        text = 'Progetto già verificato. Usa Scarica per salvarlo.'
+                        text = ('Analisi statica già verificata. Usa Scarica per salvare il rapporto.'
+                                if previous.get('state') == 'verified_analysis' else
+                                'Progetto già verificato. Usa Scarica per salvarlo.')
                         if previous.get('sqlite_migration'):
                             text += (' Questa richiesta ha già eseguito la migrazione della copia SQLite; '
                                      'non la rieseguo. Verifica la versione attuale con Stato dati in Progetti locali.')
@@ -833,8 +901,9 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
         raise ValueError('developer_parent_unavailable')
     # An explicit current name selects an owned project. Otherwise only a host
     # receipt on this saved branch can select a previous workspace.
-    current = developer_request({'user_message': user['content']}) or {}
-    previous = ancestor_project(records, chat_id, history, user) if project_continuation(user['content']) or current.get('project_slug') else None
+    current = project_request({'user_message': user['content']}) or {}
+    previous = (ancestor_project(records, chat_id, history, user)
+                if not is_rea(contract) and (project_continuation(user['content']) or current.get('project_slug')) else None)
     slug = (current.get('project_slug') or (previous or {}).get('workspace_slug')
             or contract.get('project_slug') or 'progetto-' + hashlib.sha256(message_id.encode()).hexdigest()[:12])
     turn['chat_id'] = chat_id
@@ -846,9 +915,11 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
     # A live preview cannot race the next admitted source write/check. The host
     # stops only previews of this authenticated account's controlled copy.
     import developer_sessions
-    await asyncio.to_thread(developer_sessions.sessions().stop_project, owner / slug)
     from developer_workspace import Workspace
-    workspace = Workspace(owner / slug)
+    workspace = None
+    if not is_rea(contract):
+        await asyncio.to_thread(developer_sessions.sessions().stop_project, owner / slug)
+        workspace = Workspace(owner / slug)
     if contract.get('needs_migration') is True:
         try:
             selected_data = developer_sessions.sessions().migration_binding(user_id, slug)
@@ -860,34 +931,47 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
             await writer.drain()
             return True
         turn['developer_selected_data'] = selected_data
-    # Tool identity is checked before constructing the complete source context.
-    try:
-        job = DeveloperJob(workspace, contract, body['model'],
-                           prepared_support=turn['developer_host_support'],
-                           **({'migration_binding': turn['developer_selected_data']}
-                              if turn.get('developer_selected_data') is not None else {}))
-        job.context()
-    except ValueError as error:
-        reason = str(error)
-        detail = {
-            'source_verification_sources_required':
-                'Per verificare senza modifiche seleziona un progetto con sorgenti esistenti. Nessun sorgente viene creato o riscritto.',
-            'source_verification_sql_required':
-                'La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo turno.',
-            'project_context_too_large':
-                'Il contesto del progetto è troppo grande per questa richiesta. I sorgenti restano invariati; seleziona una copia con i file necessari e riprova.',
-        }.get(reason)
-        if detail is None:
-            raise
-        writer.write(loop.reply(400, json.dumps({'reason': reason, 'detail': detail})))
-        await writer.drain()
-        return True
-    identified_support = support_receipt(getattr(job, 'support', None))
-    if identified_support is not None:
-        # Bind the admitted tool bytes into the initial receipt and worker.
-        # A later SDK change must fail the existing receipt check, not be
-        # reclassified as ordinary application source by a second constructor.
-        turn['developer_host_support'] = identified_support
+    if is_rea(contract):
+        # An analysis can only bind an imported, owner-authenticated project.
+        # _project checks the receipt. It never creates a target from a model slug.
+        try:
+            controller = developer_sessions.sessions()
+            workspace, imported = await asyncio.to_thread(controller._project, user_id, slug)
+            turn['rea_import_receipt'] = imported['import_receipt']
+        except (OSError, ValueError):
+            writer.write(loop.reply(403, json.dumps({'reason': 'project_owner_mismatch', 'detail':
+                'Progetto importato non disponibile per questa finestra. Selezionalo in Progetti locali.'})))
+            await writer.drain()
+            return True
+    else:
+        # Tool identity is checked before constructing the complete source context.
+        try:
+            job = DeveloperJob(workspace, contract, body['model'],
+                               prepared_support=turn['developer_host_support'],
+                               **({'migration_binding': turn['developer_selected_data']}
+                                  if turn.get('developer_selected_data') is not None else {}))
+            job.context()
+        except ValueError as error:
+            reason = str(error)
+            detail = {
+                'source_verification_sources_required':
+                    'Per verificare senza modifiche seleziona un progetto con sorgenti esistenti. Nessun sorgente viene creato o riscritto.',
+                'source_verification_sql_required':
+                    'La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo turno.',
+                'project_context_too_large':
+                    'Il contesto del progetto è troppo grande per questa richiesta. I sorgenti restano invariati; seleziona una copia con i file necessari e riprova.',
+            }.get(reason)
+            if detail is None:
+                raise
+            writer.write(loop.reply(400, json.dumps({'reason': reason, 'detail': detail})))
+            await writer.drain()
+            return True
+        identified_support = support_receipt(getattr(job, 'support', None))
+        if identified_support is not None:
+            # Bind the admitted tool bytes into the initial receipt and worker.
+            # A later SDK change must fail the existing receipt check, not be
+            # reclassified as ordinary application source by a second constructor.
+            turn['developer_host_support'] = identified_support
     children = [child for child in (existing_user or {}).get('childrenIds') or [] if isinstance(child, str)]
     user = {**(existing_user or {}), **user, 'childrenIds': list(dict.fromkeys(children + [message_id]))}
     history[user['id']] = user
@@ -907,7 +991,16 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
     turn['developer_activity_required'] = True
     turn['provider_tasks'] = {task_id}
     private_write(record, job_receipt(turn, identity, 'running'))
-    task = asyncio.create_task(run_owned(loop, body, turn, workspace, record, identity))
+    if is_rea(contract):
+        from rea_job import AGGREGATE_EXPLANATION_MODE, run_owned as run_analysis
+        runner = run_analysis
+        runner_kwargs = {'presence_penalty': 0}
+        if body['model'] == loop.verification.CHAT_MODELS[0]:
+            runner_kwargs.update(thinking=False, explanation_mode=AGGREGATE_EXPLANATION_MODE)
+    else:
+        runner = run_owned
+        runner_kwargs = {}
+    task = asyncio.create_task(runner(loop, body, turn, workspace, record, identity, **runner_kwargs))
     turn['task'] = task
     def finished(done):
         finish_owned(loop, turn, record, identity, chat_id, message_id, done)

@@ -246,6 +246,147 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
             forward.assert_not_called();pin.assert_not_called()
         self.assertTrue(sink.data.startswith(b'HTTP/1.1 400'))
 
+    async def rejected_native_turn(self, change=None, owner='fixture', auth=None, api_fault=None):
+        # The native composer keeps the local error ID as the next parent.
+        # Simulate the authenticated storage API, never a model or real chat.
+        previous = {'id':'prior', 'role':'assistant', 'parentId':'root',
+                    'childrenIds':['sibling'], 'content':'Analisi precedente',
+                    'files':[{'id':'rea-archive','name':'analisi-rea.zip'}], 'done':True}
+        saved = {'title':'Existing', 'messages':[], 'history':{'currentId':'prior','messages':{
+            'root':{'id':'root','role':'user','content':'Analizza','parentId':None,'childrenIds':['prior']},
+            'prior':previous,
+            'sibling':{'id':'sibling','role':'user','content':'Other branch','parentId':'prior','childrenIds':[]}}}}
+        original = json.loads(json.dumps(saved))
+        data = {**body(request('')), 'assistant_message_id':'rejected-assistant',
+                'user_message':{'id':'rejected-user','role':'user','content':request(''),
+                                'parentId':'prior','childrenIds':['forged-child']}}
+        if change:
+            change(data, saved)
+        writes=[]; forwards=[]
+        async def exchange(method,path,headers,payload,**kw):
+            if path=='/api/v1/auths/':
+                if api_fault=='auth': return 403,{},b'{}'
+                return 200,{},b'{"id":"fixture"}'
+            if path=='/api/v1/chats/chat':
+                if api_fault=='load': return 404,{},b'{}'
+                if api_fault=='malformed': return 200,{},b'[]'
+                if method=='POST':
+                    writes.append(json.loads(payload))
+                    if api_fault=='save': return 503,{},b'{}'
+                    saved.update(json.loads(payload)['chat'])
+                return 200,{},json.dumps({'id':'chat','user_id':owner,'chat':saved}).encode()
+            if path=='/api/chat/completions':
+                forwarded=json.loads(payload); forwards.append(forwarded)
+                user=forwarded['user_message']; ident=forwarded['assistant_message_id']
+                history=saved['history']; messages=history['messages']
+                messages[user['parentId']]['childrenIds'].append(user['id'])
+                messages[user['id']]={**user,'childrenIds':[ident]}
+                messages[ident]={'id':ident,'role':'assistant','parentId':user['id'],
+                                 'childrenIds':[],'content':'Creato','done':True,
+                                 'files':[{'id':'new-txt','name':'nota.txt'}]}
+                history['currentId']=ident
+                return 200,{},b'{"status":true,"chat_id":"chat","task_ids":[]}'
+            self.fail('Unexpected API route '+method+' '+path)
+        class Sink:
+            def write(self,value):self.data=value
+            async def drain(self):pass
+        async def forward(raw,sender,*args,**kw):
+            ident,_,_=loop.ids_of(raw)
+            loop.ACTIVE[ident]={'deadline':time.monotonic()+60}
+            try:
+                return await sender(),True
+            finally:
+                loop.ACTIVE.pop(ident,None)
+        sink=Sink(); headers={'authorization':'Bearer fixture'} if auth is None else auth
+        with patch.object(loop,'exchange',exchange),patch.object(loop,'single_forward',forward), \
+             patch.object(loop,'skill_readiness',AsyncMock(return_value=True)), \
+             patch.object(loop,'pin_chat_model') as pin:
+            await loop.complete_traced(sink,'/api/chat/completions',headers,
+                                      json.dumps(data).encode(),diagnostics.Trace(store=self.store))
+            self.assertTrue(sink.data.startswith(b'HTTP/1.1 400'))
+            self.assertEqual(json.loads(sink.data.split(b'\r\n\r\n',1)[1])['detail'],fc.SKILL_INPUT_ERROR)
+            self.assertEqual(forwards,[]); pin.assert_not_called()
+            return saved,original,data,writes,exchange,forward,Sink,headers
+
+    async def test_native_rejected_txt_then_success_keeps_connected_history(self):
+        saved,original,data,writes,exchange,forward,Sink,headers=await self.rejected_native_turn()
+        history=saved['history']; messages=history['messages']
+        self.assertIn('rejected-assistant',messages)
+        error=messages['rejected-assistant']
+        self.assertTrue(error['done']); self.assertEqual(error['error']['content'],fc.SKILL_INPUT_ERROR)
+        self.assertEqual(error['content'],''); self.assertEqual(error['files'],[])
+        self.assertEqual(error['output'],[])
+        self.assertEqual(messages['prior']['files'],original['history']['messages']['prior']['files'])
+        self.assertEqual(messages['prior']['childrenIds'],['sibling','rejected-user'])
+        self.assertEqual(messages['sibling'],original['history']['messages']['sibling'])
+        self.assertEqual(messages['rejected-user']['childrenIds'],['rejected-assistant'])
+        with patch.object(loop,'exchange',exchange):
+            self.assertTrue(await loop.persist_skill_rejection(data,headers,fc.SKILL_INPUT_ERROR))
+        self.assertEqual(saved['history']['messages']['prior']['childrenIds'],['sibling','rejected-user'])
+        next_turn={**body(),'assistant_message_id':'next-assistant','user_message':{
+            'id':'next-user','role':'user','content':request(),'parentId':'rejected-assistant'}}
+        with patch.object(loop,'exchange',exchange),patch.object(loop,'single_forward',forward), \
+             patch.object(loop,'skill_readiness',AsyncMock(return_value=True)),patch.object(loop,'pin_chat_model'):
+            sink=Sink()
+            await loop.complete_traced(sink,'/api/chat/completions',headers,json.dumps(next_turn).encode(),
+                                      diagnostics.Trace(store=self.store))
+        self.assertTrue(sink.data.startswith(b'HTTP/1.1 200'))
+        with patch.object(loop,'exchange',exchange):
+            self.assertTrue(await loop.persist_skill_rejection(data,headers,fc.SKILL_INPUT_ERROR))
+        self.assertEqual(saved['history']['currentId'],'next-assistant')
+        # Reload the exact serialized API state, as on reopening the chat.
+        saved=json.loads(json.dumps(saved)); history=saved['history']; messages=history['messages']
+        branch=[]; current=history['currentId']
+        while current:
+            self.assertNotIn(current,branch)
+            branch.append(current); current=messages[current]['parentId']
+        self.assertEqual(branch,['next-assistant','next-user','rejected-assistant','rejected-user','prior','root'])
+
+    async def test_native_rejected_txt_untrusted_identity_never_writes(self):
+        variants=[('missing assistant',lambda d,s:(d.pop('assistant_message_id'),d.pop('id'))),
+                  ('missing user',lambda d,s:d.pop('user_message')),
+                  ('missing user id',lambda d,s:d['user_message'].pop('id')),
+                  ('unknown parent',lambda d,s:d['user_message'].update(parentId='missing')),
+                  ('cycle',lambda d,s:s['history']['messages']['root'].update(parentId='prior')),
+                  ('collision',lambda d,s:d.update(assistant_message_id='prior')),
+                  ('user collision',lambda d,s:d['user_message'].update(id='sibling')),
+                  ('missing parent',lambda d,s:d['user_message'].pop('parentId')),
+                  ('same IDs',lambda d,s:d['user_message'].update(id='rejected-assistant')),
+                  ('first turn',lambda d,s:d.pop('chat_id'))]
+        for label,change in variants:
+            with self.subTest(case=label):
+                saved,original,data,writes,*_=await self.rejected_native_turn(change)
+                self.assertEqual(writes,[])
+                self.assertNotIn('rejected-assistant',saved['history']['messages'])
+        for owner,auth in [('someone-else',None),('fixture',{})]:
+            with self.subTest(owner=owner,auth=auth):
+                saved,original,data,writes,*_=await self.rejected_native_turn(owner=owner,auth=auth)
+                self.assertEqual(writes,[]); self.assertEqual(saved,original)
+
+    async def test_native_rejected_txt_api_failure_still_never_dispatches(self):
+        for fault in ('auth','load','malformed','save'):
+            with self.subTest(fault=fault):
+                saved,original,data,writes,*_=await self.rejected_native_turn(api_fault=fault)
+                self.assertEqual(saved,original)
+                self.assertEqual(len(writes),1 if fault=='save' else 0)
+
+    async def test_native_rejection_readback_detects_unpublished_error(self):
+        saved,original,data,writes,exchange,_,_,headers=await self.rejected_native_turn()
+        reads=0
+        async def stale(method,path,*args,**kw):
+            nonlocal reads
+            status,meta,payload=await exchange(method,path,*args,**kw)
+            if method=='GET' and path=='/api/v1/chats/chat':
+                reads+=1
+                if reads==2:
+                    result=json.loads(payload)
+                    result['chat']['history']['messages']['rejected-assistant']['error']=None
+                    payload=json.dumps(result).encode()
+            return status,meta,payload
+        with patch.object(loop,'exchange',stale):
+            self.assertFalse(await loop.persist_skill_rejection(data,headers,fc.SKILL_INPUT_ERROR))
+        self.assertEqual(reads,2)
+
     async def test_native_first_turn_creates_owned_chat_once_before_dispatch(self):
         data=body();data.pop('chat_id');data['user_message']={'id':'user-message','role':'user','content':request()}
         class Sink:

@@ -2350,5 +2350,115 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('payload', result)
 
 
+class ProgressTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fragment_progress_before_completion_and_silent_age(self):
+        from test_developer_transport import MODEL, PLAN, record
+        import time
+        release, connected = asyncio.Event(), asyncio.Event()
+        handlers = set()
+        first = json.dumps(PLAN)[:20]
+        async def handler(reader, writer):
+            handlers.add(asyncio.current_task())
+            try:
+                head = await reader.readuntil(b'\r\n\r\n')
+                size = int(next(x.split(b':', 1)[1] for x in head.split(b'\r\n') if x.lower().startswith(b'content-length:')))
+                await reader.readexactly(size)
+                writer.write(b'HTTP/1.1 200 OK\r\n\r\n' + record(first, thinking='PRIVATE REASONING'))
+                await writer.drain(); connected.set()
+                await release.wait()
+                writer.write(record(json.dumps(PLAN)[20:], done=True))
+                await writer.drain()
+            finally:
+                writer.close(); await writer.wait_closed()
+                handlers.discard(asyncio.current_task())
+        server = await asyncio.start_server(handler, '127.0.0.1', 0)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                job = DeveloperJob(Workspace(Path(directory)/'project'), contract(), MODEL)
+                port = server.sockets[0].getsockname()[1]
+                async def injected(model, messages, timeout):
+                    return await generate_plan(model, messages, timeout=timeout, port=port)
+                task = asyncio.create_task(job.generation(injected, []))
+                await asyncio.wait_for(connected.wait(), 1)
+                for _ in range(100):
+                    live = job.progress_snapshot()
+                    if live['output_bytes']: break
+                    await asyncio.sleep(.001)
+                self.assertFalse(task.done())
+                self.assertEqual(live['output_bytes'], len(first.encode()))
+                self.assertEqual(live['thinking_bytes'], len('PRIVATE REASONING'.encode()))
+                later = job.progress_snapshot(now=time.monotonic()+3)
+                self.assertEqual(later['output_bytes'], live['output_bytes'])
+                self.assertGreaterEqual(later['last_fragment_age_ms'], 3000)
+                self.assertNotIn('PRIVATE', json.dumps(later))
+                release.set(); actual, metrics = await asyncio.wait_for(task, 1)
+                self.assertEqual(actual, PLAN)
+                self.assertEqual(job.progress_snapshot()['output_bytes'], metrics['outputbytes'])
+        finally:
+            release.set(); server.close(); await server.wait_closed()
+            if handlers: await asyncio.gather(*list(handlers))
+
+    async def test_silent_stream_timeout_cancel_and_observer_failure_are_isolated(self):
+        from test_developer_transport import MODEL, record, wire, server_for
+        import time
+        with tempfile.TemporaryDirectory() as directory:
+            job = DeveloperJob(Workspace(Path(directory)/'project'), contract(), MODEL)
+            job.progress_event('generation', round=1)
+            silent = job.progress_snapshot(now=time.monotonic()+2)
+            self.assertEqual(silent['output_bytes'],0)
+            self.assertIsNone(silent['last_fragment_age_ms'])
+            self.assertGreaterEqual(silent['last_event_age_ms'],2000)
+            # No body fragments: a socket connection is not model progress.
+            async with server_for(b'HTTP/1.1 200 OK\r\n\r\n', stall=True) as (port, _, closed, _):
+                async def timeout_generator(model, messages, timeout):
+                    return await generate_plan(model,messages,port=port,timeout=.03)
+                with self.assertRaises(TimeoutError): await job.generation(timeout_generator,[])
+                await asyncio.wait_for(closed.wait(),1)
+            self.assertEqual(job.progress_snapshot()['output_bytes'],0)
+            self.assertIsNone(job.progress_snapshot()['last_fragment_age_ms'])
+            # A partial stream is visible before cancellation and retained afterward.
+            job.progress_observer = Mock(side_effect=OSError('telemetry unavailable'))
+            async with server_for(wire(record('{"files":', thinking='PRIVATE'),mode='eof'), stall=True) as (port, _, closed, connected):
+                async def cancelling_generator(model, messages, timeout):
+                    return await generate_plan(model,messages,port=port,timeout=timeout)
+                task = asyncio.create_task(job.generation(cancelling_generator,[]))
+                await asyncio.wait_for(connected.wait(),1)
+                for _ in range(100):
+                    if job.progress_snapshot()['output_bytes']: break
+                    await asyncio.sleep(.001)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError): await task
+                await asyncio.wait_for(closed.wait(),1)
+            self.assertEqual(job.progress_snapshot()['output_bytes'],len('{"files":'))
+            self.assertNotIn('PRIVATE',json.dumps(job.progress_snapshot()))
+            # Subsequent injected generators retain the old signature; no callback leaks.
+            fresh = DeveloperJob(Workspace(Path(directory)/'fresh'), contract(), MODEL)
+            generator = AsyncMock(return_value=({'fixture':'only'},{}))
+            self.assertEqual(await fresh.generation(generator,[]),({'fixture':'only'},{}))
+            self.assertEqual(fresh.progress_snapshot()['output_bytes'],0)
+            self.assertIsNone(fresh.progress_snapshot()['last_fragment_age_ms'])
+
+    async def test_real_job_transitions_checks_and_review_with_legacy_generators(self):
+        observed = []
+        async def actor(model, messages, timeout):
+            return {'files':[{'path':'main.py','content':'print(1)'}], 'checks':[], 'finish':True, 'summary':'PRIVATE'}, {}
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory)/'project')
+            job = DeveloperJob(workspace, {'runtime':'python','role':'backend','request':'Create a program'},
+                               'fixture', generator=actor, reviewer=approving_reviewer)
+            job.progress_observer = lambda value: observed.append(dict(value))
+            with patch.object(job, 'check', AsyncMock(return_value={'ok':True})):
+                result = await job.run()
+            self.assertTrue(result['ok'], result.get('reason'))
+            phases = [row['phase'] for row in observed]
+            self.assertIn('generation', phases); self.assertIn('check', phases)
+            self.assertIn('review', phases); self.assertIn('export', phases)
+            final = job.progress_snapshot()
+            self.assertGreater(final['checks_completed'], 0)
+            self.assertEqual(final['checks_completed'], final['checks_passed'])
+            self.assertEqual(final['checks_started'], final['checks_completed'])
+            self.assertNotIn('PRIVATE', json.dumps(observed))
+
+
 if __name__ == '__main__':
     unittest.main()

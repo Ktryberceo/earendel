@@ -27,7 +27,9 @@ Non è stato eseguito setup, installazione, analisi di target o inferenza. La pr
 5. **Lifecycle comune:** progresso, Stop, chiusura delle sole sessioni/processi propri, errore di prerequisito veritiero, prima richiesta successiva riuscita e riuso delle prove corrispondenti. Nessun riavvio di servizi condivisi o download implicito di provider/modelli.
 6. **Offline e packaging:** funzionamento locale dopo preparazione da verificare; inventariare Node, pacchetto, provider, licenze e cache. Evitare `npx @latest` durante il normale uso offline. Preparazione iniziale e trasferibilità restano distinte e collegate a EAR-140.
 
-## Primo incremento proposto
+## Primo incremento contrattualizzato
+
+Il [contratto statico EAR-104](ear-104-static-contract.md) fissa interfacce CLI, pin npm/Node distinti dal commit sorgente, file runtime, fixture/oracolo e prove future. È documentazione pronta per implementazione, non integrazione eseguita; attivazione soltanto in roadmap.
 
 **Una domanda su un’app JavaScript/Electron sintetica o autorizzata, analizzata staticamente senza avviarla:** importazione → inventario → individuazione di una caratteristica → spiegazione con riferimenti verificati → esportazione del rapporto.
 

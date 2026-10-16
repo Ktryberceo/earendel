@@ -64,6 +64,58 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
         self.track_activity(loop, turn)
         return loop, turn, workspace, job
 
+    async def test_stop_persists_allowlisted_progress_and_first_ordinary_turn_has_no_job(self):
+        import reasoning
+        import task_loop
+        loop, turn, workspace, job = self.job_fixture()
+        entered = asyncio.Event()
+        async def running():
+            entered.set(); await asyncio.Event().wait()
+        job.run.side_effect = running
+        job.progress_snapshot = lambda now=None: {'phase':'generation','round':1,'round_limit':12,
+            'output_bytes':27,'thinking_bytes':0,'checks_started':0,'checks_completed':0,
+            'checks_passed':0,'checks_failed':0,'phase_elapsed_ms':200,'last_event_age_ms':30,
+            'last_fragment_age_ms':30,'prompt':'PRIVATE'}
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'DeveloperJob', return_value=job):
+            record = Path(directory)/'receipt.json'
+            task = asyncio.create_task(runtime.run_owned(loop, {'model':'fixture'}, turn, workspace, record, {}))
+            turn['task'] = task
+            await asyncio.wait_for(entered.wait(),1)
+            turn['cancelled'] = True
+            self.assertTrue(await runtime.stop_owned(turn))
+            self.assertTrue(task.cancelled())
+            saved = json.loads(record.read_text())
+            self.assertEqual(saved['state'],'cancelled')
+            self.assertEqual(saved['progress']['output_bytes'],27)
+            self.assertNotIn('PRIVATE',json.dumps(saved['progress']))
+            self.assertTrue(turn['stopped_event'].is_set())
+        with tempfile.TemporaryDirectory() as observed, patch.dict(task_loop.ACTIVE, {}, clear=True):
+            owned, following = task_loop.begin_turn('new-message','fixture-chat',{})
+            reasoning.attach_decision(following, {'user_message':'Hello'}, 100)
+            self.assertTrue(owned); self.assertFalse(following['cancelled'])
+            self.assertNotIn('developer_job', following)
+            self.assertEqual(following['limit_s'],45)
+            self.assertTrue(reasoning.resolution(following,'Hello!',True,101)['accept'])
+            # Exercise the ordinary forwarding/watcher path with a local synthetic
+            # provider, rather than treating policy selection as recovery proof.
+            task_loop.ACTIVE.clear()
+            body = {'id':'recovery','chat_id':'fixture-chat','model':'qwen3.8:27b',
+                    'user_message':{'content':'Hello'}}
+            async def sender():
+                return 200, {}, json.dumps({'chat_id':'fixture-chat','task_ids':['owned-recovery']}).encode()
+            reply = {'role':'assistant','content':'Hello!','done':True,'output':[]}
+            with patch.object(task_loop, 'fetch_message', AsyncMock(return_value=reply)), \
+                    patch.object(task_loop, 'stop_provider', AsyncMock(return_value=True)), \
+                    patch.object(task_loop, 'declare_message', AsyncMock(return_value=True)):
+                response, owned = await task_loop.single_forward(json.dumps(body).encode(),sender,{},
+                    trace=task_loop.diagnostics.Trace(body, store=task_loop.diagnostics.Store(Path(observed)/'diagnostics')))
+                following = task_loop.ACTIVE['recovery']
+                await following['task']
+                self.assertTrue(owned); self.assertEqual(response[0],200)
+                self.assertEqual(following['outcome'],'risposta')
+                self.assertFalse(following['cancelled'])
+                self.assertNotIn('developer_job',following)
+
     async def test_unauthenticated_request_has_no_workspace_or_generation(self):
         loop = SimpleNamespace(auth_from=lambda h: {}, WINDOW_HEADER='x-earendel-window',
                                reply=lambda code, text: (code, json.loads(text)))

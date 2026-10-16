@@ -22,6 +22,14 @@ A read-only loopback sample per request independently queries Ollama's version e
 
 From 0.1.16, an accepted ordinary response is also saved and published with deterministic final text-block identities after provider shutdown. This remounts empty streamed blocks observed in the native Open WebUI 0.11.4 view, preserving the structured result. Failed publication is a failed request. Event acknowledgement still does not measure or certify native rendering; native acceptance is checked separately during release validation.
 
+## Developer progress — R01 source increment, qualification open
+
+The additive `step` fields `job_phase`, round/limit, received output/thinking bytes, cumulative started/completed/passed/failed checks and event/fragment ages contain only closed enums and bounded integers. Stream updates are throttled to at most one per second, with phase/check/final updates also recorded. Bytes count received UTF-8 fragments, never stored text; they do not measure useful work, tokens or semantic correctness. A silent stream advances ages without incrementing work counters. Fragment age is null until any fragment has arrived and is cumulative across job rounds.
+
+The existing task-loop progress endpoint exposes the same snapshot plus phase elapsed time. The UI prioritizes outer terminal outcomes over the last active job phase; delayed polls cannot restore an older active state. Its changing elapsed-time line has no per-second live announcement. Stop/terminal private receipts preserve a compact sanitized snapshot; no model prose, source paths, chat IDs or credentials are added by this increment. Existing private source/evidence retention remains separate.
+
+This source change does not retroactively recover missing metrics from the0.1.23 pilot. Its ordinary greeting timeout remains unexplained. Software checks do not qualify native display, ordinary recovery or model efficacy. Tests must set `EARENDEL_DIAGNOSTICS_DIR` before importing runtime modules, even when individual fixtures also supply an explicit temporary Store; synthetic events are never native pilot evidence.
+
 ## Archive and validation scope
 
 - `events.json` and `events.csv`: allowlisted events for the window.

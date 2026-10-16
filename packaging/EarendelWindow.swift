@@ -112,6 +112,37 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let setupView = SetupView(frame: .zero)
     private var webView: WKWebView?
     private var fileWebView: WKWebView?
+    private enum DownloadIntent {
+        case active, userCancelled, httpFailureHandled
+    }
+    private final class DownloadState {
+        var previewPending: Bool
+        var intent: DownloadIntent = .active
+        var destinationDecisionPending = false
+        var failurePending = false
+        var failurePresented = false
+
+        init(filePreview: Bool) {
+            previewPending = filePreview
+        }
+
+        var suppressesFailureCallback: Bool {
+            switch intent {
+            case .userCancelled, .httpFailureHandled: return true
+            case .active: return false
+            }
+        }
+
+        var canPresentFailure: Bool {
+            guard failurePending, !destinationDecisionPending, !failurePresented else { return false }
+            if case .userCancelled = intent { return false }
+            return true
+        }
+    }
+    // Keep terminal intent for late callbacks without retaining the download or
+    // confusing a new download with a reused ObjectIdentifier.
+    private let downloadStates = NSMapTable<WKDownload, DownloadState>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
     private var filePanel: NSView?
     private var chatBesideFile: NSLayoutConstraint?
     private var chatAtEdge: NSLayoutConstraint?
@@ -534,6 +565,39 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         chatAtEdge?.isActive = true
     }
 
+    private func discardFilePreview() {
+        // A finished or cancelled file download no longer needs its provisional
+        // web view. Restore the main chat as the window's input responder.
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(webView)
+        fileWebView?.stopLoading()
+        fileWebView?.navigationDelegate = nil
+        fileWebView?.uiDelegate = nil
+        filePanel?.isHidden = true
+        chatBesideFile?.isActive = false
+        chatAtEdge?.isActive = true
+        filePanel?.removeFromSuperview()
+        fileWebView = nil
+        filePanel = nil
+        chatBesideFile = nil
+        root.layoutSubtreeIfNeeded()
+    }
+
+    private func downloadState(for download: WKDownload, filePreview: Bool = false) -> DownloadState {
+        if let state = downloadStates.object(forKey: download) {
+            return state
+        }
+        let state = DownloadState(filePreview: filePreview)
+        downloadStates.setObject(state, forKey: download)
+        return state
+    }
+
+    private func discardFilePreview(for state: DownloadState) {
+        guard state.previewPending else { return }
+        state.previewPending = false
+        discardFilePreview()
+    }
+
     private func ensureFilePanel() -> NSView {
         if let filePanel {
             return filePanel
@@ -664,10 +728,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard webView === self.webView else { return }
         recover(from: error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === self.webView else { return }
         recover(from: error)
     }
 
@@ -698,10 +764,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        _ = downloadState(for: download, filePreview: webView === fileWebView)
         download.delegate = self
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        _ = downloadState(for: download, filePreview: webView === fileWebView)
         download.delegate = self
     }
 
@@ -711,12 +779,16 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         suggestedFilename: String,
         completionHandler: @escaping (URL?) -> Void
     ) {
+        let state = downloadState(for: download)
         if let response = response as? HTTPURLResponse, !(200..<300).contains(response.statusCode) {
+            state.intent = .httpFailureHandled
             completionHandler(nil)
-            showDownloadFailure()
+            discardFilePreview(for: state)
+            showDownloadFailure(for: state)
             return
         }
         let name = suggestedFilename.isEmpty ? "download" : suggestedFilename
+        state.destinationDecisionPending = true
         DispatchQueue.main.async {
             let panel = NSSavePanel()
             panel.canCreateDirectories = true
@@ -726,21 +798,48 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 ? "Scegli dove salvare il file."
                 : "Choose where to save the file."
             guard panel.runModal() == .OK, let url = panel.url else {
+                state.intent = .userCancelled
+                state.destinationDecisionPending = false
+                state.failurePending = false
                 completionHandler(nil)
+                // A cancelled download has no preview document. Clear that
+                // provisional view while leaving the main chat and its URL intact.
+                self.discardFilePreview(for: state)
                 return
             }
+            state.destinationDecisionPending = false
             completionHandler(url)
+            if state.failurePending {
+                self.showDownloadFailure(for: state)
+            }
         }
     }
 
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        // Cancelling NSSavePanel is not a failed document creation or download.
-        guard (error as NSError).code != NSURLErrorCancelled else { return }
-        showDownloadFailure()
+    func downloadDidFinish(_ download: WKDownload) {
+        if let state = downloadStates.object(forKey: download) {
+            discardFilePreview(for: state)
+        }
+        downloadStates.removeObject(forKey: download)
     }
 
-    private func showDownloadFailure() {
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        let failure = error as NSError
+        NSLog("Earendel: download failed domain=%@ code=%ld", failure.domain, failure.code)
+        let state = downloadState(for: download)
+        guard !state.suppressesFailureCallback else { return }
+        showDownloadFailure(for: state)
+    }
+
+    private func showDownloadFailure(for state: DownloadState) {
+        state.failurePending = true
+        guard state.canPresentFailure else { return }
         DispatchQueue.main.async {
+            // The user may have cancelled after the callback queued this block,
+            // or a nested Save modal loop may still own the destination decision.
+            guard state.canPresentFailure else { return }
+            state.failurePresented = true
+            state.failurePending = false
+            self.discardFilePreview(for: state)
             let alert = NSAlert()
             alert.messageText = Locale.current.language.languageCode?.identifier == "it"
                 ? "Download non riuscito" : "Download failed"

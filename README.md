@@ -12,7 +12,37 @@ Versioning is local git. There is no GitHub remote. The source version is in `VE
 
 ## EAR-102 candidate preparation
 
-The source version0.1.22 is a candidate, not a delivered update; distributed0.1.21 remains current. The candidate includes the bounded developer workspace/source/build/artifact, frontend/API and copied-SQLite workflows already verified locally. Python is bundled; Rust/Cargo with Apple tools and Node are separate prerequisites for the corresponding developer projects. Generated-program defects and timeouts remain declared, not a universal correctness guarantee. Docker-isolated portable tests and ZIP preparation do not prove the native app flow: final Mac UI/use and post-use integrity gates remain separate and the candidate must not replace Applications yet. [Candidate contract](docs/planning/ear-102-r01-candidate-contract.md).
+The source version0.1.24 is undergoing continued qualification after the clean installation pilot0.1.23, not yet a delivered update; distributed0.1.21 remains current. The protected0.1.22 candidate remains byte-for-byte preserved. The candidate includes the bounded developer workspace/source/build/artifact, frontend/API and copied-SQLite workflows already verified locally. Python is bundled; Rust/Cargo with Apple tools and Node are separate prerequisites for the corresponding developer projects. Generated-program defects and timeouts remain declared, not a universal correctness guarantee. Docker-isolated portable tests and ZIP preparation do not prove the native app flow: final Mac UI/use and post-use integrity gates remain separate For the explicitly authorized clean pilot, manual replacement in Applications follows verified backup/reset and live-monitor coordination; this is qualification, not stable delivery. [Candidate contract](docs/planning/ear-102-r01-candidate-contract.md).
+
+## Analisi statica REA — sperimentale
+
+La capacità `rea.static.feature/1.0.0` è implementata nel sorgente e provata in un ambiente DEV isolato: analizza staticamente una caratteristica di una piccola cartella JavaScript/Electron importata e prepara un rapporto esportabile. Non è ancora distribuita nella stabile **0.1.21**; il candidato privato **0.1.22** resta invariato.
+
+La qualifica Light/Medium è aperta perché alcune spiegazioni contengono ancora errori di significato o conclusioni oltre le fonti citate. Gli intervalli sono scelti dal modello e materializzati dai byte originali: l’host non corregge il testo e l’integrità del rapporto non ne garantisce la correttezza. Il difetto di cronologia dopo input rifiutato è corretto e verificato localmente; Stop, prima ripresa, Cancel/Save e riapertura hanno prove operative separate. Il percorso REA usa `presence_penalty:0` senza modificare i parametri degli altri flussi. Il [dossier I01](docs/validation/ear-104/i01/implementation-validation.md) conserva campagne e limiti, la [roadmap](ROADMAP.md) è la fonte dello stato corrente e il [contratto](docs/planning/ear-104-static-contract.md) definisce i criteri. L’utente ha autorizzato la qualifica di una versione core sui tre modelli con REA dichiarata sperimentale; i difetti delle spiegazioni restano aperti in EAR-104-I02 e non sono PASS. La consegna resta subordinata ai gate del pacchetto EAR-104-R01.
+
+Con strumenti e modelli già preparati:
+
+1. Apri **Earendel → Progetti locali… → Importa cartella…** e seleziona una cartella sorgente sintetica o che sei autorizzato ad analizzare. Earendel crea una copia; conserva l’originale.
+2. Seleziona la copia e premi **Analizza staticamente…**. Descrivi una sola caratteristica nel campo domanda, poi premi **Copia richiesta**.
+3. Incolla la richiesta nella chat **Arc Light** o **Arc Medium** e inviala. La forma è `Analizza staticamente il progetto progetto-<id>: <domanda>`; usa l’identificativo copiato dal pannello.
+4. La chat mostra le fasi del lavoro. **Stop** annulla la richiesta; una chiusura dei processi non confermata impedisce di iniziare un’altra analisi.
+5. Se il rapporto viene verificato e allegato, usa **Scarica** per scegliere dove salvare `analisi-rea-<job_id>.zip`. L’archivio contiene `rapporto.md`, manifest, record Evidence e soli estratti citati. Il rapporto distingue osservazioni del codice, inferenze e incognite; non certifica il comportamento dell’app eseguita. Una caratteristica non individuata produce un esito esplicitamente parziale.
+
+L’azione nel pannello prepara soltanto il testo da inviare. L’analisi non avvia il target, la sua anteprima, script npm o build; README, AGENTS, commenti e stringhe del progetto restano dati inerti. Sono ammesse cartelle estratte, entro 128 file, 128 KiB per file e 1 MiB complessivo; la domanda ha un limite di 4096 byte UTF-8 e il job di 900 secondi. I percorsi sensibili riconosciuti, dipendenze e build sono esclusi dall’importazione. Heavy, formati nativi/archivi, analisi dinamica e ricostruzione restano incrementi successivi.
+
+### Preparazione privata esplicita
+
+Dal sorgente su macOS Apple Silicon, il preparatore richiede Python 3.12 o successivo, `gpgv` e strumenti Apple Swift/SDK già disponibili. Acquisisce **Node 24.19.0** e **REA 6.5.0** con versioni/digest fissati, verifica la firma del checksum Node, prepara dipendenze con lifecycle script e optional disabilitati e conserva lock, manifest, licenze e notices. Non richiede un’installazione Node globale né nuovi pesi; le istruzioni della skill sono separate dagli strumenti eseguibili e dai modelli locali.
+
+La preparazione usa la rete e un percorso di output nuovo. Questo è il percorso predefinito cercato dal runtime:
+
+```bash
+python3 scripts/prepare-rea-tools.py \
+  --output "$HOME/Library/Application Support/Earendel/Tools/rea/6.5.0-531717a06e92ca65" \
+  --skill docs/skills/rea-static/SKILL.md
+```
+
+Se il pacchetto è già preparato, riusalo: il comando rifiuta un output esistente. Per una fixture isolata si può scegliere un altro `--output` e passare lo stesso percorso al backend con `EARENDEL_REA_TOOLS_DIR`; `--gpgv` accetta il percorso dell’eseguibile se non è nel PATH. Durante un job, prerequisiti mancanti o digest diversi producono un errore: nessun download, installazione automatica di Swift/SDK o fallback cloud. Il funzionamento offline dopo preparazione richiede la propria prova end-to-end; un’installazione fresca senza rete non è garantita.
 
 ## First-launch delivery, 0.1.13
 
@@ -33,6 +63,10 @@ Next task and scope: [ROADMAP.md](ROADMAP.md). Supporting technical requirements
 ## File attachments in 0.1.20
 
 Explicit document content can mention PDF, CSV or JSON without changing the requested output format. Valid Markdown attachments are accepted even when the runtime has no MIME entry for the extension. The app verifies the actual attachment before reporting success; **Scarica** opens a destination chooser, and saving to the Mac remains your explicit action. [Measured results and release limits](docs/release-0.1.20.md).
+
+## Progressi dei progetti — incremento R01 in qualifica
+
+Il nuovo incremento sorgente distingue generazione, build/test, review statica e verifica degli artefatti. Mostra tentativo, verifiche totali riuscite/fallite, tempo trascorso e quanto tempo è passato dall'ultimo dato ricevuto dal modello. Il tempo che scorre e i byte ricevuti non certificano un risultato utile. Stop conserva una ricevuta compatta dei progressi osservati; la telemetria non registra codice o contenuti della chat. Questa correzione non è ancora nell'app0.1.23 installata per il pilot: prove native e qualifica della nuova build restano aperte, insieme al timeout segnalato nella prima ripresa Medium.
 
 ## Portable verification
 

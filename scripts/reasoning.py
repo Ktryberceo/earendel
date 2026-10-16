@@ -7,9 +7,11 @@ The measured replies are not special cases of this choice.
 
 import re
 
+
 from calculator import answer_matches, extract
 from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export
 from developer_intent import developer_request, developer_instruction, DEVELOPER_LIMIT_S
+from rea_intent import rea_request
 
 EXTRACTION = "extraction"
 ANALYSIS = "analysis"
@@ -107,7 +109,7 @@ class Decision:
 def choose(text, has_files=False):
     """One kind for this request. Thinking follows the kind."""
     body = text or ""
-    if developer_request({'user_message': body}):
+    if rea_request({'user_message': body}) or developer_request({'user_message': body}):
         return Decision(DEVELOPER)
     found = extract(body)
     embedded = extract(body, embedded=True)
@@ -213,8 +215,9 @@ def apply_request(body):
     """Set thinking on this request and name a verified value when there is one."""
     if not isinstance(body, dict):
         return choose("")
-    developer = developer_request(body)
-    contract = requested_file(body)
+    rea = rea_request(body)
+    developer = rea or developer_request(body)
+    contract = None if rea else requested_file(body)
     decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
     options = body.get("options")
     if not isinstance(options, dict):
@@ -227,7 +230,8 @@ def apply_request(body):
         body['features'] = {**(body.get('features') or {}), 'web_search': False, 'memory': False}
         for key in ('tools', 'functions', 'tool_choice', 'function_call', 'tool_servers'):
             body.pop(key, None)
-        _ensure_system(body, developer_instruction(developer))
+        _ensure_system(body, ('La richiesta REA è gestita dal job host: analisi statica, nessuna esecuzione o modifica del target.'
+                              if developer.get('skill_id') == 'rea.static.feature' else developer_instruction(developer)))
     elif contract:
         if contract.get('skill_id'):
             restrict_text_export(body, contract)
@@ -303,8 +307,9 @@ def resolution(turn, prose, finished, now):
 
 
 def attach_decision(turn, body, now):
-    developer = developer_request(body)
-    contract = requested_file(body)
+    rea = rea_request(body)
+    developer = rea or developer_request(body)
+    contract = None if rea else requested_file(body)
     decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
     turn['developer_contract'] = developer
     turn["file_contract"] = contract
@@ -322,10 +327,15 @@ def attach_decision(turn, body, now):
 
 
 def progress_of(turn, now):
+    from runtime_diagnostics import clean_job_progress
     started = turn.get("started_at") or now
     phase = turn.get("phase") or ""
     notice = turn.get("notice") or ""
+    job = turn.get('developer_job')
+    snapshot = getattr(job, 'progress_snapshot', None)
+    progress = clean_job_progress(snapshot(now=now)) if callable(snapshot) else {}
     return {
+        **({'developer_progress': progress} if progress else {}),
         "kind": turn.get("kind") or "",
         "phase": phase,
         "outcome": turn.get("outcome") or "",

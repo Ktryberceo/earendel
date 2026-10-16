@@ -41,6 +41,13 @@ cp scripts/context_budget.py "${APP}/Contents/Resources/context_budget.py"
 cp scripts/calculator.py "${APP}/Contents/Resources/calculator.py"
 cp scripts/frontend_prototype.py "${APP}/Contents/Resources/frontend_prototype.py"
 cp scripts/developer_intent.py "${APP}/Contents/Resources/developer_intent.py"
+cp scripts/rea_intent.py "${APP}/Contents/Resources/rea_intent.py"
+cp scripts/rea_contract.py "${APP}/Contents/Resources/rea_contract.py"
+cp scripts/rea_adapter.py "${APP}/Contents/Resources/rea_adapter.py"
+cp scripts/rea_job.py "${APP}/Contents/Resources/rea_job.py"
+cp scripts/prepare-rea-tools.py "${APP}/Contents/Resources/prepare-rea-tools.py"
+mkdir -p "${APP}/Contents/Resources/skills/rea-static"
+cp docs/skills/rea-static/SKILL.md "${APP}/Contents/Resources/skills/rea-static/SKILL.md"
 cp scripts/developer_data.py "${APP}/Contents/Resources/developer_data.py"
 cp scripts/developer_workspace.py "${APP}/Contents/Resources/developer_workspace.py"
 cp scripts/developer_jobs.py "${APP}/Contents/Resources/developer_jobs.py"
@@ -105,6 +112,12 @@ required=(
   file_contract.py
   frontend_prototype.py
   developer_intent.py
+  rea_intent.py
+  rea_contract.py
+  rea_adapter.py
+  rea_job.py
+  prepare-rea-tools.py
+  skills/rea-static/SKILL.md
   developer_data.py
   developer_workspace.py
   developer_jobs.py

@@ -1,0 +1,260 @@
+{
+  "task": "EAR-104-I01",
+  "date": "2026-10-15",
+  "status": "PASS private tool preparation and adapter backend; not native product qualification or release",
+  "prepared_prefix": "/Users/user/.codex/worktrees/ear-104-i01/earendel/output/ear-104/tools",
+  "manifest_sha256": "80f283adc9b321cbd886f8c01f18b9feb440870248f50854ea22314bb986d5bf",
+  "tree_sha256": "0bab1c542bb28339c27c91d680d40faf84d5d4fb21c979ff1940f6fc2a6f7aeb",
+  "file_count": 11882,
+  "node_version": "24.19.0",
+  "rea_version": "6.5.0",
+  "downloads": {
+    "SHASUMS256.txt": {
+      "url": "https://nodejs.org/dist/v24.19.0/SHASUMS256.txt",
+      "bytes": 2967,
+      "sha256": "be0629ee2bcd8e40bb856abdd3407f0762101b76bd60a36b8867f637733631c0"
+    },
+    "SHASUMS256.txt.sig": {
+      "url": "https://nodejs.org/dist/v24.19.0/SHASUMS256.txt.sig",
+      "bytes": 119,
+      "sha256": "801534e2d4c769c087e2e3eec89e879032872357e64e82336f86f03e72ece630"
+    },
+    "keyring": {
+      "url": "https://raw.githubusercontent.com/nodejs/release-keys/481637f813e912c4aa3622d7964ab426c97b8e8d/gpg/pubring.kbx",
+      "bytes": 95960,
+      "sha256": "610b8d249da3d5733f5a128def2dd0294dbbf5b5713e6ca2529db8db419dee00"
+    },
+    "node": {
+      "url": "https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.xz",
+      "bytes": 27162556,
+      "sha256": "3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94"
+    },
+    "rea": {
+      "url": "https://registry.npmjs.org/rea-agents/-/rea-agents-6.5.0.tgz",
+      "bytes": 5634033,
+      "sha256": "531717a06e92ca651aab52691190f916fac044272c01f875e22c5e293218e699"
+    }
+  },
+  "node_signature": "[GNUPG:] VALIDSIG 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356 2026-08-03 1785764696 0 4 0 22 8 00 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356",
+  "keyring_commit": "481637f813e912c4aa3622d7964ab426c97b8e8d",
+  "lock_sha256": "f15b1bda4eb9f0e0cd6516e4002e4bacac00e5ddbeae1928bf932edc98560424",
+  "skill_sha256": "302849d07eed91a3587fcda932ecaf708b69222abfc1ee86d0d8da46620b1394",
+  "compiler": {
+    "path": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc",
+    "sha256": "cf81104bf554eef05e28a8bb5285c763f1323b4511b944d755d8bdd6cb8db717",
+    "version": "Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)\nTarget: arm64-apple-macosx27.0.0",
+    "sdk": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+    "sdk_settings_sha256": "7b93ad7e534cc4b31c6a4e39d19b5e0288acf2168c2649479a796d1cb51939fb"
+  },
+  "executables": [
+    {
+      "path": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend",
+      "sha256": "cf81104bf554eef05e28a8bb5285c763f1323b4511b944d755d8bdd6cb8db717"
+    },
+    {
+      "path": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+      "sha256": "1590ac950a3d627817d09ade5cb60b2115f17a72182a3141e010b4bcc482a0c9"
+    },
+    {
+      "path": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld",
+      "sha256": "374d9f0713bce2c8a9e1e82bde51615d5433516a10d99b63107eb6ee70542e4c"
+    },
+    {
+      "path": "/bin/ps",
+      "sha256": "a06fe087161557f1f8c030672eaedcd90bc6a8e92b8f2d44e07cffedc3349205"
+    },
+    {
+      "path": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-driver",
+      "sha256": "46e9d93b4991c1b18c9d7ea1eacc72fe807532339efe07915c781deee4647df5"
+    }
+  ],
+  "compiler_libraries": [
+    {
+      "path": "/Applications/Xcode.app/Contents/SharedFrameworks/llbuild.framework/Versions/A/llbuild",
+      "sha256": "0979f3ee564750b2a7a6a5c65adff87026b40d9969d5c00d2c1e3bbbc82d7082"
+    }
+  ],
+  "ps_copy": {
+    "path": "helpers/ps",
+    "source": "/bin/ps",
+    "sha256": "a06fe087161557f1f8c030672eaedcd90bc6a8e92b8f2d44e07cffedc3349205",
+    "mode": 493
+  },
+  "reader": {
+    "path": "helpers/process-token-reader",
+    "sha256": "f37df4d9f391bed7bc71d8d5f983bd8f602994d8e1370139641099126c880f36",
+    "sources": [
+      {
+        "path": "rea/bridge/process/ProcessRunTokenReader.swift",
+        "sha256": "b55e408534fd0d78d512d9f895fc366fd9e4200e8b0732143c473c8667b5418e"
+      },
+      {
+        "path": "rea/bridge/process/ProcessRunTokenReaderMain.swift",
+        "sha256": "c3f4fbc5a43ff2e1c3c3ae0a99e6dba31e81dc816b7936c27e4f762f2bfee05c"
+      }
+    ]
+  },
+  "npm": {
+    "ignore_scripts": true,
+    "omit_optional": true,
+    "omit_dev": true,
+    "runtime_package_manifests": 147,
+    "frida_installed": false,
+    "pty_native_optional_installed": false
+  },
+  "notices": {
+    "rea_license_sha256": "798f9e4d18e49b30bf2f12696c8ced73dc4e1413da375a333d01281543a1ea8b",
+    "rea_third_party_sha256": "43e579cc53ead3b9ebe1ca78b594bf8acabd341eab8065194e4226bc11d0ac12",
+    "runtime_notices_sha256": "3bd15ff4f62544161c892234b791a7c2800c3ac7452f4424e32d5e184ffad3c9",
+    "node_license_sha256": "148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5",
+    "dependency_notices_sha256": "2d22cd07a4b2b4b3dd6fdd05c027ae376acf3f30168c09d514101fa247c135bb",
+    "distribution_gate": "license coverage needs review before distribution; package-local notices and upstream aggregate retained"
+  },
+  "adapter_tests": {
+    "command": "EARENDEL_REA_TOOLS_DIR=<owned-prefix> PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_rea_adapter.py -v",
+    "result": "12/12 PASS",
+    "duration_seconds": 44.885,
+    "gates": [
+      "path escape/main refusal",
+      "mutation refusal",
+      "prompt injection inert",
+      "missing tools no fetch",
+      "cancel before prepare",
+      "Darwin run token identity",
+      "complete real Evidence >32KiB",
+      "sandbox canary read/write/shell exec/network denied",
+      "stdout overflow fail closed",
+      "Stop inline",
+      "Stop real Swift compiler",
+      "Stop real detached REA worker",
+      "first successful static analysis after each Stop"
+    ],
+    "final_targeted_recheck": {
+      "result": "2/2 PASS",
+      "duration_seconds": 33.735,
+      "tests": [
+        "test_real_stop_compiler_and_detached_worker",
+        "test_real_stop_and_first_resume"
+      ],
+      "reason": "revalidate kernel identity before cooperative SIGINT; final seed whitelist and bundled skill paths aligned to observed upstream and packaging"
+    },
+    "failure_record_recheck": {
+      "result": "1/1 PASS",
+      "test": "test_real_output_overflow_fails_without_json_success",
+      "scope": "failed command keeps complete:false and concrete reason; no malformed complete Evidence"
+    }
+  },
+  "diagnostic_history": [
+    {
+      "file": "fifth-failure.json",
+      "bytes": 284686,
+      "sha256": "c5f7a92513aca1a3c4a8bb2dc89fa0151fe8bd84763f3cd57d0e99107085eccf",
+      "code": "cleanup_incomplete",
+      "diagnostics": {
+        "reason": "owned process group signal failed: kill EPERM",
+        "worker_pid": 77229
+      }
+    },
+    {
+      "file": "fourth-failure.json",
+      "bytes": 570305,
+      "sha256": "8d24a8e8a542b569f631cf9f96359867ad8a937a9673f0d1eccab4472befadc0",
+      "code": "cleanup_incomplete",
+      "diagnostics": {}
+    },
+    {
+      "file": "initial-failure.json",
+      "bytes": 109422,
+      "sha256": "39a74c8fbc16c348d3b4fa80c95f2c6006073c36285d6667c6691391b648cef3",
+      "code": "execution_failure",
+      "diagnostics": {
+        "source_path": "main.cjs",
+        "phase": "startup",
+        "message": "macOS process ownership helper compilation failed via the selected Swift compiler (REA_DARWIN_SWIFTC_PATH) (compiler result: exit code 2): error: unable to invoke subcommand: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-driver (Operation not permitted)"
+      }
+    },
+    {
+      "file": "second-failure.json",
+      "bytes": 112180,
+      "sha256": "7e24ec8ca7478b64d47bab5c8d34ae8c8713a79ba8aeca588ad7630a473460a7",
+      "code": "execution_failure",
+      "diagnostics": {
+        "source_path": "main.cjs",
+        "phase": "startup",
+        "message": "macOS process ownership helper compilation failed via the selected Swift compiler (REA_DARWIN_SWIFTC_PATH) (compiler result: stopped by signal SIGABRT): dyld[72391]: Library not loaded: @rpath/llbuild.framework/Versions/A/llbuild\n  Referenced from: <5F956BC8-1FCD-37F7-8643-4C6776ABA37F> /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-driver\n  Reason: tried: '/usr/lib/swift/llbuild.framework/Versions/A/llbuild' (no such file, not in dyld cache), '/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/llbuild.framework/Versions/A/llbuild' (no such file), '/Applications/Xcode.app/Cont\u2026 [diagnostics truncated]"
+      }
+    },
+    {
+      "file": "third-failure.json",
+      "bytes": 570305,
+      "sha256": "2772496fa1b15c6b51a28eacefe242322c196056bd9a34b6560042b6642a35ff",
+      "code": "cleanup_incomplete",
+      "diagnostics": {}
+    }
+  ],
+  "cleanup": {
+    "preparation_cache_removed": true,
+    "dev_dependencies_pruned": 351,
+    "shared_resources_touched": false,
+    "target_executed": false,
+    "inference_started": false,
+    "product_build_or_delivery": false
+  },
+  "limitations": [
+    "Native Light/Medium and saved report UI qualification belong to main task and are not established by adapter tests.",
+    "Target interpretation is prohibited by fixed host argv and pinned inert-parser code; sandbox executable allowlist includes trusted Node/Swift/ps only.",
+    "Prepared tools are not a newly distributed Earendel version."
+  ],
+  "retained_cli_evidence": {
+    "path": "output/ear-104/adapter-cli-evidence.tar.gz",
+    "bytes": 269223,
+    "sha256": "4139e4c527ebe63ec9b95214e14d393d5584beb119ee986759613b1e62390f10",
+    "members": [
+      {
+        "path": "application-smoke.json",
+        "bytes": 283815,
+        "sha256": "336f18df3125b43ce63c60f79b0f6a6a0aeb4def0cfa3c5c26625c02e5e163fd"
+      },
+      {
+        "path": "view-smoke.json",
+        "bytes": 11474,
+        "sha256": "51be4919d030859b3cd4eb59db0541123d13f9a6e328581cc4cb6918b841b3ad"
+      },
+      {
+        "path": "trace-smoke.json",
+        "bytes": 104307,
+        "sha256": "dc3084cebd5e4f8e439d65bf7b0cda272773cb52694ee484ea03e12e2f797376"
+      },
+      {
+        "path": "adapter-smoke-receipt.json",
+        "bytes": 7396,
+        "sha256": "0dc06c3bf4cdc84cbc416f3e9a270d4c41aeb2852b0bbf5627d3c8426ccb9f4d"
+      },
+      {
+        "path": "initial-failure.json",
+        "bytes": 109422,
+        "sha256": "39a74c8fbc16c348d3b4fa80c95f2c6006073c36285d6667c6691391b648cef3"
+      },
+      {
+        "path": "second-failure.json",
+        "bytes": 112180,
+        "sha256": "7e24ec8ca7478b64d47bab5c8d34ae8c8713a79ba8aeca588ad7630a473460a7"
+      },
+      {
+        "path": "third-failure.json",
+        "bytes": 570305,
+        "sha256": "2772496fa1b15c6b51a28eacefe242322c196056bd9a34b6560042b6642a35ff"
+      },
+      {
+        "path": "fourth-failure.json",
+        "bytes": 570305,
+        "sha256": "8d24a8e8a542b569f631cf9f96359867ad8a937a9673f0d1eccab4472befadc0"
+      },
+      {
+        "path": "fifth-failure.json",
+        "bytes": 284686,
+        "sha256": "c5f7a92513aca1a3c4a8bb2dc89fa0151fe8bd84763f3cd57d0e99107085eccf"
+      }
+    ]
+  }
+}

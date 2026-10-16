@@ -52,7 +52,7 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", "developer_intent.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', "developer_intent.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -948,6 +948,8 @@ def empty_view():
 
 
 def turn_busy(turn):
+    if turn and turn.get('rea_cleanup_blocked'):
+        return True
     if turn and turn.get('developer_contract'):
         task = turn.get('task')
         return bool(turn.get('pending_forward') or (task is not None and not task.done()))
@@ -1426,6 +1428,108 @@ async def skill_readiness(body, headers):
         return False
 
 
+async def persist_skill_rejection(body, headers, detail):
+    """Keep a native host rejection connected without dispatching a provider.
+
+    Only an existing owned chat is supported: a first-turn HTTP400 cannot
+    teach the native client a newly provisioned chat ID. Never invent IDs or
+    repair an unknown parent by reparenting the turn.
+    """
+    message_id, chat_id, _ = ids_of(json.dumps(body).encode())
+    user = body.get('user_message')
+    auth = auth_from(headers)
+    if (not chat_id or not message_id or not any(auth.values()) or not isinstance(user, dict)
+            or not isinstance(user.get('id'), str) or not user['id'] or user['id'] == message_id
+            or user.get('role') != 'user' or not isinstance(user.get('content'), str)
+            or not isinstance(user.get('parentId'), str) or not user['parentId']
+            or user['parentId'] in (user['id'], message_id)):
+        return False
+    model = body.get('model')
+    if not isinstance(model, str) or not model:
+        return False
+    path = '/api/v1/chats/' + urllib.parse.quote(chat_id, safe='')
+    # Share the admission lock with Developer/REA persistence; no inference or
+    # workspace work is admitted inside this short authenticated transaction.
+    async with developer_runtime.ADMISSION:
+        try:
+            status, _, payload = await exchange('GET', '/api/v1/auths/', auth, None, timeout=3)
+            account = json.loads(payload) if status == 200 else None
+            if not isinstance(account, dict) or not isinstance(account.get('id'), str) or not account['id']:
+                return False
+            status, _, payload = await exchange('GET', path, auth, None, timeout=3)
+            saved = json.loads(payload) if status == 200 else None
+            if not isinstance(saved, dict) or saved.get('user_id') != account['id']:
+                return False
+            chat = saved.get('chat')
+            history = chat.get('history') if isinstance(chat, dict) else None
+            messages = history.get('messages') if isinstance(history, dict) else None
+            if not isinstance(messages, dict):
+                return False
+            # An existing parent must lead all the way to a saved root. This
+            # rejects cycles and already-broken branches instead of hiding them.
+            parent, seen = user['parentId'], {user['id'], message_id}
+            while parent is not None:
+                node = messages.get(parent) if isinstance(parent, str) else None
+                if parent in seen or not isinstance(node, dict) or node.get('id') != parent:
+                    return False
+                seen.add(parent)
+                if node.get('role') not in ('user', 'assistant') or 'parentId' not in node:
+                    return False
+                parent = node['parentId']
+            if messages[user['parentId']].get('role') != 'assistant':
+                return False
+            existing_user = messages.get(user['id'])
+            if existing_user is not None and (not isinstance(existing_user, dict) or any(
+                    existing_user.get(key) != user.get(key) for key in ('id','role','content','parentId'))):
+                return False
+            error = {'content': detail}
+            existing_reply = messages.get(message_id)
+            if existing_reply is not None and (not isinstance(existing_reply, dict)
+                    or existing_reply.get('id') != message_id or existing_reply.get('role') != 'assistant'
+                    or existing_reply.get('parentId') != user['id'] or existing_reply.get('content')
+                    or existing_reply.get('output') or existing_reply.get('files')
+                    or existing_reply.get('error') not in (None, error)
+                    or (existing_reply.get('done') and existing_reply.get('error') != error)):
+                return False
+            for node in (messages[user['parentId']], existing_user, existing_reply):
+                if node is not None and (not isinstance(node.get('childrenIds', []), list)
+                        or any(not isinstance(child, str) for child in node.get('childrenIds', []))):
+                    return False
+            user_node = dict(existing_user if existing_user is not None else user)
+            # Client-provided sibling IDs have no authority over saved history.
+            user_children = list(existing_user.get('childrenIds') or []) if existing_user else []
+            if message_id not in user_children:
+                user_children.append(message_id)
+            user_node['childrenIds'] = user_children
+            parent_node = messages[user['parentId']]
+            parent_children = list(parent_node.get('childrenIds') or [])
+            if user['id'] not in parent_children:
+                parent_children.append(user['id'])
+            parent_node['childrenIds'] = parent_children
+            messages[user['id']] = user_node
+            reply_node = dict(existing_reply or {})
+            reply_node.update(id=message_id, role='assistant', parentId=user['id'],
+                childrenIds=list(reply_node.get('childrenIds') or []), model=model,
+                content='', error=error, done=True, output=[], files=[])
+            messages[message_id] = reply_node
+            # Replaying the same rejected request must not rewind a later turn.
+            if not existing_reply or not existing_reply.get('done'):
+                history['currentId'] = message_id
+            status, _, _ = await exchange('POST', path,
+                {**auth, 'content-type':'application/json'}, json.dumps({'chat':chat}).encode(), timeout=3)
+            if status != 200:
+                return False
+            status, _, payload = await exchange('GET', path, auth, None, timeout=3)
+            verified = json.loads(payload) if status == 200 else None
+            if not isinstance(verified, dict) or verified.get('user_id') != account['id']:
+                return False
+            stored = ((verified.get('chat') or {}).get('history') or {}).get('messages') or {}
+            return (stored.get(user['id']) == user_node and stored.get(message_id) == reply_node
+                    and user['id'] in (stored.get(user['parentId']) or {}).get('childrenIds', []))
+        except (OSError, ValueError, TypeError, AttributeError, TimeoutError):
+            return False
+
+
 async def complete_traced(writer, path, headers, raw, trace):
     message_id, chat_id, initial = ids_of(raw)
     if isinstance(initial, dict) and await developer_runtime.dispatch(sys.modules[__name__], writer, initial, headers, trace):
@@ -1440,6 +1544,7 @@ async def complete_traced(writer, path, headers, raw, trace):
         trace.skill = {'skill_id': initial_contract['skill_id'], 'skill_version': initial_contract['skill_version']}
         native_new_chat = isinstance((initial or {}).get('user_message'), dict) and bool(initial['user_message'].get('id'))
         if initial_contract.get('skill_error') or not message_id or (not chat_id and not native_new_chat):
+            await persist_skill_rejection(initial, headers, skill_input_error(initial_contract))
             trace.emit('error', skill_reason='input_invalid')
             trace.finish('failed')
             writer.write(reply(400, json.dumps({'detail': skill_input_error(initial_contract)})))

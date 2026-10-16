@@ -212,18 +212,22 @@
 
 (function () {
   var node = null;
+  var headline = null;
+  var details = null;
+  var pollSequence = 0;
+  var appliedSequence = 0;
 
-  function show(text) {
+  function show(text, detail) {
     if (!text) {
       if (node) node.remove();
       node = null;
+      headline = details = null;
       return;
     }
     if (!document.body) return;
     if (!node) {
       node = document.createElement("div");
       node.id = "earendel-progress";
-      node.setAttribute("role", "status");
       node.style.cssText = [
         "position:fixed",
         "left:16px",
@@ -237,25 +241,98 @@
         "font:500 13px/1.4 system-ui,sans-serif",
         "border:1px solid rgba(255,255,255,.14)",
       ].join(";");
+      headline = document.createElement("div");
+      headline.setAttribute("role", "status");
+      details = document.createElement("div");
+      // The changing clock stays readable without a live announcement every second.
+      details.setAttribute("aria-live", "off");
+      details.style.cssText = "font-weight:400;font-size:12px;opacity:.8;margin-top:4px";
+      node.appendChild(headline);
+      node.appendChild(details);
       document.body.appendChild(node);
     }
-    if (node.textContent !== text) node.textContent = text;
+    if (headline.textContent !== text) headline.textContent = text;
+    if (details.textContent !== (detail || "")) details.textContent = detail || "";
+    details.hidden = !detail;
+  }
+
+  function count(value, limit) {
+    return Number.isInteger(value) && value >= 0 && value <= limit ? value : null;
+  }
+
+  function duration(ms) {
+    var seconds = Math.floor(ms / 1000);
+    return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  }
+
+  function status(live) {
+    var elapsed = count(live.elapsed_ms, 3600000);
+    var detail = elapsed === null ? "" : "Tempo trascorso " + duration(elapsed);
+    if (live.outcome || ["annullata", "fallita", "scaduta", "risposta"].indexOf(live.phase) >= 0) {
+      return [live.notice || live.label || "", detail];
+    }
+    var progress = live.developer_progress;
+    var phases = {
+      preparing: "Progetto: preparo gli strumenti",
+      generation: "Progetto: genero le modifiche",
+      check: "Progetto: eseguo build e test",
+      review: "Progetto: eseguo la review statica",
+      export: "Progetto: verifico gli artefatti",
+    };
+    if (!progress || !Object.prototype.hasOwnProperty.call(phases, progress.phase)) {
+      return [live.notice || live.label || "", detail];
+    }
+    var text = phases[progress.phase];
+    var round = count(progress.round, 12);
+    var limit = count(progress.round_limit, 12);
+    if (round && limit && round <= limit) text += " · tentativo " + round + " di " + limit;
+    var started = count(progress.checks_started, 1000000);
+    var completed = count(progress.checks_completed, 1000000);
+    var passed = count(progress.checks_passed, 1000000);
+    var failed = count(progress.checks_failed, 1000000);
+    if (started && completed !== null && completed <= started && passed !== null &&
+        failed !== null && passed + failed === completed) {
+      text += " · verifiche totali concluse " + completed + "/" + started +
+        " (" + passed + " riuscite, " + failed + " fallite)";
+    }
+    var phaseElapsed = count(progress.phase_elapsed_ms, 3600000);
+    if (phaseElapsed !== null) detail += (detail ? " · " : "") + "Fase " + duration(phaseElapsed);
+    var output = count(progress.output_bytes, 67108864);
+    var thinking = count(progress.thinking_bytes, 67108864);
+    if (output !== null && thinking !== null && output + thinking > 0) {
+      detail += (detail ? " · " : "") + "Dati ricevuti " + (output + thinking).toLocaleString("it-IT") + " B";
+    }
+    var age = count(progress.last_fragment_age_ms, 3600000);
+    var waiting = progress.phase === "generation" || progress.phase === "review";
+    if (waiting && progress.last_fragment_age_ms === null) {
+      detail += (detail ? " · " : "") + "Attendo i primi dati dal modello";
+    } else if (waiting && age !== null) {
+      detail += (detail ? " · " : "") + "Ultimo dato dal modello " + Math.floor(age / 1000) + " s fa";
+    }
+    return [text, detail];
   }
 
   function tick() {
+    var sequence = ++pollSequence;
     fetch("/earendel/task-loop", { credentials: "same-origin" })
       .then(function (response) {
         return response.json();
       })
       .then(function (data) {
-        var turns = (data && data.turns) || [];
+        if (sequence <= appliedSequence) return;
+        appliedSequence = sequence;
+        var turns = data && Array.isArray(data.turns) ? data.turns : [];
         var live = turns[0];
-        var text = live ? live.notice || live.label || "" : "";
+        var value = live ? status(live) : ["", ""];
+        var text = value[0];
         if (!text && data && data.notice) text = data.notice;
-        show(text);
+        show(text, value[1]);
       })
       .catch(function () {
-        show("");
+        if (sequence > appliedSequence) {
+          appliedSequence = sequence;
+          show("");
+        }
       });
   }
 

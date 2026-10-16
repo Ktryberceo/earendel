@@ -36,14 +36,15 @@ EVENTS = {'request', 'phase', 'first_content', 'tool', 'artifact', 'forward', 't
 ENUMS = {
     'event': EVENTS,
     'phase': {'forwarding', 'waiting', 'thinking', 'tool', 'calculation', 'response'},
+    'job_phase': {'preparing', 'generation', 'check', 'review', 'export'},
     'operation': {'chat', 'calculation', 'tool', 'developer', 'extraction', 'writing', 'reasoning', 'analysis', 'file', 'unknown'},
     'outcome': {'succeeded', 'failed', 'cancelled', 'timed_out', 'partial', 'unobservable', 'replayed'},
-    'tool': {'write_file', 'see_image', 'project_runner', 'other'},
+    'tool': {'write_file', 'see_image', 'project_runner', 'rea_static', 'other'},
     'tool_outcome': {'started', 'completed', 'failed', 'verified', 'unobservable'},
     'error': {'io', 'timeout', 'upstream', 'invalid_request', 'verification', 'internal'},
     'model': set(CHAT_MODELS) | {'other', 'unknown'},
     'runtime': {'python'},
-    'skill_id': {'document.text.export', 'frontend.prototype.create', 'developer.project'},
+    'skill_id': {'document.text.export', 'frontend.prototype.create', 'developer.project', 'rea.static.feature'},
     'skill_version': {'1.0.0'},
     'skill_reason': {'input_invalid', 'prerequisite_unavailable', 'permission_denied',
                      'input_mismatch', 'missing_artifact', 'storage_failed', 'invalid_design',
@@ -51,9 +52,33 @@ ENUMS = {
 }
 BOOLS = {'service_available', 'model_downloaded', 'model_resident', 'response_verified', 'stop_acknowledged'}
 NUMBERS = {'timestamp', 'elapsed_ms', 'http_status', 'step', 'context_tokens', 'rss_peak_bytes',
-           'process_cpu_seconds', 'disk_free_bytes', 'model_memory_bytes', 'model_context_tokens'}
+           'process_cpu_seconds', 'disk_free_bytes', 'model_memory_bytes', 'model_context_tokens', 'round', 'round_limit', 'output_bytes', 'thinking_bytes',
+           'checks_started', 'checks_completed', 'checks_passed', 'checks_failed',
+           'phase_elapsed_ms', 'last_event_age_ms', 'last_fragment_age_ms'}
 IDS = {'request_id', 'session_id', 'validation_run_id'}
 VERSIONS = {'app_version', 'python_version', 'os_version'}
+
+
+JOB_PHASES = {'preparing', 'generation', 'check', 'review', 'export'}
+JOB_COUNTS = {'round': 12, 'round_limit': 12, 'output_bytes': 64 * 1024 * 1024,
+              'thinking_bytes': 64 * 1024 * 1024, 'checks_started': 1000000,
+              'checks_completed': 1000000, 'checks_passed': 1000000, 'checks_failed': 1000000}
+JOB_AGES = {'phase_elapsed_ms', 'last_event_age_ms', 'last_fragment_age_ms'}
+
+
+def clean_job_progress(value):
+    """A separate bounded metadata schema, never model text, paths or identifiers."""
+    if (not isinstance(value, dict) or not isinstance(value.get('phase'), str)
+            or value['phase'] not in JOB_PHASES):
+        return {}
+    result = {'phase': value['phase']}
+    for key, limit in {**JOB_COUNTS, **dict.fromkeys(JOB_AGES, 3600000)}.items():
+        number = value.get(key)
+        if type(number) is int and 0 <= number <= limit:
+            result[key] = number
+        elif key == 'last_fragment_age_ms' and number is None:
+            result[key] = None
+    return result
 
 
 def clean(event):
@@ -62,6 +87,9 @@ def clean(event):
     for key, value in event.items():
         if key in ENUMS and isinstance(value, str) and value in ENUMS[key]: result[key] = value
         elif key in BOOLS and (type(value) is bool or value is None): result[key] = value
+        elif key in JOB_COUNTS or key in JOB_AGES:
+            limit = JOB_COUNTS.get(key, 3600000)
+            if type(value) is int and 0 <= value <= limit: result[key] = value
         elif key in NUMBERS and type(value) in (int, float) and 0 <= value <= 1e18 and math.isfinite(value): result[key] = value
         elif key in IDS and isinstance(value, str) and re.fullmatch('[a-f0-9]{32}', value): result[key] = value
         elif key in VERSIONS and isinstance(value, str) and re.fullmatch(r'\d{1,4}(?:\.\d{1,4}){1,3}', value): result[key] = value
@@ -75,7 +103,7 @@ def identifiers():
         plist = here.parent / 'Info.plist'
         version = plistlib.loads(plist.read_bytes())['CFBundleShortVersionString'] if plist.exists() else (here.parent / 'VERSION').read_text().strip()
     except (OSError, ValueError, KeyError): version = '0.0'
-    names = ('runtime_diagnostics.py', 'task_loop.py','literal_input.py', 'reasoning.py', 'file_contract.py', 'frontend_prototype.py', 'developer_intent.py', 'developer_data.py', 'developer_workspace.py', 'developer_jobs.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py', 'developer_runtime.py', 'developer_projects.py', 'developer_preview.py', 'developer_sessions.py', 'developer_api.py', 'developer-support/earendel_macos.rs', 'write_file_tool.py', 'context_budget.py', 'pin-chat-models.py', 'chat_context.py', 'portable_verification.py', 'verification-fixtures/quick-v1.json', 'verification-fixtures/extended-v1.json')
+    names = ('runtime_diagnostics.py', 'task_loop.py','literal_input.py', 'reasoning.py', 'file_contract.py', 'frontend_prototype.py', 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', 'developer_intent.py', 'developer_data.py', 'developer_workspace.py', 'developer_jobs.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py', 'developer_runtime.py', 'developer_projects.py', 'developer_preview.py', 'developer_sessions.py', 'developer_api.py', 'developer-support/earendel_macos.rs', 'write_file_tool.py', 'context_budget.py', 'pin-chat-models.py', 'chat_context.py', 'portable_verification.py', 'verification-fixtures/quick-v1.json', 'verification-fixtures/extended-v1.json')
     digest = hashlib.sha256()
     for name in names:
         try: digest.update((here / name).read_bytes())

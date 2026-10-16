@@ -80,6 +80,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private let importButton = NSButton(title: "Importa cartella…", target: nil, action: nil)
     private let refreshButton = NSButton(title: "Aggiorna", target: nil, action: nil)
     private let copyButton = NSButton(title: "Copia nome per la chat", target: nil, action: nil)
+    private let analyzeButton = NSButton(title: "Analizza staticamente…", target: nil, action: nil)
     private let previewButton = NSButton(title: "Avvia anteprima", target: nil, action: nil)
     private let stopButton = NSButton(title: "Stop anteprima", target: nil, action: nil)
     private let importDataButton = NSButton(title: "Copia database…", target: nil, action: nil)
@@ -131,14 +132,17 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         projectsMenu.target = self; projectsMenu.action = #selector(selectProject)
         projectDetails.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         dataDetails.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su copie locali di progetti Frontend e Backend: gli originali restano invariati. La chat usa il nome del progetto; l’anteprima mostra il frontend e, quando disponibile, la sua API locale.")
+        let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su copie locali: gli originali restano invariati. REA è sperimentale: le spiegazioni possono contenere errori o citazioni insufficienti; verifica le affermazioni sui sorgenti. Per analizzare una caratteristica JavaScript/Electron, prepara una richiesta statica e incollala in chat. L’anteprima è un’azione separata per frontend e API locale.")
         let projectRow = NSStackView(views: [projectsMenu, refreshButton, importButton])
         projectRow.orientation = .horizontal; projectRow.spacing = 10
         let actionRow = NSStackView(views: [copyButton, previewButton, stopButton, activity])
         actionRow.orientation = .horizontal; actionRow.spacing = 10
+        let analysisHelp = NSTextField(wrappingLabelWithString: "Prepara una domanda sui sorgenti, senza avviare il progetto.")
+        let analysisRow = NSStackView(views: [analyzeButton, analysisHelp])
+        analysisRow.orientation = .horizontal; analysisRow.spacing = 10
         let dataRow = NSStackView(views: [importDataButton, inspectDataButton, rollbackDataButton])
         dataRow.orientation = .horizontal; dataRow.spacing = 10
-        let stack = NSStackView(views: [introduction, projectRow, projectDetails, dataRow, dataDetails, actionRow, status, preview])
+        let stack = NSStackView(views: [introduction, projectRow, projectDetails, analysisRow, dataRow, dataDetails, actionRow, status, preview])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         panel.contentView!.addSubview(stack)
@@ -150,6 +154,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             introduction.widthAnchor.constraint(equalTo: stack.widthAnchor),
             projectRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
             projectDetails.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            analysisRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
             dataDetails.widthAnchor.constraint(equalTo: stack.widthAnchor),
             status.widthAnchor.constraint(equalTo: stack.widthAnchor),
             preview.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -157,11 +162,13 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             projectsMenu.widthAnchor.constraint(greaterThanOrEqualToConstant: 320)
         ])
         projectsMenu.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for button in [importButton, refreshButton, copyButton, previewButton, stopButton,
+        for button in [importButton, refreshButton, copyButton, analyzeButton, previewButton, stopButton,
                        importDataButton, inspectDataButton, rollbackDataButton] { button.target = self }
         importButton.action = #selector(importProject)
         refreshButton.action = #selector(refreshProjects)
         copyButton.action = #selector(copyProjectName)
+        analyzeButton.action = #selector(copyStaticAnalysisRequest)
+        analyzeButton.setAccessibilityLabel("Prepara richiesta di analisi statica del progetto selezionato")
         previewButton.action = #selector(startPreview)
         stopButton.action = #selector(stopPreview)
         importDataButton.action = #selector(importData)
@@ -213,6 +220,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         refreshButton.isEnabled = available
         projectsMenu.isEnabled = available && !previewActive
         copyButton.isEnabled = available && selectedProject != nil
+        analyzeButton.isEnabled = available && selectedProject != nil && !previewActive
         previewButton.isEnabled = available && selectedProject != nil && !previewActive
         importDataButton.isEnabled = available && selectedProject != nil && !previewActive
         inspectDataButton.isEnabled = available && selectedProject != nil && !previewActive
@@ -243,6 +251,43 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(project.id, forType: .string)
         status.stringValue = "Nome copiato: \(project.id). Incollalo nella richiesta in chat."
+    }
+
+    @objc private func copyStaticAnalysisRequest() {
+        guard !busy, !pickerOpen, !previewActive, !stopRequested, !closeRequested,
+              let project = selectedProject else { return }
+        let alert = NSAlert()
+        alert.messageText = "Quale caratteristica vuoi analizzare?"
+        alert.informativeText = "Descrivi una sola caratteristica di \(project.id). La richiesta verrà copiata: incollala e inviala in chat per ottenere una spiegazione con riferimenti e un rapporto esportabile. Il progetto non viene avviato."
+        let question = NSTextField(frame: NSRect(x: 0, y: 0, width: 480, height: 56))
+        question.placeholderString = "Descrivi la caratteristica e la domanda sui sorgenti"
+        question.setAccessibilityLabel("Domanda per l’analisi statica")
+        question.maximumNumberOfLines = 2
+        alert.accessoryView = question
+        alert.addButton(withTitle: "Copia richiesta"); alert.addButton(withTitle: "Annulla")
+        confirmationAlert = alert; pickerOpen = true
+        let generation = dialogGeneration
+        updateControls()
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self = self, self.dialogGeneration == generation else { return }
+            self.confirmationAlert = nil; self.pickerOpen = false
+            guard response == .alertFirstButtonReturn, !self.stopRequested, !self.closeRequested,
+                  self.selectedProject?.id == project.id else { self.updateControls(); return }
+            let text = question.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.utf8.count <= 4096 else {
+                self.status.stringValue = "Indica una domanda per l’analisi statica, massimo 4096 byte."
+                self.updateControls(); return
+            }
+            NSPasteboard.general.clearContents()
+            let request = "Analizza staticamente il progetto \(project.id): \(text)"
+            if NSPasteboard.general.setString(request, forType: .string) {
+                self.status.stringValue = "Richiesta statica copiata. Incollala e inviala in chat per analizzare \(project.id)."
+            } else {
+                self.status.stringValue = "Copia non riuscita. Riprova a preparare la richiesta statica."
+            }
+            self.updateControls()
+        }
+        alert.window.makeFirstResponder(question)
     }
 
     @objc private func refreshProjects() {
