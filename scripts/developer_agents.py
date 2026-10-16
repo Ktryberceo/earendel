@@ -71,7 +71,7 @@ build/app: it opens a window.'''
 
 PYTHON_RULES = '''Runtime: Python 3, standard library only. Tests are unittest files in tests/.
 Check: python3 -I -B -c "import compileall,sys; sys.exit(not compileall.compile_dir('.', quiet=1))"
-Tests: python3 -I -B -m unittest discover -s tests -t . -v
+Tests: python3 -B -m unittest discover -s tests -v   (run from the project directory)
 Both must succeed with at least one test.'''
 
 NODE_RULES = '''Runtime: Node.js, plain JavaScript, no npm packages. Tests use node:test in
