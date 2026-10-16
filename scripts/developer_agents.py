@@ -205,6 +205,7 @@ def agent_command(name, binary, model, prompt, workdir, agent_home, model_port=1
                                     '/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']),
            'NO_COLOR': '1', 'RUSTUP_HOME': str(Path.home() / '.rustup'), 'CARGO_HOME': str(Path.home() / '.cargo')}
     if name == 'codex':
+        (agent_home / 'codex').mkdir(parents=True, exist_ok=True)  # Codex refuses a missing CODEX_HOME
         env.update({'CODEX_HOME': str(agent_home / 'codex'), 'CODEX_OSS_PORT': str(model_port),
                     'CODEX_OSS_BASE_URL': f'http://127.0.0.1:{model_port}/v1'})
         argv = [binary, 'exec', '--oss', '--local-provider', 'ollama', '-m', model,
