@@ -132,6 +132,10 @@ class ExternalAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('(remote ip "localhost:50123")', profile)
         self.assertNotIn('unix-socket', profile)
 
+    def test_relative_paths_are_made_absolute(self):
+        job = ExternalAgentJob(MemoryWorkspace(), contract(), 'm', 'codex', '/bin/sh', 'rel/work', 'rel/home')
+        self.assertTrue(job.workdir.is_absolute() and job.agent_home.is_absolute())
+
     def test_unknown_agent_is_refused(self):
         with self.assertRaises(ValueError):
             agent_command('aider', '/bin/sh', 'm', 'p', self.directory, self.directory)

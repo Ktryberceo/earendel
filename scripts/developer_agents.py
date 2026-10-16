@@ -239,7 +239,8 @@ class ExternalAgentJob(ToolLoopJob):
                  reviewer=generate_review, log_dir=None, readable=(), max_passes=MAX_PASSES):
         super().__init__(workspace, contract, model, notify=notify, reviewer=reviewer)
         self.agent, self.binary = agent, str(Path(binary).resolve())
-        self.workdir, self.agent_home = Path(workdir), Path(agent_home)
+        # Absolute: the agent subprocess runs with the scratch directory as its cwd.
+        self.workdir, self.agent_home = Path(workdir).absolute(), Path(agent_home).absolute()
         self.log_dir, self.readable, self.max_passes = log_dir, list(readable), max_passes
         self.passes = []
 
