@@ -469,6 +469,8 @@ Evidence (`developer_evaluation.py --case U03`): Medium GGUF run 2 `ok:true` in 
 
 Open: neither local model designs a meaningful neural network for this request within 12 rounds; three Heavy rounds lost to runaway output (`model_output_too_large`). Generated apps need macOS Screen Recording permission per app (first run asks, then relaunch).
 
+Tool-loop prototype (2026-10-16, side session, branch `claude/heuristic-chandrasekhar-326356`, commit `64a8cf46`): opt-in `ToolLoopJob` (`scripts/developer_tools.py`, `developer_evaluation.py --actor tools`) replaces only the single-JSON actor with Ollama tool calls over the same guarded writer and sandbox profiles; default path, runtime and bundle list unchanged. U03: Heavy `ok:true` 532 s / 21 turns, Medium `ok:true` 852 s / 12 turns, 0 lost turns, build+tests pass, but the neural network is absent (Heavy) or decorative (Medium), and the static reviewer accepted both. Protocol losses fixed; requirement fidelity and the reviewer gate remain open. [Design and measurements](docs/planning/developer-tool-loop.md). Wiring into the app needs a founder decision.
+
 
 ### Active release qualification card — EAR-104-R01
 

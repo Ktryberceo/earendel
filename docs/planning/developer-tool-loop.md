@@ -150,4 +150,74 @@ default path. That is a separate decision, made only after these results.
 
 ## Measured U03 runs
 
-Filled in from `output/ear-104/tool-loop/` evidence; see below.
+2026-10-16, M2 Max 64 GB, Ollama 0.40.5, sources at commit `64a8cf46` (the hash
+manifest in each `evidence.json` matches). One run per model, the same prompt and
+settings, `developer_evaluation.py --case U03 --actor tools`. Evidence:
+`output/ear-104/tool-loop/u03-{heavy,medium}-20261016/` (`evidence.json`,
+`transcript.json`, `turn-N.json`, `review-N.json`, final `project/main.rs`).
+The plan-actor rows come from the ROADMAP card "Claude takeover — 0.1.25".
+
+| Run | Result | Wall time | Units | First passing build / tests | Static review | Neural network |
+|---|---|---|---|---|---|---|
+| **Heavy, tool loop** (`qwen3.6:35b-coding`) | `ok:true` | **532 s** (model 436 s) | 21 turns, 3 finish | turn 4 / turn 9 | rejected twice (update throttling, stale count on `None`), then accepted after one reconsideration | **absent**: no network in the source |
+| **Medium, tool loop** (`qwen3.8:27b-q4_K_M`) | `ok:true` | **852 s** (model 734 s) | 12 turns, 1 finish | turn 3 / turn 10 | accepted on the first finish | **decorative**: 3→8→1 MLP with fixed pseudo-random, untrained weights. Its output only weights which bucket is "dominant"; the displayed color count does not depend on it (every present bucket has a score > 0) |
+| Heavy, plan actor | `correction_limit` | 1096 s | 12 rounds (3 lost to `model_output_too_large`) | round 9 | rejected | used as a hash |
+| Medium, plan actor (run 2 / run 3) | `ok:true` / `correction_limit` | 482 s / 3505 s | 12 rounds | — | accepted / rejected | absent / sham |
+
+Both tool-loop runs built and tested the app (rustc build, unit tests: Heavy 14,
+Medium 6) and packaged `Progetto.app` and `progetto.zip`. Neither harness run
+launches the app or saves to the Desktop; those stay unobserved, as before.
+
+### What the tool loop fixed
+
+- **No protocol losses.** 0 failed turns, 0 `model_output_too_large`, 0 rejected
+  writes or edits (Heavy 21 calls, Medium 12). The largest single output was
+  3593 tokens (one 10 KB `main.rs`).
+- **Real feedback in small steps.** Both models wrote one complete file, ran
+  `rust_build` then `rust_test`, read the actual failures, and fixed them with 1–2
+  line `apply_edit` calls (Medium fixed a `;`/`,` array typo and then a wrong
+  expected average from integer division; Heavy fixed a test loop and an off-by-one
+  tick count). This is the coding-agent behavior the product needs.
+- **Cheap turns.** With the stable prefix, most Heavy turns took 1–25 s and most
+  Medium turns 6–45 s. Medium's one long turn was writing the whole file (539 s at
+  ~7 tok/s). Each elision batch costs one cache miss (Heavy turns 13 and 18:
+  21–23 s).
+- **Faster to a verified build.** Heavy reached `ok:true` in half the plan actor's
+  time, where the plan actor failed outright.
+
+### What it did not fix
+
+- **The named technique.** Heavy dropped the neural network in its first planning
+  message ("capture, count unique colors, display") and never mentioned it again.
+  Medium built a network but gave it no meaningful role: untrained random weights,
+  and an output that cannot change the count. Neither result meets the request,
+  even though the prompt says every named technique must drive the actual output.
+- **The gate.** The static reviewer (same model, `think: false`) accepted both. On
+  Heavy it never mentioned the missing network, raised two unrelated concerns,
+  and accepted after the actor disagreed. On Medium it described the sham network
+  as "a feed-forward neural network to weight pixel buckets". So `ok:true` here
+  means the app builds, its tests pass and the reviewer accepted it, **not** that
+  the request was met. In the earlier plan-actor runs the reviewer did reject
+  sham networks, so this gate is unreliable, not uniformly lenient.
+
+### Conclusion and next steps (not done; need a decision)
+
+The tool loop solves the protocol problem it targets: no lost rounds, no blind
+whole-file rewrites, real compiler and test output after each step, and roughly
+2× faster on Heavy. It does not solve requirement fidelity, which is now the
+binding constraint, and the static reviewer cannot be relied on to catch it. Generic
+next steps, none specific to U03:
+
+1. **Pinned requirements.** First turn: the actor calls a `record_requirements`
+   tool that lists every explicit requirement of the request. The host pins the
+   list in the stable prefix, `finish` must map each item to code, and the
+   reviewer judges item by item.
+2. **Reviewer strength.** Run the reviewer with thinking enabled (or always on
+   Heavy), and do not let a reconsideration flip the verdict unless every pinned
+   requirement has a cited implementation.
+3. **Broader evaluation** before any wiring: U03 again, U01 (snake), one Python and
+   one Node case, all with the tool loop, and compare against the plan actor on the
+   same cases.
+4. **Wiring into the app** (`developer_runtime.py`, bundle list in
+   `scripts/build-mac-app.sh`) changes the default path and release packaging. It
+   has not been started and needs the founder's decision.
