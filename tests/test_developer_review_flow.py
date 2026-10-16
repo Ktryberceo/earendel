@@ -28,7 +28,7 @@ def verdict(finish=True, summary='Observed two coherent state transitions.', **e
 
 def contract():
     return {'request': 'Implement a local counter with coherent ordered event history.',
-            'runtime': 'rust', 'role': 'development', 'needs_launch': False, 'limit_s': 900}
+            'runtime': 'rust', 'role': 'development', 'needs_launch': False, 'limit_s': 3600}
 
 
 class MemoryWorkspace:
