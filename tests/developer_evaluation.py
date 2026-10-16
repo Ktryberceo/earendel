@@ -26,6 +26,29 @@ CASES = {
     'U03': ('allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che costruisca '
             'un piccola rete neurale per calcolare in tempo reale quanti colori ci sono sullo schermo e lo '
             'mostri in un contatore semplice RGB'),
+    # Founder-approved revision of U03 in which the neural network has a real role.
+    'U04': ('Costruisci un piccolo software in Rust da mettere sul desktop che mostri in tempo reale quanti colori distinti percepisce una persona guardando lo schermo, con un contatore RGB.\n'
+            '\n'
+            'Perché serve una rete neurale: contare i valori RGB esatti non ha senso, perché antialiasing e sfumature creano migliaia di varianti quasi identiche. Usa invece una piccola rete neurale competitiva (mappa di Kohonen a 16 neuroni): ogni neurone ha un peso RGB, impara un colore prototipo dai pixel campionati e continua ad aggiornarsi mentre lo schermo cambia.\n'
+            '\n'
+            'Requisiti:\n'
+            '1. Campiona lo schermo circa due volte al secondo a bassa risoluzione, senza bloccare la finestra.\n'
+            '2. A ogni campione allena la rete: per ogni pixel trova il neurone vincente (distanza RGB minima) e avvicina il suo peso e quello dei due vicini, con un tasso di apprendimento che decresce nel tempo fino a un minimo.\n'
+            "3. Un colore percepito è un neurone che vince almeno il 3% dei pixel dell'ultimo campione; unisci i neuroni i cui pesi distano meno di 24 in RGB.\n"
+            '4. Nella finestra mostra il numero di colori percepiti e, per ciascuno, un quadratino del suo colore con valori R, G, B e percentuale, ordinati dal più frequente.\n'
+            '5. Tasto R: azzera la rete e ricomincia a imparare.\n'
+            '6. Test unitari con pixel sintetici: due colori puri danno 2 colori percepiti; tre colori con piccolo rumore attorno danno 3; dopo il reset i pesi tornano iniziali.'),
+    # Second complex case of a different runtime, to check the loop generalizes.
+    'U05': ('Scrivi un progetto Python, solo libreria standard, con una piccola rete neurale multistrato implementata a mano: 2 ingressi, uno strato nascosto di 8 neuroni con tanh e 1 uscita sigmoide, addestrata con discesa del gradiente e backpropagation.\n'
+            '\n'
+            "Dati: punti generati nel quadrato da -1 a 1, etichetta 1 se il punto sta dentro il cerchio di raggio 0,6 centrato nell'origine, altrimenti 0. Usa un seme casuale fisso.\n"
+            '\n'
+            'Requisiti:\n'
+            '1. Genera 400 punti di addestramento e 200 di verifica.\n'
+            '2. Addestra per epoche con tasso di apprendimento configurabile; registra la perdita (entropia incrociata media) di ogni epoca.\n'
+            '3. Una funzione predict che restituisce la probabilità per un punto.\n'
+            "4. Uno script da terminale che addestra, stampa la perdita ogni 100 epoche e alla fine l'accuratezza sul set di verifica.\n"
+            "5. Test unittest: il gradiente della backpropagation coincide con quello numerico per differenze finite (tolleranza 1e-5); dopo l'addestramento l'accuratezza sul set di verifica è almeno 90%; la perdita finale è minore di quella iniziale."),
 }
 
 
