@@ -1,0 +1,608 @@
+"""Opt-in tool-using actor for developer jobs. Prototype; not the default path.
+
+The model works through small Ollama /api/chat tool calls instead of one whole
+JSON plan per round. Every call goes through the guarded writer and the
+sandboxed check profiles DeveloperJob already uses: tool arguments never name
+commands, environments or absolute paths. finish only requests the inherited
+mandatory checks, static review, packaging and export.
+See docs/planning/developer-tool-loop.md.
+"""
+import asyncio
+import hashlib
+import json
+import re
+import time
+
+from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EXAMPLE,
+                            MACOS_API_EXAMPLE_ID, _read_http_body, _STREAM_PROGRESS,
+                            apply_plan_changes, rust_error_summary, generate_review)
+
+MAX_TURNS = 80
+MAX_CALLS_PER_TURN = 4
+TURN_OUTPUT_TOKENS = 8192
+TOOL_CONTEXT_BYTES = 64 * 1024
+ELIDE_TARGET = 0.6
+KEEP_RECENT_EXCHANGES = 2
+READ_LIMIT_BYTES = 32 * 1024
+OUTPUT_EXCERPT_BYTES = 3072
+NO_TOOL_STREAK_LIMIT = 3
+TOOL_PROFILES = tuple(sorted(PROFILES - {'sqlite_migrate'}))
+
+
+def _function(name, description, properties=None, required=()):
+    return {'type': 'function', 'function': {'name': name, 'description': description,
+        'parameters': {'type': 'object', 'properties': properties or {}, 'required': list(required)}}}
+
+
+TOOLS = [
+    _function('list_files', 'List the project files with their size and sha256.'),
+    _function('read_file', 'Return the current content of one project file.',
+              {'path': {'type': 'string', 'description': 'Workspace-relative path.'}}, ['path']),
+    _function('write_file', 'Create or replace one project file with its complete content.',
+              {'path': {'type': 'string'}, 'content': {'type': 'string'}}, ['path', 'content']),
+    _function('apply_edit', 'Replace one exact literal fragment of an existing file. old must be '
+              'copied from the current file and occur exactly once.',
+              {'path': {'type': 'string'}, 'old': {'type': 'string'}, 'new': {'type': 'string'}},
+              ['path', 'old', 'new']),
+    _function('run_check', 'Build or test the project in the host sandbox and return the real output.',
+              {'profile': {'type': 'string', 'enum': list(TOOL_PROFILES)},
+               'path': {'type': 'string', 'description': 'Entry file, e.g. main.rs; empty string for the '
+                        'workspace default.'}}, ['profile']),
+    _function('finish', 'Request final verification once the complete request is implemented: the host '
+              'runs the mandatory build and tests, then an independent review against the request.',
+              {'summary': {'type': 'string', 'description': 'What you built and how it meets each part '
+                           'of the request (at most 2000 characters).'}}, ['summary']),
+]
+
+# Exact argument contract per tool: (required, optional).
+TOOL_ARGUMENTS = {
+    'list_files': ((), ()),
+    'read_file': (('path',), ()),
+    'write_file': (('path', 'content'), ()),
+    'apply_edit': (('path', 'old', 'new'), ()),
+    'run_check': (('profile',), ('path',)),
+    'finish': (('summary',), ()),
+}
+
+TOOL_INSTRUCTION = '''<role>
+You are a careful software engineer working in a local, offline project workspace
+on the user's Mac. You build what the user asked for by calling tools, reading the
+real compiler and test output after each step, and fixing what fails.
+</role>
+
+<workspace>
+- Paths are relative to the project workspace. There is no network, no package
+  installation and no shell. The host can only run the check profiles offered by
+  run_check, inside a sandbox, so code must work with what is already installed.
+- When the first message lists host_support, it is a prepared read-only module.
+  Use its public API exactly as documented there. Do not write or edit it: the
+  host rejects any change to it.
+- Rust: the application is main.rs (plus the host_support module when present),
+  compiled directly by rustc. There is no Cargo.toml, no external crates and no
+  build.rs. Unit tests go in main.rs under #[cfg(test)] mod tests { use super::*; },
+  and rust_test compiles main.rs as a test crate, so keep shared code available in
+  both normal and test builds. For a graphical app, drawing happens only in render
+  inside the native window; tests call the real logic (tick, key, pure functions),
+  never render. Do not replace a requested graphical app with a terminal program.
+- Python: standard library only. Tests are unittest files in tests/; python_test
+  with an empty path runs them. A local server binds 127.0.0.1.
+- Node: plain JavaScript. Tests use node:test in *.test.js or *.test.mjs files.
+</workspace>
+
+<how_to_work>
+1. Look before you change: use list_files and read_file. Do not assume the content
+   of a file you have not read in this conversation; the workspace is the only
+   source of truth, and earlier tool results may have been shortened.
+2. Work in small, verifiable steps. Write a complete first version, then run the
+   matching build and test checks. When a check fails, read the reported errors,
+   fix their cause, and run the check again.
+3. Use apply_edit for local fixes. Its old text must be copied exactly from the
+   current file and occur exactly once. Use write_file for new files or larger
+   rewrites, and keep each one under about 400 lines: a very long single output
+   is cut off and lost.
+4. Make at most a few tool calls per turn and wait for their results before you
+   decide the next step.
+</how_to_work>
+
+<quality>
+- Implement the whole request. Every capability, algorithm or technique the
+  request names must be implemented for real and must drive the program's actual
+  output. A placeholder, a simpler computation under the requested name, or code
+  whose result is ignored does not meet the request; the reviewer checks this.
+- Write a general solution, not one shaped around the tests. Tests verify the
+  behavior you implemented by asserting observable state or output of the real
+  application code; they do not define it.
+- Do not delete or weaken a failing test to make it pass. If a test is wrong, fix
+  it and explain why in finish.
+- Keep the solution as simple as the request allows: no features, files or
+  abstractions that were not asked for.
+</quality>
+
+<finishing>
+Call finish when the complete request is implemented and your checks pass. The
+host then runs the mandatory build and tests itself and asks an independent
+reviewer to compare the source with the request. finish requests verification;
+it is not a claim of success. If verification fails, the tool result says why:
+change the source and call finish again. If you believe a reviewer concern is
+mistaken, you may call finish once more with a summary that explains why, using
+the actual source and the original request.
+</finishing>'''
+
+
+def _excerpt(text, cap):
+    """Head and tail of real output, with the omitted byte count."""
+    raw = text.encode()
+    if len(raw) <= cap:
+        return text
+    half = cap // 2
+    return (raw[:half].decode('utf-8', 'replace') + f'\n[... {len(raw) - cap} bytes omitted ...]\n'
+            + raw[-half:].decode('utf-8', 'replace'))
+
+
+def _size(messages):
+    return len(json.dumps(messages, ensure_ascii=False).encode())
+
+
+async def chat_turn(model, messages, tools, timeout, port=11434):
+    """One streamed /api/chat turn with tools; only a complete done:true stream counts."""
+    request = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'stream': True,
+        'think': False, 'options': {'temperature': 0, 'num_ctx': 32768,
+                                    'num_predict': TURN_OUTPUT_TOKENS}}, ensure_ascii=False).encode()
+    started = time.monotonic()
+    metrics = {'firstcontent_ms': None, 'outputbytes': 0, 'thinkingbytes': 0}
+    content, calls, pending, final = [], [], bytearray(), None
+    writer = None
+
+    def decode_line(raw):
+        nonlocal final
+        if not raw.strip():
+            return
+        if final is not None:
+            raise ValueError('local_model_invalid')
+        try:
+            response = json.loads(raw)
+        except (ValueError, UnicodeError, RecursionError):
+            raise ValueError('local_model_invalid') from None
+        if not isinstance(response, dict):
+            raise ValueError('local_model_invalid')
+        if 'error' in response:
+            raise ValueError('local_model_failed')
+        if response.get('model', model) != model or type(response.get('done')) is not bool:
+            raise ValueError('local_model_invalid')
+        message = response.get('message')
+        if not isinstance(message, dict):
+            raise ValueError('local_model_invalid')
+        fragment, thinking = message.get('content', ''), message.get('thinking', '')
+        if not isinstance(fragment, str) or not isinstance(thinking, str):
+            raise ValueError('local_model_invalid')
+        received = message.get('tool_calls') or []
+        if not isinstance(received, list):
+            raise ValueError('local_model_invalid')
+        calls.extend(received)
+        size = len(fragment.encode()) + len(json.dumps(received, ensure_ascii=False).encode())
+        if metrics['outputbytes'] + size > MAX_PLAN_BYTES or metrics['thinkingbytes'] + len(thinking.encode()) > MAX_PLAN_BYTES:
+            raise ValueError('model_output_too_large')
+        if size and metrics['firstcontent_ms'] is None:
+            metrics['firstcontent_ms'] = (time.monotonic() - started) * 1000
+        metrics['outputbytes'] += size
+        metrics['thinkingbytes'] += len(thinking.encode())
+        content.append(fragment)
+        observer = _STREAM_PROGRESS.get()
+        if observer and (size or thinking):
+            observer({'outputbytes': metrics['outputbytes'], 'thinkingbytes': metrics['thinkingbytes']})
+        if response['done']:
+            final = response
+
+    try:
+        async with asyncio.timeout(timeout):
+            reader, writer = await asyncio.open_connection('127.0.0.1', port, limit=2 * MAX_PLAN_BYTES)
+            writer.write((f'POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
+                f'Content-Type: application/json\r\nContent-Length: {len(request)}\r\n'
+                'Connection: close\r\n\r\n').encode() + request)
+            await writer.drain()
+            head = await reader.readuntil(b'\r\n\r\n')
+            lines = head.decode('iso-8859-1').split('\r\n')
+            status = lines[0].split()
+            if len(status) < 2 or not status[1].isdigit():
+                raise ValueError('invalid_upstream_response')
+            if int(status[1]) != 200:
+                raise ValueError('local_model_failed')
+            headers = {}
+            for line in lines[1:-2]:
+                if ':' not in line:
+                    raise ValueError('invalid_upstream_response')
+                key, value = line.split(':', 1)
+                headers[key.lower().strip()] = value.strip()
+            async for chunk in _read_http_body(reader, headers):
+                pending.extend(chunk)
+                while (newline := pending.find(b'\n')) >= 0:
+                    raw = bytes(pending[:newline])
+                    del pending[:newline + 1]
+                    decode_line(raw)
+            if pending:
+                decode_line(bytes(pending))
+            if final is None:
+                raise ValueError('local_model_incomplete')
+            for key in ('prompt_eval_count', 'prompt_eval_duration', 'eval_count', 'eval_duration',
+                        'load_duration', 'total_duration'):
+                value = final.get(key)
+                metrics[key] = value if type(value) in (int, float) and value >= 0 else None
+            metrics['elapsed_ms'] = (time.monotonic() - started) * 1000
+            return {'content': ''.join(content), 'tool_calls': calls,
+                    'done_reason': final.get('done_reason')}, metrics
+    except TimeoutError:
+        error = TimeoutError('local_model_timeout')
+        error.metrics = metrics
+        raise error from None
+    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as original:
+        error = ValueError('local_model_truncated')
+        error.metrics = metrics
+        raise error from original
+    except ValueError as error:
+        error.metrics = metrics
+        raise
+    finally:
+        if writer:
+            writer.close()
+            try:
+                async with asyncio.timeout(1):
+                    await writer.wait_closed()
+            except (OSError, TimeoutError):
+                pass
+
+
+class ToolLoopJob(DeveloperJob):
+    """DeveloperJob with a tool-call actor; completion rules are inherited unchanged."""
+
+    def __init__(self, workspace, contract, model, chat=chat_turn, notify=None, prepared_support=None,
+                 reviewer=generate_review, max_turns=MAX_TURNS):
+        if contract.get('needs_migration') is True or contract.get('source_readonly') is True:
+            raise ValueError('tool_loop_unsupported_contract')
+        super().__init__(workspace, contract, model, notify=notify,
+                         prepared_support=prepared_support, reviewer=reviewer)
+        self.chat, self.max_turns = chat, max_turns
+        self._progress['round_limit'] = max_turns
+        self.messages = []          # complete transcript, never shortened
+        self._exchanges = []        # [(message, elided_message)] per actor turn
+        self._elided, self._dropped = set(), 0
+        self.finish_attempts, self.tool_counts = 0, {}
+
+    # Conversation -------------------------------------------------------
+
+    def opening(self):
+        """Stable prefix: system prompt and the first user message never change."""
+        files = [{'path': row['path'], 'bytes': row['bytes'],
+                  **({'read_only': True} if self.support and row['path'] == self.support['path'] else {})}
+                 for row in self.workspace.list_files()]
+        parts = [f'<request>\n{self.contract["request"]}\n</request>',
+                 f'<runtime>{self.contract["runtime"]}</runtime>\n<role>{self.contract["role"]}</role>']
+        if self.support:
+            parts.append(f'<host_support path="{self.support["path"]}" read_only="true">\n'
+                         f'{self.support["api"]}\n</host_support>')
+            if not any(not row.get('read_only') for row in files):
+                parts.append(f'<api_example id="{MACOS_API_EXAMPLE_ID}">\nAPI documentation only: adapt '
+                             'it to the request and write the application\'s own tests.\n'
+                             f'{MACOS_API_EXAMPLE}\n</api_example>')
+        checks = ', '.join(f'{c["profile"]} {c["path"] or "(default)"}' for c in self.mandatory_checks())
+        parts.append('<files>\n' + json.dumps(files, ensure_ascii=False) + '\n</files>')
+        parts.append(f'<mandatory_checks>{checks}</mandatory_checks>')
+        parts.append('Start now: inspect what you need, implement the request with tests, '
+                     'run the checks, and call finish when it is complete.')
+        return [{'role': 'system', 'content': TOOL_INSTRUCTION},
+                {'role': 'user', 'content': '\n\n'.join(parts)}]
+
+    def add_exchange(self, pairs):
+        """pairs: [(full_message, elided_message)] appended as one sticky unit."""
+        self._exchanges.append(pairs)
+        self.messages.extend(full for full, _ in pairs)
+
+    def render(self):
+        view = list(self.messages[:2])
+        if self._dropped:
+            view.append({'role': 'user', 'content': f'[host] {self._dropped} earlier steps were omitted '
+                         'to fit the context. Read files again for their current content.'})
+        for index in range(self._dropped, len(self._exchanges)):
+            view.extend(elided if index in self._elided else full
+                        for full, elided in self._exchanges[index])
+        return view
+
+    def view(self):
+        """Sticky elision: shorten the oldest exchanges in one batch so the prefix stays stable."""
+        view = self.render()
+        if _size(view) <= TOOL_CONTEXT_BYTES:
+            return view
+        target = int(TOOL_CONTEXT_BYTES * ELIDE_TARGET)
+        old = range(self._dropped, max(self._dropped, len(self._exchanges) - KEEP_RECENT_EXCHANGES))
+        for index in old:
+            if index not in self._elided:
+                self._elided.add(index)
+                if _size(self.render()) <= target:
+                    break
+        # Dropping shifts the prefix, so it is only a last resort over the hard budget.
+        while (_size(self.render()) > TOOL_CONTEXT_BYTES
+               and self._dropped < len(self._exchanges) - KEEP_RECENT_EXCHANGES):
+            self._dropped += 1
+        view = self.render()
+        if _size(view) > TOOL_CONTEXT_BYTES:
+            raise ValueError('project_context_too_large')
+        return view
+
+    # Tools --------------------------------------------------------------
+
+    def tool_arguments(self, name, arguments):
+        if name not in TOOL_ARGUMENTS:
+            raise ValueError('unknown_tool')
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments) if arguments.strip() else {}
+            except ValueError:
+                raise ValueError('invalid_arguments') from None
+        if not isinstance(arguments, dict):
+            raise ValueError('invalid_arguments')
+        required, optional = TOOL_ARGUMENTS[name]
+        if not set(required) <= set(arguments) or not set(arguments) <= set(required) | set(optional):
+            raise ValueError('arguments_mismatch')
+        if not all(isinstance(value, str) for value in arguments.values()):
+            raise ValueError('arguments_must_be_strings')
+        return arguments
+
+    def check_feedback(self, check, result):
+        root = str(self.workspace.root).rstrip('/') + '/'
+        clean = lambda text: str(text or '').replace(root, '')
+        feedback = {'profile': check['profile'], 'path': check['path'], 'ok': bool(result.get('ok')),
+                    'exit_code': result.get('exit_code'), 'timed_out': bool(result.get('timed_out'))}
+        if result.get('reason'):
+            feedback['reason'] = result['reason']
+        cap = OUTPUT_EXCERPT_BYTES
+        if check['profile'].startswith('rust_') and not result.get('ok'):
+            summary = rust_error_summary([{**check, **result}], self.workspace.root, 4096)
+            if summary['errors']:
+                feedback['compiler_errors'] = summary['errors']
+                feedback['omitted_error_count'] = summary['omitted_error_count']
+                cap = 1024
+        for stream in ('stdout', 'stderr'):
+            if result.get(stream):
+                feedback[stream] = _excerpt(clean(result[stream]), cap)
+        return feedback
+
+    async def run_one_check(self, check, turn, origin):
+        result = await self.check(check, self.remaining())
+        output = str(result.get('stdout', '')) + str(result.get('stderr', ''))
+        if (check['profile'].endswith('_test') and result.get('ok')
+                and re.search(r'(?:running 0 tests|Ran 0 tests|# tests 0)', output)):
+            result = {**result, 'ok': False, 'reason': 'no_tests_executed'}
+        row = {'profile': check['profile'], 'path': check['path'], **result}
+        self.history.append({'step': turn, 'phase': 'check', 'origin': origin,
+                             **{key: value for key, value in row.items() if key != 'artifacts'}})
+        self.progress_event(checks_completed=self._progress['checks_completed'] + 1,
+            **{('checks_passed' if result.get('ok') else 'checks_failed'):
+                self._progress['checks_passed' if result.get('ok') else 'checks_failed'] + 1})
+        if self.cancel.is_set() or result.get('cancelled'):
+            raise asyncio.CancelledError()
+        return row
+
+    def write(self, plan):
+        try:
+            apply_plan_changes(self.workspace, plan, self.support)
+        except (OSError, ValueError) as error:
+            return {'ok': False, 'reason': str(error),
+                    **({'detail': error.plan_error} if hasattr(error, 'plan_error') else {})}
+        self.current_review()  # a changed source invalidates any earlier review
+        return None
+
+    async def call_tool(self, name, arguments, turn):
+        """Returns (result, final_job_result_or_None)."""
+        paths = {row['path']: row for row in self.workspace.list_files()}
+        if name == 'list_files':
+            return {'ok': True, 'files': [{'path': p, 'bytes': r['bytes'], 'sha256': r['sha256'],
+                **({'read_only': True} if self.support and p == self.support['path'] else {})}
+                for p, r in paths.items()]}, None
+        if name == 'read_file':
+            path = arguments['path']
+            if path not in paths:
+                return {'ok': False, 'reason': 'file_missing', 'files': sorted(paths)}, None
+            text = self.workspace.read_file(path)
+            return {'ok': True, 'path': path, 'sha256': paths[path]['sha256'],
+                    'content': _excerpt(text, READ_LIMIT_BYTES),
+                    **({'truncated': True} if len(text.encode()) > READ_LIMIT_BYTES else {})}, None
+        if name == 'write_file':
+            path, content = arguments['path'], arguments['content']
+            before = paths.get(path, {}).get('sha256')
+            failure = self.write({'files': [{'path': path, 'content': content}],
+                                  'checks': [], 'finish': False, 'summary': ''})
+            if failure:
+                return failure, None
+            after = hashlib.sha256(content.encode()).hexdigest()
+            return {'ok': True, 'path': path, 'bytes': len(content.encode()), 'sha256': after,
+                    'changed': before != after}, None
+        if name == 'apply_edit':
+            path = arguments['path']
+            if path not in paths:
+                return {'ok': False, 'reason': 'edit_file_missing', 'files': sorted(paths)}, None
+            failure = self.write({'files': [], 'edits': [{'path': path,
+                'before_sha256': paths[path]['sha256'], 'old': arguments['old'], 'new': arguments['new']}],
+                'checks': [], 'finish': False, 'summary': ''})
+            if failure:
+                return failure, None
+            text = self.workspace.read_file(path)
+            return {'ok': True, 'path': path, 'bytes': len(text.encode()),
+                    'sha256': hashlib.sha256(text.encode()).hexdigest()}, None
+        if name == 'run_check':
+            check = {'profile': arguments['profile'], 'path': arguments.get('path', '')}
+            if check['profile'] not in TOOL_PROFILES:
+                return {'ok': False, 'reason': 'unsupported_profile', 'allowed': list(TOOL_PROFILES)}, None
+            self.progress_event('check', checks_started=self._progress['checks_started'] + 1)
+            row = await self.run_one_check(check, turn, 'actor')
+            return self.check_feedback(check, row), None
+        return await self.finish(arguments['summary'], turn)
+
+    async def finish(self, summary, turn):
+        if len(summary) > 2000:
+            return {'ok': False, 'reason': 'summary_too_long', 'limits': {'max_chars': 2000}}, None
+        if not any(text.strip() for text in self.source_snapshot().values()):
+            return {'ok': False, 'reason': 'source_creation_required'}, None
+        self.finish_attempts += 1
+        self.progress_event('check')
+        await self.phase('Progetto: eseguo build e test.')
+        self.feedback, seen = [], set()
+        for check in self.mandatory_checks():
+            identity = self.canonical_check(check)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            self.progress_event(checks_started=self._progress['checks_started'] + 1)
+            self.feedback.append(await self.run_one_check(check, turn, 'finish'))
+        if not all(row.get('ok') for row in self.feedback):
+            return {'ok': False, 'verified': False, 'stage': 'mandatory_checks',
+                    'checks': [self.check_feedback(row, row) for row in self.feedback]}, None
+        reconsideration = None
+        if self.review_no_progress():
+            reconsideration = self.reconsideration(summary)
+            self.history.append({'step': turn, 'phase': 'review_progress', 'scope': 'model_static_review',
+                                 'ok': False, 'reason': 'review_no_progress',
+                                 'reconsideration_requested': reconsideration is not None})
+            if reconsideration is None:
+                return {'ok': False, 'verified': False, 'stage': 'static_review', 'reason': 'review_no_progress',
+                        'concern': self.review_report['summary'],
+                        'next': 'The source is unchanged since this concern was confirmed. Change the source '
+                                'to resolve it; finishing again on the same source cannot pass.'}, None
+        if not await self.review(turn, actor_summary=summary, reconsideration=reconsideration):
+            return {'ok': False, 'verified': False, 'stage': 'static_review',
+                    'concern': self.review_report['summary'],
+                    'note': 'A separate model read the source statically; this is not an executed test. '
+                            'Compare the concern with the actual code and the request. Fix real defects '
+                            'with source changes. If it is mistaken, call finish again and explain why.'}, None
+        self.remaining()
+        if self.contract['runtime'] == 'rust' and self.contract.get('needs_launch'):
+            self.workspace.package_app()
+        self.progress_event('export')
+        await self.phase('Progetto: verifico gli artefatti.')
+        if self.current_review() is None:
+            raise ValueError('review_source_changed')
+        payload = self.workspace.export_zip()
+        if self.current_review() is None:
+            raise ValueError('review_source_changed')
+        return {'ok': True, 'verified': True}, {
+            'ok': True, 'payload': payload, 'name': 'progetto.zip',
+            'sha256': hashlib.sha256(payload).hexdigest(), 'bytes': len(payload),
+            'history': self.history, 'model_review': self.review_report, 'host_support': self.support,
+            'launch_observed': False, 'desktop_saved': False}
+
+    # Loop ---------------------------------------------------------------
+
+    def summary_fields(self):
+        return {'actor': 'tool_loop', 'turns': sum(1 for row in self.history if row.get('phase') == 'turn'),
+                'finish_attempts': self.finish_attempts, 'tool_counts': dict(self.tool_counts)}
+
+    @staticmethod
+    def elided_call(call):
+        function = dict(call.get('function', {}))
+        arguments = function.get('arguments')
+        if isinstance(arguments, dict):
+            function['arguments'] = {key: (value if not isinstance(value, str) or len(value) <= 160
+                                           else f'[{len(value.encode())} bytes elided]')
+                                     for key, value in arguments.items()}
+        return {**call, 'function': function}
+
+    def host_note(self, text):
+        message = {'role': 'user', 'content': '[host] ' + text}
+        self.add_exchange([(message, message)])
+
+    async def run(self):
+        try:
+            self.prepare_support()
+            self.messages = self.opening()
+            generator = lambda model, messages, timeout: self.chat(model, messages, TOOLS, timeout=timeout)
+            no_tool_streak = 0
+            for turn in range(1, self.max_turns + 1):
+                self.remaining()
+                self.progress_event('generation', round=turn)
+                await self.phase('Progetto: genero le modifiche.' if turn == 1 else 'Progetto: correggo e verifico.')
+                view = self.view()
+                try:
+                    reply, metrics = await self.generation(generator, view)
+                except ValueError as error:
+                    if str(error) in ('project_context_too_large', 'host_support_changed'):
+                        raise
+                    self.history.append({'step': turn, 'phase': 'turn', 'ok': False, 'reason': str(error),
+                                         'metrics': getattr(error, 'metrics', {}), 'context_bytes': _size(view)})
+                    self.host_note(f'Your previous turn failed on the host ({error}). Make smaller tool calls: '
+                                   'keep each write_file under about 400 lines and prefer apply_edit.')
+                    continue
+                calls = reply['tool_calls']
+                truncated = reply.get('done_reason') == 'length'
+                self.history.append({'step': turn, 'phase': 'turn', 'ok': not truncated, 'metrics': metrics,
+                                     'context_bytes': _size(view), 'done_reason': reply.get('done_reason'),
+                                     'tools': [c.get('function', {}).get('name') for c in calls]})
+                if truncated:
+                    text = _excerpt(reply['content'], 512)
+                    self.add_exchange([({'role': 'assistant', 'content': text},
+                                        {'role': 'assistant', 'content': text[:160]})])
+                    self.host_note(f'Your previous turn hit the {TURN_OUTPUT_TOKENS}-token output limit and was '
+                                   'cut off, so none of its tool calls ran. Write smaller files or use apply_edit.')
+                    continue
+                if not calls:
+                    no_tool_streak += 1
+                    text = _excerpt(reply['content'], 2048)
+                    self.add_exchange([({'role': 'assistant', 'content': text},
+                                        {'role': 'assistant', 'content': text[:160]})])
+                    if no_tool_streak >= NO_TOOL_STREAK_LIMIT:
+                        return {'ok': False, 'reason': 'no_tool_calls', 'history': self.history,
+                                'review_status': self.review_status, 'model_review': self.review_report,
+                                **self.summary_fields()}
+                    self.host_note('No tool was called. Continue with tool calls; call finish when the '
+                                   'complete request is implemented and verified by your checks.')
+                    continue
+                no_tool_streak = 0
+                assistant = {'role': 'assistant', 'content': reply['content'], 'tool_calls': calls}
+                pairs = [(assistant, {**assistant, 'content': reply['content'][:160],
+                                      'tool_calls': [self.elided_call(c) for c in calls]})]
+                final = None
+                for index, call in enumerate(calls):
+                    function = call.get('function') if isinstance(call, dict) else None
+                    name = function.get('name') if isinstance(function, dict) else None
+                    name = name if isinstance(name, str) else ''
+                    if final is not None or index >= MAX_CALLS_PER_TURN:
+                        result = {'ok': False, 'reason': 'not_executed',
+                                  'detail': f'at most {MAX_CALLS_PER_TURN} calls per turn, none after finish'}
+                    else:
+                        try:
+                            arguments = self.tool_arguments(name, function.get('arguments', {}))
+                        except ValueError as error:
+                            result = {'ok': False, 'reason': str(error), 'tools': list(TOOL_ARGUMENTS),
+                                      **({'expected': {'required': list(TOOL_ARGUMENTS[name][0]),
+                                                       'optional': list(TOOL_ARGUMENTS[name][1])}}
+                                         if name in TOOL_ARGUMENTS else {})}
+                        else:
+                            self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
+                            result, final = await self.call_tool(name, arguments, turn)
+                    self.history.append({'step': turn, 'phase': 'tool', 'tool': name, 'ok': result.get('ok'),
+                                         **{key: result[key] for key in ('reason', 'path', 'stage', 'changed')
+                                            if key in result}})
+                    text = json.dumps(result, ensure_ascii=False)
+                    short = json.dumps({key: result[key] for key in ('ok', 'reason', 'path', 'stage',
+                        'profile', 'exit_code', 'sha256') if key in result}, ensure_ascii=False)
+                    pairs.append(({'role': 'tool', 'tool_name': name, 'content': text},
+                                  {'role': 'tool', 'tool_name': name,
+                                   'content': short + ' [earlier result shortened]'}))
+                self.add_exchange(pairs)
+                if final is not None:
+                    return {**final, **self.summary_fields()}
+            return {'ok': False, 'reason': 'turn_limit', 'history': self.history,
+                    'review_status': self.review_status, 'model_review': self.review_report,
+                    **self.summary_fields()}
+        except asyncio.CancelledError:
+            if self.review_status == 'pending':
+                self.review_status = 'incomplete'
+            self.cancel.set()
+            raise
+        except (TimeoutError, OSError, ValueError) as error:
+            if self.review_status == 'pending':
+                self.review_status = 'incomplete'
+            reason = str(error) or ('developer_deadline' if time.monotonic() >= self.deadline
+                                   else 'local_model_timeout')
+            metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))
+            self.history.append({'phase': 'failure', 'ok': False, 'reason': reason, 'metrics': metrics})
+            return {'ok': False, 'reason': reason, 'metrics': metrics, 'history': self.history,
+                    'review_status': self.review_status, 'model_review': self.review_report,
+                    **self.summary_fields()}

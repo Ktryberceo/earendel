@@ -1,0 +1,319 @@
+"""Opt-in tool-loop actor: scripted model turns, in-memory files, explicit check fixtures."""
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import developer_tools as tools
+from developer_tools import ToolLoopJob, chat_turn, TOOL_PROFILES, TOOL_INSTRUCTION
+from developer_workspace import Workspace
+
+PASSING = {'ok': True, 'exit_code': 0, 'stdout': 'running 1 test\ntest t ... ok', 'stderr': ''}
+
+
+def contract(**extra):
+    return {'request': 'Implement a local counter with coherent ordered event history.',
+            'runtime': 'rust', 'role': 'development', 'needs_launch': False, 'limit_s': 3600, **extra}
+
+
+def call(name, **arguments):
+    return {'function': {'name': name, 'arguments': arguments}}
+
+
+def turn(*calls, content='', done_reason='stop'):
+    return {'content': content, 'tool_calls': list(calls), 'done_reason': done_reason}
+
+
+def verdict(finish=True, summary='Traced two ordered sequences; state matches the request.'):
+    return {'files': [], 'checks': [], 'finish': finish, 'summary': summary}
+
+
+class MemoryWorkspace:
+    """No compiler runs; check results are explicit fixtures keyed by profile."""
+    root = Path('/owned-fixture/project')
+
+    def __init__(self):
+        self.files, self.runs, self.exports, self.packages = {}, [], 0, 0
+        self.results = {}
+        self._lock, self._running = threading.RLock(), False
+
+    def list_files(self):
+        return [{'path': p, 'bytes': len(self.files[p].encode()),
+                 'sha256': hashlib.sha256(self.files[p].encode()).hexdigest()} for p in sorted(self.files)]
+
+    def _parts(self, path):
+        return Workspace._parts(None, path)
+
+    def read_file(self, path):
+        return self.files[path]
+
+    def write_file(self, path, text):
+        self.files[path] = text
+
+    def rollback_file(self, path):
+        self.files.pop(path, None)
+
+    def prerequisites(self):
+        return {'tools': {}, 'scope': 'unit fixture'}
+
+    async def run(self, profile, path, **kwargs):
+        self.runs.append((profile, path, self.files.get('main.rs')))
+        result = self.results.get(profile, PASSING)
+        return result(self) if callable(result) else dict(result)
+
+    def export_zip(self):
+        self.exports += 1
+        return json.dumps(self.files, sort_keys=True).encode()
+
+    def package_app(self):
+        self.packages += 1
+
+
+class Scripted:
+    """Returns scripted turns and records the exact messages each turn received."""
+
+    def __init__(self, turns):
+        self.turns, self.seen = list(turns), []
+
+    async def __call__(self, model, messages, tools_, timeout):
+        self.seen.append(json.loads(json.dumps(messages)))
+        reply = self.turns.pop(0)
+        return (reply(messages) if callable(reply) else reply), {'eval_count': 1}
+
+
+def tool_results(messages):
+    return [json.loads(m['content']) for m in messages if m['role'] == 'tool']
+
+
+class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def run_job(self, turns, workspace=None, reviews=(verdict(),), **extra):
+        workspace = workspace or MemoryWorkspace()
+        reviewer_calls = []
+        review_queue = list(reviews)
+
+        async def reviewer(model, messages, timeout):
+            reviewer_calls.append(messages)
+            return review_queue.pop(0), {}
+        chat = Scripted(turns)
+        job = ToolLoopJob(workspace, contract(**extra), 'fixture-model', chat=chat, reviewer=reviewer)
+        result = await job.run()
+        return job, result, workspace, chat, reviewer_calls
+
+    async def test_write_check_finish_reaches_review_and_export(self):
+        source = 'fn main() {}\n#[cfg(test)] mod tests { #[test] fn t() {} }'
+        job, result, workspace, chat, reviews = await self.run_job([
+            turn(call('write_file', path='main.rs', content=source)),
+            turn(call('run_check', profile='rust_build', path='main.rs')),
+            turn(call('finish', summary='Counter with ordered history and tests.')),
+        ])
+        self.assertTrue(result['ok'])
+        self.assertEqual(workspace.files['main.rs'], source)
+        self.assertEqual(workspace.exports, 1)
+        self.assertEqual(len(reviews), 1)
+        # The actor's own check, then the host's mandatory build and test at finish.
+        self.assertEqual([r[0] for r in workspace.runs], ['rust_build', 'rust_build', 'rust_test'])
+        self.assertEqual((result['turns'], result['finish_attempts']), (3, 1))
+        # Each turn saw the real result of the previous one.
+        self.assertTrue(tool_results(chat.seen[1])[0]['changed'])
+        self.assertTrue(tool_results(chat.seen[2])[-1]['ok'])
+
+    async def test_host_support_is_immutable_through_tools(self):
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='earendel_macos.rs', content='// replaced')),
+            turn(call('apply_edit', path='earendel_macos.rs', old='pub', new='fn')),
+        ] + [turn()] * 3, needs_launch=True)
+        support = workspace.files['earendel_macos.rs']
+        self.assertNotIn('// replaced', support)
+        results = tool_results(chat.seen[2])
+        self.assertEqual([r['reason'] for r in results], ['host_support_immutable'] * 2)
+        self.assertIn('<host_support path="earendel_macos.rs" read_only="true">', chat.seen[0][1]['content'])
+        self.assertEqual(result['reason'], 'no_tool_calls')
+
+    async def test_run_check_accepts_only_existing_profiles(self):
+        workspace = MemoryWorkspace()
+        workspace.files['main.rs'] = 'fn main() {}'
+        turns = [turn(call('run_check', profile=profile)) for profile in
+                 ('launch_cli', 'cargo_build', 'sqlite_migrate', 'launch_gui')] + [turn()] * 3
+        job, result, workspace, chat, _ = await self.run_job(turns, workspace)
+        self.assertEqual(workspace.runs, [])
+        rejected = [tool_results(seen)[-1] for seen in chat.seen[1:5]]
+        self.assertTrue(all(r['reason'] == 'unsupported_profile' for r in rejected))
+        self.assertEqual(rejected[0]['allowed'], list(TOOL_PROFILES))
+        self.assertNotIn('sqlite_migrate', TOOL_PROFILES)
+
+    async def test_invalid_calls_are_reported_without_effect(self):
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('run_shell', command='rm -rf /')),
+            turn(call('write_file', path='main.rs', content='x', mode='0755')),
+            turn(call('write_file', path='/etc/passwd', content='x')),
+            turn(call('write_file', path='../escape.rs', content='x')),
+            turn(call('read_file', path=7)),
+        ] + [turn()] * 3)
+        self.assertEqual(workspace.files, {})
+        reasons = [tool_results(seen)[-1]['reason'] for seen in chat.seen[1:6]]
+        self.assertEqual(reasons[:2], ['unknown_tool', 'arguments_mismatch'])
+        self.assertTrue(all(reason for reason in reasons[2:4]))
+        self.assertEqual(reasons[4], 'arguments_must_be_strings')
+
+    async def test_apply_edit_uses_current_hash_and_reports_missing_literal(self):
+        workspace = MemoryWorkspace()
+        workspace.files['main.rs'] = 'fn main() { let value = 1; }'
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('apply_edit', path='main.rs', old='value = 1', new='value = 2')),
+            turn(call('apply_edit', path='main.rs', old='value = 1', new='value = 3')),
+        ] + [turn()] * 3, workspace)
+        self.assertEqual(workspace.files['main.rs'], 'fn main() { let value = 2; }')
+        second = tool_results(chat.seen[2])[-1]
+        self.assertEqual((second['reason'], second['detail']['literal_occurrences']), ('edit_source_missing', 0))
+
+    async def test_failed_mandatory_check_returns_to_actor_without_review(self):
+        workspace = MemoryWorkspace()
+        failing = {'ok': False, 'exit_code': 101, 'stdout': 'test t ... FAILED', 'stderr': 'assertion failed'}
+        workspace.results['rust_test'] = lambda ws: dict(failing if 'bug' in ws.files['main.rs'] else PASSING)
+        job, result, workspace, chat, reviews = await self.run_job([
+            turn(call('write_file', path='main.rs', content='fn main() { bug(); }')),
+            turn(call('finish', summary='done')),
+            turn(call('apply_edit', path='main.rs', old='bug();', new='')),
+            turn(call('finish', summary='fixed the failing test')),
+        ], workspace)
+        report = tool_results(chat.seen[2])[-1]
+        self.assertEqual((report['stage'], report['checks'][-1]['ok']), ('mandatory_checks', False))
+        self.assertEqual(report['checks'][-1]['stderr'], 'assertion failed')
+        self.assertTrue(result['ok'])
+        self.assertEqual((len(reviews), result['finish_attempts']), (1, 2))
+
+    async def test_review_concern_is_returned_and_unchanged_source_cannot_pass(self):
+        workspace = MemoryWorkspace()
+        workspace.files['main.rs'] = 'fn main() {}'
+        concern = verdict(False, 'history is reconstructed from position, not stored')
+        job, result, workspace, chat, reviews = await self.run_job([
+            turn(call('finish', summary='complete')),
+            turn(call('finish', summary='The concern is mistaken: history is a stored Vec.')),
+            turn(call('finish', summary='Still mistaken, please accept.')),
+            turn(call('apply_edit', path='main.rs', old='fn main() {}', new='fn main() { let history = vec![1]; }')),
+            turn(call('finish', summary='History is now stored.')),
+        ], workspace, reviews=(concern, concern, verdict()))
+        first, second, third = (tool_results(chat.seen[i])[-1] for i in (1, 2, 3))
+        self.assertEqual(first['concern'], concern['summary'])
+        self.assertEqual(second['stage'], 'static_review')
+        # One bounded reconsideration was spent; the third unchanged finish is refused without a review.
+        self.assertEqual(third['reason'], 'review_no_progress')
+        self.assertEqual(len(reviews), 3)
+        self.assertIn('reconsideration', json.dumps(reviews[1]))
+        self.assertTrue(result['ok'])
+
+    async def test_truncated_turn_runs_no_tools(self):
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.rs', content='partial'), done_reason='length'),
+        ] + [turn()] * 3)
+        self.assertEqual(workspace.files, {})
+        self.assertIn('output limit', chat.seen[1][-1]['content'])
+
+    async def test_calls_beyond_the_per_turn_limit_are_not_executed(self):
+        writes = [call('write_file', path=f'f{i}.rs', content='x') for i in range(tools.MAX_CALLS_PER_TURN + 2)]
+        job, result, workspace, chat, _ = await self.run_job([turn(*writes)] + [turn()] * 3)
+        self.assertEqual(len(workspace.files), tools.MAX_CALLS_PER_TURN)
+        self.assertEqual(tool_results(chat.seen[1])[-1]['reason'], 'not_executed')
+
+    async def test_zero_tests_executed_counts_as_failure(self):
+        workspace = MemoryWorkspace()
+        workspace.files['main.rs'] = 'fn main() {}'
+        workspace.results['rust_test'] = {'ok': True, 'exit_code': 0, 'stdout': 'running 0 tests', 'stderr': ''}
+        job, result, workspace, chat, reviews = await self.run_job(
+            [turn(call('finish', summary='done'))] + [turn()] * 3, workspace)
+        report = tool_results(chat.seen[1])[-1]
+        self.assertEqual(report['checks'][-1]['reason'], 'no_tests_executed')
+        self.assertEqual(reviews, [])
+
+    async def test_context_elision_is_sticky_and_keeps_the_prefix(self):
+        big = 'x' * 6000
+        turns = [turn(call('write_file', path=f'f{i}.rs', content=big)) for i in range(16)] + [turn()] * 3
+        job, result, workspace, chat, _ = await self.run_job(turns)
+        sizes = [len(json.dumps(seen, ensure_ascii=False).encode()) for seen in chat.seen]
+        self.assertTrue(all(size <= tools.TOOL_CONTEXT_BYTES for size in sizes))
+        self.assertTrue(all(seen[:2] == chat.seen[0][:2] for seen in chat.seen))
+        # Once shortened, an exchange stays shortened: the next view extends the previous one.
+        elided_turn = next(i for i, seen in enumerate(chat.seen) if 'bytes elided' in json.dumps(seen))
+        self.assertLess(elided_turn + 1, len(chat.seen))
+        before, after = chat.seen[elided_turn], chat.seen[elided_turn + 1]
+        self.assertEqual(after[:len(before)], before)
+        # The full transcript keeps every byte the model wrote.
+        self.assertEqual(sum(json.dumps(m).count(big) for m in job.messages), 16)
+
+    def test_instruction_is_generic(self):
+        text = TOOL_INSTRUCTION.lower()
+        for word in ('neural', 'screen', 'color', 'rgb', 'snake', 'u03'):
+            self.assertNotIn(word, text)
+
+    async def test_unsupported_contracts_are_refused(self):
+        for extra in ({'needs_migration': True}, {'source_readonly': True}):
+            with self.assertRaises(ValueError):
+                ToolLoopJob(MemoryWorkspace(), contract(**extra), 'm', chat=Scripted([]))
+
+
+class ChatTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def serve(self, lines):
+        async def handle(reader, writer):
+            await reader.readuntil(b'\r\n\r\n')
+            body = b''.join(json.dumps(line).encode() + b'\n' for line in lines)
+            writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\n'
+                         + f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
+            await writer.drain()
+            writer.close()
+        server = await asyncio.start_server(handle, '127.0.0.1', 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        return server.sockets[0].getsockname()[1]
+
+    async def test_stream_accumulates_tool_calls_and_metrics(self):
+        port = await self.serve([
+            {'model': 'm', 'done': False, 'message': {'role': 'assistant', 'content': 'ok '}},
+            {'model': 'm', 'done': False, 'message': {'role': 'assistant', 'content': '',
+                'tool_calls': [{'function': {'name': 'list_files', 'arguments': {}}}]}},
+            {'model': 'm', 'done': True, 'done_reason': 'stop', 'eval_count': 9,
+             'message': {'role': 'assistant', 'content': ''}}])
+        reply, metrics = await chat_turn('m', [], [], timeout=5, port=port)
+        self.assertEqual(reply['content'], 'ok ')
+        self.assertEqual(reply['tool_calls'][0]['function']['name'], 'list_files')
+        self.assertEqual((reply['done_reason'], metrics['eval_count']), ('stop', 9))
+
+    async def test_stream_error_and_incomplete_stream_fail(self):
+        port = await self.serve([{'error': 'runner crashed'}])
+        with self.assertRaisesRegex(ValueError, 'local_model_failed'):
+            await chat_turn('m', [], [], timeout=5, port=port)
+        port = await self.serve([{'model': 'm', 'done': False, 'message': {'content': 'x'}}])
+        with self.assertRaisesRegex(ValueError, 'local_model_incomplete'):
+            await chat_turn('m', [], [], timeout=5, port=port)
+
+
+@unittest.skipUnless(shutil.which('rustc') and shutil.which('sandbox-exec'), 'needs rustc and sandbox-exec')
+class SandboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_checks_run_through_the_workspace_sandbox(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            broken = 'fn main() { let x: u8 = "no"; }\n'
+            fixed = 'fn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() { assert_eq!(1 + 1, 2); }\n}\n'
+            chat = Scripted([
+                turn(call('write_file', path='main.rs', content=broken)),
+                turn(call('run_check', profile='rust_build', path='main.rs')),
+                turn(call('write_file', path='main.rs', content=fixed)),
+                turn(call('run_check', profile='rust_test', path='main.rs')),
+            ] + [turn()] * 3)
+            job = ToolLoopJob(workspace, contract(), 'm', chat=chat, reviewer=None)
+            await job.run()
+            build, test = tool_results(chat.seen[2])[-1], tool_results(chat.seen[4])[-1]
+            self.assertFalse(build['ok'])
+            self.assertEqual(build['compiler_errors'][0]['code'], 'E0308')
+            self.assertNotIn(str(workspace.root), json.dumps(build))
+            self.assertTrue(test['ok'])
+            self.assertIn('test result: ok. 1 passed', test['stdout'])
+
+
+if __name__ == '__main__':
+    unittest.main()

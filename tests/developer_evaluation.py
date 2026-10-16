@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from developer_intent import developer_request
 from developer_jobs import DeveloperJob, generate_plan, generate_review
 from developer_workspace import Workspace
+from developer_tools import ToolLoopJob, chat_turn, TOOLS
 
 CASES = {
     'U01': 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop',
@@ -58,15 +59,20 @@ async def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--model-default-thinking', action='store_true',
                         help='Explicit single-variable calibration; production default remains unchanged.')
+    parser.add_argument('--actor', choices=('plan', 'tools'), default='plan',
+                        help='Explicit opt-in: tools runs the prototype tool-call actor (developer_tools.py).')
     parser.add_argument('--resume-from', type=Path,
                         help='Copy sources and actual feedback from a failed owned campaign; no success is inherited.')
     args = parser.parse_args()
+    if args.actor == 'tools' and (args.resume_from or args.model_default_thinking):
+        raise SystemExit('The tool-loop prototype has no resume or thinking calibration.')
     if args.output.exists():
         raise SystemExit('Use a new output directory; previous attempts are preserved.')
     args.output.mkdir(parents=True, mode=0o700)
     manifest = {name: hashlib.sha256((ROOT / 'scripts' / name).read_bytes()).hexdigest()
         for name in ('developer_intent.py', 'developer_jobs.py', 'developer_data.py', 'developer_workspace.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py',
-                     'developer-support/earendel_macos.rs')}
+                     'developer-support/earendel_macos.rs')
+        + (('developer_tools.py',) if args.actor == 'tools' else ())}
     snapshot = args.output / 'source-snapshot'
     snapshot.mkdir(mode=0o700)
     for name in manifest:
@@ -156,9 +162,28 @@ async def main():
         after.write_text(json.dumps({'plan': plan, 'metrics': metrics}, ensure_ascii=False, indent=2))
         after.chmod(0o600)
         return plan, metrics
+    turn_counter = 0
+    async def chat(model, messages, tools, timeout):
+        nonlocal turn_counter
+        turn_counter += 1
+        try:
+            reply, metrics = await chat_turn(model, messages, tools, timeout=timeout)
+        except (Exception, asyncio.CancelledError) as error:
+            record_generation_failure(args.output, turn_counter, error, prefix='invalid-turn-')
+            raise
+        after = args.output / ('turn-' + str(turn_counter) + '.json')
+        after.write_text(json.dumps({'messages_sent': len(messages),
+            'context_bytes': len(json.dumps(messages, ensure_ascii=False).encode()),
+            'reply': reply, 'metrics': metrics}, ensure_ascii=False, indent=2))
+        after.chmod(0o600)
+        return reply, metrics
     started = time.monotonic()
-    job = DeveloperJob(workspace, contract, args.model, notify=notice, generator=generator,
-                       prepared_support=prepared_support, reviewer=reviewer)
+    if args.actor == 'tools':
+        job = ToolLoopJob(workspace, contract, args.model, chat=chat, notify=notice,
+                          reviewer=reviewer)
+    else:
+        job = DeveloperJob(workspace, contract, args.model, notify=notice, generator=generator,
+                           prepared_support=prepared_support, reviewer=reviewer)
     job.feedback = initial_feedback
     task = asyncio.create_task(job.run())
     event_loop = asyncio.get_running_loop()
@@ -170,11 +195,18 @@ async def main():
     finally:
         event_loop.remove_signal_handler(signal.SIGINT)
     payload = result.pop('payload', None)
+    if args.actor == 'tools':
+        transcript = args.output / 'transcript.json'
+        transcript.write_text(json.dumps(job.messages, ensure_ascii=False, indent=2))
+        transcript.chmod(0o600)
     if payload:
         (args.output / result['name']).write_bytes(payload)
-    evidence = {'case': args.case, 'model': args.model, 'request_sha256': contract['request_sha256'],
+    evidence = {'case': args.case, 'model': args.model, 'actor': args.actor,
+        'request_sha256': contract['request_sha256'],
         'generation_settings': {'think': None if args.model_default_thinking else False,
-                                'temperature': 0, 'num_ctx': 32768},
+                                'temperature': 0, 'num_ctx': 32768,
+                                **({'num_predict': 8192, 'tools': [t['function']['name'] for t in TOOLS]}
+                                   if args.actor == 'tools' else {})},
         'review_settings': {'think': False, 'temperature': 0, 'num_ctx': 32768,
                             'scope': 'separate_read_only_model_static_review',
                             'acceptance_verified': False, 'execution_observed': False},
@@ -185,7 +217,9 @@ async def main():
     target.write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
     target.chmod(0o600)
     print(json.dumps({'ok': result['ok'], 'reason': result.get('reason'), 'rounds':
-        len([h for h in result['history'] if h['phase'] == 'generation']), 'evidence': str(target)}), flush=True)
+        len([h for h in result['history'] if h['phase'] == 'generation']),
+        **({key: result.get(key) for key in ('turns', 'finish_attempts', 'tool_counts')}
+           if args.actor == 'tools' else {}), 'evidence': str(target)}), flush=True)
 
 
 if __name__ == '__main__':
