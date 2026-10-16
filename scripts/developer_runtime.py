@@ -99,6 +99,20 @@ def record_failure(path, value):
     return True
 
 
+def desktop_copy(turn, workspace, desktop=None):
+    """Copy the verified native app to the Desktop when the request asked for it."""
+    contract = turn.get('developer_contract') or {}
+    if not (contract.get('export_desktop') and contract.get('needs_launch') and contract.get('runtime') == 'rust'):
+        return None
+    slug = contract.get('project_slug')
+    name = slug if isinstance(slug, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', slug) else 'Progetto'
+    try:
+        return workspace.copy_app_to(desktop or Path.home() / 'Desktop', name)
+    except Exception:
+        # The verified ZIP remains the deliverable; never claim a Desktop copy.
+        return None
+
+
 def support_receipt(value):
     """Persist host tool identities only, never model instructions or caller roots."""
     if (not isinstance(value, dict) or value.get('path') != 'earendel_macos.rs'
@@ -568,8 +582,13 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         built = any(row.get('phase') == 'check' and row.get('ok') is True
                     and row.get('profile') in ('rust_build', 'cargo_build') for row in history)
         verification = 'build e test superati' if built else 'controlli sui sorgenti e test superati'
-        text = (f'Progetto verificato: {verification}. Usa Scarica per salvarlo sul Mac. '
-                'L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.')
+        desktop = desktop_copy(turn, workspace)
+        if desktop:
+            text = (f'Progetto verificato: {verification}. App salvata sulla Scrivania: {desktop.name}. '
+                    'Aprila con doppio clic; i sorgenti sono anche in Scarica.')
+        else:
+            text = (f'Progetto verificato: {verification}. Usa Scarica per salvarlo sul Mac. '
+                    'L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.')
         text += migration_notice(turn)
         if review_receipt(job):
             text += ' La review statica del modello è completata; non certifica l’accettazione comportamentale o nativa.'
@@ -584,7 +603,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         turn['developer_terminal_ack'] = True
         turn['developer_published'] = True
         private_write(record, job_receipt(turn, identity, 'verified_build', file=card,
-                              sha256=result['sha256'], launch_observed=False, desktop_saved=False))
+                              sha256=result['sha256'], launch_observed=False, desktop_saved=desktop is not None))
         publication_remaining(turn)
         turn.update(outcome='risposta', phase='risposta', notice='', settled=True)
         trace = turn.get('diagnostics')

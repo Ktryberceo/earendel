@@ -1138,6 +1138,35 @@ class Workspace:
             return {'path': relative, 'executable': binary, 'bytes': sum(row['bytes'] for row in rows),
                     'sha256': digest, 'files': rows}
 
+    def copy_app_to(self, directory, name='Progetto'):
+        """Copy the sealed app bundle to a user folder (the Desktop) under a free name."""
+        if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _-]{0,63}', name):
+            raise WorkspaceError('invalid_app_name')
+        with self._lock:
+            if self._running or self._api_sessions:
+                raise WorkspaceError('workspace_busy')
+            if not self._packaged_app:
+                raise WorkspaceError('app_not_packaged')
+            self._check_app(self._packaged_app['path'])
+            folder = Path(directory)
+            if folder.is_symlink() or not folder.is_dir():
+                raise WorkspaceError('unsafe_path')
+            target = next((candidate for candidate in
+                           (folder / (name + ('.app' if index == 1 else f' {index}.app')) for index in range(1, 100))
+                           if not candidate.exists() and not candidate.is_symlink()), None)
+            if target is None:
+                raise WorkspaceError('app_name_unavailable')
+            try:
+                for argv in (['/usr/bin/ditto', str(self.root / self._packaged_app['path']), str(target)],
+                             ['/usr/bin/codesign', '--verify', '--strict', str(target)]):
+                    if subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      timeout=30, env={'PATH': '/usr/bin:/bin'}).returncode != 0:
+                        raise WorkspaceError('app_copy_failed')
+            except (OSError, subprocess.TimeoutExpired, WorkspaceError):
+                shutil.rmtree(target, ignore_errors=True)
+                raise WorkspaceError('app_copy_failed') from None
+            return target
+
     async def admission(self):
         """Prove deny-read/write/external policies before admitting model execution."""
         if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:

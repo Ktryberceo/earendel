@@ -790,6 +790,24 @@ test('detached child denied',async()=>{
             self.assertFalse(result['ok'])
             self.assertEqual(result['reason'], 'cargo_disabled_untrusted_build_scripts')
 
+    async def test_packaged_app_is_copied_to_desktop_under_a_free_name(self):
+        if not self.workspace._tools['rustc']:
+            self.skipTest('rustc unavailable')
+        with tempfile.TemporaryDirectory() as desktop:
+            with self.assertRaises(WorkspaceError):
+                self.workspace.copy_app_to(desktop)
+            self.workspace.write_file('main.rs', 'fn main(){println!("desktop");}\n')
+            self.assertTrue((await self.workspace.run('rust_build'))['ok'])
+            self.workspace.package_app('Progetto')
+            (Path(desktop) / 'Progetto.app').mkdir()
+            copied = self.workspace.copy_app_to(desktop, 'Progetto')
+            self.assertEqual(copied, Path(desktop) / 'Progetto 2.app')
+            self.assertTrue(os.access(copied / 'Contents/MacOS/Progetto', os.X_OK))
+            self.assertEqual(subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(copied)]).returncode, 0)
+            self.assertEqual(list((Path(desktop) / 'Progetto.app').iterdir()), [])
+            with self.assertRaises(WorkspaceError):
+                self.workspace.copy_app_to(Path(desktop) / 'missing')
+
     async def test_actual_rust_compile_test_launch_package_zip_and_tamper(self):
         if not self.workspace._tools['rustc']:
             self.skipTest('rustc unavailable')
