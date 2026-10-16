@@ -467,6 +467,8 @@ Root causes found (each verified on this Mac, M2 Max 64 GB, macOS 27.0.1):
 
 Evidence (`developer_evaluation.py --case U03`): Medium GGUF run 2 `ok:true` in 482 s (build+tests, native window counting 2423 screen colors observed; no neural network, stopped after 1 s). Run 3: review caught both defects; model argued 3 rounds, then a sham network; `correction_limit` at 3505 s. Heavy (`qwen3.6:35b-coding`, MLX MoE, 74–92 tok/s, no crash in long probe): `correction_limit` at 1096 s, build+tests from round 9, network used as a hash, rejected by review.
 
+**User decision, 2026-10-16:** take as much as possible from open source and integrate it into Earendel to reach a working product: evaluate OpenCode (MIT), Goose (Apache-2.0), Aider (Apache-2.0), OpenHands (MIT) as the coding-agent loop on Arc Medium/Heavy, keeping host-run build/test, requirement review and ZIP/Desktop delivery. Success = both Medium and Heavy write working complex code (e.g. a neural network), measured on U04 (Kohonen screen-color request) plus a second independent case. Work runs in Claude session `local_a7c8146e`; stop before changing the default path or packaging.
+
 Open: neither local model designs a meaningful neural network for this request within 12 rounds; three Heavy rounds lost to runaway output (`model_output_too_large`). Generated apps need macOS Screen Recording permission per app (first run asks, then relaunch).
 
 
