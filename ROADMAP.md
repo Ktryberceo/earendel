@@ -24,9 +24,9 @@ This is the product direction, not a claim that all of these capabilities or off
 | Baseline artifact | `dist/ear-101-release/Earendel-0.1.21.zip`; SHA-256 `0100a96584a63fe39799cafb049b9584d4c8481b4f3fb2208e3fc5b56060ef24`; 0.1.20 and all previous ZIPs preserved |
 | Receiving Mac | Candidate0.1.22 Quick15/15 and Extended48/48 PASS, source/build/fixtures bound to final ZIP. User cannot continue on that Mac and accepts progression with remaining native/developer/offline/post-use checks NOT RUN. [Acceptance with reservations](docs/validation/ear-102/r02-user-acceptance-2026-10-15.md); no full qualification or delivery |
 | Known priorities | EAR-001 through EAR-006 and bounded EAR-101 delivered locally. Preserve receiving-Mac, residual UI timing and historical PDF layout limits separately |
-| Active implementation task | **EAR-104-R01 in progress:** qualificare una nuova versione core Light/Medium/Heavy, con REA esplicitamente sperimentale e difetti aperti. I01 chiusa per eccezione utente, non per PASS semantico. Richiesta prova clean su questo Mac con nuova installazione/download e telemetria live. Nessuna nuova distribuzione |
-| Owner / branch for active task | Codex/session `01a13f98-5276-7a12-a0a4-3fc6b40c02e5`, branch `codex/ear-104-r01`, stesso worktree isolato `/Users/user/.codex/worktrees/ear-104-i01/earendel`; candidato0.1.22 e sorgente primario protetti |
-| Next task | **EAR-104-R01 soltanto:** diagnosi discriminante del fallimento developer0.1.24 prima di altre correzioni o campagne: distinguere errore reale nello stream da interpretazione errata del campo `error`, usando una sola fixture sintetica seriale senza contenuti umani. Nessuna ripetizione della richiesta fallita, reinstallazione o nuova versione alla cieca |
+| Active implementation task | **EAR-104-R01, taken over by Claude 2026-10-16:** candidate **0.1.25** built, signed, notarized (Accepted), stapled, Gatekeeper OK; 904+1 Python and 4 Node tests PASS; 46/46 bundled sources identical to tested sources. Not yet installed by the user. See card "Claude takeover — 0.1.25" below |
+| Owner / branch for active task | Claude (Claude Code session, 2026-10-16), branch `claude/rust-screen-release` in `/Users/user/.codex/worktrees/ear-104-i01/earendel`; Codex automation `earendel-qualifica-e-consegna-stabile` PAUSED by the user; Codex branch `codex/ear-104-r01` untouched |
+| Next task | **User installs 0.1.25** (`~/Downloads/Earendel-0.1.25.zip`, SHA-256 `faa80127305f316b6e109de76642c9ec441936ea48a0a06cc4d30ef2a7742d84`) and repeats the Rust screen-color request in the app; then make Arc meet named techniques (neural network) meaningfully — next architecture step is a tool-using coding loop, not more single-JSON prompt tuning |
 | Distribution policy | Manual signed/notarized ZIP replacement in Applications; preserve data and models |
 
 **Autonomous loop and release authorization,2026-10-16:** user requests «quando hai finito … sistemare la documentazione, pulire risorse inutili e pesanti … partire con una nuova sessione della roadmap … costruisci un loop affinché tu possa essere indipendente … domattina … provare Earendel con tutti e tre i modelli … consegnarmi una versione stabile e aggiornata». This supersedes the prior no-new-version boundary for the new delivery only, preserving the immutable0.1.22 candidate and every prior release. It authorizes the reviewed presence_penalty0 host override in the REA path and an autonomous correction→verification loop; no model weights/tags/global defaults, fixture oracle or deadline relaxation. Close I01 only on its own Light/Medium semantic and operational evidence. Then activate the bounded EAR-104-R01 release card below: updated final ZIP, core checks on Light/Medium/Heavy, native/offline/post-use/signing/notarization/Gatekeeper gates, actual delivery. Heavy REA/native formats/training stay deferred; three-model core availability does not imply all capabilities on every model. No automatic Applications replacement. After successful delivery/documentation/cleanup create one new roadmap chat for the next bounded task (normally EAR-103 scoping), as explicitly requested. Morning is a target for an intermediate check, never permission to mislabel an unstable or unverified artifact. [Loop and stopping rules](/Users/user/.codex/worktrees/ear-104-i01/earendel/docs/planning/ear-104-autonomous-loop.md).
@@ -451,6 +451,23 @@ Dependencies: EAR-001 is independent of the future telemetry system. EAR-003 use
 - **Handoff/next action:** eccezione umana registrata, task operativo successivo EAR-104-R01 già attivato. Preservare difetti e verifiche mancanti in I02; non riavviare DEV38 né ripetere la campagna invariata.
 
 
+
+
+### Claude takeover — 0.1.25 (2026-10-16)
+
+Acceptance test (user): the exact request «piccolo software in rust … rete neurale … quanti colori ci sono sullo schermo … contatore semplice RGB» must work on first request.
+
+Root causes found (each verified on this Mac, M2 Max 64 GB, macOS 27.0.1):
+1. Ollama 0.40.3 MLX runner panics mid-stream for Light/Medium nvfp4 (`threadgroup 896 < 960`, `cache offset`); the 12 `local_model_failed` rounds were this crash, never read because error text was not logged. Fixed upstream for M1/M2 in 0.40.4 (ollama/ollama#18956); user updated to 0.40.5. Light MLX still stalled 10 min → Earendel now installs GGUF q4_K_M under the pinned names.
+2. `earendel_macos.rs` had no screen access and crates are forbidden → `ScreenSampler`/`capture_screen` added.
+3. `developer_intent` classified the request as non-graphical, no build, no Desktop → fixed.
+4. 420 s/generation and 900 s/job are impossible at ~8 tok/s (Medium GGUF) → 900/3600 s.
+5. Desktop export was never implemented → `Workspace.copy_app_to`.
+6. Static review approved programs missing explicit requirements → review and repair prompts now require named techniques.
+
+Evidence (`developer_evaluation.py --case U03`): Medium GGUF run 2 `ok:true` in 482 s (build+tests, native window counting 2423 screen colors observed; no neural network, stopped after 1 s). Run 3: review caught both defects; model argued 3 rounds, then a sham network; `correction_limit` at 3505 s. Heavy (`qwen3.6:35b-coding`, MLX MoE, 74–92 tok/s, no crash in long probe): `correction_limit` at 1096 s, build+tests from round 9, network used as a hash, rejected by review.
+
+Open: neither local model designs a meaningful neural network for this request within 12 rounds; three Heavy rounds lost to runaway output (`model_output_too_large`). Generated apps need macOS Screen Recording permission per app (first run asks, then relaunch).
 
 
 ### Active release qualification card — EAR-104-R01
