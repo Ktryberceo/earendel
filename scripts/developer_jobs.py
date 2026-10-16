@@ -1633,6 +1633,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                           'Compare its claimed traces with the actual code and original request; '
                           'the reviewer may be mistaken. Repair concrete behavior defects and add '
                           'meaningful regression assertions without discarding correct logic or tests. '
+                          'Named request techniques are required; use them for real. '
                           + action)
                 if review_repair_required:
                     action += (' Independent reconsideration completed and the same source-bound concern remains '

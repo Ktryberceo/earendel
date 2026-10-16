@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.25 — local developer jobs actually run on Apple M1/M2
+
+Root causes of the month-long failure of the first real Rust request
+("small Rust desktop app with a neural network counting screen colors in real time"):
+
+- **Inference engine crash.** Ollama 0.40.3's MLX runner panics mid-generation on the
+  M2 Max for both Arc models (`Maximum threads per threadgroup is 896 but requested 960`;
+  `cache: offset N exceeds N-1 stored keys`); with 0.40.5 Light still stalls 10 min.
+  Earendel now installs the GGUF `q4_K_M` weights of Arc Light/Medium under the same
+  pinned names and replaces existing MLX weights at the next start.
+- **No screen access.** `earendel_macos.rs` gains `ScreenSampler` (background capture of the
+  main display, never blocking the UI) and `capture_screen`, CoreGraphics only, no crates.
+- **Request misclassified.** Visible Rust software ("mostri", "schermo", "tempo reale",
+  "desktop") is now a native window app; "mettere sul desktop" requests the Desktop copy.
+- **Impossible time limits.** 900 s per generation and 3600 s per job (were 420/900):
+  a local 27B writes ~8 tokens/s, one complete file takes 5-7 minutes.
+- **Desktop delivery.** The verified, signed app is copied to the Desktop when asked.
+- **Review checks the request.** The static review rejects programs that drop an explicit
+  requirement (named technique, real-time behavior).
+
+Verified on this Mac: the exact request produces, on Arc Medium, a project that builds,
+passes its tests, opens a native window and counts the screen's colors (2423 observed).
+Not yet achieved: a meaningful neural network within the 12-round limit on Medium.
+
 ## Unreleased — R01 progress correction, qualification open
 
 - Human pilot0.1.24 failed on Medium developer after317873ms/12attempts with no build/test started. Preserve software qualification separately; stream error-field handling and retry classification require diagnosis. Prepare factual handoff and Claude takeover prompt; R01 remains open, baseline0.1.21 unchanged.
