@@ -41,6 +41,26 @@ def fail(message):
     sys.exit(1)
 
 
+def sandboxed(work):
+    """Model-written code is untrusted: no network, writes only inside `work`, minimal env,
+    resource limits. GUI and screen capture keep working (window server, TCC of the parent)."""
+    import resource
+    work = Path(work).resolve()  # /var/folders is /private/var/folders for the sandbox
+    profile = (f'(version 1)(allow default)(deny network*)'
+               f'(deny file-write* (require-not (subpath "{work}")))'
+               f'(allow file-write* (literal "/dev/null") (literal "/dev/tty"))')
+    env = {'PATH': '/usr/bin:/bin', 'HOME': str(work / 'home'), 'TMPDIR': str(work / 'tmp') + '/'}
+    (work / 'home').mkdir(exist_ok=True)
+    (work / 'tmp').mkdir(exist_ok=True)
+
+    def limits():
+        resource.setrlimit(resource.RLIMIT_CPU, (300, 300))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (256 << 20, 256 << 20))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
+
+    return ['/usr/bin/sandbox-exec', '-p', profile], env, limits
+
+
 def truth_tool(cache):
     binary = cache / 'screen_truth'
     if not binary.exists() or binary.stat().st_mtime < TRUTH_SOURCE.stat().st_mtime:
@@ -114,7 +134,7 @@ def main():
         fail('usage: verify_real.py <project-dir> [--keep <dir>]')
     project = Path(sys.argv[1]).resolve()
     keep = Path(sys.argv[sys.argv.index('--keep') + 1]) if '--keep' in sys.argv else None
-    work = Path(tempfile.mkdtemp(prefix='u04-real-'))
+    work = Path(tempfile.mkdtemp(prefix='u04-real-')).resolve()
     evidence = keep or work
     evidence.mkdir(parents=True, exist_ok=True)
     tool = truth_tool(work)
@@ -127,19 +147,22 @@ def main():
             (source / path.name).write_bytes(path.read_bytes())
     (source / 'earendel_macos.rs').write_bytes((ROOT / 'scripts/developer-support/earendel_macos.rs').read_bytes())
     app = work / 'app'
-    build = subprocess.run(['rustc', '--edition=2021', 'main.rs', '-o', str(app)], cwd=source,
-                           capture_output=True, text=True)
+    jail, jail_env, limits = sandboxed(work)
+    # The real compiler, not the rustup proxy (which wants to write under ~/.rustup).
+    sysroot = subprocess.run(['rustc', '--print', 'sysroot'], capture_output=True, text=True, check=True).stdout.strip()
+    build = subprocess.run([*jail, f'{sysroot}/bin/rustc', '--edition=2021', 'main.rs', '-o', str(app)],
+                           cwd=source, env=jail_env, preexec_fn=limits, capture_output=True, text=True)
     if build.returncode != 0:
         fail('the app does not build: ' + build.stderr[-800:])
 
     pattern = subprocess.Popen([str(tool), 'pattern', '20', ','.join(PHASE1), '11', ','.join(PHASE2)])
     try:
         time.sleep(1.5)
-        log = evidence / 'probe.jsonl'
-        env = dict(os.environ, EARENDEL_PROBE=str(log), EARENDEL_PROBE_KEYS='R@8',
-                   EARENDEL_PROBE_SECONDS='17')
+        log = work / 'probe.jsonl'  # inside the sandbox's writable area; copied to evidence afterwards
+        env = dict(jail_env, EARENDEL_PROBE=str(log), EARENDEL_PROBE_KEYS='R@8', EARENDEL_PROBE_SECONDS='17')
         started = time.monotonic()
-        runner = subprocess.Popen([str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        runner = subprocess.Popen([*jail, str(app)], env=env, preexec_fn=limits, cwd=work,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         time.sleep(6.3)
         truth1 = json.loads(subprocess.run([str(tool), 'histogram', *map(str, SAMPLE)],
                                            capture_output=True, text=True, check=True).stdout)
@@ -154,6 +177,8 @@ def main():
     finally:
         pattern.terminate()
     (evidence / 'truth.json').write_text(json.dumps({'phase1': truth1, 'phase2': truth2}))
+    if log.exists() and evidence != work:
+        (evidence / 'probe.jsonl').write_bytes(log.read_bytes())
 
     rows = frames(log) if log.exists() else []
     if not rows:

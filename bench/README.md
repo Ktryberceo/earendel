@@ -16,6 +16,9 @@ Every change to Earendel's harness, prompts, models or training is judged by it
    new line with `"outcome": "false_pass"`; it counts against the run and its cause goes to
    docs/LEARNINGS.md.
 5. **Tasks are versioned, never edited in place** once results exist. Change → new task id.
+6. **Model-written code is untrusted.** Verifiers build and run it under `sandbox-exec` (no
+   network, writes only in their work directory), with a minimal environment and resource
+   limits — see `sandboxed()` in `bench/tasks/u04-kohonen-screen-colors/verify_real.py`.
 
 ## Verification levels
 
