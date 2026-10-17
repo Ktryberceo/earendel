@@ -105,7 +105,7 @@ rerun of the tests and the training script), not the reviewer's.
 |---|---|---|---|---|
 | Plan actor (current) | **PASS** 546 s, 2 rounds | 2 ✓ 3 ✓ 4 ✓ 5 ✓; strict tests (`== 2`, `== 3`, exact reset) | **PASS** 477 s, 1 round | correct: gradient check of the real backprop over every parameter, 96.5% |
 | Tool loop (own prototype) | **PASS** 1413 s, 19 turns | 2 ✓ 3 ✓ 4 ✓ 5 ✓; strict tests | **PASS** 844 s, 18 turns | correct: full gradient check, 100% |
-| OpenCode | OPENCODE_U04_MEDIUM | | **PASS (certified)** 3453 s; review accepted after a **real** concern was fixed | correct: full gradient check, 95.5% |
+| OpenCode | FAIL: build passes, but one of its own strict tests fails (three noisy colors give 4 perceived, not 3); time ran out while fixing it (2222 + 1082 s) | 2–5 present, test-proven defect in point 3 | **PASS (certified)** 3453 s; review accepted after a **real** concern was fixed | correct: full gradient check, 95.5% |
 | Goose | tests pass in pass 2 (1740 + 240 s); reviewer rejected (a nitpick about merge order) | 2 ✓ 3 ✓ 4 ✓ 5 ✓; strict tests; Italian UI text | **PASS (certified)** 1609 s; a real concern was fixed | correct: 6 tests incl. 2 gradient checks, 96% |
 | Codex | FAIL: no file written in ~55 min (18 model calls), killed at the time limit | — | tests pass in pass 1 (1961 s); reviewer rejected 3× (last claim **false**) | correct: full gradient check, 97.5% |
 
@@ -139,6 +139,26 @@ times per pass, plus their own long system prompts. Concrete remedies, cheapest 
 4. Raise limits only after 1–3. More time alone does not fix a slot held by an
    abandoned generation; the proxy now closes such streams at once.
 
+## PASS/FAIL per candidate and model
+
+PASS = working code, real host build and tests passing, and the requested technique
+implemented as described, by my reading and rerun of the final source. "Certified" =
+Earendel's whole pipeline returned `ok:true`, including the static review.
+
+| Candidate | Heavy U04 | Heavy U05 | Medium U04 | Medium U05 |
+|---|---|---|---|---|
+| Plan actor (current) | FAIL | FAIL | **PASS** (certified) | **PASS** (certified) |
+| Tool loop (own) | FAIL (swatch bug, weakened tests; review could not run) | **PASS** (certified; weak gradient test) | **PASS** (certified) | **PASS** (certified) |
+| OpenCode 1.18.34 | FAIL (point 2 partial, point 4 bug) | **PASS** (review rejected) | FAIL (a strict test fails; out of time) | **PASS** (certified) |
+| Goose 1.52.0 | FAIL, near (learning-rate schedule restarts each sample) | **PASS** (review rejected) | **PASS** (review rejected) | **PASS** (certified) |
+| Codex 0.147.0 | FAIL (points 2 and 4 partial) | **PASS** (review rejected) | FAIL (no file in an hour) | **PASS** (review rejected) |
+| Qwen Code, Aider, OpenHands | not run (documentation only) | | | |
+
+Every candidate works fully offline with Ollama at 127.0.0.1:11434 behind the proxy
+(no outbound connection attempted or allowed). Confinement uses Earendel's outer
+`sandbox-exec` profile, not the agents' own permission systems, which are bypassed
+headless.
+
 ## The binding constraint: Earendel's static reviewer
 
 Every actor's code reaches Earendel's same-model static reviewer (`think: false`,
@@ -171,7 +191,9 @@ small-step loop is what makes Heavy work; which implementation of it matters les
 **Medium (`qwen3.8:27b-q4_K_M`).** Medium is correct on both cases with Earendel's
 own actors (plan actor fastest, tool loop also correct). Of the agents, Goose was
 correct on both cases (U05 certified end to end), OpenCode certified U05, and Codex
-was too slow on U04 (no file in about an hour) though correct on U05.
+was too slow on U04 (no file in about an hour) though correct on U05. OpenCode
+reached U04 on Medium only after its client timeouts were raised, and then failed
+one of its own strict tests when time ran out.
 
 **Recommendation.**
 
