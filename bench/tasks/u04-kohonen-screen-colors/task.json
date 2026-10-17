@@ -1,0 +1,20 @@
+{
+  "id": "u04-kohonen-screen-colors",
+  "legacy_case": "U04",
+  "domain": "ml",
+  "language": "rust",
+  "kind": "real",
+  "requirements": [
+    "samples ~2x/s at low resolution without blocking the window",
+    "trains a 16-neuron Kohonen map: winner + two neighbours, decaying learning rate with a floor",
+    "perceived colour = neuron winning >=3% of the last sample; neurons closer than 24 merged",
+    "window shows count and, per colour, swatch + R G B + percentage sorted by frequency",
+    "key R resets the network",
+    "unit tests: 2 pure colours -> 2, 3 noisy colours -> 3, reset restores initial weights"
+  ],
+  "difficulty": 4,
+  "added": "2026-10-17",
+  "notes": "Revised founder request with a meaningful role for the network (2026-10-16). L3 verifier added 2026-10-18: known screen pattern, SDK probe, R reset, colour switch.",
+  "verifier": "verify_real.py",
+  "level": "L3"
+}

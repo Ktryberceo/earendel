@@ -1,0 +1,90 @@
+# Learnings — durable project memory
+
+Read all of this before working. Append new entries at the top of their section with date
+and evidence. Correct an entry that turns out wrong instead of adding a contradicting one.
+
+## Engine and models
+
+- **2026-10-16 — Ollama MLX runner breaks on M1/M2 for Light/Medium.** Ollama 0.40.3 MLX
+  (nvfp4 safetensors) panicked mid-stream: `Maximum threads per threadgroup is 896 but
+  requested 960 … sdpa_vector_2pass` (qwen3.8:27b) and `cache: offset N exceeds N-1 stored
+  keys` (qwen3.5:9b). Ollama answers HTTP 200 and then sends an `{"error": …}` frame.
+  0.40.4+ fixes the first ([ollama/ollama#18956](https://github.com/ollama/ollama/pull/18956)),
+  but on 0.40.5 Light MLX still stalled for 10 minutes. Fix: GGUF `q4_K_M` weights under the
+  pinned names (`prepare_models.SOURCES`). Heavy `qwen3.6:35b-coding` (MLX MoE) ran a long
+  probe without errors.
+- **2026-10-16 — Measured speeds on the M2 Max 64 GB:** Medium GGUF ≈ 8–10 tokens/s
+  (≈ 3 tokens/s with long context on MLX), prompt eval ≈ 50–170 tokens/s; Heavy MLX MoE
+  ≈ 74–92 tokens/s. One complete 9 KB Rust file takes Medium 5–7 minutes. Every time limit
+  must be derived from these numbers.
+- **2026-10-16 — Heavy can run away.** In the single-JSON loop Heavy lost 3 of 12 rounds to
+  50–58 KB of unusable output (`model_output_too_large`). Small tool calls avoid it.
+- **2026-10-16 — Docker Desktop returns freed disk space lazily;** the stopped container
+  `discman-qdrant-1` holds Discman's data — never prune it (founder: ask the Disctale/Discman
+  owner first).
+
+## Harness and agent loop
+
+- **2026-10-16 — Whole-project-in-one-JSON generation is the wrong shape for local models.**
+  The old loop asked the model to re-emit complete files inside a constrained JSON plan each
+  round. Medium needed 58 minutes and still failed; the tool loop (read/write/edit/run checks
+  in small steps) delivered U04 correctly in 21 minutes on the first attempt.
+- **2026-10-16 — Goose** (open source, Apache-2.0) delivered U04 on Heavy after reviewer
+  fixes, but on Medium produced no compilable code in time. Open-source agents are tuned for
+  fast models; measure before adopting.
+- **2026-10-16 — Reviewer truncation caused a false PASS.** The JSON schema's `maxLength`
+  cut each reviewer finding at 600 characters, just before the decisive sentence; the judge
+  then dismissed the truncated claims. Put the decisive fact first, give the field room, and
+  let the host discard claims it can disprove (e.g. "a passing test fails").
+- **2026-10-16 — The reviewer must check requirement coverage.** The first `ok:true` build
+  dropped the requested neural network and stopped updating after one second; the review
+  approved it until it was told to treat a missing explicit requirement as a defect.
+- **2026-10-16 — Forcing a technique makes models fake it.** "Named techniques are
+  mandatory" produced sham networks (trained on one pixel, or used as a hash). Requests that
+  explain *why* a technique is needed (U04) get real implementations; the reviewer should
+  accept "use it for real or argue against it explicitly", never a façade.
+- **2026-10-16 — The repair prompt invited arguing.** "The reviewer may be mistaken" made
+  Medium spend three rounds disputing a correct finding. Requirements written in the request
+  are not open to dispute.
+- **2026-10-16 — Context budgets are byte-pinned in tests.** `CONTEXT_BYTES = 27648` and many
+  tests assert exact margins and prompt hashes. Adding text to system prompts shifts
+  compaction thresholds; prefer guidance in tools, documentation the model can look up, or the
+  reviewer.
+
+## Product behavior
+
+- **2026-10-18 — The SDK's screen capture misses the app's own window.** First L3 run of U04
+  (Medium, tool loop): on a 4-stripe screen the app reported 4 colours while the real screen had
+  5 (its own dark window, 7 %). At the same instant ScreenCaptureKit saw `(41,41,47)` and
+  `CGDisplayCreateImage` (used by `earendel_macos.rs`) did not. The model's code was right about
+  what it was shown; the host was wrong. `CGDisplayCreateImage` is also marked unavailable in
+  the Swift SDK. Task: move `capture_screen` to ScreenCaptureKit. A lower neighbour learning rate
+  did not change the result (hypothesis refuted). Evidence: session 8aef1ccf scratchpad
+  `u04-neighbour-experiment/`.
+
+- **2026-10-16 — Intent detection by regex misses real phrasing.** "mettere sul desktop" and a
+  visible Rust app without "avvia/esegui" were classified as non-graphical, no build, no
+  Desktop. Every user phrasing that fails becomes a test in `tests/test_developer_intent.py`.
+- **2026-10-16 — Screen capture without crates:** `CGDisplayCreateImage` works on macOS 27;
+  one capture costs 130–370 ms, so `ScreenSampler` captures on a background thread. Each
+  generated app needs its own Screen Recording permission and a relaunch after granting it.
+- **2026-10-16 — Generated apps are ad-hoc signed** in `build/Progetto.app`;
+  `Workspace.copy_app_to` copies the sealed bundle to the Desktop under a free name.
+
+## Process
+
+- **2026-10-16 — Never retry an error you have not read.** Codex's policy of not logging error
+  text hid the engine crash for a month; twelve identical retries per job taught nothing.
+- **2026-10-16 — Ceremony is not progress.** The previous roadmap spent weeks on qualification
+  gates around small features while the core capability (a working coding agent) never ran.
+  Order work by measured capability; keep one release checklist.
+- **2026-10-18 — Some docs are part of prompts.** `docs/skills/rea-static/SKILL.md` is embedded in
+  the REA system prompt and its hash is pinned by tests; editing it for a documentation cleanup
+  broke three REA tests. Change skill files only as a measured behaviour change.
+- **2026-10-18 — `python3` is not always the same Python.** Depending on how a shell starts,
+  `python3` resolves to `/usr/bin/python3` (Xcode, 3.9) instead of Homebrew 3.15; the suite then
+  fails with `asyncio has no attribute timeout`. Both this session and the tool-loop session
+  lost runs to it. `scripts/check.sh` picks Python ≥ 3.11 explicitly; do the same in any runner.
+- **2026-10-16 — Tests:** most suites run from `tests/` (`python3 -m unittest discover -s . -p
+  'test_*.py'`); `test_developer_data` and the `.cjs` Node tests run from the repository root.
+  `scripts/check.sh` (M0.3) will wrap all of it.

@@ -1,5 +1,0 @@
-{"phase": "initial", "timestamp": 1790243957.620418, "answers": ["391", "", "PRONTO"], "pending_tasks": []}
-{"phase": "reopening-1", "timestamp": 1790244049.183813, "answers": ["391", "", "PRONTO", "AVVIO1"], "pending_tasks": []}
-{"phase": "reopening-2", "timestamp": 1790244122.2196171, "answers": ["391", "", "PRONTO", "AVVIO1", "AVVIO2"], "pending_tasks": []}
-{"phase": "reopening-3", "timestamp": 1790244239.748569, "answers": ["391", "", "PRONTO", "AVVIO1", "AVVIO2", "AVVIO3"], "pending_tasks": []}
-{"phase": "after-medium", "timestamp": 1790244338.295619, "answers": ["391", "", "PRONTO", "AVVIO1", "AVVIO2", "AVVIO3", "LIGHTPRONTO"], "pending_tasks": []}

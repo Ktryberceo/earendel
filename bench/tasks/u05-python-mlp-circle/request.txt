@@ -1,0 +1,10 @@
+Scrivi un progetto Python, solo libreria standard, con una piccola rete neurale multistrato implementata a mano: 2 ingressi, uno strato nascosto di 8 neuroni con tanh e 1 uscita sigmoide, addestrata con discesa del gradiente e backpropagation.
+
+Dati: punti generati nel quadrato da -1 a 1, etichetta 1 se il punto sta dentro il cerchio di raggio 0,6 centrato nell'origine, altrimenti 0. Usa un seme casuale fisso.
+
+Requisiti:
+1. Genera 400 punti di addestramento e 200 di verifica.
+2. Addestra per epoche con tasso di apprendimento configurabile; registra la perdita (entropia incrociata media) di ogni epoca.
+3. Una funzione predict che restituisce la probabilità per un punto.
+4. Uno script da terminale che addestra, stampa la perdita ogni 100 epoche e alla fine l'accuratezza sul set di verifica.
+5. Test unittest: il gradiente della backpropagation coincide con quello numerico per differenze finite (tolleranza 1e-5); dopo l'addestramento l'accuratezza sul set di verifica è almeno 90%; la perdita finale è minore di quella iniziale.

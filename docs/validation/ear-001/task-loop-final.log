@@ -1,4 +1,0 @@
-2026-09-24T18:16:53Z chat=- msg=- model=- step=0/6 visible=no pending=none tools=none verified=none reason=attesa action=ascolto images=0 image_bytes=0
-2026-09-24T18:17:09Z chat=9f22cb3b-5c3c-4b1c-aa52-913f2e46c9fa msg=4a54dc22-baeb-473c-aafa-c0118b8cdaf9 model=qwen3.5:9b step=0/6 visible=no pending=none tools=none verified=none reason=attesa action=inoltro images=0 image_bytes=0 ms=23
-2026-09-24T18:17:09Z chat=9f22cb3b-5c3c-4b1c-aa52-913f2e46c9fa msg=4a54dc22-baeb-473c-aafa-c0118b8cdaf9 model=qwen3.5:9b step=0/6 visible=no pending=none tools=none verified=none reason=attesa action=accettato images=0 image_bytes=0 ms=53
-2026-09-24T18:17:19Z chat=9f22cb3b-5c3c-4b1c-aa52-913f2e46c9fa msg=4a54dc22-baeb-473c-aafa-c0118b8cdaf9 model=qwen3.5:9b step=1/6 visible=no pending=none tools=write_file verified=write_file reason=dopo write_file action=risposta images=0 image_bytes=0 ms=9432

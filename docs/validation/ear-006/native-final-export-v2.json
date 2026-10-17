@@ -1,9 +1,0 @@
-{
-  "native_export_members_match_inspected_export": true,
-  "state": "finished",
-  "counts": {
-    "passed": 48
-  },
-  "cleanup": "released",
-  "sha256": "97e56d18c78c2806b5a30dd5f6973edef434eadfb8ed9d965a5f681846f94012"
-}

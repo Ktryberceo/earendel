@@ -1,9 +1,0 @@
-{'message': 'Processing complete', 'id': '312c1c2a-3574-440c-beb3-9b82da1e4499', 'status': 'Accepted'}
-Processing: /Users/user/Repos/Formray/earendel/dist/ear-005-final/Earendel.app
-Processing: /Users/user/Repos/Formray/earendel/dist/ear-005-final/Earendel.app
-The staple and validate action worked!
-Processing: /Users/user/Repos/Formray/earendel/dist/ear-005-final/Earendel.app
-The validate action worked!
-dist/ear-005-final/Earendel.app: accepted
-source=Notarized Developer ID
-dist/ear-005-final/Earendel-0.1.19.zip

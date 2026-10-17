@@ -59,8 +59,8 @@ Reports include per-repetition results, artifact byte counts and SHA-256, determ
 
 ## Local package evidence
 
-[0.1.18 release evidence](release-0.1.18.md) records the native-started final-package 48/48 extended run (482.750 seconds), subsequent 15/15 quick run, real exported reports, native regressions and post-use signature checks. These are observations on one Mac, not universal performance thresholds or receiving-Mac acceptance.
+[0.1.18 release evidence](releases/release-0.1.18.md) records the native-started final-package 48/48 extended run (482.750 seconds), subsequent 15/15 quick run, real exported reports, native regressions and post-use signature checks. These are observations on one Mac, not universal performance thresholds or receiving-Mac acceptance.
 
-[0.1.19 regression evidence](release-0.1.19.md) records final-package native-started extended 48/48 (509.549 s) and quick 15/15 (68.988 s), with actual exported artifact checks and separate native chat/PDF/Stop/download acceptance. The suite and runner are unchanged; both profiles were repeated because EAR-005 adds missing-Heavy admission and download coordination.
+[0.1.19 regression evidence](releases/release-0.1.19.md) records final-package native-started extended 48/48 (509.549 s) and quick 15/15 (68.988 s), with actual exported artifact checks and separate native chat/PDF/Stop/download acceptance. The suite and runner are unchanged; both profiles were repeated because EAR-005 adds missing-Heavy admission and download coordination.
 
-[0.1.20 regression evidence](release-0.1.20.md) records native-started final-package quick 15/15 (71.049 s) and extended 48/48 (533.086 s), actual partial/final native exports, Stop/typing recovery, native PDF/Markdown and post-use integrity. Backend suite/runner unchanged; file-format and MIME corrections evaluated separately on a frozen 40-case corpus.
+[0.1.20 regression evidence](releases/release-0.1.20.md) records native-started final-package quick 15/15 (71.049 s) and extended 48/48 (533.086 s), actual partial/final native exports, Stop/typing recovery, native PDF/Markdown and post-use integrity. Backend suite/runner unchanged; file-format and MIME corrections evaluated separately on a frozen 40-case corpus.

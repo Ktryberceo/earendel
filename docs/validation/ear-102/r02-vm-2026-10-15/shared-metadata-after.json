@@ -1,6 +1,0 @@
-{
-  "before": "/earendel-open-webui|976a2241567e53a8894bbbd58e9733ebebd5e6b5b284fe40eac83b2724e80031|running|2026-10-11T13:06:36.539072216Z|1|healthy\n/earendel-postgres|ab3a2d7f708518d60f40681d41691bea8ded4762546338bcc67aec95e637da1d|running|2026-10-11T13:06:28.996342379Z|0|healthy\n/earendel-qdrant|dd37115a4f6f0960dafa0957ddffc15a0938d95759303d018e9d691b89f04c91|running|2026-10-11T13:06:28.994421212Z|0|healthy\n/earendel-searxng|c67646e87c539366c506d142a4b4de027f26657a768d743f81ade79b0ce2c095|running|2026-10-11T13:06:29.017807754Z|0|healthy",
-  "after": "/earendel-open-webui|976a2241567e53a8894bbbd58e9733ebebd5e6b5b284fe40eac83b2724e80031|running|2026-10-15T08:26:47.676631751Z|0|healthy\n/earendel-postgres|ab3a2d7f708518d60f40681d41691bea8ded4762546338bcc67aec95e637da1d|running|2026-10-15T08:26:47.645220542Z|0|healthy\n/earendel-qdrant|dd37115a4f6f0960dafa0957ddffc15a0938d95759303d018e9d691b89f04c91|running|2026-10-15T08:26:47.660432584Z|0|healthy\n/earendel-searxng|c67646e87c539366c506d142a4b4de027f26657a768d743f81ade79b0ce2c095|running|2026-10-15T08:26:47.632222792Z|0|healthy",
-  "exact_match": false,
-  "scope": "Read-only metadata; no task command targeting these services was issued; cause of external difference not inferred"
-}

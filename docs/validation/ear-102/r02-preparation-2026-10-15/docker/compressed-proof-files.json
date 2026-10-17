@@ -1,8 +1,0 @@
-{
-  "original_name": "r1-portable-tests.log",
-  "original_sha256": "7a674180e3d04855f215393eaa33539b81492b869ea0df45d52712eabe450903",
-  "gzip_name": "r1-portable-tests.log.gz",
-  "gzip_sha256": "3ccc79541e2bbedf1a286ca4fdb77657f4462374d6cf4080c3cec150231d6b5b",
-  "uncompressed_bytes_identical": true,
-  "reason": "Preserve raw whitespace in failing-run evidence and keep text diff checks clean; original report manifest hash remains valid after decompression"
-}

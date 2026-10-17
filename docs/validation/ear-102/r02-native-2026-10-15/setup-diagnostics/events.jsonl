@@ -1,3 +1,0 @@
-{"kind": "start", "stage": "check", "phase": "starting", "elapsed_s": 0.01}
-{"kind": "error", "text": "[Errno 1] Operation not permitted: '/bin/bash'", "elapsed_s": 0.02}
-{"kind": "exit", "exit_code": 1, "elapsed_s": 0.02}

@@ -1,44 +1,145 @@
-# Earendel working instructions
+# Earendel — operating manual for any AI working on this project
 
-## Start here
+Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs open-weight
+models through Ollama on the founder's Mac. The one-year goal (by 2027-10) is a companion
+that completes software, systems/kernel, neural-network and hardware-interface tasks
+**offline**, with results verified by real builds, tests and simulators.
 
-Read [ROADMAP.md](ROADMAP.md) first. It is the sole source of truth for priority, current ownership, task state, distributed baseline and the next task. Then read only the selected task's linked specifications and relevant code/evidence. README is product documentation; design documents and conversations are not competing task queues. If a new user instruction changes scope/order, update the roadmap explicitly.
+This manual exists so that every session — by Claude, Codex or any other AI — leaves
+Earendel measurably better **without asking the founder to decide in between**. The
+founder states direction and judges outputs; ROADMAP.md, docs/LEARNINGS.md and the Arc
+Bench results decide everything in between.
 
-## Product direction
+## 1. Start of every session (in this order)
 
-Use the product purpose in ROADMAP.md as the decision criterion: Earendel should support everyday, technical and creative work when internet is unavailable. Prefer local complete workflows; distinguish offline use after preparation from fresh offline installation and missing dependencies. Do not silently introduce cloud requirements. This principle does not authorize expanding the active task or claiming untested offline behavior.
+1. `git status`, `git branch --show-current`, `git log --oneline -5`. Trunk is `main`.
+   Work on a short branch `ai/<task-id>-<slug>` from `main`; never on a branch another
+   live session owns (check `git worktree list`).
+2. Read [ROADMAP.md](ROADMAP.md), section **Now**.
+3. Read [docs/LEARNINGS.md](docs/LEARNINGS.md) completely and the last three entries of
+   [docs/PROGRESS.md](docs/PROGRESS.md). They hold what earlier sessions paid to learn.
+4. Check for concurrent work: `ps -axo pid,etime,command | grep -E "bench/run|developer_evaluation|review_evaluation"`
+   and `curl -s localhost:11434/api/ps`. Another session's inference run means: do
+   non-inference work, or wait for it in the background — never run two model jobs at once,
+   because timings and memory become meaningless.
+5. Run `scripts/check.sh`. If it is red on `main`, making it green is your task.
 
-## One bounded outcome per session
+## 2. Choosing what to do (never idle)
 
-- Follow the roadmap's session contract. Claim only one implementation task with task/session owner and feature branch. Check existing changes and processes before edits; preserve unrelated work and old release artifacts.
-- Do not start another task while the selected one is unfinished. A task may span sessions; report partial work honestly and leave the same task as next. Split an oversized task before expanding its scope.
-- No parallel edits to the same files, services or inference resources. Do not interrupt another session, restart shared Ollama/Docker or delete models to simulate a fresh install. Keep fixture state separate.
-- Handle routine decisions within the authorized scope. Do not ask the user to reconfirm an existing task. Ask only for missing essential information or genuinely new consequential scope.
-- Preserve every accepted future requirement when narrowing scope. Deferred means planned later, never discarded. Do not delete/cancel an accepted task without an explicit user decision; retain ID mappings and specifications when merging/reorganizing.
-- New ideas go into ROADMAP.md as queued/deferred. Spec-only role/skill/media documents do not authorize installation, inference, training or runtime migration.
+- Take the first task in **Now** whose status is `todo` or `in_progress` and that is not
+  `blocked` and not owned by a live session.
+- If every task in the active milestone is done, compare the milestone's exit criteria
+  with `bench/results.jsonl`. Met → mark the milestone done, activate the next one, and
+  first refine its prompt in [docs/prompts/](docs/prompts/). Not met → add a task aimed at
+  the largest cluster of failures in the latest bench run, and do it.
+- `blocked` means only the founder can unblock it (see §5). Record the blocker in
+  ROADMAP "Authorizations needed", then continue with the next task. A blocked task never
+  ends a session.
+- A task too large for one session: split it in ROADMAP, finish one part completely.
 
-## Definition of completion
+## 3. The improvement ratchet
 
-Require the selected task's observable outcome and evidence. Tool success requires the actual result; visible prose is not proof of file creation. API checks do not prove native UI behavior. Exercise relevant regressions, including cancellation and a subsequent successful request when lifecycle behavior changes.
+Every session must end with at least one of these, committed:
 
-For a distributable app, follow the final-ZIP gates in ROADMAP.md: bundled tests outside the repository with bytecode disabled, native affected-flow checks, signing/notarization and Gatekeeper after use. Preserve the last delivered ZIP; do not replace the roadmap baseline with an unverified candidate. Record receiving-Mac reports separately from local observations. Manual app replacement remains the update policy until EAR-130 is activated.
+- a capability added, with tests (product or harness);
+- an Arc Bench task added with its hidden verifier, or a bench score improved;
+- a failure root-caused: a LEARNINGS entry plus a regression test (and the fix when in scope).
 
-## Session closure
+Changes reach `main` only if `scripts/check.sh` is green and the affected bench subset does
+not score lower than the last recorded run for the same model. If it regresses, fix or
+revert before merging. This is what makes the system improve on its own instead of drifting.
 
-At **every session end**, including partial, documentation-only or blocked sessions, update ROADMAP.md and regenerate the same `docs/planning/sessioni-earendel.html` with `python3 scripts/build-session-hub.py`, then run `python3 scripts/build-session-hub.py --check`. This is mandatory even when no task is completed. Include the HTML in the same change set. Show actual closures, including closures with reservations, the task in progress with its owner, and exactly one next action. If work remains open, keep the same task ID as next. Titles, notices and prompts must reflect actual activation and existing authorizations, without an outdated request to activate or repeat completed work. Preserve the stable primary-repository path for the user’s pinned copy; when working in a managed worktree, check current file identity, preserve unrelated changes, refresh the primary consultable copy and run regeneration plus `--check` there too. The HTML is a generated projection of ROADMAP.md, never a second queue. Future tasks keep scoping prompts until activated. Regeneration is an explicit session-closing action; do not claim or create background synchronization.
+## 4. Verification rules (non-negotiable)
 
-**A task is not complete until ROADMAP.md is updated.** Before the final response, include the roadmap update in the same change set: task state, completion date, evidence links, active owner, delivered baseline where applicable, handoff and exactly one next task. Never close a task only in chat or CHANGELOG. If a task is unfinished, record the remaining work and resume it next session. This applies to every current and future roadmap task.
+- **Read the actual error before forming a hypothesis.** Ollama: `~/.ollama/logs/server.log`;
+  developer jobs: their evidence/plan/invalid files. In October 2026 a whole month was lost
+  because an engine crash was retried twelve times without anyone reading its message.
+- **Verify in the real world.** A result counts only when the delivered artifact was used
+  the way a person would use it, in a controlled real environment, and its behaviour matched
+  a known truth: the app launched on the real screen showing a known pattern and displayed
+  the right answer; the CLI processed real files; the driver talked to a simulated device
+  over a real protocol; the network learned on held-out data. Levels are defined in
+  [bench/README.md](bench/README.md#verification-levels); a PASS needs L3 whenever there is
+  something to run. Tests written by the model under test (L1) are never proof on their own,
+  and neither are model prose or review verdicts.
+- Never weaken, skip or delete tests or verifiers to make something pass. Hidden bench
+  verifiers are never shown to the model being measured.
+- Never write a bench task's specific content into system prompts, tool descriptions or
+  host instructions. That turns the measurement into a rehearsal.
+- Record failures as failures, with their cause. A partial result is reported as partial.
 
-Update the task state, compact handoff and exactly one next action **in ROADMAP.md**. Keep specifications technical and free of competing task-status lists. Update CHANGELOG for actual changes, README if externally visible behavior/navigation changes, and release/validation evidence as applicable. Point the parent registry to this roadmap; do not maintain a second ordered backlog there. State whether a new version was actually delivered or the prior baseline remains current.
+## 5. Decision authority
 
-## End-of-session cleanup
+**You decide**, without asking: architecture and refactors; adopting open-source components
+(license compatible with AGPL-3.0: MIT, Apache-2.0, BSD, GPL-compatible), preferring mature
+projects over writing from scratch; prompts; tests; bench tasks; which installed or free
+open-weight model to use; downloading open-source tools and open-weight models from official
+sources at a pinned version with checksums recorded; local builds; signed and notarized
+release builds; cleaning artifacts your own sessions created.
 
-User direction2026-10-15: at every session closure, clean unneeded Earendel material instead of accumulating junk on the Mac. Inventory and label resources created by the session; retain one required candidate ZIP, compact unique evidence and source provenance. After copying required proof, remove owned disposable containers/networks/volumes (only those created by this task), expanded bundles, harness/source copies, build intermediates and temporary caches. Verify process/open-file ownership before removal and record remaining paths/resources. Preserve shared Docker/Ollama/services, models, personal data, protected worktrees and stable/prior releases; no global prune or deletion of preexisting resources by assumption. This cleanup instruction does not authorize application launch, distribution or changes to shared services.
+**Stop only for these** (write them in ROADMAP "Authorizations needed", continue elsewhere):
 
-## Runtime boundaries
+- spending money (paid APIs, Tinker runs, hardware) beyond a budget line the founder wrote
+  in ROADMAP "Authorizations";
+- creating accounts, handling credentials or keys;
+- deleting or overwriting anything you did not create: user data, other projects' Docker or
+  Ollama resources, other sessions' work. Move your own disposables to the Trash; never
+  empty the Trash;
+- anything visible outside this Mac: pushing, publishing, sending messages;
+- installing a release into /Applications — the founder copies it and judges it.
 
-Ollama is native; the local task module normally listens on 47321 and Open WebUI on 47322; Postgres, Qdrant and SearXNG support the local stack. Inspect current state before acting. Never log credentials or dump .env. Use the repository's existing fixtures/tests and scripts rather than inventing new production entry points solely for tests.
+## 6. How to work
 
-## Prompts for later sessions
+- Small steps, frequent commits. Conventional commits (`feat:`, `fix:`, `docs:`, `test:`,
+  `refactor:`, `chore:`), ending with the attribution line your harness requires.
+- Bugs: write the failing test first, then fix.
+- Prefer open source (founder decision 2026-10-16). Pin versions, keep license files.
+- Local models are slow (Medium ≈ 8–10 tokens/s): keep their prompts short and generic,
+  derive every time limit from measured speed, and put task knowledge in tools and
+  documentation the model can look up rather than in ever-longer system prompts.
+- After two distinct failed attempts with the same approach: write what you learned to
+  LEARNINGS, then change approach or task. Do not loop.
+- Long runs (bench, downloads, builds): run them in the background with a log file and keep
+  working on something that does not need the result.
 
-A normal session starts from ROADMAP.md and one task ID. If the user asks for a next-session prompt, do not add loop/graph modes automatically. Recommend one only if concretely useful and ask whether to include it before finalizing. A straightforward single-task implementation uses a normal prompt.
+## 7. End of every session
+
+1. ROADMAP **Now**: task status, evidence links, and the next task stated explicitly.
+2. [docs/PROGRESS.md](docs/PROGRESS.md): one entry in Italian, at most ten lines — date,
+   task, what changed, the measured result, what comes next.
+3. [docs/LEARNINGS.md](docs/LEARNINGS.md): add anything durable you learned (a cause, a
+   limit, a trick, a dead end), with date and evidence.
+4. CHANGELOG.md under `Unreleased` for real changes.
+5. `scripts/check.sh` green; bench subset results appended to `bench/results.jsonl`.
+6. Merge to `main` when green and not regressing; delete your merged branch.
+7. Move your own disposable artifacts (scratch builds, temporary extractions) to the Trash.
+8. Update the Earendel entry ("Last session", "Next priority") in the Formray registry
+   `../.claude/docs/PROJECTS.md` when you work from the Formray tree.
+
+## 8. Map
+
+| Path | What it is |
+|---|---|
+| [ROADMAP.md](ROADMAP.md) | Goal, north-star metric, milestones with exit criteria, **Now**, authorizations, decisions |
+| [docs/LEARNINGS.md](docs/LEARNINGS.md) | Durable project memory: causes, limits, dead ends |
+| [docs/PROGRESS.md](docs/PROGRESS.md) | Session log (Italian) |
+| [docs/architecture.md](docs/architecture.md) | How Earendel works: components, ports, the developer job |
+| [docs/prompts/](docs/prompts/) | Session prompts: `continue.md` plus one per milestone |
+| [bench/](bench/) | Arc Bench: tasks, hidden verifiers, results |
+| `scripts/` | Product code (task module, developer jobs, setup) and build/release scripts |
+| `packaging/` | Native macOS app (Swift) and web loader |
+| `tests/` | Test suite (`scripts/check.sh` runs all of it) |
+| [docs/releases/](docs/releases/) | Release notes per version |
+| [docs/archive/](docs/archive/) | Superseded process and evidence, read-only history |
+
+## 9. Runtime facts
+
+- Ollama is native at `127.0.0.1:11434`; task module `47321`; Open WebUI `47322` (Docker);
+  Postgres, Qdrant and SearXNG run in Docker and hold real user data.
+- Models: Light `qwen3.5:9b` and Medium `qwen3.8:27b` as GGUF q4_K_M (MLX builds of these
+  crash or stall on M1/M2, see LEARNINGS); Heavy `qwen3.6:35b-coding` (MLX MoE, ≈75–90
+  tokens/s); embedding `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
+- Development Mac: MacBook Pro M2 Max, 64 GB, macOS 27. Signing identity
+  `Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)`, notary profile `aegis-notary`.
+- Release: `bash scripts/build-mac-app.sh` then `bash scripts/notarize-mac-app.sh <dist-dir>`
+  (use `EARENDEL_DIST_DIR` for a fresh output directory).

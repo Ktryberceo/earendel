@@ -1,9 +1,0 @@
-{
-  "native_medium_reply": "MEDIUM-006",
-  "native_recovery_reply": "RIPRESA-006",
-  "medium_model": "qwen3.8:27b",
-  "recovery_model": "qwen3.5:9b",
-  "native_stop_notice": "Richiesta annullata.",
-  "provider_idle_after_stop": true,
-  "normal_request_after_stop_succeeded": true
-}

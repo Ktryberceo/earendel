@@ -1,7 +1,0 @@
-gpg: keybox '/private/tmp/earendel-r02-vm-20261015/linux/gnupg/pubring.kbx' created
-gpg: key 1A5D6C4C7DB87C81: 2 signatures not checked due to missing keys
-gpg: /private/tmp/earendel-r02-vm-20261015/linux/gnupg/trustdb.gpg: trustdb created
-gpg: key 1A5D6C4C7DB87C81: public key "UEC Image Automatic Signing Key <cdimage@ubuntu.com>" imported
-gpg: Total number processed: 1
-gpg:               imported: 1
-gpg: no ultimately trusted keys found

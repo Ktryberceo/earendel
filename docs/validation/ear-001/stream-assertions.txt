@@ -1,1 +1,0 @@
-Only verified canonical success was emitted as chat completion content. One attachment in final message.
