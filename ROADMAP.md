@@ -117,6 +117,11 @@ Next task after M0.1 completes: **M0.2**.
   (for example with Claude's scheduled tasks). An AI may not set this up for itself: it runs
   unattended with automatic permissions on the founder's subscription. Until then, each
   session the founder starts does one full improvement cycle.
+- **M0.2 primary checkout switch (founder go-ahead).** Snapshot the primary checkout's uncommitted
+  work on `codex/ear-104-rea-contract`, fast-forward `main` to `claude/rust-screen-release`, switch
+  the primary checkout to `main`. Checked 2026-10-18: no Docker container mounts the repository;
+  `main` is an ancestor (fast-forward, no history rewritten); `output/` evidence stays on disk.
+  Blocked by the permission classifier as a destructive git operation; needs the founder.
 - Budget line for Tinker experiments (M6), when M5 has data. Not needed before 2027-04.
 
 ## Founder decisions (newest first)

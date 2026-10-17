@@ -3,6 +3,18 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-18 — Verifica nel mondo reale, check unico (Claude)
+
+- Livelli di verifica L0–L3 in bench/README.md: un PASS richiede l'uso reale dell'artefatto.
+- SDK: modalità sonda (`EARENDEL_PROBE*`); `bench/tools/screen_truth.swift` (pattern sullo schermo
+  reale + misura con ScreenCaptureKit); verificatore reale di U04.
+- Primo giro L3 su U04 Medium: tempo reale e reset corretti; conta 4 colori su 5 perché la cattura
+  dell'SDK non vede la finestra dell'app (difetto dell'host, task M1.6).
+- `scripts/check.sh`: 903 + 33 test Python, 4 Node, SDK Rust, tutti verdi; Python e Node scelti
+  esplicitamente (prima giravano versioni vecchie a seconda della shell).
+- ROADMAP: domini come asse principale, livelli 1–5 come attributo, giri rapido/completo.
+- Prossimo: M0.2 (spostare la cartella principale su `main`), richiede conferma del founder.
+
 ## 2026-10-17 — Riorganizzazione del progetto (Claude)
 
 - Nuovo sistema di lavoro per qualunque AI: AGENTS.md (manuale), ROADMAP per capacità misurate
