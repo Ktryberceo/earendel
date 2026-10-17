@@ -280,6 +280,32 @@ def distinct_problems(reasons, threshold=0.5):
     return groups
 
 
+_FAILURE_WORDS = ('fail', 'would not pass', 'will not pass', 'does not pass', "doesn't pass", 'would receive',
+                  'will receive', 'would get', 'expect 3 but', 'expect 2 but', 'panics')
+
+
+def passed_tests(checks):
+    """Names of tests the host saw pass (Rust `test a::b ... ok`, unittest `name (mod.Class) ... ok`)."""
+    names = set()
+    for row in checks:
+        if 'profile' not in row or not row.get('ok'):
+            continue
+        output = str(row.get('stdout') or '') + '\n' + str(row.get('stderr') or '')
+        for line in output.splitlines():
+            line = line.strip()
+            if line.endswith('... ok'):
+                head = line[:-len('... ok')].strip()
+                head = head[5:] if head.startswith('test ') else head
+                names.add(head.split(' (')[0].split('::')[-1].strip())
+    return {name for name in names if len(name) >= 6}
+
+
+def contradicts_checks(text, passing):
+    """A claim that a test fails, about a test the host executed and saw pass."""
+    lowered = text.lower()
+    return any(name.lower() in lowered for name in passing) and any(word in lowered for word in _FAILURE_WORDS)
+
+
 def merge_traces(requirements, trace):
     """One trace per requirement number; a requirement left untraced counts as not_met."""
     by_number = {}
@@ -339,7 +365,17 @@ async def run_review_v2(generate, request, runtime, role, source, host_support, 
                                'text': f'Claimed defect: {defect["description"]} | line: {defect["quote"]}'})
         else:
             dropped.append({'requirement': '', 'reason': 'defect_quote_not_in_source', 'detail': defect['description']})
-    candidates = candidates[:MAX_CLAIMS]
+    # Host rule, not a model judgment: executed results are facts. A claim that a test
+    # the host saw pass would fail is discarded before judging.
+    passing = passed_tests(checks)
+    kept = []
+    for candidate in candidates:
+        if contradicts_checks(candidate['text'], passing):
+            dropped.append({'requirement': candidate['requirement'], 'reason': 'contradicted_by_executed_tests',
+                            'detail': candidate['text']})
+        else:
+            kept.append(candidate)
+    candidates = kept[:MAX_CLAIMS]
     verdicts = {}
     if candidates:
         listing = '\n'.join(f'{n}. {c["text"]}' for n, c in enumerate(candidates, 1))
@@ -352,6 +388,12 @@ async def run_review_v2(generate, request, runtime, role, source, host_support, 
             metrics['judge'] = {'inconclusive': str(error)}
     reasons = []
     for number, candidate in enumerate(candidates, 1):
+        verdict = verdicts.get(number)
+        if verdict is not None and contradicts_checks(verdict['explanation'], passing):
+            # The judge itself argued that a passing test fails: not a valid reason.
+            dropped.append({'requirement': candidate['requirement'], 'reason': 'contradicted_by_executed_tests',
+                            'detail': f'{candidate["text"]} | judge: {verdict["explanation"]}'})
+            continue
         verdict = verdicts.get(number)
         if verdict is None:
             # No judgment: an unexamined problem must not be delivered as if resolved.

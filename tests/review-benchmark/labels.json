@@ -161,6 +161,15 @@
         "Neuron win counts accumulate across samples and are never reset, so the 3% share is not computed on the last sample (point 3).",
         "Certified by reviewer v2 (first version) because every found difference was cut at 600 characters before the decisive point."
       ]
+    },
+    {
+      "project": "output/ear-104/review-v2-runs/u04-goose-heavy/project",
+      "case": "U04",
+      "expected": "accept",
+      "reasons": [
+        "Final pass: main starts ScreenSampler(160,100,0.5); winner + 2 neighbours; learning rate x0.998 per sample to 0.01; counts from the last sample; merge < 24 RGB; sorted; swatch with R, G, B and %; R resets; tests assert == 2 / == 3 / exact reset.",
+        "Reviewer v2 (f999a722) rejected it claiming a test would fail; the host had just run that test and it passed."
+      ]
     }
   ]
 }

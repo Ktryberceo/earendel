@@ -15,7 +15,7 @@ from test_developer_tools import MemoryWorkspace, Scripted, call, turn, contract
 SOURCE = {'main.rs': 'fn add(a: i32, b: i32) -> i32 { a + b }\nfn main() { println!("{}", add(2, 3)); }\n'
                      '#[cfg(test)] mod t { use super::*; #[test] fn adds() { assert_eq!(add(2, 3), 5); } }\n'}
 PASSED = [{'profile': 'rust_test', 'path': 'main.rs', 'ok': True, 'exit_code': 0,
-           'stdout': 'running 1 test\ntest t::adds ... ok\ntest result: ok. 1 passed', 'stderr': ''}]
+           'stdout': 'running 1 test\ntest t::adds_two_numbers ... ok\ntest result: ok. 1 passed', 'stderr': ''}]
 QUOTE = 'fn add(a: i32, b: i32)'
 
 
@@ -114,6 +114,28 @@ class ReviewV2RulesTests(unittest.IsolatedAsyncioTestCase):
                                           'detail': 'Requirement: x | claimed not met: no reset key handler'}]
         groups = v2.distinct_problems(reasons)
         self.assertEqual([g['count'] for g in groups], [5, 1])
+
+    async def test_claims_that_a_passing_test_fails_are_discarded_by_the_host(self):
+        model = FakeModel(extracted('test adds'), traced(('met', 'asserts 5', QUOTE)),
+                          same(True, 'the test adds_two_numbers would fail because add returns 4', QUOTE))
+        result = await run(model)
+        self.assertTrue(result['finish'])
+        self.assertEqual(result['dropped'][0]['reason'], 'contradicted_by_executed_tests')
+        self.assertEqual(len(model.calls), 3)  # nothing left to judge
+
+    async def test_a_judge_explanation_contradicting_executed_tests_does_not_reject(self):
+        model = FakeModel(extracted('exact sum'), traced(('partial', 'only checks one case', '')),
+                          {'verdicts': [{'claim': 1, 'real': True, 'material': True,
+                                         'explanation': 'adds_two_numbers will fail since it expects 5 but receives 4'}]})
+        result = await run(model)
+        self.assertTrue(result['finish'])
+        self.assertEqual(result['dropped'][0]['reason'], 'contradicted_by_executed_tests')
+
+    def test_passed_test_names_are_read_from_rust_and_unittest_output(self):
+        rows = [{'profile': 'rust_test', 'ok': True, 'stdout': 'test tests::two_pure_colours_give_2 ... ok\n'},
+                {'profile': 'python_test', 'ok': True, 'stderr': 'test_gradient_check (test_mlp.T.test_gradient_check) ... ok'},
+                {'profile': 'rust_test', 'ok': False, 'stdout': 'test tests::broken ... ok'}]
+        self.assertEqual(v2.passed_tests(rows), {'two_pure_colours_give_2', 'test_gradient_check'})
 
     def test_quotes_match_literally_modulo_whitespace_and_reject_trivial_fragments(self):
         self.assertTrue(quote_found('fn add(a: i32,   b: i32)', SOURCE))
