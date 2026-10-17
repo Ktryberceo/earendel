@@ -90,7 +90,7 @@ Active milestone: **M0**. Session prompts: [docs/prompts/](docs/prompts/).
 | Task | Status | Owner | Objective | Done when |
 |---|---|---|---|---|
 | M0.1 | in_progress | session `local_a7c8146e` (branch `claude/heuristic-chandrasekhar-326356`) | Finish the developer-loop comparison: current loop vs tool loop vs Goose, Heavy and Medium, U04 and U05 | Final table candidate → evidence → PASS/FAIL per model, with recommendation; results also appended to `bench/results.jsonl` |
-| M0.2 | todo | — | Consolidate on `main`: merge `claude/rust-screen-release` and the M0.1 branch; move the primary checkout to `main` without losing its uncommitted work | `main` has everything; primary checkout clean on `main`; no branch work lost (old branches kept) |
+| M0.2 | in_progress | — | Consolidate on `main`. **Done 2026-10-18:** primary checkout on `main` (fast-forward to `3f2f419e`), its uncommitted Codex work saved as `75730224` on `codex/ear-104-rea-contract`, `output/` and `.serena/` ignored, `scripts/check.sh` green on `main`. **Remaining:** merge `claude/heuristic-chandrasekhar-326356` when M0.1 ends | M0.1 branch merged into `main`, `scripts/check.sh` green; old branches kept |
 | M0.3 | **done** 2026-10-18 | Claude | `scripts/check.sh`: all suites, explicit Python ≥ 3.11 and Node ≥ 22 | 903 + 33 Python, 4 Node, Rust SDK tests green on `claude/rust-screen-release`; must be green again on `main` after M0.2 |
 | M1.1 | todo | — | Bench runner `bench/run.py` on the real developer path, hidden verifiers, JSONL results | Runs U04 and U05 for one model end to end and records results |
 | M1.2 | todo | — | Arc Bench v1: 30 tasks, ≥ 6 per domain, levels 1–4 weighted towards 3–4, real-world verifiers; a quick subset of ≈ 15 | Every verifier passes a reference solution and fails a broken one; frontier reported per model |
@@ -117,15 +117,11 @@ Next task after M0.1 completes: **M0.2**.
   (for example with Claude's scheduled tasks). An AI may not set this up for itself: it runs
   unattended with automatic permissions on the founder's subscription. Until then, each
   session the founder starts does one full improvement cycle.
-- **M0.2 primary checkout switch (founder go-ahead).** Snapshot the primary checkout's uncommitted
-  work on `codex/ear-104-rea-contract`, fast-forward `main` to `claude/rust-screen-release`, switch
-  the primary checkout to `main`. Checked 2026-10-18: no Docker container mounts the repository;
-  `main` is an ancestor (fast-forward, no history rewritten); `output/` evidence stays on disk.
-  Blocked by the permission classifier as a destructive git operation; needs the founder.
 - Budget line for Tinker experiments (M6), when M5 has data. Not needed before 2027-04.
 
 ## Founder decisions (newest first)
 
+- **2026-10-18** — Primary checkout moves to `main` (founder go-ahead).
 - **2026-10-18** — Verification must be real-world, not only tests. Difficulty levels 1–5 added
   inside each domain (founder idea); domains stay the primary axis; bench grows with milestones.
 - **2026-10-17** — Reorder the roadmap around measured capability; full autonomy in between;
