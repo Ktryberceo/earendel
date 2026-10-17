@@ -65,6 +65,8 @@ request, source, host tool contract and executed checks.
 
 ### Heavy (`qwen3.6:35b-coding`) as reviewer
 
+Version `3de866ab` (the two items that errored were re-run on `ced8e2ed`), i.e. before the two fixes found end to end (`f999a722`, `76ad6a27`). The final full re-run on `76ad6a27` was not done: it was stopped at the engine failure.
+
 | Reviewer | Correct (of 17) | False accept | False reject | Could not review | Time |
 |---|---|---|---|---|---|
 | v1 (current default) | 8 | 0 | 7 | 2 (context too large) | ~68 s per review |
@@ -94,4 +96,86 @@ row above already includes six Medium-written projects, all judged correctly.
 
 ## End-to-end with v2
 
-E2E_RESULTS
+Run 2026-10-17/18 with `--review v2 --review-model qwen3.6:35b-coding` (Heavy
+reviews every job), sources in `output/ear-104/review-v2-runs/`. "Reviewer" is the
+`developer_review_v2.py` commit recorded in each `evidence.json`: `ced8e2ed` is before
+the two fixes found during these runs, `76ad6a27` is the final version. "My check" is
+my reading of the final source against U04 points 2–5 or the U05 requirements, plus a
+sandboxed rerun of every U05 project.
+
+| Model | Loop | Case | Earendel result | Time | Reviewer | My check |
+|---|---|---|---|---|---|---|
+| Heavy | tool loop | U04 | **certified** (26 turns, 2 finishes; first finish rejected for a real neighbourhood defect, then fixed) | 1842 s | ced8e2ed; **re-check with 76ad6a27: still certified** | correct (strict tests; one test starts a real sampler) |
+| Medium | tool loop | U04 | **certified** (7 turns, 1 finish) | 1261 s | ced8e2ed; **re-check with 76ad6a27: still certified** | correct (strict tests) |
+| Medium | plan actor (current) | U04 | certified, a **false PASS** | 1546 s | ced8e2ed; **re-check with f999a722: rejected** | **wrong**: `for (idx, radius) in neighbors.iter().enumerate()` trains neurons 0–2, not the winner and its neighbours; win counts accumulate across samples |
+| Heavy | Goose | U04 | not certified (3 passes) | 2487 s | ced8e2ed | correct final source: reviews 1–2 found real defects (sampler never started, `>=` tests) and Goose fixed them; review 3 was a **false reject** (it claimed a passing test fails) |
+| Medium | Goose | U04 | not certified | 1347 s | 76ad6a27 (never reached) | actor failure: no file in passes 1–2, pass 3 does not compile |
+| Heavy | tool loop | U05 | **certified** (16 turns, 1 finish) | 473 s | 76ad6a27 | borderline: works, but the gradient test re-derives the formula instead of calling the implementation's backprop, and `train.py` (2000 epochs, lr 0.5) reaches only 72% |
+| Medium | tool loop | U05 | **certified** (10 turns, 2 finishes; first rejected on the gradient test, then fixed) | 1089 s | 76ad6a27 | correct (real gradient check, 97%) |
+| Medium | plan actor (current) | U05 | not certified (`correction_limit`) | 2342 s | 76ad6a27 (never reached) | actor failure: tests written at the root, `missing_tests` in all 12 rounds; the host message does not say where tests go |
+| Heavy | Goose | U05 | not certified: **engine failure** (`local_model_failed`) | 3533 s | 76ad6a27 | correct final source (7 tests, full gradient check, accuracy ≥ 90%) |
+| Medium | Goose | U05 | not run (stopped at the engine failure) | — | — | — |
+
+**False PASS (question 1).** Medium, current plan actor, U04
+(`review-v2-runs/u04-plan-medium`), reviewed by Heavy with reviewer v2 `ced8e2ed`.
+The cause was not the model's judgment: Ollama's format grammar enforces
+`maxLength` by cutting the string. Every difference the search found was cut at
+exactly 600 characters, just before its decisive sentence (search 12 read "...BUT
+the critical difference is in the `train` function's loop. " and stopped). The judge
+then dismissed the cut claims as incomplete. Fix `f999a722`: more room, decisive
+fact first. The review-only re-check on the unchanged source rejects it (cumulative
+counts).
+
+**Tool-loop certifications under the corrected reviewer (question 2).** The review
+runs on its own: `tests/review_evaluation.py` reviews a saved final source with the
+same request, host contract and executed checks, without regenerating anything. Both
+sources were added to the benchmark labels and re-reviewed with `76ad6a27`
+(`output/ear-104/review-benchmark/recheck-v2c`): Heavy U04 accepted (498 s), Medium
+U04 accepted (452 s). Both stay certified, and my reading of both sources agrees.
+
+**Second fix found here, `76ad6a27`.** Goose Heavy U04's correct final source was
+rejected because the judge claimed a test "would fail" that the host had just run
+and seen pass. Claims or judge explanations that name a passed test with failure
+wording are now discarded by the host, not left to the model.
+
+### Engine failure (stop condition)
+
+During Heavy U05 with Goose, Ollama's MLX runner (Heavy, `qwen3.6:35b-coding`)
+panicked four times. Exact text is in
+`output/ear-104/review-v2-runs/engine-failure-20261018.txt`:
+
+- 00:01:45, 00:11:41, 00:16:21: `panic: mlx: [METAL] Command buffer execution failed:
+  Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity).
+  at .../mlx-c-src/mlx/c/transforms.cpp:73`. Each came while processing a Goose
+  `/v1/chat/completions` prompt of **83,506 tokens**, far beyond the server's
+  `OLLAMA_CONTEXT_LENGTH` of 32768; macOS killed the long GPU job.
+- 00:34:48: `panic: cache: offset 7049 exceeds 7048 stored keys`, during Earendel's
+  own reviewer `/api/chat` call (6.5k-token prompt with prefix-cache hit). The job
+  ended `local_model_failed`.
+
+Ollama now reports 0.40.6; the measurements started on 0.40.5 (an update probably
+happened when the app was restarted mid-run). Ollama was not restarted by me. The
+founder chose to close here (2026-10-18).
+
+## Conclusions
+
+1. **The tool loop plus reviewer v2 works on both models.** Every tool-loop run
+   reached certification on its own: Heavy U04, Medium U04, Medium U05 correct, and
+   Heavy U05 working with weak tests. Two of the four certifications came after a
+   real defect was rejected and fixed. Medium no longer depends on the plan actor.
+2. **Reviewer v2 is far more accurate than v1 but not yet sufficient alone.** On the
+   benchmark, Heavy v2 had 16/17 correct and no false accepts, against 8/17 for v1.
+   End to end it produced one false PASS (since fixed) and one false reject (since
+   fixed). It still accepted the weak U05 gradient test. Its cost is real: about
+   5–13 minutes per review on Heavy.
+3. **Use Heavy as the reviewer.** Medium reviewing itself is too slow (6–22 min per
+   review).
+4. **Agents with unbounded context are an engine risk.** Goose's context grew to 83k
+   tokens and crashed the MLX runner. Earendel's own tool loop keeps its context
+   under 64 KiB and never hit this.
+5. **Cheap fixes left for the actors:** say where tests go in the `missing_tests`
+   feedback (plan actor U05), and cap external agents' context in the model proxy.
+
+Not done: the final full benchmark on `76ad6a27` (stopped at the engine failure);
+Goose Medium U05. Nothing is wired into the app; the default path and packaging are
+unchanged.
