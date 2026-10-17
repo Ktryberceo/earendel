@@ -3,6 +3,18 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-18 — Confronto dei loop chiuso, consolidamento, build 0.1.26 di prova (Claude)
+
+- M0.1: tool loop + revisore v2 (Heavy revisore) certificano U04 corretto su Medium e Heavy e U05
+  su Medium; il loop attuale dà un falso PASS (U04 Medium) e un `correction_limit` (U05 Medium).
+  Revisore v2 16/17 sul benchmark (v1 8/17). Dettagli in `docs/research/ear-104-developer-actor-2026-10/`.
+- Fermo per crash del motore Heavy MLX (prompt Goose da 83k token; `cache: offset`): LEARNINGS.
+- Correzioni: dove vanno i test nel messaggio `missing_tests`; contesto degli agenti esterni a 32k.
+- M0.2: ramo unito in `main` (`8b2740f9`), `scripts/check.sh` verde (954 + 33 Python, 4 Node, SDK).
+- Nell'app: voce di menu "Sviluppo sperimentale: strumenti e revisione v2", spenta di default.
+- Build 0.1.26 firmata e notarizzata in `~/Downloads` (SHA-256 `0cf679a7…a528`).
+- Prossimo: prova del founder sulla 0.1.26; M1.1 (runner del bench).
+
 ## 2026-10-18 — Verifica nel mondo reale, check unico (Claude)
 
 - Livelli di verifica L0–L3 in bench/README.md: un PASS richiede l'uso reale dell'artefatto.

@@ -57,9 +57,11 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Current state (2026-10-18)
 
-- **Latest release built:** 0.1.25 — signed, notarized, `~/Downloads/Earendel-0.1.25.zip`,
-  SHA-256 `faa80127305f316b6e109de76642c9ec441936ea48a0a06cc4d30ef2a7742d84`. Not yet confirmed
-  installed by the founder. Previous distributed: 0.1.21.
+- **Latest build:** 0.1.26 test build (2026-10-18) — signed, notarized, stapled,
+  `~/Downloads/Earendel-0.1.26.zip`, SHA-256
+  `0cf679a7955d9cd245cff1b32c27e311ffb1bf1cd2f96c7c1a4c42fa4edea528`, from `main` `aa393e23`:
+  0.1.25 plus the opt-in developer engine. Not yet tried by the founder. Before it: 0.1.25
+  (SHA-256 `faa80127…2d84`); last distributed: 0.1.21.
 - **What works:** the tool loop (`scripts/developer_tools.py`) with reviewer v2
   (`scripts/developer_review_v2.py`, Heavy reviewing) certified correct U04 programs on Medium
   and Heavy and a correct U05 on Medium, each certification confirmed by source reading; Heavy
