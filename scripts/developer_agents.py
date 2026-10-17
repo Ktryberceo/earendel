@@ -120,6 +120,12 @@ PROXY_ROUTES = {('GET', '/api/version'), ('GET', '/api/tags'), ('GET', '/api/ps'
                 ('POST', '/api/show'), ('POST', '/api/chat'), ('POST', '/v1/chat/completions'),
                 ('POST', '/v1/responses')}
 PROXY_BODY_BYTES = 8 * 1024 * 1024
+# The agents' context must fit the server's OLLAMA_CONTEXT_LENGTH. Goose sent
+# 83k-token prompts to a 32k server and the MLX runner panicked (developer-review-v2.md).
+# Each agent is told the limit so it compacts first; the proxy refuses inference bodies
+# beyond about 4 bytes per token, a coarse bound that still stops such prompts.
+AGENT_CONTEXT_TOKENS = 32768
+PROXY_PROMPT_BYTES = AGENT_CONTEXT_TOKENS * 4
 
 
 class ModelProxy:
@@ -184,6 +190,8 @@ class ModelProxy:
                 value = json.loads(body or b'{}')
                 if value.get('model', value.get('name')) != self.model:
                     return self.refuse(writer, 403, 'model')
+                if path in ('/v1/chat/completions', '/v1/responses', '/api/chat') and length > PROXY_PROMPT_BYTES:
+                    return self.refuse(writer, 413, 'context_size')
                 if not self.thinking and path in ('/v1/chat/completions', '/v1/responses', '/api/chat'):
                     if path == '/v1/chat/completions':
                         value['reasoning_effort'] = 'none'
@@ -236,6 +244,7 @@ def agent_command(name, binary, model, prompt, workdir, agent_home, model_port=1
         env.update({'CODEX_HOME': str(agent_home / 'codex'), 'CODEX_OSS_PORT': str(model_port),
                     'CODEX_OSS_BASE_URL': f'http://127.0.0.1:{model_port}/v1'})
         argv = [binary, 'exec', '--oss', '--local-provider', 'ollama', '-m', model,
+                '-c', f'model_context_window={AGENT_CONTEXT_TOKENS}',
                 '--dangerously-bypass-approvals-and-sandbox', '--skip-git-repo-check',
                 '--json', '-C', str(workdir), prompt]
     elif name == 'opencode':
@@ -248,14 +257,15 @@ def agent_command(name, binary, model, prompt, workdir, agent_home, model_port=1
                                     # Medium takes 8-11 min, beyond OpenCode's 5 min default.
                                     'options': {'baseURL': f'http://127.0.0.1:{model_port}/v1', 'timeout': False,
                                                 'headerTimeout': 1800000, 'chunkTimeout': 1800000},
-                                    'models': {model: {'name': model}}}}}))
+                                    'models': {model: {'name': model, 'limit': {'context': AGENT_CONTEXT_TOKENS, 'output': 8192}}}}}}))
         env.update({'OPENCODE_CONFIG': str(config), 'OPENCODE_DISABLE_AUTOUPDATE': '1',
                     'OPENCODE_DISABLE_MODELS_FETCH': '1', 'OPENCODE_DISABLE_LSP_DOWNLOAD': '1'})
         argv = [binary, 'run', '--model', 'ollama/' + model, '--format', 'json', '--auto',
                 '--dir', str(workdir), prompt]
     elif name == 'goose':
         env.update({'GOOSE_PROVIDER': 'ollama', 'GOOSE_MODEL': model, 'OLLAMA_HOST': f'http://127.0.0.1:{model_port}',
-                    'GOOSE_MODE': 'auto', 'GOOSE_DISABLE_KEYRING': '1', 'GOOSE_TELEMETRY_ENABLED': 'false'})
+                    'GOOSE_MODE': 'auto', 'GOOSE_DISABLE_KEYRING': '1', 'GOOSE_TELEMETRY_ENABLED': 'false',
+                    'GOOSE_CONTEXT_LIMIT': str(AGENT_CONTEXT_TOKENS)})
         argv = [binary, 'run', '--no-session', '--with-builtin', 'developer', '--provider', 'ollama',
                 '--model', model, '--output-format', 'json', '-t', prompt]
     else:

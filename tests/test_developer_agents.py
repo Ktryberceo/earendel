@@ -129,6 +129,11 @@ class ExternalAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(config['permission']['webfetch'], 'deny')
         # OpenCode cuts requests at 5 min by default; Medium needs longer on one Ollama slot.
         self.assertEqual(config['provider']['ollama']['options']['headerTimeout'], 1800000)
+        # Each agent is told the server's context so it compacts before the proxy refuses.
+        limit = agents.AGENT_CONTEXT_TOKENS
+        self.assertEqual(config['provider']['ollama']['models']['m:tag']['limit']['context'], limit)
+        self.assertEqual(agent_command('goose', '/g', 'm', 'p', self.directory, self.directory)[1]['GOOSE_CONTEXT_LIMIT'], str(limit))
+        self.assertIn(f'model_context_window={limit}', agent_command('codex', '/c', 'm', 'p', self.directory, self.directory)[0])
         profile = sandbox_profile(self.directory, self.directory, [], 50123)
         self.assertIn('(deny network-outbound)', profile)
         self.assertIn('(remote ip "localhost:50123")', profile)
@@ -179,11 +184,14 @@ class ModelProxyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await send('DELETE', '/api/delete', {'model': 'pinned'}), '403')
         self.assertEqual(await send('POST', '/api/pull', {'model': 'pinned'}), '403')
         self.assertEqual(await send('POST', '/api/create', {'model': 'pinned'}), '403')
+        # A prompt far beyond the server context (Goose sent 83k tokens to 32k) never reaches the engine.
+        oversized = {'model': 'pinned', 'messages': [{'role': 'user', 'content': 'x' * agents.PROXY_PROMPT_BYTES}]}
+        self.assertEqual(await send('POST', '/v1/chat/completions', oversized), '413')
         self.assertEqual(seen, ['/api/chat', '/v1/chat/completions', '/api/version'])
         # Host policy: thinking off on every inference route, whatever the agent asked for.
         self.assertEqual(bodies[0], {'model': 'pinned', 'think': False})
         self.assertEqual(bodies[1], {'model': 'pinned', 'reasoning_effort': 'none'})
-        self.assertEqual(proxy.refused, ['model', 'route', 'route', 'route'])
+        self.assertEqual(proxy.refused, ['model', 'route', 'route', 'route', 'context_size'])
 
     async def test_close_drops_in_flight_streams_promptly(self):
         dropped = asyncio.Event()

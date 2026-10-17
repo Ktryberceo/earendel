@@ -11,6 +11,8 @@ from pathlib import Path
 
 from developer_intent import developer_request, normalize_developer_intent, DEVELOPER_INPUT_HELP, DEVELOPER_LIMIT_S
 from developer_jobs import DeveloperJob
+import developer_settings
+import heavy_model
 from runtime_diagnostics import clean_job_progress
 from rea_intent import rea_request
 
@@ -483,6 +485,32 @@ def finish_owned(loop, turn, record, identity, chat_id, message_id, done):
         done.exception()
 
 
+def review_model():
+    """Heavy reviews the tool loop when installed; otherwise the job's own model.
+
+    Measured (docs/planning/developer-review-v2.md): Medium reviewing its own work
+    takes 6-22 minutes per review, Heavy 5-13 with 16/17 correct verdicts.
+    """
+    try:
+        return heavy_model.MODEL if heavy_model.MODEL in heavy_model.inventory() else None
+    except Exception:
+        return None
+
+
+def developer_job_class(contract):
+    """The current engine unless the app's opt-in selects the tool loop.
+
+    The tool loop inherits every host check, packaging and receipt of DeveloperJob
+    and replaces the actor and the static review (v2). Migrations and read-only
+    verification keep the current engine: the tool loop does not support them.
+    """
+    if (developer_settings.engine() != 'tools' or contract.get('needs_migration') is True
+            or contract.get('source_readonly') is True):
+        return DeveloperJob
+    from developer_tools import ToolLoopJob
+    from developer_review_v2 import with_review_v2
+    return with_review_v2(ToolLoopJob, model=review_model())
+
 async def run_owned(loop, body, turn, workspace, record, identity):
     turn['developer_started'] = True
     if 'deadline' not in turn:
@@ -495,7 +523,8 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             private_write(record, job_receipt(turn, identity, 'running'))
         await event(loop, turn, text)
     try:
-        job = DeveloperJob(workspace, turn['developer_contract'], body['model'],
+        job_class = turn.get('developer_job_class') or DeveloperJob
+        job = job_class(workspace, turn['developer_contract'], body['model'],
                            notify=notify,
                            prepared_support=turn.get('developer_host_support'),
                            **({'migration_binding': turn['developer_selected_data']}
@@ -964,12 +993,17 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
             return True
     else:
         # Tool identity is checked before constructing the complete source context.
+        job_class = await asyncio.to_thread(developer_job_class, contract)
+        turn['developer_job_class'] = job_class
         try:
-            job = DeveloperJob(workspace, contract, body['model'],
+            job = job_class(workspace, contract, body['model'],
                                prepared_support=turn['developer_host_support'],
                                **({'migration_binding': turn['developer_selected_data']}
                                   if turn.get('developer_selected_data') is not None else {}))
-            job.context()
+            if job_class is DeveloperJob:
+                # The tool loop reads files on demand and elides its own context,
+                # so only the current engine needs the complete context up front.
+                job.context()
         except ValueError as error:
             reason = str(error)
             detail = {

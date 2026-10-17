@@ -1602,6 +1602,13 @@ This immutable prepared tool contains no game logic or application tests.'''}
                 action = ('These checks already passed on unchanged source. With finish:false, change source '
                           'or add a genuinely new check. If ready, finish:true requests fresh checks and review; '
                           'it is not acceptance. Complete the original requested behavior and meaningful tests.')
+            missing = {item.get('profile') for item in feedback if item.get('reason') == 'missing_tests'}
+            if missing:
+                # The check names only the reason; say where the host looks for tests.
+                where = {'python_test': 'Python tests are unittest files named test_*.py inside a tests/ '
+                                        'directory (tests/test_<name>.py), not at the project root.',
+                         'node_test': 'Node tests are files ending in .test.js, .test.cjs or .test.mjs.'}
+                action = ' '.join(where[name] for name in sorted(missing) if name in where) + ' ' + action
             if any(item.get('reason') == 'edit_source_overlap' for item in feedback):
                 action = ('Overlapping edits were rejected before any writes. Use the reported '
                           'original half-open UTF-8 byte spans and zero-based edit indices: '

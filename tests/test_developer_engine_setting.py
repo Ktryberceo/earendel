@@ -1,0 +1,95 @@
+"""Opt-in developer engine: the app setting, the job class the runtime builds, and the
+plan actor's missing-tests guidance. No inference, network or app."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import developer_runtime as runtime
+import developer_settings
+from developer_jobs import DeveloperJob
+from developer_review_v2 import ReviewV2Mixin
+from developer_tools import ToolLoopJob
+from developer_workspace import Workspace
+
+CONTRACT = {'runtime': 'python', 'role': 'backend', 'request': 'Create a program'}
+
+
+class SettingTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.file = Path(directory.name) / developer_settings.FILE
+        patcher = patch.object(developer_settings, 'path', return_value=self.file)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_only_an_explicit_tools_value_turns_the_tool_loop_on(self):
+        self.assertEqual(developer_settings.engine(), 'plan')  # no file
+        for text in ('not json', '[]', '{"engine": "goose"}', '{"engine": true}', '{}'):
+            self.file.write_text(text)
+            self.assertEqual(developer_settings.engine(), 'plan', text)
+        self.file.write_text(json.dumps({'engine': 'tools'}))
+        self.assertEqual(developer_settings.engine(), 'tools')
+
+
+class JobClassTests(unittest.TestCase):
+    def choose(self, engine, contract=CONTRACT, inventory=None, failing=False):
+        def listed():
+            if failing:
+                raise OSError('ollama unavailable')
+            return inventory or {}
+        with patch.object(developer_settings, 'engine', return_value=engine), \
+             patch.object(runtime.heavy_model, 'inventory', side_effect=listed):
+            return runtime.developer_job_class(contract)
+
+    def test_default_is_the_current_engine(self):
+        self.assertIs(self.choose('plan'), DeveloperJob)
+
+    def test_patched_runtime_symbol_is_still_what_the_default_returns(self):
+        # Existing runtime tests replace runtime.DeveloperJob; the default must follow it.
+        with patch.object(runtime, 'DeveloperJob') as replaced:
+            self.assertIs(self.choose('plan'), replaced)
+
+    def test_opt_in_builds_the_tool_loop_with_review_v2_by_heavy_when_installed(self):
+        chosen = self.choose('tools', inventory={runtime.heavy_model.MODEL: {}})
+        self.assertTrue(issubclass(chosen, ToolLoopJob) and issubclass(chosen, ReviewV2Mixin))
+        self.assertEqual(chosen.review_v2_model, runtime.heavy_model.MODEL)
+        self.assertTrue(chosen.review_v2_thinking)
+
+    def test_without_heavy_the_job_model_reviews(self):
+        self.assertIsNone(self.choose('tools', inventory={'other:tag': {}}).review_v2_model)
+        self.assertIsNone(self.choose('tools', failing=True).review_v2_model)
+
+    def test_migrations_and_read_only_verification_keep_the_current_engine(self):
+        for extra in ({'needs_migration': True}, {'source_readonly': True}):
+            self.assertIs(self.choose('tools', contract={**CONTRACT, **extra}), DeveloperJob)
+
+
+class MissingTestsGuidanceTests(unittest.TestCase):
+    def test_python_feedback_says_where_the_host_looks_for_tests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('main.py', 'print(1)\n')
+            job = DeveloperJob(workspace, CONTRACT, 'fixture')
+            job.feedback = [{'profile': 'python_test', 'path': '', 'ok': False, 'exit_code': None,
+                             'timed_out': False, 'reason': 'missing_tests'}]
+            context = json.loads(job.context()[1]['content'])
+        self.assertIn('inside a tests/ directory', context['required_action'])
+
+    def test_no_guidance_without_the_reason(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('main.py', 'print(1)\n')
+            job = DeveloperJob(workspace, CONTRACT, 'fixture')
+            job.feedback = [{'profile': 'python_test', 'path': '', 'ok': False, 'exit_code': 1,
+                             'timed_out': False}]
+            context = json.loads(job.context()[1]['content'])
+        self.assertNotIn('tests/ directory', context['required_action'])
+
+
+if __name__ == '__main__':
+    unittest.main()

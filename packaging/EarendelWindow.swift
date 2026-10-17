@@ -58,6 +58,33 @@ private func focusExistingCopy() -> Bool {
     return true
 }
 
+/// Opt-in developer engine read by developer_settings.py at the start of each job.
+/// Anything but "tools" (including a missing or damaged file) is the current engine.
+private func developerSettingsURL() -> URL {
+    FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Earendel/developer-settings.json")
+}
+
+private func developerEngine() -> String {
+    guard let data = try? Data(contentsOf: developerSettingsURL()),
+          let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let engine = value["engine"] as? String else { return "plan" }
+    return engine == "tools" ? "tools" : "plan"
+}
+
+private func saveDeveloperEngine(_ engine: String) -> Bool {
+    let url = developerSettingsURL()
+    do {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: ["engine": engine])
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return true
+    } catch {
+        return false
+    }
+}
+
 private func installMenus() {
     let italian = Locale.current.language.languageCode?.identifier == "it"
     let main = NSMenu()
@@ -85,6 +112,11 @@ private func installMenus() {
     appMenu.addItem(withTitle: "Verifica Earendel…", action: #selector(ChatWindow.verifyEarendel(_:)), keyEquivalent: "").target = ChatWindow.current
     appMenu.addItem(withTitle: italian ? "Progetti locali…" : "Local projects…",
                    action: #selector(ChatWindow.openProjects(_:)), keyEquivalent: "").target = ChatWindow.current
+    let engineItem = NSMenuItem(title: italian ? "Sviluppo sperimentale: strumenti e revisione v2" : "Experimental development: tools and review v2",
+                                action: #selector(ChatWindow.toggleDeveloperEngine(_:)), keyEquivalent: "")
+    engineItem.target = ChatWindow.current
+    engineItem.state = developerEngine() == "tools" ? .on : .off
+    appMenu.addItem(engineItem)
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(NSMenuItem.separator())
@@ -852,6 +884,27 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     @objc func useEnglish(_ sender: Any?) {
         webView?.evaluateJavaScript("localStorage.setItem('locale', 'en-US'); location.reload();")
+    }
+
+    @objc func toggleDeveloperEngine(_ sender: NSMenuItem) {
+        let italian = Locale.current.language.languageCode?.identifier == "it"
+        let enable = developerEngine() != "tools"
+        guard saveDeveloperEngine(enable ? "tools" : "plan") else {
+            let alert = NSAlert()
+            alert.messageText = italian ? "Impostazione non salvata." : "Setting not saved."
+            alert.runModal()
+            return
+        }
+        sender.state = enable ? .on : .off
+        let alert = NSAlert()
+        alert.messageText = enable
+            ? (italian ? "Sviluppo sperimentale attivo." : "Experimental development on.")
+            : (italian ? "Sviluppo sperimentale spento." : "Experimental development off.")
+        alert.informativeText = enable
+            ? (italian ? "Dalla prossima richiesta di progetto il modello lavora con strumenti (legge, scrive, esegue i controlli) e una revisione requisito per requisito, fatta da Arc Heavy se è installato. Build e test restano quelli di Earendel. Ogni progetto può richiedere 20–40 minuti. Migrazioni e verifiche senza modifiche usano sempre il motore attuale."
+                       : "From the next project request the model works with tools (reads, writes, runs the checks) and a requirement-by-requirement review, done by Arc Heavy when installed. Build and tests stay Earendel's. Each project can take 20–40 minutes. Migrations and read-only verification always use the current engine.")
+            : (italian ? "Dalla prossima richiesta di progetto torna il motore attuale." : "From the next project request the current engine returns.")
+        alert.runModal()
     }
 
     @objc func useItalian(_ sender: Any?) {

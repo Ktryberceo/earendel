@@ -3,7 +3,7 @@
 Status: **opt-in prototype** (`scripts/developer_review_v2.py`). The default reviewer
 (`developer_review.py`) and every path that uses it are unchanged. Opt in with
 `developer_evaluation.py --review v2 [--review-model M] [--review-thinking on|off]`
-or `with_review_v2(JobClass)` in code.
+or `with_review_v2(JobClass)` in code. In the app, see "App setting" below.
 
 ## Why
 
@@ -173,9 +173,21 @@ founder chose to close here (2026-10-18).
 4. **Agents with unbounded context are an engine risk.** Goose's context grew to 83k
    tokens and crashed the MLX runner. Earendel's own tool loop keeps its context
    under 64 KiB and never hit this.
-5. **Cheap fixes left for the actors:** say where tests go in the `missing_tests`
-   feedback (plan actor U05), and cap external agents' context in the model proxy.
+5. **Cheap fixes for the actors (done after these runs):** the plan actor's
+   `missing_tests` feedback now says where the host looks for tests, and external
+   agents are told a 32k context (`GOOSE_CONTEXT_LIMIT`, OpenCode `limit.context`,
+   Codex `model_context_window`) while the model proxy refuses inference bodies over
+   128 KiB (`413 context_size`).
 
-Not done: the final full benchmark on `76ad6a27` (stopped at the engine failure);
-Goose Medium U05. Nothing is wired into the app; the default path and packaging are
-unchanged.
+## App setting
+
+The app menu has **"Sviluppo sperimentale: strumenti e revisione v2"** (off by
+default). It writes `developer-settings.json` (`{"engine": "tools"}`) in
+`~/Library/Application Support/Earendel`; `developer_settings.py` reads it once per
+project request, and anything else (missing, damaged, unknown) is the current engine.
+When on, `developer_runtime.developer_job_class` builds
+`with_review_v2(ToolLoopJob, model=Heavy if installed else None)`: the tool loop
+actor, reviewer v2 with Heavy as reviewer, and every host check, packaging and
+receipt of `DeveloperJob` unchanged. Migrations and read-only verification always
+use the current engine (the tool loop does not support them). External agents are
+not wired into the app.

@@ -54,6 +54,9 @@ cp scripts/developer_jobs.py "${APP}/Contents/Resources/developer_jobs.py"
 cp scripts/developer_context.py "${APP}/Contents/Resources/developer_context.py"
 cp scripts/developer_python_diagnostics.py "${APP}/Contents/Resources/developer_python_diagnostics.py"
 cp scripts/developer_review.py "${APP}/Contents/Resources/developer_review.py"
+cp scripts/developer_review_v2.py "${APP}/Contents/Resources/developer_review_v2.py"
+cp scripts/developer_tools.py "${APP}/Contents/Resources/developer_tools.py"
+cp scripts/developer_settings.py "${APP}/Contents/Resources/developer_settings.py"
 cp scripts/developer_runtime.py "${APP}/Contents/Resources/developer_runtime.py"
 cp scripts/developer_projects.py "${APP}/Contents/Resources/developer_projects.py"
 cp scripts/developer_preview.py "${APP}/Contents/Resources/developer_preview.py"
@@ -124,6 +127,9 @@ required=(
   developer_context.py
   developer_python_diagnostics.py
   developer_review.py
+  developer_review_v2.py
+  developer_tools.py
+  developer_settings.py
   developer_runtime.py
   developer_projects.py
   developer_preview.py
