@@ -170,6 +170,22 @@
         "Final pass: main starts ScreenSampler(160,100,0.5); winner + 2 neighbours; learning rate x0.998 per sample to 0.01; counts from the last sample; merge < 24 RGB; sorted; swatch with R, G, B and %; R resets; tests assert == 2 / == 3 / exact reset.",
         "Reviewer v2 (f999a722) rejected it claiming a test would fail; the host had just run that test and it passed."
       ]
+    },
+    {
+      "project": "output/ear-104/review-v2-runs/u04-tools-heavy/project",
+      "case": "U04",
+      "expected": "accept",
+      "reasons": [
+        "Certified end to end by reviewer v2 before fixes f999a722/76ad6a27. Own reading: winner + 2 wrap neighbours, learning rate decays to a 0.01 floor, 3%/24 merge on the last sample, swatches with thin borders and R/G/B/% sorted, R resets, tests assert == 2 / == 3 / exact reset. Minor: one test starts a real ScreenSampler."
+      ]
+    },
+    {
+      "project": "output/ear-104/review-v2-runs/u04-tools-medium/project",
+      "case": "U04",
+      "expected": "accept",
+      "reasons": [
+        "Certified end to end by reviewer v2 before fixes. Own reading: winner + 2 chain neighbours, learning rate per sample to 0.01, 3% threshold, union-find merge < 24, sorted, thin-bordered swatches with R/G/B/%, R resets, strict tests."
+      ]
     }
   ]
 }
