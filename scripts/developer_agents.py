@@ -233,7 +233,9 @@ def agent_command(name, binary, model, prompt, workdir, agent_home, model_port=1
             '$schema': 'https://opencode.ai/config.json', 'autoupdate': False, 'share': 'disabled',
             'permission': {'edit': 'allow', 'bash': 'allow', 'webfetch': 'deny'},
             'provider': {'ollama': {'npm': '@ai-sdk/openai-compatible', 'name': 'Ollama',
-                                    'options': {'baseURL': f'http://127.0.0.1:{model_port}/v1'},
+                                    # One Ollama slot serves requests in turn; a whole-file write on
+                                    # Medium takes 8-11 min, beyond OpenCode's 5 min default.
+                                    'options': {'baseURL': f'http://127.0.0.1:{model_port}/v1', 'timeout': 1800000},
                                     'models': {model: {'name': model}}}}}))
         env.update({'OPENCODE_CONFIG': str(config), 'OPENCODE_DISABLE_AUTOUPDATE': '1',
                     'OPENCODE_DISABLE_MODELS_FETCH': '1', 'OPENCODE_DISABLE_LSP_DOWNLOAD': '1'})
@@ -348,7 +350,16 @@ class ExternalAgentJob(ToolLoopJob):
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            stdout, stderr = await process.communicate()
+            for pid in remaining_processes(self.workdir):  # children that left the group
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            try:  # a surviving grandchild may hold the pipes open; never wait unbounded
+                async with asyncio.timeout(15):
+                    stdout, stderr = await process.communicate()
+            except TimeoutError:
+                stdout, stderr = b'', b''
             if not timed_out:
                 raise
         finally:
