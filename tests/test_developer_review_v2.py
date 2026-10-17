@@ -197,6 +197,11 @@ class ReviewV2JobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([h['finish'] for h in reviews], [False, True])
         self.assertEqual(reviews[0]['scope'], 'model_static_review_v2')
 
+    def test_review_model_and_thinking_are_explicit_options(self):
+        job_class = with_review_v2(ToolLoopJob, model='heavy-model', thinking=False)
+        self.assertEqual((job_class.review_v2_model, job_class.review_v2_thinking), ('heavy-model', False))
+        self.assertIsNone(with_review_v2(ToolLoopJob).review_v2_model)
+
 
 if __name__ == '__main__':
     unittest.main()

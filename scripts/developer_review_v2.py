@@ -423,6 +423,9 @@ class ReviewV2Mixin:
     """
     review_v2_thinking = True
     review_v2_generate = None  # tests inject a fake; default uses the local model
+    # The review is a host step: it may use another installed local model (for example
+    # the faster Heavy model to review Medium's work). None means the job's own model.
+    review_v2_model = None
 
     def _review_v2_fingerprint(self):
         return fingerprint(self.contract['request'], self.contract['runtime'], self.contract['role'],
@@ -449,7 +452,8 @@ class ReviewV2Mixin:
         current = self.current_review()
         if current is not None:
             return current['finish']
-        model_generate = self.review_v2_generate or ollama_generate(self.model)
+        reviewer_model = self.review_v2_model or self.model
+        model_generate = self.review_v2_generate or ollama_generate(reviewer_model)
 
         async def generate(messages, schema, validator, timeout, thinking, step='check'):
             async def call(model, msgs, timeout):
@@ -467,7 +471,7 @@ class ReviewV2Mixin:
             raise ValueError('review_source_changed')
         self.review_report = {'state': 'model_review_completed', 'finish': result['finish'],
                               'summary': result['summary'], 'acceptance_verified': False,
-                              'execution_observed': False, 'model': self.model, 'reviewer': 'v2',
+                              'execution_observed': False, 'model': reviewer_model, 'reviewer': 'v2',
                               'review_fingerprint': result['fingerprint'], 'source_fingerprint': result['fingerprint'],
                               'request_sha256': hashlib.sha256(self.contract['request'].encode()).hexdigest(),
                               'summary_sha256': hashlib.sha256(result['summary'].encode()).hexdigest()}
@@ -479,6 +483,7 @@ class ReviewV2Mixin:
         return result['finish']
 
 
-def with_review_v2(job_class):
-    """Opt-in: the same job class with the v2 reviewer."""
-    return type(job_class.__name__ + 'ReviewV2', (ReviewV2Mixin, job_class), {})
+def with_review_v2(job_class, *, model=None, thinking=True):
+    """Opt-in: the same job class with the v2 reviewer (optionally another local model)."""
+    return type(job_class.__name__ + 'ReviewV2', (ReviewV2Mixin, job_class),
+                {'review_v2_model': model, 'review_v2_thinking': thinking})

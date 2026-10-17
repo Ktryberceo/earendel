@@ -91,6 +91,9 @@ async def main():
     parser.add_argument('--agent-binary', type=Path, help='Pinned external agent executable.')
     parser.add_argument('--review', choices=('v1', 'v2'), default='v1',
                         help='Explicit opt-in: v2 uses the requirement-tracing reviewer (developer_review_v2.py).')
+    parser.add_argument('--review-model', choices=('qwen3.6:35b-coding', 'qwen3.8:27b-q4_K_M'),
+                        help='v2 only: local model for the review step (default: the job model).')
+    parser.add_argument('--review-thinking', choices=('on', 'off'), default='on', help='v2 only.')
     parser.add_argument('--resume-from', type=Path,
                         help='Copy sources and actual feedback from a failed owned campaign; no success is inherited.')
     args = parser.parse_args()
@@ -213,7 +216,9 @@ async def main():
         after.chmod(0o600)
         return reply, metrics
     started = time.monotonic()
-    review_class = with_review_v2 if args.review == 'v2' else (lambda cls: cls)
+    review_class = ((lambda cls: with_review_v2(cls, model=args.review_model,
+                                                thinking=args.review_thinking == 'on'))
+                    if args.review == 'v2' else (lambda cls: cls))
     if agent:
         job = review_class(ExternalAgentJob)(workspace, contract, args.model, args.actor, args.agent_binary,
                                args.output / 'agent-work', args.output / 'agent-home', notify=notice,
@@ -246,6 +251,8 @@ async def main():
     if agent:
         result['agent_passes'] = job.passes
     evidence = {'case': args.case, 'model': args.model, 'actor': args.actor, 'review': args.review,
+        'review_model': args.review_model or args.model if args.review == 'v2' else args.model,
+        'review_thinking': args.review_thinking if args.review == 'v2' else 'off',
         'agent_binary': agent_binary,
         'request_sha256': contract['request_sha256'],
         'generation_settings': {'think': None if args.model_default_thinking else False,
