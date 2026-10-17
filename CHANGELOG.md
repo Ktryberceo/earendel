@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased — project operating system for any AI
+## 0.1.26 — test build: experimental developer engine (opt-in)
+
+- New menu item **"Sviluppo sperimentale: strumenti e revisione v2"**, off by default. When
+  on, a project request uses the tool loop (the model reads, writes, edits and runs the
+  checks in small steps) and reviewer v2 (requirement-by-requirement static review, done by
+  Arc Heavy when installed). Build, tests, packaging and the Desktop copy stay Earendel's.
+  Migrations and read-only verification keep the current engine. Measured: certified correct
+  U04 on Medium and Heavy and U05 on Medium; 20–40 minutes per project
+  (`docs/research/ear-104-developer-actor-2026-10/`).
+- Current engine: when tests are missing, the correction now says where the host looks
+  (`tests/test_*.py` for Python, `*.test.js` for Node).
+- Developer tooling (not in the app): external agents get a 32k context limit and the model
+  proxy refuses larger prompts, after Goose's 83k-token prompts crashed the Heavy engine.
+
+### Project operating system for any AI (no app behavior change)
 
 - New AGENTS.md (operating manual), ROADMAP.md by measured capability (M0–M9, goal 2027-10),
   docs/LEARNINGS.md (project memory), docs/PROGRESS.md, docs/architecture.md, docs/user-guide.md,
