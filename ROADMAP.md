@@ -98,6 +98,7 @@ Active milestone: **M0**. Session prompts: [docs/prompts/](docs/prompts/).
 | M1.4 | todo | — | Sandbox tools: allowlisted terminal commands, ffmpeg, package install from local mirror (stub until M2) | Bench tasks using ffmpeg and a CLI tool pass |
 | M1.5 | todo | — | Release 0.2.0 with bench report | Notarized ZIP + SHA in `~/Downloads`; release note with bench numbers |
 | M1.6 | todo | — | Move `earendel_macos::capture_screen` to ScreenCaptureKit: the current capture misses the app's own window (LEARNINGS 2026-10-18) | `bench/tasks/u04-kohonen-screen-colors/verify_real.py` agrees with ScreenCaptureKit on a 5-colour screen |
+| M1.7 | todo | — | Heavy engine reliability: Heavy (`qwen3.6:35b-coding`, MLX) panicked on 0.40.6 (`cache: offset N exceeds N-1 stored keys`; Metal "Impacting Interactivity" on 83k-token prompts). Find a GGUF build of Heavy or an equivalent coding MoE in GGUF, measure speed and stability, cap agent prompts to `num_ctx` | 2 h of Heavy jobs and a full bench run without an engine panic; decision recorded with tokens/s |
 
 Next task after M0.1 completes: **M0.2**.
 
