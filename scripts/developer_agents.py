@@ -351,7 +351,8 @@ class ExternalAgentJob(ToolLoopJob):
         # surviving grandchild can block the host on a pipe.
         logs = Path(self.log_dir) if self.log_dir else self.agent_home
         out_path, err_path = logs / f'agent-pass-{index}.stdout', logs / f'agent-pass-{index}.stderr'
-        with open(out_path, 'wb') as out_file, open(err_path, 'wb') as err_file:
+        private = lambda path: os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), 'wb')
+        with private(out_path) as out_file, private(err_path) as err_file:
             process = await asyncio.create_subprocess_exec(
                 '/usr/bin/sandbox-exec', '-f', str(profile), *argv, cwd=self.workdir, env=env,
                 stdin=asyncio.subprocess.DEVNULL, stdout=out_file, stderr=err_file, start_new_session=True)
@@ -389,8 +390,6 @@ class ExternalAgentJob(ToolLoopJob):
                 pass
         elapsed = time.monotonic() - started
         stdout, stderr = out_path.read_bytes(), err_path.read_bytes()
-        for target in (out_path, err_path):
-            target.chmod(0o600)
         record = {'pass': index, 'exit_code': process.returncode, 'timed_out': timed_out,
                   'elapsed_s': round(elapsed, 1), 'killed_survivors': len(survivors),
                   'proxy_refused': proxy.refused[:20], 'proxy_requests': dict(proxy.requests),
