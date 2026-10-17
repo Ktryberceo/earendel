@@ -145,9 +145,13 @@ class ModelProxyTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_inference_for_the_pinned_model_is_forwarded(self):
         seen = []
 
+        bodies = []
+
         async def upstream(reader, writer):
             head = await reader.readuntil(b'\r\n\r\n')
             seen.append(head.split(b' ')[1].decode())
+            length = int(next((l.split(b':')[1] for l in head.split(b'\r\n') if l.lower().startswith(b'content-length')), b'0'))
+            bodies.append(json.loads(await reader.readexactly(length)) if length else None)
             writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok')
             await writer.drain()
             writer.close()
@@ -167,13 +171,16 @@ class ModelProxyTests(unittest.IsolatedAsyncioTestCase):
             writer.close()
             return response.split(b' ')[1].decode()
         self.assertEqual(await send('POST', '/api/chat', {'model': 'pinned'}), '200')
-        self.assertEqual(await send('POST', '/v1/chat/completions', {'model': 'pinned'}), '200')
+        self.assertEqual(await send('POST', '/v1/chat/completions', {'model': 'pinned', 'reasoning_effort': 'high'}), '200')
         self.assertEqual(await send('GET', '/api/version'), '200')
         self.assertEqual(await send('POST', '/api/chat', {'model': 'other'}), '403')
         self.assertEqual(await send('DELETE', '/api/delete', {'model': 'pinned'}), '403')
         self.assertEqual(await send('POST', '/api/pull', {'model': 'pinned'}), '403')
         self.assertEqual(await send('POST', '/api/create', {'model': 'pinned'}), '403')
         self.assertEqual(seen, ['/api/chat', '/v1/chat/completions', '/api/version'])
+        # Host policy: thinking off on every inference route, whatever the agent asked for.
+        self.assertEqual(bodies[0], {'model': 'pinned', 'think': False})
+        self.assertEqual(bodies[1], {'model': 'pinned', 'reasoning_effort': 'none'})
         self.assertEqual(proxy.refused, ['model', 'route', 'route', 'route'])
 
 

@@ -123,11 +123,17 @@ PROXY_BODY_BYTES = 8 * 1024 * 1024
 
 
 class ModelProxy:
-    """Loopback HTTP proxy to Ollama that admits only PROXY_ROUTES for the pinned model."""
+    """Loopback HTTP proxy to Ollama that admits only PROXY_ROUTES for the pinned model.
 
-    def __init__(self, model, upstream_port=11434):
-        self.model, self.upstream_port = model, upstream_port
+    With thinking=False (the host policy Earendel's own actors use) it also turns
+    model thinking off on every inference request, whatever the agent sends: Ollama's
+    OpenAI-compatible routes ignore think:false and otherwise reason at length.
+    """
+
+    def __init__(self, model, upstream_port=11434, thinking=False):
+        self.model, self.upstream_port, self.thinking = model, upstream_port, thinking
         self.server, self.port, self.refused = None, None, []
+        self.requests = {}
 
     async def start(self):
         self.server = await asyncio.start_server(self.handle, '127.0.0.1', 0)
@@ -169,8 +175,18 @@ class ModelProxy:
                 value = json.loads(body or b'{}')
                 if value.get('model', value.get('name')) != self.model:
                     return self.refuse(writer, 403, 'model')
+                if not self.thinking and path in ('/v1/chat/completions', '/v1/responses', '/api/chat'):
+                    if path == '/v1/chat/completions':
+                        value['reasoning_effort'] = 'none'
+                    elif path == '/v1/responses':
+                        value['reasoning'] = {**(value.get('reasoning') or {}), 'effort': 'none'}
+                    else:
+                        value['think'] = False
+                    body = json.dumps(value).encode()
+            self.requests[path] = self.requests.get(path, 0) + 1
             kept = [line for line in lines[1:] if line and line.split(':', 1)[0].strip().lower()
-                    not in ('connection', 'keep-alive', 'proxy-connection', 'host')]
+                    not in ('connection', 'keep-alive', 'proxy-connection', 'host', 'content-length')]
+            kept.append(f'Content-Length: {len(body)}')
             request = '\r\n'.join([f'{method} {target} HTTP/1.1', f'Host: 127.0.0.1:{self.upstream_port}',
                                    *kept, 'Connection: close', '', '']).encode() + body
             up_reader, upstream = await asyncio.open_connection('127.0.0.1', self.upstream_port)
@@ -237,13 +253,13 @@ class ExternalAgentJob(ToolLoopJob):
     """The external agent produces source; the inherited host steps certify it."""
 
     def __init__(self, workspace, contract, model, agent, binary, workdir, agent_home, notify=None,
-                 reviewer=generate_review, log_dir=None, readable=(), max_passes=MAX_PASSES):
+                 reviewer=generate_review, log_dir=None, readable=(), max_passes=MAX_PASSES, thinking=False):
         super().__init__(workspace, contract, model, notify=notify, reviewer=reviewer)
         self.agent, self.binary = agent, str(Path(binary).resolve())
         # Absolute: the agent subprocess runs with the scratch directory as its cwd.
         self.workdir, self.agent_home = Path(workdir).absolute(), Path(agent_home).absolute()
         self.log_dir, self.readable, self.max_passes = log_dir, list(readable), max_passes
-        self.passes = []
+        self.passes, self.thinking = [], thinking
 
     def task(self):
         support, note = '', ''
@@ -311,7 +327,7 @@ class ExternalAgentJob(ToolLoopJob):
         timeout = self.remaining() - CHECK_RESERVE_S
         if timeout <= 60:
             raise TimeoutError('developer_deadline')
-        proxy = await ModelProxy(self.model).start()
+        proxy = await ModelProxy(self.model, thinking=self.thinking).start()
         argv, env = agent_command(self.agent, self.binary, self.model, prompt, self.workdir, self.agent_home,
                                   proxy.port)
         profile = self.agent_home / 'sandbox.sb'
@@ -353,7 +369,8 @@ class ExternalAgentJob(ToolLoopJob):
                 target.chmod(0o600)
         record = {'pass': index, 'exit_code': process.returncode, 'timed_out': timed_out,
                   'elapsed_s': round(elapsed, 1), 'killed_survivors': len(survivors),
-                  'proxy_refused': proxy.refused[:20], 'stdout_bytes': len(stdout), 'stderr_bytes': len(stderr),
+                  'proxy_refused': proxy.refused[:20], 'proxy_requests': dict(proxy.requests),
+                  'thinking': self.thinking, 'stdout_bytes': len(stdout), 'stderr_bytes': len(stderr),
                   'stdout_tail': stdout[-OUTPUT_TAIL_BYTES:].decode('utf-8', 'replace'),
                   'stderr_tail': stderr[-4096:].decode('utf-8', 'replace')}
         return record
