@@ -246,7 +246,8 @@ def agent_command(name, binary, model, prompt, workdir, agent_home, model_port=1
             'provider': {'ollama': {'npm': '@ai-sdk/openai-compatible', 'name': 'Ollama',
                                     # One Ollama slot serves requests in turn; a whole-file write on
                                     # Medium takes 8-11 min, beyond OpenCode's 5 min default.
-                                    'options': {'baseURL': f'http://127.0.0.1:{model_port}/v1', 'timeout': 1800000},
+                                    'options': {'baseURL': f'http://127.0.0.1:{model_port}/v1', 'timeout': False,
+                                                'headerTimeout': 1800000, 'chunkTimeout': 1800000},
                                     'models': {model: {'name': model}}}}}))
         env.update({'OPENCODE_CONFIG': str(config), 'OPENCODE_DISABLE_AUTOUPDATE': '1',
                     'OPENCODE_DISABLE_MODELS_FETCH': '1', 'OPENCODE_DISABLE_LSP_DOWNLOAD': '1'})

@@ -127,6 +127,8 @@ class ExternalAgentTests(unittest.IsolatedAsyncioTestCase):
         config = json.loads((self.directory / 'opencode.json').read_text())
         self.assertEqual(config['provider']['ollama']['options']['baseURL'], 'http://127.0.0.1:11434/v1')
         self.assertEqual(config['permission']['webfetch'], 'deny')
+        # OpenCode cuts requests at 5 min by default; Medium needs longer on one Ollama slot.
+        self.assertEqual(config['provider']['ollama']['options']['headerTimeout'], 1800000)
         profile = sandbox_profile(self.directory, self.directory, [], 50123)
         self.assertIn('(deny network-outbound)', profile)
         self.assertIn('(remote ip "localhost:50123")', profile)
