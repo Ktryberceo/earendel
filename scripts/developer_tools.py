@@ -143,11 +143,18 @@ def _size(messages):
     return len(json.dumps(messages, ensure_ascii=False).encode())
 
 
-async def chat_turn(model, messages, tools, timeout, port=11434):
-    """One streamed /api/chat turn with tools; only a complete done:true stream counts."""
-    request = json.dumps({'model': model, 'messages': messages, 'tools': tools, 'stream': True,
-        'think': False, 'options': {'temperature': 0, 'num_ctx': 32768,
-                                    'num_predict': TURN_OUTPUT_TOKENS}}, ensure_ascii=False).encode()
+async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schema=None, think=False,
+                    num_predict=TURN_OUTPUT_TOKENS):
+    """One streamed /api/chat turn; only a complete done:true stream counts.
+
+    num_predict bounds output (thinking included): a JSON schema does not bound string
+    length, and an unbounded generation can hold the single model slot for minutes.
+    """
+    body = {'model': model, 'messages': messages, 'tools': tools, 'stream': True, 'think': think,
+            'options': {'temperature': 0, 'num_ctx': 32768, 'num_predict': num_predict}}
+    if format_schema is not None:
+        body['format'] = format_schema
+    request = json.dumps(body, ensure_ascii=False).encode()
     started = time.monotonic()
     metrics = {'firstcontent_ms': None, 'outputbytes': 0, 'thinkingbytes': 0}
     content, calls, pending, final = [], [], bytearray(), None

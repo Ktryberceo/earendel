@@ -20,6 +20,7 @@ from developer_jobs import DeveloperJob, generate_plan, generate_review
 from developer_workspace import Workspace
 from developer_tools import ToolLoopJob, chat_turn, TOOLS
 from developer_agents import ExternalAgentJob
+from developer_review_v2 import with_review_v2
 
 CASES = {
     'S01': 'crea un progetto rust: un programma che stampa la somma di 2 e 3, con un test unitario della funzione somma',
@@ -88,6 +89,8 @@ async def main():
                         help='Explicit opt-in: tools runs the prototype tool-call actor (developer_tools.py); '
                              'codex/opencode/goose run that external agent (developer_agents.py).')
     parser.add_argument('--agent-binary', type=Path, help='Pinned external agent executable.')
+    parser.add_argument('--review', choices=('v1', 'v2'), default='v1',
+                        help='Explicit opt-in: v2 uses the requirement-tracing reviewer (developer_review_v2.py).')
     parser.add_argument('--resume-from', type=Path,
                         help='Copy sources and actual feedback from a failed owned campaign; no success is inherited.')
     args = parser.parse_args()
@@ -103,7 +106,8 @@ async def main():
         for name in ('developer_intent.py', 'developer_jobs.py', 'developer_data.py', 'developer_workspace.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py',
                      'developer-support/earendel_macos.rs')
         + (('developer_tools.py',) if args.actor != 'plan' else ())
-        + (('developer_agents.py',) if args.actor in ('codex', 'opencode', 'goose') else ())}
+        + (('developer_agents.py',) if args.actor in ('codex', 'opencode', 'goose') else ())
+        + (('developer_review_v2.py',) if args.review == 'v2' else ())}
     snapshot = args.output / 'source-snapshot'
     snapshot.mkdir(mode=0o700)
     for name in manifest:
@@ -209,16 +213,17 @@ async def main():
         after.chmod(0o600)
         return reply, metrics
     started = time.monotonic()
+    review_class = with_review_v2 if args.review == 'v2' else (lambda cls: cls)
     if agent:
-        job = ExternalAgentJob(workspace, contract, args.model, args.actor, args.agent_binary,
+        job = review_class(ExternalAgentJob)(workspace, contract, args.model, args.actor, args.agent_binary,
                                args.output / 'agent-work', args.output / 'agent-home', notify=notice,
                                reviewer=reviewer, log_dir=args.output)
     elif args.actor == 'tools':
-        job = ToolLoopJob(workspace, contract, args.model, chat=chat, notify=notice,
+        job = review_class(ToolLoopJob)(workspace, contract, args.model, chat=chat, notify=notice,
                           reviewer=reviewer)
     else:
-        job = DeveloperJob(workspace, contract, args.model, notify=notice, generator=generator,
-                           prepared_support=prepared_support, reviewer=reviewer)
+        job = review_class(DeveloperJob)(workspace, contract, args.model, notify=notice, generator=generator,
+                                         prepared_support=prepared_support, reviewer=reviewer)
     job.feedback = initial_feedback
     task = asyncio.create_task(job.run())
     event_loop = asyncio.get_running_loop()
@@ -240,7 +245,8 @@ async def main():
         args.agent_binary.resolve().read_bytes()).hexdigest()} if agent else None)
     if agent:
         result['agent_passes'] = job.passes
-    evidence = {'case': args.case, 'model': args.model, 'actor': args.actor, 'agent_binary': agent_binary,
+    evidence = {'case': args.case, 'model': args.model, 'actor': args.actor, 'review': args.review,
+        'agent_binary': agent_binary,
         'request_sha256': contract['request_sha256'],
         'generation_settings': {'think': None if args.model_default_thinking else False,
                                 'temperature': 0, 'num_ctx': 32768,
