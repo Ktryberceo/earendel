@@ -1,0 +1,1 @@
+allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che costruisca un piccola rete neurale per calcolare in tempo reale quanti colori ci sono sullo schermo e lo mostri in un contatore semplice RGB

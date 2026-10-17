@@ -5,7 +5,7 @@ JSON plan per round. Every call goes through the guarded writer and the
 sandboxed check profiles DeveloperJob already uses: tool arguments never name
 commands, environments or absolute paths. finish only requests the inherited
 mandatory checks, static review, packaging and export.
-See docs/planning/developer-tool-loop.md.
+See docs/research/ear-104-developer-actor-2026-10/developer-tool-loop.md.
 """
 import asyncio
 import hashlib

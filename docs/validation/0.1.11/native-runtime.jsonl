@@ -1,4 +1,0 @@
-{"phase": "initial", "timestamp": 1790242525.5243661, "answers": ["391", "55", "", "RIPARTITO"], "pending_tasks": []}
-{"phase": "cycle1", "timestamp": 1790242587.75432, "answers": ["391", "55", "", "RIPARTITO", "CICLO1"], "pending_tasks": []}
-{"phase": "cycle2", "timestamp": 1790242673.602947, "answers": ["391", "55", "", "RIPARTITO", "CICLO1", "CICLO2"], "pending_tasks": []}
-{"phase": "cycle3", "timestamp": 1790242753.578709, "answers": ["391", "55", "", "RIPARTITO", "CICLO1", "CICLO2", "CICLO3"], "pending_tasks": []}

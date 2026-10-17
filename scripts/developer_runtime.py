@@ -488,8 +488,9 @@ def finish_owned(loop, turn, record, identity, chat_id, message_id, done):
 def review_model():
     """Heavy reviews the tool loop when installed; otherwise the job's own model.
 
-    Measured (docs/planning/developer-review-v2.md): Medium reviewing its own work
-    takes 6-22 minutes per review, Heavy 5-13 with 16/17 correct verdicts.
+    Measured in docs/research/ear-104-developer-actor-2026-10/developer-review-v2.md:
+    Medium reviewing its own work takes 6-22 minutes per review, Heavy 5-13 with
+    16/17 correct verdicts.
     """
     try:
         return heavy_model.MODEL if heavy_model.MODEL in heavy_model.inventory() else None

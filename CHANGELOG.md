@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — project operating system for any AI
+
+- New AGENTS.md (operating manual), ROADMAP.md by measured capability (M0–M9, goal 2027-10),
+  docs/LEARNINGS.md (project memory), docs/PROGRESS.md, docs/architecture.md, docs/user-guide.md,
+  session prompts in docs/prompts/ (universal `continue.md` plus one per milestone).
+- Arc Bench (`bench/`): domains as the primary axis, difficulty levels 1–5, real-world (L3)
+  verification required for anything runnable; seed tasks U03–U05 and recorded results.
+- SDK probe mode (`EARENDEL_PROBE*`) records what native apps draw and injects keys, for
+  real-world verifiers; `bench/tools/screen_truth.swift` puts known patterns on the real screen
+  and measures them with ScreenCaptureKit. First L3 run found a host defect: the SDK's capture
+  misses the app's own window.
+- `scripts/check.sh` runs every suite with an explicitly chosen Python and Node.
+- Codex-era roadmap, AGENTS, planning, validation and session hub archived under
+  `docs/archive/codex-2026/`; release notes moved to `docs/releases/`.
+
 ## 0.1.25 — local developer jobs actually run on Apple M1/M2
 
 Root causes of the month-long failure of the first real Rust request
@@ -34,7 +49,7 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 
 ## Unreleased — 0.1.23 candidate qualification, REA experimental
 
-- Qualify signed/notarized0.1.23 ZIP with926/926 extracted-bundle tests, preserve failed fixture harness run; verify complete encrypted backup by actual isolated PG/Qdrant restore. Reset only authorized Earendel state/models for human clean-install pilot, start allowlisted live monitor and compact owned disposables. Native/core3/offline/post-use and stable delivery remain open. [Pilot evidence](docs/validation/ear-104/r01-clean-pilot-2026-10-16.md).
+- Qualify signed/notarized0.1.23 ZIP with926/926 extracted-bundle tests, preserve failed fixture harness run; verify complete encrypted backup by actual isolated PG/Qdrant restore. Reset only authorized Earendel state/models for human clean-install pilot, start allowlisted live monitor and compact owned disposables. Native/core3/offline/post-use and stable delivery remain open. [Pilot evidence](docs/archive/codex-2026/validation/ear-104/r01-clean-pilot-2026-10-16.md).
 
 - Bundle the explicit pinned REA preparer with its Skill and assert required resources; label experimental limitations in the project panel, exported report and instructions without changing model prose. No implicit REA tool download.
 - Add the shared static JavaScript/Electron capability `rea.static.feature/1.0.0`. **Progetti locali… → Analizza staticamente…** collects a question about the imported project; the target is never launched, built or modified.
@@ -44,31 +59,31 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 - Persist authenticated rejected-input turns in an existing chat before the same HTTP400, preserving parent links, attachments and idempotent replay. Native rejection→first valid TXT→app reopening is verified separately for Light/Medium; transport capture limitations remain in the dossier.
 - Keep complete source bytes and original evidence while omitting duplicated overview and semantic-operation metadata from model input with an explicit non-absence notice. The complete validated operation view stays in report/private audit metadata. Bind effective controls and request identities before await; ordinary/default requests remain unchanged.
 - Current REA Light uses non-thinking selection and one non-thinking structured response for all eight relations; Medium keeps independent non-thinking requests. The last change clarifies that required literal values must remain in prose. Earlier thinking/time-out experiments are preserved in the validation dossier.
-- BUILD38:203 software checks and926/926 external bundled tests pass. Native first recovery produces a complete ZIP, but two strict semantic reviews fail three of eight relations, including a false consumer-property claim; owned expanded bundles and five private Docker objects have been removed after proof retention. Stop, Cancel→Save byte equality and four-node history reopening pass only in their recorded scope. Medium not run under the unchanged Light-first gate. [Validation dossier](docs/validation/ear-104/i01/implementation-validation.md). Distributed0.1.21/protected0.1.22 unchanged; no new version delivered. The user accepts progression with REA experimental and all explanation defects open in I02; R01 now qualifies the updated package and a genuine clean-install/model-download pilot on this Mac.
+- BUILD38:203 software checks and926/926 external bundled tests pass. Native first recovery produces a complete ZIP, but two strict semantic reviews fail three of eight relations, including a false consumer-property claim; owned expanded bundles and five private Docker objects have been removed after proof retention. Stop, Cancel→Save byte equality and four-node history reopening pass only in their recorded scope. Medium not run under the unchanged Light-first gate. [Validation dossier](docs/archive/codex-2026/validation/ear-104/i01/implementation-validation.md). Distributed0.1.21/protected0.1.22 unchanged; no new version delivered. The user accepts progression with REA experimental and all explanation defects open in I02; R01 now qualifies the updated package and a genuine clean-install/model-download pilot on this Mac.
 
 ## Unreleased — EAR-102 bounded developer workflow locally verified
 
-- Close the R02 campaign by explicit user exception after Quick15/15 and Extended48/48; retain unrun native/developer/offline/post-use gates as NOT RUN, no complete qualification/delivery. Select EAR-104 bounded REA scoping and prepare a structured new-session prompt; stable0.1.21 preserved. [Decision](docs/validation/ear-102/r02-user-acceptance-2026-10-15.md).
+- Close the R02 campaign by explicit user exception after Quick15/15 and Extended48/48; retain unrun native/developer/offline/post-use gates as NOT RUN, no complete qualification/delivery. Select EAR-104 bounded REA scoping and prepare a structured new-session prompt; stable0.1.21 preserved. [Decision](docs/archive/codex-2026/validation/ear-102/r02-user-acceptance-2026-10-15.md).
 
-- Verify receiving-Mac Extended report48/48 in441.314s, matching Quick environment and final-ZIP build/fixture; three Stop/recovery and30/90/180s idle-recovery cycles pass, cleanup released. Retain native/developer/offline/post-use gates; next native literal TXT Save/viewer check. No service changes/build/delivery or temporary resources. [Evidence](docs/validation/ear-102/r02-receiving-2026-10-15/README.md).
+- Verify receiving-Mac Extended report48/48 in441.314s, matching Quick environment and final-ZIP build/fixture; three Stop/recovery and30/90/180s idle-recovery cycles pass, cleanup released. Retain native/developer/offline/post-use gates; next native literal TXT Save/viewer check. No service changes/build/delivery or temporary resources. [Evidence](docs/archive/codex-2026/validation/ear-102/r02-receiving-2026-10-15/README.md).
 
-- Inspect user-supplied receiving-Mac Quick report:15/15 PASS in37.006s, Stop/first recovery and cleanup released; bind diagnostic build and fixture to unchanged final0.1.22 ZIP. Record actual runtime/model differences; Extended/native/developer/offline/post-use gates remain open. No build, service operation, temporary resource or delivery. [Evidence](docs/validation/ear-102/r02-receiving-2026-10-15/README.md).
+- Inspect user-supplied receiving-Mac Quick report:15/15 PASS in37.006s, Stop/first recovery and cleanup released; bind diagnostic build and fixture to unchanged final0.1.22 ZIP. Record actual runtime/model differences; Extended/native/developer/offline/post-use gates remain open. No build, service operation, temporary resource or delivery. [Evidence](docs/archive/codex-2026/validation/ear-102/r02-receiving-2026-10-15/README.md).
 
-- Prepare then remove task-owned Parallels/Linux/private-provider fixtures after user selects an existing second Mac. Supply unchanged0.1.22 candidate for private testing; user confirms startup, exact runtime/native reports still pending. Remove both VMs, restore image, cloned models and tool archives; keep shared services/baseline0.1.21 intact. [Evidence](docs/validation/ear-102/r02-vm-2026-10-15/README.md).
+- Prepare then remove task-owned Parallels/Linux/private-provider fixtures after user selects an existing second Mac. Supply unchanged0.1.22 candidate for private testing; user confirms startup, exact runtime/native reports still pending. Remove both VMs, restore image, cloned models and tool archives; keep shared services/baseline0.1.21 intact. [Evidence](docs/archive/codex-2026/validation/ear-102/r02-vm-2026-10-15/README.md).
 
-- Record the user-required REA integration as foundational shared skill/tool capability EAR-104, with pinned upstream reference, bounded static-analysis proposal, dependencies and measurable acceptance. Documentation only; current candidate/runtime and EAR-102-R02 priority unchanged. [Requirement](docs/planning/rea-core-skill.md).
+- Record the user-required REA integration as foundational shared skill/tool capability EAR-104, with pinned upstream reference, bounded static-analysis proposal, dependencies and measurable acceptance. Documentation only; current candidate/runtime and EAR-102-R02 priority unchanged. [Requirement](docs/archive/codex-2026/planning/rea-core-skill.md).
 
-- Run the unchanged0.1.22 candidate in a restrictive macOS sandbox: observe native startup/setup-denial UI and local diagnostics, normal quit, unchanged1,725-entry bundle/ZIP and valid signature/staple/Gatekeeper afterward. Full native workflows remain blocked by shared setup/11434 paths; no inference, service changes or delivery. Remove owned expanded app/temporaries; preserve stable0.1.21 and all37 prior archives. [Native evidence](docs/validation/ear-102/r02-native-2026-10-15/README.md).
+- Run the unchanged0.1.22 candidate in a restrictive macOS sandbox: observe native startup/setup-denial UI and local diagnostics, normal quit, unchanged1,725-entry bundle/ZIP and valid signature/staple/Gatekeeper afterward. Full native workflows remain blocked by shared setup/11434 paths; no inference, service changes or delivery. Remove owned expanded app/temporaries; preserve stable0.1.21 and all37 prior archives. [Native evidence](docs/archive/codex-2026/validation/ear-102/r02-native-2026-10-15/README.md).
 
-- Prepare unopened0.1.22 candidate under revised EAR-102-R02 P1: Docker-isolated portable452PASS/64skip, HOST759/759 and extracted-bundle759/759, actual import/resource provenance, signed/notarized Accepted and pre-use integrity. Declare developer prerequisites/candidate status; final native/post-use gates and delivery remain separate. Clean task-owned containers/temp/harness/bundle duplicates; retain one ZIP+SHA, compact evidence and all prior releases/shared services. [Dossier](docs/validation/ear-102/r02-preparation-2026-10-15/README.md).
+- Prepare unopened0.1.22 candidate under revised EAR-102-R02 P1: Docker-isolated portable452PASS/64skip, HOST759/759 and extracted-bundle759/759, actual import/resource provenance, signed/notarized Accepted and pre-use integrity. Declare developer prerequisites/candidate status; final native/post-use gates and delivery remain separate. Clean task-owned containers/temp/harness/bundle duplicates; retain one ZIP+SHA, compact evidence and all prior releases/shared services. [Dossier](docs/archive/codex-2026/validation/ear-102/r02-preparation-2026-10-15/README.md).
 
-- Activate EAR-102-R02 and record the environment prerequisite blocker before build/inference: stock native setup can mutate shared resources, no prepared isolated macOS environment identified. Preserve shared services and all37 archive hashes; no candidate or new release. [Preflight](docs/validation/ear-102/r02-environment-2026-10-15.md).
+- Activate EAR-102-R02 and record the environment prerequisite blocker before build/inference: stock native setup can mutate shared resources, no prepared isolated macOS environment identified. Preserve shared services and all37 archive hashes; no candidate or new release. [Preflight](docs/archive/codex-2026/validation/ear-102/r02-environment-2026-10-15.md).
 
-- Complete EAR-102-R01 candidate preparation documentation: source/provenance inventory, historical DEV availability gap, final-ZIP import/native/security gates, evidence reuse, prerequisites and declared limits. Preserve all37 release archive hashes and distributed0.1.21; R02 remains a queued proposal requiring activation. No application build, inference or release. [Contract](docs/planning/ear-102-r01-candidate-contract.md).
+- Complete EAR-102-R01 candidate preparation documentation: source/provenance inventory, historical DEV availability gap, final-ZIP import/native/security gates, evidence reuse, prerequisites and declared limits. Preserve all37 release archive hashes and distributed0.1.21; R02 remains a queued proposal requiring activation. No application build, inference or release. [Contract](docs/archive/codex-2026/planning/ear-102-r01-candidate-contract.md).
 
 - Add an offline session/prompt HTML generated from ROADMAP.md, with next-session copy, deferred scoping prompts, searchable catalog and linked progress evidence. Make regeneration/freshness verification part of every session closure; app baseline unchanged.
 
-- Complete authorized cleanup: remove 173 verified unused duplicate bundles/source copies/caches, retain releases and reconstructible proof, and close obsolete test apps/listeners/containers. Observe 6.43 GiB net APFS availability increase; shared services and protected primary work preserved. [Evidence](docs/validation/ear-102/cleanup-2026-10-11.md).
+- Complete authorized cleanup: remove 173 verified unused duplicate bundles/source copies/caches, retain releases and reconstructible proof, and close obsolete test apps/listeners/containers. Observe 6.43 GiB net APFS availability increase; shared services and protected primary work preserved. [Evidence](docs/archive/codex-2026/validation/ear-102/cleanup-2026-10-11.md).
 
 - Reject unfinished unchanged writable proposals that repeat already completed passing canonical checks in the same job. Effective edits, new checks and final verification remain fresh; readonly, migration and interrupted batches are excluded. Report correction limits accurately when observed build/tests passed. Native efficacy/release pending.
 
@@ -86,7 +101,7 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 
 - After repeated host-observed unchanged-source refusals with failed mandatory checks, request complete repaired application files. Retain refusal of identical sources, full source/error context, immutable support, read-only verification and existing model/job limits. Native model efficacy remains a separate acceptance gate.
 
-- Close bounded D01 usable native Light/Medium source/build/save/basic-use/continued-change acceptance under the user-approved declared-defects criterion. Preserve the failed optional timer improvement and historical game edge cases; this is not a universal generation or new-release claim. [Completion audit](docs/validation/ear-102/developer-loop/completion-audit-2026-10-11.md).
+- Close bounded D01 usable native Light/Medium source/build/save/basic-use/continued-change acceptance under the user-approved declared-defects criterion. Preserve the failed optional timer improvement and historical game edge cases; this is not a universal generation or new-release claim. [Completion audit](docs/archive/codex-2026/validation/ear-102/developer-loop/completion-audit-2026-10-11.md).
 
 - Close bounded D02 frontend and D03 backend acceptance locally: visible forms/loading/error/API integration, produced API/seed repair, copied-data migration/compatibility/rollback/recovery, native source Save and prepared isolated offline workflow. Preserve failed attempts and the unchanged distributed0.1.21; bounded Rust/Desktop basic-use acceptance also verified2026-10-11; declared generated-program defects and distribution remain separate.
 
@@ -174,27 +189,27 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 - Keep Arc Heavy beside the selector/voice controls on one bounded composer row; verify sidebar open/closed and panel open/close without Heavy inference or download.
 - Copy literal_input.py into installed support and refresh loader/assets on an existing-stack startup.
 - Deliver signed/notarized after 134 host/external-bundled tests, 42/42 backend with frozen source equivalence, final native exact TXT saves/viewers/Cancel/Stop/first recovery/errors/reopen/PDF/chat/typing, quick 15/15 and extended 48/48. Repeated N07 uses a prepared isolated backend with external access denied and existing local Ollama reachable; host internet remains available.
-- Post-use signature/ticket/Gatekeeper pass, all 1,711 files/bytecode unchanged and all previous ZIPs preserved. Manual replacement; another-Mac and fresh-offline-installation verification pending. Historical PDF compositing and residual Scarica delay remain limits. [Release](docs/release-0.1.21.md), [repair history and final proof](docs/validation/ear-101/repair-loop-2026-10-09.md).
+- Post-use signature/ticket/Gatekeeper pass, all 1,711 files/bytecode unchanged and all previous ZIPs preserved. Manual replacement; another-Mac and fresh-offline-installation verification pending. Historical PDF compositing and residual Scarica delay remain limits. [Release](docs/releases/release-0.1.21.md), [repair history and final proof](docs/archive/codex-2026/validation/ear-101/repair-loop-2026-10-09.md).
 
 ## 0.1.20 — 2026-09-28 · EAR-006 completed
 
 - Keep the requested output format when explicitly introduced document content mentions other formats.
 - Store the same fallback MIME type as the file receipt when an extension has no registered media type; fixes valid Markdown attachments rejected by verification.
 - Frozen v2 comparisons: development 81/90 → 90/90 and reserved 18/30 → 30/30, no regression or model/parameter change; failed v1 trials preserved.
-- Delivered signed/notarized after 103 host/final-bundled tests, native PDF/Markdown/Cancel/Save/Medium/Stop/typing recovery, quick 15/15, extended 48/48 and unchanged post-use bundle with accepted Gatekeeper. Prior ZIPs preserved; receiving-Mac and historical layout limits remain separate. [Release evidence](docs/release-0.1.20.md).
+- Delivered signed/notarized after 103 host/final-bundled tests, native PDF/Markdown/Cancel/Save/Medium/Stop/typing recovery, quick 15/15, extended 48/48 and unchanged post-use bundle with accepted Gatekeeper. Prior ZIPs preserved; receiving-Mac and historical layout limits remain separate. [Release evidence](docs/releases/release-0.1.20.md).
 
 ## 0.1.19 — 2026-09-26 · EAR-005 completed
 
 - Arc Heavy availability beside the model selector and access to the existing optional download panel.
 - Observed inventory/residency, manifest-based download size with explicit disk margin, per-part progress, process ownership and interruption/retry.
 - Missing or unobservable Heavy is refused before provider dispatch; no automatic selection or load after installation.
-- Delivered signed/notarized after 101 host/final-bundled tests, native Heavy partial/cached pull/Stop/retry and real inventory, 48/48 extended, 15/15 quick, native Medium/Light/PDF/download/Stop/recovery and post-use integrity. Personal models and 0.1.18 preserved; known layout and receiving-Mac limits remain. [Release evidence](docs/release-0.1.19.md).
+- Delivered signed/notarized after 101 host/final-bundled tests, native Heavy partial/cached pull/Stop/retry and real inventory, 48/48 extended, 15/15 quick, native Medium/Light/PDF/download/Stop/recovery and post-use integrity. Personal models and 0.1.18 preserved; known layout and receiving-Mac limits remain. [Release evidence](docs/releases/release-0.1.19.md).
 
 ## 0.1.18 — 2026-09-26 · EAR-004 completed
 
 - Add native quick/extended selection, 48-case versioned extended schedule with three repetitions, bounded idle/resume observations and existing scoped Stop protections.
 - Export per-case/model/outcome timing samples, counts and spread, suite/configuration fingerprints and allowlisted resource observations, including partial runs. Different idle durations are kept separate; no pooled heterogeneous benchmark.
-- Delivered signed/notarized after 94 host/final-bundled tests, native-started extended 48/48 and quick 15/15, scoped Stop/typing/recovery, actual exports/PDF/download and post-use signature/Gatekeeper. Known blank-window/preview-until-resize remains unfixed; receiving-Mac verification stays separate. See [release evidence](docs/release-0.1.18.md).
+- Delivered signed/notarized after 94 host/final-bundled tests, native-started extended 48/48 and quick 15/15, scoped Stop/typing/recovery, actual exports/PDF/download and post-use signature/Gatekeeper. Known blank-window/preview-until-resize remains unfixed; receiving-Mac verification stays separate. See [release evidence](docs/releases/release-0.1.18.md).
 
 
 ## 0.1.17 — 2026-09-25 · EAR-003 completed
@@ -202,7 +217,7 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 - Add native “Verifica Earendel” quick-run controls, active case/progress/elapsed time, scoped Stop, readable report and partial/final ZIP export.
 - Add a versioned synthetic suite through the actual application backend with deterministic structured-answer, PDF structure/text, CSV/byte/hash, replay, image, model-switch and cancellation/recovery checks.
 - Add single-run admission and user-activity interruption, memory guards, bounded case/run budgets, short test-request residency leases and explicit incomplete/unavailable outcomes. Reports correlate EAR-002 events by run, retain observed timings/counts/spread, and exclude conversation/document contents.
-- Backend checks require no Accessibility permission. Native rendering/download and receiving-Mac evidence remain separate; the observed background-startup blank-window behavior is not claimed fixed. Delivered after 87 host/final-bundled tests, a real 15/15 native-started quick run, native Stop/export/busy/typing/PDF/download checks and signature/Gatekeeper after use. See [release evidence](docs/release-0.1.17.md).
+- Backend checks require no Accessibility permission. Native rendering/download and receiving-Mac evidence remain separate; the observed background-startup blank-window behavior is not claimed fixed. Delivered after 87 host/final-bundled tests, a real 15/15 native-started quick run, native Stop/export/busy/typing/PDF/download checks and signature/Gatekeeper after use. See [release evidence](docs/releases/release-0.1.17.md).
 
 ## 0.1.16 — 2026-09-25 · EAR-002 completed
 
@@ -210,14 +225,14 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 - Check cancellation before publishing and surface publication failures as failed requests. Added regression coverage for preservation, stable replay, cancellation and failed publication; 71 host and 71 final-bundled tests passed.
 - Recognize explicit PDF creation with “con queste istruzioni” / “with the following instructions” as a file action, preserving negated and how-to discussion guards. Found during the mandatory native first-action PDF check.
 
-- Delivered signed/notarized ZIP after native first-action PDF/download, ordinary chat, Stop/recovery, local diagnostic archive inspection and signature/Gatekeeper after use. Prior ZIPs preserved; receiving-Mac verification remains separate. See docs/release-0.1.16.md.
+- Delivered signed/notarized ZIP after native first-action PDF/download, ordinary chat, Stop/recovery, local diagnostic archive inspection and signature/Gatekeeper after use. Prior ZIPs preserved; receiving-Mac verification remains separate. See docs/releases/release-0.1.16.md.
 
 ## 0.1.15 — EAR-002 (delivered with known limitation)
 
 - Added private, correlated runtime lifecycle/tool/timing events with 24-hour / 4 MiB retention.
 - Added native local diagnostics export with JSON/CSV and readable summary, including partial and cancelled requests. No conversation contents or automatic transmission.
 - Separated service availability, downloaded/resident model and response-policy verification; unsupported metrics remain unobservable.
-- Delivered on 2026-09-25 at explicit user request after disclosure: native ordinary-response rendering gate failed (also reproduced on preserved 0.1.14); root cause unestablished. Automated/export/signing gates passed. EAR-002 remains incomplete; 0.1.14 ZIP preserved for rollback. See docs/release-0.1.15.md.
+- Delivered on 2026-09-25 at explicit user request after disclosure: native ordinary-response rendering gate failed (also reproduced on preserved 0.1.14); root cause unestablished. Automated/export/signing gates passed. EAR-002 remains incomplete; 0.1.14 ZIP preserved for rollback. See docs/releases/release-0.1.15.md.
 
 ## [Unreleased]
 
@@ -236,7 +251,7 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 - Require an explicit file-action contract and a structured write_file receipt, authorized download, matching metadata and byte hash before publishing a successful conclusion. Hide unverified model prose while the file action runs.
 - Recover a missing tool once in the same user turn; report a truthful failure if no artifact can be verified. Reuse the artifact across duplicate calls and completed-message replays. Preserve receipts when publishing or repairing attachment metadata.
 - Resolve follow-up file requests from their conversation branch, distinguish explanations/negations from creation, and keep saving to the Mac explicit through Scarica.
-- EAR-001 validation and delivery status: see ROADMAP.md and docs/validation/ear-001/observations.md.
+- EAR-001 validation and delivery status: see ROADMAP.md and docs/archive/codex-2026/validation/ear-001/observations.md.
 
 ## 0.1.13 - 2026-09-24
 

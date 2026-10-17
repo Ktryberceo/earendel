@@ -1,6 +1,0 @@
-{
-  "exit_code": 1,
-  "stdout": "",
-  "stderr": "Impossibile esportare la diagnostica locale. Scegli una cartella scrivibile e riprova.\n",
-  "no_archive": true
-}

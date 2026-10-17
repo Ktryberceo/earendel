@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from developer_workspace import Workspace
 from rea_adapter import ReaAdapter, ReaError, _canonical, _identity, MAX_EVIDENCE_BYTES
 
-FIXTURE = Path(__file__).resolve().parents[1] / 'docs/planning/ear-104-fixture-v1.json'
+FIXTURE = Path(__file__).resolve().parents[1] / 'tests/fixtures/rea/ear-104-fixture-v1.json'
 
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

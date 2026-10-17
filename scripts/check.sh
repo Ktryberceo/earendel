@@ -1,0 +1,57 @@
+#!/bin/bash
+# Run every Earendel test suite with one command. Exit 0 only if all pass.
+# Picks a Python >= 3.11 explicitly: /usr/bin/python3 (Xcode 3.9) lacks asyncio.timeout and
+# silently makes many tests error (LEARNINGS 2026-10-18). Override with EARENDEL_PYTHON.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+pick_python() {
+  for candidate in "${EARENDEL_PYTHON:-}" /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
+    [ -n "$candidate" ] || continue
+    command -v "$candidate" >/dev/null 2>&1 || continue
+    if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+      echo "$candidate"; return 0
+    fi
+  done
+  return 1
+}
+PYTHON="$(pick_python)" || { echo "No Python >= 3.11 found (set EARENDEL_PYTHON)"; exit 2; }
+# Node >= 22 too: nvm defaults can put Node 16 first (no global Request, no test isolation).
+pick_node() {
+  for candidate in "${EARENDEL_NODE:-}" /opt/homebrew/bin/node $(ls -d "$HOME"/.nvm/versions/node/v*/bin/node 2>/dev/null | sort -rV) node; do
+    [ -n "$candidate" ] || continue
+    command -v "$candidate" >/dev/null 2>&1 || continue
+    major="$("$candidate" -p 'process.versions.node.split(".")[0]' 2>/dev/null)" || continue
+    if [ "${major:-0}" -ge 22 ]; then command -v "$candidate"; return 0; fi
+  done
+  return 1
+}
+NODE="$(pick_node)" || { echo "No Node >= 22 found (set EARENDEL_NODE)"; exit 2; }
+export PATH="$(dirname "$NODE"):$PATH"
+export PYTHONDONTWRITEBYTECODE=1
+FAILED=0
+LOG_DIR="$(mktemp -d)"
+
+run() {  # name, directory, command...
+  local name="$1" dir="$2"; shift 2
+  if (cd "$dir" && "$@") > "$LOG_DIR/$name.log" 2>&1; then
+    echo "PASS  $name  $(grep -E '^Ran [0-9]+' "$LOG_DIR/$name.log" | tail -1)"
+  else
+    echo "FAIL  $name  (log: $LOG_DIR/$name.log)"
+    grep -E '^(FAIL|ERROR):' "$LOG_DIR/$name.log" | head -10 | sed 's/^/      /'
+    FAILED=1
+  fi
+}
+
+echo "python: $PYTHON ($("$PYTHON" --version 2>&1)), node: $NODE ($(node --version))"
+# test_developer_data imports from the repository root; every other module runs from tests/.
+MODULES=$(cd tests && ls test_*.py | grep -vx 'test_developer_data.py' | sed 's/\.py$//')
+run python-suites tests "$PYTHON" -m unittest $MODULES
+run python-root   .     "$PYTHON" -m unittest tests.test_developer_data
+for test in tests/test_*.cjs; do
+  run "node-$(basename "$test" .cjs)" . node "$test"
+done
+if command -v rustc >/dev/null 2>&1; then
+  run rust-sdk "$LOG_DIR" bash -c "rustc --edition=2021 --test -o sdk-tests '$PWD/scripts/developer-support/earendel_macos.rs' && ./sdk-tests"
+fi
+exit "$FAILED"

@@ -1,5 +1,0 @@
-Diagnostica locale Earendel
-
-summary.json: sistema, fase, durata, esito e stato dei servizi.
-events.jsonl: eventi e output tecnico oscurato della preparazione.
-Non include chat, documenti, file .env o credenziali. Non viene inviato automaticamente.

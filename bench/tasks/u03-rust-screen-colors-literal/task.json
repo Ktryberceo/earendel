@@ -1,0 +1,16 @@
+{
+  "id": "u03-rust-screen-colors-literal",
+  "legacy_case": "U03",
+  "domain": "ml",
+  "language": "rust",
+  "kind": "audited",
+  "requirements": [
+    "native window app placed on the Desktop",
+    "samples the screen in real time",
+    "uses a small neural network in a real role",
+    "shows the result as a simple RGB counter"
+  ],
+  "difficulty": 3,
+  "added": "2026-10-17",
+  "notes": "Founder's original request (2026-10). Literal wording is ambiguous about the network's role; kept as-is because real users write like this."
+}

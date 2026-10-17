@@ -1,0 +1,18 @@
+{
+  "id": "u05-python-mlp-circle",
+  "legacy_case": "U05",
+  "domain": "ml",
+  "language": "python",
+  "kind": "audited",
+  "requirements": [
+    "stdlib-only MLP 2-8(tanh)-1(sigmoid) trained by gradient descent and backpropagation",
+    "400 train / 200 validation points in [-1,1]^2, label = inside circle r=0.6, fixed seed",
+    "per-epoch mean cross-entropy loss, configurable learning rate",
+    "predict(point) returns a probability",
+    "CLI trains, prints loss every 100 epochs and final validation accuracy",
+    "unittest: backprop gradient matches finite differences (1e-5), validation accuracy >= 90%, final loss < initial"
+  ],
+  "difficulty": 4,
+  "added": "2026-10-17",
+  "notes": "Second ML case chosen by the tool-loop session (2026-10-16)."
+}

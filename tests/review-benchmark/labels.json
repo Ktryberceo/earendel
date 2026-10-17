@@ -1,5 +1,5 @@
 {
-  "description": "Ground-truth verdicts for final sources of earlier measured runs. Labels come from reading each source against the request and, for Python, rerunning tests and the training script in the agent sandbox (docs/planning/developer-agent-comparison.md). accept = the request is implemented as described with meaningful tests; reject = a concrete requirement is missing or wrong; borderline = scored separately.",
+  "description": "Ground-truth verdicts for final sources of earlier measured runs. Labels come from reading each source against the request and, for Python, rerunning tests and the training script in the agent sandbox (docs/research/ear-104-developer-actor-2026-10/developer-agent-comparison.md). accept = the request is implemented as described with meaningful tests; reject = a concrete requirement is missing or wrong; borderline = scored separately.",
   "items": [
     {
       "project": "output/ear-104/tool-loop/u03-heavy-20261016/project",

@@ -162,12 +162,98 @@ impl Color {
     pub const fn rgba(r: f64, g: f64, b: f64, a: f64) -> Self { Self { r, g, b, a } }
 }
 
+// Probe mode: real-world acceptance checks run the delivered app as a user would.
+// Inactive unless EARENDEL_PROBE is set; then every distinct frame's drawn texts and
+// rectangles are appended as one JSON line to that path, EARENDEL_PROBE_KEYS
+// ("R@3.0,Space@5.5") delivers keys at seconds since start, and EARENDEL_PROBE_SECONDS
+// ends the app. The application code under test is not aware of it.
+struct Probe { output: Mutex<std::fs::File>, keys: Mutex<Vec<(f64, Key)>>, limit: Option<f64>,
+               started: Instant, last: Mutex<u64> }
+static PROBE: std::sync::OnceLock<Option<Probe>> = std::sync::OnceLock::new();
+thread_local! { static FRAME: RefCell<Option<Vec<String>>> = const { RefCell::new(None) }; }
+
+fn probe() -> Option<&'static Probe> {
+    PROBE.get_or_init(|| {
+        let path = std::env::var_os("EARENDEL_PROBE")?;
+        let output = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
+        let keys = std::env::var("EARENDEL_PROBE_KEYS").map(|v| parse_probe_keys(&v)).unwrap_or_default();
+        let limit = std::env::var("EARENDEL_PROBE_SECONDS").ok().and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0);
+        Some(Probe { output: Mutex::new(output), keys: Mutex::new(keys), limit, started: Instant::now(),
+                     last: Mutex::new(0) })
+    }).as_ref()
+}
+fn parse_probe_keys(spec: &str) -> Vec<(f64, Key)> {
+    let mut keys: Vec<(f64, Key)> = spec.split(',').filter_map(|item| {
+        let (name, at) = item.trim().split_once('@')?;
+        let key = match name.trim() {
+            "Up" => Key::Up, "Down" => Key::Down, "Left" => Key::Left, "Right" => Key::Right,
+            "W" => Key::W, "A" => Key::A, "S" => Key::S, "D" => Key::D, "Space" => Key::Space,
+            "R" => Key::R, "Escape" => Key::Escape, _ => return None,
+        };
+        at.trim().parse::<f64>().ok().filter(|t| t.is_finite() && *t >= 0.0).map(|t| (t, key))
+    }).collect();
+    keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+    keys
+}
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""), '\\' => out.push_str("\\\\"), '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"), '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+fn json_number(value: f64) -> String { if value.is_finite() { format!("{:.2}", value) } else { "null".into() } }
+fn json_color(color: Color) -> String {
+    format!("[{},{},{},{}]", json_number(component(color.r)), json_number(component(color.g)),
+            json_number(component(color.b)), json_number(component(color.a)))
+}
+fn record(item: String) { FRAME.with(|frame| if let Some(items) = frame.borrow_mut().as_mut() { items.push(item) }); }
+fn probe_frame_begin() { if probe().is_some() { FRAME.with(|frame| *frame.borrow_mut() = Some(Vec::new())); } }
+fn probe_frame_end(width: f64, height: f64) {
+    let Some(probe) = probe() else { return };
+    let Some(items) = FRAME.with(|frame| frame.borrow_mut().take()) else { return };
+    let body = items.join(",");
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in body.bytes() { hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3); }
+    if let Ok(mut last) = probe.last.lock() {
+        if *last == hash { return; }
+        *last = hash;
+    }
+    let line = format!("{{\"t\":{},\"width\":{},\"height\":{},\"items\":[{}]}}\n",
+                       json_number(probe.started.elapsed().as_secs_f64()), json_number(width), json_number(height), body);
+    if let Ok(mut output) = probe.output.lock() {
+        use std::io::Write;
+        let _ = output.write_all(line.as_bytes());
+        let _ = output.flush();
+    }
+}
+/// Keys due by now, and whether the probe's time limit has passed.
+fn probe_due() -> (Vec<Key>, bool) {
+    let Some(probe) = probe() else { return (Vec::new(), false) };
+    let now = probe.started.elapsed().as_secs_f64();
+    let mut due = Vec::new();
+    if let Ok(mut keys) = probe.keys.lock() {
+        while keys.first().is_some_and(|(at, _)| *at <= now) { due.push(keys.remove(0).1); }
+    }
+    (due, probe.limit.is_some_and(|limit| now >= limit))
+}
+
 /// Draw only inside `Application::render`; coordinates start at the top left.
 pub struct Canvas { pub width: f64, pub height: f64 }
 impl Canvas {
     pub fn clear(&self, color: Color) { self.rect(0.0, 0.0, self.width, self.height, color); }
     pub fn rect(&self, x: f64, y: f64, width: f64, height: f64, color: Color) {
         if ![x, y, width, height].iter().all(|n| n.is_finite()) || width < 0.0 || height < 0.0 { return; }
+        record(format!("{{\"rect\":[{},{},{},{}],\"color\":{}}}", json_number(x), json_number(y),
+                       json_number(width), json_number(height), json_color(color)));
         unsafe {
             let native = native_color(color);
             send_void(native, b"set\0");
@@ -176,6 +262,8 @@ impl Canvas {
     }
     pub fn text(&self, x: f64, y: f64, size: f64, value: &str, color: Color) {
         if ![x, y, size].iter().all(|n| n.is_finite()) || size <= 0.0 { return; }
+        record(format!("{{\"text\":{},\"at\":[{},{}],\"size\":{},\"color\":{}}}", json_string(value),
+                       json_number(x), json_number(y), json_number(size), json_color(color)));
         unsafe {
             let string = Owned(native_string(value));
             if string.0.is_null() { return; }
@@ -282,7 +370,9 @@ unsafe extern "C" fn draw(view: Id, _method: Sel, _dirty: Rect) {
         let bounds: unsafe extern "C" fn(Id, Sel) -> Rect = std::mem::transmute(objc_msgSend as *const ());
         let rect = bounds(view, selector(b"bounds\0"));
         if let Ok(mut app) = state.application.try_borrow_mut() {
+            probe_frame_begin();
             app.render(&Canvas { width: rect.size.width, height: rect.size.height });
+            probe_frame_end(rect.size.width, rect.size.height);
         }
     });
 }
@@ -290,8 +380,14 @@ unsafe extern "C" fn tick(view: Id, _method: Sel, _timer: Id) {
     guarded(view, |state| {
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(state.previous_tick.replace(now)).as_secs_f64().min(0.25);
-        if let Ok(mut app) = state.application.try_borrow_mut() { app.tick(elapsed); }
+        let (keys, expired) = probe_due();
+        if let Ok(mut app) = state.application.try_borrow_mut() {
+            app.tick(elapsed);
+            // Probe keys arrive like key events: before the next tick, never inside render.
+            for key in keys { app.key(key); }
+        }
         send_boolean(view, b"setNeedsDisplay:\0", true);
+        if expired { send_object(state.window, b"performClose:\0", view); }
     });
 }
 fn key_for_code(code: u16) -> Option<Key> {
@@ -430,6 +526,19 @@ mod tests {
     #[test] fn invalid_sample_size_fails_before_capture() {
         assert!(capture_screen(0, 10).is_err());
         assert!(capture_screen(10, 2048).is_err());
+    }
+    #[test] fn probe_keys_parse_sorted_and_reject_garbage() {
+        assert_eq!(parse_probe_keys("Space@5.5, R@3,bogus@1,R@-2,W@x"), vec![(3.0, Key::R), (5.5, Key::Space)]);
+        assert!(parse_probe_keys("").is_empty());
+    }
+    #[test] fn probe_json_escapes_text() {
+        assert_eq!(json_string("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");
+        assert_eq!(json_number(f64::NAN), "null");
+        assert_eq!(json_color(Color::rgb(2.0, 0.5, -1.0)), "[1.00,0.50,0.00,1.00]");
+    }
+    #[test] fn recording_is_inert_without_an_open_frame() {
+        record("{}".into());
+        assert!(FRAME.with(|frame| frame.borrow().is_none()));
     }
     #[test] fn sample_get_is_bounded() {
         let sample = ScreenSample { width: 2, height: 1, pixels: vec![[1, 2, 3], [4, 5, 6]] };
