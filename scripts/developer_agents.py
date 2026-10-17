@@ -133,7 +133,7 @@ class ModelProxy:
     def __init__(self, model, upstream_port=11434, thinking=False):
         self.model, self.upstream_port, self.thinking = model, upstream_port, thinking
         self.server, self.port, self.refused = None, None, []
-        self.requests = {}
+        self.requests, self.open_streams = {}, set()
 
     async def start(self):
         self.server = await asyncio.start_server(self.handle, '127.0.0.1', 0)
@@ -141,9 +141,17 @@ class ModelProxy:
         return self
 
     async def close(self):
+        """Stop at once: closing in-flight upstream streams makes Ollama cancel the
+        generation, so an abandoned agent request cannot hold the single model slot."""
         if self.server:
             self.server.close()
-            await self.server.wait_closed()
+            for stream in list(self.open_streams):
+                stream.close()
+            try:
+                async with asyncio.timeout(5):
+                    await self.server.wait_closed()
+            except TimeoutError:
+                pass
 
     def refuse(self, writer, status, reason):
         self.refused.append(reason)
@@ -153,6 +161,7 @@ class ModelProxy:
 
     async def handle(self, reader, writer):
         upstream = None
+        self.open_streams.add(writer)
         try:
             head = await reader.readuntil(b'\r\n\r\n')
             lines = head.decode('iso-8859-1').split('\r\n')
@@ -190,6 +199,7 @@ class ModelProxy:
             request = '\r\n'.join([f'{method} {target} HTTP/1.1', f'Host: 127.0.0.1:{self.upstream_port}',
                                    *kept, 'Connection: close', '', '']).encode() + body
             up_reader, upstream = await asyncio.open_connection('127.0.0.1', self.upstream_port)
+            self.open_streams.add(upstream)
             upstream.write(request)
             await upstream.drain()
             while chunk := await up_reader.read(65536):
@@ -200,6 +210,7 @@ class ModelProxy:
         finally:
             for stream in (upstream, writer):
                 if stream:
+                    self.open_streams.discard(stream)
                     stream.close()
 
 
@@ -336,14 +347,18 @@ class ExternalAgentJob(ToolLoopJob):
         profile.write_text(sandbox_profile(self.workdir, self.agent_home,
                                            [Path(self.binary).parent, *self.readable], proxy.port))
         started = time.monotonic()
-        process = await asyncio.create_subprocess_exec(
-            '/usr/bin/sandbox-exec', '-f', str(profile), *argv, cwd=self.workdir, env=env,
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            start_new_session=True)
+        # Output goes straight to files: a killed agent's output survives, and no
+        # surviving grandchild can block the host on a pipe.
+        logs = Path(self.log_dir) if self.log_dir else self.agent_home
+        out_path, err_path = logs / f'agent-pass-{index}.stdout', logs / f'agent-pass-{index}.stderr'
+        with open(out_path, 'wb') as out_file, open(err_path, 'wb') as err_file:
+            process = await asyncio.create_subprocess_exec(
+                '/usr/bin/sandbox-exec', '-f', str(profile), *argv, cwd=self.workdir, env=env,
+                stdin=asyncio.subprocess.DEVNULL, stdout=out_file, stderr=err_file, start_new_session=True)
         timed_out = False
         try:
             async with asyncio.timeout(timeout):
-                stdout, stderr = await process.communicate()
+                await process.wait()
         except (TimeoutError, asyncio.CancelledError) as error:
             timed_out = isinstance(error, TimeoutError)
             try:
@@ -355,11 +370,11 @@ class ExternalAgentJob(ToolLoopJob):
                     os.kill(pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass
-            try:  # a surviving grandchild may hold the pipes open; never wait unbounded
+            try:
                 async with asyncio.timeout(15):
-                    stdout, stderr = await process.communicate()
+                    await process.wait()
             except TimeoutError:
-                stdout, stderr = b'', b''
+                pass
             if not timed_out:
                 raise
         finally:
@@ -373,11 +388,9 @@ class ExternalAgentJob(ToolLoopJob):
             except (ProcessLookupError, PermissionError):
                 pass
         elapsed = time.monotonic() - started
-        if self.log_dir:
-            for stream, data in (('stdout', stdout), ('stderr', stderr)):
-                target = Path(self.log_dir) / f'agent-pass-{index}.{stream}'
-                target.write_bytes(data)
-                target.chmod(0o600)
+        stdout, stderr = out_path.read_bytes(), err_path.read_bytes()
+        for target in (out_path, err_path):
+            target.chmod(0o600)
         record = {'pass': index, 'exit_code': process.returncode, 'timed_out': timed_out,
                   'elapsed_s': round(elapsed, 1), 'killed_survivors': len(survivors),
                   'proxy_refused': proxy.refused[:20], 'proxy_requests': dict(proxy.requests),

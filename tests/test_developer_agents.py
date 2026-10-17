@@ -183,6 +183,35 @@ class ModelProxyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bodies[1], {'model': 'pinned', 'reasoning_effort': 'none'})
         self.assertEqual(proxy.refused, ['model', 'route', 'route', 'route'])
 
+    async def test_close_drops_in_flight_streams_promptly(self):
+        dropped = asyncio.Event()
+
+        async def endless(reader, writer):
+            await reader.readuntil(b'\r\n\r\n')
+            await reader.readexactly(int(18))
+            writer.write(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n')
+            try:
+                while True:  # an abandoned generation that would otherwise hold the model slot
+                    writer.write(b'1\r\nx\r\n')
+                    await writer.drain()
+                    await asyncio.sleep(0.05)
+            except (ConnectionError, OSError):
+                dropped.set()
+        server = await asyncio.start_server(endless, '127.0.0.1', 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        proxy = await ModelProxy('pinned', upstream_port=server.sockets[0].getsockname()[1]).start()
+        reader, writer = await asyncio.open_connection('127.0.0.1', proxy.port)
+        writer.write(b'POST /api/chat HTTP/1.1\r\nContent-Length: 18\r\n\r\n{"model":"pinned"}')
+        await writer.drain()
+        await reader.read(64)
+        started = asyncio.get_running_loop().time()
+        await proxy.close()
+        self.assertLess(asyncio.get_running_loop().time() - started, 6)
+        async with asyncio.timeout(5):
+            await dropped.wait()
+        writer.close()
+
 
 if __name__ == '__main__':
     unittest.main()
