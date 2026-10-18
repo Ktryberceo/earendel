@@ -409,6 +409,29 @@ class DeveloperIntentTests(unittest.TestCase):
         self.assertTrue(result['export_desktop'])
         self.assertNotIn('prerequisites_available', result)
 
+    def test_negation_inside_relative_clause_describes_behaviour_not_a_prohibition(self):
+        # Real founder request (2026-10-18): "che non permettoo la modifica" describes what the
+        # defenders do; it was read as "do not modify" and the job never started.
+        text = ('Costruiscimi un piccolo software anti contraffazione di un file in Rust e mettilo sul desktop. '
+                'Realizza anche attackers e defenders e un playground grafico in cui testarlo. io metto un file '
+                "nell interfaccia e da una parte ci sono degli attackers che cercando di modificarlo e dall altro "
+                'dei defenders che non permettoo la modifica')
+        result = self.request(text)
+        self.assertIsNotNone(result)
+        self.assertNotIn('skill_error', result)
+        self.assertEqual(result['runtime'], 'rust')
+        self.assertTrue(result['needs_launch'])
+        self.assertTrue(result['export_desktop'])
+        for text in ("Crea un'app Python che non modifica mai i file originali",
+                     'Build a Rust tool that does not modify the input files'):
+            with self.subTest(text=text):
+                self.assertIsNotNone(self.request(text))
+        # Prohibitions addressed to the assistant still exclude.
+        for text in ('Non creare il progetto Rust, parliamone prima',
+                     'Ho un progetto Rust ma non modificare niente, spiegami solo il codice'):
+            with self.subTest(text=text):
+                self.assertIsNone(self.request(text))
+
     def test_visible_rust_software_is_graphical_without_launch_keywords(self):
         # First real user request that failed: no "avvia/esegui", infinitive "mettere".
         text = ('allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che '
