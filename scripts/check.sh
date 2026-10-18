@@ -29,6 +29,8 @@ pick_node() {
 NODE="$(pick_node)" || { echo "No Node >= 22 found (set EARENDEL_NODE)"; exit 2; }
 export PATH="$(dirname "$NODE"):$PATH"
 export PYTHONDONTWRITEBYTECODE=1
+# No test may call the live model: the chat agent stays off unless a test injects a decision.
+export EARENDEL_AGENT_OFF=1
 FAILED=0
 LOG_DIR="$(mktemp -d)"
 

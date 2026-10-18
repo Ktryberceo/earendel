@@ -10,7 +10,7 @@ import re
 
 from calculator import answer_matches, extract
 from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export
-from developer_intent import developer_request, developer_instruction, DEVELOPER_LIMIT_S
+from developer_intent import developer_request, developer_instruction, route_of, DEVELOPER_LIMIT_S
 from rea_intent import rea_request
 
 EXTRACTION = "extraction"
@@ -53,6 +53,14 @@ PHASE_LABEL = {
     "scaduta": EXPIRED,
     "annullata": CANCELLED,
     "fallita": FAILED,
+    "instradamento": "Arc legge la richiesta e sceglie cosa fare.",
+}
+# A file action streams a whole document before the attachment exists; say so.
+FILE_PHASE_LABEL = {
+    "inoltro": "File: invio la richiesta al modello.",
+    "attesa": "File: il modello scrive il contenuto dell'allegato.",
+    "pensiero": "File: il modello sta ragionando sul contenuto.",
+    "strumento": "File: creo e verifico l'allegato.",
 }
 
 TOOL_REQUEST = re.compile(
@@ -106,10 +114,14 @@ class Decision:
         return self.kind == CALCULATION and bool(self.verified)
 
 
-def choose(text, has_files=False):
-    """One kind for this request. Thinking follows the kind."""
+def choose(text, has_files=False, routed=False):
+    """One kind for this request. Thinking follows the kind.
+
+    routed: the request router already decided this is not a developer job, so
+    the keyword developer rules must not overrule it.
+    """
     body = text or ""
-    if rea_request({'user_message': body}) or developer_request({'user_message': body}):
+    if rea_request({'user_message': body}) or (not routed and developer_request({'user_message': body})):
         return Decision(DEVELOPER)
     found = extract(body)
     embedded = extract(body, embedded=True)
@@ -218,7 +230,7 @@ def apply_request(body):
     rea = rea_request(body)
     developer = rea or developer_request(body)
     contract = None if rea else requested_file(body)
-    decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
+    decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body), routed=route_of(body) is not None)
     options = body.get("options")
     if not isinstance(options, dict):
         options = {}
@@ -310,9 +322,12 @@ def attach_decision(turn, body, now):
     rea = rea_request(body)
     developer = rea or developer_request(body)
     contract = None if rea else requested_file(body)
-    decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body))
+    decision = Decision(DEVELOPER) if developer else Decision(TOOL) if contract else choose(latest_user_text(body), has_files=has_files(body), routed=route_of(body) is not None)
     turn['developer_contract'] = developer
     turn["file_contract"] = contract
+    route = route_of(body)
+    turn["route"] = (route or {}).get("route") or ""
+    turn["route_source"] = (route or {}).get("source") or ""
     turn["kind"] = decision.kind
     turn["think"] = decision.think
     turn["limit_s"] = decision.limit_s
@@ -339,7 +354,9 @@ def progress_of(turn, now):
         "kind": turn.get("kind") or "",
         "phase": phase,
         "outcome": turn.get("outcome") or "",
-        "label": "" if notice else PHASE_LABEL.get(phase, ""),
+        "label": "" if notice else (turn.get("file_contract") and FILE_PHASE_LABEL.get(phase)) or PHASE_LABEL.get(phase, ""),
+        "route": turn.get("route") or "",
+        "route_source": turn.get("route_source") or "",
         "notice": notice,
         "elapsed_ms": max(0, int((now - started) * 1000)),
         "limit_s": int(turn.get("limit_s") or 0),

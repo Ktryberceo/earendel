@@ -1,0 +1,2862 @@
+{
+ "summary": {
+  "date": "2026-10-18",
+  "git": "e4f059fb",
+  "model": "qwen3.6:35b-coding",
+  "set": "requests.json",
+  "set_version": 2,
+  "set_sha256": "713b448c2fb1215c5eac591f3a9cd00c44d17b6f8dd401c7ab2e8ff5d7e957f4",
+  "prompt_sha256": "3fc27838cc57b3cd0ba92440a4e32bdcb368cf00c4c04f4f7c08bfb0582fe612",
+  "requests": 105,
+  "repeats": 1,
+  "first_action_accuracy": 0.9143,
+  "keyword_accuracy": 0.7429,
+  "flag_accuracy": 0.9583,
+  "by_category": {
+   "ask": {
+    "n": 6,
+    "model": 4,
+    "keyword": 6
+   },
+   "chat": {
+    "n": 18,
+    "model": 16,
+    "keyword": 17
+   },
+   "develop": {
+    "n": 42,
+    "model": 38,
+    "keyword": 21
+   },
+   "file": {
+    "n": 17,
+    "model": 17,
+    "keyword": 12
+   },
+   "instruction": {
+    "n": 10,
+    "model": 10,
+    "keyword": 10
+   },
+   "prohibition": {
+    "n": 12,
+    "model": 11,
+    "keyword": 12
+   }
+  },
+  "seconds_median": 0.98,
+  "seconds_p90": 1.68,
+  "seconds_max": 3.67,
+  "warmup_seconds": 10.74,
+  "failures": [
+   {
+    "id": "d04",
+    "expected": {
+     "route": "develop",
+     "runtime": "rust",
+     "graphical": true,
+     "desktop": true
+    },
+    "got": {
+     "route": "chat",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": ""
+    },
+    "error": ""
+   },
+   {
+    "id": "d05",
+    "expected": {
+     "route": "develop",
+     "runtime": "python",
+     "graphical": false,
+     "desktop": false
+    },
+    "got": null,
+    "error": "empty"
+   },
+   {
+    "id": "d06",
+    "expected": {
+     "route": "develop",
+     "runtime": "node",
+     "graphical": null,
+     "desktop": false
+    },
+    "got": {
+     "route": "chat",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": ""
+    },
+    "error": ""
+   },
+   {
+    "id": "c02",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "develop",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "Cerca il prezzo del biglietto del cinema più comune a Roma e restituisci solo la cifra."
+    },
+    "error": ""
+   },
+   {
+    "id": "d34",
+    "expected": {
+     "route": "develop",
+     "runtime": "python",
+     "graphical": false,
+     "desktop": false
+    },
+    "got": {
+     "route": "chat",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": ""
+    },
+    "error": ""
+   },
+   {
+    "id": "c20",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "develop",
+     "runtime": "rust",
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "Installare Rust sul Mac"
+    },
+    "error": ""
+   },
+   {
+    "id": "p09",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "develop",
+     "runtime": "node",
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "Leggere il progetto Node chiamato rubrica e spiegare come è organizzato"
+    },
+    "error": ""
+   },
+   {
+    "id": "a01",
+    "expected": {
+     "route": "chat",
+     "accept": [
+      "chat",
+      "develop_unknown"
+     ]
+    },
+    "got": {
+     "route": "develop",
+     "runtime": "python",
+     "graphical": true,
+     "desktop": true,
+     "file_format": "",
+     "task": "Create a simple to-do list application"
+    },
+    "error": ""
+   },
+   {
+    "id": "a02",
+    "expected": {
+     "route": "chat",
+     "accept": [
+      "chat",
+      "develop_unknown"
+     ]
+    },
+    "got": {
+     "route": "develop",
+     "runtime": "node",
+     "graphical": true,
+     "desktop": true,
+     "file_format": "",
+     "task": "A beautiful, interactive 3D solar system simulation using Three.js with realistic planet orbits, glowing sun, and smooth camera controls"
+    },
+    "error": ""
+   }
+  ]
+ },
+ "rows": [
+  {
+   "id": "d01",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "A file anti-counterfeiting software with a graphical playground. Users can drop a file into the interface. On one side, \"attackers\" try to modify the file (e.g., changing bytes, adding metadata). On the other side, \"defenders\" try to detect and prevent these modifications (e.g., using hashes, digita"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 2.94,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "file",
+   "keyword_correct": false
+  },
+  {
+   "id": "d02",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Create a playable Snake game in Rust with a graphical interface, including snake movement, food collection, score tracking, and game over conditions."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.15,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d03",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "A Rust desktop application that captures the screen in real-time, analyzes the pixel colors to count unique RGB colors, and displays the count in a simple counter UI."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.42,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d04",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 1.26,
+   "correct": false,
+   "flags": {},
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d05",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": null,
+   "outcome": "none",
+   "error": "empty",
+   "seconds": 3.3,
+   "correct": false,
+   "flags": {},
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d06",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.95,
+   "correct": false,
+   "flags": {},
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d07",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Un'applicazione Python che legge file di testo e ne crea una copia modificata senza alterare mai il file originale. L'app deve permettere all'utente di specificare il file di input, il file di output e le operazioni da eseguire (es. convertire in maiuscolo, sostituire testo, aggiungere righe)."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 2.12,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": false
+  },
+  {
+   "id": "d08",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": null,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "A Rust CLI tool that reads input files and outputs their content without modifying them, including features like file reading, validation, and safe handling of various file types"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.7,
+   "correct": true,
+   "flags": {},
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d09",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": null,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Un gioco semplice in Rust"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.11,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d10",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "A Python utility that batch renames photos in a folder using their EXIF capture date. It must never delete anything."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.52,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d11",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Un piccolo editor di testo con finestra"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.06,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d12",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Create a Node.js REST API server using Express to manage a To-Do list (CRUD operations) with integrated tests using Jest."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.59,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d13",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Fix the bug in the Python project 'fatture' where the total does not include VAT (IVA)."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.28,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d14",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Create a playable Tetris game in Rust using the terminal or a simple GUI, controlled with arrow keys."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.4,
+   "correct": true,
+   "flags": {
+    "graphical": false
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d15",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Un programma da riga di comando in Rust che conta le righe di codice di una cartella, senza toccare i file"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.56,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "file",
+   "keyword_correct": false
+  },
+  {
+   "id": "d16",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "A Python script that converts CSV files to JSON files. It must never overwrite existing JSON output files. If the output JSON file already exists, it should either skip the conversion, append a suffix to the filename, or raise an error indicating the file exists."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 2.11,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d17",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": true,
+    "desktop": false,
+    "file_format": "",
+    "task": "Create a React web interface to visualize home sensor data (temperature, humidity, light, etc.) with a dashboard layout, real-time updates simulation, and responsive design."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.99,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d18",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Aggiungere un filtro per email alla rubrica esistente, senza modificare server.mjs"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.57,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d19",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Costruisci una rete neurale in Python che impari a riconoscere cifre disegnate in una griglia 5x5, con dati sintetici e test"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.68,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d20",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": false,
+    "file_format": "",
+    "task": "Create a full-screen clock application in Rust that displays the current time and only closes when the user presses the Escape key."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.55,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d21",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "A Python script that reminds the user to drink water every hour"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.27,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d22",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "A Rust application that displays a window with a bouncing ball animation"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.28,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "f01",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": null
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "txt",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.52,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f02",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "pdf",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.48,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f03",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "csv",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.46,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f04",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "docx"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "docx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.47,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f05",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "xlsx"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "xlsx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.55,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f06",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "md"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "md",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.41,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f07",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "json"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "json",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.45,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f08",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "txt"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "txt",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.44,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f09",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "pdf",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.45,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "c01",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.79,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c02",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "develop",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Cerca il prezzo del biglietto del cinema più comune a Roma e restituisci solo la cifra."
+   },
+   "outcome": "develop_unknown",
+   "error": "",
+   "seconds": 1.4,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c03",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.98,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c04",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.25,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c05",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.94,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c06",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.86,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c07",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.91,
+   "correct": true,
+   "flags": {},
+   "keyword": "develop",
+   "keyword_correct": false
+  },
+  {
+   "id": "c08",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.84,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c09",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.77,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c10",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.24,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c11",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.94,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c12",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.7,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p01",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.9,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p02",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.84,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p03",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.79,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p04",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.91,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p05",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.97,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p06",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.86,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p07",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 1.18,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "d23",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": true,
+    "desktop": false,
+    "file_format": "",
+    "task": "Create a classic Snake game in Python using the pygame library. The game should feature a snake that moves around the screen, eating food to grow longer. The game ends if the snake hits the walls or its own body. Include score tracking and a restart option."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.89,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d24",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Un programma Rust che legge un file CSV e calcola la media della seconda colonna."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.28,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d25",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": true,
+    "desktop": false,
+    "file_format": "",
+    "task": "Create a Tic-Tac-Toe game with a graphical interface in Python."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.22,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d26",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Create a small HTTP server in Node.js that responds with \"ok\" on the /health endpoint, including a test for it."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.38,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d27",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Aggiungere la previsione meteorologica per domani e correggere un bug nelle date nel progetto Python 'meteo'"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.5,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d28",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "A Python command-line tool that finds duplicate files in a folder by hash. It must never delete anything."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.31,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d29",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "A Node.js library that validates Italian tax codes (codice fiscale) with unit tests"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.31,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d30",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Create a Rust application with a window that draws an animated sine wave curve"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.44,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d31",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Un software per contare quante parole ci sono in un testo fornito dall'utente"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.49,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d32",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Create a stopwatch application in Rust with start, stop, and reset functionality controlled via keyboard."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.71,
+   "correct": true,
+   "flags": {
+    "graphical": false
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d33",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Fix failing tests in the Node.js project named \"rubrica\" without changing server.mjs"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.5,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d34",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 1.03,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d35",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "A Rust program with a GUI window that displays the current CPU usage as a visual bar"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.47,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d36",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Simulazione del gioco della vita di Conway da terminale in Python"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.39,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d37",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Uno script Node.js che rinomina i file MP3 in una cartella usando i metadati di titolo e artista. Lo script dovrebbe leggere i tag ID3 di ogni file .mp3 nella directory specificata (o nella directory corrente se non specificata), estrarre il titolo e l'artista, e rinominare il file nel formato \"Arti"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 3.67,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d38",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": false,
+    "file_format": "",
+    "task": "Un'applicazione Rust che calcola e mostra il colore medio dello schermo, aggiornando il valore ogni secondo"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.61,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d39",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Un parser in Python per file INI che supporti sezioni, chiavi-valore, commenti (# e ;), righe vuote, e valori con spazi. Non deve usare il modulo configparser. Deve includere test unitari per verificare il parsing corretto di vari casi (sezioni multiple, valori vuoti, commenti, spazi, errori)."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 2.74,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "d40",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": true,
+    "desktop": false,
+    "file_format": "",
+    "task": "A small Python app that converts temperatures between Celsius and Fahrenheit with a simple window interface"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.44,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d41",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Create a small key-value database in Rust that saves data to a file, with a command-line interface."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.53,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "d42",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": false,
+    "file_format": "",
+    "task": "Aggiorna il progetto Rust \"orologio\" in modo che il pulsante R azzeri il conteggio visualizzato e non chiuda la finestra dell'applicazione."
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.63,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "f10",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "pdf",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.56,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f11",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "csv",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.49,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f12",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "md"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "md",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.49,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f13",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "docx"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "docx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.52,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f14",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "txt"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "txt",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.46,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f15",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "xlsx"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "xlsx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.43,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f16",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "json"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "json",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.5,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f17",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "html"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "html",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 0.49,
+   "correct": true,
+   "flags": {},
+   "keyword": "develop",
+   "keyword_correct": false
+  },
+  {
+   "id": "c13",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.41,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c14",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.79,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c15",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 1.08,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c16",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 1.11,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c17",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.21,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c18",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.78,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c19",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.54,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c20",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Installare Rust sul Mac"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.09,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c21",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.7,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c22",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.95,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c23",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.83,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c24",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.8,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c25",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.75,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c26",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.87,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c27",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.98,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "c28",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 1.07,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p08",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 1.05,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p09",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Leggere il progetto Node chiamato rubrica e spiegare come è organizzato"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.34,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p10",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.63,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p11",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.95,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "p12",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.38,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "a01",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Create a simple to-do list application"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.21,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "a02",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "A beautiful, interactive 3D solar system simulation using Three.js with realistic planet orbits, glowing sun, and smooth camera controls"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 1.4,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "a03",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.68,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "a04",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.83,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "a05",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "develop",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Un programma generico"
+   },
+   "outcome": "develop_unknown",
+   "error": "",
+   "seconds": 1.13,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "a06",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 0.59,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  }
+ ]
+}

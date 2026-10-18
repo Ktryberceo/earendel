@@ -138,7 +138,7 @@ class DeveloperRoutingTests(unittest.TestCase):
         self.assertEqual(diagnostics.clean({'operation': 'developer-secret', 'skill_id': 'developer.other'}), {})
 
     def test_bundle_copy_validation_and_runtime_fingerprints_include_all_developer_modules(self):
-        names = ['developer_intent.py', 'developer_data.py', 'developer_workspace.py', 'developer_jobs.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py',
+        names = ['developer_intent.py', 'chat_agent.py', 'developer_data.py', 'developer_workspace.py', 'developer_jobs.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py',
                  'developer_review_v2.py', 'developer_tools.py', 'developer_settings.py', 'developer_runtime.py', 'developer_projects.py', 'developer_preview.py', 'developer_sessions.py', 'developer_api.py']
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()
         setup = (ROOT / 'scripts/mac-setup.sh').read_text()

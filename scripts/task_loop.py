@@ -24,11 +24,14 @@ import heavy_model
 import literal_input
 import developer_runtime
 import developer_sessions
+import chat_agent
 
 from file_contract import (requested_file, receipts, FILE_FAILURE, file_instruction,
                            SKILL_ID, SKILL_VERSION, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_tool_error,
                            skill_input_error, skill_unavailable, skill_payload_matches)
-from frontend_prototype import FRONTEND_ID
+from frontend_prototype import FRONTEND_ID, frontend_prototype
+from file_contract import text_export
+from rea_intent import rea_request
 
 from reasoning import (
     CANCELLED,
@@ -52,12 +55,14 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', "developer_intent.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_review_v2.py", "developer_tools.py", "developer_settings.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', "developer_intent.py", "chat_agent.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_review_v2.py", "developer_tools.py", "developer_settings.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
 MODULE_PATH = "/earendel/task-loop"
 ACTIVE = {}
+# Requests Arc Light is routing right now; shown as progress like any turn.
+ROUTING = {}
 VERIFICATION = None
 
 
@@ -1530,7 +1535,61 @@ async def persist_skill_rejection(body, headers, detail):
             return False
 
 
+async def saved_branch(body, headers):
+    """The saved ancestors of the native current turn, for the agent's context."""
+    direct = body.get('user_message')
+    chat_id = body.get('chat_id')
+    if not isinstance(direct, dict) or not chat_id or not direct.get('parentId'):
+        return None
+    try:
+        status, _, payload = await exchange('GET', f'/api/v1/chats/{urllib.parse.quote(chat_id, safe="")}',
+                                            headers, None, timeout=3)
+        saved = messages_of(json.loads(payload)) if status == 200 else None
+    except (OSError, ValueError, asyncio.TimeoutError):
+        return None
+    if not isinstance(saved, dict):
+        return None
+    branch, seen, parent = [], set(), direct.get('parentId')
+    while parent and parent not in seen and parent in saved and len(branch) < 12:
+        seen.add(parent)
+        item = saved[parent]
+        branch.append({'role': item.get('role'), 'content': item.get('content') or ''})
+        parent = item.get('parentId')
+    return list(reversed(branch))
+
+
+async def route_entry(raw, headers, trace=None):
+    """Let the chosen model take its first action before anything else reads the request.
+
+    The action travels in the body (chat_agent.ROUTE_KEY). A route sent by the client is
+    discarded. Exact formats (REA, frontend prototype, literal TXT) keep their own parsers.
+    """
+    message_id, _chat_id, body = ids_of(raw)
+    if not isinstance(body, dict):
+        return raw
+    body.pop(chat_agent.ROUTE_KEY, None)
+    # No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
+    if auth_from(headers) and not (rea_request(body) or frontend_prototype(body) or text_export(body)):
+        key = message_id or object()
+        ROUTING[key] = {'kind': 'routing', 'phase': 'instradamento', 'started_at': time.monotonic(),
+                        'limit_s': int(chat_agent.AGENT_TIMEOUT_S)}
+        try:
+            history = None
+            if not any(isinstance(m, dict) and m.get('role') in ('user', 'assistant')
+                       for m in body.get('messages') or []):
+                history = await saved_branch(body, headers)
+            route = await asyncio.to_thread(chat_agent.route_request, body,
+                                            chat_agent.project_mode_requested(headers), history)
+        finally:
+            ROUTING.pop(key, None)
+        if route and trace is not None:
+            trace.emit('route', route=route['route'], route_source=route['source'],
+                       keyword_route=route['keyword'])
+    return json.dumps(body, ensure_ascii=False).encode('utf-8')
+
+
 async def complete_traced(writer, path, headers, raw, trace):
+    raw = await route_entry(raw, headers, trace)
     message_id, chat_id, initial = ids_of(raw)
     if isinstance(initial, dict) and await developer_runtime.dispatch(sys.modules[__name__], writer, initial, headers, trace):
         return
@@ -1865,7 +1924,7 @@ def health_payload(upstream_ok):
         "version": MODULE_VERSION,
         "revision": MODULE_REVISION,
         "diagnostics_storage_errors": diagnostics.STORE.errors,
-        "turns": [progress_of(turn, now) for turn in ACTIVE.values()],
+        "turns": [progress_of(turn, now) for turn in list(ROUTING.values()) + list(ACTIVE.values())],
         "notice": notice,
     }
 

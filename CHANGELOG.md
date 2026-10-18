@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### The chat decides with the model, not with keywords (M1.0)
+
+- Every chat message first goes to the model you selected (Light, Medium or Heavy) with three
+  tools: **start_project** starts the project job, **create_file** creates an attachment,
+  **reply** answers in the chat or asks a short question when the request is unclear. The
+  keyword rules that misread "…defenders che non permettoo la modifica" as "do not modify"
+  no longer decide anything; their opinion is only logged to flag mismatches.
+- New **Progetto** button at the top of the message box: when on, the message always starts
+  the project job.
+- The progress line now sits just above the message box and shows, on every path, what is
+  happening ("Arc legge la richiesta e sceglie cosa fare", file and project phases), the
+  elapsed time, and which path was chosen and by whom.
+- Measured on 105 + 52 requests (`bench/routing/`, `docs/research/m1-0-routing/`).
+- Tests: no test reaches a live model (`EARENDEL_AGENT_OFF` in `scripts/check.sh`).
+
+### Arc Bench runner (M1.1)
+
 - Arc Bench runner (`bench/run.py`): sends a task's request through the developer job the app
   would run (same job class, reviewer, sandbox and time limit), then the task's hidden verifier;
   one JSONL line per run, evidence in `output/bench/<date>/`; serial, refuses uncommitted code.

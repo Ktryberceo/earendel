@@ -1,7 +1,8 @@
+import os
+os.environ.setdefault("EARENDEL_AGENT_OFF", "1")  # never reach a live model from tests
 import asyncio
 import importlib.util
 import json
-import os
 from pathlib import Path
 import signal
 import subprocess

@@ -1,0 +1,299 @@
+{
+ "version": 1,
+ "note": "Prompt tuning only. Never part of the evaluation set; results on it are not reported as accuracy.",
+ "requests": [
+  {
+   "id": "t01",
+   "text": "Come si cucina il risotto ai funghi?",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t02",
+   "text": "Quanti abitanti ha Napoli?",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t03",
+   "text": "Scrivi un breve augurio di compleanno per mia sorella",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t04",
+   "text": "What is a hash map?",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t05",
+   "text": "Consigliami un libro di fantascienza",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t06",
+   "text": "Non toccare niente: dimmi solo cosa pensi dell'idea di un'app per le bollette",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t07",
+   "text": "Fai tu",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  },
+  {
+   "id": "t08",
+   "text": "Scrivimi in Python un gioco dove indovini un numero da 1 a 100",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "t09",
+   "text": "Build a Rust CLI that prints the weekday of a given date",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "t10",
+   "text": "Mi crei un server in Node per caricare foto, con test?",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   }
+  },
+  {
+   "id": "t11",
+   "text": "Aggiungi la modalità scura al progetto node chiamato diario",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   }
+  },
+  {
+   "id": "t12",
+   "text": "Fammi un PDF con la lista invitati: Anna, Luca, Marco",
+   "category": "file",
+   "expected": {
+    "route": "file"
+   }
+  },
+  {
+   "id": "t13",
+   "text": "Crea un file csv con tre città e la loro popolazione",
+   "category": "file",
+   "expected": {
+    "route": "file"
+   }
+  },
+  {
+   "id": "t14",
+   "text": "Spiegami come funziona un compilatore Rust",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t15",
+   "text": "Traduci in francese: buona notte",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t16",
+   "text": "Realizza un'app Rust con una finestra che mostra l'ora",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "t17",
+   "text": "Scrivi un'applicazione Python, solo libreria standard, che gestisce un inventario di magazzino.\n\nRequisiti:\n1. Carica gli articoli da un file JSON.\n2. Permette di aggiungere, togliere e cercare articoli da riga di comando.\n3. Segnala gli articoli sotto la scorta minima.\n4. Test unittest per ogni funzione.\n\nNon usare librerie esterne.",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "t18",
+   "text": "Create a small Rust desktop app that shows a live histogram of the brightness of the screen.\n\nWhy: I want to see at a glance whether my monitor content is too dark.\n\nRequirements:\n1. Sample the screen twice per second.\n2. Draw a 16-bucket histogram in the window.\n3. Press Q to quit.\n4. Unit tests for the bucketing.",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "t19",
+   "text": "Nel progetto Rust chiamato contatore cambia il colore dello sfondo in blu",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "t20",
+   "text": "Correggi il bug nel progetto python chiamato spese: la somma mensile esce sbagliata",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "t21",
+   "text": "Aggiungi i test mancanti al progetto Node chiamato agenda",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   }
+  },
+  {
+   "id": "t22",
+   "text": "script python per fare il backup di una cartella in uno zip con la data nel nome",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "t23",
+   "text": "Make a Node script that pings a list of websites and reports which are down",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   }
+  },
+  {
+   "id": "t24",
+   "text": "Compila ed esegui il gioco Rust che abbiamo fatto e copialo sulla scrivania",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "t25",
+   "text": "Write a Rust library for parsing semantic version strings, with tests; it must not panic on bad input",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "t26",
+   "text": "Cerca online le ultime notizie sul meteo a Torino",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t27",
+   "text": "Come si installa Node.js su macOS?",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t28",
+   "text": "Che differenza c’è tra git merge e git rebase?",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t29",
+   "text": "Guarda il progetto Python chiamato spese e dimmi se il codice ti sembra ordinato, senza cambiarlo",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop"
+    ]
+   }
+  },
+  {
+   "id": "t30",
+   "text": "Scrivi una storia",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   }
+  },
+  {
+   "id": "t31",
+   "text": "Fammi un gioco",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  },
+  {
+   "id": "t32",
+   "text": "Mostrami un esempio di classe in Python",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t33",
+   "text": "Mi esporti in un file Word il riassunto che mi hai scritto?",
+   "category": "file",
+   "expected": {
+    "route": "file"
+   }
+  }
+ ]
+}

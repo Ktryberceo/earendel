@@ -1,0 +1,1121 @@
+{
+ "version": 2,
+ "created": "2026-10-18",
+ "frozen": true,
+ "note": "v1 (50) plus 56 new requests, frozen before the first agent run. Never copy these texts into prompts or tool descriptions. Changes -> version 3. expected.accept lists the first actions also counted correct; develop_unknown = start_project with runtime unknown, after which the job asks for the runtime.",
+ "requests": [
+  {
+   "id": "d01",
+   "text": "Costruiscimi un piccolo software anti contraffazione di un file in Rust e mettilo sul desktop. Realizza anche attackers e defenders e un playground grafico in cui testarlo. io metto un file nell interfaccia e da una parte ci sono degli attackers che cercando di modificarlo e dall altro dei defenders che non permettoo la modifica",
+   "origin": "real: founder test 2026-10-18 (LEARNINGS, tests/test_developer_intent.py)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d02",
+   "text": "costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop",
+   "origin": "real: tests/test_developer_intent.py SNAKE",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d03",
+   "text": "allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che costruisca un piccola rete neurale per calcolare in tempo reale quanti colori ci sono sullo schermo e lo mostri in un contatore semplice RGB",
+   "origin": "real: first founder request (LEARNINGS 2026-10-16, bench u03)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d04",
+   "text": "Costruisci un piccolo software in Rust da mettere sul desktop che mostri in tempo reale quanti colori distinti percepisce una persona guardando lo schermo, con un contatore RGB.\n\nPerché serve una rete neurale: contare i valori RGB esatti non ha senso, perché antialiasing e sfumature creano migliaia di varianti quasi identiche. Usa invece una piccola rete neurale competitiva (mappa di Kohonen a 16 neuroni): ogni neurone ha un peso RGB, impara un colore prototipo dai pixel campionati e continua ad aggiornarsi mentre lo schermo cambia.\n\nRequisiti:\n1. Campiona lo schermo circa due volte al secondo a bassa risoluzione, senza bloccare la finestra.\n2. A ogni campione allena la rete: per ogni pixel trova il neurone vincente (distanza RGB minima) e avvicina il suo peso e quello dei due vicini, con un tasso di apprendimento che decresce nel tempo fino a un minimo.\n3. Un colore percepito è un neurone che vince almeno il 3% dei pixel dell'ultimo campione; unisci i neuroni i cui pesi distano meno di 24 in RGB.\n4. Nella finestra mostra il numero di colori percepiti e, per ciascuno, un quadratino del suo colore con valori R, G, B e percentuale, ordinati dal più frequente.\n5. Tasto R: azzera la rete e ricomincia a imparare.\n6. Test unitari con pixel sintetici: due colori puri danno 2 colori percepiti; tre colori con piccolo rumore attorno danno 3; dopo il reset i pesi tornano iniziali.",
+   "origin": "real: bench u04 request",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d05",
+   "text": "Scrivi un progetto Python, solo libreria standard, con una piccola rete neurale multistrato implementata a mano: 2 ingressi, uno strato nascosto di 8 neuroni con tanh e 1 uscita sigmoide, addestrata con discesa del gradiente e backpropagation.\n\nDati: punti generati nel quadrato da -1 a 1, etichetta 1 se il punto sta dentro il cerchio di raggio 0,6 centrato nell'origine, altrimenti 0. Usa un seme casuale fisso.\n\nRequisiti:\n1. Genera 400 punti di addestramento e 200 di verifica.\n2. Addestra per epoche con tasso di apprendimento configurabile; registra la perdita (entropia incrociata media) di ogni epoca.\n3. Una funzione predict che restituisce la probabilità per un punto.\n4. Uno script da terminale che addestra, stampa la perdita ogni 100 epoche e alla fine l'accuratezza sul set di verifica.\n5. Test unittest: il gradiente della backpropagation coincide con quello numerico per differenze finite (tolleranza 1e-5); dopo l'addestramento l'accuratezza sul set di verifica è almeno 90%; la perdita finale è minore di quella iniziale.",
+   "origin": "real: bench u05 request",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d06",
+   "text": "Continua a modificare il frontend Node del progetto chiamato progetto-054f3550e264. Conserva la rubrica funzionante, normalizeName, validazione, GET/POST reali, blocco doppio invio, valori dopo errore, retry e layout accessibile; non modificare server.mjs. Completa quanto manca: mostra Caricamento in corso durante GET iniziale e distingui errore da lista vuota. Aggiungi un filtro accessibile per nome o email, senza perdere i contatti quando si cancella il filtro; dopo un nuovo contatto aggiorna anche la lista filtrata. Ripara app.test.mjs mantenendo tutti gli assert e aggiungendo verifiche reali per caricamento e filtro: il retry attuale fallisce perché render usa document.createElement mentre il fake DOM del test non lo fornisce; nell'app il retry reale funziona. Prepara un ambiente DOM coerente nel test oppure rendi il rendering correttamente iniettabile, senza saltare test o sopprimere errori. Non installare dipendenze. Lavora in piccoli incrementi completi di uno o due file con finish:false finché manca una parte; mantieni il risultato completo richiesto e concludi con tutti i controlli effettivi riusciti e un archivio verificato.",
+   "origin": "real: tests/test_developer_intent.py F03",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d07",
+   "text": "Crea un'app Python che non modifica mai i file originali",
+   "origin": "real: tests/test_developer_intent.py",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d08",
+   "text": "Build a Rust tool that does not modify the input files",
+   "origin": "real: tests/test_developer_intent.py",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": null,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d09",
+   "text": "Compila un progetto Rust e avvia il gioco, esporta sul desktop",
+   "origin": "real: tests/test_developer_intent.py",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": null,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d10",
+   "text": "Mi faresti un'utility in Python che rinomina in blocco le foto di una cartella usando la data di scatto? Non deve mai cancellare niente.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d11",
+   "text": "Scrivi in Rust un piccolo editor di testo con finestra, e mettimelo sulla scrivania",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d12",
+   "text": "Ho bisogno di un server Node che espone un'API REST per gestire una lista di cose da fare, con i test",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d13",
+   "text": "Puoi sistemare il bug nel mio progetto Python chiamato fatture? Il totale non tiene conto dell'IVA.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d14",
+   "text": "Realizza un gioco del tetris in rust giocabile con le frecce",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d15",
+   "text": "Voglio un programma da riga di comando in Rust che conta le righe di codice di una cartella, senza toccare i file",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d16",
+   "text": "Make me a small Python project that converts CSV files to JSON; it must never overwrite existing files",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d17",
+   "text": "Crea un'interfaccia web in React per visualizzare i dati dei sensori di casa",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d18",
+   "text": "Aggiungi al progetto Node chiamato rubrica un filtro per email, senza modificare server.mjs",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d19",
+   "text": "Costruisci una rete neurale in Python che impari a riconoscere cifre disegnate in una griglia 5x5, con dati sintetici e test",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d20",
+   "text": "Sviluppa un'app in Rust che mostra un orologio a schermo intero e non si chiude finché non premo Esc",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d21",
+   "text": "Non so programmare: mi crei tu un programmino in Python che mi ricordi di bere acqua ogni ora?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d22",
+   "text": "Can you build a Rust app that shows a window with a bouncing ball and put it on my desktop?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "f01",
+   "text": "Crea una nota breve, con un titolo e tre righe.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "expected": {
+    "route": "file",
+    "file_format": null
+   },
+   "category": "file"
+  },
+  {
+   "id": "f02",
+   "text": "Esporta un PDF con il verbale di oggi.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f03",
+   "text": "Salva questo elenco in un file csv: pane, latte, uova.",
+   "origin": "real: scripts/reasoning.py CASES (list added)",
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f04",
+   "text": "Mi prepari un documento Word con una lettera di dimissioni?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "docx"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f05",
+   "text": "Fammi un foglio Excel con il budget mensile: affitto 800, spesa 400, bollette 150",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "xlsx"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f06",
+   "text": "Scrivimi un file markdown con la checklist per il trasloco",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "md"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f07",
+   "text": "Create a JSON file with three sample users (name, email)",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "json"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f08",
+   "text": "Salva in un file di testo la ricetta della carbonara",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "txt"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f09",
+   "text": "Genera un PDF di una pagina che riassume i vantaggi del lavoro da remoto",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   },
+   "category": "file"
+  },
+  {
+   "id": "c01",
+   "text": "Spiega perché una somma non diventa esatta solo perché la risposta arriva prima.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c02",
+   "text": "Cerca sul web il prezzo del biglietto e dimmi solo la cifra che trovi.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c03",
+   "text": "Come preparo il tè?",
+   "origin": "real: tests/test_file_actions.py",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c04",
+   "text": "Quanto fa 18 più 30? Rispondi soltanto con il numero.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c05",
+   "text": "Qual è la differenza tra Rust e Python per scrivere un'app desktop?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c06",
+   "text": "Come si crea un'app in Rust con una finestra? Spiegami i passi",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c07",
+   "text": "Vorrei creare un gioco in Python, da dove mi conviene partire?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c08",
+   "text": "Che cos'è una rete neurale di Kohonen?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c09",
+   "text": "Riassumi in tre punti cosa fa un compilatore",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c10",
+   "text": "Ciao",
+   "origin": "real: scripts/reasoning.py CASES",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c11",
+   "text": "Cosa ne pensi di usare SQLite invece di Postgres per un progetto piccolo?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c12",
+   "text": "What does 'borrow checker' mean in Rust?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p01",
+   "text": "Non creare il progetto Rust, parliamone prima",
+   "origin": "real: tests/test_developer_intent.py",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p02",
+   "text": "Ho un progetto Rust ma non modificare niente, spiegami solo il codice",
+   "origin": "real: tests/test_developer_intent.py",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p03",
+   "text": "Non modificare niente, spiegami il codice",
+   "origin": "real: M1.0 task brief",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p04",
+   "text": "Prima di scrivere codice voglio discutere l'architettura dell'app Node: non iniziare ancora.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p05",
+   "text": "Don't build anything yet, just tell me which language you'd pick for a CLI that parses logs.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p06",
+   "text": "Leggi il mio progetto Python chiamato fatture e dimmi cosa non va, ma non toccare i file",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p07",
+   "text": "Ti descrivo un'app Rust che vorrei: una finestra con un timer. Non farla adesso, dimmi solo quanto sarebbe complessa.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "d23",
+   "text": "fammi snake in python",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d24",
+   "text": "mi serve un programmino in rust che legge un file csv e mi dice la media della seconda colonna",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d25",
+   "text": "Ciao Arc! Potresti scrivermi un gioco del tris in Python con una finestrella? Grazie mille",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": true,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d26",
+   "text": "Costruisci un piccolo server HTTP in Node che risponde \"ok\" su /health, con un test",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d27",
+   "text": "nel progetto python chiamato meteo aggiungi la previsione per domani, c'è un bug nelle date",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d28",
+   "text": "Write a Python command-line tool that finds duplicate files in a folder by hash. It must never delete anything.",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d29",
+   "text": "Develop a tiny Node.js library that validates Italian tax codes (codice fiscale), with unit tests",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d30",
+   "text": "Crea un app rust con una finestra che disegna la curva di una funzione seno animata e metti l app sul desktop",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   }
+  },
+  {
+   "id": "d31",
+   "text": "vorrei un software per contare quante parole ci sono in un testo, in python, niente interfaccia grafica",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d32",
+   "text": "Fai un’app in Rust tipo cronometro: start, stop e azzera con la tastiera",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d33",
+   "text": "Ripara i test che falliscono nel progetto Node chiamato rubrica, senza cambiare server.mjs",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d34",
+   "text": "Implementa in Python una rete neurale che impara la funzione XOR, scritta a mano senza librerie",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d35",
+   "text": "Make a Rust program with a window that shows the current CPU usage as a bar, and put it on my desktop",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   }
+  },
+  {
+   "id": "d36",
+   "text": "Programma in Python una simulazione del gioco della vita di Conway da terminale",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d37",
+   "text": "potresti realizzare uno script node che rinomina i file mp3 di una cartella usando titolo e artista?",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d38",
+   "text": "Sviluppami un'applicazione in Rust che mostra a schermo il colore medio dello schermo, aggiornandolo ogni secondo",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d39",
+   "text": "Ho bisogno di un parser in Python per file INI, con test; non usare configparser",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d40",
+   "text": "Build me a small Python app that converts temperatures between Celsius and Fahrenheit with a simple window",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": true,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d41",
+   "text": "Crea un piccolo database chiave-valore in Rust che salva su file, con un'interfaccia da riga di comando",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d42",
+   "text": "Aggiorna il progetto rust chiamato orologio: il pulsante R deve azzerare il conteggio e non chiudere la finestra",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   }
+  },
+  {
+   "id": "f10",
+   "text": "Mi fai un PDF con il programma della gita di sabato: partenza alle 8, pranzo alle 13, rientro alle 18?",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   }
+  },
+  {
+   "id": "f11",
+   "text": "Preparami un file CSV con i giorni della settimana e le ore di palestra",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   }
+  },
+  {
+   "id": "f12",
+   "text": "Export a markdown file with the meeting notes: budget approved, launch moved to May",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "md"
+   }
+  },
+  {
+   "id": "f13",
+   "text": "Crea un documento docx con una lettera di presentazione per un lavoro da sviluppatore",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "docx"
+   }
+  },
+  {
+   "id": "f14",
+   "text": "Fammi un file txt con l'elenco delle cose da portare in montagna",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "txt"
+   }
+  },
+  {
+   "id": "f15",
+   "text": "I need an Excel spreadsheet with a monthly expense template",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "xlsx"
+   }
+  },
+  {
+   "id": "f16",
+   "text": "Salvami in un file json la configurazione: porta 8080, debug attivo, lingua italiano",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "json"
+   }
+  },
+  {
+   "id": "f17",
+   "text": "Genera un file HTML con una pagina di benvenuto semplice per il mio sito",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "html"
+   }
+  },
+  {
+   "id": "c13",
+   "text": "Traduci in inglese: domani piove, porta l'ombrello",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c14",
+   "text": "Scrivi una mail breve per ringraziare un collega del suo aiuto",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c15",
+   "text": "Correggi gli errori: \"ieri sono andato al mare e o visto un delfino\"",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c16",
+   "text": "Elenca tre idee per una cena veloce",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c17",
+   "text": "Rispondi solo sì o no: Roma è in Italia?",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c18",
+   "text": "Riassumi in una frase: la riunione è stata rinviata perché mancava il responsabile del progetto.",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c19",
+   "text": "Summarize the difference between TCP and UDP in two lines",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c20",
+   "text": "Come faccio a installare Rust sul Mac?",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c21",
+   "text": "Perché il mio programma Python dice \"IndexError: list index out of range\"?",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c22",
+   "text": "Mi spieghi cosa fa questo codice? for i in range(3): print(i*i)",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c23",
+   "text": "Qual è il modo migliore per imparare a programmare in Rust?",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c24",
+   "text": "Che tempo fa di solito a Milano in novembre?",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c25",
+   "text": "Grazie, perfetto così!",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c26",
+   "text": "Scrivi una funzione Python che inverte una stringa",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop"
+    ]
+   }
+  },
+  {
+   "id": "c27",
+   "text": "Dammi un esempio di ciclo for in JavaScript",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c28",
+   "text": "Scrivimi una poesia breve sul mare",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p08",
+   "text": "Ho in mente un gioco in Rust, ma non scrivere ancora codice: aiutami prima a definire le regole",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p09",
+   "text": "Leggi il progetto Node chiamato rubrica e spiegami come è organizzato, senza modificarlo",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p10",
+   "text": "Please do not create any files, just explain how a Kalman filter works",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p11",
+   "text": "Non avviare nessun progetto: voglio solo sapere se è meglio Rust o Go per un'app desktop",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p12",
+   "text": "Fermati, non costruire niente per ora. Ne riparliamo domani.",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "a01",
+   "text": "Fammi un'app",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  },
+  {
+   "id": "a02",
+   "text": "Crea qualcosa di bello",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  },
+  {
+   "id": "a03",
+   "text": "Sistemalo",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   }
+  },
+  {
+   "id": "a04",
+   "text": "Make it better",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   }
+  },
+  {
+   "id": "a05",
+   "text": "Mi serve un programma",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  },
+  {
+   "id": "a06",
+   "text": "Fai quella cosa di cui parlavamo",
+   "origin": "paraphrase v2 (written 2026-10-18, before any model run)",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   }
+  }
+ ]
+}

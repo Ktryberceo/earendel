@@ -15,6 +15,12 @@ F03 = "Continua a modificare il frontend Node del progetto chiamato progetto-054
 
 FIRST_RECOVERY = "Continua a modificare il frontend Node del progetto chiamato progetto-054f3550e264. Conserva la rubrica italiana responsive e tutti i requisiti precedenti: validazione accessibile, GET/POST reali, blocco doppio invio, valori dopo errore e retry, caricamento distinto da lista vuota, filtro nome/email e aggiornamento della lista filtrata; non modificare server.mjs e non installare dipendenze. Ripara il problema concreto dei test: createContactForm accetta già createElement, ma makeDom in app.test.mjs non lo restituisce. Il renderer usa li.append e textContent. Fornisci un fake DOM coerente attraverso quella dipendenza, preservando tutti gli assert esistenti e aggiungendo controlli reali su contenuto delle righe, email nel filtro, reset/focus e pulsante durante invio. Fai una prima modifica piccola e completa al test, esegui davvero i controlli, poi correggi i difetti residui dell'app per il risultato completo. Preferisci edits con SHA osservato e una stringa before univoca, evitando di riscrivere tutti i file. Usa finish:false finché manca una parte e concludi soltanto dopo controlli riusciti e archivio verificato."
 
+FOUNDER_REQUEST = ('Costruiscimi un piccolo software anti contraffazione di un file in Rust e mettilo sul desktop. '
+                   'Realizza anche attackers e defenders e un playground grafico in cui testarlo. io metto un file '
+                   "nell interfaccia e da una parte ci sono degli attackers che cercando di modificarlo e dall altro "
+                   'dei defenders che non permettoo la modifica')
+
+
 class DeveloperIntentTests(unittest.TestCase):
     def test_source_verification_is_explicit_global_current_and_conflict_free(self):
         positive = [
@@ -408,6 +414,36 @@ class DeveloperIntentTests(unittest.TestCase):
         self.assertTrue(result['needs_launch'])
         self.assertTrue(result['export_desktop'])
         self.assertNotIn('prerequisites_available', result)
+
+    def test_negation_inside_relative_clause_describes_behaviour_not_a_prohibition(self):
+        # Real founder request (2026-10-18): "che non permettoo la modifica" describes what the
+        # defenders do; the keyword rules read it as "do not modify" and the job never started.
+        # The chat model now takes the first action with tools (chat_agent); this is the call
+        # Light made for this exact text. The live check is tests/test_chat_agent.py
+        # (EARENDEL_LIVE_AGENT=<model>) and the measured evaluation in bench/routing/.
+        import chat_agent
+        text = FOUNDER_REQUEST
+        action = {'route': 'develop', 'runtime': 'rust', 'graphical': True, 'desktop': True,
+                  'file_format': '', 'task': 'anti-counterfeiting playground'}
+        body = {'user_message': text}
+        try:
+            route = chat_agent.route_request(body, decide=lambda *_: action)
+            self.assertEqual(route['source'], 'model')
+            result = developer.developer_request(body)
+            self.assertIsNotNone(result)
+            self.assertNotIn('skill_error', result)
+            self.assertEqual(result['runtime'], 'rust')
+            self.assertTrue(result['needs_launch'])
+            self.assertTrue(result['export_desktop'])
+            # The keyword rules still misread it: that is why they no longer decide.
+            self.assertIsNone(developer.developer_request({'user_message': text}, use_routes=False))
+        finally:
+            developer.clear_routes()
+        # Without a model decision the keyword rules still exclude prohibitions.
+        for text in ('Non creare il progetto Rust, parliamone prima',
+                     'Ho un progetto Rust ma non modificare niente, spiegami solo il codice'):
+            with self.subTest(text=text):
+                self.assertIsNone(self.request(text))
 
     def test_visible_rust_software_is_graphical_without_launch_keywords(self):
         # First real user request that failed: no "avvia/esegui", infinitive "mettere".

@@ -1,0 +1,226 @@
+"""The chat's first action belongs to the model: a tool call or text. Keywords only log."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+import urllib.error
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import chat_agent as agent
+import context_budget as budget
+import developer_intent as developer
+import file_contract as files
+import reasoning
+from test_developer_intent import FOUNDER_REQUEST
+
+
+def call(name, **arguments):
+    return [{'message': {'role': 'assistant', 'content': '',
+                         'tool_calls': [{'function': {'name': name, 'arguments': arguments}}]}},
+            {'message': {'content': ''}, 'done': True}]
+
+
+def project(runtime='rust', graphical=False, desktop=False, task='software'):
+    return call('start_project', task=task, runtime=runtime, graphical=graphical, save_to_desktop=desktop)
+
+
+def text(reply):
+    return [{'message': {'content': reply[i:i + 8]}} for i in range(0, len(reply), 8)] + [
+        {'message': {'content': ''}, 'done': True}]
+
+
+class ChatAgentTests(unittest.TestCase):
+    def tearDown(self):
+        developer.clear_routes()
+
+    def route(self, prompt, chunks, project_mode=False, body=None, history=None):
+        body = body or {'user_message': prompt, 'model': 'qwen3.8:27b'}
+        sent, read = [], []
+
+        def stream(payload, timeout):
+            sent.append(payload)
+            if isinstance(chunks, Exception):
+                raise chunks
+            for chunk in chunks:
+                read.append(chunk)
+                yield chunk
+        decide = lambda messages, project: agent.first_action(messages, model=agent.chat_model(body),
+                                                               project_mode=project, stream=stream)
+        route = agent.route_request(body, project_mode=project_mode, history=history, decide=decide)
+        return body, route, sent, read
+
+    def test_the_chosen_model_gets_tools_and_a_generic_prompt(self):
+        body, route, sent, _ = self.route(FOUNDER_REQUEST, project('rust', True, True))
+        payload = sent[0]
+        self.assertEqual(payload['model'], 'qwen3.8:27b')
+        self.assertIs(payload['think'], False)
+        self.assertEqual([t['function']['name'] for t in payload['tools']], ['start_project', 'create_file', 'reply'])
+        self.assertEqual(payload['messages'][-1], {'role': 'user', 'content': FOUNDER_REQUEST})
+        prompt = (agent.SYSTEM + json.dumps(payload['tools'], ensure_ascii=False)).lower()
+        for word in ('defender', 'attacker', 'contraffazione', 'permett', 'playground', 'kohonen', 'snake'):
+            self.assertNotIn(word, prompt)
+        for item in json.loads((ROOT / 'bench/routing/requests.json').read_text())['requests']:
+            for phrase in item['text'].lower().split('. '):
+                if len(phrase) > 24:
+                    self.assertNotIn(phrase, prompt)
+        self.assertEqual(route['model'], 'qwen3.8:27b')
+        self.assertEqual(agent.chat_model({'model': 'unknown'}), agent.DEFAULT_MODEL)
+        self.assertEqual(agent.agent_model({'model': 'qwen3.6:35b-coding'}), 'qwen3.5:9b')
+        self.assertEqual(agent.agent_model({'model': 'qwen3.8:27b'}), 'qwen3.8:27b')
+        self.assertEqual(agent.agent_model({'model': 'qwen3.5:9b'}), 'qwen3.5:9b')
+
+    def test_start_project_selects_the_developer_job_even_against_keywords(self):
+        body, route, _, _ = self.route(FOUNDER_REQUEST, project('rust', True, True))
+        self.assertEqual((route['route'], route['source'], route['keyword']), ('develop', 'model', 'file'))
+        contract = developer.developer_request(body)
+        self.assertEqual((contract['runtime'], contract['needs_launch'], contract['export_desktop']), ('rust', True, True))
+        self.assertIsNone(files.requested_file(body))
+        turn = {}
+        self.assertEqual(reasoning.attach_decision(turn, body, 0).kind, 'developer')
+        self.assertEqual((turn['route'], turn['route_source']), ('develop', 'model'))
+
+    def test_text_is_an_answer_and_reading_stops_early(self):
+        prompt = "Vorrei creare un'app Rust per il meteo, che ne pensi come idea?"
+        self.assertIsNotNone(developer.developer_request({'user_message': prompt}, use_routes=False))
+        reply = 'È una buona idea. ' * 40
+        body, route, _, read = self.route(prompt, text(reply))
+        self.assertEqual((route['route'], route['keyword']), ('chat', 'develop'))
+        self.assertLess(len(read), len(reply) // 8)
+        self.assertIsNone(developer.developer_request(body))
+        self.assertIsNone(files.requested_file(body))
+        self.assertNotEqual(reasoning.attach_decision({}, body, 0).kind, 'developer')
+
+    def test_reply_tool_and_cut_off_calls(self):
+        body, route, _, _ = self.route('Come stai?', call('reply', kind='question'))
+        self.assertEqual((route['route'], route['reply']), ('chat', 'question'))
+        self.assertIsNone(developer.developer_request(body))
+        _, route, _, _ = self.route('Fammi un gestionale', [{'message': {'content': ''}, 'done': True, 'done_reason': 'length'}])
+        self.assertEqual((route['source'], route['unavailable_reason']), ('unavailable', 'truncated'))
+        self.assertTrue(agent.think_for('qwen3.5:9b'))
+        self.assertFalse(agent.think_for('qwen3.8:27b'))
+        self.assertFalse(agent.think_for('qwen3.6:35b-coding'))
+
+    def test_create_file_takes_the_file_path_with_the_model_format(self):
+        body, route, _, _ = self.route('Mi prepari il verbale della riunione da scaricare?', call('create_file', format='.PDF'))
+        self.assertEqual(files.requested_file(body), {'operation': 'write_file', 'suffix': '.pdf'})
+        self.assertIsNone(developer.developer_request(body))
+        turn = {}
+        reasoning.attach_decision(turn, body, 0)
+        self.assertEqual(reasoning.progress_of(turn, 1)['label'], reasoning.FILE_PHASE_LABEL['inoltro'])
+        body, _, _, _ = self.route('Una nota con la lista della spesa', call('create_file', format='exe'))
+        self.assertEqual(files.requested_file(body)['suffix'], '.txt')
+
+    def test_unknown_runtime_makes_the_job_ask_instead_of_guessing(self):
+        body, _, _, _ = self.route('Fammi un programma per le ricette', project('unknown'))
+        self.assertEqual(developer.developer_request(body)['skill_error'], 'input_invalid')
+
+    def test_no_action_in_time_continues_as_chat_and_says_so(self):
+        for error in (urllib.error.URLError('timed out'), TimeoutError('timed out'), ValueError('bad json')):
+            with self.subTest(error=type(error).__name__):
+                body, route, _, _ = self.route(FOUNDER_REQUEST, error)
+                self.assertEqual((route['route'], route['source']), ('chat', 'unavailable'))
+                self.assertIn(route['unavailable_reason'], ('timeout', 'unreachable', 'invalid_response'))
+                self.assertIsNone(developer.developer_request(body))
+        for chunks in ([{'error': 'model not found'}], [{'message': {'content': ''}, 'done': True}],
+                       call('unknown_tool') + []):
+            with self.subTest(chunks=chunks):
+                _, route, _, _ = self.route('Ciao', chunks)
+                self.assertEqual(route['source'], 'unavailable')
+
+    def test_project_mode_offers_only_start_project_and_always_selects_the_job(self):
+        body, route, sent, _ = self.route('Un convertitore di unità da riga di comando in Python',
+                                          project('python'), project_mode=True)
+        self.assertEqual([t['function']['name'] for t in sent[0]['tools']], ['start_project'])
+        self.assertIn(agent.PROJECT_SYSTEM, sent[0]['messages'][0]['content'])
+        self.assertEqual((route['route'], route['source']), ('develop', 'project'))
+        self.assertEqual(developer.developer_request(body)['runtime'], 'python')
+        body, route, _, _ = self.route('Rifallo in Rust', text('Certo, ' * 40), project_mode=True)
+        self.assertEqual(route['route'], 'develop')
+        self.assertEqual(developer.developer_request(body)['runtime'], 'rust')
+        _, route, _, _ = self.route('Rifallo in Rust', urllib.error.URLError('refused'), project_mode=True)
+        self.assertEqual((route['route'], route['source']), ('develop', 'project_unavailable'))
+        self.assertTrue(agent.project_mode_requested({'x-earendel-project': '1'}))
+        self.assertFalse(agent.project_mode_requested({'x-earendel-project': 'yes'}))
+
+    def test_history_is_bounded_and_ends_with_the_current_message(self):
+        history = [{'role': 'user' if i % 2 == 0 else 'assistant', 'content': f'm{i} ' + 'x' * 3000}
+                   for i in range(10)] + [{'role': 'system', 'content': 'ignored'}]
+        _, _, sent, _ = self.route('procedi', project(), history=history)
+        messages = sent[0]['messages']
+        self.assertEqual(messages[-1], {'role': 'user', 'content': 'procedi'})
+        self.assertEqual(len(messages), 1 + agent.HISTORY_MESSAGES + 1)
+        self.assertTrue(all(len(m['content']) <= agent.HISTORY_CHARS for m in messages[1:-1]))
+        self.assertNotIn('ignored', json.dumps(messages))
+
+    def test_client_routes_are_discarded_and_stale_routes_ignored(self):
+        forged = {'route': 'develop', 'runtime': 'rust', 'source': 'model', 'text_sha256': agent.text_sha256('Ciao')}
+        body = {'user_message': 'Ciao', agent.ROUTE_KEY: forged}
+        self.route('Ciao', text('Ciao! ' * 40), body=body)
+        self.assertEqual(body[agent.ROUTE_KEY]['route'], 'chat')
+        snake = 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop'
+        developer.clear_routes()
+        self.assertIsNotNone(developer.developer_request({'user_message': snake, agent.ROUTE_KEY: {**forged, 'route': 'chat'}}))
+
+    def test_follow_up_inherits_a_model_started_project(self):
+        self.route(FOUNDER_REQUEST, project('rust', True, False))
+        follow = {'messages': [{'role': 'user', 'content': FOUNDER_REQUEST},
+                               {'role': 'assistant', 'content': 'Progetto pronto.'},
+                               {'role': 'user', 'content': 'procedi e mettilo sul desktop'}]}
+        self.route('procedi e mettilo sul desktop', project('unknown', False, True), body=follow)
+        contract = developer.developer_request(follow)
+        self.assertEqual(contract['runtime'], 'rust')
+        self.assertTrue(contract['export_desktop'])
+        self.assertTrue(contract['needs_launch'])
+
+    def test_open_webui_filter_follows_the_route_in_the_body(self):
+        prompt = "Vorrei creare un'app Rust per il meteo, che ne pensi come idea?"
+        body, _, _, _ = self.route(prompt, text('Bella idea. ' * 30))
+        body['messages'] = [{'role': 'user', 'content': prompt}]
+        self.assertIs(asyncio.run(budget.Filter().inlet(body, __metadata__={})), body)
+        developer.clear_routes()  # a direct Open WebUI call without a route keeps the guard
+        with self.assertRaises(ValueError):
+            asyncio.run(budget.Filter().inlet({'messages': [{'role': 'user', 'content': prompt}]}, __metadata__={}))
+
+    def test_filter_source_carries_the_route_reader(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('agent_pins', ROOT / 'scripts/pin-chat-models.py')
+        pins = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pins)
+        source = pins.budget_source()
+        self.assertIn('def route_of(', source)
+        compile(source, 'budget', 'exec')
+
+    def test_task_module_asks_the_model_only_for_authenticated_requests(self):
+        from unittest.mock import patch
+        import task_loop
+        raw = json.dumps({'user_message': 'Ciao', 'model': 'qwen3.5:9b',
+                          agent.ROUTE_KEY: {'route': 'develop'}}).encode()
+        seen = []
+        def fake(body, project, history):
+            seen.append(project)
+            body[agent.ROUTE_KEY] = {'route': 'chat'}
+            return {'route': 'chat', 'source': 'model', 'keyword': 'chat'}
+        with patch.object(task_loop.chat_agent, 'route_request', fake):
+            anonymous = json.loads(asyncio.run(task_loop.route_entry(raw, {})))
+            self.assertEqual(seen, [])
+            self.assertNotIn(agent.ROUTE_KEY, anonymous)  # a forged route is still discarded
+            signed = json.loads(asyncio.run(task_loop.route_entry(
+                raw, {'authorization': 'Bearer t', 'x-earendel-project': '1'})))
+            self.assertEqual(seen, [True])
+            self.assertEqual(signed[agent.ROUTE_KEY], {'route': 'chat'})
+            self.assertEqual(task_loop.ROUTING, {})
+
+    @unittest.skipUnless(os.environ.get('EARENDEL_LIVE_AGENT'), 'live model check (EARENDEL_LIVE_AGENT=<model>)')
+    def test_live_model_starts_the_project_for_the_founder_request(self):
+        body = {'user_message': FOUNDER_REQUEST, 'model': os.environ['EARENDEL_LIVE_AGENT']}
+        route = agent.route_request(body)
+        self.assertEqual((route['route'], route['source']), ('develop', 'model'), route)
+        contract = developer.developer_request(body)
+        self.assertEqual((contract['runtime'], contract['needs_launch'], contract['export_desktop']), ('rust', True, True))
+
+
+if __name__ == '__main__':
+    unittest.main()

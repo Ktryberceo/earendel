@@ -1,0 +1,263 @@
+"""The chat's first action is the model's: it calls a tool or it answers.
+
+No selector stands in front of the model. The model the person chose (Light, Medium or
+Heavy) reads the recent conversation with two tools available through Ollama tool calling:
+
+- ``start_project`` starts the existing developer job (tool loop, build, tests, review);
+- ``create_file`` takes the existing file-action path (one attachment in the chat).
+
+Text instead of a tool call means "answer in the chat" (a reply, an explanation, or a
+question back when the request is unclear); the turn then continues on the normal chat
+path, which also brings attachments, web search and memory. The task module asks once
+per turn, before anything else reads the request, and carries the result in the body as
+``earendel_route`` so the developer runtime, the file path, the reasoning choice and the
+Open WebUI filter follow the same decision. A client-supplied route is discarded first.
+
+The "Progetto" button is an explicit override: only ``start_project`` is offered.
+
+Keyword rules (developer_intent, file_contract) decide nothing here. Their opinion is
+kept only to flag a likely mismatch in the diagnostics.
+"""
+import hashlib
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+
+import developer_intent
+
+OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
+DEFAULT_MODEL = 'qwen3.5:9b'
+CHAT_MODELS = ('qwen3.5:9b', 'qwen3.8:27b', 'qwen3.6:35b-coding')
+# The whole first action, model load included, must fit here; past it the turn goes to
+# the chat path (docs/research/m1-0-routing/README.md has the measured times).
+AGENT_TIMEOUT_S = float(os.environ.get('EARENDEL_AGENT_TIMEOUT_S', '90'))
+# Text longer than this without a tool call is an answer: stop and let the chat path write it.
+ANSWER_CHARS = 160
+OUTPUT_TOKENS = 600
+# Light is fast enough to reason first and gains most from it (tuning 28→32 of 33);
+# Heavy's reasoning outruns the output cap and Medium is too slow for it.
+THINK_MODELS = ('qwen3.5:9b',)
+HISTORY_MESSAGES = 6
+HISTORY_CHARS = 1500
+ROUTE_KEY = 'earendel_route'
+PROJECT_HEADER = 'x-earendel-project'
+RUNTIMES = ('rust', 'python', 'node')
+FILE_FORMATS = ('pdf', 'csv', 'txt', 'md', 'json', 'html', 'docx', 'xlsx', 'py', 'js', 'ts', 'css',
+                'xml', 'yaml', 'yml', 'sh', 'swift', 'rs')
+
+SYSTEM = (
+    'You are Arc, an assistant running locally on the user\'s Mac. Choose your first action '
+    'for the user\'s latest message by calling exactly one tool:\n'
+    '- start_project: the user asks for software to be built, changed or fixed (an app, '
+    'program, tool, game, service, library or script, new or an existing project);\n'
+    '- create_file: the user explicitly asks for a file (a document, spreadsheet, PDF, CSV '
+    'or similar to keep or download);\n'
+    '- reply: everything else, answered in the chat: questions, explanations, how-to, advice, '
+    'discussion, searches, translations, texts written in the chat (messages, stories, poems), '
+    'code examples shown in the chat; also when the user '
+    'tells you not to create or change anything yet, and when the request is too unclear to act '
+    'on (then ask one short question).\n'
+    'What the requested software must or must not do belongs to its specification; it is not '
+    'an instruction to you.'
+)
+PROJECT_SYSTEM = ('The user switched on project mode: this message is a software project. '
+                  'Call start_project.')
+START_PROJECT = {'type': 'function', 'function': {
+    'name': 'start_project',
+    'description': 'Start the local project job when the user asks for software to be built, '
+                   'changed or fixed: it writes, builds and tests the code in a controlled workspace. '
+                   'Not for code examples or explanations shown in the chat.',
+    'parameters': {'type': 'object', 'properties': {
+        'task': {'type': 'string', 'description': 'The software to build or change, in at most 15 words.'},
+        'runtime': {'type': 'string', 'enum': ['rust', 'python', 'node', 'unknown'],
+                    'description': 'Language the user named or clearly implied (node for '
+                                   'JavaScript/TypeScript); unknown otherwise.'},
+        'graphical': {'type': 'boolean', 'description': 'The software shows a window or visual interface.'},
+        'save_to_desktop': {'type': 'boolean', 'description': 'The user wants the result on the Desktop.'},
+    }, 'required': ['task', 'runtime', 'graphical', 'save_to_desktop']}}}
+REPLY = {'type': 'function', 'function': {
+    'name': 'reply',
+    'description': 'Answer in the chat, or ask one short question when the request is unclear.',
+    'parameters': {'type': 'object', 'properties': {
+        'kind': {'type': 'string', 'enum': ['answer', 'question']},
+    }, 'required': ['kind']}}}
+CREATE_FILE = {'type': 'function', 'function': {
+    'name': 'create_file',
+    'description': 'Create one document or data file as a chat attachment, only when the user asks for a file.',
+    'parameters': {'type': 'object', 'properties': {
+        'format': {'type': 'string', 'description': 'File extension, for example pdf, docx, xlsx, csv, md, txt, json.'},
+    }, 'required': ['format']}}}
+
+
+class AgentUnavailable(Exception):
+    """No first action from the model; the reason is a short fixed code."""
+
+
+def text_sha256(text):
+    return hashlib.sha256((text or '').encode('utf-8')).hexdigest()
+
+
+def _stream(payload, timeout):
+    """Yield Ollama stream chunks; the caller may stop early."""
+    request = urllib.request.Request(OLLAMA_URL + '/api/chat', data=json.dumps(payload).encode('utf-8'),
+                                     headers={'Content-Type': 'application/json'}, method='POST')
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        for line in response:
+            line = line.strip()
+            if line:
+                yield json.loads(line.decode('utf-8'))
+
+
+def _action_from_call(call):
+    function = (call or {}).get('function') or {}
+    arguments = function.get('arguments')
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            arguments = {}
+    arguments = arguments if isinstance(arguments, dict) else {}
+    if function.get('name') == 'start_project':
+        runtime = arguments.get('runtime')
+        return {'route': 'develop', 'runtime': runtime if runtime in RUNTIMES else None,
+                'graphical': arguments.get('graphical') is True,
+                'desktop': arguments.get('save_to_desktop') is True,
+                'file_format': '', 'task': str(arguments.get('task') or '')[:300]}
+    if function.get('name') == 'reply':
+        return {'route': 'chat', 'runtime': None, 'graphical': False, 'desktop': False,
+                'file_format': '', 'task': '', 'reply': 'question' if arguments.get('kind') == 'question' else 'answer'}
+    if function.get('name') == 'create_file':
+        fmt = str(arguments.get('format') or '').lower().strip().lstrip('.')
+        return {'route': 'file', 'runtime': None, 'graphical': False, 'desktop': False,
+                'file_format': fmt if fmt in FILE_FORMATS else '', 'task': ''}
+    return None
+
+
+def think_for(model):
+    """Thinking before the first action, where the model is fast enough to afford it."""
+    return model in THINK_MODELS
+
+
+def first_action(messages, model=DEFAULT_MODEL, project_mode=False, timeout=AGENT_TIMEOUT_S, stream=_stream):
+    """The model's first action for this conversation. Raises AgentUnavailable."""
+    system = SYSTEM + ('\n' + PROJECT_SYSTEM if project_mode else '')
+    payload = {'model': model, 'stream': True, 'think': think_for(model),
+               # Ollama emits a tool call only once it is complete: the cap must leave room
+               # for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
+               'options': {'temperature': 0, 'num_predict': OUTPUT_TOKENS},
+               'tools': [START_PROJECT] if project_mode else [START_PROJECT, CREATE_FILE, REPLY],
+               'messages': [{'role': 'system', 'content': system}] + messages}
+    deadline = time.monotonic() + timeout
+    text = ''
+    try:
+        for chunk in stream(payload, timeout):
+            if not isinstance(chunk, dict) or chunk.get('error'):
+                raise AgentUnavailable('model_error')
+            message = chunk.get('message') or {}
+            for call in message.get('tool_calls') or []:
+                action = _action_from_call(call)
+                if action is not None:
+                    return action
+            text += message.get('content') or ''
+            if chunk.get('done') and not text.strip() and chunk.get('done_reason') == 'length':
+                raise AgentUnavailable('truncated')
+            if len(text.strip()) >= ANSWER_CHARS or chunk.get('done'):
+                break
+            if time.monotonic() > deadline:
+                raise AgentUnavailable('timeout')
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise AgentUnavailable('timeout' if 'timed out' in str(error) else 'unreachable') from None
+    except ValueError:
+        raise AgentUnavailable('invalid_response') from None
+    if not text.strip():
+        raise AgentUnavailable('empty')
+    return {'route': 'chat', 'runtime': None, 'graphical': False, 'desktop': False,
+            'file_format': '', 'task': ''}
+
+
+def keyword_opinion(body):
+    """What the old keyword rules would have chosen; logged, never obeyed."""
+    import file_contract
+    plain = {k: v for k, v in body.items() if k != ROUTE_KEY}
+    if developer_intent.developer_request(plain, use_routes=False) is not None:
+        return 'develop'
+    contract = file_contract.requested_file(plain, use_routes=False)
+    return 'file' if contract and not contract.get('skill_id') else 'chat'
+
+
+def conversation(body, history=None):
+    """Recent turns, oldest first, ending with the current user message (bounded)."""
+    current = developer_intent._current(body)
+    if history is None:
+        history = [m for m in body.get('messages') or [] if isinstance(m, dict)]
+    turns = []
+    for message in history:
+        role = message.get('role')
+        if role not in ('user', 'assistant'):
+            continue
+        text = developer_intent._text(message.get('content'))
+        if text.strip():
+            turns.append({'role': role, 'content': text[:HISTORY_CHARS]})
+    if turns and turns[-1]['role'] == 'user' and turns[-1]['content'] == current[:HISTORY_CHARS]:
+        turns.pop()
+    return turns[-HISTORY_MESSAGES:] + [{'role': 'user', 'content': current}]
+
+
+# Which model takes the first action for each chat model. Heavy (a coding model) started
+# projects or files for vague, read-only and writing requests (93-96 %), with or without
+# thinking; Light thinking first chose right on all 157 measured requests. Heavy still
+# writes the answer and does the project work. docs/research/m1-0-routing/README.md.
+AGENT_MODELS = {'qwen3.6:35b-coding': 'qwen3.5:9b'}
+
+
+def chat_model(body):
+    model = body.get('model') if isinstance(body, dict) else None
+    return model if model in CHAT_MODELS else DEFAULT_MODEL
+
+
+def agent_model(body):
+    model = chat_model(body)
+    return AGENT_MODELS.get(model, model)
+
+
+def route_request(body, project_mode=False, history=None, decide=None):
+    """Ask once; store the action in body[ROUTE_KEY] and remember it by text."""
+    if not isinstance(body, dict):
+        return None
+    body.pop(ROUTE_KEY, None)
+    current = developer_intent._current(body)
+    # Test runs (scripts/check.sh) set this so no test reaches a live model.
+    if os.environ.get('EARENDEL_AGENT_OFF') == '1' and decide is None:
+        return None
+    if not developer_intent.normalize_developer_intent(current):
+        return None
+    model = agent_model(body)
+    decide = decide or (lambda messages, project: first_action(messages, model=model, project_mode=project))
+    started = time.monotonic()
+    reason = ''
+    try:
+        action = decide(conversation(body, history), project_mode)
+        source = 'project' if project_mode else 'model'
+    except AgentUnavailable as error:
+        reason = str(error)
+        # The model gave no action in time. Project mode still means a project; anything
+        # else continues as chat, where the person sees the answer or the failure.
+        action = {'route': 'develop' if project_mode else 'chat', 'runtime': None, 'graphical': False,
+                  'desktop': False, 'file_format': '', 'task': ''}
+        source = 'project_unavailable' if project_mode else 'unavailable'
+    if project_mode:
+        action = {**action, 'route': 'develop'}
+    route = {**action, 'source': source, 'model': model, 'text_sha256': text_sha256(current),
+             'elapsed_ms': int((time.monotonic() - started) * 1000),
+             'keyword': keyword_opinion(body)}
+    if reason:
+        route['unavailable_reason'] = reason
+    body[ROUTE_KEY] = route
+    developer_intent.remember_route(current, route)
+    return route
+
+
+def project_mode_requested(headers):
+    return str((headers or {}).get(PROJECT_HEADER, '')).strip() == '1'

@@ -1,4 +1,6 @@
 """REA admission/receipt integration; no CLI, model, target or native app runs."""
+import os
+os.environ.setdefault("EARENDEL_AGENT_OFF", "1")  # never reach a live model from tests
 import asyncio
 import hashlib
 import json
