@@ -3,7 +3,8 @@
 
     python3 bench/run.py --task <id|id,id|quick|all> --model <tag> --loop <plan|tool> [--offline]
 
-For each task: a fresh workspace under output/bench/<date>/<task>-<model>-<loop>/, the task's
+For each task: a fresh workspace under output/bench/<date>/<task>-<model>-<loop>/ (in the primary
+checkout, so evidence outlives a session's worktree), the task's
 request.txt sent through the developer job class the app selects (developer_runtime), then the
 task's hidden verifier run against the delivered project, outside the model's view. One line
 per run is appended to bench/results.jsonl (schema in bench/README.md); everything else stays
@@ -37,7 +38,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TASKS = ROOT / 'bench' / 'tasks'
 RESULTS = ROOT / 'bench' / 'results.jsonl'
-OUTPUT = ROOT / 'output' / 'bench'
+
+
+def primary_checkout(root=ROOT):
+    """The main working tree: evidence must outlive a session's worktree (output/ is ignored)."""
+    common = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=root,
+                            capture_output=True, text=True).stdout.strip()
+    return Path(common).parent if common.endswith('/.git') else root
+
+
+EVIDENCE_ROOT = primary_checkout()
+OUTPUT = EVIDENCE_ROOT / 'output' / 'bench'
 SERVER_LOG = Path.home() / '.ollama' / 'logs' / 'server.log'
 RUNNER = 'bench/run.py v1'
 LOOPS = {'plan': 'plan', 'tool': 'tools'}   # bench loop name -> developer_settings engine
@@ -355,8 +366,9 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
     line = {'date': today, 'git': git, 'task': task['id'], 'domain': task.get('domain'),
             'difficulty': task.get('difficulty'), 'model': model, 'model_digest': digest, 'loop': loop,
             'review_model': job.get('review_model'), 'outcome': outcome, 'minutes': minutes,
-            'rounds': job.get('turns', job.get('rounds')), 'evidence': str(evidence.relative_to(ROOT))
-            if evidence.is_relative_to(ROOT) else str(evidence),
+            'rounds': job.get('turns', job.get('rounds')),
+            'evidence': str(evidence.relative_to(EVIDENCE_ROOT)) if evidence.is_relative_to(EVIDENCE_ROOT)
+            else str(evidence),
             'level': task.get('level') or {'real': 'L3', 'hidden': 'L2'}.get(task.get('kind'), 'audited'),
             'job': {'ok': bool(job.get('ok')), 'reason': job.get('reason')},
             'verifier': verdict, 'offline': offline, 'runner': RUNNER, 'notes': notes, **flags}
