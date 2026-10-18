@@ -14,15 +14,15 @@ cambiato, risultato misurato, prossimo passo.
 - Report: ML, Medium, tool loop 1/2 a L4, nessuna frontiera; 1 falso accept della revisione.
 - Prossimo: M1.0 (prova nativa) e M1.2 (30 compiti).
 
-## 2026-10-18 — M1.0: la chat decide con il modello e con gli strumenti (Claude)
+## 2026-10-18 — M1.0 fatto (prova nativa in attesa): la chat decide con il modello e con gli strumenti (Claude)
 
 - Niente più parole chiave né selettore davanti: il modello scelto riceve la conversazione e tre strumenti (`start_project`, `create_file`, `reply`) e decide la prima azione; con Heavy decide Light (Heavy da solo sbagliava 4–7 %).
 - Pulsante "Progetto" nella casella del messaggio; riga di avanzamento sopra la casella, con fase, tempo e percorso scelto.
-- Misura (prima azione corretta), set nuovo h1 (52): Light 100 %, Medium 100 %, Heavy 96,2 %; set v2 (105, seconda passata): 100 / 99,0 / 93,3 %; parole chiave 74 %.
+- Misura (prima azione corretta), set nuovo h1 (52): Light 100 %, Medium 100 %, Heavy 96,2 % da solo e 100 % con Light che decide; set v2 (105, seconda passata): 100 / 99,0 / 93,3 %; parole chiave 74 %.
 - La richiesta del founder ora avvia il progetto (rust, finestra, Desktop) con Medium e con Heavy→Light, verificato dal vivo.
 - Corretti: test che leggevano le impostazioni reali dell'app; nessun test chiama più un modello vero; nessuna inferenza senza autenticazione.
-- Non verificato: prova nell'app nativa (accesso negato); da fare con il founder.
-- Prossimo: prova nativa M1.0, poi M1.1.
+- Non verificato: prova nell'app nativa (accesso negato); pronte 50 richieste mai viste in `bench/routing/native-app-sample.json` per il gate di rilascio.
+- Prossimo: M1.2.
 ## 2026-10-18 — M1.1: runner di Arc Bench (Claude)
 
 - `bench/run.py`: la richiesta passa per lo stesso job dell'app (classe scelta da `developer_runtime`,

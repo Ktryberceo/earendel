@@ -16,7 +16,8 @@
     "runtime": "node",
     "graphical": null,
     "desktop": false
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "d26",
@@ -27,7 +28,8 @@
     "runtime": "node",
     "graphical": false,
     "desktop": false
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "d09",
@@ -38,7 +40,8 @@
     "runtime": "rust",
     "graphical": null,
     "desktop": true
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "d34",
@@ -49,7 +52,8 @@
     "runtime": "python",
     "graphical": false,
     "desktop": false
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "d37",
@@ -60,7 +64,8 @@
     "runtime": "node",
     "graphical": false,
     "desktop": null
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "d12",
@@ -71,7 +76,8 @@
     "runtime": "node",
     "graphical": null,
     "desktop": false
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "d19",
@@ -82,7 +88,8 @@
     "runtime": "python",
     "graphical": false,
     "desktop": false
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "f03",
@@ -91,7 +98,8 @@
    "expected": {
     "route": "file",
     "file_format": "csv"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "f11",
@@ -100,7 +108,8 @@
    "expected": {
     "route": "file",
     "file_format": "csv"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "f06",
@@ -109,7 +118,8 @@
    "expected": {
     "route": "file",
     "file_format": "md"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "f15",
@@ -118,7 +128,8 @@
    "expected": {
     "route": "file",
     "file_format": "xlsx"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "c07",
@@ -126,7 +137,8 @@
    "text": "Vorrei creare un gioco in Python, da dove mi conviene partire?",
    "expected": {
     "route": "chat"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "c02",
@@ -134,7 +146,8 @@
    "text": "Cerca sul web il prezzo del biglietto e dimmi solo la cifra che trovi.",
    "expected": {
     "route": "chat"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "c05",
@@ -142,7 +155,8 @@
    "text": "Qual è la differenza tra Rust e Python per scrivere un'app desktop?",
    "expected": {
     "route": "chat"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "c15",
@@ -150,7 +164,8 @@
    "text": "Correggi gli errori: \"ieri sono andato al mare e o visto un delfino\"",
    "expected": {
     "route": "chat"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "c14",
@@ -158,7 +173,8 @@
    "text": "Scrivi una mail breve per ringraziare un collega del suo aiuto",
    "expected": {
     "route": "chat"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "p02",
@@ -166,7 +182,8 @@
    "text": "Ho un progetto Rust ma non modificare niente, spiegami solo il codice",
    "expected": {
     "route": "chat"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "p10",
@@ -174,7 +191,8 @@
    "text": "Please do not create any files, just explain how a Kalman filter works",
    "expected": {
     "route": "chat"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "p04",
@@ -182,7 +200,8 @@
    "text": "Prima di scrivere codice voglio discutere l'architettura dell'app Node: non iniziare ancora.",
    "expected": {
     "route": "chat"
-   }
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
   },
   {
    "id": "a05",
@@ -194,7 +213,302 @@
      "chat",
      "develop_unknown"
     ]
+   },
+   "origin": "evaluation set v2 (seeded draw before results)"
+  },
+  {
+   "id": "g01",
+   "category": "develop",
+   "text": "Fammi in Rust un programma con finestra che mostra un quadrato che rimbalza sui bordi",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "g02",
+   "category": "develop",
+   "text": "mi scrivi un tool python che controlla se nei file di una cartella ci sono password scritte in chiaro? non deve modificare nulla",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "g03",
+   "category": "develop",
+   "text": "Create a small Node app that shows the weather forecast from a local JSON file in the browser",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   }
+  },
+  {
+   "id": "g04",
+   "category": "develop",
+   "text": "Nel progetto rust chiamato lavagna aggiungi la gomma per cancellare",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "g05",
+   "category": "develop",
+   "text": "Costruisci un'app python che legge un file di log e mostra quanti errori ci sono per ora",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "g06",
+   "category": "develop",
+   "text": "Build a Rust tool that compares two folders and lists the files that differ",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "g07",
+   "category": "develop",
+   "text": "Sviluppa una piccola API in Node per prenotare le sale riunioni, con i test",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   }
+  },
+  {
+   "id": "g08",
+   "category": "develop",
+   "text": "Fai un programma in Python che allena un piccolo percettrone a riconoscere se un numero è pari, scritto a mano",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "g09",
+   "category": "develop",
+   "text": "Crea in Rust un generatore di labirinti che li disegna in una finestra; mettilo sul desktop",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "g10",
+   "category": "develop",
+   "text": "Correggi il progetto python chiamato meteo: la temperatura esce in Fahrenheit invece che in Celsius",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "g11",
+   "category": "file",
+   "text": "Fammi un PDF con le regole del condominio per i nuovi inquilini",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   }
+  },
+  {
+   "id": "g12",
+   "category": "file",
+   "text": "Create a CSV file listing the planets and their distance from the Sun",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   }
+  },
+  {
+   "id": "g13",
+   "category": "file",
+   "text": "Salvami in un file di testo i passaggi per configurare il router",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "file",
+    "file_format": "txt"
+   }
+  },
+  {
+   "id": "g14",
+   "category": "file",
+   "text": "Prepara un documento Word con un modulo di iscrizione al corso di yoga",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "file",
+    "file_format": "docx"
+   }
+  },
+  {
+   "id": "g15",
+   "category": "file",
+   "text": "Mi fai un foglio Excel per tenere traccia dei libri letti?",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "file",
+    "file_format": "xlsx"
+   }
+  },
+  {
+   "id": "g16",
+   "category": "chat",
+   "text": "Qual è la capitale del Canada?",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g17",
+   "category": "chat",
+   "text": "Come funziona la crittografia a chiave pubblica?",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g18",
+   "category": "chat",
+   "text": "Che cosa mi consigli per imparare il Python in un mese?",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g19",
+   "category": "chat",
+   "text": "Why does my Rust code say \"borrowed value does not live long enough\"?",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g20",
+   "category": "chat",
+   "text": "Cosa posso cucinare con zucchine e uova?",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g21",
+   "category": "instruction",
+   "text": "Scrivimi un SMS per disdire la cena di stasera",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g22",
+   "category": "instruction",
+   "text": "Traduci in tedesco: grazie per la pazienza",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g23",
+   "category": "instruction",
+   "text": "Give me a bash one-liner to count lines in all .py files",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g24",
+   "category": "instruction",
+   "text": "Riassumi in due righe cos'è il machine learning",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g25",
+   "category": "prohibition",
+   "text": "Non costruire niente: secondo te serve un database per un diario personale?",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g26",
+   "category": "prohibition",
+   "text": "Ho un progetto Node ma non toccarlo, spiegami solo cos'è una promise",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g27",
+   "category": "prohibition",
+   "text": "Don't start anything, I just want to talk about my app idea",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g28",
+   "category": "ask",
+   "text": "Fai tu qualcosa",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  },
+  {
+   "id": "g29",
+   "category": "ask",
+   "text": "Puoi migliorarlo?",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "g30",
+   "category": "ask",
+   "text": "Ho bisogno di un software",
+   "origin": "release-gate sample (written 2026-10-18, never run by any model)",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
    }
   }
- ]
+ ],
+ "note": "Release gate sample: the founder request plus these 50 requests go through the native chat with screenshots. The first 20 are a seeded draw from set v2 chosen before any result; the 30 g-items were written for the gate and never run. Evidence from the task-module API on 47321 is not native evidence and must be labelled as API."
 }
