@@ -12,7 +12,7 @@ cambiato, risultato misurato, prossimo passo.
 - U04 Medium + tool loop torna `fail` L3 (riga 24 corregge l'audit sbagliato della riga 17): la rete di
   Kohonen del modello non separa il colore scuro della finestra (neuroni morti). Falso accept della revisione.
 - Report: ML, Medium, tool loop 1/2 a L4, nessuna frontiera; 1 falso accept della revisione.
-- Prossimo: M1.0 (prova nativa) e M1.2 (30 compiti).
+- Prossimo: M1.2 (30 compiti).
 
 ## 2026-10-18 — M1.0 fatto (prova nativa in attesa): la chat decide con il modello e con gli strumenti (Claude)
 
