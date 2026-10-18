@@ -109,6 +109,14 @@ Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 Next task: **M1.0** (blocks real use), then M1.1.
 
+## Release gate (founder, 2026-10-18)
+
+No release reaches the founder until the session that builds it has sent **at least 50 unseen
+requests** — varied wording, simple instructions included, Italian and English — through the
+native app's chat, and every one took the right path with visible progress. The list, the
+model used and the outcome per request are attached to the release note. Bench numbers do not
+replace this gate.
+
 ## Authorizations
 
 | Granted (founder, date) | Scope |
