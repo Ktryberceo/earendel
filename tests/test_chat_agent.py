@@ -193,6 +193,26 @@ class ChatAgentTests(unittest.TestCase):
         self.assertIn('def route_of(', source)
         compile(source, 'budget', 'exec')
 
+    def test_task_module_asks_the_model_only_for_authenticated_requests(self):
+        from unittest.mock import patch
+        import task_loop
+        raw = json.dumps({'user_message': 'Ciao', 'model': 'qwen3.5:9b',
+                          agent.ROUTE_KEY: {'route': 'develop'}}).encode()
+        seen = []
+        def fake(body, project, history):
+            seen.append(project)
+            body[agent.ROUTE_KEY] = {'route': 'chat'}
+            return {'route': 'chat', 'source': 'model', 'keyword': 'chat'}
+        with patch.object(task_loop.chat_agent, 'route_request', fake):
+            anonymous = json.loads(asyncio.run(task_loop.route_entry(raw, {})))
+            self.assertEqual(seen, [])
+            self.assertNotIn(agent.ROUTE_KEY, anonymous)  # a forged route is still discarded
+            signed = json.loads(asyncio.run(task_loop.route_entry(
+                raw, {'authorization': 'Bearer t', 'x-earendel-project': '1'})))
+            self.assertEqual(seen, [True])
+            self.assertEqual(signed[agent.ROUTE_KEY], {'route': 'chat'})
+            self.assertEqual(task_loop.ROUTING, {})
+
     @unittest.skipUnless(os.environ.get('EARENDEL_LIVE_AGENT'), 'live model check (EARENDEL_LIVE_AGENT=<model>)')
     def test_live_model_starts_the_project_for_the_founder_request(self):
         body = {'user_message': FOUNDER_REQUEST, 'model': os.environ['EARENDEL_LIVE_AGENT']}

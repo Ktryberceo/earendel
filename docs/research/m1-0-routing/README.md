@@ -21,13 +21,17 @@ model reads the request and acts by calling tools. That is the design below.
 1. **First action by the chosen model.** At the task module entry (`route_entry`) the model
    the person selected (Light, Medium or Heavy) receives the recent conversation (last 6
    turns, 1,500 characters each; the saved branch is fetched when the request carries none)
-   and two tools through Ollama tool calling, `think: false`, temperature 0, streaming:
+   and three tools through Ollama tool calling, temperature 0, streaming:
    - `start_project(task, runtime, graphical, save_to_desktop)` → the existing developer job
      (tool loop or plan actor per the app setting, build, tests, review, Desktop copy);
    - `create_file(format)` → the existing file-action path (Open WebUI `write_file`);
-   - text → answer or ask back. Reading stops after 160 characters of text and the normal chat
-     path writes the answer, so attachments, web search and memory keep working. The cost is
-     one extra prompt evaluation of the recent turns plus a few tokens.
+   - `reply(kind)` → answer in the chat, or ask one short question when the request is
+     unclear. Plain text without a tool counts the same; reading stops after 160 characters.
+     The normal chat path then writes the answer, so attachments, web search and memory keep
+     working. The cost is one extra prompt evaluation of the recent turns plus a short call.
+   - Light thinks before choosing (`THINK_MODELS`); Medium and Heavy do not. When Heavy is the
+     chat model, Light takes the first action (`AGENT_MODELS`, see Results); Heavy still writes
+     the answer and does the project work.
 2. **One decision for the whole turn.** The action travels in the body as
    `earendel_route`, bound to the SHA-256 of the user text; the developer runtime, the file
    path, the reasoning choice, the Open WebUI filter and the write_file tool all follow it. A
@@ -46,6 +50,7 @@ model reads the request and acts by calling tools. That is the design below.
    developer phases, elapsed time, and "Percorso: progetto|file|chat (scelto dal modello |
    modalità Progetto | il modello non ha scelto in tempo)".
 
+Requests without credentials get no model call (`route_entry` checks `auth_from` first).
 Exact formats keep their parsers and get no route: REA (`Seleziona il progetto…:`), the
 frontend prototype entry and the literal TXT export block.
 
@@ -67,6 +72,55 @@ frontend prototype entry and the literal TXT export block.
   the right runtime for free. They lose 9 of 22 v1 development requests, including the
   founder's (sent to the file path, as in the app).
 
+- **Tuning** only on `bench/routing/tuning.json` (33 requests, never in a measured set).
+- **Held-out** `bench/routing/heldout-h1.json`, 52 new requests written after the v2 first pass
+  and before any run on it: the uncontaminated measurement of the final configuration.
+
 ## Results
 
-Filled from `bench/routing/results/` after the runs.
+First action correct (files in `bench/routing/results/`):
+
+| Configuration | Light | Medium | Heavy |
+|---|---|---|---|
+| Keyword rules (baseline), v2 | 74.3 % | 74.3 % | 74.3 % |
+| First prompt, v2 first pass (`e4f059fb`) | 89.5 % | 93.3 % | 91.4 % |
+| Final (`efada0c8`), v2 second pass (105, failures seen) | **100 %** | **99.0 %** | 93.3 % |
+| Final (`efada0c8`), held-out h1 (52, unseen) | **100 %** | **100 %** | 96.2 % |
+| Heavy chat model, first action by Light | = Light: 100 % / 100 % | | |
+
+Latency of the first action (median / p90 on v2): Light 9.8 / 16.2 s (with thinking), Medium
+13.4 / 22.4 s, Heavy 1.0 / 1.9 s. Medium loads cold in about 15 s on the M2 Max. The 90 s
+timeout covers the worst measured case (32.7 s) with a cold load.
+
+What changed between the first and the final configuration, and why:
+
+1. **Output cap (harness bug).** With `num_predict: 200`, the three longest requests ended with
+   `done_reason: length` and nothing emitted: Ollama releases a tool call only when it is
+   complete, and the `task` argument did not fit. Cap 600, `task` at most 15 words, a cut-off
+   call reported as `truncated`.
+2. **Explicit `reply` tool.** "Call a tool before writing text" made Heavy start projects for
+   "how do I make tea"; making text the default flipped Light the other way (project edits
+   answered in chat). Three explicit tools made the choice symmetric.
+3. **Light thinks first**: tuning 28 → 32 of 33 for about 7 s more.
+
+Remaining errors of the final configuration on 157 requests: Medium 1 (a vague "crea qualcosa
+di bello" started a Node project with a guessed runtime). Heavy 9: it starts projects for
+read-only questions about a named project, a web search, a vague "make it better" and "where
+do I start with a Python game", and creates a file for a short message to write. Two attempts
+to fix Heavy failed (wording; thinking, which ran 40 s and still emitted no action on 13 of 33
+tuning requests), so Heavy hands the first action to Light. Cost: about 9 s per Heavy turn
+instead of 1 s.
+
+Judgement calls in the labels: two "explain project X without changing it" requests are labelled
+chat; only the project job can read local project files, so starting a read-only job is
+defensible. They were left as failures rather than relabelled after seeing the results.
+
+## Not verified yet
+
+- **Native app.** The founder's request and the 20 requests in
+  `bench/routing/native-app-sample.json` (seeded draw, chosen before any result) still have to
+  be sent through the real window with screenshots: computer-use access was declined in this
+  session. The installed task module did run this code (revision `040fdc57…`), and the live
+  test `EARENDEL_LIVE_AGENT=<model>` passes for Medium and for Heavy→Light.
+- Follow-ups without a model-routed ancestor in memory (after an app restart) still fall back
+  to the keyword follow-up rules for project reuse.

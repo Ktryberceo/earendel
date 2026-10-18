@@ -1568,7 +1568,8 @@ async def route_entry(raw, headers, trace=None):
     if not isinstance(body, dict):
         return raw
     body.pop(chat_agent.ROUTE_KEY, None)
-    if not (rea_request(body) or frontend_prototype(body) or text_export(body)):
+    # No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
+    if auth_from(headers) and not (rea_request(body) or frontend_prototype(body) or text_export(body)):
         key = message_id or object()
         ROUTING[key] = {'kind': 'routing', 'phase': 'instradamento', 'started_at': time.monotonic(),
                         'limit_s': int(chat_agent.AGENT_TIMEOUT_S)}
