@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Arc Bench runner (`bench/run.py`): sends a task's request through the developer job the app
+  would run (same job class, reviewer, sandbox and time limit), then the task's hidden verifier;
+  one JSONL line per run, evidence in `output/bench/<date>/`; serial, refuses uncommitted code.
+  `bench/report.py` prints pass rate and frontier per domain × model × loop and false PASS.
+- u05 (Python MLP) gets a real-world verifier, proven on a reference and a broken solution; its
+  sandbox lets model code run only Python (no other programs, no Apple Events).
+- Tests no longer read the app's real engine setting (`check.sh` was red once the tool loop was
+  switched on in the app).
+
 ## 0.1.26 — test build: experimental developer engine (opt-in)
 
 - New menu item **"Sviluppo sperimentale: strumenti e revisione v2"**, off by default. When
