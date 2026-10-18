@@ -86,6 +86,23 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-18 — A router in front of the chat still guesses; let the chat model act with
+  tools.** Keywords scored 74 % on 105 requests (`bench/routing/`); a Light classifier in front
+  was the founder-rejected next step. The chosen model now takes the first action with Ollama
+  tool calling (`chat_agent.py`): `start_project`, `create_file` or `reply`. Lessons from the
+  measurement: (1) Ollama emits a tool call only when complete, so `num_predict` must leave room
+  for the arguments: with 200 tokens, long requests ended `done_reason: length` with no output;
+  (2) "call a tool before writing text" made Heavy start projects for "how do I make tea"; with
+  text as the default Light answered project edits in chat instead: an explicit `reply` tool made
+  the choice symmetric and fixed both directions better than rewording; (3) thinking before the
+  first action helps Light (tuning 28 to 32 of 33, about 10 s) but Heavy's reasoning outruns the
+  output cap. Tune only on a separate file (`bench/routing/tuning.json`) and measure on a
+  held-out set written before the run.
+- **2026-10-18 — Tests read the founder's real app settings.** `developer_settings.engine()`
+  reads `~/Library/Application Support/Earendel/developer-settings.json`; with the menu item on
+  ("tools"), eight developer-runtime tests built a ToolLoopJob on a fake workspace and errored,
+  making `check.sh` red on that Mac only. The suite now patches the engine to the default.
+
 - **2026-10-18 — Regex routing fails on ordinary phrasing; do not patch it phrase by phrase.**
   "…dei defenders che non permettoo la modifica" matched the exclusion `non (\w+ ){0,3}modific…`,
   so a clear development request was treated as "do not modify", went to the file-action path,

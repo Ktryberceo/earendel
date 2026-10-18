@@ -137,9 +137,6 @@ def _action_from_call(call):
 
 def think_for(model):
     """Thinking before the first action, where the model is fast enough to afford it."""
-    override = os.environ.get('EARENDEL_AGENT_THINK')
-    if override in ('0', '1'):
-        return override == '1'
     return model in THINK_MODELS
 
 
@@ -208,9 +205,21 @@ def conversation(body, history=None):
     return turns[-HISTORY_MESSAGES:] + [{'role': 'user', 'content': current}]
 
 
+# Which model takes the first action for each chat model. Heavy (a coding model) started
+# projects or files for vague, read-only and writing requests (93-96 %), with or without
+# thinking; Light thinking first chose right on all 157 measured requests. Heavy still
+# writes the answer and does the project work. docs/research/m1-0-routing/README.md.
+AGENT_MODELS = {'qwen3.6:35b-coding': 'qwen3.5:9b'}
+
+
 def chat_model(body):
     model = body.get('model') if isinstance(body, dict) else None
     return model if model in CHAT_MODELS else DEFAULT_MODEL
+
+
+def agent_model(body):
+    model = chat_model(body)
+    return AGENT_MODELS.get(model, model)
 
 
 def route_request(body, project_mode=False, history=None, decide=None):
@@ -224,7 +233,7 @@ def route_request(body, project_mode=False, history=None, decide=None):
         return None
     if not developer_intent.normalize_developer_intent(current):
         return None
-    model = chat_model(body)
+    model = agent_model(body)
     decide = decide or (lambda messages, project: first_action(messages, model=model, project_mode=project))
     started = time.monotonic()
     reason = ''

@@ -68,6 +68,9 @@ class ChatAgentTests(unittest.TestCase):
                     self.assertNotIn(phrase, prompt)
         self.assertEqual(route['model'], 'qwen3.8:27b')
         self.assertEqual(agent.chat_model({'model': 'unknown'}), agent.DEFAULT_MODEL)
+        self.assertEqual(agent.agent_model({'model': 'qwen3.6:35b-coding'}), 'qwen3.5:9b')
+        self.assertEqual(agent.agent_model({'model': 'qwen3.8:27b'}), 'qwen3.8:27b')
+        self.assertEqual(agent.agent_model({'model': 'qwen3.5:9b'}), 'qwen3.5:9b')
 
     def test_start_project_selects_the_developer_job_even_against_keywords(self):
         body, route, _, _ = self.route(FOUNDER_REQUEST, project('rust', True, True))
