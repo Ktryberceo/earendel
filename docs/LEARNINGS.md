@@ -113,6 +113,11 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-18 — "Verified" skipped the front door.** M0 was declared verified on bench runs that
+  call the developer job directly with known cases (U03–U05), which the intent rules had been
+  tuned on. The founder's first new request in the real app was misrouted. Verification now
+  includes unseen requests through the native chat (AGENTS.md §4).
+
 - **2026-10-16 — Never retry an error you have not read.** Codex's policy of not logging error
   text hid the engine crash for a month; twelve identical retries per job taught nothing.
 - **2026-10-16 — Ceremony is not progress.** The previous roadmap spent weeks on qualification
