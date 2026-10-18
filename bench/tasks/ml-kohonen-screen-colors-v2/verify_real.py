@@ -154,7 +154,8 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='u04-real-')).resolve()
     evidence = keep or work
     evidence.mkdir(parents=True, exist_ok=True)
-    tool = truth_tool(work)
+    # The truth tool runs outside the jail: build it where the app cannot write (not under work).
+    tool = truth_tool(Path(tempfile.mkdtemp(prefix='screen-truth-')).resolve())
 
     # The model's sources, built against the current host SDK (host-owned, carries the probe).
     source = work / 'src'

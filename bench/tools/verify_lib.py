@@ -104,8 +104,10 @@ def profile(work, exec_allow=(), exec_system=False, loopback=False):
     work = Path(work).resolve()
     rules = ['(version 1)', '(allow default)', '(deny network*)']
     if loopback:
-        rules += ['(allow network* (local ip "localhost:*"))', '(allow network* (remote ip "localhost:*"))',
-                  '(allow network* (remote unix-socket))']
+        # Loopback only. A broader rule such as (allow network* (remote unix-socket)) let an
+        # external fetch through (measured 2026-10-18): keep exactly these three.
+        rules += ['(allow network-bind (local ip "localhost:*"))', '(allow network-inbound (local ip "localhost:*"))',
+                  '(allow network-outbound (remote ip "localhost:*"))']
     rules += [f'(deny file-write* (require-not (subpath "{work}")))',
               '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))']
     if not exec_system:

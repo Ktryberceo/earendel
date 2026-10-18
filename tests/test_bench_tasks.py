@@ -93,6 +93,42 @@ class TaskFiles(unittest.TestCase):
                 self.assertTrue((task['dir'] / 'reference' / 'broken').is_dir())
 
 
+class VerifierJail(unittest.TestCase):
+    """Model code under verify_lib.run: no external network even for local services, no other
+    programs, no writes outside the work directory."""
+
+    def setUp(self):
+        import shutil, tempfile
+        self.work = verify_lib.workdir('jail-test')
+        self.outside = Path(tempfile.mkdtemp(prefix='jail-outside-'))
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.addCleanup(shutil.rmtree, self.outside, True)
+        self.node = verify_lib.node()
+
+    def js(self, code, **kwargs):
+        return verify_lib.run([self.node, '-e', code], self.work, exec_allow=[self.node], timeout=20, **kwargs)
+
+    def test_external_network_is_denied_even_with_loopback(self):
+        code = ('fetch("http://93.184.215.14/").then(()=>console.log("reached"))'
+                '.catch(()=>console.log("denied"))')
+        self.assertEqual(self.js(code, loopback=True).text.strip(), 'denied')
+        self.assertEqual(self.js(code).text.strip(), 'denied')
+
+    def test_loopback_service_and_client_work_when_allowed(self):
+        code = ('const s=require("http").createServer((q,r)=>r.end("hi")).listen(0,"127.0.0.1",()=>'
+                'fetch("http://127.0.0.1:"+s.address().port+"/").then(r=>r.text()).then(t=>{console.log(t);s.close()}))')
+        self.assertEqual(self.js(code, loopback=True).text.strip(), 'hi')
+
+    def test_no_other_programs_and_no_writes_outside(self):
+        target = self.outside / 'escaped'
+        self.js(f'try{{require("child_process").execFileSync("/usr/bin/touch",[{str(target)!r}])}}catch(e){{}}'
+                f'try{{require("fs").writeFileSync({str(target)!r},"x")}}catch(e){{}}')
+        self.assertFalse(target.exists())
+        python = verify_lib.run(verify_lib.python_argv('-c', 'print(1)')[:4] + ['-c', 'import subprocess; '
+                                'subprocess.run(["/usr/bin/osascript", "-e", "1"])'], self.work)
+        self.assertNotEqual(python.code, 0)
+
+
 @unittest.skipIf(os.environ.get('EARENDEL_SKIP_BENCH_PROOFS') == '1', 'bench proofs skipped by request')
 class VerifierProofs(unittest.TestCase):
     """Screen tasks (needs_screen) are proven by hand: their verifier takes over the display."""
