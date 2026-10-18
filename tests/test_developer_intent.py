@@ -418,16 +418,16 @@ class DeveloperIntentTests(unittest.TestCase):
     def test_negation_inside_relative_clause_describes_behaviour_not_a_prohibition(self):
         # Real founder request (2026-10-18): "che non permettoo la modifica" describes what the
         # defenders do; the keyword rules read it as "do not modify" and the job never started.
-        # Routing is now decided by Arc Light (request_router); this is the answer Light gave
-        # for this exact text. The live check is tests/test_request_router.py (EARENDEL_LIVE_ROUTER=1)
-        # and the measured evaluation set in bench/routing/.
-        import request_router
+        # The chat model now takes the first action with tools (chat_agent); this is the call
+        # Light made for this exact text. The live check is tests/test_chat_agent.py
+        # (EARENDEL_LIVE_AGENT=<model>) and the measured evaluation in bench/routing/.
+        import chat_agent
         text = FOUNDER_REQUEST
-        light = {'route': 'develop', 'forbids_action': False, 'runtime': 'rust', 'graphical': True,
-                 'desktop': True, 'file_format': ''}
+        action = {'route': 'develop', 'runtime': 'rust', 'graphical': True, 'desktop': True,
+                  'file_format': '', 'task': 'anti-counterfeiting playground'}
         body = {'user_message': text}
         try:
-            route = request_router.route_request(body, classify_fn=lambda *_: light)
+            route = chat_agent.route_request(body, decide=lambda *_: action)
             self.assertEqual(route['source'], 'model')
             result = developer.developer_request(body)
             self.assertIsNotNone(result)
@@ -435,11 +435,11 @@ class DeveloperIntentTests(unittest.TestCase):
             self.assertEqual(result['runtime'], 'rust')
             self.assertTrue(result['needs_launch'])
             self.assertTrue(result['export_desktop'])
-            # The keyword fallback still misreads it: that is why it is only a fallback.
+            # The keyword rules still misread it: that is why they no longer decide.
             self.assertIsNone(developer.developer_request({'user_message': text}, use_routes=False))
         finally:
             developer.clear_routes()
-        # Prohibitions addressed to the assistant still exclude in the fallback.
+        # Without a model decision the keyword rules still exclude prohibitions.
         for text in ('Non creare il progetto Rust, parliamone prima',
                      'Ho un progetto Rust ma non modificare niente, spiegami solo il codice'):
             with self.subTest(text=text):

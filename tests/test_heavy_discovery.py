@@ -1,4 +1,6 @@
 """Isolated fixtures: never mutate, pull or unload a personal Ollama model."""
+import os
+os.environ.setdefault("EARENDEL_AGENT_OFF", "1")  # never reach a live model from tests
 import asyncio
 import contextlib
 import io

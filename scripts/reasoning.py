@@ -53,7 +53,7 @@ PHASE_LABEL = {
     "scaduta": EXPIRED,
     "annullata": CANCELLED,
     "fallita": FAILED,
-    "instradamento": "Arc Light legge la richiesta e sceglie il percorso.",
+    "instradamento": "Arc legge la richiesta e sceglie cosa fare.",
 }
 # A file action streams a whole document before the attachment exists; say so.
 FILE_PHASE_LABEL = {

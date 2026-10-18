@@ -273,10 +273,10 @@
 
   var routeNames = { develop: "progetto", file: "file", chat: "chat" };
   var routeSources = {
-    model: "scelto da Arc Light",
+    model: "scelto dal modello",
     project: "modalità Progetto",
-    fallback: "parole chiave: Arc Light non ha risposto",
-    project_fallback: "modalità Progetto, campi da parole chiave",
+    unavailable: "il modello non ha scelto in tempo",
+    project_unavailable: "modalità Progetto, il modello non ha risposto",
   };
   function routeNote(live) {
     if (!Object.prototype.hasOwnProperty.call(routeNames, live.route)) return "";

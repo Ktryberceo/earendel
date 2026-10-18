@@ -1,4 +1,6 @@
 """EAR-101 contract oracles and fault boundaries; no provider or personal storage."""
+import os
+os.environ.setdefault("EARENDEL_AGENT_OFF", "1")  # never reach a live model from tests
 import asyncio
 import hashlib
 import importlib.util

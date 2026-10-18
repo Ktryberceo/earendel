@@ -1,4 +1,6 @@
 """Extended scheduling, real HTTP control parsing, privacy and idle interruption."""
+import os
+os.environ.setdefault("EARENDEL_AGENT_OFF", "1")  # never reach a live model from tests
 import asyncio
 import json
 from pathlib import Path

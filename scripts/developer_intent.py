@@ -234,7 +234,7 @@ def _contract(request):
     return result
 
 
-# Routes decided by request_router for message texts seen by this process, so a
+# Routes decided by chat_agent for message texts seen by this process, so a
 # follow-up can recognise its model-routed ancestor. Bounded, newest last.
 _ROUTES = {}
 _ROUTES_MAX = 256
@@ -320,7 +320,7 @@ def _routed_request(body, current, route):
 def developer_request(body, use_routes=True):
     """Select one current developer request; never consult assistant authority.
 
-    When request_router has decided this message, its route selects; the
+    When chat_agent has decided this message, its route selects; the
     keyword rules below are the fallback for messages no model has read.
     """
     if not isinstance(body, dict):

@@ -1,4 +1,6 @@
 """Authenticated host/storage boundaries without inference or production writes."""
+import os
+os.environ.setdefault("EARENDEL_AGENT_OFF", "1")  # never reach a live model from tests
 import asyncio
 import hashlib
 import io

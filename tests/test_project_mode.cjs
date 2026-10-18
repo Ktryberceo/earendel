@@ -84,12 +84,12 @@ assert.equal(button.attributes['aria-pressed'], 'false');
     elapsed_ms: 45000, route: 'file', route_source: 'model'}]})});
   await new Promise(setImmediate);
   assert.match(rendered.children[0].textContent, /^File: il modello scrive/);
-  assert.match(rendered.children[1].textContent, /0:45 · Percorso: file \(scelto da Arc Light\)/);
+  assert.match(rendered.children[1].textContent, /0:45 · Percorso: file \(scelto dal modello\)/);
   ticks[0]();
   replies[1]({json: async () => ({turns: [{kind: 'routing', phase: 'instradamento',
-    label: 'Arc Light legge la richiesta e sceglie il percorso.', elapsed_ms: 2000, route: 'bogus', route_source: 'x'}]})});
+    label: 'Arc legge la richiesta e sceglie cosa fare.', elapsed_ms: 2000, route: 'bogus', route_source: 'x'}]})});
   await new Promise(setImmediate);
-  assert.match(rendered.children[0].textContent, /Arc Light legge/);
+  assert.match(rendered.children[0].textContent, /Arc legge la richiesta/);
   assert.equal(rendered.children[1].textContent, 'Tempo trascorso 0:02');
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });
