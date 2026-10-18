@@ -1,0 +1,200 @@
+{
+ "seed": 20261018,
+ "chosen_before_results": true,
+ "excluded": [
+  "d01 (founder request, tested on its own)",
+  "c03, f02 (smoke-tested with the first prompt)",
+  "texts over 400 characters (typed by hand in the UI)"
+ ],
+ "requests": [
+  {
+   "id": "d17",
+   "category": "develop",
+   "text": "Crea un'interfaccia web in React per visualizzare i dati dei sensori di casa",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d26",
+   "category": "develop",
+   "text": "Costruisci un piccolo server HTTP in Node che risponde \"ok\" su /health, con un test",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d09",
+   "category": "develop",
+   "text": "Compila un progetto Rust e avvia il gioco, esporta sul desktop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": null,
+    "desktop": true
+   }
+  },
+  {
+   "id": "d34",
+   "category": "develop",
+   "text": "Implementa in Python una rete neurale che impara la funzione XOR, scritta a mano senza librerie",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d37",
+   "category": "develop",
+   "text": "potresti realizzare uno script node che rinomina i file mp3 di una cartella usando titolo e artista?",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "d12",
+   "category": "develop",
+   "text": "Ho bisogno di un server Node che espone un'API REST per gestire una lista di cose da fare, con i test",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   }
+  },
+  {
+   "id": "d19",
+   "category": "develop",
+   "text": "Costruisci una rete neurale in Python che impari a riconoscere cifre disegnate in una griglia 5x5, con dati sintetici e test",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "f03",
+   "category": "file",
+   "text": "Salva questo elenco in un file csv: pane, latte, uova.",
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   }
+  },
+  {
+   "id": "f11",
+   "category": "file",
+   "text": "Preparami un file CSV con i giorni della settimana e le ore di palestra",
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   }
+  },
+  {
+   "id": "f06",
+   "category": "file",
+   "text": "Scrivimi un file markdown con la checklist per il trasloco",
+   "expected": {
+    "route": "file",
+    "file_format": "md"
+   }
+  },
+  {
+   "id": "f15",
+   "category": "file",
+   "text": "I need an Excel spreadsheet with a monthly expense template",
+   "expected": {
+    "route": "file",
+    "file_format": "xlsx"
+   }
+  },
+  {
+   "id": "c07",
+   "category": "chat",
+   "text": "Vorrei creare un gioco in Python, da dove mi conviene partire?",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c02",
+   "category": "chat",
+   "text": "Cerca sul web il prezzo del biglietto e dimmi solo la cifra che trovi.",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c05",
+   "category": "chat",
+   "text": "Qual è la differenza tra Rust e Python per scrivere un'app desktop?",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c15",
+   "category": "instruction",
+   "text": "Correggi gli errori: \"ieri sono andato al mare e o visto un delfino\"",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c14",
+   "category": "instruction",
+   "text": "Scrivi una mail breve per ringraziare un collega del suo aiuto",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p02",
+   "category": "prohibition",
+   "text": "Ho un progetto Rust ma non modificare niente, spiegami solo il codice",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p10",
+   "category": "prohibition",
+   "text": "Please do not create any files, just explain how a Kalman filter works",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p04",
+   "category": "prohibition",
+   "text": "Prima di scrivere codice voglio discutere l'architettura dell'app Node: non iniziare ancora.",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "a05",
+   "category": "ask",
+   "text": "Mi serve un programma",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  }
+ ]
+}

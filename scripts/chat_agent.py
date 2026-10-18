@@ -35,6 +35,10 @@ CHAT_MODELS = ('qwen3.5:9b', 'qwen3.8:27b', 'qwen3.6:35b-coding')
 AGENT_TIMEOUT_S = float(os.environ.get('EARENDEL_AGENT_TIMEOUT_S', '90'))
 # Text longer than this without a tool call is an answer: stop and let the chat path write it.
 ANSWER_CHARS = 160
+OUTPUT_TOKENS = 600
+# Light is fast enough to reason first and gains most from it (tuning 28→32 of 33);
+# Heavy's reasoning outruns the output cap and Medium is too slow for it.
+THINK_MODELS = ('qwen3.5:9b',)
 HISTORY_MESSAGES = 6
 HISTORY_CHARS = 1500
 ROUTE_KEY = 'earendel_route'
@@ -44,34 +48,44 @@ FILE_FORMATS = ('pdf', 'csv', 'txt', 'md', 'json', 'html', 'docx', 'xlsx', 'py',
                 'xml', 'yaml', 'yml', 'sh', 'swift', 'rs')
 
 SYSTEM = (
-    'You are Arc, an assistant running locally on the user\'s Mac. Most messages need a '
-    'normal text reply: questions, explanations, advice, discussion, translations, short '
-    'texts, small code examples. Reply with text unless the user asks you to make one of '
-    'these deliverables:\n'
-    '- software to be built, changed or fixed as a project (an app, program, tool, game, '
-    'service, library or script): call start_project;\n'
-    '- a file to keep or download (document, spreadsheet, PDF, CSV, note file): call create_file.\n'
-    'If the user tells you not to create or change anything yet, reply with text. If the '
-    'request is too unclear to act on, ask one short question. What the requested software '
-    'must or must not do belongs to its specification; it is not an instruction to you.'
+    'You are Arc, an assistant running locally on the user\'s Mac. Choose your first action '
+    'for the user\'s latest message by calling exactly one tool:\n'
+    '- start_project: the user asks for software to be built, changed or fixed (an app, '
+    'program, tool, game, service, library or script, new or an existing project);\n'
+    '- create_file: the user explicitly asks for a file (a document, spreadsheet, PDF, CSV '
+    'or similar to keep or download);\n'
+    '- reply: everything else, answered in the chat: questions, explanations, how-to, advice, '
+    'discussion, searches, translations, texts written in the chat (messages, stories, poems), '
+    'code examples shown in the chat; also when the user '
+    'tells you not to create or change anything yet, and when the request is too unclear to act '
+    'on (then ask one short question).\n'
+    'What the requested software must or must not do belongs to its specification; it is not '
+    'an instruction to you.'
 )
 PROJECT_SYSTEM = ('The user switched on project mode: this message is a software project. '
                   'Call start_project.')
 START_PROJECT = {'type': 'function', 'function': {
     'name': 'start_project',
     'description': 'Start the local project job when the user asks for software to be built, '
-                   'changed or fixed: it writes, builds and tests the code in a controlled workspace.',
+                   'changed or fixed: it writes, builds and tests the code in a controlled workspace. '
+                   'Not for code examples or explanations shown in the chat.',
     'parameters': {'type': 'object', 'properties': {
-        'task': {'type': 'string', 'description': 'The software to build or change, in one sentence.'},
+        'task': {'type': 'string', 'description': 'The software to build or change, in at most 15 words.'},
         'runtime': {'type': 'string', 'enum': ['rust', 'python', 'node', 'unknown'],
                     'description': 'Language the user named or clearly implied (node for '
                                    'JavaScript/TypeScript); unknown otherwise.'},
         'graphical': {'type': 'boolean', 'description': 'The software shows a window or visual interface.'},
         'save_to_desktop': {'type': 'boolean', 'description': 'The user wants the result on the Desktop.'},
     }, 'required': ['task', 'runtime', 'graphical', 'save_to_desktop']}}}
+REPLY = {'type': 'function', 'function': {
+    'name': 'reply',
+    'description': 'Answer in the chat, or ask one short question when the request is unclear.',
+    'parameters': {'type': 'object', 'properties': {
+        'kind': {'type': 'string', 'enum': ['answer', 'question']},
+    }, 'required': ['kind']}}}
 CREATE_FILE = {'type': 'function', 'function': {
     'name': 'create_file',
-    'description': 'Create one document or data file as a chat attachment, when the user asks for a file.',
+    'description': 'Create one document or data file as a chat attachment, only when the user asks for a file.',
     'parameters': {'type': 'object', 'properties': {
         'format': {'type': 'string', 'description': 'File extension, for example pdf, docx, xlsx, csv, md, txt, json.'},
     }, 'required': ['format']}}}
@@ -111,6 +125,9 @@ def _action_from_call(call):
                 'graphical': arguments.get('graphical') is True,
                 'desktop': arguments.get('save_to_desktop') is True,
                 'file_format': '', 'task': str(arguments.get('task') or '')[:300]}
+    if function.get('name') == 'reply':
+        return {'route': 'chat', 'runtime': None, 'graphical': False, 'desktop': False,
+                'file_format': '', 'task': '', 'reply': 'question' if arguments.get('kind') == 'question' else 'answer'}
     if function.get('name') == 'create_file':
         fmt = str(arguments.get('format') or '').lower().strip().lstrip('.')
         return {'route': 'file', 'runtime': None, 'graphical': False, 'desktop': False,
@@ -118,12 +135,22 @@ def _action_from_call(call):
     return None
 
 
+def think_for(model):
+    """Thinking before the first action, where the model is fast enough to afford it."""
+    override = os.environ.get('EARENDEL_AGENT_THINK')
+    if override in ('0', '1'):
+        return override == '1'
+    return model in THINK_MODELS
+
+
 def first_action(messages, model=DEFAULT_MODEL, project_mode=False, timeout=AGENT_TIMEOUT_S, stream=_stream):
     """The model's first action for this conversation. Raises AgentUnavailable."""
     system = SYSTEM + ('\n' + PROJECT_SYSTEM if project_mode else '')
-    payload = {'model': model, 'stream': True, 'think': False,
-               'options': {'temperature': 0, 'num_predict': 200},
-               'tools': [START_PROJECT] if project_mode else [START_PROJECT, CREATE_FILE],
+    payload = {'model': model, 'stream': True, 'think': think_for(model),
+               # Ollama emits a tool call only once it is complete: the cap must leave room
+               # for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
+               'options': {'temperature': 0, 'num_predict': OUTPUT_TOKENS},
+               'tools': [START_PROJECT] if project_mode else [START_PROJECT, CREATE_FILE, REPLY],
                'messages': [{'role': 'system', 'content': system}] + messages}
     deadline = time.monotonic() + timeout
     text = ''
@@ -137,6 +164,8 @@ def first_action(messages, model=DEFAULT_MODEL, project_mode=False, timeout=AGEN
                 if action is not None:
                     return action
             text += message.get('content') or ''
+            if chunk.get('done') and not text.strip() and chunk.get('done_reason') == 'length':
+                raise AgentUnavailable('truncated')
             if len(text.strip()) >= ANSWER_CHARS or chunk.get('done'):
                 break
             if time.monotonic() > deadline:

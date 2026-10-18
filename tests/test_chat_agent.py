@@ -57,9 +57,9 @@ class ChatAgentTests(unittest.TestCase):
         payload = sent[0]
         self.assertEqual(payload['model'], 'qwen3.8:27b')
         self.assertIs(payload['think'], False)
-        self.assertEqual([t['function']['name'] for t in payload['tools']], ['start_project', 'create_file'])
+        self.assertEqual([t['function']['name'] for t in payload['tools']], ['start_project', 'create_file', 'reply'])
         self.assertEqual(payload['messages'][-1], {'role': 'user', 'content': FOUNDER_REQUEST})
-        prompt = (agent.SYSTEM + json.dumps(payload['tools'])).lower()
+        prompt = (agent.SYSTEM + json.dumps(payload['tools'], ensure_ascii=False)).lower()
         for word in ('defender', 'attacker', 'contraffazione', 'permett', 'playground', 'kohonen', 'snake'):
             self.assertNotIn(word, prompt)
         for item in json.loads((ROOT / 'bench/routing/requests.json').read_text())['requests']:
@@ -89,6 +89,16 @@ class ChatAgentTests(unittest.TestCase):
         self.assertIsNone(developer.developer_request(body))
         self.assertIsNone(files.requested_file(body))
         self.assertNotEqual(reasoning.attach_decision({}, body, 0).kind, 'developer')
+
+    def test_reply_tool_and_cut_off_calls(self):
+        body, route, _, _ = self.route('Come stai?', call('reply', kind='question'))
+        self.assertEqual((route['route'], route['reply']), ('chat', 'question'))
+        self.assertIsNone(developer.developer_request(body))
+        _, route, _, _ = self.route('Fammi un gestionale', [{'message': {'content': ''}, 'done': True, 'done_reason': 'length'}])
+        self.assertEqual((route['source'], route['unavailable_reason']), ('unavailable', 'truncated'))
+        self.assertTrue(agent.think_for('qwen3.5:9b'))
+        self.assertFalse(agent.think_for('qwen3.8:27b'))
+        self.assertFalse(agent.think_for('qwen3.6:35b-coding'))
 
     def test_create_file_takes_the_file_path_with_the_model_format(self):
         body, route, _, _ = self.route('Mi prepari il verbale della riunione da scaricare?', call('create_file', format='.PDF'))

@@ -106,7 +106,7 @@ def main():
         'date': datetime.date.today().isoformat(), 'git': git + ('-dirty' if dirty else ''), 'model': args.model,
         'set': Path(args.set).name, 'set_version': data.get('version'),
         'set_sha256': hashlib.sha256(data_bytes).hexdigest(),
-        'prompt_sha256': hashlib.sha256((chat_agent.SYSTEM + json.dumps([chat_agent.START_PROJECT, chat_agent.CREATE_FILE])).encode()).hexdigest(),
+        'prompt_sha256': hashlib.sha256((chat_agent.SYSTEM + json.dumps([chat_agent.START_PROJECT, chat_agent.CREATE_FILE, chat_agent.REPLY])).encode()).hexdigest(),
         'requests': len(chosen), 'repeats': args.repeat,
         'first_action_accuracy': round(sum(r['correct'] for r in rows) / n, 4),
         'keyword_accuracy': round(sum(r['keyword_correct'] for r in rows) / n, 4),
@@ -119,7 +119,7 @@ def main():
     }
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
-    name = f"{summary['date']}-{args.model.replace(':', '_')}-{git}{'-subset' if args.only else ''}.json"
+    name = f"{summary['date']}-{Path(args.set).stem}-{args.model.replace(':', '_')}-{git}{'-subset' if args.only else ''}.json"
     (out / name).write_text(json.dumps({'summary': summary, 'rows': rows}, ensure_ascii=False, indent=1) + '\n')
     print(json.dumps({k: v for k, v in summary.items() if k != 'failures'}, indent=1))
     for failure in summary['failures']:
