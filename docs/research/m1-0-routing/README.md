@@ -117,10 +117,11 @@ defensible. They were left as failures rather than relabelled after seeing the r
 
 ## Not verified yet
 
-- **Native app.** The founder's request and the 20 requests in
-  `bench/routing/native-app-sample.json` (seeded draw, chosen before any result) still have to
-  be sent through the real window with screenshots: computer-use access was declined in this
-  session. The installed task module did run this code (revision `040fdc57…`), and the live
+- **Native app.** The founder's request and the 50 requests in
+  `bench/routing/native-app-sample.json` (20 drawn from v2 with a fixed seed before any result,
+  30 written for the release gate and never run) still have to be sent through the real window
+  with screenshots: computer-use access was declined in this session. Calls to the task-module
+  API on 47321 are not native evidence and must be labelled as API. The installed task module did run this code (revision `040fdc57…`), and the live
   test `EARENDEL_LIVE_AGENT=<model>` passes for Medium and for Heavy→Light.
 - Follow-ups without a model-routed ancestor in memory (after an app restart) still fall back
   to the keyword follow-up rules for project reuse.
