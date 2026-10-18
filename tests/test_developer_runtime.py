@@ -14,9 +14,32 @@ from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import developer_runtime as runtime
+import developer_settings
 from developer_intent import developer_request
 
-PROMPT = 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop'
+PROMPT ='costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop'
+
+# The app's engine menu writes ~/Library/Application Support/Earendel/developer-settings.json.
+# These tests are written for the default engine; with the founder's real setting on "tools"
+# nine of them failed (2026-10-18). Never read the real file here.
+_SETTINGS = tempfile.TemporaryDirectory()
+_settings_patch = patch.object(developer_settings, 'path',
+                               return_value=Path(_SETTINGS.name) / developer_settings.FILE)
+
+
+def setUpModule():
+    _settings_patch.start()
+
+
+def tearDownModule():
+    _settings_patch.stop()
+    _SETTINGS.cleanup()
+
+
+class HermeticEngineSetting(unittest.TestCase):
+    def test_real_app_setting_is_not_read(self):
+        self.assertFalse(str(developer_settings.path()).startswith(str(Path.home() / 'Library')))
+        self.assertEqual(developer_settings.engine(), 'plan')
 
 
 class Writer:
