@@ -182,6 +182,10 @@ class Selection(unittest.TestCase):
         self.assertEqual(run.job_class_for(contract, 'plan').__name__, 'DeveloperJob')
         import developer_settings
         self.assertNotEqual(developer_settings.engine.__name__, '<lambda>')  # setting restored
+        with patch.object(run, 'REVIEW_MODEL', 'qwen3.6:35b-a3b-coding-mtp-q4_K_M'):
+            self.assertEqual(run.job_class_for(contract, 'tool').review_v2_model, 'qwen3.6:35b-a3b-coding-mtp-q4_K_M')
+        import developer_runtime
+        self.assertEqual(developer_runtime.review_model.__name__, 'review_model')  # restored
 
 
 class Preflight(unittest.TestCase):

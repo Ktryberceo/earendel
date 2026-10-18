@@ -187,17 +187,25 @@ def engine_failures(offset, path=SERVER_LOG, limit=12):
 
 # The job: the app's developer path -------------------------------------------------------
 
+# --review-model: measure another build of the reviewer (M1.7: Heavy GGUF vs MLX) without
+# changing which model the installed name points to. None = the app's own choice.
+REVIEW_MODEL = None
+
+
 def job_class_for(contract, loop):
     """developer_runtime.developer_job_class with the app setting forced to `loop`, so the
     bench measures exactly the class (and reviewer) the app would run."""
     import developer_runtime
     import developer_settings
-    original = developer_settings.engine
+    original, original_review = developer_settings.engine, developer_runtime.review_model
     developer_settings.engine = lambda: LOOPS[loop]
+    if REVIEW_MODEL:
+        developer_runtime.review_model = lambda: REVIEW_MODEL
     try:
         return developer_runtime.developer_job_class(contract)
     finally:
         developer_settings.engine = original
+        developer_runtime.review_model = original_review
 
 
 async def run_job(request, model, loop, project, evidence, log):
@@ -388,9 +396,13 @@ def main(argv=None):
     parser.add_argument('--offline', action='store_true',
                         help='refuse a non-loopback inference endpoint; job commands and verifiers are '
                              'already network-denied by sandbox-exec. A host-wide network block is M2.')
+    parser.add_argument('--review-model', default=None,
+                        help='installed tag for reviewer v2 instead of the app\'s choice (Heavy)')
     parser.add_argument('--allow-dirty', action='store_true',
                         help='run uncommitted scripts/bench/tests code (recorded as <sha>-dirty)')
     args = parser.parse_args(argv)
+    global REVIEW_MODEL
+    REVIEW_MODEL = args.review_model
     if sys.version_info < (3, 11):
         raise SystemExit('Python >= 3.11 required (LEARNINGS: python3 may be Xcode 3.9); '
                          'use /opt/homebrew/bin/python3')
