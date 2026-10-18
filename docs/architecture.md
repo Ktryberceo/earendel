@@ -40,8 +40,8 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
 5. **Review** — `developer_review.py`: a separate model call reads the full source against the
    request; a missing explicit requirement is a defect. The host, not the model, decides PASS.
 6. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
-   drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics through
-   the Objective-C runtime (no crates).
+   drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics and
+   ScreenCaptureKit (completion blocks built by hand) through the Objective-C runtime (no crates).
 
 ## Measurement
 

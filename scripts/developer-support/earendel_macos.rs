@@ -12,7 +12,7 @@ use std::ffi::{c_char, c_void, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 type Id = *mut c_void;
@@ -50,15 +50,21 @@ unsafe extern "C" {
 }
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {}
+#[link(name = "ScreenCaptureKit", kind = "framework")]
+unsafe extern "C" {}
+#[link(name = "System")]
+unsafe extern "C" {
+    static _NSConcreteStackBlock: [*const c_void; 32];
+}
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGMainDisplayID() -> u32;
-    fn CGDisplayCreateImage(display: u32) -> *const c_void;
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
     fn CGImageGetWidth(image: *const c_void) -> usize;
     fn CGImageGetHeight(image: *const c_void) -> usize;
     fn CGImageRelease(image: *const c_void);
+    fn CGImageRetain(image: *const c_void) -> *const c_void;
     fn CGColorSpaceCreateDeviceRGB() -> *const c_void;
     fn CGColorSpaceRelease(space: *const c_void);
     fn CGBitmapContextCreate(data: *mut c_void, width: usize, height: usize, bits: usize,
@@ -84,8 +90,93 @@ fn sample_size(display_width: usize, display_height: usize, max_width: usize, ma
     (((display_width as f64 * scale).round() as usize).max(1), ((display_height as f64 * scale).round() as usize).max(1))
 }
 
+// ScreenCaptureKit reports through completion blocks. A block literal by hand (Clang block ABI):
+// no captured objects, so no copy/dispose helpers; the callee's Block_copy duplicates its bytes.
+#[repr(C)]
+struct BlockDescriptor { reserved: usize, size: usize }
+#[repr(C)]
+struct Block<F> { isa: *const c_void, flags: i32, reserved: i32, invoke: F, descriptor: *const BlockDescriptor, slot: *const Slot }
+/// One capture's result, filled by a completion block on ScreenCaptureKit's queue.
+struct Slot { value: Mutex<Option<Result<usize, String>>>, done: Condvar }
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
+
+unsafe fn block<F>(invoke: F, slot: &Arc<Slot>) -> Block<F> {
+    static DESCRIPTOR: BlockDescriptor = BlockDescriptor { reserved: 0, size: std::mem::size_of::<Block<usize>>() };
+    // The block owns one reference, released by the single completion call.
+    Block { isa: ptr::addr_of!(_NSConcreteStackBlock).cast(), flags: 0, reserved: 0, invoke,
+            descriptor: &DESCRIPTOR, slot: Arc::into_raw(Arc::clone(slot)) }
+}
+unsafe fn complete<T>(block: *const Block<T>, value: Result<usize, String>) {
+    let slot = Arc::from_raw((*block).slot);
+    if let Ok(mut current) = slot.value.lock() { *current = Some(value); }
+    slot.done.notify_all();
+}
+unsafe fn error_text(error: Id) -> String {
+    if error.is_null() { return "no result".into(); }
+    let text = send_id(send_id(error, b"localizedDescription\0"), b"UTF8String\0") as *const c_char;
+    if text.is_null() { "unknown error".into() } else { std::ffi::CStr::from_ptr(text).to_string_lossy().into_owned() }
+}
+unsafe extern "C" fn content_done(block: *const Block<usize>, content: Id, error: Id) {
+    complete(block, if content.is_null() { Err(error_text(error)) } else { Ok(send_id(content, b"retain\0") as usize) });
+}
+unsafe extern "C" fn image_done(block: *const Block<usize>, image: *const c_void, error: Id) {
+    complete(block, if image.is_null() { Err(error_text(error)) } else { Ok(CGImageRetain(image) as usize) });
+}
+fn wait(slot: &Slot, timeout: Duration) -> Result<usize, String> {
+    let mut value = slot.value.lock().map_err(|_| "Screen capture state poisoned".to_string())?;
+    let deadline = Instant::now() + timeout;
+    while value.is_none() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() { return Err("Screen capture timed out".into()); }
+        value = slot.done.wait_timeout(value, left).map_err(|_| "Screen capture state poisoned".to_string())?.0;
+    }
+    value.take().unwrap_or_else(|| Err("no result".into()))
+}
+
+/// The main display as ScreenCaptureKit composes it: every on-screen window, this app's own
+/// included (CGDisplayCreateImage omitted it, LEARNINGS 2026-10-18). Caller releases the image.
+unsafe fn capture_display_image() -> Result<*const c_void, String> {
+    let manager = class(b"SCScreenshotManager\0");
+    if manager.is_null() { return Err("ScreenCaptureKit screenshots need macOS 14 or later".into()); }
+    let _pool = Pool::new();
+    let slot = Arc::new(Slot { value: Mutex::new(None), done: Condvar::new() });
+    let request = block(content_done as unsafe extern "C" fn(*const Block<usize>, Id, Id), &slot);
+    let shareable: unsafe extern "C" fn(Id, Sel, bool, bool, *const c_void) = std::mem::transmute(objc_msgSend as *const ());
+    shareable(class(b"SCShareableContent\0"), selector(b"getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:\0"),
+              false, true, ptr::addr_of!(request).cast());
+    let content = Owned(wait(&slot, CAPTURE_TIMEOUT)? as Id);
+    let displays = send_id(content.0, b"displays\0");
+    let count: unsafe extern "C" fn(Id, Sel) -> usize = std::mem::transmute(objc_msgSend as *const ());
+    let at: unsafe extern "C" fn(Id, Sel, usize) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    let display_id: unsafe extern "C" fn(Id, Sel) -> u32 = std::mem::transmute(objc_msgSend as *const ());
+    let integer: unsafe extern "C" fn(Id, Sel) -> isize = std::mem::transmute(objc_msgSend as *const ());
+    let total = count(displays, selector(b"count\0"));
+    let main = CGMainDisplayID();
+    let display = (0..total).map(|index| at(displays, selector(b"objectAtIndex:\0"), index))
+        .find(|&display| display_id(display, selector(b"displayID\0")) == main)
+        .or_else(|| (total > 0).then(|| at(displays, selector(b"objectAtIndex:\0"), 0)))
+        .ok_or_else(|| "No display to capture".to_string())?;
+    let init_filter: unsafe extern "C" fn(Id, Sel, Id, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    let filter = Owned(init_filter(send_id(class(b"SCContentFilter\0"), b"alloc\0"), selector(b"initWithDisplay:excludingWindows:\0"),
+                                   display, send_id(class(b"NSArray\0"), b"array\0")));
+    let configuration = Owned(send_id(send_id(class(b"SCStreamConfiguration\0"), b"alloc\0"), b"init\0"));
+    // One pixel per point: the sample is at most 1024 wide, and on a 2x display this halves the
+    // capture to about 200 ms (measured on the M2 Max) with the same colours as a 2x capture.
+    let set_size: unsafe extern "C" fn(Id, Sel, usize) = std::mem::transmute(objc_msgSend as *const ());
+    set_size(configuration.0, selector(b"setWidth:\0"), integer(display, selector(b"width\0")).max(1) as usize);
+    set_size(configuration.0, selector(b"setHeight:\0"), integer(display, selector(b"height\0")).max(1) as usize);
+    send_boolean(configuration.0, b"setShowsCursor:\0", false);
+    let slot = Arc::new(Slot { value: Mutex::new(None), done: Condvar::new() });
+    let request = block(image_done as unsafe extern "C" fn(*const Block<usize>, *const c_void, Id), &slot);
+    let screenshot: unsafe extern "C" fn(Id, Sel, Id, Id, *const c_void) = std::mem::transmute(objc_msgSend as *const ());
+    screenshot(manager, selector(b"captureImageWithFilter:configuration:completionHandler:\0"), filter.0, configuration.0,
+               ptr::addr_of!(request).cast());
+    Ok(wait(&slot, CAPTURE_TIMEOUT)? as *const c_void)
+}
+
 /// Captures the main display, downscaled to at most max_width x max_height (each 1..=1024).
-/// Costs several milliseconds: call it from tick a few times per second, not every frame.
+/// Takes tens of milliseconds and waits for ScreenCaptureKit: use ScreenSampler, which calls it on
+/// a background thread, rather than calling it from tick or render.
 /// Without macOS Screen Recording permission it asks once and returns Err.
 pub fn capture_screen(max_width: usize, max_height: usize) -> Result<ScreenSample, String> {
     if !(1..=1024).contains(&max_width) || !(1..=1024).contains(&max_height) {
@@ -96,7 +187,7 @@ pub fn capture_screen(max_width: usize, max_height: usize) -> Result<ScreenSampl
             CGRequestScreenCaptureAccess();
             return Err("Screen Recording permission required: System Settings > Privacy & Security > Screen Recording".into());
         }
-        let image = CGDisplayCreateImage(CGMainDisplayID());
+        let image = capture_display_image().map_err(|error| format!("Cannot capture the main display: {error}"))?;
         if image.is_null() { return Err("Cannot capture the main display".into()); }
         let (width, height) = sample_size(CGImageGetWidth(image), CGImageGetHeight(image), max_width, max_height);
         if width == 0 { CGImageRelease(image); return Err("Main display has no pixels".into()); }
@@ -539,6 +630,24 @@ mod tests {
     #[test] fn recording_is_inert_without_an_open_frame() {
         record("{}".into());
         assert!(FRAME.with(|frame| frame.borrow().is_none()));
+    }
+    #[test] fn completion_block_has_the_clang_abi_layout() {
+        // isa, flags, reserved, invoke, descriptor, then the captured slot pointer.
+        assert_eq!(std::mem::size_of::<Block<usize>>(), 40);
+        let slot = Arc::new(Slot { value: Mutex::new(None), done: Condvar::new() });
+        let literal = unsafe { block(0usize, &slot) };
+        let base = ptr::addr_of!(literal) as usize;
+        assert_eq!(ptr::addr_of!(literal.invoke) as usize - base, 16);
+        assert_eq!(ptr::addr_of!(literal.descriptor) as usize - base, 24);
+        assert_eq!(unsafe { (*literal.descriptor).size }, 40);
+        assert_eq!(Arc::strong_count(&slot), 2);
+        unsafe { complete(&literal, Ok(7)) };
+        assert_eq!(Arc::strong_count(&slot), 1);   // the completion released the block's reference
+        assert_eq!(wait(&slot, Duration::from_millis(10)), Ok(7));
+    }
+    #[test] fn a_capture_that_never_completes_times_out() {
+        let slot = Slot { value: Mutex::new(None), done: Condvar::new() };
+        assert_eq!(wait(&slot, Duration::from_millis(20)), Err("Screen capture timed out".into()));
     }
     #[test] fn sample_get_is_bounded() {
         let sample = ScreenSample { width: 2, height: 1, pixels: vec![[1, 2, 3], [4, 5, 6]] };
