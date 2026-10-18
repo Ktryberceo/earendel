@@ -1,0 +1,143 @@
+{
+ "version": 1,
+ "note": "Prompt tuning only. Never part of the evaluation set; results on it are not reported as accuracy.",
+ "requests": [
+  {
+   "id": "t01",
+   "text": "Come si cucina il risotto ai funghi?",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t02",
+   "text": "Quanti abitanti ha Napoli?",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t03",
+   "text": "Scrivi un breve augurio di compleanno per mia sorella",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t04",
+   "text": "What is a hash map?",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t05",
+   "text": "Consigliami un libro di fantascienza",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t06",
+   "text": "Non toccare niente: dimmi solo cosa pensi dell'idea di un'app per le bollette",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t07",
+   "text": "Fai tu",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  },
+  {
+   "id": "t08",
+   "text": "Scrivimi in Python un gioco dove indovini un numero da 1 a 100",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "t09",
+   "text": "Build a Rust CLI that prints the weekday of a given date",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "t10",
+   "text": "Mi crei un server in Node per caricare foto, con test?",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   }
+  },
+  {
+   "id": "t11",
+   "text": "Aggiungi la modalità scura al progetto node chiamato diario",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   }
+  },
+  {
+   "id": "t12",
+   "text": "Fammi un PDF con la lista invitati: Anna, Luca, Marco",
+   "category": "file",
+   "expected": {
+    "route": "file"
+   }
+  },
+  {
+   "id": "t13",
+   "text": "Crea un file csv con tre città e la loro popolazione",
+   "category": "file",
+   "expected": {
+    "route": "file"
+   }
+  },
+  {
+   "id": "t14",
+   "text": "Spiegami come funziona un compilatore Rust",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t15",
+   "text": "Traduci in francese: buona notte",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "t16",
+   "text": "Realizza un'app Rust con una finestra che mostra l'ora",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  }
+ ]
+}
