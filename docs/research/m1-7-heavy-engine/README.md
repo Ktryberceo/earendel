@@ -36,8 +36,11 @@ the app's tool loop with reviewer v2, GGUF as actor **and** reviewer, 22:26 → 
 - `~/.ollama/logs/server.log` over the whole window: no `panic`, no Metal error, no
   `stored keys`, no out-of-memory, no runner restart.
 - Outcomes (`bench/results.jsonl`, commits `87e16b72`, `632d2f15`): u05 PASS (L3, 97.0 %
-  validation) in all 7 runs, 13–19 minutes each; u04 FAIL once, the known host capture defect
-  (M1.6), not the engine.
+  validation) in all 7 runs, 13–19 minutes each; u04 FAIL once, in the model's code, not the
+  engine: its 16 neurons start on a narrow diagonal of the RGB cube and the window showed a
+  swatch (130, 55, 236) that is on no part of the screen, missing the app's dark colour
+  (audit line 34 in `bench/results.jsonl`). An earlier version of this note blamed the host
+  capture (M1.6); M1.6 was refuted, the capture sees the app's window.
 - Round 1 ran u05 and u04 with the screen-based u04 L3 verifier. From round 2 the loop ran u05
   only, whose verifier trains and scores in Python and never uses the screen (the founder was
   using the Mac). **The stability loop has no screen-based L3 after round 1.**

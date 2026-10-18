@@ -7,6 +7,7 @@ cambiato, risultato misurato, prossimo passo.
 
 - Confronto con gli stessi prompt: a contesto breve GGUF e MLX si equivalgono; a ~20k token GGUF è circa 2,5 volte più lento (generazione 18–24 contro 54–62 token/s).
 - Stabilità: 8 lavori reali di Heavy GGUF (tool loop + revisore v2, GGUF anche come revisore), 120 minuti, 555 chiamate, nessun errore del motore; u05 superato 7 volte su 7.
+- Correzione: u04 è fallito una volta per un difetto del codice del modello (neuroni iniziali su una diagonale stretta, colore inventato), non per la cattura dello schermo: M1.6 è stata smentita. Riga di audit 34 in `bench/results.jsonl`.
 - Dal secondo giro solo u05, senza verifica a schermo (il founder usava il Mac).
 - Decisione: Heavy come GGUF tramite `prepare_models.SOURCES`; il cambio avviene al prossimo avvio dell'app, i pesi MLX non sono stati cancellati.
 - Prossimo: M1.2 (in corso in un'altra sessione), poi M1.3 con Heavy revisore stabile.
