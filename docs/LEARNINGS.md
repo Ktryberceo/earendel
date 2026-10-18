@@ -5,6 +5,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-19 — Heavy GGUF is stable; MLX is faster only at long context.** Same prompts on the
+  M2 Max (`bench/tools/engine_speed.py`): short prompts are equal (GGUF generation 42–71 vs MLX
+  65–69 tok/s), but at ≈20k tokens GGUF evaluates prompts at 270–350 vs 605–770 tok/s and
+  generates 18–24 vs 54–62 tok/s, fully in GPU memory. 120 minutes of real Heavy jobs on GGUF
+  (actor and reviewer v2): 555 calls, no engine error. Heavy now installs as GGUF
+  (`prepare_models.SOURCES`). Evidence: `docs/research/m1-7-heavy-engine/`.
+- **2026-10-19 — A bench loop must not refuse itself.** `bench/run.py` refuses to start while a
+  process whose command line contains `bench/run.py` runs, and while scripts/bench/tests are
+  uncommitted. A shell loop launched with the runner's name in its own command line, or with an
+  uncommitted draft in the tree, spun through hundreds of refused rounds in seconds. Launch long
+  loops as `bash <script file>`, commit first, and stop a loop after a few fast refusals.
+
 - **2026-10-18 — Goose ignores the server's context; 83k-token prompts crash Heavy MLX.**
   On Heavy U05 Goose sent `/v1/chat/completions` prompts of 83,506 tokens to a server with
   `OLLAMA_CONTEXT_LENGTH=32768` (Goose does not read `num_ctx`; it grows its history until

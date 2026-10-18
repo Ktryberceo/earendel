@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Arc Heavy runs on the stable engine (M1.7)
+
+- Arc Heavy now installs as GGUF weights (llama.cpp engine) under the same name. Its MLX build
+  crashed during long job sequences on this Mac. At the next start Earendel replaces an
+  installed MLX Heavy automatically; if that fails, Light and Medium stay usable and "Scarica
+  Arc Heavy" retries. Measured: 2 hours of Heavy jobs without an engine error; about the same
+  speed on short prompts, about 2.5 times slower at 20k tokens.
+
 ### The chat decides with the model, not with keywords (M1.0)
 
 - Every chat message first goes to the model you selected (Light, Medium or Heavy) with three

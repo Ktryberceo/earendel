@@ -64,7 +64,7 @@ class HeavyTests(unittest.TestCase):
             self.assertIn('size_error', result)
 
     def test_installed_path_is_offline_and_never_pulls_or_warms(self):
-        with patch.object(prep, 'installed', return_value={heavy.MODEL}), \
+        with patch.object(prep, 'installed', return_value={heavy.MODEL: 'gguf'}), \
              patch.object(heavy, 'download_metadata') as metadata, \
              patch.object(prep.urllib.request, 'urlopen') as network, \
              patch.object(prep.resident, 'warm') as warm, contextlib.redirect_stdout(io.StringIO()):
@@ -94,10 +94,19 @@ class HeavyTests(unittest.TestCase):
             def log_message(self, *_): pass
             def do_GET(self):
                 self.send_response(200); self.end_headers()
-                self.wfile.write(json.dumps({'models': [{'name':heavy.MODEL}] if state['installed'] else []}).encode())
+                self.wfile.write(json.dumps({'models': [{'name':heavy.MODEL, 'details': {'format': 'gguf'}}]
+                                             if state['installed'] else []}).encode())
+            def do_DELETE(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.send_response(200); self.end_headers()
             def do_POST(self):
                 self.rfile.read(int(self.headers['Content-Length']))
-                self.send_response(200); self.end_headers(); state['pulls'] += 1
+                self.send_response(200); self.end_headers()
+                if self.path.endswith('/api/copy'):
+                    # The GGUF source tag is copied under the canonical name after its pull.
+                    state['installed'] = True
+                    return
+                state['pulls'] += 1
                 try:
                     if state['pulls'] == 1:
                         while True:
@@ -106,7 +115,6 @@ class HeavyTests(unittest.TestCase):
                             self.wfile.flush(); time.sleep(.02)
                     else:
                         self.wfile.write(json.dumps({'total':100, 'completed':state['partial']}).encode()+b'\n')
-                        state['installed'] = True
                         self.wfile.write(b'{"status":"success"}\n')
                 except (BrokenPipeError, ConnectionResetError): state['disconnected'] = True
         server = ThreadingHTTPServer(('127.0.0.1',0), Handler)
@@ -149,7 +157,7 @@ p.pull(h.MODEL)
     def test_success_event_without_inventory_is_failure(self):
         with patch.object(prep, 'installed', return_value=set()), \
              patch.object(heavy, 'download_metadata', return_value={'required_free_bytes':100,'download_bytes':95}), \
-             patch.object(prep.urllib.request, 'urlopen', return_value=io.BytesIO(b'{"status":"success"}\n')), \
+             patch.object(prep.urllib.request, 'urlopen', side_effect=lambda *a, **k: io.BytesIO(b'{"status":"success"}\n')), \
              contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError,'incompleto'): prep.pull(heavy.MODEL)
         self.assertEqual(heavy.read_state()['phase'],'error')

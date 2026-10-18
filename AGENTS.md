@@ -142,8 +142,9 @@ release builds; cleaning artifacts your own sessions created.
 - Ollama is native at `127.0.0.1:11434`; task module `47321`; Open WebUI `47322` (Docker);
   Postgres, Qdrant and SearXNG run in Docker and hold real user data.
 - Models: Light `qwen3.5:9b` and Medium `qwen3.8:27b` as GGUF q4_K_M (MLX builds of these
-  crash or stall on M1/M2, see LEARNINGS); Heavy `qwen3.6:35b-coding` (MLX MoE, ≈75–90
-  tokens/s); embedding `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
+  crash or stall on M1/M2, see LEARNINGS); Heavy `qwen3.6:35b-coding` as GGUF q4_K_M from the
+  next app start (MoE; ≈40–70 tokens/s short, ≈20 tokens/s at 20k tokens; its MLX build
+  panicked, M1.7); embedding `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
 - Development Mac: MacBook Pro M2 Max, 64 GB, macOS 27. Signing identity
   `Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)`, notary profile `aegis-notary`.
 - Release: `bash scripts/build-mac-app.sh` then `bash scripts/notarize-mac-app.sh <dist-dir>`
