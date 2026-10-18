@@ -117,14 +117,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   what it was shown; the host was wrong. `CGDisplayCreateImage` is also marked unavailable in
   the Swift SDK. Task: move `capture_screen` to ScreenCaptureKit. A lower neighbour learning rate
   did not change the result (hypothesis refuted). Evidence: session 8aef1ccf scratchpad
-  `u04-neighbour-experiment/`.
+  `u04-neighbour-experiment/`. Confirmed by the first bench/run.py run (results line 16–17):
+  all four pattern colours exact, only the window colour missing. Fixed in M1.6 (`61da5a87`).
 
 - **2026-10-16 — Intent detection by regex misses real phrasing.** "mettere sul desktop" and a
   visible Rust app without "avvia/esegui" were classified as non-graphical, no build, no
   Desktop. Every user phrasing that fails becomes a test in `tests/test_developer_intent.py`.
-- **2026-10-16 — Screen capture without crates:** `CGDisplayCreateImage` works on macOS 27;
-  one capture costs 130–370 ms, so `ScreenSampler` captures on a background thread. Each
-  generated app needs its own Screen Recording permission and a relaunch after granting it.
+- **2026-10-16, corrected 2026-10-18 — Screen capture without crates.** `CGDisplayCreateImage`
+  works on macOS 27 but omits the calling app's own window, so the SDK now uses
+  ScreenCaptureKit (`SCShareableContent` + `SCScreenshotManager`, macOS 14+) through the
+  Objective-C runtime, with completion blocks written by hand to the Clang block ABI (stack block
+  literal, no copy/dispose helpers, the callee's `Block_copy` duplicates it; the captured `Arc`
+  reference is released by the single completion). A 1-pixel-per-point capture costs ≈ 200 ms
+  (2× costs 280–660 ms with the same colours), works from the main thread and from background
+  threads, so `ScreenSampler` still captures off the main thread. Each generated app needs its
+  own Screen Recording permission and a relaunch after granting it.
 - **2026-10-16 — Generated apps are ad-hoc signed** in `build/Progetto.app`;
   `Workspace.copy_app_to` copies the sealed bundle to the Desktop under a free name.
 
