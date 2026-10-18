@@ -98,6 +98,11 @@ Lines written by `bench/run.py` also carry `runner`, `domain`, `difficulty`, `mo
 hidden verifier disagree. Only lines with `runner` count in `bench/report.py`; the hand-written
 lines before 2026-10-18 are history.
 
+When an audit finds that a runner line blamed the wrong party (for example a host defect read as a
+model failure), append an audit line with `"runner": "audit"`, the corrected `outcome` and
+`"supersedes": <line number>`; never edit the original. The report then counts the audit line
+instead.
+
 ## Running
 
 ```bash

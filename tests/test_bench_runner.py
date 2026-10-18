@@ -263,6 +263,16 @@ class Report(unittest.TestCase):
         self.assertIn('False PASS: 1', text)
         self.assertIn('Review false accepts (job accepted, verifier rejected): 1', text)
 
+    def test_an_audit_line_supersedes_a_misattributed_run(self):
+        rows = [line('a', 'fail', review_false_accept=True),
+                {'task': 'a', 'outcome': 'error', 'model': 'm', 'loop': 'tool', 'runner': 'audit',
+                 'supersedes': 1, 'notes': 'host defect M1.6'}]
+        summary = self.summarize(rows)
+        self.assertEqual(summary['table'], [])
+        self.assertEqual(summary['review_false_accepts'], [])
+        self.assertEqual([r['_line'] for r in summary['errors']], [2])
+        self.assertEqual(summary['superseded'], 1)
+
     def test_report_reads_the_real_results_file(self):
         rows = report.read_lines(report.RESULTS)
         self.assertTrue(rows)

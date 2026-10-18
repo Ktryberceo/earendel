@@ -7,6 +7,8 @@ Only lines written by bench/run.py (field `runner`) count: older lines were reco
 before the runner existed and mostly lack a real-world verifier. By default each
 (task, model, loop) counts once, with its latest non-error run; `--all-runs` counts every run.
 Errors (harness, engine, verifier) are reported but never count as fail or pass.
+An audit line (`"runner": "audit"`) with `"supersedes": <line number>` replaces a runner line whose
+cause was misattributed (results stay append-only; the superseded line is kept, not counted).
 
 Frontier: the highest difficulty level whose pass rate is >= 70 % (ROADMAP north-star).
 False PASS: lines with outcome `false_pass` (a PASS later found broken), plus runs where the
@@ -38,9 +40,15 @@ def read_tasks(tasks_dir=TASKS):
     return {json.loads(p.read_text())['id']: json.loads(p.read_text()) for p in sorted(Path(tasks_dir).glob('*/task.json'))}
 
 
+def superseded(rows):
+    return {row['supersedes'] for row in rows if row.get('runner') and isinstance(row.get('supersedes'), int)}
+
+
 def scored(rows, all_runs=False):
     """Runner lines that count: latest non-error per (task, model, loop) unless all_runs."""
-    runs = [row for row in rows if row.get('runner') and row.get('outcome') in ('pass', 'fail', 'false_pass')]
+    gone = superseded(rows)
+    runs = [row for row in rows if row.get('runner') and row['_line'] not in gone
+            and row.get('outcome') in ('pass', 'fail', 'false_pass')]
     if all_runs:
         return runs
     latest = {}
@@ -76,13 +84,15 @@ def summarize(rows, tasks, all_runs=False):
                       'rate': group['pass'] / group['total'],
                       'frontier': frontier({k: tuple(v) for k, v in group['levels'].items()}),
                       'levels': {k: tuple(v) for k, v in sorted(group['levels'].items())}})
-    runner = [row for row in rows if row.get('runner')]
+    gone = superseded(rows)
+    runner = [row for row in rows if row.get('runner') and row['_line'] not in gone]
     return {
         'table': table,
         'errors': [row for row in runner if row.get('outcome') == 'error'],
         'false_pass': [row for row in rows if row.get('outcome') == 'false_pass'],
         'review_false_accepts': [row for row in runner if row.get('review_false_accept')],
-        'legacy': len(rows) - len(runner),
+        'legacy': sum(1 for row in rows if not row.get('runner')),
+        'superseded': len(gone),
     }
 
 
@@ -116,7 +126,8 @@ def render(summary, tasks):
     out.append(f'Errors (not counted): {len(summary["errors"])}'
                + ''.join(f'\n  line {r["_line"]}: {r["task"]} {r["model"]} {r["loop"]}: {r.get("notes", "")[:140]}'
                          for r in summary['errors']))
-    out.append(f'Legacy lines before the runner (not counted): {summary["legacy"]}')
+    out.append(f'Legacy lines before the runner (not counted): {summary["legacy"]}; '
+               f'superseded by audits: {summary["superseded"]}')
     return '\n'.join(out)
 
 
