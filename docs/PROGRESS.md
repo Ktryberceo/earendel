@@ -12,6 +12,17 @@ cambiato, risultato misurato, prossimo passo.
 - Corretti: test che leggevano le impostazioni reali dell'app; nessun test chiama più un modello vero; nessuna inferenza senza autenticazione.
 - Non verificato: prova nell'app nativa (accesso negato); da fare con il founder.
 - Prossimo: prova nativa M1.0, poi M1.1.
+## 2026-10-18 — M1.1: runner di Arc Bench (Claude)
+
+- `bench/run.py`: la richiesta passa per lo stesso job dell'app (classe scelta da `developer_runtime`,
+  revisore v2 con Heavy, sandbox, 3600 s), poi il verificatore nascosto; una riga JSONL per run,
+  evidenze in `output/bench/<data>/` della cartella principale. `bench/report.py`: tasso e frontiera.
+- U05 ha un verificatore L3 (script da terminale senza librerie esterne, test propri), provato su
+  soluzione buona e rotta; sandbox stretta (solo Python, niente Apple Events) dopo una revisione di sicurezza.
+- Misura, Medium + tool loop: U05 **pass** L3 (26 min, accuratezza 94 %; verificatore 8d259581). U04 accettato dal job ma l'L3
+  non vede il colore della finestra dell'app (difetto host M1.6): `error` per audit, non colpa del modello.
+- `check.sh` era rosso su `main`: 9 test leggevano l'impostazione reale dell'app (motore "tools"). Corretto.
+- Prossimo: M1.2 (30 compiti); M1.6 rende U04 di nuovo misurabile.
 
 ## 2026-10-18 — Confronto dei loop chiuso, consolidamento, build 0.1.26 di prova (Claude)
 

@@ -15,8 +15,18 @@
   happening ("Arc legge la richiesta e sceglie cosa fare", file and project phases), the
   elapsed time, and which path was chosen and by whom.
 - Measured on 105 + 52 requests (`bench/routing/`, `docs/research/m1-0-routing/`).
-- Tests: the developer runtime suite no longer reads the app's real engine setting, and no
-  test reaches a live model (`EARENDEL_AGENT_OFF` in `scripts/check.sh`).
+- Tests: no test reaches a live model (`EARENDEL_AGENT_OFF` in `scripts/check.sh`).
+
+### Arc Bench runner (M1.1)
+
+- Arc Bench runner (`bench/run.py`): sends a task's request through the developer job the app
+  would run (same job class, reviewer, sandbox and time limit), then the task's hidden verifier;
+  one JSONL line per run, evidence in `output/bench/<date>/`; serial, refuses uncommitted code.
+  `bench/report.py` prints pass rate and frontier per domain × model × loop and false PASS.
+- u05 (Python MLP) gets a real-world verifier, proven on a reference and a broken solution; its
+  sandbox lets model code run only Python (no other programs, no Apple Events).
+- Tests no longer read the app's real engine setting (`check.sh` was red once the tool loop was
+  switched on in the app).
 
 ## 0.1.26 — test build: experimental developer engine (opt-in)
 

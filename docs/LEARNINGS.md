@@ -41,6 +41,23 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-18 — A verifier sandbox with `(allow default)` is not a jail for CLI code.** It
+  denies network and writes outside the work directory, but model code can still exec
+  `osascript` and have another process (Finder, Terminal) write anywhere via Apple Events.
+  CLI verifiers now deny `process-exec` except the interpreter's own install
+  (`sys.base_prefix`: Homebrew's `python3` stub re-execs `Python.app` inside it),
+  `appleevent-send` and `mach-lookup` (u05 `verify_real.py`, regression test in
+  `tests/test_bench_runner.py`). The u04 GUI verifier still uses `(allow default)` for the
+  build and the app; tighten it in M1.2 (deny exec except the app, deny Apple Events).
+- **2026-10-18 — `sandbox-exec` cannot be nested** (`sandbox_apply: Operation not permitted`,
+  exit 71). The bench runner's children (workspace checks, verifiers) already use it, so the
+  runner cannot wrap itself in a network-deny profile; `--offline` only refuses a non-loopback
+  inference endpoint. A host-wide network block for M2 needs another mechanism (pf or a
+  separate user).
+- **2026-10-18 — `python -I` implies `-P` since 3.11:** the script's directory is no longer on
+  `sys.path`, so a delivered `train.py` cannot import its sibling module. To run model code
+  without user site and site-packages (stdlib-only enforcement) use `-E -s -S`.
+
 - **2026-10-18 — A model reviewer's verdict is not reproducible, and a benchmark must run the
   committed code.** Reviewer v2 scored 16/17 with 0 false accepts on a run that had started an
   hour before its commit, mostly with an uncommitted extract step that thought. The committed
@@ -98,11 +115,6 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   first action helps Light (tuning 28 to 32 of 33, about 10 s) but Heavy's reasoning outruns the
   output cap. Tune only on a separate file (`bench/routing/tuning.json`) and measure on a
   held-out set written before the run.
-- **2026-10-18 — Tests read the founder's real app settings.** `developer_settings.engine()`
-  reads `~/Library/Application Support/Earendel/developer-settings.json`; with the menu item on
-  ("tools"), eight developer-runtime tests built a ToolLoopJob on a fake workspace and errored,
-  making `check.sh` red on that Mac only. The suite now patches the engine to the default.
-
 - **2026-10-18 — Regex routing fails on ordinary phrasing; do not patch it phrase by phrase.**
   "…dei defenders che non permettoo la modifica" matched the exclusion `non (\w+ ){0,3}modific…`,
   so a clear development request was treated as "do not modify", went to the file-action path,
@@ -130,11 +142,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-18 — Tests must never read the founder's real app state.** Once the founder turned
+  on the tool-loop menu item, `developer-settings.json` said `tools` and nine
+  `test_developer_runtime` tests built a `ToolLoopJob` on a fake workspace: `scripts/check.sh`
+  was red on `main` with no code change. The module now patches `developer_settings.path`
+  (`c374f9f4`). Any test that reaches `resident_model.support_dir()` must patch it.
 - **2026-10-18 — "Verified" skipped the front door.** M0 was declared verified on bench runs that
   call the developer job directly with known cases (U03–U05), which the intent rules had been
   tuned on. The founder's first new request in the real app was misrouted. Verification now
   includes unseen requests through the native chat (AGENTS.md §4).
-
 - **2026-10-16 — Never retry an error you have not read.** Codex's policy of not logging error
   text hid the engine crash for a month; twelve identical retries per job taught nothing.
 - **2026-10-16 — Ceremony is not progress.** The previous roadmap spent weeks on qualification

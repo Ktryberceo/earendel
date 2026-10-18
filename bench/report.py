@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Arc Bench report: pass rate and frontier per domain x model x loop, false PASS count.
+
+    python3 bench/report.py [--results bench/results.jsonl] [--all-runs]
+
+Only lines written by bench/run.py (field `runner`) count: older lines were recorded by hand
+before the runner existed and mostly lack a real-world verifier. By default each
+(task, model, loop) counts once, with its latest non-error run; `--all-runs` counts every run.
+Errors (harness, engine, verifier) are reported but never count as fail or pass.
+An audit line (`"runner": "audit"`) with `"supersedes": <line number>` replaces a runner line whose
+cause was misattributed (results stay append-only; the superseded line is kept, not counted).
+
+Frontier: the highest difficulty level whose pass rate is >= 70 % (ROADMAP north-star).
+False PASS: lines with outcome `false_pass` (a PASS later found broken), plus runs where the
+job's own host checks and review accepted work that the hidden verifier rejected.
+"""
+import argparse
+import json
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+RESULTS = ROOT / 'bench' / 'results.jsonl'
+TASKS = ROOT / 'bench' / 'tasks'
+FRONTIER_RATE = 0.70
+DOMAINS = ('software', 'ml', 'systems', 'hardware')
+
+
+def read_lines(path):
+    rows = []
+    for number, text in enumerate(Path(path).read_text().splitlines(), 1):
+        if text.strip():
+            row = json.loads(text)
+            row['_line'] = number
+            rows.append(row)
+    return rows
+
+
+def read_tasks(tasks_dir=TASKS):
+    return {json.loads(p.read_text())['id']: json.loads(p.read_text()) for p in sorted(Path(tasks_dir).glob('*/task.json'))}
+
+
+def superseded(rows):
+    return {row['supersedes'] for row in rows if row.get('runner') and isinstance(row.get('supersedes'), int)}
+
+
+def scored(rows, all_runs=False):
+    """Runner lines that count: latest non-error per (task, model, loop) unless all_runs."""
+    gone = superseded(rows)
+    runs = [row for row in rows if row.get('runner') and row['_line'] not in gone
+            and row.get('outcome') in ('pass', 'fail', 'false_pass')]
+    if all_runs:
+        return runs
+    latest = {}
+    for row in runs:                       # file order is chronological (append-only)
+        latest[(row['task'], row['model'], row['loop'])] = row
+    return list(latest.values())
+
+
+def frontier(by_level):
+    """Highest level with pass rate >= 70 %; None when no level qualifies."""
+    good = [level for level, (passed, total) in by_level.items() if total and passed / total >= FRONTIER_RATE]
+    return max(good) if good else None
+
+
+def summarize(rows, tasks, all_runs=False):
+    groups = defaultdict(lambda: {'pass': 0, 'total': 0, 'levels': defaultdict(lambda: [0, 0]), 'tasks': set()})
+    for row in scored(rows, all_runs):
+        task = tasks.get(row['task'], {})
+        domain = row.get('domain') or task.get('domain') or '?'
+        level = row.get('difficulty') or task.get('difficulty') or 0
+        group = groups[(domain, row['model'], row['loop'])]
+        ok = row['outcome'] == 'pass'
+        group['pass'] += ok
+        group['total'] += 1
+        group['levels'][level][0] += ok
+        group['levels'][level][1] += 1
+        group['tasks'].add(row['task'])
+    table = []
+    for (domain, model, loop), group in sorted(groups.items(), key=lambda item: (
+            DOMAINS.index(item[0][0]) if item[0][0] in DOMAINS else 99, item[0][1], item[0][2])):
+        table.append({'domain': domain, 'model': model, 'loop': loop, 'passed': group['pass'],
+                      'runs': group['total'], 'tasks': len(group['tasks']),
+                      'rate': group['pass'] / group['total'],
+                      'frontier': frontier({k: tuple(v) for k, v in group['levels'].items()}),
+                      'levels': {k: tuple(v) for k, v in sorted(group['levels'].items())}})
+    gone = superseded(rows)
+    runner = [row for row in rows if row.get('runner') and row['_line'] not in gone]
+    return {
+        'table': table,
+        'errors': [row for row in runner if row.get('outcome') == 'error'],
+        'false_pass': [row for row in rows if row.get('outcome') == 'false_pass'],
+        'review_false_accepts': [row for row in runner if row.get('review_false_accept')],
+        'legacy': sum(1 for row in rows if not row.get('runner')),
+        'superseded': len(gone),
+    }
+
+
+def bench_inventory(tasks):
+    by_domain = defaultdict(int)
+    for task in tasks.values():
+        by_domain[task.get('domain', '?')] += 1
+    verified = sum(1 for t in tasks.values() if t.get('kind') in ('real', 'hidden'))
+    quick = sum(1 for t in tasks.values() if t.get('quick'))
+    return (f'Arc Bench: {len(tasks)} tasks ({verified} with hidden verifiers, {quick} quick); '
+            + ', '.join(f'{d} {by_domain.get(d, 0)}' for d in DOMAINS))
+
+
+def render(summary, tasks):
+    out = [bench_inventory(tasks), '']
+    if summary['table']:
+        out.append(f'{"domain":<9} {"model":<22} {"loop":<5} {"pass":>9} {"rate":>6}  frontier  levels (pass/runs)')
+        for row in summary['table']:
+            levels = ' '.join(f'L{k}:{p}/{t}' for k, (p, t) in row['levels'].items())
+            out.append(f'{row["domain"]:<9} {row["model"]:<22} {row["loop"]:<5} '
+                       f'{row["passed"]:>4}/{row["runs"]:<4} {row["rate"]:>5.0%}  '
+                       f'{("L" + str(row["frontier"])) if row["frontier"] else "-":<8}  {levels}')
+    else:
+        out.append('No runner results yet (bench/run.py).')
+    out.append('')
+    out.append(f'False PASS: {len(summary["false_pass"])} recorded'
+               + ''.join(f'\n  line {r["_line"]}: {r["task"]} {r["model"]} {r["loop"]}' for r in summary['false_pass']))
+    out.append(f'Review false accepts (job accepted, verifier rejected): {len(summary["review_false_accepts"])}'
+               + ''.join(f'\n  line {r["_line"]}: {r["task"]} {r["model"]} {r["loop"]}'
+                         for r in summary['review_false_accepts']))
+    out.append(f'Errors (not counted): {len(summary["errors"])}'
+               + ''.join(f'\n  line {r["_line"]}: {r["task"]} {r["model"]} {r["loop"]}: {r.get("notes", "")[:140]}'
+                         for r in summary['errors']))
+    out.append(f'Legacy lines before the runner (not counted): {summary["legacy"]}; '
+               f'superseded by audits: {summary["superseded"]}')
+    return '\n'.join(out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--results', type=Path, default=RESULTS)
+    parser.add_argument('--all-runs', action='store_true', help='count every run, not the latest per task')
+    args = parser.parse_args(argv)
+    tasks = read_tasks()
+    print(render(summarize(read_lines(args.results), tasks, args.all_runs), tasks))
+
+
+if __name__ == '__main__':
+    main()

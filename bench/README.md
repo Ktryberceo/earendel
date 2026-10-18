@@ -52,9 +52,15 @@ When a verifier finds a failure, its message must say what a user would have see
 bench/tasks/<task-id>/
   task.json      metadata (schema below)
   request.txt    the user request exactly as Arc receives it
-  verify.py      hidden verifier for kind "hidden": `python3 verify.py <project-dir>` → exit 0 = pass
-  reference/     optional reference solution used to prove the verifier passes good code
+  verify.py      hidden verifier for kind "hidden" (verify_real.py for kind "real")
+  reference/     good/ (verifier must pass it) and broken/ (verifier must fail it)
 ```
+
+**Verifier contract** (bench/run.py relies on it): `python3 verify*.py <project-dir> [--keep
+<evidence-dir>]` prints `PASS: <summary>` and exits 0, or one `FAIL: <what a user saw>` line per
+problem and exits 1. Anything else — a crash, a timeout, no verdict line — is a verifier
+error and is recorded as `error`, never as the model's failure. Verifiers run model code only
+under `sandbox-exec` (rule 6) and never write inside the project.
 
 `task.json`:
 
@@ -86,13 +92,44 @@ not write tests for. `audited` tasks reproduce real founder requests whose outpu
 fault — always include the actual error text in `notes`). `loop` ∈ `plan` (single-JSON,
 0.1.25), `tool` (tool loop), `goose`, or a new loop name.
 
+Lines written by `bench/run.py` also carry `runner`, `domain`, `difficulty`, `model_digest`,
+`review_model`, `level`, `job` (`ok`, `reason`), `verifier` (`verdict`, `summary`, `seconds`),
+`offline`, and `review_false_accept` / `review_false_reject` when the job's own review and the
+hidden verifier disagree. Only lines with `runner` count in `bench/report.py`; the hand-written
+lines before 2026-10-18 are history.
+
+When an audit finds that a runner line blamed the wrong party (for example a host defect read as a
+model failure), append an audit line with `"runner": "audit"`, the corrected `outcome` and
+`"supersedes": <line number>`; never edit the original. The report then counts the audit line
+instead.
+
 ## Running
 
-Until the runner exists (ROADMAP M1.1), one task runs with:
-
 ```bash
-python3 -B tests/developer_evaluation.py --case U04 --model qwen3.8:27b-q4_K_M --output <new-dir>
+/opt/homebrew/bin/python3 -B bench/run.py --task <id|id,id|quick|all> --model qwen3.8:27b-q4_K_M --loop tool --offline
+/opt/homebrew/bin/python3 bench/report.py            # pass rate + frontier per domain x model x loop
 ```
+
+- Use Python ≥ 3.11 (LEARNINGS: `python3` can be Xcode's 3.9). Run in the background with a log
+  file: one task costs 20–60 minutes on Medium.
+- The job is the app's own: `developer_runtime.developer_job_class` with the engine setting forced
+  to the loop (`tool` → tool loop + reviewer v2, Heavy reviewing when installed; `plan` → the
+  single-JSON plan actor), the same workspace sandbox, 3600 s limit and prerequisites.
+- After the job, the hidden verifier runs on `project/` from outside the model's view — also after
+  a failed job when sources exist, for diagnosis; that never turns a failure into a pass.
+- Evidence: `output/bench/<date>/<task>-<model>-<loop>[-N]/` in the primary checkout (`run.json`,
+  `job.json`, `history.json`, `transcript.json`, `progress.log`, `project/`, `verifier/`,
+  `engine-errors.json` with the Ollama `server.log` error lines written during the run).
+- The runner refuses to start while another inference run is active (process check and a lock in
+  `output/bench/.lock`), and refuses uncommitted `scripts/`, `bench/`, `tests/` code unless
+  `--allow-dirty` (then `git` is recorded as `<sha>-dirty`).
+- `--offline` refuses a non-loopback inference endpoint. Job commands and verifiers are already
+  network-denied by `sandbox-exec`; blocking the whole host's network is M2. (`sandbox-exec`
+  cannot be nested, so the runner cannot wrap itself.)
+- Audited tasks are skipped: without a hidden verifier they cannot produce a bench PASS.
+
+`tests/developer_evaluation.py` still runs single legacy cases (U01–U05) with other actors
+(`--actor goose|codex|opencode`).
 
 ## Versions
 

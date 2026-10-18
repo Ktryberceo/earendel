@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Arc Bench runner (ROADMAP M1.1).
+
+    python3 bench/run.py --task <id|id,id|quick|all> --model <tag> --loop <plan|tool> [--offline]
+
+For each task: a fresh workspace under output/bench/<date>/<task>-<model>-<loop>/ (in the primary
+checkout, so evidence outlives a session's worktree), the task's
+request.txt sent through the developer job class the app selects (developer_runtime), then the
+task's hidden verifier run against the delivered project, outside the model's view. One line
+per run is appended to bench/results.jsonl (schema in bench/README.md); everything else stays
+in the evidence directory.
+
+Outcome rules (bench/README.md):
+  pass       the job finished (host build/tests + review) and the verifier printed PASS
+  fail       the job failed, or the verifier printed FAIL (the verifier still runs after a
+             failed job when sources exist, for diagnosis; that never turns it into a pass)
+  error      harness, engine or verifier failure: not the model's fault; `notes` carries the
+             actual error text (Ollama server.log lines for engine failures)
+
+Runs are serial and refuse to start while another inference run is active.
+"""
+import argparse
+import asyncio
+import contextlib
+import datetime
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TASKS = ROOT / 'bench' / 'tasks'
+RESULTS = ROOT / 'bench' / 'results.jsonl'
+
+
+def primary_checkout(root=ROOT):
+    """The main working tree: evidence must outlive a session's worktree (output/ is ignored)."""
+    common = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=root,
+                            capture_output=True, text=True).stdout.strip()
+    return Path(common).parent if common.endswith('/.git') else root
+
+
+EVIDENCE_ROOT = primary_checkout()
+OUTPUT = EVIDENCE_ROOT / 'output' / 'bench'
+SERVER_LOG = Path.home() / '.ollama' / 'logs' / 'server.log'
+RUNNER = 'bench/run.py v1'
+LOOPS = {'plan': 'plan', 'tool': 'tools'}   # bench loop name -> developer_settings engine
+# Job reasons that mean the engine, not the model, failed (developer_tools.chat_turn).
+ENGINE_REASONS = {'local_model_failed', 'local_model_invalid', 'local_model_incomplete',
+                  'local_model_truncated', 'invalid_upstream_response'}
+ENGINE_LINE = re.compile(r'panic|fatal|level=ERROR|runner .*(terminated|exited)|signal arrived', re.I)
+ACTIVE_PATTERN = re.compile(r'bench/run\.py|developer_evaluation\.py|review_evaluation\.py')
+VERIFIER_TIMEOUT_S = 1800
+REQUIRED_TOOLS = {'rust': ('rustc', 'clang'), 'python': ('python',), 'node': ('node',)}
+
+
+class HarnessError(Exception):
+    """The run could not measure the model; recorded as outcome `error`."""
+
+
+# Selection -------------------------------------------------------------------------------
+
+def load_tasks(selector, tasks_dir=TASKS):
+    every = []
+    for path in sorted(tasks_dir.glob('*/task.json')):
+        task = json.loads(path.read_text())
+        task['dir'] = path.parent
+        every.append(task)
+    if selector == 'all':
+        return every
+    if selector == 'quick':
+        return [task for task in every if task.get('quick')]
+    wanted = [name.strip() for name in selector.split(',') if name.strip()]
+    by_id = {task['id']: task for task in every}
+    unknown = [name for name in wanted if name not in by_id]
+    if unknown:
+        raise SystemExit(f'unknown task(s): {", ".join(unknown)}; known: {", ".join(sorted(by_id))}')
+    return [by_id[name] for name in wanted]
+
+
+def verifier_path(task):
+    """The hidden verifier, or None for `audited` tasks (they cannot produce a bench PASS)."""
+    name = task.get('verifier') or {'real': 'verify_real.py', 'hidden': 'verify.py'}.get(task.get('kind'))
+    path = task['dir'] / name if name else None
+    return path if path and path.is_file() else None
+
+
+# Preflight -------------------------------------------------------------------------------
+
+def other_runs(ps_output=None, own=None):
+    """Processes of another inference run (this runner, developer or review evaluations)."""
+    own = own if own is not None else {os.getpid(), os.getppid()}
+    if ps_output is None:
+        ps_output = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
+    found = []
+    for line in ps_output.splitlines():
+        pid, _, command = line.strip().partition(' ')
+        if pid.isdigit() and int(pid) not in own and ACTIVE_PATTERN.search(command) and 'grep' not in command:
+            found.append(line.strip())
+    return found
+
+
+@contextlib.contextmanager
+def run_lock(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    handle = open(directory / '.lock', 'a+')
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise SystemExit(f'another bench run holds {directory / ".lock"}; runs are serial')
+    try:
+        handle.seek(0)
+        handle.truncate()
+        handle.write(str(os.getpid()))
+        handle.flush()
+        yield
+    finally:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        handle.close()
+
+
+def ollama_url():
+    import resident_model
+    return resident_model.OLLAMA_URL
+
+
+def model_digest(model, url):
+    with urllib.request.urlopen(url + '/api/tags', timeout=10) as response:
+        models = {row['name']: row for row in json.load(response).get('models', [])}
+    if model not in models:
+        raise SystemExit(f'model {model} is not installed in Ollama ({url}); the runner never pulls')
+    return models[model].get('digest', '')[:12]
+
+
+def loopback(url):
+    host = urllib.parse.urlparse(url).hostname or ''
+    if host == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def git_state(root=ROOT):
+    """Commit and whether code that affects the measurement differs from it (LEARNINGS
+    2026-10-18: a benchmark must run committed code)."""
+    sha = subprocess.run(['git', 'rev-parse', '--short=8', 'HEAD'], cwd=root,
+                         capture_output=True, text=True).stdout.strip() or 'unknown'
+    status = subprocess.run(['git', 'status', '--porcelain', '--', 'scripts', 'bench', 'tests'],
+                            cwd=root, capture_output=True, text=True).stdout
+    dirty = [line for line in status.splitlines() if not line.endswith('bench/results.jsonl')]
+    return sha, dirty
+
+
+# Engine log ------------------------------------------------------------------------------
+
+def log_offset(path=SERVER_LOG):
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
+def engine_failures(offset, path=SERVER_LOG, limit=12):
+    """Error lines Ollama wrote since `offset` (panics, runner deaths), newest last."""
+    if offset is None:
+        return []
+    try:
+        with open(path, 'rb') as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(offset if offset <= size else 0)   # rotated log: read the new one whole
+            text = handle.read().decode('utf-8', 'replace')
+    except OSError:
+        return []
+    lines = [line.strip() for line in text.splitlines() if ENGINE_LINE.search(line) and '[GIN]' not in line]
+    return [line[:400] for line in lines[-limit:]]
+
+
+# The job: the app's developer path -------------------------------------------------------
+
+def job_class_for(contract, loop):
+    """developer_runtime.developer_job_class with the app setting forced to `loop`, so the
+    bench measures exactly the class (and reviewer) the app would run."""
+    import developer_runtime
+    import developer_settings
+    original = developer_settings.engine
+    developer_settings.engine = lambda: LOOPS[loop]
+    try:
+        return developer_runtime.developer_job_class(contract)
+    finally:
+        developer_settings.engine = original
+
+
+async def run_job(request, model, loop, project, evidence, log):
+    """Returns the job result (history and transcript written to `evidence`)."""
+    from developer_intent import developer_request
+    from developer_workspace import Workspace
+    contract = developer_request({'user_message': request})
+    if not contract:
+        raise HarnessError('request_not_selected: developer_request() returned no contract')
+    job_class = job_class_for(contract, loop)
+    workspace = Workspace(project)
+    admission = await workspace.admission()
+    if not admission.get('ok'):
+        raise HarnessError(f'workspace admission failed: {admission.get("reason")}')
+    tools = admission['prerequisites']['tools']
+    missing = [name for name in REQUIRED_TOOLS.get(contract['runtime'], ()) if not tools.get(name)]
+    if missing:
+        raise HarnessError(f'project_prerequisite_missing: {", ".join(missing)}')
+    started = time.monotonic()
+
+    async def notify(text):
+        log(f'{(time.monotonic() - started) / 60:6.1f} min  {text}')
+
+    job = job_class(workspace, contract, model, notify=notify)
+    review = getattr(job_class, 'review_v2_model', None)
+    log(f'job class {job_class.__name__}, runtime {contract["runtime"]}, review model {review or model}')
+    try:
+        result = await job.run()
+    finally:
+        transcript = getattr(job, 'messages', None)
+        if transcript:
+            write_json(evidence / 'transcript.json', transcript)
+    payload = result.pop('payload', None)
+    if payload and result.get('name'):
+        (evidence / Path(result['name']).name).write_bytes(payload)
+    result['review_model'] = review or model
+    result['job_class'] = job_class.__name__
+    result['contract'] = {key: contract.get(key) for key in ('runtime', 'role', 'request_sha256', 'limit_s')}
+    return result
+
+
+def run_verifier(verifier, project, keep, python=sys.executable, timeout=VERIFIER_TIMEOUT_S):
+    """Verifier contract: prints `PASS: ...` and exits 0, or `FAIL: ...` lines and exits 1.
+    Anything else (crash, timeout, no verdict) is a verifier error, never a model failure."""
+    keep.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    try:
+        done = subprocess.run([python, '-B', str(verifier), str(project), '--keep', str(keep)],
+                              capture_output=True, text=True, timeout=timeout, cwd=keep)
+        stdout, stderr, code = done.stdout, done.stderr, done.returncode
+    except subprocess.TimeoutExpired as error:
+        stdout, stderr, code = error.stdout or '', error.stderr or '', None
+        stdout = stdout.decode() if isinstance(stdout, bytes) else stdout
+        stderr = stderr.decode() if isinstance(stderr, bytes) else stderr
+    (keep / 'verifier.log').write_text(f'exit {code}\n--- stdout\n{stdout}\n--- stderr\n{stderr}')
+    lines = stdout.splitlines()
+    failures = [line[len('FAIL: '):] for line in lines if line.startswith('FAIL: ')]
+    passed = [line[len('PASS: '):] for line in lines if line.startswith('PASS: ')]
+    seconds = round(time.monotonic() - started, 1)
+    if code == 0 and passed and not failures:
+        return {'verdict': 'pass', 'summary': passed[-1][:300], 'seconds': seconds}
+    if code == 1 and failures:
+        return {'verdict': 'fail', 'summary': '; '.join(failures)[:600], 'seconds': seconds}
+    detail = 'timeout' if code is None else f'exit {code}'
+    tail = (stderr.strip().splitlines() or stdout.strip().splitlines() or [''])[-1]
+    return {'verdict': 'error', 'summary': f'verifier error ({detail}): {tail[:400]}', 'seconds': seconds}
+
+
+def has_sources(project):
+    return project.is_dir() and any(path.is_file() and path.suffix in ('.rs', '.py', '.js', '.mjs', '.cjs', '.c', '.h')
+                                    for path in project.rglob('*') if '.earendel-tmp' not in path.parts)
+
+
+# Classification --------------------------------------------------------------------------
+
+def classify(job, verifier, engine_lines):
+    """(outcome, notes, flags) from the job result, the verifier verdict and engine errors."""
+    reason = job.get('reason')
+    flags = {}
+    if verifier and verifier['verdict'] == 'error':
+        return 'error', verifier['summary'], flags
+    if job.get('ok'):
+        if verifier is None:
+            return 'error', 'job finished but the task has no verifier', flags
+        if verifier['verdict'] == 'pass':
+            note = 'job finished; verifier PASS: ' + verifier['summary']
+            if engine_lines:
+                note += f' (engine errors during the run, recovered: {engine_lines[-1]})'
+            return 'pass', note, flags
+        flags['review_false_accept'] = True
+        return 'fail', 'job finished (host checks and review accepted) but verifier FAIL: ' + verifier['summary'], flags
+    if reason in ENGINE_REASONS or (engine_lines and reason in ('local_model_timeout', 'developer_deadline')):
+        text = ' | '.join(engine_lines[-3:]) or 'no matching line in ~/.ollama/logs/server.log'
+        return 'error', f'engine failure, job reason {reason}: {text}', flags
+    note = f'job failed: {reason}'
+    if verifier:
+        note += f'; verifier on the retained sources: {verifier["verdict"].upper()}: {verifier["summary"]}'
+        if verifier['verdict'] == 'pass' and str(reason).startswith('review'):
+            flags['review_false_reject'] = True
+    return 'fail', note, flags
+
+
+# One task --------------------------------------------------------------------------------
+
+def evidence_dir(out_root, task_id, model, loop, today):
+    base = out_root / today / f'{task_id}-{re.sub(r"[^A-Za-z0-9._-]", "_", model)}-{loop}'
+    path, index = base, 1
+    while path.exists():
+        index += 1
+        path = base.with_name(f'{base.name}-{index}')
+    path.mkdir(parents=True)
+    return path
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2, default=str))
+
+
+def append_result(results, line):
+    with open(results, 'a') as handle:
+        handle.write(json.dumps(line, ensure_ascii=False) + '\n')
+
+
+def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, results=RESULTS,
+             job_runner=run_job, verifier_runner=run_verifier, engine_offset=log_offset,
+             engine_errors=engine_failures, today=None, echo=None):
+    today = today or datetime.date.today().isoformat()
+    evidence = evidence_dir(out_root, task['id'], model, loop, today)
+    project = evidence / 'project'
+
+    def log(text):
+        line = f'[{task["id"]}] {text}'
+        (echo or (lambda text: print(text, flush=True)))(line)
+        with open(evidence / 'progress.log', 'a') as progress:
+            progress.write(f'{datetime.datetime.now():%H:%M:%S} {line}\n')
+
+    verifier = verifier_path(task)
+    offset = engine_offset()
+    started = time.monotonic()
+    verdict = None
+    log(f'start: model {model}, loop {loop}, evidence {evidence}')
+    try:
+        job = asyncio.run(job_runner((task['dir'] / 'request.txt').read_text(), model, loop,
+                                     project, evidence, log))
+    except HarnessError as error:
+        job = {'ok': False, 'reason': 'harness_error', 'harness_error': str(error)}
+    except Exception as error:   # the runner must record, not crash, on a job exception
+        job = {'ok': False, 'reason': 'harness_error', 'harness_error': f'{type(error).__name__}: {error}'}
+    minutes = round((time.monotonic() - started) / 60, 1)
+    history = job.pop('history', None)
+    if history is not None:
+        write_json(evidence / 'history.json', history)
+    write_json(evidence / 'job.json', job)
+    log(f'job ok={job.get("ok")} reason={job.get("reason")} after {minutes} min')
+    engine_lines = engine_errors(offset)
+    if engine_lines:
+        write_json(evidence / 'engine-errors.json', engine_lines)
+    if job.get('reason') == 'harness_error':
+        outcome, notes, flags = 'error', 'harness: ' + job['harness_error'], {}
+    else:
+        if verifier and (job.get('ok') or has_sources(project)):
+            log(f'verifier {verifier.name} (hidden from the model)')
+            verdict = verifier_runner(verifier, project, evidence / 'verifier')
+            log(f'verifier {verdict["verdict"]}: {verdict["summary"]}')
+        outcome, notes, flags = classify(job, verdict, engine_lines)
+    line = {'date': today, 'git': git, 'task': task['id'], 'domain': task.get('domain'),
+            'difficulty': task.get('difficulty'), 'model': model, 'model_digest': digest, 'loop': loop,
+            'review_model': job.get('review_model'), 'outcome': outcome, 'minutes': minutes,
+            'rounds': job.get('turns', job.get('rounds')),
+            'evidence': str(evidence.relative_to(EVIDENCE_ROOT)) if evidence.is_relative_to(EVIDENCE_ROOT)
+            else str(evidence),
+            'level': task.get('level') or {'real': 'L3', 'hidden': 'L2'}.get(task.get('kind'), 'audited'),
+            'job': {'ok': bool(job.get('ok')), 'reason': job.get('reason')},
+            'verifier': verdict, 'offline': offline, 'runner': RUNNER, 'notes': notes, **flags}
+    write_json(evidence / 'run.json', line)
+    append_result(results, line)
+    log(f'outcome {outcome}: {notes}')
+    return line
+
+
+# Main ------------------------------------------------------------------------------------
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--task', required=True, help='task id, comma-separated ids, quick, or all')
+    parser.add_argument('--model', required=True, help='installed Ollama tag, e.g. qwen3.8:27b-q4_K_M')
+    parser.add_argument('--loop', choices=sorted(LOOPS), default='tool')
+    parser.add_argument('--offline', action='store_true',
+                        help='refuse a non-loopback inference endpoint; job commands and verifiers are '
+                             'already network-denied by sandbox-exec. A host-wide network block is M2.')
+    parser.add_argument('--allow-dirty', action='store_true',
+                        help='run uncommitted scripts/bench/tests code (recorded as <sha>-dirty)')
+    args = parser.parse_args(argv)
+    if sys.version_info < (3, 11):
+        raise SystemExit('Python >= 3.11 required (LEARNINGS: python3 may be Xcode 3.9); '
+                         'use /opt/homebrew/bin/python3')
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    tasks = load_tasks(args.task)
+    runnable = [task for task in tasks if verifier_path(task)]
+    for task in tasks:
+        if task not in runnable:
+            print(f'skip {task["id"]}: kind {task.get("kind")} has no hidden verifier, it cannot produce a bench PASS')
+    if not runnable:
+        raise SystemExit('nothing to run')
+    git, dirty = git_state()
+    if dirty and not args.allow_dirty:
+        raise SystemExit('uncommitted changes in scripts/, bench/ or tests/ (a benchmark must run committed '
+                         'code):\n  ' + '\n  '.join(dirty) + '\ncommit them or pass --allow-dirty')
+    git = git + ('-dirty' if dirty else '')
+    url = ollama_url()
+    if args.offline and not loopback(url):
+        raise SystemExit(f'--offline: inference endpoint {url} is not loopback')
+    busy = other_runs()
+    if busy:
+        raise SystemExit('another inference run is active; runs are serial:\n  ' + '\n  '.join(busy))
+    digest = model_digest(args.model, url)
+    with run_lock(OUTPUT):
+        lines = []
+        for task in runnable:
+            lines.append(run_task(task, model=args.model, loop=args.loop, git=git, digest=digest,
+                                  offline=args.offline))
+    print(json.dumps({'runs': len(lines), 'outcomes': {o: sum(1 for l in lines if l['outcome'] == o)
+                                                       for o in ('pass', 'fail', 'error')}}))
+
+
+if __name__ == '__main__':
+    main()
