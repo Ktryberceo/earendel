@@ -99,6 +99,17 @@ class LinksNeverLeaveTheChatFolder(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((Path(tmp) / 'x.txt').exists())
             self.assertEqual(secret.read_text(), 'private')
 
+    async def test_fifos_are_skipped_and_the_total_output_is_capped(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            sandbox = cc.ChatSandbox(Path(tmp) / 'chat')
+            os.mkfifo(sandbox.outputs / 'a-fifo')            # opening it for reading would block
+            for name in ('b.bin', 'c.bin', 'd.bin'):
+                (sandbox.outputs / name).write_bytes(b'x' * 400)
+            with patch.object(cc, 'MAX_TOTAL_OUTPUT_BYTES', 1000):
+                found = await asyncio.wait_for(asyncio.to_thread(sandbox.read_outputs), 5)
+            self.assertEqual([name for name, _ in found], ['b.bin', 'c.bin'])
+
     async def test_output_names_are_made_safe_for_headers_and_replies(self):
         with tempfile.TemporaryDirectory() as tmp:
             sandbox = cc.ChatSandbox(Path(tmp) / 'chat')

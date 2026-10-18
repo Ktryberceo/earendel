@@ -35,6 +35,7 @@ COMMAND_TIMEOUT_S = 600
 MAX_INPUT_BYTES = 512 * 1024 * 1024
 MAX_OUTPUT_FILE_BYTES = 512 * 1024 * 1024
 MAX_OUTPUTS = 8
+MAX_TOTAL_OUTPUT_BYTES = 1024 * 1024 * 1024
 OUTPUT_EXCERPT_CHARS = 3000
 CANCELLED = 'Comando annullato. Nessun file è stato pubblicato.'
 
@@ -146,7 +147,7 @@ class ChatSandbox:
             folder = os.open(self.outputs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:
             return []
-        found, taken = [], []
+        found, taken, total = [], [], 0
         try:
             if os.path.realpath(self.outputs) != str(self.outputs):
                 return []
@@ -154,16 +155,21 @@ class ChatSandbox:
                 if len(found) >= MAX_OUTPUTS:
                     break
                 try:
-                    handle = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+                    # Never open a FIFO or device: opening one could block the host forever.
+                    if not stat.S_ISREG(os.lstat(entry, dir_fd=folder).st_mode):
+                        continue
+                    handle = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
                 except OSError:
                     continue
                 with os.fdopen(handle, 'rb') as source:
                     info = os.fstat(source.fileno())
-                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_OUTPUT_FILE_BYTES:
+                    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_OUTPUT_FILE_BYTES
+                            or total + info.st_size > MAX_TOTAL_OUTPUT_BYTES):
                         continue
                     data = source.read(MAX_OUTPUT_FILE_BYTES + 1)
-                if len(data) > MAX_OUTPUT_FILE_BYTES:
+                if len(data) > MAX_OUTPUT_FILE_BYTES or total + len(data) > MAX_TOTAL_OUTPUT_BYTES:
                     continue
+                total += len(data)
                 name = safe_name(entry, taken)
                 taken.append(name)
                 found.append((name, data))
