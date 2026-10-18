@@ -103,6 +103,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-18 — Regex routing fails on ordinary phrasing; do not patch it phrase by phrase.**
+  "…dei defenders che non permettoo la modifica" matched the exclusion `non (\w+ ){0,3}modific…`,
+  so a clear development request was treated as "do not modify", went to the file-action path,
+  and Heavy generated for 90 s with no visible progress before "no file created". A keyword fix
+  for that phrase would just move the failure to the next one. Decision: explicit project mode
+  plus model-based routing (ROADMAP M1.0).
+
 - **2026-10-18 — The SDK's screen capture misses the app's own window.** First L3 run of U04
   (Medium, tool loop): on a 4-stripe screen the app reported 4 colours while the real screen had
   5 (its own dark window, 7 %). At the same instant ScreenCaptureKit saw `(41,41,47)` and
@@ -128,6 +135,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `test_developer_runtime` tests built a `ToolLoopJob` on a fake workspace: `scripts/check.sh`
   was red on `main` with no code change. The module now patches `developer_settings.path`
   (`c374f9f4`). Any test that reaches `resident_model.support_dir()` must patch it.
+- **2026-10-18 — "Verified" skipped the front door.** M0 was declared verified on bench runs that
+  call the developer job directly with known cases (U03–U05), which the intent rules had been
+  tuned on. The founder's first new request in the real app was misrouted. Verification now
+  includes unseen requests through the native chat (AGENTS.md §4).
 - **2026-10-16 — Never retry an error you have not read.** Codex's policy of not logging error
   text hid the engine crash for a month; twelve identical retries per job taught nothing.
 - **2026-10-16 — Ceremony is not progress.** The previous roadmap spent weeks on qualification

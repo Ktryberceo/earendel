@@ -62,6 +62,11 @@ revert before merging. This is what makes the system improve on its own instead 
   [bench/README.md](bench/README.md#verification-levels); a PASS needs L3 whenever there is
   something to run. Tests written by the model under test (L1) are never proof on their own,
   and neither are model prose or review verdicts.
+- **Test the whole path with unseen requests.** Bench cases enter the developer job directly;
+  they never test how a chat message is interpreted. Before calling a release done, send at
+  least five new, differently worded requests through the native app's chat, as a person would,
+  and check each one reaches the right path and shows progress. A request already used to tune
+  any rule does not count as unseen.
 - Never weaken, skip or delete tests or verifiers to make something pass. Hidden bench
   verifiers are never shown to the model being measured.
 - Never write a bench task's specific content into system prompts, tool descriptions or
