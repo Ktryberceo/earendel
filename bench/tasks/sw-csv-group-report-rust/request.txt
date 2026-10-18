@@ -1,0 +1,30 @@
+Crea un programma Rust da riga di comando (file principale main.rs, nessun crate esterno) che legge un file CSV dallo standard input e stampa un riepilogo raggruppato. Mi serve per riassumere esportazioni contabili che arrivano da fogli di calcolo, quindi il CSV va letto per intero secondo la RFC 4180.
+
+Uso: app <colonna_gruppo> <colonna_valore>
+
+Il CSV:
+- i campi sono separati da virgole; le righe terminano con \n oppure \r\n e l'ultima può non avere il terminatore;
+- un campo può essere racchiuso tra virgolette doppie; dentro le virgolette può contenere virgole e a capo, e una virgoletta si scrive raddoppiata ("");
+- la prima riga è sempre l'intestazione con i nomi delle colonne; le due colonne del comando si scelgono per nome.
+
+Per ogni valore distinto della colonna gruppo calcola il numero di record, la somma e la media della colonna valore (numeri decimali con il punto, eventualmente negativi: 12, -3.5, 0.25). Stampa su stdout una riga di intestazione e poi una riga per gruppo, con i campi separati da un carattere di tabulazione: nome del gruppo, conteggio, somma, media; somma e media con esattamente 2 decimali. Ordina i gruppi per somma decrescente e, a parità di somma, per nome crescente (ordine dei caratteri Unicode).
+
+Esempio: con `app regione importo` e questo input
+regione,importo,nota
+nord,10.5,"prima, consegna"
+sud,-4,ok
+nord,20,"riga ""speciale"""
+nord,30,
+sud,0,"due
+righe"
+
+l'uscita è (campi separati da tab):
+gruppo	conteggio	somma	media
+nord	3	60.50	20.17
+sud	2	-4.00	-2.00
+
+Con la sola intestazione stampa solo la riga di intestazione del riepilogo.
+
+Errori: se l'input non è valido il programma non stampa nulla su stdout, scrive su stderr una riga che inizia con "errore: " ed esce con codice 2. Sono errori: input vuoto (manca l'intestazione); una colonna richiesta che non esiste; un record con un numero di campi diverso dall'intestazione; un valore che non è un numero (anche vuoto); un campo tra virgolette non chiuso; una virgoletta dentro un campo non racchiuso tra virgolette, o un carattere dopo la virgoletta di chiusura. Quando l'errore riguarda un record, la riga è "errore: record N: <descrizione>", dove N conta i record a partire dall'intestazione (record 1), qualunque sia il numero di righe che ciascuno occupa.
+
+Deve elaborare file di decine di migliaia di record in meno di un secondo.

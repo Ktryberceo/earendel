@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Arc Bench v1: 30 tasks across software, machine learning, systems and hardware interfaces
+  (levels 1–4, 15 in the quick tier), each with a hidden real-world verifier proven on a correct
+  and a deliberately broken solution; shared verifier jail `bench/tools/verify_lib.py` and
+  `bench/AUTHORING.md`. The Kohonen screen-colour task gets a stricter v2.
+
 ### Arc Heavy runs on the stable engine (M1.7)
 
 - Arc Heavy now installs as GGUF weights (llama.cpp engine) under the same name. Its MLX build

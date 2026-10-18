@@ -48,6 +48,8 @@ When a verifier finds a failure, its message must say what a user would have see
 
 ## Task layout
 
+How to write a task, its verifier and its references: [AUTHORING.md](AUTHORING.md).
+
 ```
 bench/tasks/<task-id>/
   task.json      metadata (schema below)
@@ -136,7 +138,7 @@ instead.
 | Version | Tasks | Status |
 |---|---|---|
 | v0 | 3 founder requests (U03, U04, U05) | seed, 2026-10-17 |
-| v1 | 30 tasks, ≥ 6 per domain, levels 1–4 | M1.2 |
+| v1 | 30 tasks: software 8, ml 8, systems 7, hardware 7; levels 1–4 (L3–4: 25); 15 quick | 2026-10-18 (M1.2), verifiers proven; u04 retired for ml-kohonen-screen-colors-v2 |
 | v2 | ≈ 60 tasks, offline dependencies, ML/systems depth, level 5 appears | M3 |
 | v3 | up to 100 tasks, hardware interfaces with simulators | M4 |
 

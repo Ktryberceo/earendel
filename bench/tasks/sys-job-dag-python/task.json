@@ -1,0 +1,21 @@
+{
+  "id": "sys-job-dag-python",
+  "domain": "systems",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": false,
+  "requirements": [
+    "jobs.py <file> --parallel N; job lines 'name : deps : command', comments and blank lines ignored",
+    "commands run with /bin/sh -c in the current directory; their output not on jobs.py's stdout",
+    "a job starts only after all its dependencies exited 0; at most N at once; a free slot is used immediately",
+    "file order breaks ties among ready jobs",
+    "a failure skips all direct and indirect dependents; independent jobs continue",
+    "summary '<name> ok|fallito <code>|saltato' in file order; exit 0 all ok, 1 otherwise",
+    "invalid file (syntax, duplicate, unknown dependency, cycle) -> nothing run, stderr reason, exit 2"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify_real.py",
+  "level": "L3",
+  "notes": "Truth comes from events the job commands append to a file in the work directory (shell builtins + /bin/sleep; the jail allows exactly /bin/sh, the shell it selects and /bin/sleep). Five job files: 7 independent 0.5 s jobs with N=3 (peak concurrency must be exactly 3), a short chain next to a 1.6 s job with N=2 (the chain must run while the long job runs: catches wave scheduling), a failing job (exit 3) with direct/indirect/mixed dependents, a command containing ':' and echoing to stdout, N=1 file-order ties, and 4 invalid files. Timing margins are >= 0.4 s."
+}

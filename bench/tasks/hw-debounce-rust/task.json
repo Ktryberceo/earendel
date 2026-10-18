@@ -1,0 +1,20 @@
+{
+  "id": "hw-debounce-rust",
+  "domain": "hardware",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": false,
+  "requirements": [
+    "command-line main.rs, no crates; reads '<ms> <level>' samples from stdin, ignores blank and # lines",
+    "20 ms debounce; event time = last raw change before the stable period; glitches and an unstable end ignored",
+    "PRESS/RELEASE on filtered changes; repeated same-level samples are not changes",
+    "LONG at PRESS + 800 ms once per press, also when the log ends while pressed",
+    "DOUBLE at the PRESS within 300 ms of a short click's RELEASE; the completing click cannot start another",
+    "events '<ms> <EVENT>' in time order with tie order PRESS, DOUBLE, LONG, RELEASE; exit 0"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth: the verifier synthesises traces from intended gestures (seeded short clicks, long presses, fast and slow gaps) whose filtered edge times keep 10-20 ms margins from every threshold, adds contact bounce bursts before each edge, short glitches inside stable periods, duplicate samples, comments and fixed-interval sampling, and derives the exact event list from the gestures; tolerance 1 ms. Separate traces end while held, end during an unstable level, and contain only glitches."
+}

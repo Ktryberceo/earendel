@@ -1,0 +1,20 @@
+{
+  "id": "sw-rate-limit-node",
+  "domain": "software",
+  "language": "node",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": false,
+  "requirements": [
+    "`node server.js`, built-in modules only, 127.0.0.1:$PORT, CAPACITY and REFILL_MS from the environment",
+    "GET /request with X-Client-Id and X-Now-Ms: per-client integer token bucket following the five stated steps",
+    "refill keeps the elapsed remainder; a full bucket does not bank time; time never goes backwards",
+    "200 {allowed, remaining} or 429 {allowed, retry_after} with Retry-After = seconds to the next token, rounded up",
+    "400 JSON error for missing/invalid headers, not counted; 404 JSON for other paths",
+    "GET /stats with totals and per-client allowed, rejected and tokens"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "The verifier runs the service jailed with loopback only, three times with different CAPACITY/REFILL_MS (the request example; 5/1500 with 4 clients and 320 requests; 1/250 with 60 requests). Times come from a fixed-seed generator mixing bursts, exact refill boundaries (+-1 ms), long pauses and steps back in time. Truth is the verifier's own integer model of the five stated steps; every status, JSON body and Retry-After header is compared, plus 15 bad-header requests (400, not counted), a 404 and /stats. Broken reference resets the reference time to now on refill, losing the remainder."
+}

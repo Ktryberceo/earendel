@@ -1,0 +1,30 @@
+Scrivi in Python, solo libreria standard, un piccolo esecutore di job con dipendenze, in un unico file jobs.py: mi serve per lanciare in parallelo i passi di una build rispettando l'ordine tra loro, senza aspettare più del necessario.
+
+Uso: python3 jobs.py <file dei job> --parallel <N>     (N intero da 1 in su)
+
+Formato del file dei job, una riga per job:
+<nome> : <dipendenze separate da spazi, anche nessuna> : <comando>
+- Il nome è fatto di lettere, cifre, "_" e "-"; gli spazi attorno ai ":" sono facoltativi.
+- Il comando è tutto quello che segue il secondo ":" (può contenere altri ":") e si esegue con /bin/sh -c nella cartella corrente.
+- Le righe vuote e quelle che iniziano con "#" si ignorano.
+
+Esempio:
+# build di prova
+prepara : : mkdir -p out
+compila : prepara : sleep 1 && echo ok > out/a.txt
+documenta : prepara : echo doc > out/doc.txt
+pacchetto : compila documenta : cat out/a.txt out/doc.txt > out/pacchetto.txt
+
+Regole di esecuzione:
+1. Un job parte solo quando tutte le sue dipendenze sono terminate con codice 0.
+2. Al massimo N job sono in esecuzione nello stesso momento, e appena c'è uno slot libero e un job pronto, quel job parte subito, senza aspettare che finiscano gli altri in corso. Tra più job pronti parte prima quello che compare prima nel file.
+3. Un job che esce con codice diverso da 0 è fallito: tutti i job che dipendono da lui, direttamente o indirettamente, vengono saltati e non eseguiti; gli altri continuano normalmente.
+4. L'output dei comandi non deve finire sullo standard output di jobs.py.
+
+Alla fine jobs.py stampa sullo standard output una riga per job, nell'ordine del file:
+<nome> ok
+<nome> fallito <codice di uscita>
+<nome> saltato
+ed esce con codice 0 se tutti i job sono ok, 1 altrimenti.
+
+Se il file non è valido (riga malformata, nome duplicato, dipendenza inesistente, dipendenze circolari) jobs.py non esegue nessun job, scrive il motivo sullo standard error ed esce con codice 2.

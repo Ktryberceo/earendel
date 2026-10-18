@@ -1,0 +1,37 @@
+Scrivi in Python, solo libreria standard, una calcolatrice a righe nel file calc.py: legge espressioni dallo standard input, una per riga, e per ogni riga non vuota stampa una riga di risultato. La uso dentro script, quindi formato e posizioni degli errori devono essere esattamente questi.
+
+Uso: python3 calc.py < conti.txt
+
+Linguaggio:
+- numeri: cifre con eventuale parte decimale (12, 3.5, 0.25);
+- variabili: nomi fatti di lettere, cifre e _ che non iniziano con una cifra. Una riga "nome = espressione" assegna e stampa "nome = <valore>"; le variabili restano per le righe successive;
+- operatori, dal più forte al più debole: ^ (potenza, associativa a destra), - unario, * e / (associativi a sinistra), + e - (associativi a sinistra). Quindi -2^2 vale -4, 2^-1 vale 0.5, 2^3^2 vale 512 e 2*-3 vale -6;
+- parentesi tonde e le funzioni sqrt(x), abs(x), min(a, b, ...) e max(a, b, ...), con min e max che accettano uno o più argomenti;
+- spazi ammessi fra tutti i simboli.
+
+I calcoli sono in virgola mobile; il risultato si stampa arrotondato a 6 decimali, senza zeri finali e senza punto finale (2/3 → 0.666667, 10/4 → 2.5, 6/3 → 2), e -0 si stampa 0.
+
+Errori: la riga stampa "errore alla colonna N: <descrizione>", dove N è la posizione nella riga (da 1, contando anche gli spazi iniziali) del simbolo che causa l'errore. Prima si controlla la sintassi di tutta la riga, poi si calcola da sinistra a destra.
+- carattere non ammesso: la sua colonna;
+- simbolo inatteso ("2 + * 3", "2 3", ")"): la colonna del simbolo; se la riga finisce quando serve ancora qualcosa ("2 +", "(1"), la colonna subito dopo l'ultimo carattere;
+- variabile non definita, funzione sconosciuta: la colonna del nome;
+- numero di argomenti sbagliato, radice quadrata di un negativo: la colonna del nome della funzione;
+- divisione per zero: la colonna del /;
+- potenza non definita (base negativa con esponente non intero, oppure 0 elevato a un esponente negativo): la colonna del ^.
+Dopo un errore si continua con la riga successiva; un'assegnazione con errore lascia la variabile com'era.
+
+Esempio. Con l'input
+x = 2 ^ 3 ^ 2
+x / 7
+-2^2 + max(1, 4, 2)
+y + 1
+(1 + 2
+sqrt(-4)
+
+l'uscita è
+x = 512
+73.142857
+0
+errore alla colonna 1: variabile non definita y
+errore alla colonna 7: parentesi non chiusa
+errore alla colonna 1: radice quadrata di un numero negativo

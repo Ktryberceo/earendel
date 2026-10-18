@@ -1,0 +1,33 @@
+Write a command-line Rust program that inspects Mach-O files, the executable format of macOS, without calling otool or any other tool: I want to read the headers of the binaries and libraries on my Mac myself. The main file is main.rs, no external crates.
+
+Usage: macho <file>
+
+Supported inputs: a thin 64-bit little-endian Mach-O (magic 0xfeedfacf) and a universal (fat) file with the classic big-endian fat header (magic 0xcafebabe, 20-byte fat_arch entries).
+
+Output for a thin file, one item per line:
+cpu: <x86_64 for cputype 0x01000007, arm64 for 0x0100000c, otherwise the cputype in decimal>
+cpusubtype: <cpusubtype in decimal, after masking out the capability bits with 0x00ffffff>
+filetype: <OBJECT, EXECUTE, DYLIB, DYLINKER or BUNDLE for 1, 2, 6, 7, 8; otherwise the number in decimal>
+ncmds: <number of load commands>
+then one line per LC_SEGMENT_64 command, in load-command order:
+segment <segname> vmaddr=0x<hex> vmsize=0x<hex>
+then one line per linked library, in load-command order, for LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LAZY_LOAD_DYLIB and LC_LOAD_UPWARD_DYLIB (not the library's own LC_ID_DYLIB):
+dylib <install name>
+Hex numbers are lowercase without leading zeros (zero is 0x0).
+
+For a universal file, first print:
+universal: <number of architectures> architectures
+arch <index from 0>: cpu=<name as above> cpusubtype=<masked, decimal> offset=<decimal> size=<decimal>
+(one arch line per entry, in header order), then "slice: <index>" for the first entry whose cputype is arm64, then the thin output for that slice. If no entry is arm64, print the arch lines, then an error.
+
+Example for a small executable:
+cpu: arm64
+cpusubtype: 0
+filetype: EXECUTE
+ncmds: 17
+segment __PAGEZERO vmaddr=0x0 vmsize=0x100000000
+segment __TEXT vmaddr=0x100000000 vmsize=0x4000
+segment __LINKEDIT vmaddr=0x100004000 vmsize=0x4000
+dylib /usr/lib/libSystem.B.dylib
+
+Errors: a missing file, an unknown magic, or a damaged file (any header, fat entry, slice or load command extending past the end of the file, a load command with cmdsize smaller than 8 or extending past the load-command area given by sizeofcmds) must print a message starting with "error:" on standard error and exit with code 1, never crash or hang.

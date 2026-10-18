@@ -105,13 +105,17 @@ def summarize(rows, tasks, all_runs=False):
 
 
 def bench_inventory(tasks):
+    """The active bench: tasks with hidden verifiers, not retired (audited ones cannot pass)."""
+    active = [t for t in tasks.values() if t.get('kind') in ('real', 'hidden') and not t.get('retired')]
     by_domain = defaultdict(int)
-    for task in tasks.values():
+    levels = defaultdict(int)
+    for task in active:
         by_domain[task.get('domain', '?')] += 1
-    verified = sum(1 for t in tasks.values() if t.get('kind') in ('real', 'hidden'))
-    quick = sum(1 for t in tasks.values() if t.get('quick'))
-    return (f'Arc Bench: {len(tasks)} tasks ({verified} with hidden verifiers, {quick} quick); '
-            + ', '.join(f'{d} {by_domain.get(d, 0)}' for d in DOMAINS))
+        levels[task.get('difficulty', 0)] += 1
+    quick = sum(1 for t in active if t.get('quick'))
+    return (f'Arc Bench: {len(active)} tasks ({quick} quick); '
+            + ', '.join(f'{d} {by_domain.get(d, 0)}' for d in DOMAINS)
+            + '; levels ' + ' '.join(f'L{k}:{v}' for k, v in sorted(levels.items())))
 
 
 def render(summary, tasks):

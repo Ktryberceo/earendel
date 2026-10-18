@@ -1,0 +1,45 @@
+Scrivi un convertitore Python, solo libreria standard, nel file ini2json.py: legge un file di configurazione INI e stampa su stdout l'equivalente JSON. Uso: python3 ini2json.py config.ini
+
+Il dialetto INI è questo (file UTF-8, righe terminate da \n; spazi e tab all'inizio e alla fine di ogni riga si ignorano):
+1. Le righe vuote e quelle che iniziano con ";" o "#" sono commenti.
+2. "[nome]" apre una sezione. Il nome è fatto di una o più parti separate da punti; ogni parte usa solo lettere ASCII, cifre, "_" e "-". "[server.http]" crea l'oggetto "http" dentro l'oggetto "server". Una sezione può comparire più volte: le chiavi si aggiungono allo stesso oggetto. Le chiavi che precedono la prima sezione vanno al livello principale.
+3. "chiave = valore": spazi intorno a "=" facoltativi, conta il primo "=". La chiave usa gli stessi caratteri di una parte di sezione.
+4. Un valore che inizia con le virgolette doppie è sempre una stringa. Dentro valgono gli escape \" \\ \n \t; dopo la virgoletta di chiusura possono esserci solo spazi ed eventualmente un commento che inizia con ";" o "#".
+5. In un valore senza virgolette, un ";" o "#" che è il primo carattere del valore o è preceduto da uno spazio o da un tab inizia un commento, che si toglie insieme agli spazi rimasti in fondo. Poi: true e false (minuscoli) diventano booleani; un intero nella forma -?(0|[1-9][0-9]*) diventa un numero intero; la stessa parte intera seguita da un punto e da almeno una cifra diventa un numero decimale; qualunque altra cosa, anche vuota, resta una stringa.
+6. Se una chiave si ripete nello stesso oggetto, i suoi valori si raccolgono in un array nell'ordine in cui compaiono; la chiave resta nella posizione della sua prima comparsa.
+7. Un nome usato nello stesso oggetto sia come chiave sia come sezione è un errore, segnalato sulla riga del secondo uso.
+
+Il JSON ha chiavi e sezioni nell'ordine della loro prima comparsa, indentazione di 2 spazi, ": " dopo ogni chiave, i caratteri non ASCII scritti così come sono, i decimali nella forma più breve che rappresenta lo stesso numero (0.50 diventa 0.5), un a capo finale.
+
+Esempio. Il file
+nome = demo   ; commento
+[server]
+porta = 8080
+[db.principale]
+host = "db.local"
+tag = a
+tag = b
+[server]
+debug = true
+rapporto = 0.50
+
+produce
+{
+  "nome": "demo",
+  "server": {
+    "porta": 8080,
+    "debug": true,
+    "rapporto": 0.5
+  },
+  "db": {
+    "principale": {
+      "host": "db.local",
+      "tag": [
+        "a",
+        "b"
+      ]
+    }
+  }
+}
+
+Errori: alla prima riga non valida (nome di sezione o chiave con caratteri non ammessi o vuoto, riga che non è né commento né sezione né contiene "=", escape sconosciuto, virgolette non chiuse, testo dopo la virgoletta di chiusura, conflitto fra chiave e sezione) il programma non stampa nulla su stdout, scrive su stderr "errore alla riga N: <motivo>", dove N parte da 1 e conta tutte le righe del file, ed esce con codice 1.

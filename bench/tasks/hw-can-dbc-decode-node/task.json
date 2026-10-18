@@ -1,0 +1,19 @@
+{
+  "id": "hw-can-dbc-decode-node",
+  "domain": "hardware",
+  "language": "node",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": true,
+  "requirements": [
+    "decode.js reads a candump -l log from stdin, built-in modules only",
+    "signal database from the request: Intel and Motorola layouts, signed two's complement, scale, offset, unit",
+    "standard vs extended IDs matched by kind; unknown, remote, short and malformed lines skipped",
+    "one JSON object per decoded frame in input order with time, id, name and every signal value and unit",
+    "exit 0, also on empty input"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth: the verifier's own encoder places random raw values (extremes included, padding bits random) with an independent bit-position walk for Intel and Motorola, and expects raw*scale+offset within half a scale step. The log mixes the four messages with unknown IDs, extended versions of standard IDs, remote frames, short frames and malformed lines."
+}

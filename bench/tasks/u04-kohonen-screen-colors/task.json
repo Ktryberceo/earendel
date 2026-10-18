@@ -16,5 +16,8 @@
   "added": "2026-10-17",
   "notes": "Revised founder request with a meaningful role for the network (2026-10-16). L3 verifier added 2026-10-18: known screen pattern, SDK probe, R reset, colour switch.",
   "verifier": "verify_real.py",
-  "level": "L3"
+  "level": "L3",
+  "retired": "2026-10-18: superseded by ml-kohonen-screen-colors-v2 (its verifier also fails swatches of colours that are not on the screen)",
+  "needs_screen": true,
+  "graphical": true
 }

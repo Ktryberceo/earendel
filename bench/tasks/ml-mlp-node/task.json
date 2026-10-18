@@ -1,0 +1,20 @@
+{
+  "id": "ml-mlp-node",
+  "domain": "ml",
+  "language": "node",
+  "kind": "hidden",
+  "difficulty": 4,
+  "quick": false,
+  "requirements": [
+    "CommonJS mlp.js, built-ins only, exporting createNetwork, forward, loss, gradients, train",
+    "createNetwork(layerSizes, seed) -> { layers: [{ W (out x in), b }] }, Glorot uniform, zero biases, seeded and deterministic",
+    "forward: tanh hidden layers, numerically stable softmax output",
+    "loss: mean cross-entropy over integer labels",
+    "gradients: exact backpropagation with the parameters' shape, net unchanged",
+    "train: seeded shuffled mini-batch SGD, returns per-epoch mean training loss, deterministic"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L2",
+  "notes": "Library task: the verifier writes its own Node harness, runs it jailed, and recomputes everything in Python. Truth: its own forward pass and its own central finite differences (eps 1e-5) on networks whose parameters it sets (0, 1 and 2 hidden layers), logits in the thousands for stability, Glorot range and variance, and training on hidden concentric rings (3 classes, 600 train / 600 held-out, fixed seeds) scored with its own forward pass on the trained parameters (bar 90%; a correct implementation reaches 100% over 10 seeds). The returned history must end at the trained network's real training loss; identical train calls must agree."
+}

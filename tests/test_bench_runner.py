@@ -105,7 +105,7 @@ class RunTask(unittest.TestCase):
         self.seen = {}
 
     def run_task(self, job, verifier=PASS, engine=()):
-        async def job_runner(request, model, loop, project, evidence, log):
+        async def job_runner(task, request, model, loop, project, evidence, log):
             self.seen.update(request=request, model=model, loop=loop, project=project)
             if isinstance(job, Exception):
                 raise job
@@ -170,6 +170,23 @@ class Selection(unittest.TestCase):
                          ['u05-python-mlp-circle', 'u04-kohonen-screen-colors'])
         with self.assertRaises(SystemExit):
             run.load_tasks('no-such-task')
+
+    def test_the_job_gets_the_contract_the_app_builds_after_the_chat_routes_to_develop(self):
+        from developer_intent import developer_request
+        task = {'language': 'rust', 'graphical': False}
+        contract = developer_request(run.routed_body(task, 'Fai un programmino che somma due numeri.'))
+        self.assertEqual((contract['runtime'], contract.get('skill_error')), ('rust', None))
+        task = {'language': 'rust', 'graphical': True}
+        contract = developer_request(run.routed_body(task, 'Fai un programmino che somma due numeri.'))
+        self.assertTrue(contract['needs_launch'] and contract['needs_build'])
+
+    def test_retired_tasks_run_only_by_explicit_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, extra in (('a', {}), ('b', {'retired': 'superseded by a'})):
+                (Path(directory) / name).mkdir()
+                (Path(directory) / name / 'task.json').write_text(json.dumps({'id': name, **extra}))
+            self.assertEqual([t['id'] for t in run.load_tasks('all', Path(directory))], ['a'])
+            self.assertEqual([t['id'] for t in run.load_tasks('b', Path(directory))], ['b'])
 
     def test_loops_use_the_class_the_app_would_select(self):
         from developer_intent import developer_request

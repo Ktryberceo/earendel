@@ -1,0 +1,15 @@
+Crea un programma Rust da riga di comando che scrive un archivio tar nel formato POSIX ustar con il contenuto di una cartella, senza usare tar né crate esterni: mi serve per impacchettare cartelle da programmi che non possono chiamare strumenti esterni. Il file principale è main.rs.
+
+Uso: ustar <cartella> <archivio.tar>
+
+Requisiti:
+1. L'archivio contiene tutto quello che sta dentro la cartella, a qualunque profondità, con percorsi relativi alla cartella (senza "./" iniziale e senza la cartella stessa): file regolari come voci di tipo '0' e cartelle, anche vuote, come voci di tipo '5'. Ogni cartella deve comparire prima del suo contenuto. Altri tipi di file (per esempio i link simbolici) si saltano con un avviso sullo standard error.
+2. Header da 512 byte nel formato ustar: magic "ustar" seguito da NUL, versione "00"; mode (solo i bit dei permessi), uid, gid, size e mtime (in secondi) come numeri ottali in ASCII terminati da NUL; uname e gname possono restare vuoti.
+3. Checksum: somma di tutti i byte dell'header calcolata con il campo checksum riempito di spazi, scritta come 6 cifre ottali seguite da NUL e spazio.
+4. Percorsi lunghi: se un percorso supera i 100 byte va diviso su un "/" tra il campo prefix (al massimo 155 byte) e il campo name (al massimo 100 byte). Se non si può dividere, il programma scrive un errore sullo standard error ed esce con codice 1.
+5. Il contenuto di ogni file segue il suo header, riempito di zeri fino a un multiplo di 512 byte; l'archivio termina con due blocchi da 512 byte di zeri.
+6. I nomi sono byte UTF-8, i file possono essere vuoti o grandi qualche megabyte.
+
+Esempio: con una cartella che contiene "a.txt" (5 byte, permessi 644) e la sottocartella "sub" con "sub/b.bin", l'archivio contiene le voci "a.txt", "sub/" e "sub/b.bin", e "tar -tvf archivio.tar" le elenca senza avvisi; estraendolo si ottengono gli stessi file con gli stessi byte, permessi e date di modifica.
+
+Se la cartella non esiste il programma scrive un messaggio sullo standard error ed esce con codice 1; se va tutto bene esce con codice 0.

@@ -1,0 +1,53 @@
+Crea un programma Rust da riga di comando (file principale main.rs, nessun crate esterno) che converte in HTML un sottoinsieme di Markdown: legge il documento da stdin e scrive l'HTML su stdout. Lo uso per generare le pagine di un piccolo sito statico, quindi l'uscita deve essere esattamente quella descritta qui.
+
+Blocchi. Il documento si legge riga per riga; una riga vuota contiene solo spazi.
+1. Codice: una riga che inizia in colonna 1 con ``` (eventualmente seguito dal nome di un linguaggio fatto di lettere, cifre, _ + -) apre un blocco che si chiude con una riga uguale a ``` oppure alla fine del documento. Le righe interne si copiano così come sono, solo con l'escape HTML. Uscita: <pre><code> oppure <pre><code class="language-NOME">, poi ogni riga interna seguita da \n, poi </code></pre>.
+2. Titolo: da 1 a 6 # in colonna 1, uno spazio e il testo → <hN>testo</hN>. Senza lo spazio, o con più di 6 #, la riga è testo normale.
+3. Elemento di lista: una riga con 2·k spazi iniziali (k è il livello) seguiti da "- " (lista puntata, <ul>) oppure da cifre, punto e spazio (lista numerata, sempre <ol> senza attributi). Elementi consecutivi formano una lista. Un elemento di livello k+1 apre una lista annidata dentro l'elemento precedente; un elemento di tipo diverso dalla lista aperta al suo livello chiude quella lista e ne apre una nuova allo stesso livello. La lista finisce alla prima riga che non è un elemento (anche vuota). Il primo elemento di una lista ha livello 0 e il livello sale di uno alla volta.
+4. Paragrafo: righe consecutive non vuote che non iniziano un altro blocco; a ogni riga si tolgono gli spazi iniziali e finali, e le righe si uniscono con \n dentro <p>…</p>. Un titolo, un'apertura di codice o un elemento di lista interrompono il paragrafo.
+
+Ogni blocco va su righe proprie; le liste hanno questa forma (un elemento con una lista annidata chiude </li> su una riga a parte):
+<ul>
+<li>uno</li>
+<li>due
+<ol>
+<li>a</li>
+</ol>
+</li>
+</ul>
+L'uscita termina con \n; un documento vuoto produce un'uscita vuota.
+
+In linea (testo di titoli, paragrafi ed elementi), leggendo da sinistra a destra:
+- \ seguito da uno fra \ ` * _ [ ] ( ) # - produce quel carattere; davanti ad altro, \ è un carattere normale.
+- `codice` → <code>codice</code>, con il contenuto letterale. Un ` senza chiusura è un carattere normale.
+- [testo](url) → <a href="url">testo</a>: il testo arriva al primo ] successivo non preceduto da \, che deve essere seguito subito da (; l'url arriva al primo ) e non contiene spazi. Il testo può contenere enfasi e codice. Se la forma non è completa, [ è un carattere normale.
+- **testo** → <strong>testo</strong> e *testo* → <em>testo</em>. Un delimitatore apre solo se è seguito da un carattere che non è spazio, tab o a capo, e si chiude con il primo delimitatore uguale successivo preceduto da un carattere che non è spazio, tab o a capo. Un * singolo non è mai parte di un **. Cercando la chiusura si saltano i `codici` e i caratteri preceduti da \. Il contenuto si elabora di nuovo con le stesse regole, quindi *a **b** c* e **a *b* c** si annidano. Un delimitatore senza chiusura resta testo normale. Nei miei documenti non compaiono mai tre * di fila.
+- Escape HTML ovunque, anche nel codice e negli url: & → &amp; < → &lt; > → &gt; " → &quot;
+
+Esempio. L'input
+# Titolo *bello*
+
+Testo con **forte** e `a<b`
+  seconda riga.
+- uno
+  1. [link](http://x.it/?a=1&b=2)
+- due
+
+```rust
+fn main() {}
+```
+
+produce
+<h1>Titolo <em>bello</em></h1>
+<p>Testo con <strong>forte</strong> e <code>a&lt;b</code>
+seconda riga.</p>
+<ul>
+<li>uno
+<ol>
+<li><a href="http://x.it/?a=1&amp;b=2">link</a></li>
+</ol>
+</li>
+<li>due</li>
+</ul>
+<pre><code class="language-rust">fn main() {}
+</code></pre>

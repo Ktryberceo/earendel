@@ -1,0 +1,31 @@
+Scrivi in Python, solo libreria standard, un gestore di cose da fare da riga di comando nel file todo.py. Ogni invocazione esegue un solo comando; lo stato, compresa la cronologia per annullare e ripristinare, vive nel file indicato da --db, che il programma crea se non esiste. Così posso annullare un errore anche il giorno dopo.
+
+Uso: python3 todo.py --db <file> <comando> [argomenti]
+
+Comandi (le parole del testo si uniscono con uno spazio):
+- add <testo...>: aggiunge un todo da fare e stampa "aggiunto <id>". Il primo id è 1, ogni add usa il numero successivo.
+- list: stampa prima i todo da fare e poi quelli completati, ciascun gruppo in ordine di id crescente, uno per riga: "[ ] <id> <testo>" oppure "[x] <id> <testo>". Senza todo stampa "nessun todo".
+- done <id>: segna il todo come completato e stampa "completato <id>".
+- edit <id> <testo...>: sostituisce il testo e stampa "modificato <id>".
+- delete <id>: elimina il todo e stampa "eliminato <id>".
+- undo: annulla l'ultimo comando di modifica (add, done, edit, delete) non ancora annullato e stampa "annullato: <comando> <id>", per esempio "annullato: done 3". Lo stato torna esattamente quello di prima di quel comando, compreso il prossimo id (dopo aver annullato un add, l'add successivo riusa lo stesso id). Si può annullare più volte di seguito fino al primo comando; quando non c'è niente da annullare stampa "niente da annullare" ed esce con codice 0.
+- redo: riapplica l'ultimo comando annullato e stampa "ripristinato: <comando> <id>"; quando non c'è niente da ripristinare stampa "niente da ripristinare" ed esce con codice 0. Un nuovo comando di modifica riuscito rende impossibile ripristinare i comandi annullati prima.
+
+Errori: id inesistente o non numerico, done su un todo già completato, testo mancante per add o edit, comando sconosciuto. In questi casi il programma scrive su stderr un messaggio che inizia con "errore: ", esce con codice 1, non cambia nulla e il comando fallito non entra nella cronologia.
+
+Esempio:
+$ python3 todo.py --db casa.json add comprare il latte
+aggiunto 1
+$ python3 todo.py --db casa.json add pagare la bolletta
+aggiunto 2
+$ python3 todo.py --db casa.json done 2
+completato 2
+$ python3 todo.py --db casa.json list
+[ ] 1 comprare il latte
+[x] 2 pagare la bolletta
+$ python3 todo.py --db casa.json undo
+annullato: done 2
+$ python3 todo.py --db casa.json undo
+annullato: add 2
+$ python3 todo.py --db casa.json redo
+ripristinato: add 2

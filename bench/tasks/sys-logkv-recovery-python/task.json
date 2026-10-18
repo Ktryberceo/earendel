@@ -1,0 +1,20 @@
+{
+  "id": "sys-logkv-recovery-python",
+  "domain": "systems",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 4,
+  "quick": false,
+  "requirements": [
+    "kv.py <data-dir> put/get/delete/list/compact with the stated exit codes",
+    "single data.log of records: CRC-32, type, key length, value length (little-endian), key, value",
+    "one record per put/delete, nothing else in the file",
+    "recovery stops at the first incomplete or bad-CRC record; the tail is cut before new writes",
+    "compaction rewrites one put per live key and atomically replaces data.log",
+    "usage errors exit 2; missing key on get/delete exits 1 and writes nothing"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify_real.py",
+  "level": "L3",
+  "notes": "Truth is the verifier's own encoder/parser of the stated record format and its own model of the store. ~150 jailed invocations: everyday commands (Unicode, tab, empty and 55 KB values, 64-char key), byte-exact log after 10 commands, 50 crash cuts of a 24-command log (record ends, +1, inside header, inside key/value, random; fixed seed) checked with list, append-after-crash checked byte for byte, a flipped byte mid-log and in the last CRC, a 400-record foreign log with a torn tail, compaction to exactly the live size. fsync itself is not observable and not checked."
+}

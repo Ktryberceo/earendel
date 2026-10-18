@@ -1,0 +1,20 @@
+{
+  "id": "sw-csv-group-report-rust",
+  "domain": "software",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 2,
+  "quick": true,
+  "requirements": [
+    "command-line `app <group column> <value column>`, CSV on stdin, header row names the columns",
+    "RFC 4180: quoted commas, doubled quotes, newlines inside quotes, LF or CRLF, optional final newline",
+    "tab-separated report: header, then group, count, sum and mean with 2 decimals",
+    "sorted by sum descending, ties by name ascending",
+    "malformed input: nothing on stdout, `errore: record N: ...` on stderr (N counts records, header = 1), exit 2",
+    "tens of thousands of records in under a second"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth is the verifier's own strict RFC 4180 reader and exact Fraction arithmetic on hidden files generated with a fixed seed (3000 and 40 000 records with quoted commas, doubled quotes, LF/CRLF inside fields; a CRLF file without final newline; a sum tie; header only), filtered so that any correct f64 solution prints the same digits and order (no sum ties except one with integers, no zero sums, no mean on an exact half cent). Eight malformed inputs check exit 2, empty stdout and the record number. Broken reference parses line by line."
+}

@@ -68,17 +68,19 @@ class HarnessError(Exception):
 # Selection -------------------------------------------------------------------------------
 
 def load_tasks(selector, tasks_dir=TASKS):
-    every = []
+    every, retired = [], {}
     for path in sorted(tasks_dir.glob('*/task.json')):
         task = json.loads(path.read_text())
         task['dir'] = path.parent
-        every.append(task)
+        (retired if task.get('retired') else {}).update({task['id']: task})
+        if not task.get('retired'):
+            every.append(task)
     if selector == 'all':
         return every
     if selector == 'quick':
         return [task for task in every if task.get('quick')]
     wanted = [name.strip() for name in selector.split(',') if name.strip()]
-    by_id = {task['id']: task for task in every}
+    by_id = {**retired, **{task['id']: task for task in every}}   # retired tasks run only by explicit id
     unknown = [name for name in wanted if name not in by_id]
     if unknown:
         raise SystemExit(f'unknown task(s): {", ".join(unknown)}; known: {", ".join(sorted(by_id))}')
@@ -208,13 +210,29 @@ def job_class_for(contract, loop):
         developer_runtime.review_model = original_review
 
 
-async def run_job(request, model, loop, project, evidence, log):
+def routed_body(task, request):
+    """The chat body as the app has it after the chat model chose to develop (chat_agent,
+    M1.0): the bench measures the developer job, so the route comes from task.json, never from
+    a model or keywords. Graphical = a native window app built on the host SDK."""
+    import hashlib
+    import developer_intent
+    body = {'user_message': request}
+    current = developer_intent._current(body)
+    body['earendel_route'] = {'route': 'develop', 'runtime': task.get('language'), 'graphical': bool(task.get('graphical')),
+                              'desktop': bool(task.get('desktop')), 'file_format': '', 'task': '', 'source': 'bench',
+                              'text_sha256': hashlib.sha256((current or '').encode('utf-8')).hexdigest()}
+    return body
+
+
+async def run_job(task, request, model, loop, project, evidence, log):
     """Returns the job result (history and transcript written to `evidence`)."""
     from developer_intent import developer_request
     from developer_workspace import Workspace
-    contract = developer_request({'user_message': request})
+    contract = developer_request(routed_body(task, request))
     if not contract:
         raise HarnessError('request_not_selected: developer_request() returned no contract')
+    if contract.get('skill_error'):
+        raise HarnessError(f'request_rejected: {contract["skill_error"]}')
     job_class = job_class_for(contract, loop)
     workspace = Workspace(project)
     admission = await workspace.admission()
@@ -348,7 +366,7 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
     verdict = None
     log(f'start: model {model}, loop {loop}, evidence {evidence}')
     try:
-        job = asyncio.run(job_runner((task['dir'] / 'request.txt').read_text(), model, loop,
+        job = asyncio.run(job_runner(task, (task['dir'] / 'request.txt').read_text(), model, loop,
                                      project, evidence, log))
     except HarnessError as error:
         job = {'ok': False, 'reason': 'harness_error', 'harness_error': str(error)}

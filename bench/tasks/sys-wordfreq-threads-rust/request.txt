@@ -1,0 +1,23 @@
+Crea un programma Rust da riga di comando che conta la frequenza delle parole in tutti i file di una cartella, sottocartelle comprese. Le cartelle che devo analizzare contengono migliaia di file e decine di megabyte di testo, quindi il lavoro va diviso tra più thread di lavoro (std::thread) per usare tutti i core del Mac. Il file principale è main.rs, senza crate esterni.
+
+Uso: wordfreq <cartella> --threads <N> --top <K>
+- N è il numero di thread di lavoro (da 1 a 64), K quante parole mostrare (da 1 in su).
+- Si leggono tutti i file regolari della cartella e delle sue sottocartelle, a qualunque profondità.
+
+Regole di conteggio:
+1. Il contenuto dei file è testo UTF-8; le sequenze di byte non valide contano come separatori.
+2. Una parola è una sequenza massimale di caratteri alfanumerici Unicode (lettere o cifre, come char::is_alphanumeric); ogni altro carattere (spazi, punteggiatura, apostrofi, trattini, underscore, simboli) separa le parole. Una parola non continua da un file all'altro.
+3. Le parole si confrontano in minuscolo, con la conversione Unicode completa (to_lowercase): "Città", "CITTÀ" e "città" sono la stessa parola.
+
+Uscita sullo standard output:
+parole <numero totale di parole>
+distinte <numero di parole diverse>
+seguite da al massimo K righe "<conteggio> <parola>", ordinate per conteggio decrescente e, a parità di conteggio, per parola in ordine crescente di codice Unicode.
+
+Esempio: se la cartella contiene un file con "Il gatto e il cane." e un altro con "il GATTO!", con --top 2 l'uscita è
+parole 7
+distinte 4
+3 il
+2 gatto
+
+Il risultato deve essere identico per qualunque numero di thread. Se la cartella non esiste o gli argomenti non sono validi, il programma scrive un messaggio sullo standard error ed esce con codice 2.

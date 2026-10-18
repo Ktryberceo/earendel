@@ -16,5 +16,6 @@
   "added": "2026-10-17",
   "notes": "Second ML case chosen by the tool-loop session (2026-10-16). L3 verifier added 2026-10-18 (request unchanged): runs the terminal script without site-packages, checks loss every 100 epochs, falling loss, reported validation accuracy >= 90 %, and the project's own tests. Limit: accuracy is the one the program reports; predict has no fixed signature to re-score. Proven on reference/good (pass) and reference/broken (fail).",
   "verifier": "verify_real.py",
-  "level": "L3"
+  "level": "L3",
+  "quick": true
 }

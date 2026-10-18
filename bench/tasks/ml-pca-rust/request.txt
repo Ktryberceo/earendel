@@ -1,0 +1,21 @@
+Crea un programma Rust da riga di comando che calcola l'analisi delle componenti principali (PCA) di una tabella di dati. Il file principale è main.rs, senza crate esterni. Mi serve per ridurre misure con molte colonne a poche direzioni significative; implementala con il metodo delle potenze con deflazione, che basta per le prime componenti e non richiede una libreria di algebra lineare.
+
+Uso: main <dati.csv> <k>
+
+Input: file CSV senza intestazione, una riga per osservazione, valori numerici separati da virgole, tutte le righe con lo stesso numero di colonne d. Servono almeno 2 righe. Le righe vuote si ignorano.
+
+Calcolo:
+1. Centra ogni colonna sottraendo la sua media.
+2. Matrice di covarianza C = (Xᵀ X) / (n − 1), con X la matrice centrata e n il numero di righe.
+3. Per i = 1..k: metodo delle potenze su C per trovare l'autovettore dominante v (normalizzato a norma 1; fermati quando cambia meno di 1e-12 o dopo 10000 iterazioni), autovalore λ = vᵀ C v, poi deflazione C ← C − λ v vᵀ.
+4. Il rapporto di varianza spiegata della componente i è λ_i diviso la traccia della covarianza originale, cioè la somma delle varianze di tutte le d colonne.
+
+Output su stdout: k righe, una per componente, in ordine di varianza decrescente:
+PC<i> <rapporto> <c1>,<c2>,...,<cd>
+con il rapporto e le coordinate a 6 decimali. Ogni vettore ha norma 1 e, per renderlo univoco, il segno è scelto in modo che la sua coordinata di valore assoluto massimo sia positiva (a parità, la prima di queste).
+
+Esempio con d = 3 e k = 2:
+PC1 0.873210 0.577350,0.577350,0.577350
+PC2 0.120004 0.707107,-0.707107,0.000000
+
+Errori (file mancante, valore non numerico, righe con un numero di colonne diverso, meno di 2 righe, k non intero o fuori dall'intervallo da 1 a d): messaggio su stderr e codice di uscita 2.
