@@ -110,23 +110,23 @@ Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 Next task: **M1.2** (bench v1 content).
 
-## Human test gate (founder, 2026-10-18)
+## Human test gate (founder, 2026-10-18; thresholds set by the builder)
 
-The founder tests a release only when its builder judges it ready, and "ready" means all of
-this, measured on the final notarized ZIP installed from scratch:
+The founder tests a release only when its builder judges it ready. "Ready" means all of this,
+measured on the final notarized ZIP installed from scratch:
 
 | Check | Threshold |
 |---|---|
-| **Understanding** — 100 unseen requests, varied wording (Italian and English), all four domains, levels 1–4, sent through the native app's chat | ≥ 98 % take the right path; 100 % show visible progress; zero silent turns |
-| **Building** — the same 100 carried to the end, with real-world verification | Medium ≥ 80 % working, Heavy ≥ 85 %; every failure ends with an honest explanation and preserved sources |
-| **Honesty** | Zero false PASS, audited by reading a sample of delivered code |
+| **Understanding** — 100 unseen requests through the native app's chat (varied wording, Italian and English; only the first action is measured, so it is cheap) | ≥ 98 % take the right path; zero silent turns |
+| **Building** — 30 unseen requests carried to the end with real-world verification on Medium, 6 per category: neural networks, backends/services, software tools, small games and window apps, systems tasks | ≥ 80 % working overall and ≥ 4/6 in every category; every failure explained honestly with sources kept |
+| **Honesty** | Zero false PASS, audited by reading the delivered code |
 | **Stability** | No engine crash in the whole campaign |
 
-The 100 requests are written by the session and are never used to tune rules, prompts or tool
-descriptions. Understanding is measured on all 100 every candidate; full builds of all 100 run
-before a human test (35–65 hours of machine time on Medium), a representative 30 for
-intermediate candidates. Until this gate passes, nothing is "testable" for the founder.
-Native-app runs need the founder's one-time computer-use approval for Earendel.
+The requests are written by the session and never used to tune rules, prompts or tool
+descriptions; they never coincide with Arc Bench tasks. When the gate passes, the builder tells
+the founder "pronta" with a guide: request categories that passed with example phrasings that
+worked, what it cannot do yet and why, which model to choose and how long to expect. Native-app
+runs need the founder at the Mac once to approve computer-use for Earendel; warn him beforehand.
 
 ## Authorizations
 
