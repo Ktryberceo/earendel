@@ -122,33 +122,35 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   for that phrase would just move the failure to the next one. Decision: explicit project mode
   plus model-based routing (ROADMAP M1.0).
 
-- **2026-10-18 — The SDK's screen capture misses the app's own window.** First L3 run of U04
-  (Medium, tool loop): on a 4-stripe screen the app reported 4 colours while the real screen had
-  5 (its own dark window, 7 %). At the same instant ScreenCaptureKit saw `(41,41,47)` and
-  `CGDisplayCreateImage` (used by `earendel_macos.rs`) did not. The model's code was right about
-  what it was shown; the host was wrong. `CGDisplayCreateImage` is also marked unavailable in
-  the Swift SDK. Task: move `capture_screen` to ScreenCaptureKit. A lower neighbour learning rate
-  did not change the result (hypothesis refuted). Evidence: session 8aef1ccf scratchpad
-  `u04-neighbour-experiment/`. Confirmed by the first bench/run.py run (results line 16–17):
-  all four pattern colours exact, only the window colour missing. Fixed in M1.6 (`61da5a87`).
+- **2026-10-18 — Refuted: the SDK's screen capture does not miss the app's own window.** An
+  earlier entry blamed `CGDisplayCreateImage` for U04 reporting 4 colours on a 5-colour screen,
+  and M1.6 was opened to move the SDK to ScreenCaptureKit. Measured in the exact U04 setting
+  (stripe pattern behind, test app in front, sampling itself with `ScreenSampler`), the SDK's
+  in-app capture saw its own window at 8.7 % of the pixels where ScreenCaptureKit measured 8.5 %
+  (`output/bench/2026-10-18/m1.6-capture-experiment/`). The U04 failure is the model's: its
+  Kohonen neurons all start on a red–green line, so the dark-blue neuron also wins the dark
+  window's pixels and no neuron specialises on them (dead units). The ScreenCaptureKit rewrite
+  (hand-built completion blocks, ≈ 200 ms per capture) worked but measured no better, so it
+  was reverted; the code is kept in that evidence folder.
 
 - **2026-10-16 — Intent detection by regex misses real phrasing.** "mettere sul desktop" and a
   visible Rust app without "avvia/esegui" were classified as non-graphical, no build, no
   Desktop. Every user phrasing that fails becomes a test in `tests/test_developer_intent.py`.
-- **2026-10-16, corrected 2026-10-18 — Screen capture without crates.** `CGDisplayCreateImage`
-  works on macOS 27 but omits the calling app's own window, so the SDK now uses
-  ScreenCaptureKit (`SCShareableContent` + `SCScreenshotManager`, macOS 14+) through the
-  Objective-C runtime, with completion blocks written by hand to the Clang block ABI (stack block
-  literal, no copy/dispose helpers, the callee's `Block_copy` duplicates it; the captured `Arc`
-  reference is released by the single completion). A 1-pixel-per-point capture costs ≈ 200 ms
-  (2× costs 280–660 ms with the same colours), works from the main thread and from background
-  threads, so `ScreenSampler` still captures off the main thread. Each generated app needs its
+- **2026-10-16 — Screen capture without crates:** `CGDisplayCreateImage` works on macOS 27
+  and includes the calling app's own window (re-measured 2026-10-18); one capture costs
+  130–370 ms, so `ScreenSampler` captures on a background thread. Each generated app needs its
   own Screen Recording permission and a relaunch after granting it.
 - **2026-10-16 — Generated apps are ad-hoc signed** in `build/Progetto.app`;
   `Workspace.copy_app_to` copies the sealed bundle to the Desktop under a free name.
 
 ## Process
 
+- **2026-10-18 — Measure the host before blaming it, and re-check an audit.** One run's
+  mismatch was attributed to the host SDK, written to LEARNINGS, turned into a ROADMAP task, and
+  used by a later audit to mark a real model failure as `error`. Ten minutes of direct
+  measurement (the same capture, inside an app, against ScreenCaptureKit) refuted it. Before a
+  host-defect verdict, reproduce the defect in isolation; corrections go in as a new audit line
+  (`supersedes`), never as an edit.
 - **2026-10-18 — Tests must never read the founder's real app state.** Once the founder turned
   on the tool-loop menu item, `developer-settings.json` said `tools` and nine
   `test_developer_runtime` tests built a `ToolLoopJob` on a fake workspace: `scripts/check.sh`

@@ -273,6 +273,21 @@ class Report(unittest.TestCase):
         self.assertEqual([r['_line'] for r in summary['errors']], [2])
         self.assertEqual(summary['superseded'], 1)
 
+    def test_a_later_audit_can_correct_an_earlier_audit(self):
+        rows = [line('a', 'fail', review_false_accept=True),
+                {'task': 'a', 'outcome': 'error', 'model': 'm', 'loop': 'tool', 'runner': 'audit', 'supersedes': 1},
+                line('a', 'fail', runner='audit', supersedes=[1, 2], review_false_accept=True)]
+        summary = self.summarize(rows)
+        self.assertEqual((summary['table'][0]['passed'], summary['table'][0]['runs']), (0, 1))
+        self.assertEqual([r['_line'] for r in summary['review_false_accepts']], [3])
+        self.assertEqual((summary['errors'], summary['superseded']), ([], 2))
+
+    def test_a_superseded_audit_no_longer_hides_its_target(self):
+        rows = [line('a', 'pass'),
+                {'task': 'a', 'outcome': 'error', 'model': 'm', 'loop': 'tool', 'runner': 'audit', 'supersedes': 1},
+                {'task': 'a', 'outcome': 'note', 'model': 'm', 'loop': 'tool', 'runner': 'audit', 'supersedes': [2]}]
+        self.assertEqual(self.summarize(rows)['table'][0]['passed'], 1)
+
     def test_report_reads_the_real_results_file(self):
         rows = report.read_lines(report.RESULTS)
         self.assertTrue(rows)

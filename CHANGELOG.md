@@ -27,6 +27,9 @@
   sandbox lets model code run only Python (no other programs, no Apple Events).
 - Tests no longer read the app's real engine setting (`check.sh` was red once the tool loop was
   switched on in the app).
+- Correction: the SDK's screen capture does include the app's own window (re-measured); the
+  0.1.26 note's "host defect" was wrong, and U04's failure was the generated app's. The SDK is
+  unchanged. Audit lines in `bench/results.jsonl` can now correct earlier audits.
 
 ## 0.1.26 — test build: experimental developer engine (opt-in)
 

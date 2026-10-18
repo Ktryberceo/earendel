@@ -3,6 +3,17 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-18 — M1.6: ipotesi smentita, U04 è un fallimento vero (Claude)
+
+- Misurato nella stessa scena di U04 (strisce dietro, app davanti): la cattura dell'SDK vede la
+  propria finestra (8,7 % contro 8,5 % di ScreenCaptureKit). Nessun difetto dell'host.
+- Riscritta la cattura su ScreenCaptureKit (blocchi Objective-C a mano, ~200 ms): funziona ma non
+  misura meglio (7,5 %), quindi annullata; codice e misure in `output/bench/2026-10-18/m1.6-capture-experiment/`.
+- U04 Medium + tool loop torna `fail` L3 (riga 24 corregge l'audit sbagliato della riga 17): la rete di
+  Kohonen del modello non separa il colore scuro della finestra (neuroni morti). Falso accept della revisione.
+- Report: ML, Medium, tool loop 1/2 a L4, nessuna frontiera; 1 falso accept della revisione.
+- Prossimo: M1.0 (prova nativa) e M1.2 (30 compiti).
+
 ## 2026-10-18 — M1.0: la chat decide con il modello e con gli strumenti (Claude)
 
 - Niente più parole chiave né selettore davanti: il modello scelto riceve la conversazione e tre strumenti (`start_project`, `create_file`, `reply`) e decide la prima azione; con Heavy decide Light (Heavy da solo sbagliava 4–7 %).

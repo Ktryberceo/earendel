@@ -7,7 +7,7 @@ Only lines written by bench/run.py (field `runner`) count: older lines were reco
 before the runner existed and mostly lack a real-world verifier. By default each
 (task, model, loop) counts once, with its latest non-error run; `--all-runs` counts every run.
 Errors (harness, engine, verifier) are reported but never count as fail or pass.
-An audit line (`"runner": "audit"`) with `"supersedes": <line number>` replaces a runner line whose
+An audit line (`"runner": "audit"`) with `"supersedes": <line number or list>` replaces lines whose
 cause was misattributed (results stay append-only; the superseded line is kept, not counted).
 
 Frontier: the highest difficulty level whose pass rate is >= 70 % (ROADMAP north-star).
@@ -41,7 +41,15 @@ def read_tasks(tasks_dir=TASKS):
 
 
 def superseded(rows):
-    return {row['supersedes'] for row in rows if row.get('runner') and isinstance(row.get('supersedes'), int)}
+    """Line numbers replaced by audits; a later audit can replace an earlier one, whose own
+    replacements then no longer apply (newest first)."""
+    gone = set()
+    for row in reversed(rows):
+        if row['_line'] in gone or not row.get('runner'):
+            continue
+        targets = row.get('supersedes')
+        gone.update(t for t in (targets if isinstance(targets, list) else [targets]) if isinstance(t, int))
+    return gone
 
 
 def scored(rows, all_runs=False):
@@ -126,7 +134,8 @@ def render(summary, tasks):
     out.append(f'Errors (not counted): {len(summary["errors"])}'
                + ''.join(f'\n  line {r["_line"]}: {r["task"]} {r["model"]} {r["loop"]}: {r.get("notes", "")[:140]}'
                          for r in summary['errors']))
-    out.append(f'Legacy lines before the runner (not counted): {summary["legacy"]}; '
+    out.append(f'Lines not written by the runner (hand-recorded history, other benchmarks; not counted): '
+               f'{summary["legacy"]}; '
                f'superseded by audits: {summary["superseded"]}')
     return '\n'.join(out)
 
