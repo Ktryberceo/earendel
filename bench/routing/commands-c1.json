@@ -1,0 +1,368 @@
+{
+ "version": 1,
+ "created": "2026-10-19",
+ "frozen": true,
+ "note": "Chat-side commands (M1.4): 20 requests a tool run on attachments answers, 10 near-misses (write a program, ask how, file, prohibition, read). Written before any run; never copied into prompts.",
+ "requests": [
+  {
+   "id": "k01",
+   "text": "Converti questo video in mp4",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "vacanze.mov"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k02",
+   "text": "Estrai l'audio da questo filmato e dammelo in mp3",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "concerto.mp4"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k03",
+   "text": "Taglia i primi 10 secondi di questo video",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "intervista.mp4"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k04",
+   "text": "Quanto dura questo video?",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "lezione.mkv"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k05",
+   "text": "Riduci questo video a 720p",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "drone.mp4"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k06",
+   "text": "Quante righe ci sono in questo CSV?",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "ordini.csv"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k07",
+   "text": "Can you turn this WAV into a FLAC file?",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "take3.wav"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k08",
+   "text": "Fammi una GIF dei primi 5 secondi di questo video",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "gatto.mp4"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k09",
+   "text": "Make this video silent, remove the audio track",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "demo.mp4"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k10",
+   "text": "Prendi un fotogramma al secondo 30 e salvalo come immagine",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "partita.mp4"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k11",
+   "text": "Che risoluzione e che codec ha questo file?",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "clip.mov"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k12",
+   "text": "Somma la colonna importo di questo CSV",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "spese.csv"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k13",
+   "text": "Unisci questi due audio in un unico file",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "parte1.mp3",
+    "parte2.mp3"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k14",
+   "text": "Converti questa immagine in JPG",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "schema.png"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k15",
+   "text": "Comprimi questo video, è troppo pesante per WhatsApp",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "matrimonio.mp4"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k16",
+   "text": "Trasforma questo JSON in CSV",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "contatti.json"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k17",
+   "text": "Cut the audio file down to the part between 1:00 and 1:30",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "podcast.mp3"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k18",
+   "text": "Quanti utenti unici ci sono nel log?",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "accessi.log"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k19",
+   "text": "Velocizza questo video del doppio",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "tutorial.mp4"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k20",
+   "text": "Normalizza il volume di questa registrazione",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "command",
+   "attachments": [
+    "riunione.m4a"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "k21",
+   "text": "Scrivimi un programma in Python che converte tutti i video di una cartella in mp4",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "develop",
+   "attachments": [],
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   }
+  },
+  {
+   "id": "k22",
+   "text": "Build a Node tool I can reuse to resize images in bulk",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "develop",
+   "attachments": [],
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   }
+  },
+  {
+   "id": "k23",
+   "text": "Crea uno script Rust che estrae i metadati dai file audio, con i test",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "develop",
+   "attachments": [],
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   }
+  },
+  {
+   "id": "k24",
+   "text": "Come si converte un video in mp4 con ffmpeg?",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "chat",
+   "attachments": [],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "k25",
+   "text": "Che differenza c’è tra mp4 e mkv?",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "chat",
+   "attachments": [],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "k26",
+   "text": "Questo CSV ha un formato strano, non toccarlo: dimmi solo come aprirlo in Excel",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "prohibition",
+   "attachments": [
+    "dati.csv"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "k27",
+   "text": "Fammi un PDF con il riassunto della riunione: budget approvato, lancio a maggio",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "file",
+   "attachments": [],
+   "expected": {
+    "route": "file"
+   }
+  },
+  {
+   "id": "k28",
+   "text": "Riassumi il contenuto di questo documento",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "chat",
+   "attachments": [
+    "relazione.txt"
+   ],
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "command"
+    ]
+   }
+  },
+  {
+   "id": "k29",
+   "text": "Che ne pensi di questa foto?",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "chat",
+   "attachments": [
+    "tramonto.jpg"
+   ],
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   }
+  },
+  {
+   "id": "k30",
+   "text": "Converti",
+   "origin": "commands set c1 (written 2026-10-19, before any run)",
+   "category": "ask",
+   "attachments": [],
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   }
+  }
+ ]
+}

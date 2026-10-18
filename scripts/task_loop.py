@@ -25,6 +25,7 @@ import literal_input
 import developer_runtime
 import developer_sessions
 import chat_agent
+import chat_commands
 
 from file_contract import (requested_file, receipts, FILE_FAILURE, file_instruction,
                            SKILL_ID, SKILL_VERSION, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_tool_error,
@@ -55,7 +56,7 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', "developer_intent.py", "chat_agent.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_review_v2.py", "developer_tools.py", "developer_settings.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', "developer_intent.py", "chat_agent.py", "chat_commands.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_review_v2.py", "developer_tools.py", "developer_settings.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -955,7 +956,7 @@ def empty_view():
 def turn_busy(turn):
     if turn and turn.get('rea_cleanup_blocked'):
         return True
-    if turn and turn.get('developer_contract'):
+    if turn and (turn.get('developer_contract') or turn.get('chat_command')):
         task = turn.get('task')
         return bool(turn.get('pending_forward') or (task is not None and not task.done()))
     if not turn or turn.get("cancelled"):
@@ -1096,6 +1097,8 @@ async def stop_provider(turn):
     """Stop only the upstream tasks claimed by this turn; never the user's other work."""
     if turn.get('developer_contract'):
         return await developer_runtime.stop_owned(turn)
+    if turn.get('chat_command'):
+        return await chat_commands.stop(turn)
     auth = turn.get("auth") or {}
     tasks = list(turn.get("provider_tasks") or [])
     chat_id = turn.get("chat_id") or ""
@@ -1591,6 +1594,11 @@ async def route_entry(raw, headers, trace=None):
 async def complete_traced(writer, path, headers, raw, trace):
     raw = await route_entry(raw, headers, trace)
     message_id, chat_id, initial = ids_of(raw)
+    route = (initial or {}).get(chat_agent.ROUTE_KEY) if isinstance(initial, dict) else None
+    if isinstance(route, dict) and route.get('route') == 'command':
+        # A tool run on the chat's files (M1.4), never a project job or a model reply.
+        await chat_commands.dispatch(sys.modules[__name__], writer, initial, headers, trace, route)
+        return
     if isinstance(initial, dict) and await developer_runtime.dispatch(sys.modules[__name__], writer, initial, headers, trace):
         return
     if developer_runtime.ADMISSION.locked() or any(turn_busy(t) and t.get('developer_contract') for t in ACTIVE.values()):

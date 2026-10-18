@@ -57,15 +57,16 @@ class ChatAgentTests(unittest.TestCase):
         payload = sent[0]
         self.assertEqual(payload['model'], 'qwen3.8:27b')
         self.assertIs(payload['think'], False)
-        self.assertEqual([t['function']['name'] for t in payload['tools']], ['start_project', 'create_file', 'reply'])
+        self.assertEqual([t['function']['name'] for t in payload['tools']], ['start_project', 'create_file', 'run_command', 'reply'])
         self.assertEqual(payload['messages'][-1], {'role': 'user', 'content': FOUNDER_REQUEST})
         prompt = (agent.SYSTEM + json.dumps(payload['tools'], ensure_ascii=False)).lower()
         for word in ('defender', 'attacker', 'contraffazione', 'permett', 'playground', 'kohonen', 'snake'):
             self.assertNotIn(word, prompt)
-        for item in json.loads((ROOT / 'bench/routing/requests.json').read_text())['requests']:
-            for phrase in item['text'].lower().split('. '):
-                if len(phrase) > 24:
-                    self.assertNotIn(phrase, prompt)
+        for name in ('requests.json', 'heldout-h1.json', 'commands-c1.json', 'tuning.json'):
+            for item in json.loads((ROOT / 'bench/routing' / name).read_text())['requests']:
+                for phrase in item['text'].lower().split('. '):
+                    if len(phrase) > 24:
+                        self.assertNotIn(phrase, prompt)
         self.assertEqual(route['model'], 'qwen3.8:27b')
         self.assertEqual(agent.chat_model({'model': 'unknown'}), agent.DEFAULT_MODEL)
         self.assertEqual(agent.agent_model({'model': 'qwen3.6:35b-coding'}), 'qwen3.5:9b')
@@ -92,6 +93,18 @@ class ChatAgentTests(unittest.TestCase):
         self.assertIsNone(developer.developer_request(body))
         self.assertIsNone(files.requested_file(body))
         self.assertNotEqual(reasoning.attach_decision({}, body, 0).kind, 'developer')
+
+    def test_run_command_routes_to_the_chat_sandbox_and_sees_the_attachments(self):
+        body = {'user_message': {'id': 'u1', 'content': 'Converti in mp4', 'files': [
+                    {'type': 'file', 'id': 'f1', 'name': 'Vacanze 2026.MOV'}]}, 'model': 'qwen3.8:27b'}
+        body, route, sent, _ = self.route('Converti in mp4', call('run_command',
+                                          command='ffmpeg -i in/Vacanze_2026.MOV out/vacanze.mp4'), body=body)
+        self.assertEqual((route['route'], route['command']), ('command', 'ffmpeg -i in/Vacanze_2026.MOV out/vacanze.mp4'))
+        self.assertIn('in/Vacanze_2026.MOV', sent[0]['messages'][-1]['content'])
+        self.assertIsNone(developer.developer_request(body))
+        self.assertIsNone(files.requested_file(body))
+        _, route, _, _ = self.route('Converti', call('run_command', command='  '))
+        self.assertEqual(route['source'], 'unavailable')   # an empty command is no action
 
     def test_reply_tool_and_cut_off_calls(self):
         body, route, _, _ = self.route('Come stai?', call('reply', kind='question'))

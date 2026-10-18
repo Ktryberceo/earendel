@@ -1,0 +1,1 @@
+python3 -c "import csv,collections;r=csv.DictReader(open('in/vendite.csv',encoding='utf-8',newline=''));c=collections.Counter(x['paese'] for x in r);w=csv.writer(open('out/conteggi.csv','w',newline='',encoding='utf-8'));w.writerow(['paese','righe']);[w.writerow([k,n]) for k,n in c.most_common()];print(len(c),'paesi')"

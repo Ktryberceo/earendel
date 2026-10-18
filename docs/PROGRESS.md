@@ -9,7 +9,9 @@ cambiato, risultato misurato, prossimo passo.
 - I test e i programmi possono avviare processi figli (serve per chi usa ffmpeg); i figli rimasti vengono uccisi a fine esecuzione, solo se sono nel sandbox (dopo la revisione di sicurezza).
 - Compito nuovo `sys-video-clips-python`: verifica reale con ffprobe e fotogrammi decodificati; soluzione buona passa, rotta fallisce, un taglio in ritardo di 0,08 s viene scoperto.
 - Non misurato con i modelli: la GPU è occupata dalla serie di base M1.1.
-- Prossimo: misura del compito video con il tool loop dopo la serie di base; decidere se la chat ha bisogno di un suo strumento comandi.
+- Lato chat (decisione della sessione principale): quarto strumento `run_command` in una cartella privata per ogni chat; gli allegati vengono copiati, i risultati tornano come allegati verificati, la risposta la scrive l'host dai fatti.
+- Due compiti di bench lato chat (video ridotto e muto, conteggi da CSV) e 30 richieste nuove per la misura dell'instradamento.
+- Prossimo: dopo la serie di base, misurare l'instradamento con 4 strumenti (v2, h1, c1) e i compiti media e CLI.
 
 ## 2026-10-19 — M1.7: Heavy passa a GGUF (Claude)
 

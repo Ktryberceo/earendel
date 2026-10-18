@@ -28,8 +28,10 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -292,6 +294,56 @@ def run_verifier(verifier, project, keep, python=sys.executable, timeout=VERIFIE
     return {'verdict': 'error', 'summary': f'verifier error ({detail}): {tail[:400]}', 'seconds': seconds}
 
 
+# Chat-side tasks (kind "chat", M1.4) --------------------------------------------------------
+
+def chat_inputs(task, target):
+    """The attachments the person sends, made by the task's verifier (`--inputs`)."""
+    done = subprocess.run([sys.executable, '-B', str(verifier_path(task)), '--inputs', str(target)],
+                          capture_output=True, text=True, timeout=300)
+    if done.returncode != 0 or not all((Path(target) / name).is_file() for name in task.get('attachments', ())):
+        raise HarnessError('chat inputs not made: ' + (done.stdout + done.stderr).strip()[-300:])
+
+
+async def run_chat_command(task, command, inputs, out):
+    """One command in a fresh per-chat sandbox, exactly as the app runs it; outputs copied to `out`."""
+    import chat_commands
+    root = Path(tempfile.mkdtemp(prefix='bench-chat-'))
+    try:
+        sandbox = chat_commands.ChatSandbox(root / 'chat')
+        for name in task.get('attachments', ()):
+            sandbox.add_input(chat_commands.safe_name(name), (Path(inputs) / name).read_bytes())
+        result, outputs = await sandbox.run(command)
+        Path(out).mkdir(parents=True, exist_ok=True)
+        for path in outputs:
+            shutil.copyfile(path, Path(out) / path.name)
+        return result
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+async def run_chat_job(task, request, model, loop, project, evidence, log, decide=None):
+    """The chat path: the agent's first action on the request with its attachments, then the
+    command in the chat sandbox. Another first action is the model's failure, recorded as such."""
+    import chat_agent
+    inputs = evidence / 'inputs'
+    chat_inputs(task, inputs)
+    files = [{'type': 'file', 'id': f'bench-{i}', 'name': name} for i, name in enumerate(task.get('attachments', ()))]
+    messages = chat_agent.conversation({'user_message': {'content': request, 'files': files}}, history=[])
+    agent = chat_agent.AGENT_MODELS.get(model, model)
+    decide = decide or (lambda m: chat_agent.first_action(m, model=agent))
+    try:
+        action = await asyncio.to_thread(decide, messages)
+    except chat_agent.AgentUnavailable as error:
+        return {'ok': False, 'reason': f'first_action_unavailable_{error}', 'agent_model': agent}
+    log(f'first action by {agent}: {action["route"]} {action.get("command", "")}')
+    if action['route'] != 'command':
+        return {'ok': False, 'reason': f'first_action_{action["route"]}', 'first_action': action, 'agent_model': agent}
+    result = await run_chat_command(task, action['command'], inputs, project)
+    return {'ok': bool(result.get('ok')), 'agent_model': agent, 'first_action': action,
+            'reason': None if result.get('ok') else (result.get('reason') or f'exit_{result.get("exit_code")}'),
+            'stdout': (result.get('stdout') or '')[-2000:], 'stderr': (result.get('stderr') or '')[-2000:]}
+
+
 def has_sources(project):
     return project.is_dir() and any(path.is_file() and path.suffix in ('.rs', '.py', '.js', '.mjs', '.cjs', '.c', '.h')
                                     for path in project.rglob('*') if '.earendel-tmp' not in path.parts)
@@ -361,6 +413,8 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
             progress.write(f'{datetime.datetime.now():%H:%M:%S} {line}\n')
 
     verifier = verifier_path(task)
+    if task.get('kind') == 'chat' and job_runner is run_job:
+        job_runner, loop = run_chat_job, 'chat'
     offset = engine_offset()
     started = time.monotonic()
     verdict = None
@@ -384,7 +438,8 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
     if job.get('reason') == 'harness_error':
         outcome, notes, flags = 'error', 'harness: ' + job['harness_error'], {}
     else:
-        if verifier and (job.get('ok') or has_sources(project)):
+        produced = task.get('kind') == 'chat' and project.is_dir() and any(project.iterdir())
+        if verifier and (job.get('ok') or has_sources(project) or produced):
             log(f'verifier {verifier.name} (hidden from the model)')
             verdict = verifier_runner(verifier, project, evidence / 'verifier')
             log(f'verifier {verdict["verdict"]}: {verdict["summary"]}')

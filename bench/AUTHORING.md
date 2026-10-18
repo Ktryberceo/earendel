@@ -89,6 +89,25 @@ a Python one.
   `python3 -B <verifier> reference/broken` → `FAIL`, exit 1. `tests/test_bench_tasks.py`
   re-proves every task in `scripts/check.sh`.
 
+## Chat-side tasks (`kind: "chat"`, M1.4)
+
+Some requests are not projects: "convert this video", "count the rows of this CSV". The chat
+agent answers them with `run_command` in a per-chat sandbox (`scripts/chat_commands.py`), and a
+chat task measures that path end to end: first action, command, output files.
+
+- `task.json`: `"kind": "chat"`, `"language": "command"`, `"attachments": ["name.ext", ...]`,
+  `requires` for installed programs, `verifier`, `"level": "L3"`.
+- `request.txt` is what the person types with the files attached. It never names sandbox paths
+  (`in/`, `out/`): the app tells the agent where the attachments are.
+- The verifier has two modes: `verify.py --inputs <dir>` writes the attachments (generated, fixed
+  seed: the truth stays with the verifier), and `verify.py <out-dir>` judges the files the command
+  left in `out/` (probe them jailed: they are untrusted data).
+- References are commands: `reference/good/command.txt` and `reference/broken/command.txt` (plus a
+  `DEFECT.txt` naming the defect). `tests/test_bench_tasks.py` runs each one in the real chat
+  sandbox and proves the verifier on its outputs.
+- `bench/run.py` runs a chat task through the agent's first action with the attachments; any first
+  action other than `run_command` is recorded as the model's failure.
+
 ## Composition of v1 (ROADMAP M1.2)
 
 30 tasks with verifiers, at least 6 per domain, levels 1–4 weighted towards 3–4 (at most 8 at

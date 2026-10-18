@@ -42,6 +42,7 @@ cp scripts/calculator.py "${APP}/Contents/Resources/calculator.py"
 cp scripts/frontend_prototype.py "${APP}/Contents/Resources/frontend_prototype.py"
 cp scripts/developer_intent.py "${APP}/Contents/Resources/developer_intent.py"
 cp scripts/chat_agent.py "${APP}/Contents/Resources/chat_agent.py"
+cp scripts/chat_commands.py "${APP}/Contents/Resources/chat_commands.py"
 cp scripts/rea_intent.py "${APP}/Contents/Resources/rea_intent.py"
 cp scripts/rea_contract.py "${APP}/Contents/Resources/rea_contract.py"
 cp scripts/rea_adapter.py "${APP}/Contents/Resources/rea_adapter.py"
@@ -117,6 +118,7 @@ required=(
   frontend_prototype.py
   developer_intent.py
   chat_agent.py
+  chat_commands.py
   rea_intent.py
   rea_contract.py
   rea_adapter.py

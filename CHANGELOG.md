@@ -10,6 +10,13 @@
   tools can be built and tested; anything still running from a project after a check is
   stopped. Installing packages is not possible yet (local mirror, M2) and says so.
 - Arc Bench: first media task (`sys-video-clips-python`), checked with ffprobe and decoded frames.
+- In the chat, Arc can now run one of these programs directly on your attachments: "converti questo
+  video", "estrai l'audio", "quante righe ha questo CSV" take seconds instead of a project. The files
+  are copied into a private folder of that chat (your originals are never touched), the program runs
+  without network, and every result file comes back as a verified attachment; the reply reports the
+  real outcome and what the program printed.
+- Arc Bench: two chat-side tasks (a video converted with ffmpeg, a CSV counted), each checked on the
+  real output files.
 
 - Arc Bench v1: 30 tasks across software, machine learning, systems and hardware interfaces
   (levels 1–4, 15 in the quick tier), each with a hidden real-world verifier proven on a correct

@@ -1,0 +1,18 @@
+{
+  "id": "chat-video-shrink-mute",
+  "domain": "systems",
+  "language": "command",
+  "kind": "chat",
+  "difficulty": 2,
+  "requires": ["ffmpeg", "ffprobe"],
+  "attachments": ["riprese.mp4"],
+  "requirements": [
+    "the chat runs one tool on the attachment (no project job)",
+    "one video in out/ at 640x360 with no audio track",
+    "same duration as the original, same picture content over time"
+  ],
+  "added": "2026-10-19",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Chat-side media task (M1.4). The verifier makes the attachment (1280x720, 6.0 s, one solid colour per second, 440 Hz tone) with ffmpeg and checks the output with ffprobe and decoded frames at the middle of every second. References are commands run in the per-chat sandbox."
+}

@@ -1,0 +1,17 @@
+{
+  "id": "chat-csv-country-counts",
+  "domain": "software",
+  "language": "command",
+  "kind": "chat",
+  "difficulty": 2,
+  "attachments": ["vendite.csv"],
+  "requirements": [
+    "the chat runs one tool on the attachment (no project job)",
+    "conteggi.csv with columns paese,righe: the exact row count of every country",
+    "sorted from most to fewest rows"
+  ],
+  "added": "2026-10-19",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Chat-side command-line task (M1.4). The verifier writes a seeded CSV (400 rows; some country names are quoted and contain commas, notes contain commas) and computes the truth with the csv module. References are commands run in the per-chat sandbox."
+}

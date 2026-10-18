@@ -257,7 +257,7 @@ def route_of(body, text=None):
     text = _current(body) if text is None else text
     key = hashlib.sha256((text or '').encode('utf-8')).hexdigest()
     route = body.get('earendel_route') if isinstance(body, dict) else None
-    if isinstance(route, dict) and route.get('text_sha256') == key and route.get('route') in ('develop', 'file', 'chat'):
+    if isinstance(route, dict) and route.get('text_sha256') == key and route.get('route') in ('develop', 'file', 'chat', 'command'):
         return route
     return _ROUTES.get(key)
 

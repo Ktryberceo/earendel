@@ -1,0 +1,1 @@
+python3 -c "import collections;lines=open('in/vendite.csv',encoding='utf-8').read().splitlines()[1:];c=collections.Counter(l.split(',')[1] for l in lines);f=open('out/conteggi.csv','w',encoding='utf-8');f.write('paese,righe\n');[f.write(k+','+str(n)+'\n') for k,n in c.most_common()]"

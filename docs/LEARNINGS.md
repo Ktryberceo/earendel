@@ -130,6 +130,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-19 — Running a tool on files is not a project.** "Convert this video" sent to
+  `start_project` costs 20–40 minutes of build and review for seconds of ffmpeg. The chat agent
+  has a fourth tool, `run_command`, in a per-chat sandbox (`chat_commands.py`); `start_project`
+  says "write a program and keep it" versus "run a tool once on my files". The agent must be told
+  the attachments' sandbox names (`[Allegati disponibili per run_command: in/…]`), computed by the
+  same function that copies them, or its commands name files that do not exist.
+
 - **2026-10-18 — A router in front of the chat still guesses; let the chat model act with
   tools.** Keywords scored 74 % on 105 requests (`bench/routing/`); a Light classifier in front
   was the founder-rejected next step. The chosen model now takes the first action with Ollama

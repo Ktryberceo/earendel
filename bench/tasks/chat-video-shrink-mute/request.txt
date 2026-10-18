@@ -1,0 +1,1 @@
+Riduci questo video a 640x360 e togli l'audio, senza cambiare la durata.

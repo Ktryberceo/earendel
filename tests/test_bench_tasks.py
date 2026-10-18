@@ -61,7 +61,7 @@ class TaskFiles(unittest.TestCase):
                 self.assertEqual(task['id'], task['dir'].name)
                 self.assertIn(task['domain'], DOMAINS)
                 self.assertIn(task['difficulty'], (1, 2, 3, 4, 5))
-                self.assertIn(task['kind'], ('real', 'hidden', 'audited'))
+                self.assertIn(task['kind'], ('real', 'hidden', 'audited', 'chat'))
                 self.assertTrue((task['dir'] / 'request.txt').read_text().strip())
                 if task['kind'] != 'audited' and not task.get('retired'):
                     self.assertTrue(verifier(task).is_file())
@@ -71,6 +71,8 @@ class TaskFiles(unittest.TestCase):
         """The chat model routes in the app (M1.0); the bench enters right after, with task.json's
         route. The request must still be accepted: no absolute paths, a supported runtime."""
         for task in tasks():
+            if task['kind'] == 'chat':
+                continue   # chat tasks are answered by a command, never the developer job
             with self.subTest(task=task['id']):
                 contract = developer_request(bench_run.routed_body(task, (task['dir'] / 'request.txt').read_text()))
                 self.assertIsNotNone(contract)
@@ -91,6 +93,59 @@ class TaskFiles(unittest.TestCase):
             with self.subTest(task=task['id']):
                 self.assertTrue((task['dir'] / 'reference' / 'good').is_dir())
                 self.assertTrue((task['dir'] / 'reference' / 'broken').is_dir())
+
+
+class ChatTasks(unittest.TestCase):
+    """Chat-side tasks (M1.4): references are commands run in the real per-chat sandbox; the
+    verifier makes the attachments and judges the outputs."""
+
+    def chat_tasks(self):
+        return [t for t in tasks() if t['kind'] == 'chat']
+
+    def test_chat_tasks_are_well_formed(self):
+        self.assertGreaterEqual(len(self.chat_tasks()), 2)
+        for task in self.chat_tasks():
+            with self.subTest(task=task['id']):
+                self.assertTrue(task.get('attachments'))
+                self.assertEqual(task['level'], 'L3')
+                for which in ('good', 'broken'):
+                    self.assertTrue((task['dir'] / 'reference' / which / 'command.txt').read_text().strip())
+                request = (task['dir'] / 'request.txt').read_text()
+                self.assertNotIn('verify', request.lower())
+                self.assertNotIn('in/', request)   # the person never names sandbox paths
+
+    @unittest.skipIf(os.environ.get('EARENDEL_SKIP_BENCH_PROOFS') == '1', 'bench proofs skipped by request')
+    @unittest.skipUnless(Path('/usr/bin/sandbox-exec').exists(), 'macOS sandbox required')
+    def test_references_pass_and_fail_through_the_chat_sandbox(self):
+        import asyncio, shutil, tempfile
+        for task in self.chat_tasks():
+            if not all(shutil.which(t) or Path('/opt/homebrew/bin', t).is_file() for t in task.get('requires', ())):
+                continue
+            for which, code in (('good', 0), ('broken', 1)):
+                with self.subTest(task=task['id'], reference=which), tempfile.TemporaryDirectory() as tmp:
+                    inputs, out = Path(tmp) / 'inputs', Path(tmp) / 'out'
+                    bench_run.chat_inputs(task, inputs)
+                    command = (task['dir'] / 'reference' / which / 'command.txt').read_text().strip()
+                    result = asyncio.run(bench_run.run_chat_command(task, command, inputs, out))
+                    self.assertTrue(result.get('ok'), result)
+                    verdict = subprocess.run([sys.executable, '-B', str(verifier(task)), str(out)],
+                                             capture_output=True, text=True, timeout=300)
+                    self.assertEqual(verdict.returncode, code, verdict.stdout + verdict.stderr)
+                    self.assertIn('PASS: ' if code == 0 else 'FAIL: ', verdict.stdout)
+
+    def test_chat_runner_records_a_wrong_first_action_as_the_models_failure(self):
+        import asyncio, tempfile
+        task = next(t for t in self.chat_tasks() if t['id'] == 'chat-csv-country-counts')
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            job = asyncio.run(bench_run.run_chat_job(task, (task['dir'] / 'request.txt').read_text(), 'qwen3.5:9b',
+                'chat', evidence / 'project', evidence, lambda line: None,
+                decide=lambda messages: {'route': 'develop', 'runtime': 'python', 'task': 'x'}))
+            self.assertEqual((job['ok'], job['reason']), (False, 'first_action_develop'))
+            seen = []
+            asyncio.run(bench_run.run_chat_job(task, 'conta', 'qwen3.6:35b-coding', 'chat', evidence / 'p2', evidence,
+                lambda line: None, decide=lambda messages: seen.append(messages) or {'route': 'chat'}))
+            self.assertIn('in/vendite.csv', seen[0][-1]['content'])
 
 
 class Composition(unittest.TestCase):

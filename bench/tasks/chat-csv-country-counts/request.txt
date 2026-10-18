@@ -1,0 +1,1 @@
+Per ogni paese, quante righe ci sono in questo CSV? Mettimi il risultato in un file conteggi.csv con le colonne paese e righe, dal paese con più righe a quello con meno.

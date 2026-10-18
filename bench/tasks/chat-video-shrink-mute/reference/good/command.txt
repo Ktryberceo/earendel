@@ -1,0 +1,1 @@
+ffmpeg -v error -i in/riprese.mp4 -vf scale=640:360 -an -c:v libx264 -pix_fmt yuv420p out/riprese_640x360.mp4

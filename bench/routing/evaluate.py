@@ -33,6 +33,14 @@ def outcome(got):
     return got['route']
 
 
+def message(item):
+    """The user message as the app shows it to the agent, attachment names included."""
+    import chat_commands
+    files = [{'type': 'file', 'id': f'eval-{i}', 'name': name} for i, name in enumerate(item.get('attachments', []))]
+    note = chat_commands.attachment_note({'files': files})
+    return item['text'] + ('\n\n' + note if note else '')
+
+
 def correct(expected, got):
     if got is None:
         return False
@@ -79,7 +87,7 @@ def main():
         for item in chosen:
             started = time.monotonic()
             try:
-                got, error = chat_agent.first_action([{'role': 'user', 'content': item['text']}],
+                got, error = chat_agent.first_action([{'role': 'user', 'content': message(item)}],
                                                      model=args.model, timeout=300), ''
             except chat_agent.AgentUnavailable as failure:
                 got, error = None, str(failure)
@@ -106,7 +114,7 @@ def main():
         'date': datetime.date.today().isoformat(), 'git': git + ('-dirty' if dirty else ''), 'model': args.model,
         'set': Path(args.set).name, 'set_version': data.get('version'),
         'set_sha256': hashlib.sha256(data_bytes).hexdigest(),
-        'prompt_sha256': hashlib.sha256((chat_agent.SYSTEM + json.dumps([chat_agent.START_PROJECT, chat_agent.CREATE_FILE, chat_agent.REPLY])).encode()).hexdigest(),
+        'prompt_sha256': hashlib.sha256((chat_agent.SYSTEM + json.dumps([chat_agent.START_PROJECT, chat_agent.CREATE_FILE, chat_agent.RUN_COMMAND, chat_agent.REPLY])).encode()).hexdigest(),
         'requests': len(chosen), 'repeats': args.repeat,
         'first_action_accuracy': round(sum(r['correct'] for r in rows) / n, 4),
         'keyword_accuracy': round(sum(r['keyword_correct'] for r in rows) / n, 4),

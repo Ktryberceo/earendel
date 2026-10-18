@@ -1,0 +1,1 @@
+Defect: the audio track is kept (no -an), so the video is not muted.

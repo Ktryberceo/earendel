@@ -50,8 +50,11 @@ FILE_FORMATS = ('pdf', 'csv', 'txt', 'md', 'json', 'html', 'docx', 'xlsx', 'py',
 SYSTEM = (
     'You are Arc, an assistant running locally on the user\'s Mac. Choose your first action '
     'for the user\'s latest message by calling exactly one tool:\n'
-    '- start_project: the user asks for software to be built, changed or fixed (an app, '
-    'program, tool, game, service, library or script, new or an existing project);\n'
+    '- start_project: the user asks for software to be written, changed or fixed and kept '
+    '(an app, program, tool, game, service, library or script, new or an existing project);\n'
+    '- run_command: the user wants a job done now on their files or data with an installed '
+    'program (media conversion, cutting, extracting, inspecting, counting, a quick computation), '
+    'not a program written for them;\n'
     '- create_file: the user explicitly asks for a file (a document, spreadsheet, PDF, CSV '
     'or similar to keep or download);\n'
     '- reply: everything else, answered in the chat: questions, explanations, how-to, advice, '
@@ -66,9 +69,10 @@ PROJECT_SYSTEM = ('The user switched on project mode: this message is a software
                   'Call start_project.')
 START_PROJECT = {'type': 'function', 'function': {
     'name': 'start_project',
-    'description': 'Start the local project job when the user asks for software to be built, '
-                   'changed or fixed: it writes, builds and tests the code in a controlled workspace. '
-                   'Not for code examples or explanations shown in the chat.',
+    'description': 'Start the local project job when the user asks for software to be written, '
+                   'changed or fixed: it writes, builds and tests the code in a controlled workspace '
+                   '(minutes). Not for running a program once on the user\'s files (run_command), '
+                   'and not for code examples or explanations shown in the chat.',
     'parameters': {'type': 'object', 'properties': {
         'task': {'type': 'string', 'description': 'The software to build or change, in at most 15 words.'},
         'runtime': {'type': 'string', 'enum': ['rust', 'python', 'node', 'unknown'],
@@ -83,6 +87,15 @@ REPLY = {'type': 'function', 'function': {
     'parameters': {'type': 'object', 'properties': {
         'kind': {'type': 'string', 'enum': ['answer', 'question']},
     }, 'required': ['kind']}}}
+RUN_COMMAND = {'type': 'function', 'function': {
+    'name': 'run_command',
+    'description': 'Run one installed program (ffmpeg, ffprobe, python3, node) once, in a private '
+                   'folder of this chat without network. The attached files are in in/; write every '
+                   'result file into out/, which is returned to the user as attachments; what the '
+                   'program prints is shown too. One program and its arguments: no shell, no pipes.',
+    'parameters': {'type': 'object', 'properties': {
+        'command': {'type': 'string', 'description': 'Program and arguments, with paths in in/ and out/.'},
+    }, 'required': ['command']}}}
 CREATE_FILE = {'type': 'function', 'function': {
     'name': 'create_file',
     'description': 'Create one document or data file as a chat attachment, only when the user asks for a file.',
@@ -125,6 +138,12 @@ def _action_from_call(call):
                 'graphical': arguments.get('graphical') is True,
                 'desktop': arguments.get('save_to_desktop') is True,
                 'file_format': '', 'task': str(arguments.get('task') or '')[:300]}
+    if function.get('name') == 'run_command':
+        command = str(arguments.get('command') or '').strip()
+        if not command:
+            return None
+        return {'route': 'command', 'runtime': None, 'graphical': False, 'desktop': False,
+                'file_format': '', 'task': '', 'command': command[:2000]}
     if function.get('name') == 'reply':
         return {'route': 'chat', 'runtime': None, 'graphical': False, 'desktop': False,
                 'file_format': '', 'task': '', 'reply': 'question' if arguments.get('kind') == 'question' else 'answer'}
@@ -147,7 +166,7 @@ def first_action(messages, model=DEFAULT_MODEL, project_mode=False, timeout=AGEN
                # Ollama emits a tool call only once it is complete: the cap must leave room
                # for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
                'options': {'temperature': 0, 'num_predict': OUTPUT_TOKENS},
-               'tools': [START_PROJECT] if project_mode else [START_PROJECT, CREATE_FILE, REPLY],
+               'tools': [START_PROJECT] if project_mode else [START_PROJECT, CREATE_FILE, RUN_COMMAND, REPLY],
                'messages': [{'role': 'system', 'content': system}] + messages}
     deadline = time.monotonic() + timeout
     text = ''
@@ -202,7 +221,9 @@ def conversation(body, history=None):
             turns.append({'role': role, 'content': text[:HISTORY_CHARS]})
     if turns and turns[-1]['role'] == 'user' and turns[-1]['content'] == current[:HISTORY_CHARS]:
         turns.pop()
-    return turns[-HISTORY_MESSAGES:] + [{'role': 'user', 'content': current}]
+    import chat_commands
+    note = chat_commands.attachment_note(body)
+    return turns[-HISTORY_MESSAGES:] + [{'role': 'user', 'content': current + ('\n\n' + note if note else '')}]
 
 
 # Which model takes the first action for each chat model. Heavy (a coding model) started

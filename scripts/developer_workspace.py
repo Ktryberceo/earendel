@@ -765,7 +765,7 @@ class Workspace:
                     raise
 
     async def _execute(self, argv, policy, private, timeout, cancel_event=None, *,
-                       _inherited_fds=(), _on_spawn=None, sweep=False):
+                       _inherited_fds=(), _on_spawn=None, sweep=False, cwd=None, file_limit=MAX_ARCHIVE_BYTES):
         if any(event is not None and event.is_set() for event in (cancel_event, self._lease_cancel)):
             return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
                     'timed_out': False, 'cancelled': True}
@@ -773,7 +773,7 @@ class Workspace:
         self._atomic(policy_path.relative_to(self.root).as_posix(), policy.encode(), internal=True)
         def limits():
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-            resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_ARCHIVE_BYTES, MAX_ARCHIVE_BYTES))
+            resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
             resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
             resource.setrlimit(resource.RLIMIT_CPU, (max(1, math.ceil(timeout)) + 2, max(1, math.ceil(timeout)) + 2))
         result = {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
@@ -784,7 +784,7 @@ class Workspace:
         try:
             env = self._environment(private)
             process = await asyncio.create_subprocess_exec(self._tools['sandbox-exec'], '-f', str(policy_path),
-                *argv, cwd=self.root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                *argv, cwd=cwd or self.root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 start_new_session=True, preexec_fn=limits, pass_fds=_inherited_fds)
             async def drain(stream):
                 head = bytearray()
@@ -1379,15 +1379,23 @@ class Workspace:
             return [tool, '-I', '-B', *args]
         return [tool, *args]
 
-    async def run_command(self, argv, cancel_event=None, timeout=120):
+    async def run_command(self, argv, cancel_event=None, timeout=120, cwd='', file_limit=MAX_ARCHIVE_BYTES):
         """Run one allowlisted program in the project sandbox: no network, reads the project,
-        writes only in build/ (sources change only through the guarded writer)."""
+        writes only in build/ (sources change only through the guarded writer). `cwd` is a
+        directory inside the workspace (the chat sandbox runs in build/); argument paths are
+        relative to it and still may not leave the workspace."""
         base = {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '', 'timed_out': False,
                 'cancelled': False, 'artifacts': []}
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 600:
             return {**base, 'reason': 'invalid_timeout'}
         try:
             command = self.command_argv(argv)
+            if cwd:
+                self._parts(cwd, internal=True)
+                if cwd.split('/')[0] != 'build' or not (self.root / cwd).is_dir() or (self.root / cwd).is_symlink():
+                    raise WorkspaceError('invalid_command_directory')
+            if not isinstance(file_limit, int) or not 0 < file_limit <= 1024 * 1024 * 1024:
+                raise WorkspaceError('invalid_file_limit')
         except WorkspaceError as exc:
             return {**base, 'reason': str(exc), 'commands': self.commands()['commands']}
         if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
@@ -1406,7 +1414,8 @@ class Workspace:
             step.mkdir()
             result = await self._execute(command, self._policy(step, children=True, writes='build',
                                                                compiler=COMMAND_TOOLS[argv[0]] == 'rustc'),
-                                         step, timeout, cancel_event, sweep=True)
+                                         step, timeout, cancel_event, sweep=True,
+                                         cwd=self.root / cwd if cwd else None, file_limit=file_limit)
             if {row['path']: row['sha256'] for row in self._sources()} != before:
                 self._invalidate_artifacts()
                 return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
