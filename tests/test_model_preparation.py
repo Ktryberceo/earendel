@@ -43,8 +43,9 @@ class PreparationTests(unittest.TestCase):
                 prep.pull(prep.MEDIUM)
         request.assert_not_called()
 
-    def run_preparation(self, dual, loaded, warm_error=None):
+    def run_preparation(self, dual, loaded, warm_error=None, models=None):
         with patch.object(prep, 'pull') as pull, \
+             patch.object(prep, 'installed', return_value=models or {}), \
              patch.object(resident, 'dual_residency', return_value=dual), \
              patch.object(resident, 'warm', side_effect=warm_error) as warm, \
              patch.object(resident, 'loaded_names', return_value=loaded), \
@@ -169,10 +170,36 @@ class PreparationTests(unittest.TestCase):
                                  ('POST', 'copy', {'source': source, 'destination': prep.MEDIUM}),
                                  ('DELETE', 'delete', {'model': source})])
 
+    def test_startup_replaces_installed_mlx_heavy_but_never_installs_it(self):
+        pull, _, _ = self.run_preparation(True, [prep.LIGHT, prep.MEDIUM], models={prep.HEAVY: 'safetensors'})
+        self.assertEqual([c.args[0] for c in pull.call_args_list], [*prep.REQUIRED, prep.HEAVY])
+        for models in ({}, {prep.HEAVY: 'gguf'}):
+            with self.subTest(models=models):
+                pull, _, _ = self.run_preparation(True, [prep.LIGHT, prep.MEDIUM], models=models)
+                self.assertNotIn(prep.HEAVY, [c.args[0] for c in pull.call_args_list])
+        self.assertEqual(prep.SOURCES[prep.HEAVY], 'qwen3.6:35b-a3b-coding-mtp-q4_K_M')
+
+    def test_failed_heavy_replacement_does_not_block_startup(self):
+        def pull(model):
+            if model == prep.HEAVY:
+                raise RuntimeError('Download di Arc Heavy non riuscito: connection lost')
+        with patch.object(prep, 'pull', side_effect=pull), \
+             patch.object(prep, 'installed', return_value={prep.HEAVY: 'safetensors'}), \
+             patch.object(resident, 'dual_residency', return_value=False), \
+             patch.object(resident, 'warm'), \
+             patch.object(resident, 'loaded_names', return_value=[prep.LIGHT]), \
+             patch.object(prep, 'report') as report:
+            prep.prepare()
+        phases = [c.args[0] for c in report.call_args_list]
+        self.assertNotIn('error', phases)
+        self.assertEqual(phases[-1], 'ready')
+        self.assertTrue(any('Arc Heavy non aggiornato' in c.args[1] for c in report.call_args_list))
+
     def test_gguf_under_pinned_name_and_unmapped_models_are_current(self):
         self.assertTrue(prep.current(prep.MEDIUM, {prep.MEDIUM: 'gguf'}))
         self.assertFalse(prep.current(prep.MEDIUM, {prep.MEDIUM: 'safetensors'}))
-        self.assertTrue(prep.current(prep.HEAVY, {prep.HEAVY: None}))
+        self.assertTrue(prep.current(prep.HEAVY, {prep.HEAVY: 'gguf'}))
+        self.assertFalse(prep.current(prep.HEAVY, {prep.HEAVY: 'safetensors'}))
         self.assertFalse(prep.current(prep.LIGHT, {}))
 
 

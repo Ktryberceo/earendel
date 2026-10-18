@@ -23,7 +23,11 @@ SIZES = dict(zip((*REQUIRED, HEAVY), (6.7, 17.8, 2.6, 6.2, 22.7)))
 # Light/Medium default tags are MLX nvfp4 weights. On M1/M2 GPUs Ollama 0.40.x's
 # MLX runner panics or stalls mid-generation, so Earendel installs the GGUF
 # (llama.cpp Metal) weights of the same models under the pinned names.
-SOURCES = {LIGHT: "qwen3.5:9b-q4_K_M", MEDIUM: "qwen3.8:27b-q4_K_M"}
+# Heavy too (M1.7, 2026-10-18): its MLX build panicked under long job sequences on Ollama
+# 0.40.6; the GGUF build ran the measured hours of Heavy jobs without an engine error
+# (docs/research/m1-7-heavy-engine/README.md).
+SOURCES = {LIGHT: "qwen3.5:9b-q4_K_M", MEDIUM: "qwen3.8:27b-q4_K_M",
+           HEAVY: "qwen3.6:35b-a3b-coding-mtp-q4_K_M"}
 
 
 def report(phase, message, detail="", percent=None):
@@ -126,6 +130,7 @@ def _pull(model):
 def prepare():
     for model in REQUIRED:
         pull(model)
+    replace_installed_heavy()
     dual = resident.dual_residency()
     medium_error = False
     # Light is last: if Ollama only has one usable slot, the default chat wins.
@@ -147,6 +152,20 @@ def prepare():
         report("ready", "Arc Light pronto. Arc Medium scaricato.",
                ("Medium non è pronto in questo avvio. Verrà caricato quando lo scegli." if medium_error else
                 "La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli."), 100)
+
+
+def replace_installed_heavy():
+    """Heavy is optional, but an installed build with the wrong weights is replaced at startup,
+    as Light and Medium are. A failure never blocks startup: Light and Medium stay usable and
+    "Scarica Arc Heavy" retries."""
+    try:
+        models = installed()
+        if HEAVY not in models or current(HEAVY, models):
+            return
+        pull(HEAVY)
+    except Exception as error:
+        report("checking", "Arc Heavy non aggiornato in questo avvio.",
+               f"{error} Light e Medium restano utilizzabili; riprova da Scarica Arc Heavy.")
 
 
 def main():
