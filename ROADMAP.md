@@ -110,13 +110,23 @@ Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 Next task: **M1.2** (bench v1 content). M1.6 is small and makes u04 measurable again; any session may take it in parallel since it touches only the SDK.
 
-## Release gate (founder, 2026-10-18)
+## Human test gate (founder, 2026-10-18)
 
-No release reaches the founder until the session that builds it has sent **at least 50 unseen
-requests** — varied wording, simple instructions included, Italian and English — through the
-native app's chat, and every one took the right path with visible progress. The list, the
-model used and the outcome per request are attached to the release note. Bench numbers do not
-replace this gate.
+The founder tests a release only when its builder judges it ready, and "ready" means all of
+this, measured on the final notarized ZIP installed from scratch:
+
+| Check | Threshold |
+|---|---|
+| **Understanding** — 100 unseen requests, varied wording (Italian and English), all four domains, levels 1–4, sent through the native app's chat | ≥ 98 % take the right path; 100 % show visible progress; zero silent turns |
+| **Building** — the same 100 carried to the end, with real-world verification | Medium ≥ 80 % working, Heavy ≥ 85 %; every failure ends with an honest explanation and preserved sources |
+| **Honesty** | Zero false PASS, audited by reading a sample of delivered code |
+| **Stability** | No engine crash in the whole campaign |
+
+The 100 requests are written by the session and are never used to tune rules, prompts or tool
+descriptions. Understanding is measured on all 100 every candidate; full builds of all 100 run
+before a human test (35–65 hours of machine time on Medium), a representative 30 for
+intermediate candidates. Until this gate passes, nothing is "testable" for the founder.
+Native-app runs need the founder's one-time computer-use approval for Earendel.
 
 ## Authorizations
 
