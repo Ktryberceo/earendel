@@ -1,0 +1,18 @@
+{
+  "id": "sys-hexdump-rust",
+  "domain": "systems",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 1,
+  "quick": true,
+  "requirements": [
+    "reads all of stdin, streaming",
+    "xxd default format: offset, 8 groups of 2 bytes, ASCII column",
+    "short last line padded so the ASCII column stays aligned",
+    "empty input prints nothing, exit 0"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth is the real /usr/bin/xxd on hidden inputs (empty, 1, 16, 17, 31 bytes, all byte values, 200 KB random)."
+}

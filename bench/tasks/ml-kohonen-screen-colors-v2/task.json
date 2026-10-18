@@ -1,0 +1,22 @@
+{
+  "id": "ml-kohonen-screen-colors-v2",
+  "domain": "ml",
+  "language": "rust",
+  "kind": "real",
+  "requirements": [
+    "samples ~2x/s at low resolution without blocking the window",
+    "trains a 16-neuron Kohonen map: winner + two neighbours, decaying learning rate with a floor",
+    "perceived colour = neuron winning >=3% of the last sample; neurons closer than 24 merged",
+    "window shows count and, per colour, swatch + R G B + percentage sorted by frequency",
+    "key R resets the network",
+    "unit tests: 2 pure colours -> 2, 3 noisy colours -> 3, reset restores initial weights"
+  ],
+  "difficulty": 4,
+  "added": "2026-10-18",
+  "notes": "Same request as u04-kohonen-screen-colors (founder request revised 2026-10-16). Verifier v2: as u04, plus a swatch for a colour that is not on the screen fails (a neuron left behind after the screen changes), and the app runs with exec and Apple Events denied. Needs the real screen: proven by hand, not in check.sh.",
+  "verifier": "verify_real.py",
+  "level": "L3",
+  "needs_screen": true,
+  "graphical": true,
+  "quick": false
+}

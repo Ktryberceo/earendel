@@ -1,0 +1,12 @@
+Crea un programma Rust da riga di comando che legge tutti i byte dallo standard input e stampa sullo standard output un dump esadecimale nel formato classico di xxd senza opzioni.
+
+Formato di ogni riga, 16 byte per riga:
+1. L'offset del primo byte della riga: 8 cifre esadecimali minuscole, seguito da ": ".
+2. I byte in esadecimale minuscolo, raggruppati a coppie (4 cifre per gruppo), con uno spazio dopo ogni gruppo.
+3. Uno spazio in più, poi la colonna di testo: ogni byte da 0x20 a 0x7e come carattere, ogni altro byte come ".".
+4. Nell'ultima riga, se ha meno di 16 byte, la parte esadecimale è riempita di spazi in modo che la colonna di testo inizi nella stessa colonna delle righe complete.
+
+Esempio: l'input "Hello, world!\n" produce
+00000000: 4865 6c6c 6f2c 2077 6f72 6c64 210a       Hello, world!.
+
+Con input vuoto il programma non stampa nulla ed esce con codice 0. Deve gestire input di qualunque dimensione senza caricarli tutti in memoria. Il file principale è main.rs, senza crate esterni.

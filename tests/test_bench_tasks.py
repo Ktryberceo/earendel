@@ -1,0 +1,116 @@
+"""Every Arc Bench task is well formed, routes to the developer job, and its hidden verifier is
+proven: it passes reference/good and fails reference/broken without touching either
+(ROADMAP M1.2, bench/README.md)."""
+import concurrent.futures
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TASKS = ROOT / 'bench' / 'tasks'
+sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'bench' / 'tools'))
+from developer_intent import developer_request
+import verify_lib
+import importlib.util
+_spec = importlib.util.spec_from_file_location('bench_run_for_tasks', ROOT / 'bench' / 'run.py')
+bench_run = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bench_run)
+
+DOMAINS = ('software', 'ml', 'systems', 'hardware')
+RUNTIMES = {'rust': 'rust', 'python': 'python', 'node': 'node'}
+FIELDS = ('id', 'domain', 'language', 'kind', 'difficulty', 'requirements', 'added', 'level')
+
+
+def tasks(include_retired=False):
+    rows = []
+    for path in sorted(TASKS.glob('*/task.json')):
+        task = json.loads(path.read_text())
+        task['dir'] = path.parent
+        if include_retired or not task.get('retired'):
+            rows.append(task)
+    return rows
+
+
+def runnable():
+    return [t for t in tasks() if t.get('kind') in ('real', 'hidden')]
+
+
+def verifier(task):
+    return task['dir'] / (task.get('verifier') or {'real': 'verify_real.py', 'hidden': 'verify.py'}[task['kind']])
+
+
+def prove(task, which):
+    reference = task['dir'] / 'reference' / which
+    before = verify_lib.tree_digest(reference)
+    done = subprocess.run([sys.executable, '-B', str(verifier(task)), str(reference)],
+                          capture_output=True, text=True, timeout=900)
+    return {'code': done.returncode, 'stdout': done.stdout, 'stderr': done.stderr[-600:],
+            'untouched': verify_lib.tree_digest(reference) == before}
+
+
+class TaskFiles(unittest.TestCase):
+    def test_every_task_is_well_formed(self):
+        for task in tasks(include_retired=True):
+            with self.subTest(task=task['dir'].name):
+                for field in FIELDS if task['kind'] != 'audited' else FIELDS[:-1]:
+                    self.assertIn(field, task)
+                self.assertEqual(task['id'], task['dir'].name)
+                self.assertIn(task['domain'], DOMAINS)
+                self.assertIn(task['difficulty'], (1, 2, 3, 4, 5))
+                self.assertIn(task['kind'], ('real', 'hidden', 'audited'))
+                self.assertTrue((task['dir'] / 'request.txt').read_text().strip())
+                if task['kind'] != 'audited' and not task.get('retired'):
+                    self.assertTrue(verifier(task).is_file())
+                    self.assertIn(task['level'], ('L2', 'L3'))
+
+    def test_requests_reach_the_developer_job_as_the_app_would_route_them(self):
+        """The chat model routes in the app (M1.0); the bench enters right after, with task.json's
+        route. The request must still be accepted: no absolute paths, a supported runtime."""
+        for task in tasks():
+            with self.subTest(task=task['id']):
+                contract = developer_request(bench_run.routed_body(task, (task['dir'] / 'request.txt').read_text()))
+                self.assertIsNotNone(contract)
+                self.assertNotIn('skill_error', contract)
+                self.assertEqual(contract['runtime'], RUNTIMES[task['language']])
+
+    def test_hidden_material_never_reaches_the_request(self):
+        for task in runnable():
+            with self.subTest(task=task['id']):
+                request = (task['dir'] / 'request.txt').read_text()
+                self.assertNotIn('verify', request.lower())
+                self.assertNotIn('reference/', request)
+
+    def test_every_runnable_task_has_both_references(self):
+        for task in runnable():
+            if task.get('needs_screen'):
+                continue
+            with self.subTest(task=task['id']):
+                self.assertTrue((task['dir'] / 'reference' / 'good').is_dir())
+                self.assertTrue((task['dir'] / 'reference' / 'broken').is_dir())
+
+
+@unittest.skipIf(os.environ.get('EARENDEL_SKIP_BENCH_PROOFS') == '1', 'bench proofs skipped by request')
+class VerifierProofs(unittest.TestCase):
+    """Screen tasks (needs_screen) are proven by hand: their verifier takes over the display."""
+
+    def test_verifiers_pass_good_and_fail_broken(self):
+        jobs = [(task, which) for task in runnable() if not task.get('needs_screen') for which in ('good', 'broken')]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(2, (os.cpu_count() or 4) // 2)) as pool:
+            results = dict(zip([(t['id'], w) for t, w in jobs], pool.map(lambda job: prove(*job), jobs)))
+        for (task_id, which), result in sorted(results.items()):
+            with self.subTest(task=task_id, reference=which):
+                self.assertTrue(result['untouched'], 'the verifier wrote into the project')
+                if which == 'good':
+                    self.assertEqual(result['code'], 0, result['stdout'] + result['stderr'])
+                    self.assertTrue(result['stdout'].startswith('PASS: '), result['stdout'])
+                else:
+                    self.assertEqual(result['code'], 1, result['stdout'] + result['stderr'])
+                    self.assertIn('FAIL: ', result['stdout'])
+
+
+if __name__ == '__main__':
+    unittest.main()
