@@ -53,6 +53,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-19 — Allowing children in the sandbox needs a sweep, and the sweep must run before
+  reading output.** M1.4 lets test profiles fork so code that calls ffmpeg is testable. A child
+  that starts a new session survives `killpg`, and it keeps the run's stdout/stderr pipes open,
+  so draining to EOF hung the job until the child exited (measured: a 300 s sleeper stalled the
+  run). `_sweep` kills leftovers before draining, identified by three facts: inside a macOS
+  sandbox (`sandbox_check(pid, NULL, 0) == 1`; the person's own processes never are), current
+  directory in the workspace, program from an allowed home. `ps -o comm=` reports Homebrew
+  Python as the framework's inner `Python.app` binary, not `bin/python3.x`: match by install
+  directory. A first version that matched only by directory and program would also have killed
+  a Python the founder runs in a terminal inside a project (security review).
+- **2026-10-19 — Stream copy is frame-accurate in MP4 on ffmpeg 9.** `-ss` before `-i` with
+  `-c copy` keeps frames from the previous keyframe but writes an edit list, so ffmpeg and
+  QuickTime start the clip at the requested frame. A media verifier must judge decoded frames,
+  not assume stream copy is wrong; the planned "broken" reference passed every check.
+
 - **2026-10-18 — A verifier sandbox with `(allow default)` is not a jail for CLI code.** It
   denies network and writes outside the work directory, but model code can still exec
   `osascript` and have another process (Finder, Terminal) write anywhere via Apple Events.

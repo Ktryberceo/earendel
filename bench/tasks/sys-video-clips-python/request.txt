@@ -1,0 +1,10 @@
+Mi serve uno strumento da riga di comando in Python, `clips.py`, che divide un video in spezzoni di durata fissa usando ffmpeg e ffprobe, che sono già installati sul Mac. Solo libreria standard, niente pacchetti esterni.
+
+Uso: `python3 clips.py <video> <secondi> <cartella>`
+
+- Crea la cartella se non esiste e ci scrive `clip_001.mp4`, `clip_002.mp4`, … : ogni spezzone dura `<secondi>` secondi e l'ultimo dura quello che resta, anche se è più corto. Il taglio deve essere preciso al fotogramma, non al fotogramma chiave più vicino: mi servono spezzoni che inizino esattamente dove dico. Ogni spezzone conserva video e audio e la risoluzione dell'originale.
+- Nella stessa cartella scrive `index.json`: un array, nell'ordine dei file, con un oggetto per spezzone, per esempio `{"file": "clip_001.mp4", "start": 0.0, "duration": 3.0}` (secondi, arrotondati a 3 decimali).
+- `<secondi>` è un numero positivo, anche con decimali (per esempio 2.5).
+- Se il video non esiste o non è un video valido, oppure se `<secondi>` non è un numero positivo, stampa un messaggio su stderr, non crea spezzoni ed esce con codice 2.
+
+Aggiungi dei test unittest nella cartella `tests/`.

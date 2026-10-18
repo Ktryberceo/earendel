@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Project tools in the sandbox (M1.4)
+
+- Project work can now run installed programs (Python, Node, the Rust compiler, and ffmpeg and
+  ffprobe when installed) inside the same sandbox as builds and tests: no network, writes only
+  in the project's `build/` folder. Programs and their tests may call these programs, so media
+  tools can be built and tested; anything still running from a project after a check is
+  stopped. Installing packages is not possible yet (local mirror, M2) and says so.
+- Arc Bench: first media task (`sys-video-clips-python`), checked with ffprobe and decoded frames.
+
 - Arc Bench v1: 30 tasks across software, machine learning, systems and hardware interfaces
   (levels 1–4, 15 in the quick tier), each with a hidden real-world verifier proven on a correct
   and a deliberately broken solution; shared verifier jail `bench/tools/verify_lib.py` and

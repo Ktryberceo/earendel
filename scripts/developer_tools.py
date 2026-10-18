@@ -305,7 +305,7 @@ class ToolLoopJob(DeveloperJob):
                              'it to the request and write the application\'s own tests.\n'
                              f'{MACOS_API_EXAMPLE}\n</api_example>')
         checks = ', '.join(f'{c["profile"]} {c["path"] or "(default)"}' for c in self.mandatory_checks())
-        commands = self.workspace.prerequisites().get('commands', {})
+        commands = self.workspace.commands()['commands'] if hasattr(self.workspace, 'commands') else {}
         parts.append('<commands>installed: ' + (', '.join(n for n, ok in commands.items() if ok) or 'none')
                      + '; not installed: ' + (', '.join(n for n, ok in commands.items() if not ok) or 'none')
                      + '</commands>')

@@ -160,7 +160,12 @@ class VerifierProofs(unittest.TestCase):
     """Screen tasks (needs_screen) are proven by hand: their verifier takes over the display."""
 
     def test_verifiers_pass_good_and_fail_broken(self):
-        jobs = [(task, which) for task in runnable() if not task.get('needs_screen') for which in ('good', 'broken')]
+        import shutil
+        # A task that needs an installed program (e.g. ffmpeg) is proven where that program exists.
+        present = lambda task: all(shutil.which(tool) or Path('/opt/homebrew/bin', tool).is_file()
+                                   for tool in task.get('requires', ()))
+        jobs = [(task, which) for task in runnable() if not task.get('needs_screen') and present(task)
+                for which in ('good', 'broken')]
         # Timing-sensitive verifiers measure parallelism or retransmit delays: the bench runs one
         # verifier at a time, so prove them alone after the parallel batch, as they will run.
         batch = [job for job in jobs if not job[0].get('timing_sensitive')]

@@ -8,7 +8,12 @@ would notice. Read [README.md](README.md) (rules, verification levels) first.
 
 - **Rust**: plain `rustc --edition=2021` on `main.rs` (other files through `mod`), no Cargo, no
   crates. **Python**: standard library only (the verifier runs it with `-E -s -S`).
-  **Node**: built-in modules only, Node ≥ 22. No C, no ffmpeg, no network.
+  **Node**: built-in modules only, Node ≥ 22. No C, no network.
+- **Installed programs** (M1.4): the job's `run_command` and the code's own child processes may
+  use `ffmpeg` and `ffprobe` when installed. A task that needs one lists it in `requires`
+  (`["ffmpeg", "ffprobe"]`); its verifier exits 3 with `ERROR:` when it is missing and lets the
+  program exec it through `exec_allow` with its directory on `PATH`
+  ([tasks/sys-video-clips-python](tasks/sys-video-clips-python)).
 - The job's own checks run its build and its tests in a sandbox; the verifier rebuilds and
   reruns everything itself from the delivered sources.
 
@@ -36,7 +41,8 @@ would notice. Read [README.md](README.md) (rules, verification levels) first.
  "verifier": "verify.py", "level": "L3", "notes": "what the truth is and where it comes from"}
 ```
 
-`id` = `<sw|ml|sys|hw>-<slug>-<rust|python|node>`, equal to the directory name. `kind`: `real`
+`id` = `<sw|ml|sys|hw>-<slug>-<rust|python|node>`, equal to the directory name. `requires`: installed
+programs the task needs beyond the runtime (proofs are skipped where they are missing). `kind`: `real`
 when the verifier runs the artifact as a person would (L3), `hidden` for library-style
 checks of a declared API (L2). `graphical: true` only for native window apps;
 `needs_screen: true` only when the verifier takes over the display (proven by hand);

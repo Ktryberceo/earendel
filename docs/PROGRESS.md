@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-19 — M1.4: strumenti nel sandbox, primo compito video (Claude)
+
+- Nuovo `run_command`: il lavoro può eseguire python3, node, rustc, ffmpeg e ffprobe (se installati) nel sandbox, senza rete, scrivendo solo in `build/`; `install_package` resta un segnaposto fino a M2.
+- I test e i programmi possono avviare processi figli (serve per chi usa ffmpeg); i figli rimasti vengono uccisi a fine esecuzione, solo se sono nel sandbox (dopo la revisione di sicurezza).
+- Compito nuovo `sys-video-clips-python`: verifica reale con ffprobe e fotogrammi decodificati; soluzione buona passa, rotta fallisce, un taglio in ritardo di 0,08 s viene scoperto.
+- Non misurato con i modelli: la GPU è occupata dalla serie di base M1.1.
+- Prossimo: misura del compito video con il tool loop dopo la serie di base; decidere se la chat ha bisogno di un suo strumento comandi.
+
 ## 2026-10-19 — M1.7: Heavy passa a GGUF (Claude)
 
 - Confronto con gli stessi prompt: a contesto breve GGUF e MLX si equivalgono; a ~20k token GGUF è circa 2,5 volte più lento (generazione 18–24 contro 54–62 token/s).

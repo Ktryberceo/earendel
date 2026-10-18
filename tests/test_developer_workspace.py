@@ -779,11 +779,11 @@ test('detached child',()=>{
             result = await self.workspace.run_command(['ffmpeg', '-version'])
             self.assertEqual(result['reason'], 'missing_ffmpeg')
             self.assertFalse(result['commands']['ffmpeg'])
-            self.assertFalse(self.workspace.prerequisites()['commands']['ffmpeg'])
+            self.assertFalse(self.workspace.commands()['commands']['ffmpeg'])
         stub = self.workspace.install_package('numpy', 'pip')
         self.assertEqual((stub['ok'], stub['reason']), (False, 'package_mirror_unavailable'))
         self.assertIn('M2', stub['detail'])
-        self.assertEqual(self.workspace.prerequisites()['package_install'], 'unavailable_until_local_mirror')
+        self.assertEqual(self.workspace.commands()['package_install'], 'unavailable_until_local_mirror')
 
     async def test_media_commands_run_in_the_sandbox_and_write_only_build(self):
         if not (self.workspace._tools['ffmpeg'] and self.workspace._tools['ffprobe']):

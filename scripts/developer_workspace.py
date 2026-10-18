@@ -456,17 +456,23 @@ class Workspace:
             return {'rolled_back': True}
 
     def prerequisites(self):
-        return {'platform': platform.system(), 'tools': dict(self._tools),
+        # The plan actor puts this dict in its prompt, whose budget is pinned to the byte:
+        # programs only run_command uses are reported by commands() instead.
+        return {'platform': platform.system(),
+                'tools': {k: v for k, v in self._tools.items() if k not in ('ffmpeg', 'ffprobe')},
                 'sandbox_available': platform.system() == 'Darwin' and bool(self._tools['sandbox-exec']),
                 'app_signing_available': Path('/usr/bin/codesign').is_file() and os.access('/usr/bin/codesign', os.X_OK),
                 'loopback_profiles': sorted(LOOPBACK_PROFILES), 'sdk': self._sdk,
-                'runtime_child_processes': sorted(CHILD_PROFILES),
-                'commands': {name: bool(self._tools[tool]) for name, tool in sorted(COMMAND_TOOLS.items())},
-                'package_install': 'unavailable_until_local_mirror',
+                'runtime_child_processes': True,  # python_test, node_test, launch_cli (CHILD_PROFILES)
                 'node_test_isolation_none': self._node_isolation_supported,
                 'disabled_profiles': {'cargo_build': 'untrusted_build_script_lifecycle',
                                       'cargo_test': 'untrusted_build_script_lifecycle'},
                 'compiler_children': 'trusted_rustc_clang_only'}
+
+    def commands(self):
+        """Which run_command programs are installed, and the package-install state (M2)."""
+        return {'commands': {name: bool(self._tools[tool]) for name, tool in sorted(COMMAND_TOOLS.items())},
+                'package_install': 'unavailable_until_local_mirror'}
 
     def _environment(self, private):
         home = private / 'home'
@@ -1383,7 +1389,7 @@ class Workspace:
         try:
             command = self.command_argv(argv)
         except WorkspaceError as exc:
-            return {**base, 'reason': str(exc), 'commands': self.prerequisites()['commands']}
+            return {**base, 'reason': str(exc), 'commands': self.commands()['commands']}
         if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
             return {**base, 'reason': 'sandbox_unavailable', 'prerequisites': self.prerequisites()}
         with self._lock:

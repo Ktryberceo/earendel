@@ -1,0 +1,20 @@
+{
+  "id": "sys-video-clips-python",
+  "domain": "systems",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": false,
+  "requires": ["ffmpeg", "ffprobe"],
+  "requirements": [
+    "command-line clips.py <video> <seconds> <folder>, standard library only, drives the installed ffmpeg/ffprobe",
+    "clip_001.mp4 ... of fixed length, the last one the remainder; frame-accurate cuts; video, audio and resolution kept",
+    "index.json lists file, start and duration (3 decimals) in order; decimal lengths accepted; folder created",
+    "missing or invalid video, non-positive or non-numeric length: message on stderr, no clips, exit code 2",
+    "unittest tests in tests/"
+  ],
+  "added": "2026-10-19",
+  "verifier": "verify_real.py",
+  "level": "L3",
+  "notes": "First media task (M1.4). Truth: the verifier's own 7.4 s source made with ffmpeg (one solid colour per second, 440 Hz tone, a single keyframe), read back with ffprobe and decoded frames (first frame and last frames of every clip vs the source colour at that time). ffmpeg 9 writes an MP4 edit list on stream copy, so -c copy is observably frame-accurate and is not the broken defect; the broken reference drops the shorter last piece. A cut 0.08 s late was shown to fail (by hand). Needs ffmpeg and ffprobe installed: exit 3 (environment error) otherwise."
+}
