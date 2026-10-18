@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import AsyncMock, patch
 import zipfile
@@ -731,48 +732,109 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
               'cancelled': result['cancelled'], 'exit_code': result['exit_code'], 'group_empty': True,
               'source_bytes': len(heavy.encode()), 'following_build_test_zip': True}))
 
-    async def test_session_escape_is_denied_by_real_runtime_policy(self):
-        self.make_test_source('import subprocess,sys,errno\n'
-            'with self.assertRaises(OSError) as denied: subprocess.Popen([sys.executable,"-I","-B","-c","import time;time.sleep(60)"],start_new_session=True)\n'
-            'self.assertIn(denied.exception.errno,(errno.EPERM,errno.EACCES))')
-        result = await self.workspace.run('python_test', timeout=3)
+    async def test_session_escape_does_not_survive_the_run(self):
+        # M1.4: test profiles may start children (code that calls ffmpeg must be testable), so
+        # the guarantee is no longer "spawn denied" but "nothing outlives the run, no hang".
+        marker = 'earendel-escape-' + self.root.name
+        self.make_test_source('import subprocess,sys\n'
+            f'subprocess.Popen([sys.executable,"-I","-B","-c","import time;time.sleep(60) # {marker}"],start_new_session=True)')
+        started = time.monotonic()
+        result = await self.workspace.run('python_test', timeout=20)
         self.assertTrue(result['ok'], result)
-        self.assertFalse(result['timed_out'])
+        self.assertLess(time.monotonic() - started, 15)
+        await asyncio.sleep(.5)
+        survivors = subprocess.run(['pgrep', '-f', marker], capture_output=True, text=True).stdout.split()
+        for pid in survivors:
+            os.kill(int(pid), signal.SIGKILL)
+        self.assertEqual(survivors, [])
 
-    async def test_node_detached_posix_spawn_is_denied_with_no_surviving_child(self):
+    async def test_node_detached_child_does_not_survive_the_run(self):
         if not self.workspace._tools['node'] or not self.workspace._node_isolation_supported:
             self.skipTest('Node test-isolation=none required')
         self.workspace.write_file('escape.test.cjs', '''const test=require('node:test');
-const assert=require('node:assert/strict');const fs=require('node:fs');const {spawn}=require('node:child_process');
-test('detached child denied',async()=>{
- let error;
- try{const child=spawn(process.execPath,['-e','require("node:fs").writeFileSync("build/escaped-node.txt","owned probe")'],{detached:true,stdio:'ignore'});
-  error=await new Promise((resolve,reject)=>{child.once('error',resolve);child.once('exit',()=>reject(new Error('spawn unexpectedly permitted')));});}
- catch(caught){error=caught;}
- assert.ok(['EPERM','EACCES'].includes(error.code));assert.equal(fs.existsSync('build/escaped-node.txt'),false);
+const {spawn}=require('node:child_process');
+test('detached child',()=>{
+ const child=spawn(process.execPath,['-e','setTimeout(()=>require("node:fs").writeFileSync("build/escaped-node.txt","owned probe"),1500)'],{detached:true,stdio:'ignore'});
+ child.unref();
 });\n''')
-        result = await self.workspace.run('node_test', timeout=5)
+        result = await self.workspace.run('node_test', timeout=20)
         self.assertTrue(result['ok'], result)
+        await asyncio.sleep(2.5)
         self.assertFalse((self.root / 'build/escaped-node.txt').exists())
 
-    async def test_rust_command_spawn_is_denied(self):
+    def test_command_arguments_stay_inside_the_project(self):
+        ws = self.workspace
+        self.assertEqual(ws.command_argv(['python3', '-c', 'print(1)'])[1:3], ['-I', '-B'])
+        for argv in (['bash', '-c', 'id'], ['sh'], ['/opt/homebrew/bin/ffmpeg'], ['ffmpeg', '-i', '/etc/hosts'],
+                     ['ffmpeg', '-i', '../outside.mp4'], ['ffmpeg', '-i', 'http://example.com/a.mp4'],
+                     ['ffmpeg', '-i', 'file:/etc/hosts'], ['ffmpeg', '-i', '~/Movies/a.mov'], [], 'ffmpeg -version',
+                     ['ffmpeg', 'x' * 5000], ['ffmpeg', 'a\x00b']):
+            with self.subTest(argv=argv), self.assertRaises(WorkspaceError):
+                ws.command_argv(argv)
+        self.assertEqual(ws.command_argv(['ffmpeg', '-vf', 'scale=320:-1,fps=1/2', 'build/out.mp4'])[1:],
+                         ['-vf', 'scale=320:-1,fps=1/2', 'build/out.mp4'])
+
+    async def test_missing_tool_and_package_install_are_reported_honestly(self):
+        with patch.dict(self.workspace._tools, {'ffmpeg': None}):
+            result = await self.workspace.run_command(['ffmpeg', '-version'])
+            self.assertEqual(result['reason'], 'missing_ffmpeg')
+            self.assertFalse(result['commands']['ffmpeg'])
+            self.assertFalse(self.workspace.prerequisites()['commands']['ffmpeg'])
+        stub = self.workspace.install_package('numpy', 'pip')
+        self.assertEqual((stub['ok'], stub['reason']), (False, 'package_mirror_unavailable'))
+        self.assertIn('M2', stub['detail'])
+        self.assertEqual(self.workspace.prerequisites()['package_install'], 'unavailable_until_local_mirror')
+
+    async def test_media_commands_run_in_the_sandbox_and_write_only_build(self):
+        if not (self.workspace._tools['ffmpeg'] and self.workspace._tools['ffprobe']):
+            self.skipTest('ffmpeg and ffprobe required')
+        made = await self.workspace.run_command(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                                                 'testsrc2=size=160x120:rate=10:duration=2', '-y', 'build/clip.mp4'], timeout=60)
+        self.assertTrue(made['ok'], made)
+        probe = await self.workspace.run_command(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+                                                  '-of', 'csv=p=0', 'build/clip.mp4'], timeout=30)
+        self.assertTrue(probe['ok'], probe)
+        self.assertAlmostEqual(float(probe['stdout']), 2.0, delta=0.2)
+        outside = await self.workspace.run_command(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=duration=1',
+                                                    '-y', 'clip.mp4'], timeout=30)
+        self.assertFalse(outside['ok'])
+        self.assertFalse((self.root / 'clip.mp4').exists())
+        network = await self.workspace.run_command(['python3', '-c', 'import socket;s=socket.socket();s.settimeout(2);'
+                                                    's.connect(("1.1.1.1",443))'], timeout=20)
+        self.assertFalse(network['ok'])
+        self.assertIn('PermissionError', network['stderr'])
+        self.assertEqual([row['path'] for row in self.workspace.list_files()], [])
+
+    async def test_tests_may_call_ffmpeg_as_a_child(self):
+        if not (self.workspace._tools['ffmpeg'] and self.workspace._tools['ffprobe']):
+            self.skipTest('ffmpeg and ffprobe required')
+        self.make_test_source('import json,os,subprocess,tempfile\n'
+            'out=os.path.join(tempfile.mkdtemp(),"a.mp4")\n'
+            'subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=160x120:rate=10:duration=1","-y",out],check=True)\n'
+            'info=json.loads(subprocess.run(["ffprobe","-v","error","-show_format","-of","json",out],capture_output=True,check=True).stdout)\n'
+            'self.assertGreater(float(info["format"]["duration"]),0.5)')
+        result = await self.workspace.run('python_test', timeout=60)
+        self.assertTrue(result['ok'], result)
+
+    async def test_rust_detached_child_does_not_survive_the_run(self):
         if not self.workspace._tools['rustc']:
             self.skipTest('rustc required')
         self.workspace.write_file('main.rs', '''fn main(){
  if std::env::args().nth(1).as_deref()==Some("owned-child"){
+  std::thread::sleep(std::time::Duration::from_millis(1500));
   std::fs::write("build/escaped-rust.txt","owned probe").unwrap();return;
  }
- let outcome=std::process::Command::new(std::env::current_exe().unwrap()).arg("owned-child")
-  .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
- match outcome {Err(error)=>assert!(matches!(error.raw_os_error(),Some(1)|Some(13))),
-  Ok(mut child)=>{let _=child.wait();panic!("spawn unexpectedly permitted");}}
- println!("SPAWN_DENIED");
+ std::process::Command::new(std::env::current_exe().unwrap()).arg("owned-child")
+  .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+  .spawn().expect("children are allowed in launch_cli");
+ println!("SPAWNED");
 }\n''')
         result = await self.workspace.run('rust_build')
         self.assertTrue(result['ok'], result)
-        result = await self.workspace.run('launch_cli', timeout=5)
+        result = await self.workspace.run('launch_cli', timeout=10)
         self.assertTrue(result['ok'], result)
-        self.assertIn('SPAWN_DENIED', result['stdout'])
+        self.assertIn('SPAWNED', result['stdout'])
+        await asyncio.sleep(2.5)
         self.assertFalse((self.root / 'build/escaped-rust.txt').exists())
 
     async def test_compiler_setcontrol_does_not_block_setsid_and_cargo_is_closed(self):

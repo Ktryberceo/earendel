@@ -40,6 +40,15 @@ _SECRET_SUFFIXES = {'.pem', '.key', '.p12', '.pfx', '.keychain', '.keychain-db'}
 PROFILES = frozenset({'rust_build', 'rust_test', 'cargo_build', 'cargo_test', 'python_check',
                       'python_test', 'node_check', 'node_test', 'launch_gui', 'launch_cli'})
 LOOPBACK_PROFILES = frozenset({'python_test', 'node_test'})
+# Profiles whose program may start child processes, so code that calls ffmpeg or another
+# allowlisted program can be tested (M1.4). Exec stays limited to the toolchain, ffmpeg and
+# ffprobe; leftovers that leave the process group are swept after the run (_sweep).
+CHILD_PROFILES = frozenset({'python_test', 'node_test', 'launch_cli'})
+# run_command: the only programs a job may start by name, and where they write.
+COMMAND_TOOLS = {'python3': 'python', 'python': 'python', 'node': 'node', 'rustc': 'rustc',
+                 'ffmpeg': 'ffmpeg', 'ffprobe': 'ffprobe'}
+MAX_COMMAND_ARGS = 64
+MAX_COMMAND_ARG_CHARS = 4096
 
 
 class WorkspaceError(ValueError):
@@ -108,7 +117,7 @@ def _quote(value):
 
 
 def _tool(name):
-    if name not in ('rustc', 'cargo', 'rustup', 'node', 'sandbox-exec'):
+    if name not in ('rustc', 'cargo', 'rustup', 'node', 'sandbox-exec', 'ffmpeg', 'ffprobe'):
         return None
     found = shutil.which(name)
     if not found:
@@ -167,7 +176,8 @@ class Workspace:
                 pass
         self._tools = {'python': str(Path(sys.executable).resolve()),
                        'rustc': _tool('rustc'), 'cargo': _tool('cargo'), 'node': _tool('node'),
-                       'sandbox-exec': _tool('sandbox-exec'), 'clang': None}
+                       'sandbox-exec': _tool('sandbox-exec'), 'clang': None,
+                       'ffmpeg': _tool('ffmpeg'), 'ffprobe': _tool('ffprobe')}
         if self._tools['node']:
             try:
                 help_result = subprocess.run([self._tools['node'], '--help'], capture_output=True, timeout=5,
@@ -439,7 +449,10 @@ class Workspace:
                 'sandbox_available': platform.system() == 'Darwin' and bool(self._tools['sandbox-exec']),
                 'app_signing_available': Path('/usr/bin/codesign').is_file() and os.access('/usr/bin/codesign', os.X_OK),
                 'loopback_profiles': sorted(LOOPBACK_PROFILES), 'sdk': self._sdk,
-                'runtime_child_processes': False, 'node_test_isolation_none': self._node_isolation_supported,
+                'runtime_child_processes': sorted(CHILD_PROFILES),
+                'commands': {name: bool(self._tools[tool]) for name, tool in sorted(COMMAND_TOOLS.items())},
+                'package_install': 'unavailable_until_local_mirror',
+                'node_test_isolation_none': self._node_isolation_supported,
                 'disabled_profiles': {'cargo_build': 'untrusted_build_script_lifecycle',
                                       'cargo_test': 'untrusted_build_script_lifecycle'},
                 'compiler_children': 'trusted_rustc_clang_only'}
@@ -514,7 +527,7 @@ class Workspace:
             if had_leases:
                 self._probe_cache.clear()
 
-    def _policy(self, private, loopback=False, gui=False, compiler=False):
+    def _policy(self, private, loopback=False, gui=False, compiler=False, children=False, writes='workspace'):
         reads = ['/System/Library', '/usr/lib', '/usr/bin', '/usr/share', '/usr/libexec',
                  '/Library/Developer', '/Library/Fonts', '/Library/Frameworks',
                  '/Applications/Xcode.app', '/opt/homebrew/Cellar', '/opt/homebrew/opt',
@@ -531,11 +544,12 @@ class Workspace:
                  ' (subpath ' + _quote(self.root / 'build') + ') (subpath ' + _quote(Path(self._tools['python']).parent.parent) + ') (subpath "/Applications/Xcode.app"))',
                  '(allow sysctl-read)', '(allow file-read-metadata)', '(allow file-read* ' + ' '.join('(subpath ' + _quote(path) + ')' for path in reads) +
                  ' (literal "/") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))',
-                 '(allow file-write* (subpath ' + _quote(self.root) + ') (literal "/dev/null"))',
+                 ('(allow file-write* (subpath ' + _quote(self.root) + ') (literal "/dev/null"))' if writes == 'workspace' else
+                  '(allow file-write* (subpath ' + _quote(self.root / 'build') + ') (subpath ' + _quote(private) + ') (literal "/dev/null"))'),
                  '(deny file-write* (subpath ' + _quote(self.root / '.earendel') + '))',
                  '(deny file-read* (subpath ' + _quote(self.root / '.earendel/data') + '))',
                  '(deny file-read* (subpath ' + _quote(self.root / '.earendel-tmp/data-stages') + '))']
-        if compiler:
+        if compiler or children:
             lines.append('(allow process-fork)')
         if loopback:
             for _, _, _, _, port in self._lease_snapshot():
@@ -734,7 +748,7 @@ class Workspace:
                     raise
 
     async def _execute(self, argv, policy, private, timeout, cancel_event=None, *,
-                       _inherited_fds=(), _on_spawn=None):
+                       _inherited_fds=(), _on_spawn=None, sweep=False):
         if any(event is not None and event.is_set() for event in (cancel_event, self._lease_cancel)):
             return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
                     'timed_out': False, 'cancelled': True}
@@ -824,9 +838,23 @@ class Workspace:
             except ProcessLookupError:
                 pass
             await process.wait()
-            result['stdout'], result['stderr'] = await asyncio.gather(*drains)
+            if sweep:
+                # A child that left the group still holds the output pipes: kill it before
+                # reading to EOF, and never wait on output for long after the program ended.
+                await asyncio.to_thread(self._sweep)
+            done_drains, _ = await asyncio.wait(drains, timeout=10)
+            if len(done_drains) < len(drains):
+                for task in drains:
+                    task.cancel()
+                await asyncio.gather(*drains, return_exceptions=True)
+                result['reason'] = 'output_held_by_child'
+                result['stdout'] = drains[0].result() if drains[0] in done_drains else ''
+                result['stderr'] = drains[1].result() if drains[1] in done_drains else ''
+            else:
+                result['stdout'], result['stderr'] = drains[0].result(), drains[1].result()
             result['exit_code'] = process.returncode
-            result['ok'] = process.returncode == 0 and not result['cancelled'] and not result['timed_out']
+            result['ok'] = (process.returncode == 0 and not result['cancelled'] and not result['timed_out']
+                            and result.get('reason') != 'output_held_by_child')
         except asyncio.CancelledError:
             if process is not None:
                 try:
@@ -866,8 +894,8 @@ class Workspace:
                 pass
         return result
 
-    async def _probe(self, private, loopback, gui, compiler=False):
-        key = (loopback, gui, compiler, self._lease_snapshot() if loopback else ())
+    async def _probe(self, private, loopback, gui, compiler=False, children=False):
+        key = (loopback, gui, compiler, children, self._lease_snapshot() if loopback else ())
         if key in self._probe_cache:
             return True
         # Owned canaries only; never inspect personal files to demonstrate denial.
@@ -895,11 +923,11 @@ class Workspace:
             probe_private = private / ('probe-' + uuid.uuid4().hex)
             probe_private.mkdir()
             result = await self._execute([self._tools['python'], '-I', '-B', '-c', code],
-                self._policy(probe_private, loopback, gui, compiler), probe_private, 10)
+                self._policy(probe_private, loopback, gui, compiler, children), probe_private, 10)
             try:
                 lines = result['stdout'].splitlines()
                 verified = (result['ok'] and json.loads(lines[0]) == {'read': True, 'write': True, 'external': True}
-                            and (compiler or lines[1:] == ['FORK_DENIED'])
+                            and (compiler or lines[1:] == (['FORK_ALLOWED'] if children else ['FORK_DENIED']))
                             and outside.read_text() == 'controlled canary' and not target.exists())
             except (ValueError, IndexError, OSError):
                 verified = False
@@ -1272,6 +1300,115 @@ class Workspace:
                 raise WorkspaceError('sources_changed')
             return {'payload': value, 'sha256': _digest(value), 'sources': sources}
 
+    def _sweep(self):
+        """Kill what a run left behind outside its process group.
+
+        A child can leave the group (setsid) and survive the killpg in _execute. Anything still
+        running from this workspace (current directory inside it) whose program is one the
+        sandbox lets children execute, or one of the project's built programs, is a leftover of
+        the run that just ended: no host process runs those from here, and the Desktop copy of an
+        app runs from elsewhere.
+        """
+        # By installation directory: macOS reports Python as the framework's inner Python.app
+        # binary, not the bin/python3.x path the workspace starts.
+        homes = {str(Path(path).parent.parent) + '/' for name, path in self._tools.items()
+                 if path and name in ('python', 'node', 'ffmpeg', 'ffprobe')}
+        homes.add(str(self.root / 'build') + '/')  # the project's own programs (launch_cli)
+        try:
+            listing = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-d', 'cwd', '-u', str(os.getuid()), '-Fpn'],
+                                     capture_output=True, timeout=10, env={'PATH': '/usr/bin:/bin'}).stdout.decode('utf-8', 'replace')
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        root, pid, killed = str(self.root), None, []
+        for line in listing.splitlines():
+            if line.startswith('p'):
+                pid = int(line[1:]) if line[1:].isdigit() else None
+            elif line.startswith('n') and pid and pid != os.getpid():
+                cwd = line[1:]
+                if cwd != root and not cwd.startswith(root + '/'):
+                    continue
+                try:
+                    program = subprocess.run(['/bin/ps', '-o', 'comm=', '-p', str(pid)], capture_output=True,
+                                             timeout=5).stdout.decode('utf-8', 'replace').strip()
+                except (OSError, subprocess.TimeoutExpired):
+                    continue
+                if program and any(os.path.realpath(program).startswith(home) for home in homes):
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                        killed.append(pid)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+        return killed
+
+    def command_argv(self, argv):
+        """Validate one allowlisted program invocation; arguments are data, never a shell line."""
+        if (not isinstance(argv, (list, tuple)) or not argv or len(argv) > MAX_COMMAND_ARGS + 1
+                or not all(isinstance(a, str) and 0 < len(a) <= MAX_COMMAND_ARG_CHARS and '\x00' not in a for a in argv)):
+            raise WorkspaceError('invalid_command')
+        name, args = argv[0], list(argv[1:])
+        if name not in COMMAND_TOOLS:
+            raise WorkspaceError('command_not_allowed')
+        tool = self._tools[COMMAND_TOOLS[name]]
+        if not tool:
+            raise WorkspaceError('missing_' + COMMAND_TOOLS[name])
+        for arg in args:
+            pieces = re.split(r'[=,:]', arg)
+            if ('://' in arg or arg.startswith('~')
+                    or any(piece.startswith('/') for piece in pieces)
+                    or any(part == '..' for piece in pieces for part in piece.split('/'))):
+                raise WorkspaceError('command_path_outside_project')
+        if COMMAND_TOOLS[name] == 'python':
+            return [tool, '-I', '-B', *args]
+        return [tool, *args]
+
+    async def run_command(self, argv, cancel_event=None, timeout=120):
+        """Run one allowlisted program in the project sandbox: no network, reads the project,
+        writes only in build/ (sources change only through the guarded writer)."""
+        base = {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '', 'timed_out': False,
+                'cancelled': False, 'artifacts': []}
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 600:
+            return {**base, 'reason': 'invalid_timeout'}
+        try:
+            command = self.command_argv(argv)
+        except WorkspaceError as exc:
+            return {**base, 'reason': str(exc), 'commands': self.prerequisites()['commands']}
+        if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
+            return {**base, 'reason': 'sandbox_unavailable', 'prerequisites': self.prerequisites()}
+        with self._lock:
+            if self._running or self._api_sessions:
+                return {**base, 'reason': 'workspace_busy'}
+            self._running = True
+        private = self.root / '.earendel-tmp' / uuid.uuid4().hex
+        try:
+            self._mkdir(private.relative_to(self.root).as_posix())
+            before = {row['path']: row['sha256'] for row in self._sources()}
+            if not await self._probe(private, False, False, children=True):
+                return {**base, 'reason': 'sandbox_probe_failed'}
+            step = private / 'command'
+            step.mkdir()
+            result = await self._execute(command, self._policy(step, children=True, writes='build',
+                                                               compiler=COMMAND_TOOLS[argv[0]] == 'rustc'),
+                                         step, timeout, cancel_event, sweep=True)
+            if {row['path']: row['sha256'] for row in self._sources()} != before:
+                self._invalidate_artifacts()
+                return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
+            return {**result, 'artifacts': self.artifacts()}
+        except WorkspaceError as exc:
+            return {**base, 'reason': str(exc), 'prerequisites': self.prerequisites()}
+        except OSError:
+            return {**base, 'reason': 'workspace_io_error', 'prerequisites': self.prerequisites()}
+        finally:
+            shutil.rmtree(private, ignore_errors=True)
+            with self._lock:
+                self._running = False
+
+    @staticmethod
+    def install_package(name, ecosystem=''):
+        """Stub until the local mirror (M2): installing is never possible offline today."""
+        return {'ok': False, 'reason': 'package_mirror_unavailable', 'package': str(name)[:100],
+                'detail': 'Package installation needs the local mirror, which arrives with M2. Use the '
+                          'standard library and the installed tools listed by the host.'}
+
     async def run(self, profile, path='', cancel_event=None, timeout=120):
         base = {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '', 'timed_out': False,
                 'cancelled': False, 'artifacts': []}
@@ -1293,7 +1430,8 @@ class Workspace:
             before = {row['path']: row['sha256'] for row in self._sources()}
             commands, produced = self._commands(profile, path)
             loopback, gui = profile in LOOPBACK_PROFILES, profile == 'launch_gui'
-            if not await self._probe(private, loopback, gui):
+            children = profile in CHILD_PROFILES
+            if not await self._probe(private, loopback, gui, children=children):
                 if self._lease_cancel.is_set() or cancel_event is not None and cancel_event.is_set():
                     return {**base, 'cancelled': True, 'reason': 'cancelled'}
                 return {**base, 'reason': 'sandbox_probe_failed'}
@@ -1308,8 +1446,8 @@ class Workspace:
                 step_private = private / ('step-' + str(index))
                 step_private.mkdir()
                 compiler = profile in ('rust_build', 'rust_test') and index == 0
-                result = await self._execute(command, self._policy(step_private, loopback, gui, compiler), step_private,
-                                             remaining, cancel_event)
+                result = await self._execute(command, self._policy(step_private, loopback, gui, compiler, children),
+                                             step_private, remaining, cancel_event, sweep=children)
                 if not result['ok']:
                     break
             after = {row['path']: row['sha256'] for row in self._sources()}
