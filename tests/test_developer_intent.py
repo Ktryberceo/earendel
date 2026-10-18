@@ -15,6 +15,12 @@ F03 = "Continua a modificare il frontend Node del progetto chiamato progetto-054
 
 FIRST_RECOVERY = "Continua a modificare il frontend Node del progetto chiamato progetto-054f3550e264. Conserva la rubrica italiana responsive e tutti i requisiti precedenti: validazione accessibile, GET/POST reali, blocco doppio invio, valori dopo errore e retry, caricamento distinto da lista vuota, filtro nome/email e aggiornamento della lista filtrata; non modificare server.mjs e non installare dipendenze. Ripara il problema concreto dei test: createContactForm accetta già createElement, ma makeDom in app.test.mjs non lo restituisce. Il renderer usa li.append e textContent. Fornisci un fake DOM coerente attraverso quella dipendenza, preservando tutti gli assert esistenti e aggiungendo controlli reali su contenuto delle righe, email nel filtro, reset/focus e pulsante durante invio. Fai una prima modifica piccola e completa al test, esegui davvero i controlli, poi correggi i difetti residui dell'app per il risultato completo. Preferisci edits con SHA osservato e una stringa before univoca, evitando di riscrivere tutti i file. Usa finish:false finché manca una parte e concludi soltanto dopo controlli riusciti e archivio verificato."
 
+FOUNDER_REQUEST = ('Costruiscimi un piccolo software anti contraffazione di un file in Rust e mettilo sul desktop. '
+                   'Realizza anche attackers e defenders e un playground grafico in cui testarlo. io metto un file '
+                   "nell interfaccia e da una parte ci sono degli attackers che cercando di modificarlo e dall altro "
+                   'dei defenders che non permettoo la modifica')
+
+
 class DeveloperIntentTests(unittest.TestCase):
     def test_source_verification_is_explicit_global_current_and_conflict_free(self):
         positive = [
@@ -411,22 +417,29 @@ class DeveloperIntentTests(unittest.TestCase):
 
     def test_negation_inside_relative_clause_describes_behaviour_not_a_prohibition(self):
         # Real founder request (2026-10-18): "che non permettoo la modifica" describes what the
-        # defenders do; it was read as "do not modify" and the job never started.
-        text = ('Costruiscimi un piccolo software anti contraffazione di un file in Rust e mettilo sul desktop. '
-                'Realizza anche attackers e defenders e un playground grafico in cui testarlo. io metto un file '
-                "nell interfaccia e da una parte ci sono degli attackers che cercando di modificarlo e dall altro "
-                'dei defenders che non permettoo la modifica')
-        result = self.request(text)
-        self.assertIsNotNone(result)
-        self.assertNotIn('skill_error', result)
-        self.assertEqual(result['runtime'], 'rust')
-        self.assertTrue(result['needs_launch'])
-        self.assertTrue(result['export_desktop'])
-        for text in ("Crea un'app Python che non modifica mai i file originali",
-                     'Build a Rust tool that does not modify the input files'):
-            with self.subTest(text=text):
-                self.assertIsNotNone(self.request(text))
-        # Prohibitions addressed to the assistant still exclude.
+        # defenders do; the keyword rules read it as "do not modify" and the job never started.
+        # Routing is now decided by Arc Light (request_router); this is the answer Light gave
+        # for this exact text. The live check is tests/test_request_router.py (EARENDEL_LIVE_ROUTER=1)
+        # and the measured evaluation set in bench/routing/.
+        import request_router
+        text = FOUNDER_REQUEST
+        light = {'route': 'develop', 'forbids_action': False, 'runtime': 'rust', 'graphical': True,
+                 'desktop': True, 'file_format': ''}
+        body = {'user_message': text}
+        try:
+            route = request_router.route_request(body, classify_fn=lambda *_: light)
+            self.assertEqual(route['source'], 'model')
+            result = developer.developer_request(body)
+            self.assertIsNotNone(result)
+            self.assertNotIn('skill_error', result)
+            self.assertEqual(result['runtime'], 'rust')
+            self.assertTrue(result['needs_launch'])
+            self.assertTrue(result['export_desktop'])
+            # The keyword fallback still misreads it: that is why it is only a fallback.
+            self.assertIsNone(developer.developer_request({'user_message': text}, use_routes=False))
+        finally:
+            developer.clear_routes()
+        # Prohibitions addressed to the assistant still exclude in the fallback.
         for text in ('Non creare il progetto Rust, parliamone prima',
                      'Ho un progetto Rust ma non modificare niente, spiegami solo il codice'):
             with self.subTest(text=text):

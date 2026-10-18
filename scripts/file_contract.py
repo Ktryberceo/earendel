@@ -2,7 +2,7 @@
 import json
 import re
 from frontend_prototype import frontend_prototype, FRONTEND_ID, FRONTEND_VERSION, FRONTEND_INPUT_ERROR, FRONTEND_UNAVAILABLE, FRONTEND_INSTRUCTION, verify_prototype
-from developer_intent import developer_request
+from developer_intent import developer_request, route_of
 
 SKILL_ID = 'document.text.export'
 SKILL_VERSION = '1.0.0'
@@ -149,15 +149,36 @@ def _file_text(value):
     return ''
 
 
-def requested_file(body):
-    """Only action turns. Historical mentions alone never authorize a write."""
+def requested_file(body, use_routes=True):
+    """Only action turns. Historical mentions alone never authorize a write.
+
+    Exact skill formats come first. Then the router's decision for this message
+    selects; the keyword rules below decide only when no model has read it.
+    """
     skill = frontend_prototype(body)
     if skill is None:
         skill = text_export(body)
     if skill is not None:
         return skill
-    if developer_request(body):
+    route = route_of(body) if use_routes else None
+    if route is not None:
+        if route.get('route') != 'file':
+            return None
+        suffix = _keyword_suffix(body)
+        if route.get('file_format'):
+            suffix = '.' + route['file_format']
+        return {'operation': 'write_file', 'suffix': suffix or '.txt'}
+    if developer_request(body, use_routes=False):
         return None
+    return _keyword_file(body)
+
+
+def _keyword_suffix(body):
+    contract = _keyword_file(body, require_action=False)
+    return (contract or {}).get('suffix', '')
+
+
+def _keyword_file(body, require_action=True):
     messages = body.get('messages') or []
     direct = body.get('user_message')
     text = _file_text(direct.get('content')) if isinstance(direct, dict) else _file_text(direct)
@@ -172,7 +193,7 @@ def requested_file(body):
         r'\b(?:con|contenente|contenenti|containing|with)\s+'
         r'(?:(?:queste|le|seguenti|delle|these|the|following)\s+)*'
         r'(?:istruzioni|instructions|tutorial)\b', '', intent, flags=re.I)
-    if _DISCUSSION.search(intent) or not _ACTION.search(intent):
+    if require_action and (_DISCUSSION.search(intent) or not _ACTION.search(intent)):
         return None
     # An explicitly introduced document payload is data: its format words do
     # not override the output format in the preceding creation request.

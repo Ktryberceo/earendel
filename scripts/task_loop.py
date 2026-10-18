@@ -24,11 +24,14 @@ import heavy_model
 import literal_input
 import developer_runtime
 import developer_sessions
+import request_router
 
 from file_contract import (requested_file, receipts, FILE_FAILURE, file_instruction,
                            SKILL_ID, SKILL_VERSION, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_tool_error,
                            skill_input_error, skill_unavailable, skill_payload_matches)
-from frontend_prototype import FRONTEND_ID
+from frontend_prototype import FRONTEND_ID, frontend_prototype
+from file_contract import text_export
+from rea_intent import rea_request
 
 from reasoning import (
     CANCELLED,
@@ -52,12 +55,14 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', "developer_intent.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_review_v2.py", "developer_tools.py", "developer_settings.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', "developer_intent.py", "request_router.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_review_v2.py", "developer_tools.py", "developer_settings.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
 MODULE_PATH = "/earendel/task-loop"
 ACTIVE = {}
+# Requests Arc Light is routing right now; shown as progress like any turn.
+ROUTING = {}
 VERIFICATION = None
 
 
@@ -1530,7 +1535,33 @@ async def persist_skill_rejection(body, headers, detail):
             return False
 
 
+async def route_entry(raw, headers, trace=None):
+    """Route once, with Arc Light, before anything else reads the request.
+
+    The decision travels in the body (request_router.ROUTE_KEY). A route sent by
+    the client is discarded. Exact formats (REA, frontend prototype, literal TXT)
+    keep their own parsers and get no route.
+    """
+    message_id, _chat_id, body = ids_of(raw)
+    if not isinstance(body, dict):
+        return raw
+    body.pop(request_router.ROUTE_KEY, None)
+    if not (rea_request(body) or frontend_prototype(body) or text_export(body)):
+        key = message_id or object()
+        ROUTING[key] = {'kind': 'routing', 'phase': 'instradamento', 'started_at': time.monotonic(),
+                        'limit_s': int(request_router.ROUTER_TIMEOUT_S)}
+        try:
+            route = await asyncio.to_thread(request_router.route_request, body,
+                                            request_router.project_mode_requested(headers))
+        finally:
+            ROUTING.pop(key, None)
+        if route and trace is not None:
+            trace.emit('route', route=route['route'], route_source=route['source'])
+    return json.dumps(body, ensure_ascii=False).encode('utf-8')
+
+
 async def complete_traced(writer, path, headers, raw, trace):
+    raw = await route_entry(raw, headers, trace)
     message_id, chat_id, initial = ids_of(raw)
     if isinstance(initial, dict) and await developer_runtime.dispatch(sys.modules[__name__], writer, initial, headers, trace):
         return
@@ -1865,7 +1896,7 @@ def health_payload(upstream_ok):
         "version": MODULE_VERSION,
         "revision": MODULE_REVISION,
         "diagnostics_storage_errors": diagnostics.STORE.errors,
-        "turns": [progress_of(turn, now) for turn in ACTIVE.values()],
+        "turns": [progress_of(turn, now) for turn in list(ROUTING.values()) + list(ACTIVE.values())],
         "notice": notice,
     }
 

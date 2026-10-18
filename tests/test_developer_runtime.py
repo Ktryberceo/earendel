@@ -19,6 +19,20 @@ from developer_intent import developer_request
 PROMPT = 'costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop'
 
 
+# The app's menu writes the real engine choice to ~/Library/Application Support/Earendel;
+# these tests describe the default engine and must not depend on that file
+# (with "tools" selected they built a ToolLoopJob on a fake workspace and errored).
+_ENGINE = patch('developer_settings.engine', return_value='plan')
+
+
+def setUpModule():
+    _ENGINE.start()
+
+
+def tearDownModule():
+    _ENGINE.stop()
+
+
 class Writer:
     def __init__(self):
         self.values = []

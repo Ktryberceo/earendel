@@ -234,8 +234,95 @@ def _contract(request):
     return result
 
 
-def developer_request(body):
-    """Select one current developer request; never consult assistant authority."""
+# Routes decided by request_router for message texts seen by this process, so a
+# follow-up can recognise its model-routed ancestor. Bounded, newest last.
+_ROUTES = {}
+_ROUTES_MAX = 256
+
+
+def remember_route(text, route):
+    key = hashlib.sha256((text or '').encode('utf-8')).hexdigest()
+    _ROUTES.pop(key, None)
+    _ROUTES[key] = route
+    while len(_ROUTES) > _ROUTES_MAX:
+        _ROUTES.pop(next(iter(_ROUTES)))
+
+
+def clear_routes():
+    _ROUTES.clear()
+
+
+def route_of(body, text=None):
+    """The router's decision for this body's current message, or None (use keywords)."""
+    text = _current(body) if text is None else text
+    key = hashlib.sha256((text or '').encode('utf-8')).hexdigest()
+    route = body.get('earendel_route') if isinstance(body, dict) else None
+    if isinstance(route, dict) and route.get('text_sha256') == key and route.get('route') in ('develop', 'file', 'chat'):
+        return route
+    return _ROUTES.get(key)
+
+
+def _routed_contract(request, route):
+    """A contract for a model-routed request: keyword rules no longer decide selection.
+
+    The model supplies runtime, graphical and Desktop; explicit formats (project
+    name, SQLite migration, read-only verification) keep their exact parsers.
+    """
+    result = _contract(request)
+    runtime = route.get('runtime') if route.get('runtime') in ('rust', 'python', 'node') else None
+    if runtime:
+        result['runtime'] = runtime
+        result['prerequisites'] = {'rust': ['cargo', 'rustc'], 'python': ['python3'], 'node': ['node']}[runtime]
+        named = re.search(r'\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s', request, re.I)
+        if result.get('skill_error') and not (named and result['project_slug'] is None):
+            result.pop('skill_error', None)
+            result.pop('help', None)
+    graphical = bool(route.get('graphical')) and result['runtime'] == 'rust'
+    result['needs_launch'] = bool(result['needs_launch'] or graphical)
+    result['needs_build'] = bool(result['needs_build'] or graphical)
+    result['export_desktop'] = bool(result['export_desktop'] or route.get('desktop'))
+    if result['runtime'] is None or re.search(r'(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]', request):
+        result.update(skill_error='input_invalid', help=DEVELOPER_INPUT_HELP)
+    return result
+
+
+def _routed_request(body, current, route):
+    if route.get('route') == 'develop':
+        selected = _routed_contract(current, route)
+        if selected['runtime'] is not None or not selected.get('skill_error'):
+            return selected
+    else:
+        selected = None
+    # A continuation ("procedi", "mettilo sul desktop") inherits its project from
+    # the nearest developer ancestor, as with keyword routing.
+    if _FOLLOW.search(_selection_intent(current)):
+        for prior in reversed(_branch_users(body, current)):
+            prior_route = route_of({}, prior)
+            if prior_route is not None:
+                if prior_route.get('route') != 'develop':
+                    break
+                merged = {**prior_route, 'desktop': bool(prior_route.get('desktop') or route.get('desktop'))}
+                result = _routed_contract(prior + '\n\nRichiesta successiva dell’utente:\n' + current, merged)
+            elif _excluded(_selection_intent(prior)):
+                break
+            elif _explicit(prior):
+                result = _contract(prior + '\n\nRichiesta successiva dell’utente:\n' + current)
+            elif _FOLLOW.search(_selection_intent(prior)):
+                continue
+            else:
+                break
+            result['needs_migration'] = migration_requested(current)
+            result['source_readonly'] = source_verification_requested(current)
+            return result
+    return selected
+
+
+def developer_request(body, use_routes=True):
+    """Select one current developer request; never consult assistant authority.
+
+    When request_router has decided this message, its route selects; the
+    keyword rules below are the fallback for messages no model has read.
+    """
     if not isinstance(body, dict):
         return None
     current = _current(body)
@@ -244,6 +331,9 @@ def developer_request(body):
     # its malformed-input error path. Free-form frontend projects select here.
     if re.match(r'(?:crea un prototipo frontend|create a frontend prototype)\b', intent, re.I):
         return None
+    route = route_of(body, current) if use_routes else None
+    if route is not None:
+        return _routed_request(body, current, route) if intent else None
     if not intent or _excluded(intent) or _source_only(intent):
         return None
     selected = None

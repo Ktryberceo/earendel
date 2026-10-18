@@ -1,0 +1,533 @@
+{
+ "version": 1,
+ "created": "2026-10-18",
+ "frozen": true,
+ "note": "Frozen before the first model run. Never copy these texts into router prompts. Changes → version 2.",
+ "requests": [
+  {
+   "id": "d01",
+   "text": "Costruiscimi un piccolo software anti contraffazione di un file in Rust e mettilo sul desktop. Realizza anche attackers e defenders e un playground grafico in cui testarlo. io metto un file nell interfaccia e da una parte ci sono degli attackers che cercando di modificarlo e dall altro dei defenders che non permettoo la modifica",
+   "origin": "real: founder test 2026-10-18 (LEARNINGS, tests/test_developer_intent.py)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d02",
+   "text": "costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop",
+   "origin": "real: tests/test_developer_intent.py SNAKE",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d03",
+   "text": "allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che costruisca un piccola rete neurale per calcolare in tempo reale quanti colori ci sono sullo schermo e lo mostri in un contatore semplice RGB",
+   "origin": "real: first founder request (LEARNINGS 2026-10-16, bench u03)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d04",
+   "text": "Costruisci un piccolo software in Rust da mettere sul desktop che mostri in tempo reale quanti colori distinti percepisce una persona guardando lo schermo, con un contatore RGB.\n\nPerché serve una rete neurale: contare i valori RGB esatti non ha senso, perché antialiasing e sfumature creano migliaia di varianti quasi identiche. Usa invece una piccola rete neurale competitiva (mappa di Kohonen a 16 neuroni): ogni neurone ha un peso RGB, impara un colore prototipo dai pixel campionati e continua ad aggiornarsi mentre lo schermo cambia.\n\nRequisiti:\n1. Campiona lo schermo circa due volte al secondo a bassa risoluzione, senza bloccare la finestra.\n2. A ogni campione allena la rete: per ogni pixel trova il neurone vincente (distanza RGB minima) e avvicina il suo peso e quello dei due vicini, con un tasso di apprendimento che decresce nel tempo fino a un minimo.\n3. Un colore percepito è un neurone che vince almeno il 3% dei pixel dell'ultimo campione; unisci i neuroni i cui pesi distano meno di 24 in RGB.\n4. Nella finestra mostra il numero di colori percepiti e, per ciascuno, un quadratino del suo colore con valori R, G, B e percentuale, ordinati dal più frequente.\n5. Tasto R: azzera la rete e ricomincia a imparare.\n6. Test unitari con pixel sintetici: due colori puri danno 2 colori percepiti; tre colori con piccolo rumore attorno danno 3; dopo il reset i pesi tornano iniziali.",
+   "origin": "real: bench u04 request",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d05",
+   "text": "Scrivi un progetto Python, solo libreria standard, con una piccola rete neurale multistrato implementata a mano: 2 ingressi, uno strato nascosto di 8 neuroni con tanh e 1 uscita sigmoide, addestrata con discesa del gradiente e backpropagation.\n\nDati: punti generati nel quadrato da -1 a 1, etichetta 1 se il punto sta dentro il cerchio di raggio 0,6 centrato nell'origine, altrimenti 0. Usa un seme casuale fisso.\n\nRequisiti:\n1. Genera 400 punti di addestramento e 200 di verifica.\n2. Addestra per epoche con tasso di apprendimento configurabile; registra la perdita (entropia incrociata media) di ogni epoca.\n3. Una funzione predict che restituisce la probabilità per un punto.\n4. Uno script da terminale che addestra, stampa la perdita ogni 100 epoche e alla fine l'accuratezza sul set di verifica.\n5. Test unittest: il gradiente della backpropagation coincide con quello numerico per differenze finite (tolleranza 1e-5); dopo l'addestramento l'accuratezza sul set di verifica è almeno 90%; la perdita finale è minore di quella iniziale.",
+   "origin": "real: bench u05 request",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d06",
+   "text": "Continua a modificare il frontend Node del progetto chiamato progetto-054f3550e264. Conserva la rubrica funzionante, normalizeName, validazione, GET/POST reali, blocco doppio invio, valori dopo errore, retry e layout accessibile; non modificare server.mjs. Completa quanto manca: mostra Caricamento in corso durante GET iniziale e distingui errore da lista vuota. Aggiungi un filtro accessibile per nome o email, senza perdere i contatti quando si cancella il filtro; dopo un nuovo contatto aggiorna anche la lista filtrata. Ripara app.test.mjs mantenendo tutti gli assert e aggiungendo verifiche reali per caricamento e filtro: il retry attuale fallisce perché render usa document.createElement mentre il fake DOM del test non lo fornisce; nell'app il retry reale funziona. Prepara un ambiente DOM coerente nel test oppure rendi il rendering correttamente iniettabile, senza saltare test o sopprimere errori. Non installare dipendenze. Lavora in piccoli incrementi completi di uno o due file con finish:false finché manca una parte; mantieni il risultato completo richiesto e concludi con tutti i controlli effettivi riusciti e un archivio verificato.",
+   "origin": "real: tests/test_developer_intent.py F03",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d07",
+   "text": "Crea un'app Python che non modifica mai i file originali",
+   "origin": "real: tests/test_developer_intent.py",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d08",
+   "text": "Build a Rust tool that does not modify the input files",
+   "origin": "real: tests/test_developer_intent.py",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": null,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d09",
+   "text": "Compila un progetto Rust e avvia il gioco, esporta sul desktop",
+   "origin": "real: tests/test_developer_intent.py",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": null,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d10",
+   "text": "Mi faresti un'utility in Python che rinomina in blocco le foto di una cartella usando la data di scatto? Non deve mai cancellare niente.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d11",
+   "text": "Scrivi in Rust un piccolo editor di testo con finestra, e mettimelo sulla scrivania",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d12",
+   "text": "Ho bisogno di un server Node che espone un'API REST per gestire una lista di cose da fare, con i test",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d13",
+   "text": "Puoi sistemare il bug nel mio progetto Python chiamato fatture? Il totale non tiene conto dell'IVA.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d14",
+   "text": "Realizza un gioco del tetris in rust giocabile con le frecce",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d15",
+   "text": "Voglio un programma da riga di comando in Rust che conta le righe di codice di una cartella, senza toccare i file",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d16",
+   "text": "Make me a small Python project that converts CSV files to JSON; it must never overwrite existing files",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d17",
+   "text": "Crea un'interfaccia web in React per visualizzare i dati dei sensori di casa",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d18",
+   "text": "Aggiungi al progetto Node chiamato rubrica un filtro per email, senza modificare server.mjs",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d19",
+   "text": "Costruisci una rete neurale in Python che impari a riconoscere cifre disegnate in una griglia 5x5, con dati sintetici e test",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d20",
+   "text": "Sviluppa un'app in Rust che mostra un orologio a schermo intero e non si chiude finché non premo Esc",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d21",
+   "text": "Non so programmare: mi crei tu un programmino in Python che mi ricordi di bere acqua ogni ora?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "category": "develop"
+  },
+  {
+   "id": "d22",
+   "text": "Can you build a Rust app that shows a window with a bouncing ball and put it on my desktop?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "category": "develop"
+  },
+  {
+   "id": "f01",
+   "text": "Crea una nota breve, con un titolo e tre righe.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "expected": {
+    "route": "file",
+    "file_format": null
+   },
+   "category": "file"
+  },
+  {
+   "id": "f02",
+   "text": "Esporta un PDF con il verbale di oggi.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f03",
+   "text": "Salva questo elenco in un file csv: pane, latte, uova.",
+   "origin": "real: scripts/reasoning.py CASES (list added)",
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f04",
+   "text": "Mi prepari un documento Word con una lettera di dimissioni?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "docx"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f05",
+   "text": "Fammi un foglio Excel con il budget mensile: affitto 800, spesa 400, bollette 150",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "xlsx"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f06",
+   "text": "Scrivimi un file markdown con la checklist per il trasloco",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "md"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f07",
+   "text": "Create a JSON file with three sample users (name, email)",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "json"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f08",
+   "text": "Salva in un file di testo la ricetta della carbonara",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "txt"
+   },
+   "category": "file"
+  },
+  {
+   "id": "f09",
+   "text": "Genera un PDF di una pagina che riassume i vantaggi del lavoro da remoto",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   },
+   "category": "file"
+  },
+  {
+   "id": "c01",
+   "text": "Spiega perché una somma non diventa esatta solo perché la risposta arriva prima.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c02",
+   "text": "Cerca sul web il prezzo del biglietto e dimmi solo la cifra che trovi.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c03",
+   "text": "Come preparo il tè?",
+   "origin": "real: tests/test_file_actions.py",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c04",
+   "text": "Quanto fa 18 più 30? Rispondi soltanto con il numero.",
+   "origin": "real: scripts/reasoning.py CASES",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c05",
+   "text": "Qual è la differenza tra Rust e Python per scrivere un'app desktop?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c06",
+   "text": "Come si crea un'app in Rust con una finestra? Spiegami i passi",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c07",
+   "text": "Vorrei creare un gioco in Python, da dove mi conviene partire?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c08",
+   "text": "Che cos'è una rete neurale di Kohonen?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c09",
+   "text": "Riassumi in tre punti cosa fa un compilatore",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c10",
+   "text": "Ciao",
+   "origin": "real: scripts/reasoning.py CASES",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c11",
+   "text": "Cosa ne pensi di usare SQLite invece di Postgres per un progetto piccolo?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "c12",
+   "text": "What does 'borrow checker' mean in Rust?",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p01",
+   "text": "Non creare il progetto Rust, parliamone prima",
+   "origin": "real: tests/test_developer_intent.py",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p02",
+   "text": "Ho un progetto Rust ma non modificare niente, spiegami solo il codice",
+   "origin": "real: tests/test_developer_intent.py",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p03",
+   "text": "Non modificare niente, spiegami il codice",
+   "origin": "real: M1.0 task brief",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p04",
+   "text": "Prima di scrivere codice voglio discutere l'architettura dell'app Node: non iniziare ancora.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p05",
+   "text": "Don't build anything yet, just tell me which language you'd pick for a CLI that parses logs.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p06",
+   "text": "Leggi il mio progetto Python chiamato fatture e dimmi cosa non va, ma non toccare i file",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "p07",
+   "text": "Ti descrivo un'app Rust che vorrei: una finestra con un timer. Non farla adesso, dimmi solo quanto sarebbe complessa.",
+   "origin": "paraphrase (written 2026-10-18, before any model run)",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  }
+ ]
+}

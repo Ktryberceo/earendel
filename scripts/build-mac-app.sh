@@ -41,6 +41,7 @@ cp scripts/context_budget.py "${APP}/Contents/Resources/context_budget.py"
 cp scripts/calculator.py "${APP}/Contents/Resources/calculator.py"
 cp scripts/frontend_prototype.py "${APP}/Contents/Resources/frontend_prototype.py"
 cp scripts/developer_intent.py "${APP}/Contents/Resources/developer_intent.py"
+cp scripts/request_router.py "${APP}/Contents/Resources/request_router.py"
 cp scripts/rea_intent.py "${APP}/Contents/Resources/rea_intent.py"
 cp scripts/rea_contract.py "${APP}/Contents/Resources/rea_contract.py"
 cp scripts/rea_adapter.py "${APP}/Contents/Resources/rea_adapter.py"
@@ -115,6 +116,7 @@ required=(
   file_contract.py
   frontend_prototype.py
   developer_intent.py
+  request_router.py
   rea_intent.py
   rea_contract.py
   rea_adapter.py

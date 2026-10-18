@@ -233,7 +233,7 @@
         "left:16px",
         "bottom:16px",
         "z-index:10001",
-        "max-width:min(420px, calc(100vw - 32px))",
+        "max-width:min(560px, calc(100vw - 32px))",
         "padding:10px 14px",
         "border-radius:12px",
         "background:#1c1c1e",
@@ -254,6 +254,34 @@
     if (headline.textContent !== text) headline.textContent = text;
     if (details.textContent !== (detail || "")) details.textContent = detail || "";
     details.hidden = !detail;
+    anchor();
+  }
+
+  // Sit right above the message box, where the person is looking, not in a corner.
+  function anchor() {
+    if (!node) return;
+    var input = document.getElementById("message-input-container");
+    var rect = input && input.getBoundingClientRect();
+    if (rect && rect.width > 0) {
+      node.style.left = Math.max(16, rect.left) + "px";
+      node.style.bottom = Math.max(16, window.innerHeight - rect.top + 8) + "px";
+    } else {
+      node.style.left = "16px";
+      node.style.bottom = "16px";
+    }
+  }
+
+  var routeNames = { develop: "progetto", file: "file", chat: "chat" };
+  var routeSources = {
+    model: "scelto da Arc Light",
+    project: "modalità Progetto",
+    fallback: "parole chiave: Arc Light non ha risposto",
+    project_fallback: "modalità Progetto, campi da parole chiave",
+  };
+  function routeNote(live) {
+    if (!Object.prototype.hasOwnProperty.call(routeNames, live.route)) return "";
+    if (!Object.prototype.hasOwnProperty.call(routeSources, live.route_source)) return "";
+    return "Percorso: " + routeNames[live.route] + " (" + routeSources[live.route_source] + ")";
   }
 
   function count(value, limit) {
@@ -268,6 +296,8 @@
   function status(live) {
     var elapsed = count(live.elapsed_ms, 3600000);
     var detail = elapsed === null ? "" : "Tempo trascorso " + duration(elapsed);
+    var route = routeNote(live);
+    if (route) detail += (detail ? " · " : "") + route;
     if (live.outcome || ["annullata", "fallita", "scaduta", "risposta"].indexOf(live.phase) >= 0) {
       return [live.notice || live.label || "", detail];
     }
@@ -389,4 +419,85 @@
     button.click();
   }, 1200);
   }
+})();
+
+// "Progetto" mode: the next messages go to the developer job, with no interpretation.
+// The choice is the person's; the task module reads it from X-Earendel-Project.
+(function () {
+  var KEY = "earendel-project-mode";
+  function on() {
+    try { return localStorage.getItem(KEY) === "1"; } catch (error) { return false; }
+  }
+  function set(value) {
+    try { localStorage.setItem(KEY, value ? "1" : "0"); } catch (error) { /* stays off */ }
+    paint();
+  }
+
+  var original = window.fetch;
+  window.fetch = function (input, init) {
+    if (on()) {
+      var url = new URL(input instanceof Request ? input.url : input, location.href);
+      var method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
+      if (url.origin === location.origin && method === "POST" && /\/chat\/completions$/.test(url.pathname)) {
+        var request = new Request(input, init);
+        var headers = new Headers(request.headers);
+        headers.set("X-Earendel-Project", "1");
+        return original.call(this, new Request(request, { headers: headers }));
+      }
+    }
+    return original.apply(this, arguments);
+  };
+
+  var row = null;
+  var button = null;
+  var hint = null;
+  function build() {
+    row = document.createElement("div");
+    row.id = "earendel-project-row";
+    row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 10px 0;font:500 12px/1.3 system-ui,sans-serif";
+    button = document.createElement("button");
+    button.type = "button";
+    button.id = "earendel-project-toggle";
+    button.textContent = "Progetto";
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      set(!on());
+    });
+    hint = document.createElement("span");
+    hint.style.cssText = "opacity:.75";
+    row.appendChild(button);
+    row.appendChild(hint);
+  }
+  function paint() {
+    if (!button) return;
+    var active = on();
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+    button.title = active ? "Disattiva: Arc torna a scegliere il percorso" : "Attiva: i messaggi avviano il lavoro sul progetto";
+    button.style.cssText = [
+      "border:1px solid " + (active ? "#0a84ff" : "currentColor"),
+      "background:" + (active ? "#0a84ff" : "transparent"),
+      "color:" + (active ? "#fff" : "inherit"),
+      "border-radius:999px",
+      "padding:3px 10px",
+      "cursor:pointer",
+      "font:600 12px/1.2 system-ui,sans-serif",
+      "opacity:" + (active ? "1" : ".8"),
+    ].join(";");
+    hint.textContent = active
+      ? "Attivo: il messaggio va al lavoro sul progetto (build e test)."
+      : "";
+  }
+  function ensure() {
+    var container = document.getElementById("message-input-container");
+    if (!container) return;
+    if (!row) build();
+    if (row.parentElement !== container) {
+      container.insertBefore(row, container.firstChild);
+      paint();
+    }
+  }
+  setInterval(ensure, 1000);
+  if (document.readyState !== "loading") ensure();
+  else document.addEventListener("DOMContentLoaded", ensure);
 })();
