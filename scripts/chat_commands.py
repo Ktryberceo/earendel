@@ -23,6 +23,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import time
 import urllib.parse
 import uuid
@@ -106,21 +107,69 @@ class ChatSandbox:
         self.outputs = self.workspace.root / 'build' / 'out'
         self.reset()
 
+    def _real_dir(self, path):
+        """A real directory at exactly this path (no symlink anywhere in it), or an error."""
+        info = os.lstat(path)
+        if not stat.S_ISDIR(info.st_mode) or os.path.realpath(path) != str(path):
+            raise ValueError('unsafe_chat_sandbox')
+
     def reset(self):
+        """Fresh in/ and out/ before every run. A previous command may have replaced them with a
+        symlink or a file (it can write in build/); remove that, never follow it."""
+        build = self.workspace.root / 'build'
+        self._real_dir(build)
         for folder in (self.inputs, self.outputs):
-            shutil.rmtree(folder, ignore_errors=True)
-            folder.mkdir(parents=True, mode=0o700)
+            if os.path.lexists(folder):
+                if os.path.islink(folder) or not os.path.isdir(folder):
+                    os.unlink(folder)
+                else:
+                    shutil.rmtree(folder)
+            folder.mkdir(mode=0o700)
+            self._real_dir(folder)
 
     def add_input(self, sandbox_name, data):
         if safe_name(sandbox_name) != sandbox_name:
             raise ValueError('unsafe_input_name')
-        path = self.inputs / sandbox_name
-        path.write_bytes(data)
-        path.chmod(0o600)
+        self._real_dir(self.inputs)
+        handle = os.open(self.inputs / sandbox_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(handle, 'wb') as out:
+            out.write(data)
         return 'in/' + sandbox_name
 
-    def output_files(self):
-        return [p for p in sorted(self.outputs.iterdir()) if p.is_file() and not p.is_symlink()]
+    def read_outputs(self):
+        """[(safe name, bytes)] of the regular files the command left in out/.
+
+        Model-run code could leave symlinks or hard links to files outside the chat folder; the
+        host is not sandboxed, so every file is opened without following links, through a handle
+        on out/ itself, and must be a regular file with one link and within the size limit."""
+        try:
+            folder = os.open(self.outputs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            return []
+        found, taken = [], []
+        try:
+            if os.path.realpath(self.outputs) != str(self.outputs):
+                return []
+            for entry in sorted(os.listdir(folder)):
+                if len(found) >= MAX_OUTPUTS:
+                    break
+                try:
+                    handle = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+                except OSError:
+                    continue
+                with os.fdopen(handle, 'rb') as source:
+                    info = os.fstat(source.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_OUTPUT_FILE_BYTES:
+                        continue
+                    data = source.read(MAX_OUTPUT_FILE_BYTES + 1)
+                if len(data) > MAX_OUTPUT_FILE_BYTES:
+                    continue
+                name = safe_name(entry, taken)
+                taken.append(name)
+                found.append((name, data))
+        finally:
+            os.close(folder)
+        return found
 
     async def run(self, command, cancel_event=None, timeout=COMMAND_TIMEOUT_S):
         try:
@@ -129,7 +178,7 @@ class ChatSandbox:
             return {'ok': False, 'reason': 'invalid_command', 'exit_code': None, 'stdout': '', 'stderr': ''}, []
         result = await self.workspace.run_command(argv, cancel_event=cancel_event, timeout=timeout, cwd='build',
                                                   file_limit=MAX_OUTPUT_FILE_BYTES)
-        return result, self.output_files()[:MAX_OUTPUTS] if result.get('ok') else []
+        return result, (await asyncio.to_thread(self.read_outputs)) if result.get('ok') else []
 
 
 def _size(count):
@@ -175,6 +224,8 @@ def describe(command, result, cards, seconds):
 
 async def upload(loop, turn, name, payload):
     """Store bytes through Open WebUI's authenticated files API and read them back."""
+    if safe_name(name) != name:
+        raise ValueError('unsafe_output_name')   # never into a multipart header
     content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
     boundary = 'earendel-' + uuid.uuid4().hex
     raw = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
@@ -225,6 +276,7 @@ async def run_turn(loop, turn, body, command, owner):
     cards, result = [], {}
     try:
         await progress(loop, turn, 'Comando: preparo gli allegati nella cartella della chat.')
+        # Construction resets in/ and out/ (never following links a previous command left).
         sandbox = await asyncio.to_thread(ChatSandbox, owner / hashlib.sha256(turn['chat_id'].encode()).hexdigest()[:24])
         total = 0
         for item in attachments(body):
@@ -242,8 +294,8 @@ async def run_turn(loop, turn, body, command, owner):
             raise asyncio.CancelledError()
         if outputs:
             await progress(loop, turn, f'Comando: salvo e verifico {len(outputs)} file.')
-            for path in outputs:
-                cards.append(await upload(loop, turn, path.name, await asyncio.to_thread(path.read_bytes)))
+            for name, data in outputs:
+                cards.append(await upload(loop, turn, name, data))
         text = describe(command, result, cards, time.monotonic() - started)
         ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'], text,
                                         files=cards, file_event=True)
@@ -259,7 +311,8 @@ async def run_turn(loop, turn, body, command, owner):
             trace.finish('cancelled')
     except (OSError, ValueError) as error:
         reason = str(error) if str(error) in ('attachments_too_large', 'attachment_unreadable', 'unsafe_chat_sandbox',
-                                              'artifact_storage_failed', 'artifact_verification_failed') else 'io_error'
+                                              'artifact_storage_failed', 'artifact_verification_failed',
+                                              'unsafe_output_name') else 'io_error'
         text = {'attachments_too_large': 'Gli allegati superano 512 MB: non li ho copiati. Nessun comando eseguito.',
                 'attachment_unreadable': 'Non sono riuscito a leggere un allegato della chat. Nessun comando eseguito.',
                 }.get(reason, 'Il comando non è stato completato e nessun file verificato è stato pubblicato.')

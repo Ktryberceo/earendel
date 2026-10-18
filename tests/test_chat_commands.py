@@ -59,7 +59,7 @@ class RealSandbox(unittest.IsolatedAsyncioTestCase):
             sandbox.add_input('source.mov', original)
             result, outputs = await sandbox.run('ffmpeg -v error -i in/source.mov -vn -c:a libmp3lame out/audio.mp3', timeout=60)
             self.assertTrue(result['ok'], result)
-            self.assertEqual([p.name for p in outputs], ['audio.mp3'])
+            self.assertEqual([name for name, _ in outputs], ['audio.mp3'])
             self.assertEqual(source.read_bytes(), original)       # the original is never touched
             outside, none = await sandbox.run('ffmpeg -v error -i in/source.mov ../escape.mp4', timeout=30)
             self.assertEqual(outside['reason'], 'command_path_outside_project')
@@ -70,6 +70,45 @@ class RealSandbox(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(printed['stdout'].strip(), '2')
             sandbox.reset()
             self.assertEqual(list(sandbox.inputs.iterdir()) + list(sandbox.outputs.iterdir()), [])
+
+
+@unittest.skipUnless(Path('/usr/bin/sandbox-exec').exists(), 'macOS sandbox required')
+class LinksNeverLeaveTheChatFolder(unittest.IsolatedAsyncioTestCase):
+    async def test_symlinks_and_hard_links_left_by_a_command_are_not_published_or_followed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            secret = Path(tmp) / 'secret.txt'
+            secret.write_text('private')
+            sandbox = cc.ChatSandbox(Path(tmp) / 'chat')
+            # What model-run code could leave behind (it can write in build/).
+            (sandbox.outputs / 'link.txt').symlink_to(secret)
+            try:
+                os.link(secret, sandbox.outputs / 'hard.txt')
+            except OSError:
+                pass
+            (sandbox.outputs / 'ok.txt').write_text('fine')
+            self.assertEqual(sandbox.read_outputs(), [('ok.txt', b'fine')])
+            shutil.rmtree(sandbox.outputs)
+            sandbox.outputs.symlink_to(Path(tmp))              # out/ itself replaced by a link
+            self.assertEqual(sandbox.read_outputs(), [])
+            shutil.rmtree(sandbox.inputs)
+            sandbox.inputs.symlink_to(Path(tmp))               # in/ replaced: the next run must not write through it
+            sandbox.reset()
+            self.assertFalse(sandbox.inputs.is_symlink())
+            self.assertFalse(sandbox.outputs.is_symlink())
+            sandbox.add_input('x.txt', b'data')
+            self.assertFalse((Path(tmp) / 'x.txt').exists())
+            self.assertEqual(secret.read_text(), 'private')
+
+    async def test_output_names_are_made_safe_for_headers_and_replies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sandbox = cc.ChatSandbox(Path(tmp) / 'chat')
+            (sandbox.outputs / 'a"b\r\nX-Evil: 1.txt').write_text('x')
+            names = [name for name, _ in sandbox.read_outputs()]
+            self.assertEqual(len(names), 1)
+            self.assertEqual(cc.safe_name(names[0]), names[0])
+            self.assertNotIn('"', names[0])
+            with self.assertRaises(ValueError):
+                await cc.upload(FakeLoop(), {'auth': {}}, 'bad"name.txt', b'x')
 
 
 class FakeLoop:

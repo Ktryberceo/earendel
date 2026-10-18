@@ -314,8 +314,8 @@ async def run_chat_command(task, command, inputs, out):
             sandbox.add_input(chat_commands.safe_name(name), (Path(inputs) / name).read_bytes())
         result, outputs = await sandbox.run(command)
         Path(out).mkdir(parents=True, exist_ok=True)
-        for path in outputs:
-            shutil.copyfile(path, Path(out) / path.name)
+        for name, data in outputs:
+            (Path(out) / name).write_bytes(data)
         return result
     finally:
         shutil.rmtree(root, ignore_errors=True)

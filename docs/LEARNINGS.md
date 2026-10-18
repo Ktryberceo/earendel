@@ -136,6 +136,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   says "write a program and keep it" versus "run a tool once on my files". The agent must be told
   the attachments' sandbox names (`[Allegati disponibili per run_command: in/…]`), computed by the
   same function that copies them, or its commands name files that do not exist.
+  The host reading `out/` is not sandboxed: a command can leave symlinks or hard links there, or
+  replace `in/`/`out/` with a link, so outputs are opened with `O_NOFOLLOW` through a handle on
+  `out/`, must be regular files with one link, and names go through `safe_name` before any
+  multipart header (security review 2026-10-19).
 
 - **2026-10-18 — A router in front of the chat still guesses; let the chat model act with
   tools.** Keywords scored 74 % on 105 requests (`bench/routing/`); a Light classifier in front
