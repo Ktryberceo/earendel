@@ -86,6 +86,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-18 — Regex routing fails on ordinary phrasing; do not patch it phrase by phrase.**
+  "…dei defenders che non permettoo la modifica" matched the exclusion `non (\w+ ){0,3}modific…`,
+  so a clear development request was treated as "do not modify", went to the file-action path,
+  and Heavy generated for 90 s with no visible progress before "no file created". A keyword fix
+  for that phrase would just move the failure to the next one. Decision: explicit project mode
+  plus model-based routing (ROADMAP M1.0).
+
 - **2026-10-18 — The SDK's screen capture misses the app's own window.** First L3 run of U04
   (Medium, tool loop): on a 4-stripe screen the app reported 4 colours while the real screen had
   5 (its own dark window, 7 %). At the same instant ScreenCaptureKit saw `(41,41,47)` and
