@@ -5,6 +5,7 @@ Tool success is execution evidence, never proof of native UI or factual correctn
 """
 import asyncio
 from contextlib import contextmanager
+import ctypes
 import hashlib
 import io
 import json
@@ -49,6 +50,16 @@ COMMAND_TOOLS = {'python3': 'python', 'python': 'python', 'node': 'node', 'rustc
                  'ffmpeg': 'ffmpeg', 'ffprobe': 'ffprobe'}
 MAX_COMMAND_ARGS = 64
 MAX_COMMAND_ARG_CHARS = 4096
+
+
+def _sandboxed(pid):
+    """True only for a process inside a macOS sandbox (sandbox_check, libsystem_sandbox)."""
+    try:
+        check = ctypes.CDLL('/usr/lib/libSystem.B.dylib').sandbox_check
+        check.restype, check.argtypes = ctypes.c_int, [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        return check(int(pid), None, 0) == 1
+    except (OSError, AttributeError, ValueError):
+        return False
 
 
 class WorkspaceError(ValueError):
@@ -1303,11 +1314,11 @@ class Workspace:
     def _sweep(self):
         """Kill what a run left behind outside its process group.
 
-        A child can leave the group (setsid) and survive the killpg in _execute. Anything still
-        running from this workspace (current directory inside it) whose program is one the
-        sandbox lets children execute, or one of the project's built programs, is a leftover of
-        the run that just ended: no host process runs those from here, and the Desktop copy of an
-        app runs from elsewhere.
+        A child can leave the group (setsid) and survive the killpg in _execute. A leftover is
+        identified by three facts together: it runs inside a macOS sandbox (sandbox_check; the
+        person's own processes never do), from this workspace (current directory inside it), and
+        its program is one the sandbox lets children execute or one of the project's built
+        programs. A Python the person starts in a terminal inside the project is never touched.
         """
         # By installation directory: macOS reports Python as the framework's inner Python.app
         # binary, not the bin/python3.x path the workspace starts.
@@ -1332,7 +1343,8 @@ class Workspace:
                                              timeout=5).stdout.decode('utf-8', 'replace').strip()
                 except (OSError, subprocess.TimeoutExpired):
                     continue
-                if program and any(os.path.realpath(program).startswith(home) for home in homes):
+                if (program and any(os.path.realpath(program).startswith(home) for home in homes)
+                        and _sandboxed(pid)):
                     try:
                         os.kill(pid, signal.SIGKILL)
                         killed.append(pid)

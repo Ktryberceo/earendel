@@ -816,6 +816,23 @@ test('detached child',()=>{
         result = await self.workspace.run('python_test', timeout=60)
         self.assertTrue(result['ok'], result)
 
+    async def test_sweep_never_kills_unsandboxed_processes_of_the_person(self):
+        # A Python started by the person in the project folder (not sandboxed) survives; a
+        # sandboxed one from the same folder is a leftover and is killed.
+        marker = 'earendel-sweep-' + self.root.name
+        script = f'import time; time.sleep(30) # {marker}'
+        person = subprocess.Popen([self.workspace._tools['python'], '-c', script + ' person'], cwd=self.root)
+        boxed = subprocess.Popen(['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)',
+                                  self.workspace._tools['python'], '-c', script + ' boxed'], cwd=self.root,
+                                 start_new_session=True)
+        self.addCleanup(lambda: [p.kill() for p in (person, boxed) if p.poll() is None])
+        await asyncio.sleep(.5)
+        killed = self.workspace._sweep()
+        await asyncio.sleep(.3)
+        self.assertIsNone(person.poll())
+        self.assertIsNotNone(boxed.poll())
+        self.assertNotIn(person.pid, killed)
+
     async def test_rust_detached_child_does_not_survive_the_run(self):
         if not self.workspace._tools['rustc']:
             self.skipTest('rustc required')
