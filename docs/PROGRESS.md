@@ -7,7 +7,9 @@ cambiato, risultato misurato, prossimo passo.
 
 - M0.1: tool loop + revisore v2 (Heavy revisore) certificano U04 corretto su Medium e Heavy e U05
   su Medium; il loop attuale dà un falso PASS (U04 Medium) e un `correction_limit` (U05 Medium).
-  Revisore v2 16/17 sul benchmark (v1 8/17). Dettagli in `docs/research/ear-104-developer-actor-2026-10/`.
+  Benchmark finale del revisore v2 sul codice committato: 17/21 ma 2 falsi accept, e un verdetto
+  si ribalta ripetendo (v1 8/17): la revisione filtra, non certifica. U05 Goose Medium: non
+  certificato (difetto reale trovato). Dettagli in `docs/research/ear-104-developer-actor-2026-10/`.
 - Fermo per crash del motore Heavy MLX (prompt Goose da 83k token; `cache: offset`): LEARNINGS.
 - Correzioni: dove vanno i test nel messaggio `missing_tests`; contesto degli agenti esterni a 32k.
 - M0.2: ramo unito in `main` (`8b2740f9`), `scripts/check.sh` verde (954 + 33 Python, 4 Node, SDK).

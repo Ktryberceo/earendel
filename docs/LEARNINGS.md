@@ -41,6 +41,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-18 — A model reviewer's verdict is not reproducible, and a benchmark must run the
+  committed code.** Reviewer v2 scored 16/17 with 0 false accepts on a run that had started an
+  hour before its commit, mostly with an uncommitted extract step that thought. The committed
+  code scored 17/21 with 2 false accepts (`output/ear-104/review-benchmark/heavy-v2-final`).
+  Reviewing the same source again with identical code flipped one verdict (U04 tools-Heavy:
+  accept, then reject) on Heavy MLX at temperature 0. Benchmark from a frozen snapshot of a
+  commit, repeat disputed items, and never let a single static review certify a job.
+
 - **2026-10-18 — A same-model reviewer is too slow on Medium; let Heavy review.** Medium
   reviewing its own work with reviewer v2 took 6–22 minutes per review (thinking calls hit the
   300 s cap); Heavy took 5–13 minutes with 16/17 correct verdicts, including six

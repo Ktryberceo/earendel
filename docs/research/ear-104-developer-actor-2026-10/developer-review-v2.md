@@ -65,7 +65,10 @@ request, source, host tool contract and executed checks.
 
 ### Heavy (`qwen3.6:35b-coding`) as reviewer
 
-Version `3de866ab` (the two items that errored were re-run on `ced8e2ed`), i.e. before the two fixes found end to end (`f999a722`, `76ad6a27`). The final full re-run on `76ad6a27` was not done: it was stopped at the engine failure.
+First run labelled `3de866ab` (the two items that errored were re-run on `ced8e2ed`). Correction
+found later: that run started at 16:00, an hour before the commit, and most of its items ran
+on an uncommitted state in which the extract step **thought**; the committed code extracts
+without thinking. The final run on the committed code (`76ad6a27`) is in the next subsection.
 
 | Reviewer | Correct (of 17) | False accept | False reject | Could not review | Time |
 |---|---|---|---|---|---|
@@ -82,6 +85,34 @@ Version `3de866ab` (the two items that errored were re-run on `ced8e2ed`), i.e. 
   exactly those.
 - The borderline item (a gradient test that re-derives the math instead of calling
   the implementation's backprop) was accepted by v2 and rejected by v1.
+
+### Final run on the committed reviewer (`76ad6a27`, 2026-10-18)
+
+`output/ear-104/review-benchmark/heavy-v2-final`, frozen code snapshot `cdff118d` (reviewer
+module identical to `76ad6a27`), all 22 labels (21 scored, 1 borderline), Heavy reviewing,
+thinking on for trace and judge. One item hit an engine panic (`cache: offset 7569 exceeds
+7568 stored keys`) and was retried once, as decided beforehand; the retry is in the table.
+
+| Reviewer | Correct (of 21) | False accept | False reject | Time |
+|---|---|---|---|---|
+| v2 `76ad6a27` | **17** | **2** | 2 | 10,791 s + retry (~8.5 min per review) |
+
+- False accepts: U03 Medium (an untrained network whose output cannot change the count; the
+  judge held that the network "weights" the buckets) and U04 tools-Heavy (the judge called
+  the `>=` tests "real but immaterial", although the instruction names the condition a
+  requested test asserts as material; the gray-painted swatches were not found this time).
+- False rejects: U05 tools-Medium (mixed absolute/relative gradient tolerance read as not
+  1e-5) and U05 Codex-Heavy (`LR = 1.0` hard-coded in `train.py` although
+  `train_epoch(..., lr)` takes it): strict readings, not invented facts.
+- **Run-to-run variance** (`heavy-v2-final-repeat`): the two false accepts reviewed again with
+  identical code and input. U04 tools-Heavy was now **rejected** (the same source gets opposite
+  verdicts); U03 Medium was **accepted again** (stable under the committed code; the first run,
+  extract with thinking, rejected it).
+- All four review-v2-run sources (including the false PASS `u04-plan-medium`) were judged
+  correctly.
+
+So the 16/17 with 0 false accepts does not hold for the committed reviewer: 17/21 with 2 false
+accepts, and verdicts at temperature 0 on Heavy MLX are not reproducible.
 
 ### Medium (`qwen3.8:27b-q4_K_M`) as reviewer
 
@@ -114,7 +145,7 @@ sandboxed rerun of every U05 project.
 | Medium | tool loop | U05 | **certified** (10 turns, 2 finishes; first rejected on the gradient test, then fixed) | 1089 s | 76ad6a27 | correct (real gradient check, 97%) |
 | Medium | plan actor (current) | U05 | not certified (`correction_limit`) | 2342 s | 76ad6a27 (never reached) | actor failure: tests written at the root, `missing_tests` in all 12 rounds; the host message does not say where tests go |
 | Heavy | Goose | U05 | not certified: **engine failure** (`local_model_failed`) | 3533 s | 76ad6a27 | correct final source (7 tests, full gradient check, accuracy ≥ 90%) |
-| Medium | Goose | U05 | not run (stopped at the engine failure) | — | — | — |
+| Medium | Goose | U05 | not certified (`developer_deadline`, 2 passes) | 3572 s | 76ad6a27 | real defect, correctly rejected: `make_dataset(margin=0.10)` drops points near the circle, which makes the 90% test easier; pass 2 was killed at its time limit, no time for pass 3. Largest prompt 6,102 tokens, no panic |
 
 **False PASS (question 1).** Medium, current plan actor, U04
 (`review-v2-runs/u04-plan-medium`), reviewed by Heavy with reviewer v2 `ced8e2ed`.
@@ -163,11 +194,14 @@ founder chose to close here (2026-10-18).
    reached certification on its own: Heavy U04, Medium U04, Medium U05 correct, and
    Heavy U05 working with weak tests. Two of the four certifications came after a
    real defect was rejected and fixed. Medium no longer depends on the plan actor.
-2. **Reviewer v2 is far more accurate than v1 but not yet sufficient alone.** On the
-   benchmark, Heavy v2 had 16/17 correct and no false accepts, against 8/17 for v1.
-   End to end it produced one false PASS (since fixed) and one false reject (since
-   fixed). It still accepted the weak U05 gradient test. Its cost is real: about
-   5–13 minutes per review on Heavy.
+2. **Reviewer v2 is far more accurate than v1 but not sufficient alone.** Final benchmark
+   on the committed code: 17/21 correct with **2 false accepts** (v1: 8/17), and the same
+   source can get opposite verdicts on a repeat. End to end it produced one false PASS
+   (since fixed) and one false reject (since fixed). Its cost is real: about 5–13 minutes
+   per review on Heavy. A static review cannot be the certification: real-world verifiers
+   (bench L3, M1.2) must be, with the review as an extra filter. Candidate improvements to
+   measure, not yet made: extract with thinking again (the configuration of the 16/17 run),
+   and two independent judges that must agree to accept.
 3. **Use Heavy as the reviewer.** Medium reviewing itself is too slow (6–22 min per
    review).
 4. **Agents with unbounded context are an engine risk.** Goose's context grew to 83k

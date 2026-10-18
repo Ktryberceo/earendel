@@ -65,8 +65,9 @@ may be re-based once, with the reason written here, after their first baseline r
 - **What works:** the tool loop (`scripts/developer_tools.py`) with reviewer v2
   (`scripts/developer_review_v2.py`, Heavy reviewing) certified correct U04 programs on Medium
   and Heavy and a correct U05 on Medium, each certification confirmed by source reading; Heavy
-  U05 certified with a weak gradient test. Reviewer v2: 16/17 correct, 0 false accepts on the
-  review benchmark (v1: 8/17). In the app it is behind the menu item "Sviluppo sperimentale:
+  U05 certified with a weak gradient test. Reviewer v2 on the review benchmark: 17/21 correct
+  but **2 false accepts**, and repeats can flip a verdict (v1: 8/17), so the review is a
+  filter, not a certification; real-world verifiers (M1.2) must certify. In the app it is behind the menu item "Sviluppo sperimentale:
   strumenti e revisione v2", off by default. Details: [docs/research/ear-104-developer-actor-2026-10](docs/research/ear-104-developer-actor-2026-10/).
 - **What does not:** the single-JSON plan actor (false PASS on Medium U04, `correction_limit`
   on Medium U05); Goose on Medium U04 (no compilable code); Heavy's MLX engine panics under
