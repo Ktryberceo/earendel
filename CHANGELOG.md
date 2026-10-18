@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Arc Bench v1: 30 tasks across software, machine learning, systems and hardware interfaces
+  (levels 1–4, 15 in the quick tier), each with a hidden real-world verifier proven on a correct
+  and a deliberately broken solution; shared verifier jail `bench/tools/verify_lib.py` and
+  `bench/AUTHORING.md`. The Kohonen screen-colour task gets a stricter v2.
 ### The chat decides with the model, not with keywords (M1.0)
 
 - Every chat message first goes to the model you selected (Light, Medium or Heavy) with three

@@ -3,6 +3,17 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-18 — M1.2: Arc Bench v1, 30 compiti con verificatori provati (Claude)
+
+- 30 compiti: software 8, ML 8, sistemi 7, hardware 7; livelli L1:1 L2:4 L3:13 L4:12; 15 nel giro rapido.
+  27 scritti da quattro agenti in parallelo e rivisti qui; ognuno ha una soluzione buona (passa) e una
+  rotta con un difetto realistico (fallisce), riprovate in `check.sh` (`tests/test_bench_tasks.py`).
+- Verità esterne: xxd, tar, patch, otool e binari Mach-O veri, dispositivi simulati (pty, bus I2C, CAN,
+  Modbus), dati generati e valutati su parti nascoste. Libreria comune `bench/tools/verify_lib.py`.
+- Kohonen v2 sostituisce U04: boccia anche i colori mostrati che non sono sullo schermo; provato a mano.
+- Sicurezza: tre falle chiuse (loopback troppo largo, `patch` e `screen_truth` fuori dalla gabbia).
+- Prossimo: misura di base del giro rapido su Medium e Heavy quando la GPU è libera (M1.7 in corso).
+
 ## 2026-10-18 — M1.6: ipotesi smentita, U04 è un fallimento vero (Claude)
 
 - Misurato nella stessa scena di U04 (strisce dietro, app davanti): la cattura dell'SDK vede la
