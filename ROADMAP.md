@@ -149,6 +149,10 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 
 ## Founder decisions (newest first)
 
+- **2026-10-19** — Always offline: no cloud models, not even as an optional mode. The coding agent
+  runs behind the scenes on local models. Own tool loop vs OpenCode is decided on the bench quick
+  subset with a rule fixed in advance: adopt OpenCode only if it wins by ≥ 10 points on both Medium
+  and Heavy with no extra false PASS; otherwise keep the own loop and borrow OpenCode's ideas.
 - **2026-10-18** — Spec first for project requests (M1.8): the system writes the structured prompt
   from the founder's natural request, keeps the original, shows it, asks only when needed.
 - **2026-10-18** — No more keyword patches for routing: explicit project mode plus model-based
