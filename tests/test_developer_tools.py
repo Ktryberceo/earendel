@@ -314,6 +314,33 @@ class SandboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(test['ok'])
             self.assertIn('test result: ok. 1 passed', test['stdout'])
 
+    async def test_run_command_and_install_stub_through_the_tool_loop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            if not workspace._tools['ffprobe']:
+                self.skipTest('ffprobe required')
+            chat = Scripted([
+                turn(call('run_command', command='ffprobe -version')),
+                turn(call('run_command', command='ffprobe -i /etc/hosts')),
+                turn(call('run_command', command='bash -c id')),
+                turn(call('run_command', command='ffprobe "unterminated')),
+                turn({'function': {'name': 'install_package', 'arguments': {'name': 'numpy', 'ecosystem': 'pip'}}}),
+            ] + [turn()] * 3)
+            job = ToolLoopJob(workspace, contract(runtime='python'), 'm', chat=chat, reviewer=None)
+            await job.run()
+            opening = chat.seen[0][1]['content']
+            self.assertIn('<commands>installed: ', opening)
+            self.assertIn('ffprobe', opening.split('<commands>')[1].split('</commands>')[0])
+            version, outside, shell, quoting = (tool_results(chat.seen[i])[-1] for i in (1, 2, 3, 4))
+            self.assertTrue(version['ok'])
+            self.assertIn('ffprobe version', version['stdout'])
+            self.assertEqual(outside['reason'], 'command_path_outside_project')
+            self.assertEqual(shell['reason'], 'command_not_allowed')
+            self.assertEqual(quoting['reason'], 'invalid_command')
+            stub = tool_results(chat.seen[5])[-1]
+            self.assertEqual((stub['ok'], stub['reason']), (False, 'package_mirror_unavailable'))
+            self.assertIn('command', [row['phase'] for row in job.history])
+
 
 if __name__ == '__main__':
     unittest.main()

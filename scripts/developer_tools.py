@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import json
 import re
+import shlex
 import time
 
 from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EXAMPLE,
@@ -48,6 +49,15 @@ TOOLS = [
               {'profile': {'type': 'string', 'enum': list(TOOL_PROFILES)},
                'path': {'type': 'string', 'description': 'Entry file, e.g. main.rs; empty string for the '
                         'workspace default.'}}, ['profile']),
+    _function('run_command', 'Run one installed program listed in <commands> with its arguments, in the '
+              'sandbox: no network, no shell, no pipes; it reads the project and writes only in build/. '
+              'Use it to inspect files (for example a media file with ffprobe) or to try your program.',
+              {'command': {'type': 'string', 'description': 'Program and arguments, e.g. '
+                           'ffprobe -v error -show_format build/sample.mp4'}}, ['command']),
+    _function('install_package', 'Install a third-party package. Always fails until a local package '
+              'mirror exists: use the standard library and the installed programs.',
+              {'name': {'type': 'string'}, 'ecosystem': {'type': 'string', 'description': 'pip, npm or cargo'}},
+              ['name']),
     _function('finish', 'Request final verification once the complete request is implemented: the host '
               'runs the mandatory build and tests, then an independent review against the request.',
               {'summary': {'type': 'string', 'description': 'What you built and how it meets each part '
@@ -61,6 +71,8 @@ TOOL_ARGUMENTS = {
     'write_file': (('path', 'content'), ()),
     'apply_edit': (('path', 'old', 'new'), ()),
     'run_check': (('profile',), ('path',)),
+    'run_command': (('command',), ()),
+    'install_package': (('name',), ('ecosystem',)),
     'finish': (('summary',), ()),
 }
 
@@ -71,9 +83,11 @@ real compiler and test output after each step, and fixing what fails.
 </role>
 
 <workspace>
-- Paths are relative to the project workspace. There is no network, no package
-  installation and no shell. The host can only run the check profiles offered by
-  run_check, inside a sandbox, so code must work with what is already installed.
+- Paths are relative to the project workspace. There is no network and no shell.
+  run_check builds and tests the project; run_command runs one installed program from
+  <commands> with arguments, writing only in build/. Packages cannot be installed, so
+  code must work with the standard library and the installed programs. Programs and
+  tests may call the installed programs as child processes.
 - When the first message lists host_support, it is a prepared read-only module.
   Use its public API exactly as documented there. Do not write or edit it: the
   host rejects any change to it.
@@ -291,6 +305,10 @@ class ToolLoopJob(DeveloperJob):
                              'it to the request and write the application\'s own tests.\n'
                              f'{MACOS_API_EXAMPLE}\n</api_example>')
         checks = ', '.join(f'{c["profile"]} {c["path"] or "(default)"}' for c in self.mandatory_checks())
+        commands = self.workspace.prerequisites().get('commands', {})
+        parts.append('<commands>installed: ' + (', '.join(n for n, ok in commands.items() if ok) or 'none')
+                     + '; not installed: ' + (', '.join(n for n, ok in commands.items() if not ok) or 'none')
+                     + '</commands>')
         parts.append('<files>\n' + json.dumps(files, ensure_ascii=False) + '\n</files>')
         parts.append(f'<mandatory_checks>{checks}</mandatory_checks>')
         parts.append('Start now: inspect what you need, implement the request with tests, '
@@ -441,7 +459,32 @@ class ToolLoopJob(DeveloperJob):
             self.progress_event('check', checks_started=self._progress['checks_started'] + 1)
             row = await self.run_one_check(check, turn, 'actor')
             return self.check_feedback(check, row), None
+        if name == 'run_command':
+            return await self.run_command(arguments['command'], turn), None
+        if name == 'install_package':
+            return self.workspace.install_package(arguments['name'], arguments.get('ecosystem', '')), None
         return await self.finish(arguments['summary'], turn)
+
+    async def run_command(self, command, turn):
+        try:
+            argv = shlex.split(command)
+        except ValueError:
+            return {'ok': False, 'reason': 'invalid_command'}
+        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(120, self.remaining()))
+        self.history.append({'step': turn, 'phase': 'command', 'program': argv[0] if argv else '',
+                             **{key: value for key, value in result.items() if key not in ('artifacts', 'stdout', 'stderr')}})
+        if self.cancel.is_set() or result.get('cancelled'):
+            raise asyncio.CancelledError()
+        root = str(self.workspace.root).rstrip('/') + '/'
+        feedback = {'ok': bool(result.get('ok')), 'exit_code': result.get('exit_code'),
+                    'timed_out': bool(result.get('timed_out'))}
+        for key in ('reason', 'commands'):
+            if result.get(key):
+                feedback[key] = result[key]
+        for stream in ('stdout', 'stderr'):
+            if result.get(stream):
+                feedback[stream] = _excerpt(str(result[stream]).replace(root, ''), OUTPUT_EXCERPT_BYTES)
+        return feedback
 
     async def finish(self, summary, turn):
         if len(summary) > 2000:
