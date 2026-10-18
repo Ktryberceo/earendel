@@ -296,6 +296,25 @@ class U05Verifier(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn('outside the standard library', out)
 
+    def test_model_code_cannot_run_other_programs_or_write_outside(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
+            target = Path(outside) / 'escaped'
+            (Path(directory) / 'train.py').write_text(textwrap.dedent(f'''
+                import subprocess
+                if __name__ == "__main__":
+                    try:
+                        subprocess.run(['/usr/bin/touch', {str(target)!r}])
+                    except OSError as error:
+                        print('exec denied', error)
+                    try:
+                        open({str(target)!r}, 'w').write('x')
+                    except OSError as error:
+                        print('write denied', error)
+                '''))
+            code, out = self.verify(directory)
+            self.assertEqual(code, 1)
+            self.assertFalse(target.exists())
+
     def test_missing_terminal_script(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / 'net.py').write_text('def predict(p):\n    return 0.5\n')

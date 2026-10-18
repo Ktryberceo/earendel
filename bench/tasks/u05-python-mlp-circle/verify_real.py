@@ -38,12 +38,18 @@ def fail(message):
 
 def sandboxed(work):
     """Model-written code is untrusted: no network, writes only inside `work`, minimal env,
-    resource limits (same policy as u04's verify_real.py)."""
+    resource limits. Stricter than u04's GUI policy because a CLI needs no window server: it may
+    exec only this Python (no osascript or other tools), send no Apple Events and look up no
+    Mach services, so it cannot ask another process to write outside `work` on its behalf."""
+    import os
     import resource
     work = Path(work).resolve()
+    python_home = os.path.realpath(sys.base_prefix)
     profile = (f'(version 1)(allow default)(deny network*)'
                f'(deny file-write* (require-not (subpath "{work}")))'
-               f'(allow file-write* (literal "/dev/null") (literal "/dev/tty"))')
+               f'(allow file-write* (literal "/dev/null") (literal "/dev/tty"))'
+               f'(deny process-exec)(allow process-exec (subpath "{python_home}"))'
+               f'(deny appleevent-send)(deny mach-lookup)')
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(work / 'home'), 'TMPDIR': str(work / 'tmp') + '/',
            'PYTHONDONTWRITEBYTECODE': '1', 'PYTHONIOENCODING': 'utf-8'}
     (work / 'home').mkdir(exist_ok=True)
