@@ -18,7 +18,7 @@ truth the model never saw, and ends with `Verdict.finish()`:
         verdict.check(result.stdout == b'...', 'printed ... for ...; expected ...')
         verdict.finish('summary of what was exercised')
 
-Rules for model code: no network (loopback only when the task is a local service), writes only
+Rules for model code: no network (one loopback port when the task is a local service), writes only
 inside `work`, minimal environment, CPU/file/descriptor limits, and exec limited to the
 artifact itself plus the interpreter (no osascript, no Apple Events, no Mach lookups) unless a
 task explicitly needs more (`exec_allow`, `exec_system=True`).
@@ -103,15 +103,21 @@ def node():
     raise RuntimeError('node not found')
 
 
-def profile(work, exec_allow=(), exec_system=False, loopback=False):
-    """sandbox-exec profile. `work` is the only writable tree."""
+def profile(work, exec_allow=(), exec_system=False, loopback=None):
+    """sandbox-exec profile. `work` is the only writable tree.
+
+    `loopback` is the one localhost port a service may bind, accept on and connect to. Never
+    all of localhost: Ollama, Earendel's task module and the Docker databases with real user
+    data listen there. A broader rule such as (allow network* (remote unix-socket)) also let an
+    external fetch through (measured 2026-10-18)."""
     work = Path(work).resolve()
     rules = ['(version 1)', '(allow default)', '(deny network*)']
-    if loopback:
-        # Loopback only. A broader rule such as (allow network* (remote unix-socket)) let an
-        # external fetch through (measured 2026-10-18): keep exactly these three.
-        rules += ['(allow network-bind (local ip "localhost:*"))', '(allow network-inbound (local ip "localhost:*"))',
-                  '(allow network-outbound (remote ip "localhost:*"))']
+    if loopback is not None:
+        if isinstance(loopback, bool) or not isinstance(loopback, int) or not 1024 <= loopback <= 65535:
+            raise ValueError('loopback must be the service port (an int), not True')
+        endpoint = f'localhost:{loopback}'
+        rules += [f'(allow network-bind (local ip "{endpoint}"))', f'(allow network-inbound (local ip "{endpoint}"))',
+                  f'(allow network-outbound (remote ip "{endpoint}"))']
     rules += [f'(deny file-write* (require-not (subpath "{work}")))',
               '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))']
     if not exec_system:
@@ -139,7 +145,7 @@ def limits(cpu_seconds=120, file_bytes=256 << 20):
     return apply
 
 
-def run(argv, work, stdin=None, timeout=60, cwd=None, exec_allow=(), exec_system=False, loopback=False,
+def run(argv, work, stdin=None, timeout=60, cwd=None, exec_allow=(), exec_system=False, loopback=None,
         env=None, cpu_seconds=120):
     """Run model code jailed; never raises on its failure."""
     command = ['/usr/bin/sandbox-exec', '-p', profile(work, exec_allow, exec_system, loopback), *argv]
@@ -151,7 +157,7 @@ def run(argv, work, stdin=None, timeout=60, cwd=None, exec_allow=(), exec_system
         return Result(None, error.stdout or b'', error.stderr or b'', timed_out=True)
 
 
-def popen(argv, work, cwd=None, exec_allow=(), exec_system=False, loopback=False, env=None, cpu_seconds=120, **kwargs):
+def popen(argv, work, cwd=None, exec_allow=(), exec_system=False, loopback=None, env=None, cpu_seconds=120, **kwargs):
     """Start long-running model code (a service) jailed; caller terminates it."""
     command = ['/usr/bin/sandbox-exec', '-p', profile(work, exec_allow, exec_system, loopback), *argv]
     return subprocess.Popen(command, cwd=cwd or work, env=environment(Path(work), env),

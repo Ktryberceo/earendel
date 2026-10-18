@@ -127,13 +127,23 @@ class VerifierJail(unittest.TestCase):
     def test_external_network_is_denied_even_with_loopback(self):
         code = ('fetch("http://93.184.215.14/").then(()=>console.log("reached"))'
                 '.catch(()=>console.log("denied"))')
-        self.assertEqual(self.js(code, loopback=True).text.strip(), 'denied')
+        self.assertEqual(self.js(code, loopback=verify_lib.free_port()).text.strip(), 'denied')
         self.assertEqual(self.js(code).text.strip(), 'denied')
 
-    def test_loopback_service_and_client_work_when_allowed(self):
-        code = ('const s=require("http").createServer((q,r)=>r.end("hi")).listen(0,"127.0.0.1",()=>'
-                'fetch("http://127.0.0.1:"+s.address().port+"/").then(r=>r.text()).then(t=>{console.log(t);s.close()}))')
-        self.assertEqual(self.js(code, loopback=True).text.strip(), 'hi')
+    def test_loopback_allows_only_the_service_port(self):
+        import http.server, threading
+        port = verify_lib.free_port()
+        code = (f'const s=require("http").createServer((q,r)=>r.end("hi")).listen({port},"127.0.0.1",()=>'
+                f'fetch("http://127.0.0.1:{port}/").then(r=>r.text()).then(t=>{{console.log(t);s.close()}}))')
+        self.assertEqual(self.js(code, loopback=port).text.strip(), 'hi')
+        other = http.server.HTTPServer(('127.0.0.1', 0), http.server.BaseHTTPRequestHandler)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        self.addCleanup(other.shutdown)
+        probe = (f'fetch("http://127.0.0.1:{other.server_address[1]}/").then(()=>console.log("reached"))'
+                 '.catch(()=>console.log("denied"))')
+        self.assertEqual(self.js(probe, loopback=port).text.strip(), 'denied')   # e.g. Ollama, Postgres
+        with self.assertRaises(ValueError):
+            verify_lib.profile(self.work, loopback=True)
 
     def test_no_other_programs_and_no_writes_outside(self):
         target = self.outside / 'escaped'

@@ -47,7 +47,7 @@ class Client:
 
 def start(src, work, port, data_file, node):
     log = open(work / f'server-{port}.log', 'wb')
-    process = v.popen([node, 'server.js'], work, cwd=src, exec_allow=[node], loopback=True,
+    process = v.popen([node, 'server.js'], work, cwd=src, exec_allow=[node], loopback=port,
                       env={'PORT': str(port), 'DATA_FILE': str(data_file)}, stdout=log, stderr=log)
     deadline = time.time() + 10
     while time.time() < deadline:

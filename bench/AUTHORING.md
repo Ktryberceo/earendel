@@ -51,7 +51,8 @@ is the smallest complete example, [tasks/u05-python-mlp-circle](tasks/u05-python
 a Python one.
 
 - Copy the project (`copy_project`), build and run **only** through `verify_lib.run`/`popen`/
-  `build_rust` (sandbox: no network unless `loopback=True` for a local service, writes only in
+  `build_rust` (sandbox: no network unless `loopback=<port>` for a local service — that one port,
+  never all of localhost, where Ollama and databases with user data listen — writes only in
   the work directory, exec limited to the artifact and the interpreter unless the task needs
   more, CPU and file limits). Never write into the project directory.
 - Everything under the work directory is untrusted once model code has run: never execute a
