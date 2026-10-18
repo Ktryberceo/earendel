@@ -106,6 +106,7 @@ Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 | M1.5 | todo | — | Release 0.2.0 with bench report | Notarized ZIP + SHA in `~/Downloads`; release note with bench numbers |
 | M1.6 | todo | — | Move `earendel_macos::capture_screen` to ScreenCaptureKit: the current capture misses the app's own window (LEARNINGS 2026-10-18) | `bench/tasks/u04-kohonen-screen-colors/verify_real.py` agrees with ScreenCaptureKit on a 5-colour screen |
 | M1.7 | todo | — | Heavy engine reliability: Heavy (`qwen3.6:35b-coding`, MLX) panicked on 0.40.6 (`cache: offset N exceeds N-1 stored keys`; Metal "Impacting Interactivity" on 83k-token prompts). Find a GGUF build of Heavy or an equivalent coding MoE in GGUF, measure speed and stability. External agents are already capped at 32k (agent settings plus a proxy `413` over 128 KiB) | 2 h of Heavy jobs and a full bench run without an engine panic; decision recorded with tokens/s |
+| M1.8 | todo | — | **Spec first.** For project requests, the agent's first step turns the natural-language request into a structured brief — goal, numbered requirements, interfaces, constraints (offline, Desktop), acceptance checks, open questions — following the Anthropic/OpenAI/MIT prompting guidance (clear goal, context, explicit requirements, success criteria). The original request is always kept next to it. The chat shows "Ho capito così: …"; it asks only when an open question changes the result. Code, reviewer v2 and L3 verifiers work from the brief and the original. Not for plain chat. Builds on M1.0's agent | On the M1.0 evaluation set and the bench, briefs are measured: every requirement in the original appears in the brief (audited sample), reviewer false accepts drop versus M0.1's 2/21, no added latency on non-project turns |
 
 Next task: **M1.0** (blocks real use), then **M1.2** (bench v1 content). M1.6 is small and makes u04 measurable again; any session may take it in parallel since it touches only the SDK.
 
@@ -137,6 +138,8 @@ replace this gate.
 
 ## Founder decisions (newest first)
 
+- **2026-10-18** — Spec first for project requests (M1.8): the system writes the structured prompt
+  from the founder's natural request, keeps the original, shows it, asks only when needed.
 - **2026-10-18** — No more keyword patches for routing: explicit project mode plus model-based
   routing (M1.0), after a real request was misrouted.
 - **2026-10-18** — Primary checkout moves to `main` (founder go-ahead).
