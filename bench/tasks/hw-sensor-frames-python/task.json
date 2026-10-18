@@ -1,0 +1,20 @@
+{
+  "id": "hw-sensor-frames-python",
+  "domain": "hardware",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": true,
+  "requirements": [
+    "decoder.py reads a binary stream from stdin, standard library only",
+    "frames AA 55 | LEN | TYPE | PAYLOAD | CRC-16/CCITT-FALSE over LEN..PAYLOAD, high byte first",
+    "four message types with little-endian signed and unsigned fields and scaling",
+    "one JSON line per valid frame in order; unknown type or wrong length counted, not printed",
+    "corrupt frames counted; resynchronises from the byte after the first sync byte",
+    "final summary line {frames, corrupt, unknown}; empty input prints only the summary, exit 0"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth: the verifier's own encoder builds seeded streams (clean frames, bad CRCs, truncated frames, LEN > 64, sync bytes inside payloads, garbage with false syncs, unknown types, wrong lengths) and its own decoder of the stated algorithm gives the expected lines and counts; the decoder also must recover every intact frame the generator wrote."
+}

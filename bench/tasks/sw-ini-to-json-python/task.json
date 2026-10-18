@@ -1,0 +1,21 @@
+{
+  "id": "sw-ini-to-json-python",
+  "domain": "software",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 2,
+  "quick": false,
+  "requirements": [
+    "`python3 ini2json.py config.ini` prints JSON on stdout, standard library only",
+    "comments, sections with dotted names nested as objects, repeated sections merged, top-level keys",
+    "quoted values with \\\" \\\\ \\n \\t escapes; inline comments only after whitespace in unquoted values",
+    "type inference: true/false, integers without leading zeros, decimals, everything else a string",
+    "duplicate keys become an array in order of appearance; key/section name conflict is an error",
+    "2-space indented JSON in first-appearance order, non-ASCII kept, shortest decimals",
+    "first malformed line: nothing on stdout, `errore alla riga N: ...` on stderr, exit 1"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth is the verifier's own converter (regex based, written independently of the reference) on 6 hand-written files (escapes incl. an escaped backslash before n, type inference edge cases, inline comments, nested and repeated sections, three duplicates) and 40 files generated with a fixed seed; output compared as exact text. 13 malformed files check exit 1, empty stdout and the line number of the first bad line (blank and comment lines counted). Broken reference decodes escapes with chained str.replace."
+}

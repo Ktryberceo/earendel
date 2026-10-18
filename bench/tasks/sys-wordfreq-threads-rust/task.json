@@ -1,0 +1,21 @@
+{
+  "id": "sys-wordfreq-threads-rust",
+  "domain": "systems",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": true,
+  "requirements": [
+    "command-line: wordfreq <dir> --threads N --top K, N worker threads with std::thread",
+    "all regular files at any depth; invalid UTF-8 bytes are separators",
+    "word = maximal run of Unicode alphanumerics, compared after full Unicode lowercasing",
+    "output 'parole', 'distinte', then top K '<count> <word>' by count desc, word asc",
+    "identical output for any thread count; the work really runs in parallel",
+    "missing directory or invalid arguments -> stderr message, exit 2"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth is the verifier's own tokeniser over a hidden tree generated with a fixed seed (6023 files, ~63 MB, Latin/Greek/Cyrillic words in mixed case, invalid UTF-8, CRLF, a 2.6 MB file, empty files, hidden files, depth 5). Runs with --threads 1, 3 and 8 must equal the truth and each other; the full table (all distinct words) is compared once to catch lost updates. Parallelism: the --threads 8 run must have >= 8 threads alive (sampled every 2 ms with libproc pti_threadnum) and keep >= 1.5 cores busy (rusage CPU/wall) or be 1.5x faster than --threads 1; the timing pair is re-measured up to twice because concurrent verifiers (check.sh) slow file reads. The alphabet avoids characters where Python isalnum/lower and Rust is_alphanumeric/to_lowercase differ (capital sigma, dotted I, superscripts).",
+  "timing_sensitive": true
+}

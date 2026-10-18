@@ -1,0 +1,35 @@
+Scrivi un programma Python da riga di comando, solo libreria standard, che raggruppa punti con l'algoritmo k-means. Mi serve per capire quali gruppi naturali ci sono in misure che raccolgo in file CSV, e il risultato deve essere riproducibile: k-means dipende dall'inizializzazione, quindi uso k-means++ e più ripartenze per non restare in una soluzione cattiva.
+
+Uso: python kmeans.py <punti.csv> <k> [--seed N] [--max-iter N]
+Valori predefiniti: seed 0, max-iter 300.
+
+Input: file CSV senza intestazione, una riga per punto, coordinate numeriche separate da virgole, tutte le righe con lo stesso numero di colonne (almeno una). Le righe vuote si ignorano.
+
+Algoritmo:
+1. Inizializzazione k-means++: il primo centroide è un punto scelto a caso; ogni centroide successivo è un punto scelto con probabilità proporzionale al quadrato della distanza dal centroide più vicino già scelto.
+2. Iterazioni di Lloyd: assegna ogni punto al centroide più vicino (distanza euclidea; a parità, quello di indice minore), poi sposta ogni centroide nella media dei suoi punti. Se un cluster resta vuoto, il suo centroide va sul punto più lontano dal proprio centroide. Fermati quando nessuna assegnazione cambia, oppure dopo max-iter iterazioni.
+3. Ripeti tutto 10 volte con inizializzazioni diverse derivate dal seme e tieni la soluzione con inerzia minore (inerzia = somma dei quadrati delle distanze di ogni punto dal centroide del suo cluster).
+Con lo stesso file e lo stesso seme l'output deve essere identico.
+
+Output su stdout:
+- per ogni punto, nell'ordine del file, una riga con l'etichetta del suo cluster (intero da 0 a k-1);
+- una riga con la sola parola centroidi;
+- k righe: la j-esima contiene le coordinate del centroide del cluster j separate da virgole, con almeno 6 decimali;
+- una riga inerzia <valore>.
+
+Esempio: con il file
+0,0
+0,1
+10,10
+10,11
+e k = 2 l'output può essere (i numeri dei cluster possono essere scambiati)
+0
+0
+1
+1
+centroidi
+0.000000,0.500000
+10.000000,10.500000
+inerzia 1.000000
+
+Errori: se il file non esiste o non contiene punti, se una riga ha un valore non numerico o un numero di colonne diverso dalle altre, oppure se k non è un intero tra 1 e il numero di punti, scrivi un messaggio su stderr (per una riga sbagliata indica il suo numero di riga nel file) ed esci con codice 2 senza scrivere nulla su stdout.

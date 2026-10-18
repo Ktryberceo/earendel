@@ -1,0 +1,26 @@
+Write a Node.js module, mlp.js (CommonJS, built-in modules only, no npm packages), that implements a multilayer perceptron classifier trained with backpropagation. I want to reuse and inspect the pieces, so the gradient must be exact backpropagation (numerical differentiation is far too slow for training), and I will compare it with finite differences myself.
+
+The module exports exactly these functions: module.exports = { createNetwork, forward, loss, gradients, train }
+
+createNetwork(layerSizes, seed)
+  layerSizes is like [2, 16, 3]: number of inputs, sizes of the hidden layers (zero or more), number of classes. Returns a plain object { layers: [{ W, b }, ...] } with one entry per weight layer: W is an array of `out` arrays of `in` numbers (W[i][j] connects input j to unit i) and b is an array of `out` numbers. Weights are uniform in [-a, a] with a = sqrt(6 / (in + out)), biases are 0, drawn from a small seeded pseudo-random generator: the same seed gives the same network, a different seed different weights. You may add other properties, but every computation must read the parameters from these W and b arrays, because I sometimes set them by hand.
+
+forward(net, x)
+  Class probabilities (an array) for one input x (an array of numbers). Hidden layers use tanh, the output layer is softmax. The softmax must be numerically stable: no NaN or Infinity even when the logits are in the thousands.
+
+loss(net, xs, ys)
+  Mean cross-entropy (natural log) over the examples; xs is an array of inputs, ys an array of integer class indices.
+
+gradients(net, xs, ys)
+  The exact gradient of loss(net, xs, ys) with respect to every parameter, with the same shape as the parameters: [{ W, b }, ...]. It must not modify net.
+
+train(net, xs, ys, options)
+  Mini-batch stochastic gradient descent with options { epochs, learningRate, batchSize, seed }. Each epoch shuffles the examples with a generator seeded from `seed`, then, for each batch (the last one may be smaller), subtracts learningRate times the mean gradient of the batch. Modifies net in place and returns an array with the mean training loss after each epoch. Same network, data and options must give the same result.
+
+Example:
+  const mlp = require('./mlp.js');
+  const net = mlp.createNetwork([2, 8, 2], 42);
+  mlp.forward(net, [0.5, -1]);   // e.g. [0.47, 0.53]
+  const history = mlp.train(net, xs, ys, { epochs: 100, learningRate: 0.1, batchSize: 16, seed: 1 });
+
+It must be fast enough to train a [2, 16, 16, 3] network on a few hundred points for a few hundred epochs in a few seconds.

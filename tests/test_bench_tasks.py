@@ -93,6 +93,22 @@ class TaskFiles(unittest.TestCase):
                 self.assertTrue((task['dir'] / 'reference' / 'broken').is_dir())
 
 
+class Composition(unittest.TestCase):
+    """Arc Bench v1 (ROADMAP M1.2): 30 tasks with verifiers, >= 6 per domain, levels 1-4 weighted
+    towards 3-4, about 15 quick ones covering every domain."""
+
+    def test_bench_v1_composition(self):
+        rows = runnable()
+        self.assertGreaterEqual(len(rows), 30)
+        for domain in DOMAINS:
+            self.assertGreaterEqual(sum(t['domain'] == domain for t in rows), 6, domain)
+            self.assertGreaterEqual(sum(t['domain'] == domain and bool(t.get('quick')) for t in rows), 3, domain)
+        self.assertLessEqual(sum(t['difficulty'] <= 2 for t in rows), 8)
+        self.assertTrue(all(t['difficulty'] <= 4 for t in rows))
+        self.assertTrue(13 <= sum(bool(t.get('quick')) for t in rows) <= 17)
+        self.assertEqual(len({t['id'] for t in rows}), len(rows))
+
+
 class VerifierJail(unittest.TestCase):
     """Model code under verify_lib.run: no external network even for local services, no other
     programs, no writes outside the work directory."""
@@ -135,8 +151,13 @@ class VerifierProofs(unittest.TestCase):
 
     def test_verifiers_pass_good_and_fail_broken(self):
         jobs = [(task, which) for task in runnable() if not task.get('needs_screen') for which in ('good', 'broken')]
+        # Timing-sensitive verifiers measure parallelism or retransmit delays: the bench runs one
+        # verifier at a time, so prove them alone after the parallel batch, as they will run.
+        batch = [job for job in jobs if not job[0].get('timing_sensitive')]
+        alone = [job for job in jobs if job[0].get('timing_sensitive')]
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(2, (os.cpu_count() or 4) // 2)) as pool:
-            results = dict(zip([(t['id'], w) for t, w in jobs], pool.map(lambda job: prove(*job), jobs)))
+            results = dict(zip([(t['id'], w) for t, w in batch], pool.map(lambda job: prove(*job), batch)))
+        results.update({(t['id'], w): prove(t, w) for t, w in alone})
         for (task_id, which), result in sorted(results.items()):
             with self.subTest(task=task_id, reference=which):
                 self.assertTrue(result['untouched'], 'the verifier wrote into the project')

@@ -1,0 +1,20 @@
+{
+  "id": "sw-kv-http-node",
+  "domain": "software",
+  "language": "node",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": true,
+  "requirements": [
+    "`node server.js`, built-in modules only, 127.0.0.1:$PORT, data in $DATA_FILE",
+    "PUT (201 create / 200 replace, JSON body + ETag), GET (text/plain + ETag), DELETE (204), GET /kv?prefix= sorted",
+    "If-Match on PUT and DELETE: 412 on a missing key or different ETag, * matches any existing key",
+    "exactly one of several concurrent PUTs with the same If-Match succeeds",
+    "keys 1-200 of [A-Za-z0-9._:-], else 400; JSON error bodies for 400/404/405/412",
+    "every write on disk before the response: values and ETags survive SIGKILL and restart"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "The verifier runs the service jailed with loopback only and talks real HTTP to it. Truth is the HTTP contract stated in the request: a scripted session (stale/current/* If-Match, deletes, invalid keys, 404/405 JSON errors, Unicode, empty and 200 KB values, prefix listing), 20 parallel PUTs, three races of 8 conditional PUTs whose last body byte is released at the same instant (exactly one 200, seven 412, stored value = the winner's), then SIGKILL, restart on a new port, and every value, ETag and listing compared with what was acknowledged before the kill. Broken reference updates memory only after an asynchronous file write, so every racer passes the If-Match check."
+}

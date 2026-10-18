@@ -1,0 +1,21 @@
+Write a small key-value HTTP service in Node.js, built-in modules only, in one file server.js started with `node server.js`. I keep configuration snippets in it and edit them from several scripts, so two scripts must never silently overwrite each other's changes, and nothing may be lost if the process dies.
+
+Configuration: listen on 127.0.0.1 on the port in the PORT environment variable; keep the data in the file named by DATA_FILE (its directory exists, the file may not exist at the first start). Every write must be on disk before its response is sent, so the data survives a restart even when the process is killed.
+
+Keys are 1 to 200 characters from A-Z a-z 0-9 . _ - : (anything else is a 400). Values are arbitrary UTF-8 text, possibly empty.
+
+Endpoints:
+- PUT /kv/<key>, the value is the request body: 201 when the key is created, 200 when it is replaced. Body {"key": "<key>", "etag": "<etag>"} and an ETag header with the same etag.
+- GET /kv/<key>: 200 with the value as the body, Content-Type text/plain; charset=utf-8, and the ETag header; 404 when missing.
+- DELETE /kv/<key>: 204 with an empty body; 404 when missing.
+- GET /kv?prefix=<p>: 200 with {"keys": [...]}, the keys starting with p in ascending order; without prefix, all keys.
+
+ETags are quoted strings (for example "7") that change whenever the value of the key changes and stay valid across restarts. PUT and DELETE accept an If-Match header: when the key does not exist or its current ETag is different, the answer is 412 and nothing changes; If-Match: * matches any existing key. Of several PUTs sent at the same moment with the same If-Match, exactly one may succeed.
+
+Every error (400, 404, 405 for a method a path does not support, 412) has Content-Type application/json and a body such as {"error": "not found"}. Unknown paths are 404.
+
+Example session:
+PUT /kv/app.name with body earendel → 201, ETag: "1", body {"key": "app.name", "etag": "\"1\""}
+GET /kv/app.name → 200, ETag: "1", body earendel
+PUT /kv/app.name with If-Match: "0" and body arc → 412, body {"error": "precondition failed"}
+GET /kv?prefix=app. → 200, body {"keys": ["app.name"]}

@@ -1,0 +1,20 @@
+{
+  "id": "sys-ustar-writer-rust",
+  "domain": "systems",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": true,
+  "requirements": [
+    "command-line: ustar <dir> <archive.tar>, no tar and no crates",
+    "regular files as type 0, directories (also empty) as type 5, parents before contents, relative paths",
+    "ustar magic/version, octal fields, permission-only mode, mtime in seconds",
+    "checksum computed with the field as spaces, 6 octal digits + NUL + space",
+    "paths over 100 bytes split into prefix/name; unsplittable path -> error, exit 1",
+    "data padded to 512, two zero blocks at the end; missing folder -> exit 1"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth is the real /usr/bin/tar (bsdtar 3.5.3), run in the jail: tar -tvf and tar -xpf must succeed with no warnings and the extracted tree must equal the hidden source tree (94 entries, fixed seed: prefix-needing paths up to ~200 bytes, a 100-byte path, 99/100-byte directory paths, UTF-8 names, empty file and directories, sizes 0/511/512/513/5120/1.5 MB, modes 444-755, mtimes from 1970 to 2128) in paths, bytes, permission bits and mtimes. The verifier's own reader checks magic, every checksum, mode bits and the two end blocks. Source tree lives outside the jail's writable area. Plus an unsplittable 124-byte name and a missing folder (exit 1)."
+}

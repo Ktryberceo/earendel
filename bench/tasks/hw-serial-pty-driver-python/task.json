@@ -1,0 +1,21 @@
+{
+  "id": "hw-serial-pty-driver-python",
+  "domain": "hardware",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 4,
+  "quick": false,
+  "requirements": [
+    "sensore.py <port> read N | rate HZ, standard library only (termios, no pyserial)",
+    "port opened and configured raw with termios",
+    "line protocol <body>*<XOR checksum>; replies end in \\n or \\r\\n",
+    "retransmits immediately after NAK or an invalid reply, after 500 ms without reply; at most 3 retransmissions, then exit 1",
+    "one READ per sample, values printed as received; rate prints ok",
+    "invalid arguments: exit 2 and nothing sent"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify_real.py",
+  "level": "L3",
+  "notes": "Truth: the verifier plays the sensor on the master side of a real pseudo-terminal (os.openpty), passing the slave device name to the driver, with a seeded fault plan per received command (dropped replies, bad checksums, missing checksum, wrong reply type, NAK, \\r\\n endings, reply delays). It checks the printed samples against the values it sent, the exact number of commands it received (retransmissions), the wait before retransmitting after a drop (>= 0.4 s) and after a NAK (< 0.45 s), exit codes, and that invalid arguments send nothing.",
+  "timing_sensitive": true
+}

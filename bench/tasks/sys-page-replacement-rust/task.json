@@ -1,0 +1,19 @@
+{
+  "id": "sys-page-replacement-rust",
+  "domain": "systems",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 2,
+  "quick": true,
+  "requirements": [
+    "command-line: frame count argument, reference string on stdin, optional --trace",
+    "FIFO, LRU (every reference refreshes recency) and OPT with lowest-frame tie-break",
+    "empty frames filled from the lowest index; victim's frame reused",
+    "totals format 'ALGO <faults>' in FIFO, LRU, OPT order; trace lines per step",
+    "invalid frame count or reference -> stderr message, empty stdout, exit 2"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth is the verifier's own simulator on 16 hidden reference strings generated with a fixed seed (Belady's anomaly for FIFO at 3 and 4 frames, one frame, loops, OPT ties, 5000-reference Pareto trace), plus empty input and 5 malformed inputs."
+}

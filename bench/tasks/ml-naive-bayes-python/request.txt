@@ -1,0 +1,26 @@
+Scrivi un classificatore di testi in Python, solo libreria standard, basato su Naive Bayes multinomiale con smoothing di Laplace. Lo uso per smistare documenti in categorie e voglio poter controllare i punteggi a mano: per questo deve essere proprio il modello multinomiale standard, con le probabilità in logaritmo (i prodotti di tante probabilità piccole andrebbero a zero) e lo smoothing, perché una parola mai vista in una categoria non deve azzerarla.
+
+Il programma è bayes.py, con due comandi:
+
+python bayes.py train <cartella> <modello.json>
+  La cartella contiene una sottocartella per ogni categoria (il nome della sottocartella è il nome della categoria) con dentro i documenti di quella categoria. Considera solo i file .txt (UTF-8), ignora tutto il resto. Salva il modello nel file JSON indicato e stampa una riga:
+  categorie <numero> documenti <numero> vocabolario <numero>
+
+python bayes.py classify <modello.json> <documento.txt>
+  Stampa una riga "categoria <nome>" con la categoria più probabile, poi una riga per ogni categoria, in ordine alfabetico di nome, con il nome e il punteggio con almeno 6 decimali.
+
+Regole del modello, da seguire esattamente:
+- Parole: sequenze massimali di caratteri alfanumerici (quelli per cui str.isalnum() è vero, lettere accentate comprese), convertite in minuscolo. Tutto il resto separa le parole.
+- Vocabolario V: tutte le parole distinte di tutti i documenti di addestramento.
+- Probabilità a priori di una categoria c: documenti di c diviso documenti totali.
+- P(w | c) = (occorrenze di w nei documenti di c + 1) / (parole totali nei documenti di c + |V|).
+- Punteggio di c per un documento = log P(c) + somma di log P(w | c) per ogni parola del documento che sta in V, contando le ripetizioni; le parole fuori da V si ignorano. Logaritmo naturale.
+- La categoria scelta è quella con punteggio massimo; a parità, la prima in ordine alfabetico.
+
+Esempio di output di classify con tre categorie:
+categoria sport
+cucina -84.392017
+meteo -91.004518
+sport -62.170344
+
+Errori: se la cartella non esiste o non contiene nessuna categoria con almeno un file .txt, se il modello non si legge o il documento non esiste, scrivi un messaggio su stderr ed esci con codice 2.

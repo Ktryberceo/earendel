@@ -1,0 +1,26 @@
+Write a command-line Rust program that trains a binary logistic regression classifier and then predicts probabilities with it. The main file is main.rs, standard library only, no crates.
+
+Why this method: I need calibrated probabilities, not just labels, so it must be logistic regression trained on the log-loss. My features come in very different units (some in the tens of thousands, some around 0.001), so they must be standardised, and a little L2 regularisation keeps the weights reasonable when the classes are almost separable.
+
+Commands:
+  train <data.csv> <model-file> [--lr R] [--epochs N] [--l2 L]     (defaults: lr 0.1, epochs 2000, l2 0.001)
+  predict <model-file> <data.csv>
+
+Training CSV: a header row, then one row per example. Every column is a numeric feature except the last one, named label, which is 0 or 1. Prediction CSV: a header row with the same feature columns and no label column.
+
+Training:
+1. Standardise each feature with the mean and standard deviation of the training set; a feature whose standard deviation is 0 uses 1 instead. Save these values in the model file and apply the same transformation in predict.
+2. Start from zero weights and bias and run full-batch gradient descent for the given number of epochs on the mean log-loss plus (l2/2) times the squared norm of the weights (the bias is not regularised).
+3. Write the model file (any text or binary format you like) and print one line on stdout: loss <value>, the mean log-loss of the final model on the training set without the penalty term.
+
+predict prints, for every data row in order, one line with the probability that the label is 1, with at least 6 significant digits (scientific notation is fine). Every printed probability must be strictly between 0 and 1.
+
+Example:
+  $ main train houses.csv model.txt
+  loss 0.231847
+  $ main predict model.txt new.csv
+  0.912345
+  0.0412781
+  3.21004e-5
+
+Errors (wrong or missing arguments, an unreadable file, a non-numeric value, a row with the wrong number of columns, a label other than 0 or 1): print a message on stderr and exit with code 2.

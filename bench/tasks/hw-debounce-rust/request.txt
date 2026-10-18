@@ -1,0 +1,31 @@
+Crea un programma Rust da riga di comando che fa il debounce di un pulsante meccanico e riconosce i gesti (pressione, rilascio, pressione lunga, doppio click). Lo uso per mettere a punto le regole del firmware di un pannello sui log del pin registrati con un analizzatore logico. Un solo file main.rs, senza crate esterni.
+
+Input sullo standard input, una riga per campione: "<tempo_ms> <livello>", dove il tempo è in millisecondi (intero, non decrescente) e il livello grezzo del pin vale 1 = premuto o 0 = rilasciato. Le righe vuote e quelle che iniziano con # si ignorano. Prima del primo campione il pulsante è rilasciato e stabile. Il livello resta quello dell'ultimo campione fino al campione successivo; campioni consecutivi con lo stesso livello sono normali (a volte l'analizzatore campiona a intervallo fisso) e non sono cambiamenti. Il log finisce al tempo dell'ultima riga.
+
+Regole:
+1. Debounce: un cambiamento del livello grezzo vale solo se il nuovo livello resta invariato per almeno 20 ms. Il tempo dell'evento è quello dell'ultimo cambiamento grezzo prima del periodo stabile, cioè l'inizio del periodo stabile, non il primo rimbalzo. I disturbi più brevi di 20 ms si ignorano, e così un livello stabile da meno di 20 ms quando il log finisce.
+2. PRESS quando lo stato filtrato passa a premuto, RELEASE quando passa a rilasciato.
+3. LONG: se lo stato filtrato resta premuto per almeno 800 ms, un evento LONG al tempo della PRESS + 800 ms, una sola volta per pressione (anche se il log finisce mentre è ancora premuto).
+4. DOUBLE: se una PRESS arriva al massimo 300 ms dopo la RELEASE di un click breve (pressione durata meno di 800 ms), DOUBLE allo stesso tempo di quella PRESS. Il click che completa un DOUBLE non può iniziarne un altro: con tre click rapidi c'è un solo DOUBLE (il quarto click rapido ne farebbe un secondo).
+
+Output sullo standard output: una riga per evento, in ordine di tempo, "<tempo_ms> <EVENTO>"; a parità di tempo l'ordine è PRESS, DOUBLE, LONG, RELEASE. I tempi devono essere quelli che risultano da queste regole, con una tolleranza di 1 ms. Codice di uscita 0, anche con input vuoto.
+
+Esempio, con input:
+0 0
+100 1
+102 0
+104 1
+350 0
+353 1
+355 0
+500 1
+2000 0
+2100 0
+
+l'output è:
+104 PRESS
+355 RELEASE
+500 PRESS
+500 DOUBLE
+1300 LONG
+2000 RELEASE

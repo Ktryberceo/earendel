@@ -23,6 +23,7 @@ inside `work`, minimal environment, CPU/file/descriptor limits, and exec limited
 artifact itself plus the interpreter (no osascript, no Apple Events, no Mach lookups) unless a
 task explicitly needs more (`exec_allow`, `exec_system=True`).
 """
+import atexit
 import hashlib
 import os
 import re
@@ -61,7 +62,10 @@ def arguments():
 
 
 def workdir(prefix):
-    return Path(tempfile.mkdtemp(prefix=prefix + '-')).resolve()
+    """A private work directory, removed when the verifier exits (evidence goes to --keep)."""
+    path = Path(tempfile.mkdtemp(prefix=prefix + '-')).resolve()
+    atexit.register(shutil.rmtree, path, True)
+    return path
 
 
 def copy_project(project, target, suffixes=SOURCE_SUFFIXES):

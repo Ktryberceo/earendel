@@ -1,0 +1,51 @@
+I log our vehicle's CAN bus with candump and need a small Node.js decoder that turns the log into physical values using our signal database. Single file decode.js, built-in modules only: it reads the log from stdin (node decode.js < drive.log) and prints one JSON object per line on stdout for every frame of a known message, in input order.
+
+Log lines look like candump -l output:
+
+  (1697040000.123456) can0 0C4#A00F780A2C0100FF
+  (1697040000.124001) can0 18FF50E5#E02E0BFE96E1C5A0
+
+timestamp in seconds in parentheses, interface name, then ID#DATA. The ID is hex: 3 digits for a standard (11-bit) frame, 8 digits for an extended (29-bit) frame; a database message matches only a frame of the same kind (an extended frame 000000C4 is not message 0C4). DATA is 0 to 8 bytes as hex. Skip silently: unknown IDs, remote frames (ID#R), frames with fewer data bytes than the message length, and any line that does not have this format. A frame with more data bytes than the message length is decoded from its first bytes.
+
+Output for each decoded frame:
+
+  {"time": 1697040000.123456, "id": "0C4", "name": "EngineData", "signals": {"EngineSpeed": {"value": 500, "unit": "rpm"}, ...}}
+
+with "id" exactly as in the log and every signal of the message in "signals". Physical value = raw * scale + offset, where raw is unsigned or two's complement over the signal's length.
+
+Bit layout. Bits are numbered byte by byte: bit 0 is the least significant bit of byte 0, bit 7 its most significant bit, bit 8 the least significant bit of byte 1, and so on.
+- Intel (little-endian): the start bit is the signal's least significant bit; the signal continues towards higher bit numbers, across byte boundaries (bit n is bit n mod 8 of byte n div 8).
+- Motorola (big-endian): the start bit is the signal's most significant bit; the signal continues towards less significant bits within the same byte, and after bit 0 of a byte it continues at bit 7 of the next byte. Example: start 7, length 16 is byte 0 (high) then byte 1 (low); start 41, length 12 is bits 1-0 of byte 5, all of byte 6, then bits 7-6 of byte 7.
+
+Database (name: start bit, length, byte order, signed/unsigned, scale, offset, unit):
+
+Message 0C4 EngineData, standard ID, length 8
+  EngineSpeed: 0, 16, Intel, unsigned, 0.125, 0, rpm
+  CoolantTemp: 16, 8, Intel, unsigned, 1, -40, degC
+  ThrottlePos: 24, 10, Intel, unsigned, 0.1, 0, %
+  Torque: 34, 12, Intel, signed, 0.5, 0, Nm
+  EngineRunning: 46, 1, Intel, unsigned, 1, 0, "" (empty unit)
+
+Message 1A0 WheelSpeeds, standard ID, length 8
+  WheelFL: 7, 16, Motorola, unsigned, 0.01, 0, km/h
+  WheelFR: 23, 16, Motorola, unsigned, 0.01, 0, km/h
+  SteeringAngle: 39, 14, Motorola, signed, 0.1, 0, deg
+  YawRate: 41, 12, Motorola, signed, 0.05, 0, deg/s
+  BrakePressure: 61, 6, Motorola, unsigned, 2, 0, bar
+
+Message 3E8 Climate, standard ID, length 4
+  CabinTemp: 0, 10, Intel, unsigned, 0.1, -40, degC
+  FanLevel: 10, 4, Intel, unsigned, 1, 0, ""
+  TargetTemp: 23, 8, Motorola, unsigned, 0.5, 10, degC
+  OutsideTemp: 31, 8, Motorola, signed, 1, 0, degC
+
+Message 18FF50E5 BatteryStatus, extended ID, length 8
+  PackVoltage: 0, 16, Intel, unsigned, 0.05, 0, V
+  PackCurrent: 16, 16, Intel, signed, 0.1, 0, A
+  SoC: 32, 8, Intel, unsigned, 0.5, 0, %
+  CellTempMax: 40, 8, Intel, signed, 1, 0, degC
+  Charging: 48, 1, Intel, unsigned, 1, 0, ""
+  Mode: 49, 3, Intel, unsigned, 1, 0, ""
+  CellDelta: 52, 12, Intel, unsigned, 0.5, 0, mV
+
+Bits not covered by any signal can hold anything. Exit code 0, also for an empty log.

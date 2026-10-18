@@ -1,0 +1,19 @@
+{
+  "id": "hw-cobs-rust",
+  "domain": "hardware",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 2,
+  "quick": true,
+  "requirements": [
+    "command-line main.rs, no crates: cobs encode|decode [--delim]",
+    "hex in (any case, whitespace ignored), lowercase hex out on one line",
+    "canonical COBS: 0xFF blocks of 254 non-zero bytes without an implicit zero, no trailing extra byte",
+    "--delim appends 00 on encode, requires and strips exactly one final 00 on decode",
+    "decode errors exit 1 with nothing on stdout; invalid hex or arguments exit 2"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth: the verifier's own COBS encoder/decoder on seeded hidden inputs: empty, single and all-zero data, runs of 253/254/255/256/508/509 non-zero bytes, zeros around 254-byte runs, random data with and without zeros, several hex layouts; decode of every encoding plus invalid encodings (zero inside, overrun code, missing or extra delimiter, empty) and invalid hex."
+}

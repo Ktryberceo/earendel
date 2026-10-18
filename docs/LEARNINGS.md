@@ -127,9 +127,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   and M1.6 was opened to move the SDK to ScreenCaptureKit. Measured in the exact U04 setting
   (stripe pattern behind, test app in front, sampling itself with `ScreenSampler`), the SDK's
   in-app capture saw its own window at 8.7 % of the pixels where ScreenCaptureKit measured 8.5 %
-  (`output/bench/2026-10-18/m1.6-capture-experiment/`). The U04 failure is the model's: its
-  Kohonen neurons all start on a red–green line, so the dark-blue neuron also wins the dark
-  window's pixels and no neuron specialises on them (dead units). The ScreenCaptureKit rewrite
+  (`output/bench/2026-10-18/m1.6-capture-experiment/`). The U04 failure is the model's, and
+  not the initialisation first blamed in audit line 24: instrumented on the real screen, a
+  neuron does win the window's 6.9 %, but it is a ring neighbour of dark-blue winners, pulled at
+  half rate by every dark-blue pixel (24 % of the screen) while the rate stays ≈ 0.45 for
+  minutes (decay 0.99 per sample), so it sits within 24 of dark blue and is merged. A tenth-rate
+  neighbour pull, a rate that settles, and a scrambled pixel order make the same app pass
+  (ml-kohonen-screen-colors-v2 reference). A simulation on shuffled pixels hid the effect: row
+  order matters. The ScreenCaptureKit rewrite
   (hand-built completion blocks, ≈ 200 ms per capture) worked but measured no better, so it
   was reverted; the code is kept in that evidence folder.
 

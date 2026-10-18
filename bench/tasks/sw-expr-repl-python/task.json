@@ -1,0 +1,20 @@
+{
+  "id": "sw-expr-repl-python",
+  "domain": "software",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 4,
+  "quick": false,
+  "requirements": [
+    "`python3 calc.py` reads lines from stdin and prints one result per non-empty line, standard library only",
+    "numbers, variables, `name = expr` assignment printing `name = value`, variables persist across lines",
+    "precedence ^ (right-assoc) > unary minus > * / > + - (left-assoc): -2^2 = -4, 2^-1 = 0.5, 2^3^2 = 512",
+    "sqrt, abs, min and max with one or more arguments; parentheses; free spacing",
+    "results rounded to 6 decimals without trailing zeros, -0 printed as 0",
+    "`errore alla colonna N: ...` with the stated column for bad characters, unexpected symbols, end of line, undefined names, arity, sqrt of negatives, division by zero, undefined powers; syntax checked before evaluation, evaluation left to right; a failed assignment leaves the variable unchanged"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Two sessions piped into one process each. Hand-written session: the request example, precedence/associativity/unary cases, functions, formatting, 33 error lines with expected columns (ambiguous cases such as `5.`, `1e3`, `max()`, `**` and a bare function name are deliberately absent), failed assignments followed by a read of the variable. Generated session: 200 lines from random syntax trees (fixed seed) printed with the minimal parentheses the stated grammar needs plus random redundant parentheses and spacing; truth is the tree's own value (no division by |x| < 1e-3, no undefined powers, |value| <= 1e9). Numbers must match the 6-decimal formatting exactly, with only last-ulp tolerance at a rounding boundary. Broken reference lets unary minus bind tighter than ^."
+}

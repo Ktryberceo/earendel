@@ -1,0 +1,20 @@
+{
+  "id": "hw-i2c-temp-driver-python",
+  "domain": "hardware",
+  "language": "python",
+  "kind": "hidden",
+  "difficulty": 3,
+  "quick": false,
+  "requirements": [
+    "ts12.py with class TS12(bus, address=0x48) using only bus.read_byte_data / write_byte_data",
+    "constructor checks ID 0xA7 (RuntimeError) and sets SD=1 preserving POL and TM",
+    "read_temperature: one-shot conversion, polls RDY, TimeoutError after 500 ms, 12-bit two's complement at 0.0625 C",
+    "TEMP registers read only after the conversion completed",
+    "set_thresholds rounds to 0.0625, ValueError without writes for low >= high or out of range; get_thresholds",
+    "set_alert_polarity read-modify-write; reserved bits always written 0; alert_active reads ALERT"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L2",
+  "notes": "Truth: a mock TS12 register model in the verifier process with exact semantics (conversion delays 2-150 ms, RDY, stale TEMP registers during a conversion, continuous mode at power-on, read-only and reserved bits, comparator ALERT with hysteresis, wrong address -> OSError, a stuck conversion). The driver runs jailed in a harness whose bus forwards every access to the verifier over a pipe, so register state, timing and violations are observed outside the model's process."
+}

@@ -39,7 +39,9 @@ would notice. Read [README.md](README.md) (rules, verification levels) first.
 `id` = `<sw|ml|sys|hw>-<slug>-<rust|python|node>`, equal to the directory name. `kind`: `real`
 when the verifier runs the artifact as a person would (L3), `hidden` for library-style
 checks of a declared API (L2). `graphical: true` only for native window apps;
-`needs_screen: true` only when the verifier takes over the display (proven by hand).
+`needs_screen: true` only when the verifier takes over the display (proven by hand);
+`timing_sensitive: true` when it measures parallelism or delays (proven alone, after the
+parallel batch in `check.sh`, as the serial bench runs it).
 Once a task has results it is never edited: a change is a new id, the old one gets `retired`.
 
 ## The verifier (`verify.py` or `verify_real.py`)

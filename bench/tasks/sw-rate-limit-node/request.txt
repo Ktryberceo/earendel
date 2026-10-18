@@ -1,0 +1,23 @@
+Scrivi in Node.js, solo moduli integrati, un piccolo servizio HTTP che limita le richieste con un secchiello di gettoni (token bucket) per ogni client, nel file server.js avviato con `node server.js`. Lo metto davanti a un'API locale; il tempo arriva da un'intestazione della richiesta, così il comportamento è riproducibile e posso provarlo senza aspettare.
+
+Configurazione dalle variabili d'ambiente: PORT (ascolta su 127.0.0.1), CAPACITY (gettoni massimi per client, intero ≥ 1), REFILL_MS (ogni quanti millisecondi si aggiunge un gettone, intero ≥ 1).
+
+GET /request con le intestazioni X-Client-Id (testo non vuoto) e X-Now-Ms (istante in millisecondi, solo cifre). Per ogni client il servizio tiene un numero intero di gettoni e un istante di riferimento, e per ogni richiesta fa così:
+1. alla prima richiesta del client: gettoni = CAPACITY e riferimento = istante;
+2. se l'istante è minore del riferimento si usa il riferimento come istante (il tempo non torna indietro);
+3. n = floor((istante − riferimento) / REFILL_MS); gettoni = min(CAPACITY, gettoni + n); riferimento = riferimento + n × REFILL_MS, così il tempo avanzato non va perso; se ora i gettoni sono CAPACITY, riferimento = istante;
+4. se ci sono gettoni se ne consuma uno: risposta 200 con {"allowed": true, "remaining": <gettoni rimasti>};
+5. altrimenti risposta 429 con {"allowed": false, "retry_after": S} e intestazione Retry-After: S, dove S = ceil((riferimento + REFILL_MS − istante) / 1000), i secondi che mancano al prossimo gettone arrotondati per eccesso.
+
+Se un'intestazione manca o non è valida la risposta è 400 con {"error": "<motivo>"} e la richiesta non conta.
+
+GET /stats risponde 200 con {"allowed": <totale delle risposte 200>, "rejected": <totale delle 429>, "clients": {"<id>": {"allowed": <200 del client>, "rejected": <429 del client>, "tokens": <gettoni dopo la sua ultima richiesta>}}}.
+
+Ogni altro percorso: 404 con {"error": "not found"}. Tutte le risposte sono JSON con Content-Type application/json.
+
+Esempio con CAPACITY=2 e REFILL_MS=1000, sempre con X-Client-Id: a
+X-Now-Ms: 0 → 200 {"allowed": true, "remaining": 1}
+X-Now-Ms: 10 → 200 {"allowed": true, "remaining": 0}
+X-Now-Ms: 20 → 429 {"allowed": false, "retry_after": 1} e Retry-After: 1
+X-Now-Ms: 1500 → 200 {"allowed": true, "remaining": 0} (un gettone maturato a 1000, il prossimo a 2000)
+X-Now-Ms: 2100 → 200 {"allowed": true, "remaining": 0}

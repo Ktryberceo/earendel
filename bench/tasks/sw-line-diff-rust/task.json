@@ -1,0 +1,19 @@
+{
+  "id": "sw-line-diff-rust",
+  "domain": "software",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 4,
+  "quick": false,
+  "requirements": [
+    "command-line `app OLD NEW`, main.rs without crates",
+    "minimal diff: removed + added lines = len(OLD) + len(NEW) - 2 * LCS",
+    "unified format: `--- OLD`, `+++ NEW`, hunks `@@ -a,b +c,d @@` with correct start lines and counts, empty range as `n,0`",
+    "3 lines of context (fewer only at file boundaries); changes <= 6 unchanged lines apart share a hunk, >= 7 apart do not",
+    "exit 0 and no output when identical, 1 when different, 2 with a stderr message when a file cannot be read"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "77 file pairs (identical, empty, edits at both ends, changes exactly 6 and 7 lines apart, the Myers abcabba/cbabac case, lines that look like diff syntax, whitespace-only and Unicode edits, 60 random pairs over a 4-line alphabet with a fixed seed, a 3000-line file with 30 edits) plus a missing file. Truth: /usr/bin/patch -F0 must turn OLD into NEW byte for byte; because Apple patch silently tolerates wrong start lines, the verifier also applies every hunk strictly at its stated old and new line numbers and checks counts, context and merging; the number of changed lines must equal the minimum from the verifier's own bit-parallel LCS. Broken reference copies the old start line into the new start of each hunk (patch still applies it; the strict reader rejects it)."
+}

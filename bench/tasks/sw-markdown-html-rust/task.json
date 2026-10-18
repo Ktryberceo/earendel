@@ -1,0 +1,20 @@
+{
+  "id": "sw-markdown-html-rust",
+  "domain": "software",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 4,
+  "quick": true,
+  "requirements": [
+    "command-line converter, Markdown on stdin, HTML on stdout, main.rs without crates",
+    "fenced code blocks with optional language class, HTML-escaped, closed by ``` or end of input",
+    "ATX headings 1-6 with the space rule; paragraphs joined with newlines and trimmed lines",
+    "nested ul/ol lists by 2-space levels, type change opens a new list, exact line layout",
+    "inline: backslash escapes, code spans, links, **strong** and *em* with the stated flanking and nesting rules",
+    "HTML escaping of & < > \" everywhere, including code and URLs"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth is the verifier's own implementation of the subset the request defines (written in Python independently of the Rust reference; the two agree on all 310 documents). Documents: the request example, 9 hand-written ones (headings and look-alikes, nested emphasis and code inside emphasis, escapes and HTML specials, links and broken links, nested lists with type changes, code blocks incl. unclosed, paragraphs interrupted by every block, empty and blank documents) and 300 generated with a fixed seed (no '***', emphasis/strong/links never nested inside themselves). Output compared byte for byte. Broken reference does not HTML-escape fenced code."
+}

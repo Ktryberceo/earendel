@@ -1,0 +1,31 @@
+I need a command-line Rust tool for talking Modbus RTU to the PLCs and meters on our RS-485 line: it builds request frames I can paste into a serial terminal and decodes the responses I capture. Single file main.rs, standard library only, no crates.
+
+Building requests (all numbers decimal):
+
+  modbus build <slave> read-holding <address> <count>        function 0x03
+  modbus build <slave> read-coils <address> <count>          function 0x01
+  modbus build <slave> write-register <address> <value>      function 0x06
+  modbus build <slave> write-registers <address> <value>...  function 0x10 (one or more values)
+
+The frame is printed on one line as uppercase hex bytes separated by single spaces, standard Modbus RTU layout: slave, function, 16-bit fields big-endian (address, count or value; for 0x10 address, register count, byte count, then the values), and the CRC-16/MODBUS at the end (polynomial 0xA001 reflected, initial value 0xFFFF, low byte first). Example:
+
+  $ modbus build 1 read-holding 0 10
+  01 03 00 00 00 0A C5 CD
+
+Limits: slave 1-247; address and values 0-65535; read-holding count 1-125; read-coils count 1-2000; write-registers 1-123 values; the addressed range must not go past register 65535. Anything invalid (wrong numbers, missing or extra arguments, unknown command) prints a message on stderr, nothing on stdout, exit code 2.
+
+Parsing responses:
+
+  modbus parse "<hex>"
+
+The argument is the response frame as hex, upper or lower case, spaces optional. Output on one line:
+
+  read holding (0x03):      slave=17 function=3 registers=10,258,65535
+  read coils (0x01):        slave=17 function=1 coils=1,0,1,1,0,0,0,0
+  write register (0x06):    slave=17 function=6 address=100 value=1234
+  write registers (0x10):   slave=17 function=16 address=100 count=3
+  exception (function | 0x80, 5 bytes):  slave=17 function=3 exception=2 ILLEGAL DATA ADDRESS
+
+Coils: every bit of every data byte is printed (byte count x 8 values), starting with the least significant bit of the first data byte. Register values are unsigned decimal. Exception names: 1 ILLEGAL FUNCTION, 2 ILLEGAL DATA ADDRESS, 3 ILLEGAL DATA VALUE, 4 SERVER DEVICE FAILURE, 5 ACKNOWLEDGE, 6 SERVER DEVICE BUSY, 8 MEMORY PARITY ERROR, 10 GATEWAY PATH UNAVAILABLE, 11 GATEWAY TARGET DEVICE FAILED TO RESPOND, any other code UNKNOWN. The function printed for an exception is the original one (without the 0x80 bit).
+
+Exit codes for parse: 0 for a normal response; 4 for an exception response (the line above is still printed on stdout); 3 when the CRC does not match (message on stderr, nothing on stdout) - the CRC is checked first for every frame of at least 4 bytes; 2 for anything else that is wrong (invalid hex, fewer than 4 bytes, a function code other than these four, a byte count that does not match the frame length or is zero, an odd byte count for 0x03, a 0x06/0x10 response that is not 8 bytes, an exception that is not 5 bytes), with a message on stderr and nothing on stdout.

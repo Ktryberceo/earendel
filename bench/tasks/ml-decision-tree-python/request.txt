@@ -1,0 +1,26 @@
+Scrivi in Python, solo libreria standard, un classificatore ad albero di decisione CART da riga di comando. Mi serve un modello leggibile: per questo voglio vedere l'albero stampato, e i limiti di profondità e di campioni per foglia servono a non imparare a memoria il rumore dei dati.
+
+Comandi:
+python albero.py train <dati.csv> <modello.json> [--max-depth N] [--min-leaf N]     (predefiniti: max-depth 5, min-leaf 1)
+python albero.py predict <modello.json> <dati.csv>
+
+I CSV hanno una riga di intestazione. Per train tutte le colonne sono numeriche tranne l'ultima, che si chiama classe e contiene il nome della classe. Per predict il file ha le stesse colonne numeriche senza classe, e il programma stampa la classe prevista per ogni riga, una per riga, nell'ordine del file.
+
+Costruzione dell'albero:
+- Una divisione è una coppia (colonna, soglia): a sinistra vanno i campioni con valore <= soglia, a destra gli altri. Le soglie candidate sono i punti medi tra valori distinti consecutivi (ordinati) della colonna tra i campioni del nodo.
+- Si sceglie la divisione con il minimo Gini pesato dei figli: (n_sinistra/n)·Gini(sinistra) + (n_destra/n)·Gini(destra), dove Gini = 1 − somma dei quadrati delle proporzioni delle classi. Sono ammesse solo divisioni in cui entrambi i figli hanno almeno min-leaf campioni. A parità vince la colonna più a sinistra, poi la soglia più piccola.
+- Un nodo diventa foglia se ha profondità max-depth (la radice ha profondità 0), se è puro, oppure se nessuna divisione ammessa riduce strettamente il suo Gini.
+- Una foglia predice la classe più frequente tra i suoi campioni di addestramento; a parità, la prima in ordine alfabetico.
+
+Alla fine di train il modello va salvato nel file JSON e l'albero va stampato su stdout, un nodo per riga, in preordine (il nodo, poi il sottoalbero sinistro, poi il destro), con due spazi di rientro per ogni livello di profondità:
+- nodo interno: <colonna> <= <soglia>, con la soglia a 6 decimali;
+- foglia: -> <classe> [<numero di campioni di addestramento nella foglia>]
+
+Esempio:
+x2 <= 0.450000
+  x0 <= 1.250000
+    -> rosso [40]
+    -> blu [12]
+  -> verde [48]
+
+Errori (file mancante, valore non numerico, riga con un numero di colonne sbagliato, ultima colonna che non si chiama classe, opzioni non valide): messaggio su stderr e codice di uscita 2.

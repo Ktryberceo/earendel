@@ -1,0 +1,23 @@
+Crea un programma Rust da riga di comando che codifica e decodifica COBS (Consistent Overhead Byte Stuffing): lo usiamo per mandare pacchetti binari su una UART con il byte 0x00 come separatore tra i pacchetti. Un solo file main.rs, senza crate esterni.
+
+Uso:
+  cobs encode [--delim]
+  cobs decode [--delim]
+
+Input sullo standard input: i byte in esadecimale, maiuscolo o minuscolo; spazi e a capo vanno ignorati (per esempio "11 22 00 33"). Output sullo standard output: una sola riga con i byte in esadecimale minuscolo, due cifre per byte, senza separatori, seguita da un a capo (se il risultato è vuoto, solo l'a capo).
+
+COBS standard (Cheshire e Baker): i dati codificati sono una sequenza di blocchi; ogni blocco inizia con un byte di codice n (da 1 a 255) seguito da n-1 byte diversi da zero. Un codice minore di 0xFF significa che dopo il blocco, nei dati originali, c'era uno zero (tranne per l'ultimo blocco); il codice 0xFF indica 254 byte non nulli senza zero implicito dopo. La codifica non contiene mai byte 0x00. Esempi di codifica:
+  (vuoto)                         -> 01
+  00                              -> 0101
+  1122 0033                       -> 0311220233
+  11 00 00 00                     -> 0211010101
+  01 02 03 ... fe (254 byte)      -> ff 01 02 ... fe        (nessun byte in più alla fine)
+  01 02 03 ... fe ff (255 byte)   -> ff 01 02 ... fe 02 ff
+
+Con --delim, encode aggiunge un byte 00 dopo i dati codificati, e decode si aspetta che l'input finisca con esattamente un 00, che toglie prima di decodificare.
+
+Errori:
+- input esadecimale non valido (caratteri non esadecimali, numero dispari di cifre): messaggio su stderr, niente su stdout, codice di uscita 2;
+- in decode, dati non validi: input vuoto (dopo aver tolto il delimitatore), un byte 00 dentro i dati codificati, un codice che annuncia più byte di quanti ne restano, oppure con --delim il 00 finale mancante: messaggio su stderr, niente su stdout, codice di uscita 1.
+- Argomenti sconosciuti: codice di uscita 2.
+Se tutto va bene il codice di uscita è 0.

@@ -1,0 +1,25 @@
+Mi serve un decoder in Python per lo stream binario di una scheda sensori che leggo dalla seriale e salvo su file. Il file principale si chiama decoder.py, solo libreria standard: legge tutti i byte dallo standard input (python3 decoder.py < cattura.bin) e scrive sullo standard output una riga JSON per ogni frame valido, nell'ordine in cui arrivano.
+
+Formato di un frame:
+- 2 byte di sincronismo: 0xAA 0x55
+- LEN: 1 byte, numero di byte di payload (da 0 a 64)
+- TYPE: 1 byte, tipo di messaggio
+- PAYLOAD: LEN byte
+- CRC: 2 byte, CRC-16/CCITT-FALSE (polinomio 0x1021, valore iniziale 0xFFFF, nessuna riflessione, nessuno XOR finale; la CRC di "123456789" vale 0x29B1), calcolata su LEN, TYPE e PAYLOAD (non sui byte di sincronismo), trasmessa col byte alto per primo.
+
+Tipi di messaggio (tutti i campi multi-byte del payload sono little-endian):
+- 0x01 temperatura, LEN 3: id sensore (uint8), temperatura (int16, centesimi di grado) -> {"type": "temp", "sensor": 2, "temp_c": -12.5}
+- 0x02 accelerometro, LEN 6: x, y, z (int16 ciascuno, milli-g) -> {"type": "accel", "x": -12, "y": 5, "z": 1000}
+- 0x03 ambiente, LEN 6: pressione (uint32, pascal), umidità (uint16, centesimi di punto percentuale) -> {"type": "env", "pressure_pa": 101325, "humidity_pct": 45.67}
+- 0x04 posizione, LEN 8: latitudine, longitudine (int32 ciascuna, gradi per 10^7) -> {"type": "gps", "lat": 45.4642035, "lon": -9.18998}
+
+Lo stream arriva da una linea rumorosa: ci sono byte spazzatura tra i frame, frame troncati, CRC sbagliate, e i byte 0xAA 0x55 possono comparire dentro un payload. La regola di sincronizzazione è questa: cerca la coppia 0xAA 0x55; se da lì c'è un frame completo con LEN al massimo 64 e CRC giusta, il frame è valido, lo consumi tutto e riprendi a cercare subito dopo la sua CRC. In ogni altro caso (LEN oltre 64, CRC sbagliata, stream che finisce prima della fine del frame) conti un frame corrotto e riprendi a cercare dal byte successivo al primo byte di sincronismo, così un frame troncato non ti fa perdere quello che lo segue.
+
+Un frame valido con tipo sconosciuto, o con un LEN diverso da quello previsto per il suo tipo, non si stampa e si conta come sconosciuto.
+
+Alla fine stampa un'ultima riga JSON di riepilogo: {"frames": N, "corrupt": M, "unknown": K}, dove N è il numero di righe di frame stampate. Codice di uscita 0, anche con input vuoto (in quel caso solo il riepilogo con tre zeri).
+
+Esempio: i byte aa 55 03 01 02 1e fb 99 02 aa 55 06 02 f4 ff 05 00 e8 03 09 99 producono
+{"type": "temp", "sensor": 2, "temp_c": -12.5}
+{"type": "accel", "x": -12, "y": 5, "z": 1000}
+{"frames": 2, "corrupt": 0, "unknown": 0}

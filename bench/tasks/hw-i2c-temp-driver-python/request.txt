@@ -1,0 +1,38 @@
+Scrivimi in Python, solo libreria standard, il driver per il sensore di temperatura I2C TS12 che usiamo sulle nostre schede. Il modulo si chiama ts12.py e contiene la classe TS12. Il driver non apre il bus da solo: riceve un oggetto bus con due metodi, come quello di smbus2:
+- bus.read_byte_data(addr, reg) -> int (0-255)
+- bus.write_byte_data(addr, reg, value)
+Se il dispositivo non risponde, questi metodi sollevano OSError.
+
+Datasheet ridotto del TS12 (indirizzo I2C predefinito 0x48):
+
+Registri
+- 0x00 TEMP_H (sola lettura): bit 7-0 = bit 11-4 della temperatura
+- 0x01 TEMP_L (sola lettura): bit 7-4 = bit 3-0 della temperatura; bit 3-0 leggono 0
+- 0x02 CONFIG (lettura/scrittura, vedi sotto)
+- 0x03 TLOW_H, 0x04 TLOW_L: soglia bassa dell'allarme, stesso formato di TEMP_H/TEMP_L
+- 0x05 THIGH_H, 0x06 THIGH_L: soglia alta dell'allarme, stesso formato
+- 0x0F ID (sola lettura): vale sempre 0xA7
+La temperatura e le soglie sono numeri a 12 bit in complemento a due, 0.0625 °C per bit (da -128.0 a 127.9375 °C). Esempi: 25.0 °C = 0x190 (TEMP_H 0x19, TEMP_L 0x00); -0.0625 °C = 0xFFF (TEMP_H 0xFF, TEMP_L 0xF0).
+
+CONFIG
+- bit 7 OS: scrivere 1 avvia una conversione singola, se il sensore è in shutdown (SD = 1) o se la stessa scrittura imposta SD = 1. Si legge sempre 0.
+- bit 6 RDY (sola lettura): 0 dall'avvio di una conversione fino alla sua fine, 1 quando il risultato è disponibile.
+- bit 5 SD: 1 = shutdown, il sensore converte solo su richiesta (OS); 0 = conversione continua. All'accensione vale 0.
+- bit 4 POL: polarità del pin di allarme, 1 = attivo alto.
+- bit 3 TM: modalità termostato (0 comparatore, 1 interrupt).
+- bit 2-1: riservati, si leggono 0 e vanno sempre scritti a 0.
+- bit 0 ALERT (sola lettura): diventa 1 quando una conversione dà una temperatura maggiore o uguale a THIGH, torna 0 quando una conversione dà una temperatura minore di TLOW.
+Le scritture sui bit di sola lettura vengono ignorate. Una conversione dura di solito 25 ms ma può arrivare a 150 ms; durante la conversione TEMP_H e TEMP_L contengono ancora il risultato precedente, quindi vanno letti solo dopo che RDY è tornato a 1.
+
+Interfaccia richiesta:
+- TS12(bus, address=0x48): legge ID e solleva RuntimeError se non vale 0xA7; poi mette il sensore in shutdown (SD = 1) senza cambiare POL e TM.
+- read_temperature() -> float: avvia una conversione singola senza cambiare POL e TM, aspetta che RDY torni a 1 controllandolo periodicamente; se dopo 500 ms non è ancora 1 solleva TimeoutError. Poi legge TEMP_H e TEMP_L e restituisce i gradi Celsius (per esempio -40.125).
+- set_thresholds(low, high): scrive le due soglie in gradi Celsius, arrotondate al multiplo di 0.0625 più vicino. Solleva ValueError, senza scrivere niente, se low non è minore di high o se un valore è fuori da -128.0 ... 127.9375.
+- get_thresholds() -> (low, high): legge le soglie dai registri, in gradi Celsius.
+- set_alert_polarity(active_high): imposta POL senza toccare gli altri bit di CONFIG.
+- alert_active() -> bool: il valore del bit ALERT.
+
+Esempio d'uso:
+  sensor = TS12(bus)
+  sensor.set_thresholds(-10.5, 30.25)
+  print(sensor.read_temperature())

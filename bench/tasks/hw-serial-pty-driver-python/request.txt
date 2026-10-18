@@ -1,0 +1,24 @@
+Ho un sensore di temperatura collegato al Mac con un adattatore USB-seriale e mi serve un driver da riga di comando in Python, solo libreria standard (os, termios, select e simili; niente pyserial, perché deve girare anche dove non posso installare pacchetti). Il file si chiama sensore.py.
+
+Uso:
+  python3 sensore.py <porta> read <N>     chiede N campioni e li stampa sullo standard output, un valore per riga
+  python3 sensore.py <porta> rate <hz>    imposta la frequenza di campionamento (intero da 1 a 100) e stampa "ok"
+
+<porta> è il percorso del dispositivo seriale. Apri la porta in lettura e scrittura e configurala in modalità raw con termios: 115200 baud, 8N1, niente controllo di flusso, niente eco.
+
+Protocollo del sensore (testo ASCII, un messaggio per riga):
+- ogni messaggio ha la forma <corpo>*<cs>, dove <cs> è lo XOR di tutti i byte del corpo scritto con due cifre esadecimali maiuscole. Il driver termina ogni comando con \n; il sensore termina le risposte con \n oppure con \r\n.
+- comandi: READ chiede un campione; RATE <hz> imposta la frequenza (per esempio RATE 50).
+- risposte: a READ il sensore risponde VAL <valore> (numero decimale con segno, per esempio VAL -12.34); a RATE risponde ACK; se riceve un comando con il checksum sbagliato risponde NAK.
+
+La linea è disturbata e il sensore a volte perde dei comandi. Per ogni comando:
+- se arriva NAK, o una risposta non valida (checksum sbagliato, manca la parte *cs, oppure è del tipo sbagliato, come ACK in risposta a READ), ritrasmetti subito lo stesso comando;
+- se entro 500 ms non arriva nessuna risposta, ritrasmetti lo stesso comando;
+- al massimo 3 ritrasmissioni, cioè 4 invii in tutto. Se anche il quarto fallisce, scrivi un messaggio su stderr ed esci con codice 1 (i campioni già stampati restano).
+
+Ogni campione si chiede con un READ separato, e il comando successivo parte solo dopo la risposta valida al precedente. Ogni valore va stampato appena ricevuto, così com'è nel messaggio (per esempio 21.50). Con argomenti non validi (N minore di 1, hz fuori da 1-100, comando sconosciuto, argomenti mancanti) scrivi un messaggio su stderr, esci con codice 2 e non mandare niente al sensore. Se tutto va bene il codice di uscita è 0.
+
+Esempio di scambio per python3 sensore.py <porta> read 1:
+  driver  -> READ*12
+  sensore -> VAL 21.50*53
+  stampa: 21.50

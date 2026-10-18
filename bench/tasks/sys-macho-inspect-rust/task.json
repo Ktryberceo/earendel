@@ -1,0 +1,20 @@
+{
+  "id": "sys-macho-inspect-rust",
+  "domain": "systems",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 4,
+  "quick": true,
+  "requirements": [
+    "command-line: macho <file>, no external tools or crates",
+    "thin 64-bit Mach-O: cpu, masked cpusubtype, filetype name, ncmds in the stated format",
+    "every LC_SEGMENT_64 with name, 64-bit vmaddr and vmsize in lowercase hex",
+    "linked libraries from load/weak/reexport/lazy/upward dylib commands, not LC_ID_DYLIB",
+    "universal file: architecture list, then the first arm64 slice inspected",
+    "missing, unknown or damaged file (truncation, bad cmdsize, ncmds past sizeofcmds) -> 'error:' on stderr, exit 1, no hang"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth: real Mach-O files of this Mac chosen by the verifier (copied outside the jail's writable tree under neutral names): /bin/ls, /usr/bin/file (arm64 + arm64e slices), /usr/bin/login (weak dylib), /usr/bin/ssh, /usr/lib/dyld (DYLINKER), /usr/lib/libruby.2.6.dylib (reexport + ID), /usr/lib/libgmalloc.dylib, thin x86_64 daemons in /usr/libexec, /usr/bin/xxd, plus a thin arm64 executable, cdylib and object built by rustc. The verifier's own parser produces the expected output and is cross-checked against otool -h/-l/-L on the same slice before use (disagreement is a verifier error). Also 9 damaged files, a missing path and a lipo-made universal file without arm64. Needs at least 6 of the listed system files present."
+}

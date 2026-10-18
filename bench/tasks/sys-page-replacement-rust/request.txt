@@ -1,0 +1,19 @@
+Crea un programma Rust da riga di comando che simula la sostituzione delle pagine in memoria virtuale con tre algoritmi, FIFO, LRU e OPT (ottimo di Belady), per confrontarli sullo stesso carico. Il file principale è main.rs, senza crate esterni.
+
+Uso: il programma riceve come primo argomento il numero di frame (intero da 1 in su) e, opzionalmente, l'argomento --trace. Dallo standard input legge la stringa dei riferimenti: numeri di pagina interi non negativi separati da spazi o a capo, in qualunque quantità.
+
+Regole:
+1. All'inizio tutti i frame sono vuoti. Un riferimento a una pagina già presente è un hit; altrimenti è un page fault: la pagina va nel primo frame vuoto (quello con indice più basso) oppure, se non ce ne sono, prende il frame della vittima scelta dall'algoritmo.
+2. FIFO toglie la pagina caricata da più tempo; LRU quella usata meno di recente (ogni riferimento, hit compresi, conta come uso); OPT quella il cui prossimo uso è più lontano nel futuro. Per OPT, se più pagine non vengono più usate, si toglie quella nel frame con indice più basso.
+
+Uscita senza --trace: tre righe, nell'ordine
+FIFO <numero di page fault>
+LRU <numero di page fault>
+OPT <numero di page fault>
+
+Con --trace, prima delle tre righe di totale stampa per ogni algoritmo (prima tutti i passi di FIFO, poi LRU, poi OPT) una riga per ogni riferimento:
+<algoritmo> <passo da 1> <pagina> <F per fault, H per hit> <contenuto dei frame in ordine di indice, separati da spazi, "-" per un frame vuoto>
+
+Esempio: con 3 frame e input "7 0 1 2 0" la prima riga di FIFO è "FIFO 1 7 F 7 - -" e la quarta è "FIFO 4 2 F 2 0 1"; le tre righe finali sono "FIFO 4", "LRU 4", "OPT 4".
+
+Una stringa vuota dà 0 fault per tutti. Se il numero di frame manca o non è un intero positivo, o se l'input contiene qualcosa che non è un numero di pagina, il programma scrive un messaggio di errore sullo standard error, non stampa nulla sullo standard output ed esce con codice 2.

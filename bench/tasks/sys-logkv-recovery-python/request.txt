@@ -1,0 +1,28 @@
+Write a small append-only, log-structured key-value store in Python, standard library only, in a single file kv.py. It must survive crashes: the machine can lose power in the middle of a write, and the store must come back with every record that was completely written.
+
+Command line (the data directory is created if missing):
+python3 kv.py <data-dir> put <key> <value>    store or overwrite, exit 0
+python3 kv.py <data-dir> get <key>            print the value and a newline, exit 0; missing key: print nothing, exit 1
+python3 kv.py <data-dir> delete <key>         remove, exit 0; missing key: write nothing, exit 1
+python3 kv.py <data-dir> list                 print every live key as "<key><TAB><value>", sorted by key, exit 0
+python3 kv.py <data-dir> compact              rewrite the log keeping only live keys, exit 0
+Keys are 1 to 64 characters from letters, digits, "_", "-" and "."; values are any UTF-8 text without newlines and may be empty. Other usage errors: message on stderr, exit 2.
+
+Storage: everything lives in one file, <data-dir>/data.log. Each command appends records at its end (put and delete write exactly one record each). Record layout, integers little-endian:
+- 4 bytes: CRC-32 (as zlib.crc32) of all the bytes of the record that follow it
+- 1 byte: type, 1 = put, 2 = delete
+- 4 bytes: key length in bytes; 4 bytes: value length in bytes (0 for delete)
+- the key bytes, then the value bytes (UTF-8)
+Write each record with a single write and flush it to disk (os.fsync) before exiting.
+
+Recovery: when the store opens, it reads records from the start and stops at the first record that is incomplete or whose CRC does not match; that record and everything after it are ignored. Before appending anything new, the file must be cut back to the end of the last valid record, so that new records are never written after garbage.
+
+Compaction: write a new log next to the old one with one put record per live key, fsync it, then atomically replace data.log with it (os.replace). After compaction data.log contains only those records.
+
+Example:
+$ python3 kv.py db put city Torino
+$ python3 kv.py db put city "Milano centro"
+$ python3 kv.py db get city
+Milano centro
+$ python3 kv.py db list
+city	Milano centro

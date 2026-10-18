@@ -1,0 +1,19 @@
+{
+  "id": "hw-modbus-rtu-rust",
+  "domain": "hardware",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 4,
+  "quick": true,
+  "requirements": [
+    "command-line main.rs, no crates",
+    "build: read-holding 0x03, read-coils 0x01, write-register 0x06, write-registers 0x10 frames as uppercase spaced hex with CRC-16/MODBUS low byte first",
+    "argument limits enforced: slave 1-247, counts, values, range end <= 65535; invalid -> exit 2, nothing on stdout",
+    "parse: registers, coils (LSB of first byte first), write echoes, exception responses with names (exit 4)",
+    "CRC checked first: mismatch -> exit 3; malformed frames -> exit 2"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth: the verifier's own Modbus RTU implementation (bitwise CRC-16/MODBUS, frame builder, response encoder) on seeded hidden cases: random and boundary builds, invalid arguments, responses with random data, coils, all exception codes, flipped-bit CRC errors and malformed frames."
+}

@@ -1,0 +1,21 @@
+{
+  "id": "sw-todo-undo-python",
+  "domain": "software",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 3,
+  "quick": false,
+  "requirements": [
+    "`python3 todo.py --db FILE <command>`, standard library only, one command per invocation",
+    "add/list/done/edit/delete with the stated messages; list = pending then done, each by id",
+    "undo restores the exact previous state including the next id; repeatable back to the start",
+    "redo re-applies the last undone command; a new successful modifying command clears redo",
+    "`niente da annullare` / `niente da ripristinare` with exit 0 when there is nothing to do",
+    "errors: `errore: ...` on stderr, exit 1, no change, not recorded in the history",
+    "state and history persist in the --db file across invocations"
+  ],
+  "added": "2026-10-18",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Truth is the verifier's own snapshot model of the stated semantics. Each command is a separate jailed invocation (state over time): the request example, four fixed scenarios (fresh database, redo after a new command, undo of edit/delete/done chains, failed commands kept out of the history) and 120 generated commands (fixed seed) interleaved on two database files; every stdout, exit code and error prefix compared, stopping a run at its first divergence. Broken reference does not clear the redo history after a new command."
+}
