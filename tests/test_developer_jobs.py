@@ -232,10 +232,8 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             '#[cfg(test)]\nmod tests {', 1)[0]
         self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),
                          'b48917d99173b5e1fc08f99c17de343ac24659895bc11330523540b726666fc5')
-        # The fixture was written against SDK cdd01eea… (provenance.json); 2026-10-18 the capture moved
-        # to ScreenCaptureKit (M1.6) with the same public API, and the fixture must still build below.
         self.assertEqual(hashlib.sha256(sdk.encode()).hexdigest(),
-                         'eb2208b9123e78096329eb14e473741a2ee55e636463be9e47ca7f042a0801d5')
+                         'cdd01eea08a93a647a320da675f788fe52dacc865e63086f02298d3f9a52fd08')
         brief = developer_request({'user_message': (root / 'request-template.txt').read_text().replace(
             '{project_slug}', 'progetto-a225dfa3ee85')})
         with tempfile.TemporaryDirectory() as directory:
