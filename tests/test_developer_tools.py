@@ -14,7 +14,7 @@ import developer_tools as tools
 from developer_tools import ToolLoopJob, chat_turn, TOOL_PROFILES, TOOL_INSTRUCTION
 from developer_workspace import Workspace
 
-PASSING = {'ok': True, 'exit_code': 0, 'stdout': 'running 1 test\ntest t ... ok', 'stderr': ''}
+PASSING = {'ok': True, 'exit_code': 0, 'stdout': 'running 1 test\ntest t ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored', 'stderr': ''}
 
 
 def contract(**extra):
@@ -225,7 +225,7 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
     async def test_zero_tests_executed_counts_as_failure(self):
         workspace = MemoryWorkspace()
         workspace.files['main.rs'] = 'fn main() {}'
-        workspace.results['rust_test'] = {'ok': True, 'exit_code': 0, 'stdout': 'running 0 tests', 'stderr': ''}
+        workspace.results['rust_test'] = {'ok': True, 'exit_code': 0, 'stdout': 'running 0 tests\n\ntest result: ok. 0 passed; 0 failed', 'stderr': ''}
         job, result, workspace, chat, reviews = await self.run_job(
             [turn(call('finish', summary='done'))] + [turn()] * 3, workspace)
         report = tool_results(chat.seen[1])[-1]

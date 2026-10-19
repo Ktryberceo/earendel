@@ -16,7 +16,8 @@ import time
 
 from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EXAMPLE,
                             MACOS_API_EXAMPLE_ID, _read_http_body, _STREAM_PROGRESS,
-                            apply_plan_changes, rust_error_summary, generate_review)
+                            apply_plan_changes, rust_error_summary, generate_review,
+                            guard_test_result, TEST_EVIDENCE_NOTE)
 
 MAX_TURNS = 80
 MAX_CALLS_PER_TURN = 4
@@ -81,6 +82,11 @@ TOOL_ARGUMENTS = {
     'install_package': (('name',), ('ecosystem',)),
     'finish': (('summary',), ()),
 }
+
+ACCEPTANCE_NOTE = ('The host ran your program the way the user will run it. A mismatch with an example the '
+                   'request states is a defect: fix the code. A mismatch with the independent reading of the '
+                   'request may be a defect in your code or in that reading: check the request; fix the code, '
+                   'or call finish again on the same source and a reviewer will weigh it.')
 
 TOOL_INSTRUCTION = '''<role>
 You are a careful software engineer working in a local, offline project workspace
@@ -287,6 +293,9 @@ class ToolLoopJob(DeveloperJob):
 
     # Spec first (M1.8): the app's job class turns this on (developer_runtime.developer_job_class).
     brief_first = False
+    # Acceptance by execution before the review (false accepts 2026-10-19); tests inject the spec.
+    acceptance_first = False
+    acceptance_generate = None
 
     def __init__(self, workspace, contract, model, chat=chat_turn, notify=None, prepared_support=None,
                  reviewer=generate_review, max_turns=MAX_TURNS, briefer=None):
@@ -301,6 +310,7 @@ class ToolLoopJob(DeveloperJob):
         self._elided, self._dropped = set(), 0
         self.finish_attempts, self.tool_counts = 0, {}
         self.brief, self.briefer = None, briefer
+        self._acceptance_spec, self._acceptance_asked, self._acceptance_waived = None, False, set()
 
     # Conversation -------------------------------------------------------
 
@@ -396,6 +406,8 @@ class ToolLoopJob(DeveloperJob):
                     'exit_code': result.get('exit_code'), 'timed_out': bool(result.get('timed_out'))}
         if result.get('reason'):
             feedback['reason'] = result['reason']
+            if result['reason'] in ('no_test_summary', 'no_tests_executed', 'tests_failed_despite_exit_0'):
+                feedback['detail'] = TEST_EVIDENCE_NOTE
         cap = OUTPUT_EXCERPT_BYTES
         if check['profile'].startswith('rust_') and not result.get('ok'):
             summary = rust_error_summary([{**check, **result}], self.workspace.root, 4096)
@@ -409,11 +421,7 @@ class ToolLoopJob(DeveloperJob):
         return feedback
 
     async def run_one_check(self, check, turn, origin):
-        result = await self.check(check, self.remaining())
-        output = str(result.get('stdout', '')) + str(result.get('stderr', ''))
-        if (check['profile'].endswith('_test') and result.get('ok')
-                and re.search(r'(?:running 0 tests|Ran 0 tests|# tests 0)', output)):
-            result = {**result, 'ok': False, 'reason': 'no_tests_executed'}
+        result = guard_test_result(check['profile'], await self.check(check, self.remaining()))
         row = {'profile': check['profile'], 'path': check['path'], **result}
         self.history.append({'step': turn, 'phase': 'check', 'origin': origin,
                              **{key: value for key, value in row.items() if key != 'artifacts'}})
@@ -504,6 +512,43 @@ class ToolLoopJob(DeveloperJob):
                 feedback[stream] = _excerpt(str(result[stream]).replace(root, ''), OUTPUT_EXCERPT_BYTES)
         return feedback
 
+    async def acceptance(self, turn):
+        """Run the delivered program as its user would (developer_acceptance); blocking failures."""
+        import developer_acceptance as acc
+        if not self._acceptance_asked:
+            self._acceptance_asked = True
+            from developer_review_v2 import ollama_generate, validator_for
+            generate = self.acceptance_generate or ollama_generate(getattr(self, 'review_v2_model', None) or self.model)
+            messages = acc.spec_messages(self.contract['request'], self.contract['runtime'])
+            try:
+                value, metrics = await self.generation(
+                    lambda model, view, timeout: generate(messages, acc.SPEC_SCHEMA, validator_for(acc.SPEC_SCHEMA),
+                                                          min(timeout, acc.SPEC_LIMIT_S), False, 'acceptance'), [])
+                self._acceptance_spec = acc.validate_spec(value)
+                self.history.append({'step': turn, 'phase': 'acceptance_spec', 'ok': True,
+                                     'applicable': self._acceptance_spec is not None, 'metrics': metrics,
+                                     'examples': len(value.get('examples') or []), 'oracle': bool(value.get('oracle'))})
+            except (ValueError, OSError, TimeoutError) as error:
+                if str(error) == 'developer_deadline':
+                    raise
+                self.history.append({'step': turn, 'phase': 'acceptance_spec', 'ok': False,
+                                     'reason': str(error) or type(error).__name__})
+        spec = self._acceptance_spec
+        if spec is None:
+            return []
+        await self.phase('Progetto: provo il programma come lo userebbe la persona.')
+        report = await acc.check(self.workspace, spec, self.cancel)
+        fingerprint = acc.source_fingerprint(self.source_snapshot())
+        failures = list(report['examples'])
+        waived = bool(report['disagreements']) and fingerprint in self._acceptance_waived
+        if report['disagreements'] and not waived:
+            failures += report['disagreements']
+            self._acceptance_waived.add(fingerprint)
+        self.history.append({'step': turn, 'phase': 'acceptance', 'ok': not failures, 'ran': report['ran'],
+                             'oracle': report['oracle'], 'example_failures': report['examples'],
+                             'disagreements': report['disagreements'], 'waived': waived})
+        return failures
+
     async def finish(self, summary, turn):
         if len(summary) > 2000:
             return {'ok': False, 'reason': 'summary_too_long', 'limits': {'max_chars': 2000}}, None
@@ -523,6 +568,11 @@ class ToolLoopJob(DeveloperJob):
         if not all(row.get('ok') for row in self.feedback):
             return {'ok': False, 'verified': False, 'stage': 'mandatory_checks',
                     'checks': [self.check_feedback(row, row) for row in self.feedback]}, None
+        if self.acceptance_first:
+            failures = await self.acceptance(turn)
+            if failures:
+                return {'ok': False, 'verified': False, 'stage': 'acceptance', 'failures': failures,
+                        'note': ACCEPTANCE_NOTE}, None
         reconsideration = None
         if self.review_no_progress():
             reconsideration = self.reconsideration(summary)

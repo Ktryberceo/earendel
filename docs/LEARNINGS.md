@@ -53,6 +53,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-19 — The 4 reviewer false accepts of the Medium baseline share one cause: nobody ran
+  the delivered program independently of the model that wrote it.** Evidence (primary checkout):
+  `output/bench/2026-10-19/<task>-qwen3.8_27b-q4_K_M-tool/` for hw-cobs-rust, hw-modbus-rtu-rust, sw-kv-http-node,
+  sys-page-replacement-rust (`history.json`, `project/`, `verifier/verifier.log`). Per case:
+  modbus failed the request's own CLI example (exit 2) while its tests called the inner function;
+  cobs and page-replacement passed every stated example and the model's own tests but broke a
+  stated rule at a boundary (254-byte block; FIFO by first reference instead of load time);
+  kv-http "passed" `node_test` with exit 0 and **no output** (fixed port refused in the sandbox, the
+  test file forces `process.exit(0)` after 3 s). Reviewer v2 read the code statically and trusted
+  executed checks as facts. Fixes (branch `claude/ai-review-false-accepts`): a test check passes only
+  with the runner's own summary of executed tests (`developer_jobs.guard_test_result`); before the
+  review, `developer_acceptance` runs the program on the request's literal examples (a mismatch
+  always blocks) and on cases from an independent oracle written from the request alone, trusted
+  only if it reproduces every example, blocking at most once per source. Regression tests:
+  `tests/test_acceptance_evidence.py` on recorded fixtures `tests/fixtures/false_accepts/`.
+  `run_command` starts python with `-I`: a script's own folder is not importable, load by path.
 - **2026-10-19 — Spec first must never become a new way to fail or to rehearse.** The brief
   (M1.8) is a reading aid: the original request goes first and stays authoritative for the
   developer and the reviewer, a failed or late brief lets the job continue without it, and an

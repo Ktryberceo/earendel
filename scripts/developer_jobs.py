@@ -1096,6 +1096,64 @@ def compact_migration_feedback(item, bounded, binding, source_hashes):
     return result, True
 
 
+
+_SUMMARIES = {
+    # Every "test result:" line of the Rust harness (unit and integration crates).
+    'rust_test': (r'test result: \w+\. (\d+) passed; (\d+) failed', None),
+    'cargo_test': (r'test result: \w+\. (\d+) passed; (\d+) failed', None),
+    # unittest: "Ran N tests" then "OK" or "FAILED (failures=a, errors=b)".
+    'python_test': (r'^Ran (\d+) tests?\b', r'^FAILED \(([^)]*)\)'),
+    # node:test spec reporter (ℹ) or TAP (#).
+    'node_test': (r'^[ℹ#] tests (\d+)$', r'^[ℹ#] fail (\d+)$'),
+}
+
+
+def test_evidence(profile, output):
+    """(tests run, tests failed) read from the runner's own summary, or None when there is none.
+
+    A test check is evidence only when its runner says how many tests ran. Exit code 0 with no
+    summary is not a pass: on 2026-10-19 a suite whose setup never finished exited 0 through a
+    forced process.exit(0) with empty output, and the host counted it as passing (LEARNINGS).
+    """
+    import re as _re
+    count, failed = _SUMMARIES.get(profile, (None, None))
+    if count is None:
+        return None
+    text = output or ''
+    if profile in ('rust_test', 'cargo_test'):
+        rows = _re.findall(count, text)
+        return (sum(int(a) for a, _ in rows), sum(int(b) for _, b in rows)) if rows else None
+    runs = _re.findall(count, text, _re.M)
+    if not runs:
+        return None
+    total = sum(int(n) for n in runs)
+    if profile == 'python_test':
+        failures = _re.findall(failed, text, _re.M)
+        bad = sum(int(n) for f in failures for n in _re.findall(r'(?:failures|errors)=(\d+)', f))
+        return total, bad
+    fails = _re.findall(failed, text, _re.M)
+    return total, sum(int(n) for n in fails) if fails else total and 0
+
+
+TEST_EVIDENCE_NOTE = ('The test run printed no summary of executed tests, so it proves nothing. A test check '
+                      'must run the tests to completion and report them: no early exit, nothing that '
+                      'waits for a resource the sandbox does not provide.')
+
+
+def guard_test_result(profile, result):
+    """A passing test check must show the runner's summary: tests ran, none failed."""
+    if not str(profile).endswith('_test') or not result.get('ok'):
+        return result
+    evidence = test_evidence(profile, str(result.get('stdout', '')) + str(result.get('stderr', '')))
+    if evidence is None:
+        return {**result, 'ok': False, 'reason': 'no_test_summary'}
+    ran, failed = evidence
+    if ran == 0:
+        return {**result, 'ok': False, 'reason': 'no_tests_executed'}
+    if failed:
+        return {**result, 'ok': False, 'reason': 'tests_failed_despite_exit_0'}
+    return result
+
 class DeveloperJob:
     def __init__(self, workspace, contract, model, generator=generate_plan, notify=None, prepared_support=None,
                  reviewer=generate_review, migration_binding=None):
@@ -1928,10 +1986,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
                     remaining = self.remaining()
                     self.progress_event(checks_started=self._progress['checks_started'] + 1)
                     result = await self.check(check, remaining)
-                    output = str(result.get('stdout', '')) + str(result.get('stderr', ''))
-                    if (check['profile'].endswith('_test') and result.get('ok')
-                            and re.search(r'(?:running 0 tests|Ran 0 tests|# tests 0)', output)):
-                        result = {**result, 'ok': False, 'reason': 'no_tests_executed'}
+                    result = guard_test_result(check['profile'], result)
                     self.progress_event(checks_completed=self._progress['checks_completed'] + 1,
                         **{('checks_passed' if result.get('ok') else 'checks_failed'):
                             self._progress['checks_passed' if result.get('ok') else 'checks_failed'] + 1})

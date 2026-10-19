@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Arc runs what it built before calling it done (M1.9)
+
+- A test run counts only when the test runner reports how many tests ran and that none failed;
+  a silent or empty run no longer passes.
+- Before the review, Arc runs a command-line program on the examples in your request and on
+  extra cases from an independent reading of it; a wrong answer sends the work back for a fix.
+
 ### Spec first: Arc says what it understood before building (M1.8)
 
 - Before writing any code, a project request becomes a short brief: the goal, the numbered

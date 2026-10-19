@@ -546,6 +546,7 @@ def developer_job_class(contract):
     from developer_review_v2 import with_review_v2
     job_class = with_review_v2(ToolLoopJob, model=review_model())
     job_class.brief_first = True   # spec first (M1.8)
+    job_class.acceptance_first = True   # run the program before the review (2026-10-19)
     return job_class
 
 async def run_owned(loop, body, turn, workspace, record, identity):

@@ -765,7 +765,8 @@ class Workspace:
                     raise
 
     async def _execute(self, argv, policy, private, timeout, cancel_event=None, *,
-                       _inherited_fds=(), _on_spawn=None, sweep=False, cwd=None, file_limit=MAX_ARCHIVE_BYTES):
+                       _inherited_fds=(), _on_spawn=None, sweep=False, cwd=None, file_limit=MAX_ARCHIVE_BYTES,
+                       stdin=None):
         if any(event is not None and event.is_set() for event in (cancel_event, self._lease_cancel)):
             return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
                     'timed_out': False, 'cancelled': True}
@@ -785,7 +786,18 @@ class Workspace:
             env = self._environment(private)
             process = await asyncio.create_subprocess_exec(self._tools['sandbox-exec'], '-f', str(policy_path),
                 *argv, cwd=cwd or self.root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
                 start_new_session=True, preexec_fn=limits, pass_fds=_inherited_fds)
+            if stdin is not None:
+                async def feed():
+                    try:
+                        process.stdin.write(stdin)
+                        await process.stdin.drain()
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+                    finally:
+                        process.stdin.close()
+                asyncio.create_task(feed())
             async def drain(stream):
                 head = bytearray()
                 tail = bytearray()
@@ -1364,22 +1376,29 @@ class Workspace:
                 or not all(isinstance(a, str) and 0 < len(a) <= MAX_COMMAND_ARG_CHARS and '\x00' not in a for a in argv)):
             raise WorkspaceError('invalid_command')
         name, args = argv[0], list(argv[1:])
-        if name not in COMMAND_TOOLS:
+        if name == 'build/app':
+            # The project's own built program (after rust_build), run like any allowlisted tool.
+            app = self.root / 'build' / 'app'
+            if app.is_symlink() or not app.is_file():
+                raise WorkspaceError('missing_built_program')
+            tool = str(app)
+        elif name not in COMMAND_TOOLS:
             raise WorkspaceError('command_not_allowed')
-        tool = self._tools[COMMAND_TOOLS[name]]
-        if not tool:
-            raise WorkspaceError('missing_' + COMMAND_TOOLS[name])
+        else:
+            tool = self._tools[COMMAND_TOOLS[name]]
+            if not tool:
+                raise WorkspaceError('missing_' + COMMAND_TOOLS[name])
         for arg in args:
             pieces = re.split(r'[=,:]', arg)
             if ('://' in arg or arg.startswith('~')
                     or any(piece.startswith('/') for piece in pieces)
                     or any(part == '..' for piece in pieces for part in piece.split('/'))):
                 raise WorkspaceError('command_path_outside_project')
-        if COMMAND_TOOLS[name] == 'python':
+        if COMMAND_TOOLS.get(name) == 'python':
             return [tool, '-I', '-B', *args]
         return [tool, *args]
 
-    async def run_command(self, argv, cancel_event=None, timeout=120, cwd='', file_limit=MAX_ARCHIVE_BYTES):
+    async def run_command(self, argv, cancel_event=None, timeout=120, cwd='', file_limit=MAX_ARCHIVE_BYTES, stdin=None):
         """Run one allowlisted program in the project sandbox: no network, reads the project,
         writes only in build/ (sources change only through the guarded writer). `cwd` is a
         directory inside the workspace (the chat sandbox runs in build/); argument paths are
@@ -1396,6 +1415,8 @@ class Workspace:
                     raise WorkspaceError('invalid_command_directory')
             if not isinstance(file_limit, int) or not 0 < file_limit <= 1024 * 1024 * 1024:
                 raise WorkspaceError('invalid_file_limit')
+            if stdin is not None and (not isinstance(stdin, bytes) or len(stdin) > 1024 * 1024):
+                raise WorkspaceError('invalid_command_input')
         except WorkspaceError as exc:
             return {**base, 'reason': str(exc), 'commands': self.commands()['commands']}
         if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
@@ -1413,9 +1434,9 @@ class Workspace:
             step = private / 'command'
             step.mkdir()
             result = await self._execute(command, self._policy(step, children=True, writes='build',
-                                                               compiler=COMMAND_TOOLS[argv[0]] == 'rustc'),
+                                                               compiler=COMMAND_TOOLS.get(argv[0]) == 'rustc'),
                                          step, timeout, cancel_event, sweep=True,
-                                         cwd=self.root / cwd if cwd else None, file_limit=file_limit)
+                                         cwd=self.root / cwd if cwd else None, file_limit=file_limit, stdin=stdin)
             if {row['path']: row['sha256'] for row in self._sources()} != before:
                 self._invalidate_artifacts()
                 return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
