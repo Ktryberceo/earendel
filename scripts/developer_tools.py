@@ -21,9 +21,15 @@ from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EX
 MAX_TURNS = 80
 MAX_CALLS_PER_TURN = 4
 TURN_OUTPUT_TOKENS = 8192
-TOOL_CONTEXT_BYTES = 64 * 1024
+# The actor reasons before acting, with the model card's own sampling (the Modelfile defaults):
+# temperature 0 is what the Qwen cards warn against (repetition, endless loops), and a model run
+# without thinking loses most of its published coding ability (2026-10-20, M1.9).
+ACTOR_THINK = True
+ACTOR_OUTPUT_TOKENS = 16384
+ACTOR_NUM_CTX = 65536
+TOOL_CONTEXT_BYTES = 144 * 1024
 ELIDE_TARGET = 0.6
-KEEP_RECENT_EXCHANGES = 2
+KEEP_RECENT_EXCHANGES = 6
 READ_LIMIT_BYTES = 32 * 1024
 OUTPUT_EXCERPT_BYTES = 3072
 NO_TOOL_STREAK_LIMIT = 3
@@ -158,20 +164,23 @@ def _size(messages):
 
 
 async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schema=None, think=False,
-                    num_predict=TURN_OUTPUT_TOKENS):
+                    num_predict=TURN_OUTPUT_TOKENS, num_ctx=32768, model_sampling=False):
     """One streamed /api/chat turn; only a complete done:true stream counts.
 
     num_predict bounds output (thinking included): a JSON schema does not bound string
     length, and an unbounded generation can hold the single model slot for minutes.
     """
+    options = {'num_ctx': num_ctx, 'num_predict': num_predict}
+    if not model_sampling:
+        options['temperature'] = 0
     body = {'model': model, 'messages': messages, 'tools': tools, 'stream': True, 'think': think,
-            'options': {'temperature': 0, 'num_ctx': 32768, 'num_predict': num_predict}}
+            'options': options}
     if format_schema is not None:
         body['format'] = format_schema
     request = json.dumps(body, ensure_ascii=False).encode()
     started = time.monotonic()
     metrics = {'firstcontent_ms': None, 'outputbytes': 0, 'thinkingbytes': 0}
-    content, calls, pending, final = [], [], bytearray(), None
+    content, reasoning, calls, pending, final = [], [], [], bytearray(), None
     writer = None
 
     def decode_line(raw):
@@ -208,6 +217,7 @@ async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schem
         metrics['outputbytes'] += size
         metrics['thinkingbytes'] += len(thinking.encode())
         content.append(fragment)
+        reasoning.append(thinking)
         observer = _STREAM_PROGRESS.get()
         if observer and (size or thinking):
             observer({'outputbytes': metrics['outputbytes'], 'thinkingbytes': metrics['thinkingbytes']})
@@ -249,7 +259,7 @@ async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schem
                 value = final.get(key)
                 metrics[key] = value if type(value) in (int, float) and value >= 0 else None
             metrics['elapsed_ms'] = (time.monotonic() - started) * 1000
-            return {'content': ''.join(content), 'tool_calls': calls,
+            return {'content': ''.join(content), 'tool_calls': calls, 'thinking': ''.join(reasoning),
                     'done_reason': final.get('done_reason')}, metrics
     except TimeoutError:
         error = TimeoutError('local_model_timeout')
@@ -597,7 +607,9 @@ class ToolLoopJob(DeveloperJob):
                 if stopped is not None:
                     return stopped
             self.messages = self.opening()
-            generator = lambda model, messages, timeout: self.chat(model, messages, TOOLS, timeout=timeout)
+            generator = lambda model, messages, timeout: self.chat(
+                model, messages, TOOLS, timeout=timeout, think=ACTOR_THINK, num_predict=ACTOR_OUTPUT_TOKENS,
+                num_ctx=ACTOR_NUM_CTX, model_sampling=True)
             no_tool_streak = 0
             for turn in range(1, self.max_turns + 1):
                 self.remaining()

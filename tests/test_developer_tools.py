@@ -79,10 +79,11 @@ class Scripted:
     """Returns scripted turns and records the exact messages each turn received."""
 
     def __init__(self, turns):
-        self.turns, self.seen = list(turns), []
+        self.turns, self.seen, self.options = list(turns), [], []
 
-    async def __call__(self, model, messages, tools_, timeout):
+    async def __call__(self, model, messages, tools_, timeout, **options):
         self.seen.append(json.loads(json.dumps(messages)))
+        self.options.append(options)
         reply = self.turns.pop(0)
         return (reply(messages) if callable(reply) else reply), {'eval_count': 1}
 
@@ -232,7 +233,7 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reviews, [])
 
     async def test_context_elision_is_sticky_and_keeps_the_prefix(self):
-        big = 'x' * 6000
+        big = 'x' * (tools.TOOL_CONTEXT_BYTES // 10)
         turns = [turn(call('write_file', path=f'f{i}.rs', content=big)) for i in range(16)] + [turn()] * 3
         job, result, workspace, chat, _ = await self.run_job(turns)
         sizes = [len(json.dumps(seen, ensure_ascii=False).encode()) for seen in chat.seen]
@@ -245,6 +246,18 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after[:len(before)], before)
         # The full transcript keeps every byte the model wrote.
         self.assertEqual(sum(json.dumps(m).count(big) for m in job.messages), 16)
+
+    async def test_actor_reasons_with_the_model_sampling(self):
+        # Regression (2026-10-20): the actor ran without thinking at temperature 0, which the Qwen
+        # cards warn causes repetition; 13 of 15 unfinished bench runs were exact repeat loops.
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('finish', summary='Empty program.'))])
+        self.assertTrue(chat.options)
+        for options in chat.options:
+            self.assertIs(options['think'], True)
+            self.assertIs(options['model_sampling'], True)
+            self.assertGreaterEqual(options['num_ctx'], 65536)
 
     def test_instruction_is_generic(self):
         text = TOOL_INSTRUCTION.lower()
