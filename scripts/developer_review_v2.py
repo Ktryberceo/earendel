@@ -222,9 +222,20 @@ def check_view(checks):
     return rows
 
 
-def render_context(request, runtime, role, source, host_support, checks):
+def brief_block(brief):
+    """The job's brief (M1.8) after the request: a reading aid, never a source of requirements."""
+    if not brief:
+        return ''
+    from developer_brief import render_for_model
+    return ('<brief note="A structured reading of the request. The request is authoritative: a '
+            'requirement the request does not state is not one.">\n' + render_for_model(brief) + '\n</brief>')
+
+
+def render_context(request, runtime, role, source, host_support, checks, brief=None):
     """Stable shared prefix for the trace and every check call (prompt cache reuse)."""
     parts = [f'<request>\n{request}\n</request>', f'<runtime>{runtime}</runtime> <role>{role}</role>']
+    if brief:
+        parts.insert(1, brief_block(brief))
     if host_support:
         parts.append(f'<host_contract tool="{host_support["path"]}" read_only="true">\n'
                      f'{host_support["api"]}\n</host_contract>')
@@ -242,9 +253,10 @@ def numbered(requirements):
     return '\n'.join(f'{i}. {r["requirement"]} | expected: {r["expected"]}' for i, r in enumerate(requirements, 1))
 
 
-def extract_messages(request, runtime):
+def extract_messages(request, runtime, brief=None):
     return [{'role': 'system', 'content': EXTRACT_INSTRUCTION},
-            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'}]
+            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'
+                                        + ('\n' + brief_block(brief) if brief else '')}]
 
 
 def trace_messages(context, requirements):
@@ -320,17 +332,17 @@ def merge_traces(requirements, trace):
 
 
 async def run_review_v2(generate, request, runtime, role, source, host_support, checks, *, thinking=True,
-                        check_thinking=False, timeout=GENERATION_LIMIT_S):
+                        check_thinking=False, timeout=GENERATION_LIMIT_S, brief=None):
     """generate(messages, schema, validator, timeout, thinking, step) -> (value, metrics).
 
     thinking applies to the reasoning steps over code (trace, judge). The many
     per-requirement difference searches are short focused questions without thinking.
     """
-    context = render_context(request, runtime, role, source, host_support, checks)
+    context = render_context(request, runtime, role, source, host_support, checks, brief)
     metrics = {}
     # Extraction reads only the request; thinking there tends to run into its cap and
     # then fall back to this same no-thinking answer, so it is skipped.
-    extracted, metrics['extract'] = await generate(extract_messages(request, runtime), EXTRACT_SCHEMA,
+    extracted, metrics['extract'] = await generate(extract_messages(request, runtime, brief), EXTRACT_SCHEMA,
                                                    validator_for(EXTRACT_SCHEMA), timeout, False, 'extract')
     requirements = extracted['requirements']
     trace, metrics['trace'] = await generate(trace_messages(context, requirements), TRACE_SCHEMA,
@@ -511,7 +523,7 @@ class ReviewV2Mixin:
         result = await run_review_v2(generate, self.contract['request'], self.contract['runtime'],
                                      self.contract['role'], self.source_snapshot(), self.support,
                                      [row for row in self.feedback if 'profile' in row],
-                                     thinking=self.review_v2_thinking)
+                                     thinking=self.review_v2_thinking, brief=getattr(self, 'brief', None))
         if self._review_v2_fingerprint() != fingerprint_before:
             raise ValueError('review_source_changed')
         self.review_report = {'state': 'model_review_completed', 'finish': result['finish'],

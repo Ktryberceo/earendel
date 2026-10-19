@@ -277,6 +277,7 @@
     project: "modalità Progetto",
     unavailable: "il modello non ha scelto in tempo",
     project_unavailable: "modalità Progetto, il modello non ha risposto",
+    clarification: "risposta alle domande del progetto",
   };
   function routeNote(live) {
     if (!Object.prototype.hasOwnProperty.call(routeNames, live.route)) return "";

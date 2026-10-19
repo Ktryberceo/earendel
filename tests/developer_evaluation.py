@@ -106,7 +106,7 @@ async def main():
         raise SystemExit('Use a new output directory; previous attempts are preserved.')
     args.output.mkdir(parents=True, mode=0o700)
     manifest = {name: hashlib.sha256((ROOT / 'scripts' / name).read_bytes()).hexdigest()
-        for name in ('developer_intent.py', 'developer_jobs.py', 'developer_data.py', 'developer_workspace.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py',
+        for name in ('developer_intent.py', 'developer_brief.py', 'developer_jobs.py', 'developer_data.py', 'developer_workspace.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py',
                      'developer-support/earendel_macos.rs')
         + (('developer_tools.py',) if args.actor != 'plan' else ())
         + (('developer_agents.py',) if args.actor in ('codex', 'opencode', 'goose') else ())

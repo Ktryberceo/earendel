@@ -194,6 +194,8 @@ def engine_failures(offset, path=SERVER_LOG, limit=12):
 # --review-model: measure another build of the reviewer (M1.7: Heavy GGUF vs MLX) without
 # changing which model the installed name points to. None = the app's own choice.
 REVIEW_MODEL = None
+# --no-brief: the job without M1.8's spec-first step, for comparison with runs made before it.
+BRIEF = True
 
 
 def job_class_for(contract, loop):
@@ -206,7 +208,10 @@ def job_class_for(contract, loop):
     if REVIEW_MODEL:
         developer_runtime.review_model = lambda: REVIEW_MODEL
     try:
-        return developer_runtime.developer_job_class(contract)
+        job_class = developer_runtime.developer_job_class(contract)
+        if not BRIEF and getattr(job_class, 'brief_first', False):
+            job_class = type(job_class.__name__, (job_class,), {'brief_first': False})
+        return job_class
     finally:
         developer_settings.engine = original
         developer_runtime.review_model = original_review
@@ -471,11 +476,14 @@ def main(argv=None):
                              'already network-denied by sandbox-exec. A host-wide network block is M2.')
     parser.add_argument('--review-model', default=None,
                         help='installed tag for reviewer v2 instead of the app\'s choice (Heavy)')
+    parser.add_argument('--no-brief', action='store_true',
+                        help='skip the spec-first brief (M1.8), to compare with runs made before it')
     parser.add_argument('--allow-dirty', action='store_true',
                         help='run uncommitted scripts/bench/tests code (recorded as <sha>-dirty)')
     args = parser.parse_args(argv)
-    global REVIEW_MODEL
+    global REVIEW_MODEL, BRIEF
     REVIEW_MODEL = args.review_model
+    BRIEF = not args.no_brief
     if sys.version_info < (3, 11):
         raise SystemExit('Python >= 3.11 required (LEARNINGS: python3 may be Xcode 3.9); '
                          'use /opt/homebrew/bin/python3')

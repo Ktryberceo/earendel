@@ -28,22 +28,27 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
    build, Desktop export, limits (`DEVELOPER_LIMIT_S`).
 2. **Runtime** — `developer_runtime.py` owns the turn: workspace, progress events, publication
    of the result card, Desktop copy (`desktop_copy`), receipts.
-3. **Job** — by default (M1.3) `developer_tools.py` `ToolLoopJob` with reviewer v2
+3. **Brief** (M1.8) — `developer_brief.py`: before any code the tool loop asks the job model for a
+   structured brief (goal, requirements, interfaces, constraints, acceptance, open questions);
+   the chat shows "Ho capito così: …". A question that changes the result stops the job and is
+   asked; the answer continues from the original request by host receipt. The original request
+   stays authoritative next to the brief for the developer and reviewer v2.
+4. **Job** — by default (M1.3) `developer_tools.py` `ToolLoopJob` with reviewer v2
    (`developer_review_v2.py`, Arc Heavy reviewing when installed): the model works in small
    tool calls (list/read/write/edit files, `run_check`, `run_command`, `finish`); the host runs
    the mandatory checks and the review at `finish`. The previous engine, `developer_jobs.py`
    `DeveloperJob.run()` (one constrained JSON plan per round, review v1), stays behind the menu
    item "Usa il motore di sviluppo precedente" and always runs migrations and read-only
    verification (`developer_runtime.developer_job_class`).
-4. **Workspace** — `developer_workspace.py`: per-project directory, sandboxed execution
+5. **Workspace** — `developer_workspace.py`: per-project directory, sandboxed execution
    (`sandbox-exec` policies, no network, no paths outside the project), check profiles
    (`rust_build`, `rust_test`, `python_test`, `node_test`, …), `package_app` (ad-hoc signed
    `.app`), `export_zip`, `copy_app_to`.
    `run_command` runs one allowlisted program (python3, node, rustc, ffmpeg, ffprobe) writing only
    `build/`; test profiles may start children, and sandboxed leftovers are swept after each run.
-5. **Review** — `developer_review.py`: a separate model call reads the full source against the
+6. **Review** — `developer_review.py`: a separate model call reads the full source against the
    request; a missing explicit requirement is a defect. The host, not the model, decides PASS.
-6. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
+7. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
    drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics through
    the Objective-C runtime (no crates).
 

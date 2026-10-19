@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Spec first: Arc says what it understood before building (M1.8)
+
+- Before writing any code, a project request becomes a short brief: the goal, the numbered
+  requirements, how you will use it, the constraints and how to check it works. The chat shows
+  it as "Ho capito così: …" and the final message keeps it. Your original request is always kept
+  next to it and wins where they differ.
+- Arc asks you something only when the answer changes what gets built; otherwise it states the
+  default it will use. Your reply continues the same request.
+
 ### The tool loop is the default developer engine (M1.3)
 
 - Project requests now always use the engine that works in small steps (reads, writes, runs the

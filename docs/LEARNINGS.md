@@ -53,6 +53,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-19 — Spec first must never become a new way to fail or to rehearse.** The brief
+  (M1.8) is a reading aid: the original request goes first and stays authoritative for the
+  developer and the reviewer, a failed or late brief lets the job continue without it, and an
+  answer to the job's questions is recognised from the host's receipt, never from wording. A
+  change to the job class the app builds also changes what the bench measures: keep an explicit
+  switch (`--no-brief`) so runs before and after stay comparable.
+
 - **2026-10-19 — Flipping a default means pinning the old behaviour where tests describe it.**
   When the tool loop became the default (M1.3), the developer-runtime suite, written for the plan
   engine, would have built ToolLoopJobs on its fakes; it now pins `engine() == 'plan'`

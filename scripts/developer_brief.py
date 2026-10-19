@@ -1,0 +1,145 @@
+"""Spec first (M1.8): a structured brief before any project code.
+
+The first step of a project job turns the person's request into a brief: goal, numbered
+requirements, interfaces, constraints, acceptance checks and open questions. The original
+request is never replaced: the developer and the reviewer read both, and the request stays
+authoritative. The chat shows "Ho capito così: …". When an open question would change what
+gets built and has no reasonable default, the job asks before writing code; every other gap
+gets a stated default.
+
+One local-model call with structured output, on the job's model. If it fails or times out the
+job continues from the request alone: the brief helps, it never blocks.
+"""
+import json
+
+# Medium writes about 8-10 tokens/s (LEARNINGS 2026-10-16); a full brief is a few hundred
+# tokens, so 4 minutes is ample and still small next to a 20-40 minute project.
+BRIEF_LIMIT_S = 240
+BRIEF_TOKENS = 3000
+MAX_ITEMS = 30
+
+_LIST = {'type': 'array', 'items': {'type': 'string', 'maxLength': 400}, 'maxItems': 12}
+BRIEF_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'goal': {'type': 'string', 'maxLength': 400},
+        'requirements': {'type': 'array', 'items': {'type': 'string', 'maxLength': 400},
+                         'minItems': 1, 'maxItems': MAX_ITEMS},
+        'interfaces': _LIST,
+        'constraints': _LIST,
+        'acceptance': _LIST,
+        'open_questions': {'type': 'array', 'maxItems': 5, 'items': {
+            'type': 'object',
+            'properties': {'question': {'type': 'string', 'maxLength': 300},
+                           'changes_result': {'type': 'boolean'},
+                           'default': {'type': 'string', 'maxLength': 300}},
+            'required': ['question', 'changes_result', 'default']}},
+    },
+    'required': ['goal', 'requirements', 'interfaces', 'constraints', 'acceptance', 'open_questions'],
+}
+
+BRIEF_INSTRUCTION = '''<role>
+You prepare the brief for a software job on the user's Mac. A developer will build the
+software from your brief together with the original request, and an independent reviewer
+will check the result against both. The original request always stays the authority.
+</role>
+
+<task>
+Turn the request into a structured brief that a careful engineer could build and verify
+from, without losing anything the user asked for.
+</task>
+
+<rules>
+- goal: one or two sentences on what the user wants and why, in their terms.
+- requirements: every capability, rule, number, name, file, format, behaviour and test the
+  request states, one per item, keeping exact values. Never drop or soften a requirement,
+  and add none the request does not ask for.
+- interfaces: what the user will touch: files, commands and arguments, inputs and outputs
+  with their formats, windows, keys, endpoints.
+- constraints: language and runtime; it runs offline on a Mac (no network, no packages
+  beyond the standard library); where the result goes when the user says so (for example
+  the Desktop); anything the user forbids.
+- acceptance: concrete checks a person could do to see that it works, with the expected
+  observable result.
+- open_questions: only gaps that would change what gets built. Set changes_result to true
+  only when the answer changes the result substantially and no reasonable default exists;
+  otherwise false, with the default you will use. Prefer defaults: asking costs the user
+  a round trip.
+- Write the brief in the language of the request.
+</rules>
+
+<output>Return only the JSON object required by the schema.</output>'''
+
+
+def brief_messages(request, runtime):
+    return [{'role': 'system', 'content': BRIEF_INSTRUCTION},
+            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'}]
+
+
+def validate(value):
+    """A complete brief with clean strings, or ValueError('invalid_brief')."""
+    def text(item, limit):
+        return item.strip()[:limit] if isinstance(item, str) else None
+    if not isinstance(value, dict):
+        raise ValueError('invalid_brief')
+    brief = {'goal': text(value.get('goal'), 400)}
+    for key, limit in (('requirements', MAX_ITEMS), ('interfaces', 12), ('constraints', 12), ('acceptance', 12)):
+        items = value.get(key)
+        if not isinstance(items, list):
+            raise ValueError('invalid_brief')
+        brief[key] = [t for t in (text(item, 400) for item in items[:limit]) if t]
+    questions = value.get('open_questions')
+    if not isinstance(questions, list):
+        raise ValueError('invalid_brief')
+    brief['open_questions'] = [
+        {'question': text(q.get('question'), 300), 'changes_result': q.get('changes_result') is True,
+         'default': text(q.get('default'), 300) or ''}
+        for q in questions[:5] if isinstance(q, dict) and text(q.get('question'), 300)]
+    if not brief['goal'] or not brief['requirements']:
+        raise ValueError('invalid_brief')
+    return brief
+
+
+async def make_brief(model, request, runtime, timeout=BRIEF_LIMIT_S, chat=None):
+    """(brief, metrics); raises ValueError('invalid_brief') or the transport's error."""
+    if chat is None:
+        from developer_tools import chat_turn as chat
+    reply, metrics = await chat(model, brief_messages(request, runtime), [], timeout,
+                                format_schema=BRIEF_SCHEMA, num_predict=BRIEF_TOKENS)
+    try:
+        value = json.loads(reply.get('content') or '')
+    except ValueError:
+        raise ValueError('invalid_brief') from None
+    return validate(value), metrics
+
+
+def blocking_questions(brief):
+    return [q for q in (brief or {}).get('open_questions', []) if q.get('changes_result')]
+
+
+def understood(brief, limit=10):
+    """The chat line: "Ho capito così: …" with the goal and the numbered requirements."""
+    lines = ['Ho capito così: ' + brief['goal']]
+    lines += [f'{i}. {item}' for i, item in enumerate(brief['requirements'][:limit], 1)]
+    if len(brief['requirements']) > limit:
+        lines.append(f'… e altri {len(brief["requirements"]) - limit} requisiti.')
+    assumed = [q for q in brief.get('open_questions', []) if not q.get('changes_result') and q.get('default')]
+    if assumed:
+        lines.append('Dove non l’hai detto, scelgo: ' + '; '.join(q['default'] for q in assumed) + '.')
+    return '\n'.join(lines)
+
+
+def questions_text(brief):
+    asked = blocking_questions(brief)
+    lines = [understood(brief), '', 'Prima di scrivere il codice mi serve sapere:']
+    lines += [f'{i}. {q["question"]}' + (f' (altrimenti: {q["default"]})' if q.get('default') else '')
+              for i, q in enumerate(asked, 1)]
+    lines.append('Rispondi qui e riprendo da questa richiesta.')
+    return '\n'.join(lines)
+
+
+def render_for_model(brief):
+    """The brief as the developer and the reviewer read it, after the original request."""
+    return json.dumps({key: brief[key] for key in ('goal', 'requirements', 'interfaces', 'constraints', 'acceptance')}
+                      | {'assumed_defaults': [q['default'] for q in brief.get('open_questions', []) if q.get('default')]},
+                      ensure_ascii=False, indent=1)

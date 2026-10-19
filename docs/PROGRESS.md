@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-19 — M1.8: prima il brief, poi il codice (Claude)
+
+- Per ogni richiesta di progetto il modello prepara un brief strutturato (obiettivo, requisiti numerati, interfacce, vincoli, verifiche, domande aperte); la chat mostra "Ho capito così: …".
+- Chiede solo se una domanda cambia il risultato; la risposta riprende dalla richiesta originale, riconosciuta dalla ricevuta del lavoro (non da un modello o da parole chiave).
+- Il tool loop e il revisore v2 leggono il brief dopo la richiesta originale, che resta l'autorità; nessuna chiamata in più nei turni di chat.
+- Non misurato: completezza dei brief, falsi accept del revisore, latenza (dopo la serie di base; `bench/run.py --no-brief` per il confronto).
+- Prossimo: misure di M1.0 (4 strumenti), M1.4 e M1.8 quando la GPU è libera.
+
 ## 2026-10-19 — M1.3: il tool loop diventa il motore predefinito (Claude)
 
 - Le richieste di progetto usano per impostazione il tool loop con revisione v2 (Heavy revisore se installato); il motore precedente resta dietro la voce di menu "Usa il motore di sviluppo precedente", senza più "sperimentale".

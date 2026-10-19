@@ -286,7 +286,16 @@ def _routed_contract(request, route):
     return result
 
 
+CLARIFIED_LABEL = '\n\nRisposte dell’utente alle domande:\n'
+
+
 def _routed_request(body, current, route):
+    if route.get('route') == 'develop' and isinstance(route.get('clarifies'), str) and route['clarifies'].strip():
+        # Answers to a project's open questions (M1.8): the host's receipt supplied the original
+        # request; the job continues from it plus the answers, and does not ask again.
+        selected = _routed_contract(route['clarifies'] + CLARIFIED_LABEL + current, route)
+        selected['clarified'] = True
+        return selected
     if route.get('route') == 'develop':
         selected = _routed_contract(current, route)
         if selected['runtime'] is not None or not selected.get('skill_error'):

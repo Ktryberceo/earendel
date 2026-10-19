@@ -203,6 +203,10 @@ class Selection(unittest.TestCase):
             self.assertEqual(run.job_class_for(contract, 'tool').review_v2_model, 'qwen3.6:35b-a3b-coding-mtp-q4_K_M')
         import developer_runtime
         self.assertEqual(developer_runtime.review_model.__name__, 'review_model')  # restored
+        with patch.object(heavy_model, 'inventory', return_value={}):
+            self.assertTrue(run.job_class_for(contract, 'tool').brief_first)
+            with patch.object(run, 'BRIEF', False):
+                self.assertFalse(run.job_class_for(contract, 'tool').brief_first)
 
 
 class Preflight(unittest.TestCase):

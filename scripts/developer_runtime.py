@@ -17,6 +17,40 @@ from runtime_diagnostics import clean_job_progress
 from rea_intent import rea_request
 
 
+async def pending_clarification(loop, body, headers):
+    """The open-questions receipt the current user message answers, or None.
+
+    Host state decides: the user message's parent is an assistant message whose job stopped
+    with state needs_clarification in this account's records, in the same chat. No model and
+    no keywords are involved; a client cannot forge a receipt.
+    """
+    direct = body.get('user_message') if isinstance(body, dict) else None
+    parent = direct.get('parentId') if isinstance(direct, dict) else None
+    auth = loop.auth_from(headers)
+    if not isinstance(parent, str) or not parent or not auth or not body.get('chat_id'):
+        return None
+    try:
+        status, _, raw = await loop.exchange('GET', '/api/v1/auths/', auth, None, timeout=3)
+        user_id = json.loads(raw).get('id') if status == 200 else None
+    except (OSError, ValueError, asyncio.TimeoutError):
+        return None
+    if not isinstance(user_id, str):
+        return None
+    base = Path(os.environ.get('EARENDEL_PROJECTS_DIR', str(Path.home() / 'Library/Application Support/Earendel/Projects')))
+    path = base / hashlib.sha256(user_id.encode()).hexdigest()[:24] / '.earendel-jobs' / (hashlib.sha256(parent.encode()).hexdigest() + '.json')
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
+            return None
+        receipt = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(receipt, dict) or receipt.get('state') != 'needs_clarification'
+            or receipt.get('chat_id') != body.get('chat_id') or not isinstance(receipt.get('request'), str)
+            or receipt.get('runtime') not in ('rust', 'python', 'node')):
+        return None
+    return receipt
+
+
 def project_request(body):
     """Pure capability selection; a REA request never grants developer actions."""
     return rea_request(body) or developer_request(body)
@@ -510,7 +544,9 @@ def developer_job_class(contract):
         return DeveloperJob
     from developer_tools import ToolLoopJob
     from developer_review_v2 import with_review_v2
-    return with_review_v2(ToolLoopJob, model=review_model())
+    job_class = with_review_v2(ToolLoopJob, model=review_model())
+    job_class.brief_first = True   # spec first (M1.8)
+    return job_class
 
 async def run_owned(loop, body, turn, workspace, record, identity):
     turn['developer_started'] = True
@@ -557,6 +593,21 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             raise asyncio.CancelledError()
         history = result.pop('history', [])
         private_write(record.with_name(record.stem + '-evidence.json'), {'identity': identity, 'history': history})
+        if result.get('reason') == 'needs_clarification' and result.get('brief'):
+            # Spec first (M1.8): an open question changes the result, so ask before any code.
+            # The receipt keeps the original request: the answer continues from it.
+            import developer_brief
+            contract = turn['developer_contract']
+            text = developer_brief.questions_text(result['brief'])
+            private_write(record, job_receipt(turn, identity, 'needs_clarification', request=contract['request'],
+                runtime=contract['runtime'], graphical=bool(contract.get('needs_launch')),
+                desktop=bool(contract.get('export_desktop')), brief=result['brief']))
+            async with asyncio.timeout(publication_remaining(turn)):
+                ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'], text,
+                                               files=[], guard=turn, file_event=True)
+            turn['developer_terminal_ack'] = bool(ok)
+            turn.update(outcome='risposta', phase='risposta', notice='', settled=True)
+            return
         if not result.get('ok'):
             reason = result.get('reason', 'developer_failed')
             turn['developer_failure_reason'] = reason
@@ -620,6 +671,9 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             text = (f'Progetto verificato: {verification}. Usa Scarica per salvarlo sul Mac. '
                     'L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.')
         text += migration_notice(turn)
+        if getattr(job, 'brief', None):
+            import developer_brief
+            text = developer_brief.understood(job.brief) + '\n\n' + text
         if review_receipt(job):
             text += ' La review statica del modello è completata; non certifica l’accettazione comportamentale o nativa.'
         async with asyncio.timeout(publication_remaining(turn)):

@@ -275,8 +275,11 @@ async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schem
 class ToolLoopJob(DeveloperJob):
     """DeveloperJob with a tool-call actor; completion rules are inherited unchanged."""
 
+    # Spec first (M1.8): the app's job class turns this on (developer_runtime.developer_job_class).
+    brief_first = False
+
     def __init__(self, workspace, contract, model, chat=chat_turn, notify=None, prepared_support=None,
-                 reviewer=generate_review, max_turns=MAX_TURNS):
+                 reviewer=generate_review, max_turns=MAX_TURNS, briefer=None):
         if contract.get('needs_migration') is True or contract.get('source_readonly') is True:
             raise ValueError('tool_loop_unsupported_contract')
         super().__init__(workspace, contract, model, notify=notify,
@@ -287,6 +290,7 @@ class ToolLoopJob(DeveloperJob):
         self._exchanges = []        # [(message, elided_message)] per actor turn
         self._elided, self._dropped = set(), 0
         self.finish_attempts, self.tool_counts = 0, {}
+        self.brief, self.briefer = None, briefer
 
     # Conversation -------------------------------------------------------
 
@@ -297,6 +301,10 @@ class ToolLoopJob(DeveloperJob):
                  for row in self.workspace.list_files()]
         parts = [f'<request>\n{self.contract["request"]}\n</request>',
                  f'<runtime>{self.contract["runtime"]}</runtime>\n<role>{self.contract["role"]}</role>']
+        if self.brief:
+            from developer_brief import render_for_model
+            parts.insert(1, '<brief note="A structured reading of the request above. Work from both; where '
+                         'they differ, the request is authoritative.">\n' + render_for_model(self.brief) + '\n</brief>')
         if self.support:
             parts.append(f'<host_support path="{self.support["path"]}" read_only="true">\n'
                          f'{self.support["api"]}\n</host_support>')
@@ -558,9 +566,36 @@ class ToolLoopJob(DeveloperJob):
         message = {'role': 'user', 'content': '[host] ' + text}
         self.add_exchange([(message, message)])
 
+    async def make_brief(self):
+        """Spec first: a brief from the request before any code; never blocks on its own failure."""
+        import developer_brief
+        briefer = self.briefer or developer_brief.make_brief
+        self.progress_event('preparing')
+        await self.phase('Progetto: preparo il brief della richiesta.')
+        try:
+            self.brief, metrics = await self.generation(
+                lambda model, messages, timeout: briefer(model, self.contract['request'], self.contract['runtime'],
+                                                         timeout=min(timeout, developer_brief.BRIEF_LIMIT_S)), [])
+        except (ValueError, OSError, TimeoutError) as error:
+            if str(error) == 'developer_deadline':
+                raise
+            self.history.append({'phase': 'brief', 'ok': False, 'reason': str(error) or type(error).__name__})
+            self.brief = None
+            return None
+        self.history.append({'phase': 'brief', 'ok': True, 'brief': self.brief, 'metrics': metrics})
+        if developer_brief.blocking_questions(self.brief) and not self.contract.get('clarified'):
+            return {'ok': False, 'reason': 'needs_clarification', 'brief': self.brief, 'history': self.history,
+                    'review_status': self.review_status, 'model_review': self.review_report, **self.summary_fields()}
+        await self.phase(developer_brief.understood(self.brief))
+        return None
+
     async def run(self):
         try:
             self.prepare_support()
+            if self.brief_first and self.brief is None:
+                stopped = await self.make_brief()
+                if stopped is not None:
+                    return stopped
             self.messages = self.opening()
             generator = lambda model, messages, timeout: self.chat(model, messages, TOOLS, timeout=timeout)
             no_tool_streak = 0

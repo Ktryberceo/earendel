@@ -56,7 +56,7 @@ POLL_MAX = 2.0
 MODULE_VERSION = "2026-09-26.2"
 MODULE_REVISION = hashlib.sha256(b"".join(
     (Path(__file__).parent / name).read_bytes()
-    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', "developer_intent.py", "chat_agent.py", "chat_commands.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_review_v2.py", "developer_tools.py", "developer_settings.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
+    for name in ("heavy_model.py", "task_loop.py","literal_input.py", "reasoning.py", "calculator.py", "resident_model.py", "file_contract.py", "frontend_prototype.py", 'rea_intent.py', 'rea_contract.py', 'rea_adapter.py', 'rea_job.py', "developer_intent.py", "developer_brief.py", "chat_agent.py", "chat_commands.py", "developer_data.py","developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py", "developer_review.py", "developer_review_v2.py", "developer_tools.py", "developer_settings.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py", "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json")
 )).hexdigest()
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COMPLETIONS = {"/api/chat/completions", "/api/v1/chat/completions"}
@@ -1561,6 +1561,19 @@ async def saved_branch(body, headers):
     return list(reversed(branch))
 
 
+def clarification_route(body, receipt):
+    """The answer to a project's open questions continues that project (M1.8), by host receipt."""
+    import developer_intent
+    current = developer_intent._current(body)
+    route = {'route': 'develop', 'runtime': receipt['runtime'], 'graphical': bool(receipt.get('graphical')),
+             'desktop': bool(receipt.get('desktop')), 'file_format': '', 'task': '', 'clarifies': receipt['request'],
+             'source': 'clarification', 'model': '', 'text_sha256': chat_agent.text_sha256(current),
+             'elapsed_ms': 0, 'keyword': chat_agent.keyword_opinion(body)}
+    body[chat_agent.ROUTE_KEY] = route
+    developer_intent.remember_route(current, route)
+    return route
+
+
 async def route_entry(raw, headers, trace=None):
     """Let the chosen model take its first action before anything else reads the request.
 
@@ -1577,12 +1590,16 @@ async def route_entry(raw, headers, trace=None):
         ROUTING[key] = {'kind': 'routing', 'phase': 'instradamento', 'started_at': time.monotonic(),
                         'limit_s': int(chat_agent.AGENT_TIMEOUT_S)}
         try:
-            history = None
-            if not any(isinstance(m, dict) and m.get('role') in ('user', 'assistant')
-                       for m in body.get('messages') or []):
-                history = await saved_branch(body, headers)
-            route = await asyncio.to_thread(chat_agent.route_request, body,
-                                            chat_agent.project_mode_requested(headers), history)
+            pending = await developer_runtime.pending_clarification(sys.modules[__name__], body, headers)
+            if pending:
+                route = clarification_route(body, pending)
+            else:
+                history = None
+                if not any(isinstance(m, dict) and m.get('role') in ('user', 'assistant')
+                           for m in body.get('messages') or []):
+                    history = await saved_branch(body, headers)
+                route = await asyncio.to_thread(chat_agent.route_request, body,
+                                                chat_agent.project_mode_requested(headers), history)
         finally:
             ROUTING.pop(key, None)
         if route and trace is not None:
