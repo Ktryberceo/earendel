@@ -71,6 +71,9 @@ revert before merging. This is what makes the system improve on its own instead 
   verifiers are never shown to the model being measured.
 - Never write a bench task's specific content into system prompts, tool descriptions or
   host instructions. That turns the measurement into a rehearsal.
+- **Do not open `bench/gate/`** unless you are running the human test gate on a release
+  candidate. Those sealed requests decide when the founder is told the product is ready; a session
+  that has read them must not tune prompts, tools, routing or the reviewer afterwards.
 - Record failures as failures, with their cause. A partial result is reported as partial.
 
 ## 5. Decision authority
