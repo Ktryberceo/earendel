@@ -72,7 +72,7 @@ class ExternalAgentTests(unittest.IsolatedAsyncioTestCase):
         workspace = MemoryWorkspace()
         failing = {'ok': False, 'exit_code': 101, 'stdout': '', 'stderr': 'test t ... FAILED'}
         workspace.results['rust_test'] = lambda ws: dict(failing if 'bug' in ws.files['main.rs'] else
-                                                         {'ok': True, 'exit_code': 0, 'stdout': 'running 1 test',
+                                                         {'ok': True, 'exit_code': 0, 'stdout': 'running 1 test\n\ntest result: ok. 1 passed; 0 failed',
                                                           'stderr': ''})
         job, result, workspace, fake = await self.run_job(
             ['printf "fn main() { bug(); }" > main.rs', 'printf "fn main() {}" > main.rs'], workspace)

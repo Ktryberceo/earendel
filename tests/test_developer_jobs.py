@@ -2447,7 +2447,7 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
             job = DeveloperJob(workspace, {'runtime':'python','role':'backend','request':'Create a program'},
                                'fixture', generator=actor, reviewer=approving_reviewer)
             job.progress_observer = lambda value: observed.append(dict(value))
-            with patch.object(job, 'check', AsyncMock(return_value={'ok':True})):
+            with patch.object(job, 'check', AsyncMock(return_value={'ok':True, 'stdout':'Ran 1 test in 0.001s\n\nOK'})):
                 result = await job.run()
             self.assertTrue(result['ok'], result.get('reason'))
             phases = [row['phase'] for row in observed]

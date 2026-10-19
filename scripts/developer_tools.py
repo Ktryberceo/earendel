@@ -16,7 +16,8 @@ import time
 
 from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EXAMPLE,
                             MACOS_API_EXAMPLE_ID, _read_http_body, _STREAM_PROGRESS,
-                            apply_plan_changes, rust_error_summary, generate_review)
+                            apply_plan_changes, rust_error_summary, generate_review,
+                            guard_test_result, TEST_EVIDENCE_NOTE)
 
 MAX_TURNS = 80
 MAX_CALLS_PER_TURN = 4
@@ -386,6 +387,8 @@ class ToolLoopJob(DeveloperJob):
                     'exit_code': result.get('exit_code'), 'timed_out': bool(result.get('timed_out'))}
         if result.get('reason'):
             feedback['reason'] = result['reason']
+            if result['reason'] in ('no_test_summary', 'no_tests_executed', 'tests_failed_despite_exit_0'):
+                feedback['detail'] = TEST_EVIDENCE_NOTE
         cap = OUTPUT_EXCERPT_BYTES
         if check['profile'].startswith('rust_') and not result.get('ok'):
             summary = rust_error_summary([{**check, **result}], self.workspace.root, 4096)
@@ -399,11 +402,7 @@ class ToolLoopJob(DeveloperJob):
         return feedback
 
     async def run_one_check(self, check, turn, origin):
-        result = await self.check(check, self.remaining())
-        output = str(result.get('stdout', '')) + str(result.get('stderr', ''))
-        if (check['profile'].endswith('_test') and result.get('ok')
-                and re.search(r'(?:running 0 tests|Ran 0 tests|# tests 0)', output)):
-            result = {**result, 'ok': False, 'reason': 'no_tests_executed'}
+        result = guard_test_result(check['profile'], await self.check(check, self.remaining()))
         row = {'profile': check['profile'], 'path': check['path'], **result}
         self.history.append({'step': turn, 'phase': 'check', 'origin': origin,
                              **{key: value for key, value in row.items() if key != 'artifacts'}})

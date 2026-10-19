@@ -31,6 +31,12 @@ def contract():
             'runtime': 'rust', 'role': 'development', 'needs_launch': False, 'limit_s': 3600}
 
 
+# What each real runner prints on success (the host only accepts a pass with a summary).
+SUMMARY = {'rust_test': 'running 1 test\ntest fixture ... ok\n\ntest result: ok. 1 passed; 0 failed',
+           'python_test': 'test_fixture ... ok\n\nRan 1 test in 0.001s\n\nOK',
+           'node_test': '✔ fixture\nℹ tests 1\nℹ pass 1\nℹ fail 0'}
+
+
 class MemoryWorkspace:
     """No compiler or application is run; PASS is explicit fixture feedback."""
     root = Path('/owned-fixture/project')
@@ -51,7 +57,7 @@ class MemoryWorkspace:
         return {'tools': {}, 'scope': 'unit fixture'}
     async def run(self, profile, path, **kwargs):
         self.checks.append((profile, path, self.files['main.rs']))
-        return {'ok': True, 'exit_code': 0, 'stdout': 'running 1 tests\ntest fixture ... ok', 'stderr': ''}
+        return {'ok': True, 'exit_code': 0, 'stdout': SUMMARY.get(profile, ''), 'stderr': ''}
     def export_zip(self):
         self.exports += 1
         return json.dumps(self.files, sort_keys=True).encode()
