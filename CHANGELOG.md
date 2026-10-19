@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### The tool loop is the default developer engine (M1.3)
+
+- Project requests now always use the engine that works in small steps (reads, writes, runs the
+  checks) with a requirement-by-requirement review, done by Arc Heavy when installed. The old
+  engine stays available with the menu item **"Usa il motore di sviluppo precedente"** (the
+  "Sviluppo sperimentale" item is gone) until the bench shows it is no longer needed.
+  Migrations and read-only verification keep the old engine.
+
 ### Project tools in the sandbox (M1.4)
 
 - Project work can now run installed programs (Python, Node, the Rust compiler, and ffmpeg and

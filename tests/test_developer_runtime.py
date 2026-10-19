@@ -29,11 +29,17 @@ _settings_patch = patch.object(developer_settings, 'path',
                                return_value=Path(_SETTINGS.name) / developer_settings.FILE)
 
 
+# These tests describe the previous engine (DeveloperJob, review v1), now behind a setting (M1.3).
+_ENGINE = patch.object(developer_settings, 'engine', return_value='plan')
+
+
 def setUpModule():
     _settings_patch.start()
+    _ENGINE.start()
 
 
 def tearDownModule():
+    _ENGINE.stop()
     _settings_patch.stop()
     _SETTINGS.cleanup()
 

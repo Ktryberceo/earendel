@@ -53,6 +53,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-19 — Flipping a default means pinning the old behaviour where tests describe it.**
+  When the tool loop became the default (M1.3), the developer-runtime suite, written for the plan
+  engine, would have built ToolLoopJobs on its fakes; it now pins `engine() == 'plan'`
+  explicitly, and new tests cover the default. A setting that falls back to the new default on a
+  damaged file needs the old value to be explicit (`{"engine": "plan"}`).
+
 - **2026-10-19 — Allowing children in the sandbox needs a sweep, and the sweep must run before
   reading output.** M1.4 lets test profiles fork so code that calls ffmpeg is testable. A child
   that starts a new session survives `killpg`, and it keeps the run's stdout/stderr pipes open,

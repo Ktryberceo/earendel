@@ -27,13 +27,20 @@ class SettingTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_only_an_explicit_tools_value_turns_the_tool_loop_on(self):
-        self.assertEqual(developer_settings.engine(), 'plan')  # no file
-        for text in ('not json', '[]', '{"engine": "goose"}', '{"engine": true}', '{}'):
+    def test_the_tool_loop_is_the_default_and_only_explicit_plan_selects_the_previous_engine(self):
+        self.assertEqual(developer_settings.engine(), 'tools')  # no file
+        for text in ('not json', '[]', '{"engine": "goose"}', '{"engine": true}', '{}', '{"engine": "tools"}'):
             self.file.write_text(text)
-            self.assertEqual(developer_settings.engine(), 'plan', text)
-        self.file.write_text(json.dumps({'engine': 'tools'}))
-        self.assertEqual(developer_settings.engine(), 'tools')
+            self.assertEqual(developer_settings.engine(), 'tools', text)
+        self.file.write_text(json.dumps({'engine': 'plan'}))
+        self.assertEqual(developer_settings.engine(), 'plan')
+
+    def test_menu_offers_the_previous_engine_without_experimental_wording(self):
+        swift = (Path(__file__).resolve().parents[1] / 'packaging/EarendelWindow.swift').read_text()
+        self.assertIn('Usa il motore di sviluppo precedente', swift)
+        self.assertNotIn('Sviluppo sperimentale', swift)
+        self.assertIn('return engine == "plan" ? "plan" : "tools"', swift)
+        self.assertIn('engineItem.state = developerEngine() == "plan" ? .on : .off', swift)
 
 
 class JobClassTests(unittest.TestCase):
@@ -46,8 +53,14 @@ class JobClassTests(unittest.TestCase):
              patch.object(runtime.heavy_model, 'inventory', side_effect=listed):
             return runtime.developer_job_class(contract)
 
-    def test_default_is_the_current_engine(self):
+    def test_plan_setting_builds_the_previous_engine(self):
         self.assertIs(self.choose('plan'), DeveloperJob)
+
+    def test_default_setting_builds_the_tool_loop_with_review_v2(self):
+        with patch.object(developer_settings, 'path', return_value=Path('/nonexistent/earendel/settings.json')), \
+             patch.object(runtime.heavy_model, 'inventory', return_value={}):
+            chosen = runtime.developer_job_class(CONTRACT)
+        self.assertTrue(issubclass(chosen, ToolLoopJob) and issubclass(chosen, ReviewV2Mixin))
 
     def test_patched_runtime_symbol_is_still_what_the_default_returns(self):
         # Existing runtime tests replace runtime.DeveloperJob; the default must follow it.

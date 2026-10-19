@@ -499,7 +499,7 @@ def review_model():
 
 
 def developer_job_class(contract):
-    """The current engine unless the app's opt-in selects the tool loop.
+    """The tool loop with reviewer v2 (default, M1.3) unless the app selects the previous engine.
 
     The tool loop inherits every host check, packaging and receipt of DeveloperJob
     and replaces the actor and the static review (v2). Migrations and read-only

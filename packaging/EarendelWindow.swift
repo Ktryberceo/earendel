@@ -68,8 +68,9 @@ private func developerSettingsURL() -> URL {
 private func developerEngine() -> String {
     guard let data = try? Data(contentsOf: developerSettingsURL()),
           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let engine = value["engine"] as? String else { return "plan" }
-    return engine == "tools" ? "tools" : "plan"
+          let engine = value["engine"] as? String else { return "tools" }
+    // M1.3: the tool loop is the default; only an explicit "plan" selects the previous engine.
+    return engine == "plan" ? "plan" : "tools"
 }
 
 private func saveDeveloperEngine(_ engine: String) -> Bool {
@@ -112,10 +113,10 @@ private func installMenus() {
     appMenu.addItem(withTitle: "Verifica Earendel…", action: #selector(ChatWindow.verifyEarendel(_:)), keyEquivalent: "").target = ChatWindow.current
     appMenu.addItem(withTitle: italian ? "Progetti locali…" : "Local projects…",
                    action: #selector(ChatWindow.openProjects(_:)), keyEquivalent: "").target = ChatWindow.current
-    let engineItem = NSMenuItem(title: italian ? "Sviluppo sperimentale: strumenti e revisione v2" : "Experimental development: tools and review v2",
+    let engineItem = NSMenuItem(title: italian ? "Usa il motore di sviluppo precedente" : "Use the previous development engine",
                                 action: #selector(ChatWindow.toggleDeveloperEngine(_:)), keyEquivalent: "")
     engineItem.target = ChatWindow.current
-    engineItem.state = developerEngine() == "tools" ? .on : .off
+    engineItem.state = developerEngine() == "plan" ? .on : .off
     appMenu.addItem(engineItem)
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -888,22 +889,23 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     @objc func toggleDeveloperEngine(_ sender: NSMenuItem) {
         let italian = Locale.current.language.languageCode?.identifier == "it"
-        let enable = developerEngine() != "tools"
-        guard saveDeveloperEngine(enable ? "tools" : "plan") else {
+        let previous = developerEngine() != "plan"
+        guard saveDeveloperEngine(previous ? "plan" : "tools") else {
             let alert = NSAlert()
             alert.messageText = italian ? "Impostazione non salvata." : "Setting not saved."
             alert.runModal()
             return
         }
-        sender.state = enable ? .on : .off
+        sender.state = previous ? .on : .off
         let alert = NSAlert()
-        alert.messageText = enable
-            ? (italian ? "Sviluppo sperimentale attivo." : "Experimental development on.")
-            : (italian ? "Sviluppo sperimentale spento." : "Experimental development off.")
-        alert.informativeText = enable
-            ? (italian ? "Dalla prossima richiesta di progetto il modello lavora con strumenti (legge, scrive, esegue i controlli) e una revisione requisito per requisito, fatta da Arc Heavy se è installato. Build e test restano quelli di Earendel. Ogni progetto può richiedere 20–40 minuti. Migrazioni e verifiche senza modifiche usano sempre il motore attuale."
-                       : "From the next project request the model works with tools (reads, writes, runs the checks) and a requirement-by-requirement review, done by Arc Heavy when installed. Build and tests stay Earendel's. Each project can take 20–40 minutes. Migrations and read-only verification always use the current engine.")
-            : (italian ? "Dalla prossima richiesta di progetto torna il motore attuale." : "From the next project request the current engine returns.")
+        alert.messageText = previous
+            ? (italian ? "Motore di sviluppo precedente attivo." : "Previous development engine on.")
+            : (italian ? "Motore di sviluppo attuale attivo." : "Current development engine on.")
+        alert.informativeText = previous
+            ? (italian ? "Dalla prossima richiesta di progetto il modello scrive il progetto in un unico piano per giro, con la revisione precedente. Resta disponibile finché il banco di prova non mostra che non serve più."
+                       : "From the next project request the model writes the project as one plan per round, with the previous review. It stays available until the bench shows it is no longer needed.")
+            : (italian ? "Dalla prossima richiesta di progetto il modello lavora con strumenti (legge, scrive, esegue i controlli) e una revisione requisito per requisito, fatta da Arc Heavy se è installato. Build e test restano quelli di Earendel. Migrazioni e verifiche senza modifiche usano sempre il motore precedente."
+                       : "From the next project request the model works with tools (reads, writes, runs the checks) and a requirement-by-requirement review, done by Arc Heavy when installed. Build and tests stay Earendel's. Migrations and read-only verification always use the previous engine.")
         alert.runModal()
     }
 

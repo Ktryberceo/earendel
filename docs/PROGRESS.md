@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-19 — M1.3: il tool loop diventa il motore predefinito (Claude)
+
+- Le richieste di progetto usano per impostazione il tool loop con revisione v2 (Heavy revisore se installato); il motore precedente resta dietro la voce di menu "Usa il motore di sviluppo precedente", senza più "sperimentale".
+- File di impostazioni mancante o rovinato = motore nuovo; solo `{"engine": "plan"}` sceglie il precedente. Migrazioni e verifiche senza modifiche restano sul precedente.
+- Corretti due punti segnalati dalla revisione di sicurezza nella cartella della chat (FIFO, limite totale dei file).
+- Non verificato nell'app nativa: resta per il gate di test umano.
+- Prossimo: M1.8 (brief strutturato prima del progetto).
+
 ## 2026-10-19 — M1.4: strumenti nel sandbox, primo compito video (Claude)
 
 - Nuovo `run_command`: il lavoro può eseguire python3, node, rustc, ffmpeg e ffprobe (se installati) nel sandbox, senza rete, scrivendo solo in `build/`; `install_package` resta un segnaposto fino a M2.
