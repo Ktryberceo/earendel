@@ -1,0 +1,220 @@
+"""Acceptance by execution, before the static review (false accepts, Medium baseline 2026-10-19).
+
+Four delivered programs passed the host checks and reviewer v2 and failed their hidden verifier.
+None was ever run the way its user would run it: the only executed evidence was tests the model
+wrote itself. This step runs the delivered program, independently of the model that wrote it.
+
+1. spec (one structured call on the reviewer's model, reading only the request, never the code):
+   is this a command-line program; how a person runs it; every example the request states with
+   its exact output; and a small independent Python oracle written from the request alone, with
+   cases that exercise the stated rules (boundaries, limits, empty and larger inputs).
+2. examples: the host runs the program on each stated example and compares stdout and exit code.
+   A mismatch with the request's own example is always a failure.
+3. oracle: it runs jailed (no network, writes only in its own folder). It counts only if it
+   reproduces every stated example exactly; otherwise it is discarded. The host then runs the
+   program on the oracle's cases and reports disagreements. An oracle is a second reading, not
+   proof: its disagreements block a finish at most once per source; if the source is unchanged
+   on the next finish they go to the reviewer as information instead.
+
+Nothing here is task-specific; a request that is not a command-line program skips the step, and
+a failed spec call never blocks a job.
+"""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import tempfile
+
+MAX_EXAMPLES = 12
+MAX_CASES = 30
+MAX_INPUT_CHARS = 64 * 1024
+MAX_ORACLE_CHARS = 24 * 1024
+SPEC_LIMIT_S = 600
+
+
+def _text(limit):
+    return {'type': 'string', 'maxLength': limit}
+
+
+_ARGS = {'type': 'array', 'maxItems': 40, 'items': _text(4000)}
+SPEC_SCHEMA = {'type': 'object', 'additionalProperties': False,
+               'required': ['applicable', 'command', 'examples', 'oracle'], 'properties': {
+    'applicable': {'type': 'boolean'},
+    'command': {'type': 'array', 'maxItems': 4, 'items': _text(200)},
+    'examples': {'type': 'array', 'maxItems': MAX_EXAMPLES, 'items': {
+        'type': 'object', 'additionalProperties': False, 'required': ['args', 'stdin', 'stdout', 'exit_code'],
+        'properties': {'args': _ARGS, 'stdin': _text(MAX_INPUT_CHARS), 'stdout': _text(MAX_INPUT_CHARS),
+                       'exit_code': {'type': 'integer', 'minimum': 0, 'maximum': 255}}}},
+    'oracle': _text(MAX_ORACLE_CHARS)}}
+
+SPEC_INSTRUCTION = '''<role>
+You prepare acceptance checks for a program another developer wrote from the user's request.
+You see only the request, never the code, so your checks are an independent reading of it.
+</role>
+
+<task>
+1. applicable: true only if the request describes a command-line program that takes arguments
+   and standard input and writes standard output and an exit code. A window app, a network
+   service or a library is not applicable: then leave the other fields empty.
+2. command: how the user runs it, as a list: ["{program}"] for a compiled program, or the
+   interpreter and the script file the request names (for example ["python3", "<file>.py"] or
+   ["node", "<file>.js"]).
+3. examples: every example in the request that states the exact arguments and input and the exact
+   output, copied literally (exit code 0 unless the request says otherwise). Never invent one;
+   leave the list empty when the request shows no complete example.
+4. oracle: a small Python 3 module, standard library only, that implements what the request
+   specifies, written from the request alone. It defines expected(args, stdin) returning
+   (stdout, exit_code), with stdout exactly as the program must print it ("" when the request
+   says nothing is printed, as for errors), and cases() returning 10 to 30 (args, stdin) pairs
+   that exercise the stated rules: every limit and boundary the request names, values just inside
+   and just outside them, empty input, and a few larger varied inputs from random.Random with a
+   fixed seed. Keep it simple and literal: a second reading of the request, not a clever program.
+</task>
+
+<output>Return only the JSON object required by the schema.</output>'''
+
+# Trusted runner executed in the oracle's jail: it imports the untrusted oracle module and
+# records its answers as data. A crash of the oracle is recorded, never trusted.
+# run_command starts python with -I, so the oracle is loaded by path, not from sys.path.
+RUNNER = '''import importlib.util, json, sys
+sys.setrecursionlimit(10000)
+out = {"examples": [], "cases": [], "error": None}
+try:
+    spec = importlib.util.spec_from_file_location("oracle", "oracle.py")
+    oracle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(oracle)
+    pending = json.load(open("examples.json"))
+    def answer(args, stdin):
+        stdout, code = oracle.expected([str(a) for a in args], str(stdin))
+        return {"stdout": str(stdout), "exit_code": int(code)}
+    for item in pending:
+        try:
+            out["examples"].append(answer(item["args"], item["stdin"]))
+        except Exception as error:
+            out["examples"].append({"error": type(error).__name__})
+    for args, stdin in list(oracle.cases())[:%d]:
+        try:
+            out["cases"].append({"args": [str(a) for a in args], "stdin": str(stdin), **answer(args, stdin)})
+        except Exception as error:
+            out["cases"].append({"args": [str(a) for a in args], "stdin": str(stdin), "error": type(error).__name__})
+except Exception as error:
+    out["error"] = type(error).__name__ + ": " + str(error)[:300]
+open("build/oracle.json", "w").write(json.dumps(out))
+''' % MAX_CASES
+
+
+def normalize(text):
+    """Lines without trailing whitespace, no trailing blank lines (what a person would compare)."""
+    return '\n'.join(line.rstrip() for line in str(text).replace('\r\n', '\n').split('\n')).rstrip('\n')
+
+
+def program_argv(spec, args):
+    """The person's command line in the workspace: {program} is the built executable."""
+    command = [('build/app' if part == '{program}' else part) for part in spec['command']]
+    return command + list(args)
+
+
+async def run_oracle(spec, timeout=60):
+    """(example answers, cases) from the oracle, run in its own sandbox folder; None if it fails."""
+    from developer_workspace import Workspace
+    root = Path(tempfile.mkdtemp(prefix='earendel-oracle-'))
+    try:
+        workspace = Workspace(root / 'oracle')
+        workspace.write_file('oracle.py', spec['oracle'])
+        workspace.write_file('runner.py', RUNNER)
+        workspace.write_file('examples.json', json.dumps([{'args': e['args'], 'stdin': e['stdin']}
+                                                          for e in spec['examples']]))
+        result = await workspace.run_command(['python3', 'runner.py'], timeout=timeout)
+        report = workspace.root / 'build' / 'oracle.json'
+        if not result.get('ok') or not report.is_file() or report.is_symlink():
+            return None
+        value = json.loads(report.read_text(encoding='utf-8'))
+        return None if value.get('error') else value
+    except (OSError, ValueError):
+        return None
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+async def run_program(workspace, spec, args, stdin, cancel_event=None, timeout=30):
+    result = await workspace.run_command(program_argv(spec, args), cancel_event=cancel_event, timeout=timeout,
+                                         stdin=str(stdin).encode('utf-8'))
+    return result
+
+
+def _shown(args, stdin):
+    line = ' '.join(args) if args else '(no arguments)'
+    data = stdin if len(stdin) <= 120 else stdin[:117] + '...'
+    return f'`{line}`' + (f' with input {data!r}' if stdin else '')
+
+
+def _cut(text, limit=200):
+    text = normalize(text)
+    return text if len(text) <= limit else text[:limit] + f'... ({len(text)} characters)'
+
+
+async def check(workspace, spec, cancel_event=None):
+    """Run the program on the request's examples and on the oracle's cases.
+
+    Returns {'examples': [failures], 'disagreements': [...], 'oracle': 'used'|'rejected'|'absent',
+    'ran': n}. Each failure states the command, what the program printed and what was expected.
+    """
+    report = {'examples': [], 'disagreements': [], 'oracle': 'absent', 'ran': 0}
+    for example in spec['examples']:
+        result = await run_program(workspace, spec, example['args'], example['stdin'], cancel_event)
+        report['ran'] += 1
+        if result.get('reason') and result.get('exit_code') is None:
+            report['examples'].append(f'{_shown(example["args"], example["stdin"])} could not run: {result["reason"]}')
+            continue
+        if normalize(result.get('stdout', '')) != normalize(example['stdout']) or result.get('exit_code') != example['exit_code']:
+            report['examples'].append(
+                f'the request\'s example {_shown(example["args"], example["stdin"])} printed '
+                f'{_cut(result.get("stdout", ""))!r} with exit code {result.get("exit_code")}; the request says '
+                f'{_cut(example["stdout"])!r} with exit code {example["exit_code"]}')
+    if not spec['oracle'].strip():
+        return report
+    answers = await run_oracle(spec)
+    if answers is None:
+        report['oracle'] = 'failed'
+        return report
+    # The oracle earns trust only by reproducing every example the request states.
+    for example, answer in zip(spec['examples'], answers['examples']):
+        if (answer.get('error') or normalize(answer['stdout']) != normalize(example['stdout'])
+                or answer['exit_code'] != example['exit_code']):
+            report['oracle'] = 'rejected'
+            return report
+    report['oracle'] = 'used'
+    for case in answers['cases']:
+        if case.get('error') or len(case['stdin']) > MAX_INPUT_CHARS:
+            continue
+        result = await run_program(workspace, spec, case['args'], case['stdin'], cancel_event)
+        report['ran'] += 1
+        if normalize(result.get('stdout', '')) != normalize(case['stdout']) or result.get('exit_code') != case['exit_code']:
+            report['disagreements'].append(
+                f'{_shown(case["args"], case["stdin"])} printed {_cut(result.get("stdout", ""))!r} with exit code '
+                f'{result.get("exit_code")}; an independent reading of the request expects '
+                f'{_cut(case["stdout"])!r} with exit code {case["exit_code"]}')
+            if len(report['disagreements']) >= 3:
+                break
+    return report
+
+
+def validate_spec(value):
+    if not value.get('applicable'):
+        return None
+    command = value.get('command') or []
+    if not command or not all(isinstance(part, str) and part for part in command):
+        return None
+    return value
+
+
+def spec_messages(request, runtime):
+    return [{'role': 'system', 'content': SPEC_INSTRUCTION},
+            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'}]
+
+
+def source_fingerprint(source):
+    digest = hashlib.sha256()
+    for path, text in sorted(source.items()):
+        digest.update(path.encode() + b'\0' + text.encode() + b'\0')
+    return digest.hexdigest()

@@ -30,7 +30,7 @@ MAX_DEFECTS = 8
 # (closing the stream makes Ollama stop) and repeated once without thinking.
 THINK_CALL_LIMIT_S = 300
 # Output token caps per step (thinking counts toward the cap).
-OUTPUT_TOKENS = {'extract': 3000, 'trace': 9000, 'check': 900, 'judge': 6000}
+OUTPUT_TOKENS = {'extract': 3000, 'trace': 9000, 'check': 900, 'judge': 6000, 'acceptance': 8000}
 THINK_TOKENS = 8000
 
 _ROLE = '''<role>

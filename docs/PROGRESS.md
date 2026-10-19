@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-19 — M1.9: causa dei 4 falsi accept della serie Medium (Claude)
+
+- Causa comune: il programma consegnato non veniva mai eseguito indipendentemente dal modello che lo ha scritto (solo i suoi test, lettura statica del revisore).
+- kv-http: `node_test` accettato con exit 0 e output vuoto; ora un test passa solo con il riepilogo del runner (test eseguiti, zero falliti).
+- Nuovo passo di accettazione prima della revisione: esegue gli esempi letterali della richiesta e i casi di un oracolo indipendente (valido solo se riproduce gli esempi).
+- Test di regressione sui programmi registrati (modbus, cobs, page replacement, kv): rossi senza il passo, verdi con. Nessuna inferenza durante la serie di base.
+- Non misurato: qualità delle specifiche sui modelli reali, falsi rifiuti, latenza; branch non unito a `main` finché la serie non finisce.
+- Prossimo: rilancio dei 4 task e del sottoinsieme quick con e senza `--no-acceptance` a GPU libera.
+
 ## 2026-10-19 — M1.8: prima il brief, poi il codice (Claude)
 
 - Per ogni richiesta di progetto il modello prepara un brief strutturato (obiettivo, requisiti numerati, interfacce, vincoli, verifiche, domande aperte); la chat mostra "Ho capito così: …".
