@@ -259,7 +259,25 @@ def route_of(body, text=None):
     route = body.get('earendel_route') if isinstance(body, dict) else None
     if isinstance(route, dict) and route.get('text_sha256') == key and route.get('route') in ('develop', 'file', 'chat', 'command'):
         return route
-    return _ROUTES.get(key)
+    remembered = _ROUTES.get(key)
+    # A clarification carries another turn's original request: valid only in its own body.
+    return None if remembered and (remembered.get('clarifies') or remembered.get('source') == 'clarification') else remembered
+
+
+def _clarifies(body, route):
+    """The original request a host clarification route continues, or None.
+
+    Only the host-set route in this very body counts (task_loop strips any client copy), with
+    source 'clarification', for a user message whose parent is the receipt's assistant message.
+    """
+    if not isinstance(body, dict) or body.get('earendel_route') is not route or route.get('source') != 'clarification':
+        return None
+    direct = body.get('user_message')
+    parent = direct.get('parentId') if isinstance(direct, dict) else None
+    text = route.get('clarifies')
+    if not isinstance(text, str) or not text.strip() or not parent or route.get('parent_id') != parent:
+        return None
+    return text
 
 
 def _routed_contract(request, route):
@@ -290,10 +308,11 @@ CLARIFIED_LABEL = '\n\nRisposte dell’utente alle domande:\n'
 
 
 def _routed_request(body, current, route):
-    if route.get('route') == 'develop' and isinstance(route.get('clarifies'), str) and route['clarifies'].strip():
+    original = _clarifies(body, route) if route.get('route') == 'develop' else None
+    if original:
         # Answers to a project's open questions (M1.8): the host's receipt supplied the original
         # request; the job continues from it plus the answers, and does not ask again.
-        selected = _routed_contract(route['clarifies'] + CLARIFIED_LABEL + current, route)
+        selected = _routed_contract(original + CLARIFIED_LABEL + current, route)
         selected['clarified'] = True
         return selected
     if route.get('route') == 'develop':

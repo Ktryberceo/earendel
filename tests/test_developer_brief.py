@@ -161,13 +161,27 @@ class Clarification(unittest.IsolatedAsyncioTestCase):
     def test_the_answer_continues_from_the_original_request(self):
         answer = 'Per macOS.'
         route = {'route': 'develop', 'runtime': 'rust', 'graphical': True, 'desktop': True, 'source': 'clarification',
-                 'clarifies': 'Costruisci un contatore di colori in Rust.',
+                 'clarifies': 'Costruisci un contatore di colori in Rust.', 'parent_id': 'assistant-1',
                  'text_sha256': hashlib.sha256(answer.encode()).hexdigest()}
-        result = developer_intent.developer_request({'user_message': answer, 'earendel_route': route})
+        user = {'id': 'u2', 'content': answer, 'parentId': 'assistant-1'}
+        result = developer_intent.developer_request({'user_message': user, 'earendel_route': route})
         self.assertTrue(result['request'].startswith('Costruisci un contatore di colori in Rust.'))
         self.assertTrue(result['request'].endswith('Per macOS.'))
         self.assertTrue(result['clarified'])
         self.assertEqual((result['runtime'], result['needs_launch'], result['export_desktop']), ('rust', True, True))
+
+    def test_a_clarification_never_leaves_its_own_body(self):
+        answer = 'Sì'
+        route = {'route': 'develop', 'runtime': 'python', 'source': 'clarification', 'clarifies': 'Richiesta privata',
+                 'parent_id': 'assistant-1', 'text_sha256': hashlib.sha256(answer.encode()).hexdigest()}
+        developer_intent.remember_route(answer, route)   # even if something cached it
+        for body in ({'user_message': answer},                                   # another body, same words
+                     {'user_message': {'content': answer, 'parentId': 'assistant-9'}, 'earendel_route': route},
+                     {'user_message': {'content': answer, 'parentId': 'assistant-1'},
+                      'earendel_route': {**route, 'source': 'model'}}):          # not a host clarification
+            with self.subTest(body=body):
+                contract = developer_intent.developer_request(body)
+                self.assertTrue(contract is None or 'Richiesta privata' not in contract['request'])
 
     async def test_only_a_host_receipt_in_the_same_chat_marks_an_answer(self):
         with tempfile.TemporaryDirectory() as tmp:

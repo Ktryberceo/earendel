@@ -59,6 +59,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   answer to the job's questions is recognised from the host's receipt, never from wording. A
   change to the job class the app builds also changes what the bench measures: keep an explicit
   switch (`--no-brief`) so runs before and after stay comparable.
+  The text-keyed route memo (M1.0) must never hold a clarification route: it carries another
+  turn's original request, and a later "Sì" in any chat would have picked it up. Clarifications
+  are valid only in their own host-set body, bound to the receipt's parent message (security
+  review 2026-10-19).
 
 - **2026-10-19 — Flipping a default means pinning the old behaviour where tests describe it.**
   When the tool loop became the default (M1.3), the developer-runtime suite, written for the plan

@@ -1568,9 +1568,11 @@ def clarification_route(body, receipt):
     route = {'route': 'develop', 'runtime': receipt['runtime'], 'graphical': bool(receipt.get('graphical')),
              'desktop': bool(receipt.get('desktop')), 'file_format': '', 'task': '', 'clarifies': receipt['request'],
              'source': 'clarification', 'model': '', 'text_sha256': chat_agent.text_sha256(current),
-             'elapsed_ms': 0, 'keyword': chat_agent.keyword_opinion(body)}
+             'elapsed_ms': 0, 'keyword': chat_agent.keyword_opinion(body),
+             'parent_id': (body.get('user_message') or {}).get('parentId')}
+    # Only in this body: never in the text-keyed memo, where another message with the same
+    # words ("Sì") could pick up this person's original request (security review).
     body[chat_agent.ROUTE_KEY] = route
-    developer_intent.remember_route(current, route)
     return route
 
 
