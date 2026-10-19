@@ -56,11 +56,14 @@ TOOLS = [
               {'profile': {'type': 'string', 'enum': list(TOOL_PROFILES)},
                'path': {'type': 'string', 'description': 'Entry file, e.g. main.rs; empty string for the '
                         'workspace default.'}}, ['profile']),
-    _function('run_command', 'Run one installed program listed in <commands> with its arguments, in the '
+    _function('run_command', 'Run one installed program listed in <commands>, or your own built program '
+              'build/app (after rust_build), with its arguments and optional standard input, in the '
               'sandbox: no network, no shell, no pipes; it reads the project and writes only in build/. '
-              'Use it to inspect files (for example a media file with ffprobe) or to try your program.',
+              'Use it to try your program exactly as the user would, on the examples of the request.',
               {'command': {'type': 'string', 'description': 'Program and arguments, e.g. '
-                           'ffprobe -v error -show_format build/sample.mp4'}}, ['command']),
+                           'build/app --count 3, python3 main.py data.csv, or node server.js'},
+               'stdin': {'type': 'string', 'description': 'Text sent to standard input (optional).'}},
+              ['command']),
     _function('install_package', 'Install a third-party package. Always fails until a local package '
               'mirror exists: use the standard library and the installed programs.',
               {'name': {'type': 'string'}, 'ecosystem': {'type': 'string', 'description': 'pip, npm or cargo'}},
@@ -78,7 +81,7 @@ TOOL_ARGUMENTS = {
     'write_file': (('path', 'content'), ()),
     'apply_edit': (('path', 'old', 'new'), ()),
     'run_check': (('profile',), ('path',)),
-    'run_command': (('command',), ()),
+    'run_command': (('command',), ('stdin',)),
     'install_package': (('name',), ('ecosystem',)),
     'finish': (('summary',), ()),
 }
@@ -97,7 +100,8 @@ real compiler and test output after each step, and fixing what fails.
 <workspace>
 - Paths are relative to the project workspace. There is no network and no shell.
   run_check builds and tests the project; run_command runs one installed program from
-  <commands> with arguments, writing only in build/. Packages cannot be installed, so
+  <commands>, or your built program build/app, with arguments and standard input,
+  writing only in build/. Packages cannot be installed, so
   code must work with the standard library and the installed programs. Programs and
   tests may call the installed programs as child processes.
 - When the first message lists host_support, it is a prepared read-only module.
@@ -126,8 +130,13 @@ real compiler and test output after each step, and fixing what fails.
    current file and occur exactly once. Use write_file for new files or larger
    rewrites, and keep each one under about 400 lines: a very long single output
    is cut off and lost.
-4. Make at most a few tool calls per turn and wait for their results before you
-   decide the next step.
+4. Run the program the way the user will: with run_command, on every example the
+   request gives, and compare its output with the expected output character by
+   character. Your own tests encode your reading of the request; the examples are
+   the user's. A mismatch means the program is wrong, whatever the tests say.
+5. Make at most a few tool calls per turn and wait for their results before you
+   decide the next step. Never repeat a call whose result you already have: if
+   something failed, change the code or the approach first.
 </how_to_work>
 
 <quality>
@@ -163,6 +172,22 @@ def _excerpt(text, cap):
     half = cap // 2
     return (raw[:half].decode('utf-8', 'replace') + f'\n[... {len(raw) - cap} bytes omitted ...]\n'
             + raw[-half:].decode('utf-8', 'replace'))
+
+
+_PASSING_LINE = re.compile(r'^\s*(test \S+ \.\.\. ok|ok \d+ - |✔ |# (pass|tests|suites|skipped|todo|cancelled|duration_ms) )'
+                           r'|\.\.\. ok$')
+_RUNTIME_FRAME = re.compile(r'^\s+at .*\((node:internal|node:)')
+FAILURE_FOCUS_BYTES = 6144
+
+
+def _failure_focus(text):
+    """Failed check output for the model: passing-test lines and runtime-internal stack frames
+    removed, so the assertion messages survive the cap (2026-10-20: head+tail excerpts showed
+    1 failure of 17 and hid the rest)."""
+    kept = [line for line in text.splitlines() if not _PASSING_LINE.search(line) and not _RUNTIME_FRAME.match(line)]
+    dropped = len(text.splitlines()) - len(kept)
+    focused = '\n'.join(kept) + (f'\n[{dropped} passing-test or runtime-internal lines removed]' if dropped else '')
+    return _excerpt(focused, FAILURE_FOCUS_BYTES)
 
 
 def _size(messages):
@@ -309,6 +334,8 @@ class ToolLoopJob(DeveloperJob):
         self._exchanges = []        # [(message, elided_message)] per actor turn
         self._elided, self._dropped = set(), 0
         self.finish_attempts, self.tool_counts = 0, {}
+        self._calls_seen = {}       # (tool, arguments) -> (source state, turn, short result)
+        self._states_seen = {}      # source state -> first turn it existed
         self.brief, self.briefer = None, briefer
         self._acceptance_spec, self._acceptance_asked, self._acceptance_waived = None, False, set()
 
@@ -417,7 +444,14 @@ class ToolLoopJob(DeveloperJob):
                 cap = 1024
         for stream in ('stdout', 'stderr'):
             if result.get(stream):
-                feedback[stream] = _excerpt(clean(result[stream]), cap)
+                text = clean(result[stream])
+                feedback[stream] = _excerpt(text, cap) if result.get('ok') else (
+                    _excerpt(text, cap) if 'compiler_errors' in feedback else _failure_focus(text))
+        out = str(result.get('stdout') or '')
+        if (not result.get('ok') and check['profile'] == 'rust_test' and re.search(r'running \d+ tests?', out)
+                and 'test result:' not in out):
+            feedback['detail'] = ('The test process ended before the test summary: a test or the code it '
+                                  'calls exited the process (std::process::exit, abort, a panic outside a test).')
         return feedback
 
     async def run_one_check(self, check, turn, origin):
@@ -441,6 +475,38 @@ class ToolLoopJob(DeveloperJob):
         self.current_review()  # a changed source invalidates any earlier review
         return None
 
+    def source_state(self):
+        rows = sorted((row['path'], row['sha256']) for row in self.workspace.list_files())
+        return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+    async def guarded_call(self, name, arguments, turn):
+        """Loop breaker (2026-10-20): 13 of 15 unfinished runs repeated one call, or toggled two
+        edits, for dozens of turns. A call identical to an earlier one on the same source cannot
+        give new information, so it is not run; an edit that restores an earlier source is named."""
+        key = (name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
+        state = self.source_state()
+        seen = self._calls_seen.get(key)
+        if name != 'finish' and seen and seen[0] == state:
+            self.history.append({'step': turn, 'phase': 'repeat', 'tool': name, 'of_turn': seen[1]})
+            return {'ok': False, 'reason': 'repeated_call',
+                    'detail': f'Identical to your call in turn {seen[1]}, and no file changed since: '
+                              f'it would give the same result ({seen[2]}). Change the code or do '
+                              'something different.'}, None
+        self._states_seen.setdefault(state, turn)
+        self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
+        result, final = await self.call_tool(name, arguments, turn)
+        after = self.source_state()
+        short = json.dumps({k: result[k] for k in ('ok', 'reason', 'exit_code') if k in result})
+        self._calls_seen[key] = (after, turn, short)
+        if after != state:
+            earlier = self._states_seen.get(after)
+            if earlier is not None and earlier < turn:
+                result = {**result, 'note': f'The project files are now exactly as they were in turn {earlier}: '
+                          'this change undoes your later changes. Decide what the real cause of the failure is '
+                          'before editing again.'}
+            self._states_seen.setdefault(after, turn)
+        return result, final
+
     async def call_tool(self, name, arguments, turn):
         """Returns (result, final_job_result_or_None)."""
         paths = {row['path']: row for row in self.workspace.list_files()}
@@ -459,6 +525,9 @@ class ToolLoopJob(DeveloperJob):
         if name == 'write_file':
             path, content = arguments['path'], arguments['content']
             before = paths.get(path, {}).get('sha256')
+            if before == hashlib.sha256(content.encode()).hexdigest():
+                return {'ok': False, 'reason': 'no_change', 'path': path,
+                        'detail': 'The file already has exactly this content.'}, None
             failure = self.write({'files': [{'path': path, 'content': content}],
                                   'checks': [], 'finish': False, 'summary': ''})
             if failure:
@@ -470,6 +539,9 @@ class ToolLoopJob(DeveloperJob):
             path = arguments['path']
             if path not in paths:
                 return {'ok': False, 'reason': 'edit_file_missing', 'files': sorted(paths)}, None
+            if arguments['old'] == arguments['new']:
+                return {'ok': False, 'reason': 'no_change', 'path': path,
+                        'detail': 'old and new are identical: the edit would change nothing.'}, None
             failure = self.write({'files': [], 'edits': [{'path': path,
                 'before_sha256': paths[path]['sha256'], 'old': arguments['old'], 'new': arguments['new']}],
                 'checks': [], 'finish': False, 'summary': ''})
@@ -486,17 +558,20 @@ class ToolLoopJob(DeveloperJob):
             row = await self.run_one_check(check, turn, 'actor')
             return self.check_feedback(check, row), None
         if name == 'run_command':
-            return await self.run_command(arguments['command'], turn), None
+            return await self.run_command(arguments['command'], turn, arguments.get('stdin')), None
         if name == 'install_package':
             return self.workspace.install_package(arguments['name'], arguments.get('ecosystem', '')), None
         return await self.finish(arguments['summary'], turn)
 
-    async def run_command(self, command, turn):
+    async def run_command(self, command, turn, stdin=None):
         try:
             argv = shlex.split(command)
         except ValueError:
             return {'ok': False, 'reason': 'invalid_command'}
-        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(120, self.remaining()))
+        if stdin is not None and not isinstance(stdin, str):
+            return {'ok': False, 'reason': 'invalid_command_input'}
+        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(120, self.remaining()),
+                                                  stdin=stdin.encode() if stdin is not None else None)
         self.history.append({'step': turn, 'phase': 'command', 'program': argv[0] if argv else '',
                              **{key: value for key, value in result.items() if key not in ('artifacts', 'stdout', 'stderr')}})
         if self.cancel.is_set() or result.get('cancelled'):
@@ -721,8 +796,7 @@ class ToolLoopJob(DeveloperJob):
                                                        'optional': list(TOOL_ARGUMENTS[name][1])}}
                                          if name in TOOL_ARGUMENTS else {})}
                         else:
-                            self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
-                            result, final = await self.call_tool(name, arguments, turn)
+                            result, final = await self.guarded_call(name, arguments, turn)
                     self.history.append({'step': turn, 'phase': 'tool', 'tool': name, 'ok': result.get('ok'),
                                          **{key: result[key] for key in ('reason', 'path', 'stage', 'changed')
                                             if key in result}})

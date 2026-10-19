@@ -259,6 +259,29 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(options['model_sampling'], True)
             self.assertGreaterEqual(options['num_ctx'], 65536)
 
+    async def test_repeated_call_on_unchanged_source_is_not_run(self):
+        # Regression (2026-10-20): runs repeated one rust_test or one failing edit for 70 turns.
+        source = 'fn main() {}\n'
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.rs', content=source)),
+            turn(call('run_check', profile='rust_build', path='main.rs')),
+            turn(call('run_check', profile='rust_build', path='main.rs')),
+            turn(call('write_file', path='main.rs', content=source)),
+            turn(call('apply_edit', path='main.rs', old='main', new='main')),
+            turn(call('finish', summary='Empty program.'))])
+        results = [tool_results(seen)[-1] for seen in chat.seen[2:6]]
+        self.assertTrue(results[0]['ok'])
+        self.assertEqual(results[1]['reason'], 'repeated_call')
+        self.assertEqual([r['reason'] for r in results[2:]], ['repeated_call', 'no_change'])
+
+    async def test_edit_back_to_an_earlier_source_is_named(self):
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('apply_edit', path='main.rs', old='{}', new='{ }')),
+            turn(call('apply_edit', path='main.rs', old='{ }', new='{}')),
+            turn(call('finish', summary='Empty program.'))])
+        self.assertIn('turn 1', tool_results(chat.seen[3])[-1]['note'])
+
     def test_instruction_is_generic(self):
         text = TOOL_INSTRUCTION.lower()
         for word in ('neural', 'screen', 'color', 'rgb', 'snake', 'u03'):
