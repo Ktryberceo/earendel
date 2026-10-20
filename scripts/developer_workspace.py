@@ -369,7 +369,9 @@ class Workspace:
             for name in list(dirs):
                 if (base / name).is_symlink():
                     raise WorkspaceError('unsafe_path')
-                if name == '__pycache__':
+                if name == '__pycache__' or name == 'build':
+                    # A nested build/ is output of the project's own tests or programs, never source
+                    # (2026-10-20: tests/build/ from a node test killed the job on the next listing).
                     dirs.remove(name)
                     continue
                 self._parts((base / name).relative_to(self.root).as_posix())
