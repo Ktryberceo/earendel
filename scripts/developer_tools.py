@@ -741,6 +741,18 @@ class ToolLoopJob(DeveloperJob):
         stderr = '\n'.join(line for line in str(result.get('stderr') or '').splitlines()
                            if not any(word in line for word in noise))
         feedback['timeline'] = _frame_timeline(frames)
+        shown = [c for c in screen.replace(' ', '').replace('#', '').split(',') if c]
+        if shown and result.get('ok'):
+            phases = [f'from the start: exactly {len(shown)} flat colors #' + ', #'.join(shown)]
+            if screen_after:
+                at, after = screen_after.replace(' ', '').replace('#', '').split(':', 1)
+                later = [c for c in after.split(',') if c]
+                phases.append(f'from second {at}: exactly {len(later)} flat colors #' + ', #'.join(later))
+            feedback['known_input'] = ('The screen showed ' + '; '.join(phases) + ' (equal vertical stripes, '
+                                       'nothing else). Compare the window\'s answers in the timeline with this, '
+                                       'value by value. If they do not match what the request asks the app to '
+                                       'report about this screen, the app is wrong: find the cause and fix it '
+                                       'before finish.')
         if stderr.strip():
             feedback['stderr'] = _failure_focus(stderr)[-1500:]
         return feedback
