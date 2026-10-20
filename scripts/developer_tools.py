@@ -429,6 +429,7 @@ class ToolLoopJob(DeveloperJob):
         self._elided, self._dropped = set(), 0
         self.finish_attempts, self.tool_counts = 0, {}
         self.plan, self._act_now = [], False
+        self._observed_state = None   # source state of the last successful observe_app
         self._failing_checks = 0
         self._calls_seen = {}       # (tool, arguments) -> (source state, turn, short result)
         self._states_seen = {}      # source state -> first turn it existed
@@ -723,12 +724,15 @@ class ToolLoopJob(DeveloperJob):
             seconds = float(seconds) if str(seconds).strip() else 6.0
         except ValueError:
             return {'ok': False, 'reason': 'invalid_seconds'}
+        state = self.source_state()
         result = await self.workspace.observe_app(seconds, keys.replace(' ', ''), cancel_event=self.cancel,
                                                   screen=screen.replace(' ', '').replace('#', ''),
                                                   screen_after=screen_after.replace(' ', '').replace('#', ''))
         frames = result.get('frames') or []
         self.history.append({'phase': 'observe', 'ok': result.get('ok'), 'frames': len(frames),
                              'reason': result.get('reason')})
+        if result.get('ok') and frames:
+            self._observed_state = state
         feedback = {'ok': bool(result.get('ok')), 'frames_recorded': len(frames)}
         for key in ('reason', 'exit_code', 'timed_out'):
             if result.get(key) not in (None, False):
@@ -832,6 +836,15 @@ class ToolLoopJob(DeveloperJob):
         if not all(row.get('ok') for row in self.feedback):
             return {'ok': False, 'verified': False, 'stage': 'mandatory_checks',
                     'checks': [self.check_feedback(row, row) for row in self.feedback]}, None
+        if (self.contract.get('needs_launch') and hasattr(self.workspace, 'observe_app')
+                and self._observed_state != self.source_state()):
+            # A window app is seen running before it is delivered (2026-10-20: two colour apps
+            # were delivered showing a constant or unstable count nobody had looked at).
+            return {'ok': False, 'verified': False, 'stage': 'observe_required',
+                    'note': 'Before finish, run observe_app on the current code and check what the '
+                            'window shows against the request: every number and element, and the '
+                            'keys it names. If the app reads its input from the desktop, give it an '
+                            'input you know and check the answer.'}, None
         if self.acceptance_first:
             failures = await self.acceptance(turn)
             if failures:

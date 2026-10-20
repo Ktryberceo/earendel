@@ -335,6 +335,23 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             turn(call('finish', summary='Empty program.'))])
         self.assertEqual(tool_results(chat.seen[1])[-1]['reason'], 'not_a_window_app')
 
+    async def test_a_window_app_must_be_observed_on_the_final_code(self):
+        class Observable(MemoryWorkspace):
+            def package_app(self):
+                return None
+
+            async def observe_app(self, seconds, keys='', cancel_event=None, screen='', screen_after=''):
+                return {'ok': True, 'frames': [{'t': 0.5, 'items': [{'text': 'Count: 2'}]}]}
+        workspace = Observable()
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('finish', summary='Window app.')),
+            turn(call('observe_app', seconds='3')),
+            turn(call('finish', summary='Window app, observed.'))], workspace=workspace, needs_launch=True)
+        self.assertEqual(tool_results(chat.seen[2])[-1]['stage'], 'observe_required')
+        self.assertEqual(tool_results(chat.seen[3])[-1]['timeline'][0]['texts'], ['Count: 2'])
+        self.assertTrue(result['ok'], result.get('reason'))
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')
