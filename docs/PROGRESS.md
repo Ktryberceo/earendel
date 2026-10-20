@@ -3,6 +3,12 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-20 — Seconda prova dalla chat, 0.2.3 (Claude)
+
+- 5 richieste nuove e più difficili: 2 funzionano (parole più usate in Rust, contatore visite Node), 1 a metà (orologio in UTC), 2 fallite (previsione incassi: tempo scaduto; doppioni rubrica: turni esauriti).
+- Nuovi difetti: un turno di ragionamento da 15 minuti, intestazioni ancora lette alla lettera, finestra che diventa vuota dopo ~40 minuti, ora locale ignorata.
+- Prossimo: tetto per turno diverso per Heavy e Medium, lettura colonne verificata sui file veri, ricarica automatica della pagina.
+
 ## 2026-10-20 — Prova dalla chat vera, 0.2.2 (Claude)
 
 - Prova nell'app con il fondatore al Mac: 5 richieste nuove da chat (Arc Heavy), programmi usati a mano: 4 funzionano (rinomina foto, lista spesa Node, confronto cartelle Rust, gioco con finestra), 1 no (previsione temperatura: media mobile, non impara).

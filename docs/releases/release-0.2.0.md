@@ -61,3 +61,18 @@ Five new requests typed into the app's chat; every program used by hand on prepa
 
 4/5 working. Open defects: output and brief sometimes in English for Italian requests; the
 reviewer accepts a reading that drops what the request means ("learn"); headers matched literally.
+
+## Native chat test (0.2.3, Arc Heavy, 2026-10-20 evening), five new requests
+
+| Request | Job | Result by hand |
+|---|---|---|
+| Python: forecast shop takings for 7 days, "learn from the trend", reliability | **failed** (60-min deadline: one 15-min turn, a spurious reviewer concern) | does not read `Incasso (€)` |
+| Rust: top 20 words in .txt files, accents are letters | delivered | exact on prepared texts; Italian usage, one English error |
+| Node: page visit counter, stats sorted, survives restart | delivered | works, Italian messages |
+| Python: merge duplicate phone contacts | **failed** (80 turns) | finds 3 of 4 (misses `0039`); saves only with `-o` |
+| Rust window: big clock and stopwatch (Space, R) | delivered | stopwatch right; the clock shows UTC, two hours off |
+
+2 fully working, 1 half, 2 failed. Worse than 0.2.2 (4/5) on harder requests. New defects seen:
+a 15-minute reasoning turn is allowed (the per-turn cap raised for Medium also lets Heavy run
+away); header matching still literal despite the new rule; the WebView goes blank after ~40 min
+and needs the app reopened; local time ignored in favour of UTC.
