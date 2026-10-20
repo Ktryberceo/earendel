@@ -289,6 +289,70 @@ async def active_context(loop, body, headers):
     return {**body, 'messages': list(reversed(branch)) + [direct]}
 
 
+class LiveView:
+    """What the person sees while a project job works (founder, 2026-10-20): the actor's
+    reasoning streaming in a reasoning block (animated while it thinks), the actions it took,
+    and the current phase. Posted at most once a second; failures never touch the job."""
+
+    def __init__(self, loop, turn):
+        self.loop, self.turn = loop, turn
+        self.reasoning, self.steps = '', []
+        self.thinking, self.turn_started = False, time.monotonic()
+        self.last_post, self.pending = 0.0, None
+
+    def sink(self, kind, text):
+        if kind == 'turn':
+            self.reasoning, self.thinking, self.turn_started = '', True, time.monotonic()
+        elif kind == 'thinking':
+            self.reasoning = (self.reasoning + text)[-12000:]
+            self.thinking = True
+        elif kind == 'text':
+            self.thinking = False
+        elif kind == 'step':
+            self.steps = (self.steps + [text])[-10:]
+            self.thinking = False
+        self.schedule()
+
+    def schedule(self):
+        if self.turn.get('cancelled') or (self.pending is not None and not self.pending.done()):
+            return
+        delay = max(0.0, 1.0 - (time.monotonic() - self.last_post))
+        self.pending = asyncio.get_running_loop().create_task(self.flush(delay))
+
+    async def flush(self, delay):
+        await asyncio.sleep(delay)
+        self.last_post = time.monotonic()
+        try:
+            await post_live(self.loop, self.turn, self.render())
+        except (OSError, ValueError, TimeoutError):
+            pass
+
+    def render(self):
+        parts = []
+        if self.reasoning.strip():
+            safe = self.reasoning[-3500:].replace('<', '‹').replace('>', '›')
+            quoted = '\n'.join('> ' + line if line.strip() else '>' for line in safe.splitlines())
+            if self.thinking:
+                parts.append('<details type="reasoning" done="false">\n<summary>Sta ragionando…</summary>\n'
+                             + quoted + '\n</details>')
+            else:
+                seconds = max(1, int(time.monotonic() - self.turn_started))
+                parts.append(f'<details type="reasoning" done="true" duration="{seconds}">\n'
+                             '<summary>Ragionamento</summary>\n' + quoted + '\n</details>')
+        if self.steps:
+            parts.append('\n'.join('- ' + step for step in self.steps))
+        if self.turn.get('notice'):
+            parts.append('*' + self.turn['notice'] + '*')
+        return '\n\n'.join(parts)
+
+
+async def post_live(loop, turn, content):
+    route = ('/api/v1/chats/' + urllib.parse.quote(turn['chat_id'], safe='') + '/messages/'
+             + urllib.parse.quote(turn['message_id'], safe='') + '/event')
+    await loop.exchange('POST', route, {**turn['auth'], 'content-type': 'application/json'},
+        json.dumps({'type': 'chat:completion', 'data': {'content': content, 'done': False}}).encode(), timeout=3)
+
+
 async def event(loop, turn, text):
     if turn.get('cancelled'):
         return
@@ -297,10 +361,8 @@ async def event(loop, turn, text):
     trace = turn.get('diagnostics')
     if trace:
         trace.emit('phase', phase='tool', operation='developer')
-    route = ('/api/v1/chats/' + urllib.parse.quote(turn['chat_id'], safe='') + '/messages/'
-             + urllib.parse.quote(turn['message_id'], safe='') + '/event')
-    await loop.exchange('POST', route, {**turn['auth'], 'content-type': 'application/json'},
-        json.dumps({'type': 'chat:completion', 'data': {'content': text, 'done': False}}).encode(), timeout=3)
+    live = turn.get('developer_live')
+    await post_live(loop, turn, live.render() if live is not None else text)
 
 
 async def upload(loop, turn, result):
@@ -569,6 +631,9 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                               if turn.get('developer_selected_data') is not None else {}))
         if hasattr(job, 'deadline'):
             job.deadline = min(job.deadline, turn['deadline'])
+        if hasattr(job, 'live_sink'):
+            turn['developer_live'] = LiveView(loop, turn)
+            job.live_sink = turn['developer_live'].sink
         turn['developer_job'] = job
         def observe_progress(value):
             trace = turn.get('diagnostics')

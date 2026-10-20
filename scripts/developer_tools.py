@@ -8,6 +8,7 @@ mandatory checks, static review, packaging and export.
 See docs/research/ear-104-developer-actor-2026-10/developer-tool-loop.md.
 """
 import asyncio
+import contextvars
 import hashlib
 import json
 import re
@@ -18,6 +19,10 @@ from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EX
                             MACOS_API_EXAMPLE_ID, _read_http_body, _STREAM_PROGRESS,
                             apply_plan_changes, rust_error_summary, generate_review,
                             guard_test_result, TEST_EVIDENCE_NOTE)
+
+# Live view (2026-10-20, founder): the chat shows the actor's reasoning while it streams and
+# every action it takes. The sink is set per generation by the job; chat_turn feeds it.
+LIVE = contextvars.ContextVar('earendel_live', default=None)
 
 MAX_TURNS = 80
 MAX_CALLS_PER_TURN = 4
@@ -260,6 +265,29 @@ def _frame_timeline(frames, samples=8):
     return rows
 
 
+def _step_text(name, arguments, result):
+    """One line a person can read: what Arc did and how it went."""
+    ok = '✓' if result.get('ok') else '✗'
+    what = {
+        'list_files': 'guarda i file del progetto',
+        'read_file': 'legge ' + str(arguments.get('path', '')),
+        'write_file': 'scrive ' + str(arguments.get('path', '')),
+        'apply_edit': 'modifica ' + str(arguments.get('path', '')),
+        'run_check': 'controlla: ' + str(arguments.get('profile', '')),
+        'run_command': 'esegue: ' + str(arguments.get('command', ''))[:80],
+        'observe_app': 'apre l’app e osserva la finestra',
+        'update_plan': 'aggiorna il piano',
+        'read_skill': 'consulta la guida ' + str(arguments.get('name', '')),
+        'install_package': 'chiede un pacchetto',
+        'finish': 'chiede la verifica finale',
+    }.get(name, name)
+    detail = result.get('reason') or ('' if result.get('ok') else 'non riuscito')
+    if name == 'update_plan' and isinstance(arguments.get('steps'), list):
+        doing = [x.get('step') for x in arguments['steps'] if isinstance(x, dict) and x.get('status') == 'doing']
+        detail = ('ora: ' + str(doing[0])[:80]) if doing else ''
+    return f'{ok} {what}' + (f' ({detail})' if detail else '')
+
+
 def _skills():
     try:
         import developer_skills
@@ -346,6 +374,12 @@ async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schem
         metrics['thinkingbytes'] += len(thinking.encode())
         content.append(fragment)
         reasoning.append(thinking)
+        live = LIVE.get()
+        if live is not None and (thinking or fragment):
+            try:
+                live('thinking' if thinking else 'text', thinking or fragment)
+            except Exception:  # noqa: BLE001 - the view never breaks a turn
+                pass
         observer = _STREAM_PROGRESS.get()
         if observer and (size or thinking):
             observer({'outputbytes': metrics['outputbytes'], 'thinkingbytes': metrics['thinkingbytes']})
@@ -434,6 +468,7 @@ class ToolLoopJob(DeveloperJob):
         self._elided, self._dropped = set(), 0
         self.finish_attempts, self.tool_counts = 0, {}
         self.plan, self._act_now = [], False
+        self.live_sink = None         # callable(kind, text) set by the app to show the work live
         self.generation_limit_s = ACTOR_TURN_LIMIT_S
         self._observed_state = None   # source state of the last successful observe_app
         self._failing_checks = 0
@@ -600,6 +635,13 @@ class ToolLoopJob(DeveloperJob):
         self.current_review()  # a changed source invalidates any earlier review
         return None
 
+    def live(self, kind, text):
+        if self.live_sink is not None:
+            try:
+                self.live_sink(kind, text)
+            except Exception:  # noqa: BLE001 - the view never breaks the job
+                pass
+
     def source_state(self):
         rows = sorted((row['path'], row['sha256']) for row in self.workspace.list_files())
         return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
@@ -622,6 +664,7 @@ class ToolLoopJob(DeveloperJob):
         result, final = await self.call_tool(name, arguments, turn)
         if result is None:
             result = {'ok': False, 'reason': final.get('reason'), 'detail': final.get('detail')}
+        self.live('step', _step_text(name, arguments, result))
         after = self.source_state()
         short = json.dumps({k: result[k] for k in ('ok', 'reason', 'exit_code') if k in result})
         self._calls_seen[key] = (after, turn, short)
@@ -961,6 +1004,8 @@ class ToolLoopJob(DeveloperJob):
                 self.progress_event('generation', round=turn)
                 await self.phase('Progetto: genero le modifiche.' if turn == 1 else 'Progetto: correggo e verifico.')
                 view = self.view()
+                self.live('turn', str(turn))
+                live_token = LIVE.set(self.live_sink) if self.live_sink else None
                 try:
                     reply, metrics = await self.generation(generator, view)
                 except ValueError as error:
@@ -971,6 +1016,9 @@ class ToolLoopJob(DeveloperJob):
                     self.host_note(f'Your previous turn failed on the host ({error}). Make smaller tool calls: '
                                    'keep each write_file under about 400 lines and prefer apply_edit.')
                     continue
+                finally:
+                    if live_token is not None:
+                        LIVE.reset(live_token)
                 self._act_now = False
                 calls = reply['tool_calls']
                 truncated = reply.get('done_reason') == 'length'
