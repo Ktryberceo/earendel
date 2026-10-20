@@ -72,7 +72,9 @@ TOOLS = [
     _function('observe_app', 'For a window app: run the built app (after rust_build) on the real screen '
               'for some seconds, optionally pressing keys at given times, and get what its window showed '
               'over time: the texts it drew and the colored rectangles. Use it to check that what the '
-              'window shows is right and changes when it should.',
+              'window shows is right and changes when it should. During observe_app the app CAN capture '
+              'the real screen (ScreenSampler and capture_screen work); pass screen to fill the display '
+              'with colors you choose, so you know exactly what it sees.',
               {'seconds': {'type': 'string', 'description': 'How long to run, 2 to 20 (default 6).'},
                'keys': {'type': 'string', 'description': 'Keys to press with the second, e.g. R@3 or '
                         'Space@2,R@4.5 (optional).'},
