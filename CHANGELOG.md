@@ -9,6 +9,11 @@
 - Before the review, Arc runs a command-line program on the examples in your request and on
   extra cases from an independent reading of it; a wrong answer sends the work back for a fix.
 
+### The review no longer loops on requirements it never looked at
+
+- A review that covered too few requirements is repeated once and never rejects work just because
+  a requirement was not looked at; a third attempt to finish unchanged work gets a clear stop.
+
 ### Spec first: Arc says what it understood before building (M1.8)
 
 - Before writing any code, a project request becomes a short brief: the goal, the numbered

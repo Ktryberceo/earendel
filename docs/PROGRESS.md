@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-20 — M1.9: il revisore non blocca più su requisiti mai tracciati (Claude)
+
+- Caso registrato u05 Heavy: traccia su 1 requisito su 23, 22 "non soddisfatti" mai esaminati, giudice che li conferma spiegando che il codice li soddisfa, 60 finish su codice corretto.
+- Traccia sotto la metà dei requisiti: ripetuta una volta; i requisiti non tracciati passano dalla ricerca di differenze e non diventano mai rifiuti da soli.
+- Il giudice dichiara `code_meets_request` dopo la spiegazione: se è vero il punto non blocca.
+- Terzo finish sullo stesso sorgente: stop chiaro (`review_no_progress`) invece del rifiuto in cache.
+- Test dai dati registrati, rossi prima e verdi dopo; nessuna inferenza. Da misurare nelle interazioni reali.
+
 ## 2026-10-19 — M1.9: causa dei 4 falsi accept della serie Medium (Claude)
 
 - Causa comune: il programma consegnato non veniva mai eseguito indipendentemente dal modello che lo ha scritto (solo i suoi test, lettura statica del revisore).

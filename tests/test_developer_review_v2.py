@@ -34,7 +34,7 @@ def same(found=False, difference='', quote=''):
 
 def judged(*rows):
     """rows of (real, material) for claims 1..n."""
-    return {'verdicts': [{'claim': i, 'real': r, 'material': m, 'explanation': 'judged'}
+    return {'verdicts': [{'claim': i, 'real': r, 'material': m, 'explanation': 'judged', 'code_meets_request': not (r and m)}
                          for i, (r, m) in enumerate(rows, 1)]}
 
 
@@ -90,11 +90,12 @@ class ReviewV2RulesTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['finish'])
         self.assertIn('not judged', result['reasons'][0]['detail'])
 
-    async def test_untraced_requirement_counts_as_not_met_until_judged(self):
-        model = FakeModel(extracted('sum', 'unit test'), traced(('met', 'adds', QUOTE)), same(), judged((False, True)))
+    async def test_untraced_requirement_is_searched_never_claimed_by_itself(self):
+        model = FakeModel(extracted('sum', 'unit test'), traced(('met', 'adds', QUOTE)), same(), same())
         result = await run(model)
-        self.assertTrue(result['finish'])  # the judge found the "missing" test is not real
-        self.assertEqual(result['dropped'][0]['reason'], 'not_real')
+        self.assertTrue(result['finish'])  # not being traced is not evidence of a problem
+        self.assertEqual(result['requirements'][1]['status'], 'untraced')
+        self.assertEqual(len(result['searches']), 2)
 
     async def test_defects_need_a_real_quote_to_reach_the_judge(self):
         model = FakeModel(extracted('sum'),
@@ -126,7 +127,8 @@ class ReviewV2RulesTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_judge_explanation_contradicting_executed_tests_does_not_reject(self):
         model = FakeModel(extracted('exact sum'), traced(('partial', 'only checks one case', '')),
                           {'verdicts': [{'claim': 1, 'real': True, 'material': True,
-                                         'explanation': 'adds_two_numbers will fail since it expects 5 but receives 4'}]})
+                                         'explanation': 'adds_two_numbers will fail since it expects 5 but receives 4',
+                                         'code_meets_request': False}]})
         result = await run(model)
         self.assertTrue(result['finish'])
         self.assertEqual(result['dropped'][0]['reason'], 'contradicted_by_executed_tests')

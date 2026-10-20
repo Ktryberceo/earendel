@@ -53,6 +53,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-20 — A reviewer step that answers about too little must not count as a verdict.**
+  Heavy u05 (`output/bench/2026-10-19/u05-python-mlp-circle-qwen3.6_35b-coding-tool/history.json`,
+  review at step 17): the trace covered 1 of 23 requirements; `merge_traces` turned the 22 untraced
+  ones into not_met claims; the judge marked each real and material while its explanations described
+  the code doing exactly that; the rejection was cached per source and the actor called finish 60
+  times on code the hidden verifier passes. Now: a trace under half the requirements is retried once,
+  untraced requirements go through the difference search and never become claims by themselves, the
+  judge states `code_meets_request` after its explanation (true never rejects), and a third finish on
+  the same source gets the host stop `review_no_progress`. Tests: `tests/test_review_loop_breakers.py`
+  on the recorded outputs `tests/fixtures/review_loop/u05-step17-review.json`.
 - **2026-10-19 — The 4 reviewer false accepts of the Medium baseline share one cause: nobody ran
   the delivered program independently of the model that wrote it.** Evidence (primary checkout):
   `output/bench/2026-10-19/<task>-qwen3.8_27b-q4_K_M-tool/` for hw-cobs-rust, hw-modbus-rtu-rust, sw-kv-http-node,
