@@ -1477,14 +1477,14 @@ This immutable prepared tool contains no game logic or application tests.'''}
         remaining = self.remaining()
         if remaining <= 1:
             raise TimeoutError('developer_deadline')
-        generation_timeout = min(GENERATION_LIMIT_S, remaining - 1)
+        generation_timeout = min(getattr(self, 'generation_limit_s', GENERATION_LIMIT_S), remaining - 1)
         self._stream_previous = {'outputbytes': 0, 'thinkingbytes': 0}
         token = _STREAM_PROGRESS.set(self.stream_progress)
         try:
             async with asyncio.timeout(remaining):
                 result = await generator(self.model, messages, timeout=generation_timeout)
         except TimeoutError as error:
-            if generation_timeout < GENERATION_LIMIT_S:
+            if generation_timeout < getattr(self, 'generation_limit_s', GENERATION_LIMIT_S):
                 limited = TimeoutError('developer_deadline')
                 limited.metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))
                 raise limited from error

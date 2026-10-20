@@ -29,6 +29,9 @@ ACTOR_THINK = True
 ACTOR_OUTPUT_TOKENS = 16384
 ACTOR_NUM_CTX = 65536
 STREAM_LIMIT_BYTES = 48 * 1024 * 1024
+# A reasoning turn on the dense Medium model runs at ~8-10 tokens/s: ACTOR_OUTPUT_TOKENS at
+# 8 tokens/s is the longest legitimate turn (2026-10-20: a 16-minute first turn was cut).
+ACTOR_TURN_LIMIT_S = ACTOR_OUTPUT_TOKENS // 8 + 120
 TOOL_CONTEXT_BYTES = 144 * 1024
 ELIDE_TARGET = 0.6
 KEEP_RECENT_EXCHANGES = 6
@@ -431,6 +434,7 @@ class ToolLoopJob(DeveloperJob):
         self._elided, self._dropped = set(), 0
         self.finish_attempts, self.tool_counts = 0, {}
         self.plan, self._act_now = [], False
+        self.generation_limit_s = ACTOR_TURN_LIMIT_S
         self._observed_state = None   # source state of the last successful observe_app
         self._failing_checks = 0
         self._calls_seen = {}       # (tool, arguments) -> (source state, turn, short result)
