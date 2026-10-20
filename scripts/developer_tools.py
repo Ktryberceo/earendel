@@ -184,6 +184,12 @@ real compiler and test output after each step, and fixing what fails.
   request names must be implemented for real and must drive the program's actual
   output. A placeholder, a simpler computation under the requested name, or code
   whose result is ignored does not meet the request; the reviewer checks this.
+  "Learns from data" means parameters fitted on data, not a fixed formula.
+- Real input varies. Files a person gives you may have a header or not, column
+  names with different case, spaces, underscores or accents, extra columns, blank
+  lines and a final newline or not. Find the columns you need by meaning, accept
+  these variations, and when something essential is missing say clearly what you
+  found and what you expected.
 - Write a general solution, not one shaped around the tests. Tests verify the
   behavior you implemented by asserting observable state or output of the real
   application code; they do not define it.
@@ -484,6 +490,8 @@ class ToolLoopJob(DeveloperJob):
         files = [{'path': row['path'], 'bytes': row['bytes'],
                   **({'read_only': True} if self.support and row['path'] == self.support['path'] else {})}
                  for row in self.workspace.list_files()]
+        import developer_brief
+        language = developer_brief.request_language(self.contract['request'])
         parts = [f'<request>\n{self.contract["request"]}\n</request>',
                  f'<runtime>{self.contract["runtime"]}</runtime>\n<role>{self.contract["role"]}</role>']
         if self.brief:
@@ -507,6 +515,10 @@ class ToolLoopJob(DeveloperJob):
             parts.append('<skills>\n' + '\n'.join(f'- {name}: {text}' for name, text in skills) + '\n</skills>')
         parts.append('<files>\n' + json.dumps(files, ensure_ascii=False) + '\n</files>')
         parts.append(f'<mandatory_checks>{checks}</mandatory_checks>')
+        if language:
+            parts.append(f'<language>The person writes in {language}. Everything the program shows them '
+                         f'(labels, messages, errors, usage text, window titles) is in {language}, unless the '
+                         f'request fixes an exact output text. Your finish summary is in {language} too.</language>')
         parts.append('Start now: inspect what you need, implement the request with tests, '
                      'run the checks, and call finish when it is complete.')
         return [{'role': 'system', 'content': TOOL_INSTRUCTION},

@@ -237,5 +237,14 @@ class Clarification(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(turn_state['outcome'], 'risposta')
 
 
+
+class RequestLanguageTests(unittest.TestCase):
+    def test_italian_is_named_and_reaches_brief_and_actor(self):
+        import developer_brief
+        text = 'Mi fai uno script Python che prende una cartella di foto e le rinomina con la data?'
+        self.assertEqual(developer_brief.request_language(text), 'Italian')
+        self.assertIn('write every field of the brief in Italian', developer_brief.brief_messages(text, 'python')[1]['content'])
+        self.assertIsNone(developer_brief.request_language('ok'))
+
 if __name__ == '__main__':
     unittest.main()

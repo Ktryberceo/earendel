@@ -11,6 +11,7 @@ One local-model call with structured output, on the job's model. If it fails or 
 job continues from the request alone: the brief helps, it never blocks.
 """
 import json
+import re
 
 # Medium writes about 8-10 tokens/s (LEARNINGS 2026-10-16); a full brief is a few hundred
 # tokens, so 4 minutes is ample and still small next to a 20-40 minute project.
@@ -65,6 +66,11 @@ from, without losing anything the user asked for.
   only when the answer changes the result substantially and no reasonable default exists;
   otherwise false, with the default you will use. Prefer defaults: asking costs the user
   a round trip.
+- When the request names a technique or a behaviour (it learns from data, a neural network, it
+  predicts, it watches the screen, it keeps data across restarts), keep it as its own requirement
+  that says what the program must really do, and add an acceptance check that a simpler
+  shortcut would fail. For a program that learns: it fits its parameters on part of the data,
+  measures the error on data it did not see, and compares it with a naive guess.
 - Write the brief in the language of the request.
 </rules>
 
@@ -80,9 +86,29 @@ ENVIRONMENT = {
 }
 
 
+_WORDS = {
+    'Italian': {'che', 'il', 'la', 'di', 'per', 'con', 'una', 'un', 'mi', 'non', 'voglio', 'deve', 'gli',
+                'dei', 'delle', 'nella', 'sono', 'fammi', 'scrivi', 'serve', 'cartella', 'quando', 'anche'},
+    'English': {'the', 'and', 'with', 'that', 'for', 'should', 'must', 'write', 'want', 'need', 'from',
+                'each', 'when', 'into', 'which', 'file', 'make', 'build', 'this', 'every'},
+}
+
+
+def request_language(text):
+    """The language the person wrote in (2026-10-20: Heavy answered Italian requests in English
+    although the prompt said "the language of the request"; naming it is followed far better)."""
+    words = re.findall(r"[a-zàèéìòù]+", str(text).lower())
+    scores = {name: sum(word in vocabulary for word in words) for name, vocabulary in _WORDS.items()}
+    best = max(scores, key=scores.get)
+    return best if scores[best] >= 3 and scores[best] > 1.5 * min(scores.values()) else None
+
+
 def brief_messages(request, runtime):
     # Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
     environment = ENVIRONMENT.get(runtime, '')
+    language = request_language(request)
+    if language:
+        environment += f' The person writes in {language}: write every field of the brief in {language}.'
     return [{'role': 'system', 'content': BRIEF_INSTRUCTION},
             {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'
                                         + (f'\n<environment>{environment} Every default you choose must fit '
