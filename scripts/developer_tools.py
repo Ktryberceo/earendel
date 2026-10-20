@@ -466,7 +466,12 @@ class ToolLoopJob(DeveloperJob):
         required, optional = TOOL_ARGUMENTS[name]
         if not set(required) <= set(arguments) or not set(arguments) <= set(required) | set(optional):
             raise ValueError('arguments_mismatch')
-        if not all(isinstance(value, str) for value in arguments.values()):
+        if name == 'update_plan' and isinstance(arguments.get('steps'), str):
+            try:
+                arguments = {'steps': json.loads(arguments['steps'])}
+            except ValueError:
+                raise ValueError('invalid_arguments') from None
+        if not all(isinstance(value, str) for key, value in arguments.items() if key != 'steps'):
             raise ValueError('arguments_must_be_strings')
         return arguments
 
