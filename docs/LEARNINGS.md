@@ -53,6 +53,26 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-20 — The tool loop crippled the models it was measuring.** The actor ran with
+  `think=False`, `temperature 0` (the Qwen cards say: never greedy, it causes endless repetition),
+  a 64 KB view keeping only 2 exchanges in full, and no earlier reasoning sent back (Ollama's Qwen
+  renderers read it only from the assistant `thinking` field). Reading 33 runs turn by turn: 13 of
+  15 unfinished runs were exact repeat loops (one call up to 72 times, A→B→A edit toggles, no-op
+  edits answered `ok:true`); built Rust programs could not be run at all; head+tail excerpts hid
+  the assertion messages. Fixed in `developer_tools.py` (thinking on, Modelfile sampling, 64k
+  context, 6 exchanges, repeat breaker, `build/app` with stdin, failure-focused feedback, plan,
+  skills, reflection after 3 failing checks). First live requests afterwards (Heavy): a Rust log
+  analyzer and a Python bank-statement report both correct on real inputs checked by hand, 17 and
+  23 minutes. Lesson: audit the exact model request against the model card and read real turns
+  before measuring anything (96 hours were spent measuring the crippled loop).
+- **2026-10-20 — The 2 MB stream cap counted NDJSON envelopes, not output.** Each streamed token is
+  ~150-200 bytes, so 14k reasoning tokens raised `model_output_too_large` and discarded a 6-minute
+  turn. The tool loop now streams with a 48 MB cap (num_predict bounds the real size), and a turn
+  whose reasoning hits the token cap is followed by one turn without thinking.
+- **2026-10-20 — No sockets inside the check sandbox.** `node_test`, `python_test` and `run_command`
+  get EPERM even for 127.0.0.1 port 0; only the preview path leases ports. Server code must be
+  tested through pure handler functions; the skill `node-http-server` says so.
+
 - **2026-10-19 — The 4 reviewer false accepts of the Medium baseline share one cause: nobody ran
   the delivered program independently of the model that wrote it.** Evidence (primary checkout):
   `output/bench/2026-10-19/<task>-qwen3.8_27b-q4_K_M-tool/` for hw-cobs-rust, hw-modbus-rtu-rust, sw-kv-http-node,
