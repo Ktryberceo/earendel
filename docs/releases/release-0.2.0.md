@@ -45,7 +45,7 @@ New requests, written as a person would, run through the app's developer job on 
 | Node URL shortener | first attempt correct by hand; later attempt crashed on redirect (fixed host-side: servers are now testable) |
 | Rust window app, screen colours with a Kohonen map | improves each attempt; not yet right (count unstable) |
 
-Not done: the native-chat test with five unseen requests; the sealed human test gate.
+Not done: the sealed human test gate.
 
 ## Native chat test (0.2.2, Arc Heavy, founder at the Mac, 2026-10-20)
 
