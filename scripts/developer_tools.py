@@ -897,7 +897,10 @@ class ToolLoopJob(DeveloperJob):
         report = await acc.check(self.workspace, spec, self.cancel)
         fingerprint = acc.source_fingerprint(self.source_snapshot())
         failures = list(report['examples'])
-        waived = bool(report['disagreements']) and fingerprint in self._acceptance_waived
+        # The oracle is a second reading of the request, written by a model, and it can be wrong:
+        # in the 0.2.4 native test it blocked a correct log analyser three times until the job ran
+        # out of turns. Its disagreements block one finish per job; after that they are information.
+        waived = bool(report['disagreements']) and bool(self._acceptance_waived)
         if report['disagreements'] and not waived:
             failures += report['disagreements']
             self._acceptance_waived.add(fingerprint)
