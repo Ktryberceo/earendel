@@ -203,7 +203,8 @@ def _closest_fragment(text, old, context=1):
         ratio = difflib.SequenceMatcher(None, '\n'.join(lines[start:start + size]), '\n'.join(want)).quick_ratio()
         if ratio > best:
             best, where = ratio, start
-    if best < 0.5:
+    found = '\n'.join(lines[where:where + size])
+    if difflib.SequenceMatcher(None, found, '\n'.join(want)).ratio() < 0.6:
         return ''
     return '\n'.join(lines[max(0, where - context):where + size + context])[:3000]
 
