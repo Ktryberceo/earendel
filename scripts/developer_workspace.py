@@ -563,7 +563,8 @@ class Workspace:
             if had_leases:
                 self._probe_cache.clear()
 
-    def _policy(self, private, loopback=False, gui=False, compiler=False, children=False, writes='workspace'):
+    def _policy(self, private, loopback=False, gui=False, compiler=False, children=False, writes='workspace',
+                screen_capture=False):
         reads = ['/System/Library', '/usr/lib', '/usr/bin', '/usr/share', '/usr/libexec',
                  '/Library/Developer', '/Library/Fonts', '/Library/Frameworks',
                  '/Applications/Xcode.app', '/opt/homebrew/Cellar', '/opt/homebrew/opt',
@@ -581,6 +582,7 @@ class Workspace:
                  '(allow sysctl-read)', '(allow file-read-metadata)', '(allow file-read* ' + ' '.join('(subpath ' + _quote(path) + ')' for path in reads) +
                  ' (literal "/") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))',
                  ('(allow file-write* (subpath ' + _quote(self.root) + ') (literal "/dev/null"))' if writes == 'workspace' else
+                  '(allow file-write* (subpath ' + _quote(private) + ') (literal "/dev/null"))' if writes == 'private' else
                   '(allow file-write* (subpath ' + _quote(self.root / 'build') + ') (subpath ' + _quote(private) + ') (literal "/dev/null"))'),
                  '(deny file-write* (subpath ' + _quote(self.root / '.earendel') + '))',
                  '(deny file-read* (subpath ' + _quote(self.root / '.earendel/data') + '))',
@@ -596,13 +598,16 @@ class Workspace:
             services = ['com.apple.windowserver.active', 'com.apple.windowserver', 'com.apple.cfprefsd.daemon',
                         'com.apple.cfprefsd.agent', 'com.apple.FontObjectsServer', 'com.apple.fonts',
                         'com.apple.coreservices.launchservicesd', 'com.apple.CARenderServer',
-                        'com.apple.windowmanager.server', 'com.apple.tccd.system',
-                        # Screen capture (the SDK's capture_screen): bisected 2026-10-20 on macOS 27
-                        # as the minimum with IOSurface below. Still gated by the user's Screen
-                        # Recording permission; network and writes stay denied.
-                        'com.apple.replayd']
+                        'com.apple.windowmanager.server', 'com.apple.tccd.system']
+            if screen_capture:
+                # Only for observe_app, so the developer can try an app that watches the screen
+                # (the SDK's capture_screen). Bisected 2026-10-20 on macOS 27 as the minimum.
+                # macOS does not ask again: the sandboxed child inherits the Screen Recording
+                # grant of the responsible host app. Network stays denied and writes are limited
+                # to the run's private directory, so captured pixels can only reach the probe log.
+                services.append('com.apple.replayd')
+                lines.append('(allow iokit-open (iokit-user-client-class "IOSurfaceRootUserClient"))')
             lines.append('(allow mach-lookup ' + ' '.join('(global-name ' + _quote(s) + ')' for s in services) + ')')
-            lines.append('(allow iokit-open (iokit-user-client-class "IOSurfaceRootUserClient"))')
             # Own AX server registration lets the host inspect this app. Cross-process
             # AX lookups remain denied, even when host responsibility conveys TCC trust.
             lines.extend(['(allow mach-register (local-name "com.apple.axserver"))', '(deny appleevent-send)'])
@@ -1113,12 +1118,23 @@ class Workspace:
             step = private / 'observe'
             step.mkdir()
             log = step / 'probe.jsonl'
-            result = await self._execute(commands[0], self._policy(step, False, True), step, seconds + 15,
+            result = await self._execute(commands[0], self._policy(step, False, True, writes='private',
+                                         screen_capture=True), step, seconds + 15,
                                          cancel_event, probe_env={'EARENDEL_PROBE': str(log),
                                          'EARENDEL_PROBE_SECONDS': str(seconds), 'EARENDEL_PROBE_KEYS': keys})
-            frames = []
-            if log.is_file() and not log.is_symlink():
-                for line in log.read_bytes()[:4 * 1024 * 1024].decode('utf-8', 'replace').splitlines():
+            frames, raw = [], b''
+            try:
+                descriptor = os.open(log, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                descriptor = None
+            if descriptor is not None:
+                try:
+                    if stat.S_ISREG(os.fstat(descriptor).st_mode):
+                        raw = os.read(descriptor, 4 * 1024 * 1024)
+                finally:
+                    os.close(descriptor)
+            if raw:
+                for line in raw.decode('utf-8', 'replace').splitlines():
                     try:
                         frame = json.loads(line)
                     except ValueError:
@@ -1128,11 +1144,15 @@ class Workspace:
             if {row['path']: row['sha256'] for row in self._sources()} != before:
                 self._invalidate_artifacts()
                 return {**base, 'reason': 'sources_changed'}
+            for relative in list(self._verified):
+                self._check_artifact(relative)
             return {'ok': bool(frames), 'frames': frames, 'exit_code': result.get('exit_code'),
                     'timed_out': bool(result.get('timed_out')), 'stderr': str(result.get('stderr') or '')[-2000:],
                     **({} if frames else {'reason': 'no_frames'})}
         except WorkspaceError as exc:
             return {**base, 'reason': str(exc)}
+        except OSError:
+            return {**base, 'reason': 'workspace_io_error'}
         finally:
             shutil.rmtree(private, ignore_errors=True)
             with self._lock:
