@@ -347,6 +347,26 @@ class FileSafety(unittest.TestCase):
             self.workspace._lease_cancel = None
 
 
+class StrayOutputs(unittest.TestCase):
+    def test_nested_build_is_removed_and_the_listing_stays_strict(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'project'
+            workspace = Workspace(root)
+            workspace.write_file('tests/main.test.js', 'test')
+            (root / 'tests' / 'build' / 'x').mkdir(parents=True)
+            (root / 'tests' / 'build' / 'x' / 'data.json').write_text('{}')
+            with self.assertRaises(WorkspaceError):
+                workspace.list_files()
+            outside = Path(temp) / 'outside'
+            outside.mkdir()
+            (root / 'src').mkdir()
+            (root / 'src' / 'build').symlink_to(outside, target_is_directory=True)
+            self.assertEqual(workspace.remove_stray_outputs(), ['tests/build'])
+            self.assertTrue(outside.is_dir())  # a symlink is never followed or removed
+            (root / 'src' / 'build').unlink()
+            self.assertEqual([r['path'] for r in workspace.list_files()], ['tests/main.test.js'])
+
+
 class ClosedAdmission(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='earendel-workspace-test-')

@@ -492,6 +492,8 @@ class ToolLoopJob(DeveloperJob):
         clean = lambda text: str(text or '').replace(root, '')
         feedback = {'profile': check['profile'], 'path': check['path'], 'ok': bool(result.get('ok')),
                     'exit_code': result.get('exit_code'), 'timed_out': bool(result.get('timed_out'))}
+        if result.get('host_note'):
+            feedback['host_note'] = result['host_note']
         if result.get('reason'):
             feedback['reason'] = result['reason']
             if result['reason'] in ('no_test_summary', 'no_tests_executed', 'tests_failed_despite_exit_0'):
@@ -515,8 +517,20 @@ class ToolLoopJob(DeveloperJob):
                                   'calls exited the process (std::process::exit, abort, a panic outside a test).')
         return feedback
 
+    def stray_note(self):
+        remove = getattr(self.workspace, 'remove_stray_outputs', None)
+        removed = remove() if remove else []
+        if removed:
+            self.history.append({'phase': 'stray_outputs_removed', 'paths': removed})
+            return (f'The host removed {", ".join(removed)}: tests and programs may write only under '
+                    'build/ at the project root (for example build/test-data/).')
+        return None
+
     async def run_one_check(self, check, turn, origin):
         result = guard_test_result(check['profile'], await self.check(check, self.remaining()))
+        note = self.stray_note()
+        if note:
+            result = {**result, 'host_note': note}
         row = {'profile': check['profile'], 'path': check['path'], **result}
         self.history.append({'step': turn, 'phase': 'check', 'origin': origin,
                              **{key: value for key, value in row.items() if key != 'artifacts'}})
@@ -672,6 +686,9 @@ class ToolLoopJob(DeveloperJob):
         root = str(self.workspace.root).rstrip('/') + '/'
         feedback = {'ok': bool(result.get('ok')), 'exit_code': result.get('exit_code'),
                     'timed_out': bool(result.get('timed_out'))}
+        note = self.stray_note()
+        if note:
+            feedback['host_note'] = note
         for key in ('reason', 'commands'):
             if result.get(key):
                 feedback[key] = result[key]

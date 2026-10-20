@@ -369,9 +369,7 @@ class Workspace:
             for name in list(dirs):
                 if (base / name).is_symlink():
                     raise WorkspaceError('unsafe_path')
-                if name == '__pycache__' or name == 'build':
-                    # A nested build/ is output of the project's own tests or programs, never source
-                    # (2026-10-20: tests/build/ from a node test killed the job on the next listing).
+                if name == '__pycache__':
                     dirs.remove(name)
                     continue
                 self._parts((base / name).relative_to(self.root).as_posix())
@@ -389,6 +387,25 @@ class Workspace:
                 rows.append({'path': relative, 'bytes': len(payload), 'sha256': _digest(payload),
                              'kind': 'source', 'executable': False})
         return sorted(rows, key=lambda row: row['path'])
+
+    def remove_stray_outputs(self):
+        """Delete build/ directories a project's own tests or programs created below the root
+        (2026-10-20: tests/build/ from a node test made every later listing fail). The listing
+        stays fail-closed; only real directories inside the root named build are removed."""
+        removed = []
+        with self._lock:
+            for directory, dirs, _ in os.walk(self.root, followlinks=False):
+                base = Path(directory)
+                if base == self.root:
+                    dirs[:] = [d for d in dirs if d not in ('.earendel', '.earendel-tmp', 'build')]
+                    continue
+                for name in list(dirs):
+                    path = base / name
+                    if name == 'build' and not path.is_symlink() and path.resolve().is_relative_to(self.root.resolve()):
+                        shutil.rmtree(path)
+                        dirs.remove(name)
+                        removed.append(path.relative_to(self.root).as_posix())
+        return removed
 
     def list_files(self):
         with self._lock:
