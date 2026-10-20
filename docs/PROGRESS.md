@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-20 — Svolta: il ciclo di Arc frenava i modelli (Claude, sessione principale)
+
+- Causa letta nelle tracce: ragionamento spento, temperatura 0, memoria di 2 scambi, nessun freno ai cicli ripetuti, programma mai eseguibile, errori dei test nascosti.
+- Corretto in `developer_tools.py`: ragionamento acceso, campionamento del modello, contesto 64k, blocco ripetizioni, `build/app` con input, piano, skill (8), riflessione, `observe_app` per vedere la finestra.
+- Host: canale da 48 MB per il ragionamento, stop chiaro se manca uno strumento, pulizia di `build/` annidate, cattura schermo nella sandbox (replayd + IOSurface).
+- Prova con richieste nuove usate a mano (Heavy): log web Rust, estratti conto Python, rete neurale XOR/cerchio, du in Rust giusti; accorciatore di link in Node rotto (server mai avviato nei test).
+- Prossimo: unire revisore (`ai/m1-9-review-loop-breakers`) e porte di test (`ai/m1-9-test-ports`), poi 5 richieste nuove dalla chat dell'app.
+
 ## 2026-10-19 — M1.9: causa dei 4 falsi accept della serie Medium (Claude)
 
 - Causa comune: il programma consegnato non veniva mai eseguito indipendentemente dal modello che lo ha scritto (solo i suoi test, lettura statica del revisore).
