@@ -760,6 +760,13 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         navigationFailures = 0
     }
 
+    // macOS may end the page's web process under memory pressure (a large model loaded); the
+    // window then stays blank (founder test 2026-10-20). Reload the page instead.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView else { return }
+        webView.reload()
+    }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         guard webView === self.webView else { return }
         recover(from: error)

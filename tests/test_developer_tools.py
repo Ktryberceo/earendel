@@ -360,6 +360,21 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result['ok'], result['reason']), (False, 'internal_error'))
         self.assertEqual(result['history'][-2]['type'], 'KeyError')
 
+    def test_turn_limit_follows_the_measured_speed(self):
+        self.assertEqual(tools.turn_limit_for(None), tools.ACTOR_TURN_LIMIT_S)
+        self.assertLess(tools.turn_limit_for(40), 700)            # fast model: about 10 minutes at most
+        self.assertEqual(tools.turn_limit_for(8), tools.ACTOR_TURN_LIMIT_S)
+        self.assertEqual(tools.turn_limit_for(1000), tools.ACTOR_TURN_FLOOR_S)
+
+    async def test_a_turn_past_its_limit_is_followed_by_an_act_now_turn(self):
+        def slow(messages):
+            raise TimeoutError('local_model_timeout')
+        job, result, workspace, chat, _ = await self.run_job([
+            slow, turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('finish', summary='Empty program.'))])
+        self.assertTrue(result['ok'], result.get('reason'))
+        self.assertIs(chat.options[1]['think'], False)
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')

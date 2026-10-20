@@ -84,6 +84,32 @@ fn sample_size(display_width: usize, display_height: usize, max_width: usize, ma
     (((display_width as f64 * scale).round() as usize).max(1), ((display_height as f64 * scale).round() as usize).max(1))
 }
 
+/// The Mac's local date and time (time zone and daylight saving applied). The standard library
+/// only knows UTC; a clock built on SystemTime alone shows the wrong hour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalTime { pub year: i32, pub month: u32, pub day: u32, pub hour: u32, pub minute: u32, pub second: u32, pub weekday: u32 }
+
+#[repr(C)]
+struct Tm { tm_sec: i32, tm_min: i32, tm_hour: i32, tm_mday: i32, tm_mon: i32, tm_year: i32, tm_wday: i32,
+            tm_yday: i32, tm_isdst: i32, tm_gmtoff: i64, tm_zone: *const i8 }
+
+extern "C" {
+    fn time(out: *mut i64) -> i64;
+    fn localtime_r(clock: *const i64, result: *mut Tm) -> *mut Tm;
+}
+
+/// Current local time; weekday 0 = Sunday. Cheap: call it from tick or render.
+pub fn local_time() -> LocalTime {
+    let mut tm = Tm { tm_sec: 0, tm_min: 0, tm_hour: 0, tm_mday: 1, tm_mon: 0, tm_year: 70, tm_wday: 4,
+                      tm_yday: 0, tm_isdst: 0, tm_gmtoff: 0, tm_zone: std::ptr::null() };
+    unsafe {
+        let now = time(std::ptr::null_mut());
+        localtime_r(&now, &mut tm);
+    }
+    LocalTime { year: tm.tm_year + 1900, month: tm.tm_mon as u32 + 1, day: tm.tm_mday as u32, hour: tm.tm_hour as u32,
+                minute: tm.tm_min as u32, second: tm.tm_sec as u32, weekday: tm.tm_wday as u32 }
+}
+
 /// Captures the main display, downscaled to at most max_width x max_height (each 1..=1024).
 /// Costs several milliseconds: call it from tick a few times per second, not every frame.
 /// Without macOS Screen Recording permission it asks once and returns Err.
@@ -511,6 +537,13 @@ pub fn run(title: &str, width: f64, height: f64, application: impl Application +
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn local_time_is_a_plausible_local_clock() {
+        let t = super::local_time();
+        assert!(t.year >= 2024 && (1..=12).contains(&t.month) && (1..=31).contains(&t.day));
+        assert!(t.hour < 24 && t.minute < 60 && t.second < 61 && t.weekday < 7);
+    }
+
     use super::*;
     #[test] fn arm64_geometry_layout() { assert_eq!(std::mem::size_of::<Rect>(), 32); assert_eq!(std::mem::align_of::<Rect>(), 8); }
     #[test] fn known_physical_keys() { assert_eq!(key_for_code(0x7e), Some(Key::Up)); assert_eq!(key_for_code(0x0d), Some(Key::W)); assert_eq!(key_for_code(0xffff), None); }

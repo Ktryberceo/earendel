@@ -1290,6 +1290,8 @@ rect(x:f64,y:f64,width:f64,height:f64,Color),
 text(x:f64,y:f64,size:f64,value:&str,Color). Color::rgb(f64,f64,f64),
 Color::rgba(f64,f64,f64,f64), components 0..1.
 Key enum Up,Down,Left,Right,W,A,S,D,Space,R,Escape (PartialEq,Clone,Copy).
+earendel_macos::local_time()->LocalTime{year:i32,month,day,hour,minute,second,weekday:u32}
+is the Mac's local time (time zone applied); SystemTime alone is UTC.
 earendel_macos::run(title:&str,width:f64,height:f64,state:impl Application+'static)
 ->Result<(),String>. Timer ~60Hz; window resizable; Escape/close ends the loop.
 Screen reading (main display, needs macOS Screen Recording permission):

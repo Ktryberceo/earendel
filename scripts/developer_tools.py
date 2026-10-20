@@ -37,6 +37,15 @@ STREAM_LIMIT_BYTES = 48 * 1024 * 1024
 # A reasoning turn on the dense Medium model runs at ~8-10 tokens/s: ACTOR_OUTPUT_TOKENS at
 # 8 tokens/s is the longest legitimate turn (2026-10-20: a 16-minute first turn was cut).
 ACTOR_TURN_LIMIT_S = ACTOR_OUTPUT_TOKENS // 8 + 120
+# After the first turn the limit follows the speed this model actually shows here, so a fast
+# model cannot spend 15 minutes in one runaway turn (2026-10-20, Heavy at 18-40 tokens/s).
+ACTOR_TURN_FLOOR_S = 300
+
+
+def turn_limit_for(tokens_per_second):
+    if not tokens_per_second or tokens_per_second <= 0:
+        return ACTOR_TURN_LIMIT_S
+    return int(max(ACTOR_TURN_FLOOR_S, min(ACTOR_TURN_LIMIT_S, ACTOR_OUTPUT_TOKENS / tokens_per_second * 1.25 + 90)))
 TOOL_CONTEXT_BYTES = 144 * 1024
 ELIDE_TARGET = 0.6
 KEEP_RECENT_EXCHANGES = 6
@@ -174,6 +183,11 @@ real compiler and test output after each step, and fixing what fails.
    request gives, and compare its output with the expected output character by
    character. Your own tests encode your reading of the request; the examples are
    the user's. A mismatch means the program is wrong, whatever the tests say.
+   When the program reads files the person already has, also run it on one sample
+   written the way such files really look, not the way you assumed: a header worded
+   differently from your guess (other case, accents, units such as (€) or (°C),
+   underscores), a ; separator, decimal commas, a blank last line. It must still work.
+   When it shows the time of day, it shows the Mac's local time, not UTC.
 6. Make at most a few tool calls per turn and wait for their results before you
    decide the next step. Never repeat a call whose result you already have: if
    something failed, change the code or the approach first.
@@ -1020,6 +1034,16 @@ class ToolLoopJob(DeveloperJob):
                 live_token = LIVE.set(self.live_sink) if self.live_sink else None
                 try:
                     reply, metrics = await self.generation(generator, view)
+                except TimeoutError as error:
+                    if str(error) != 'local_model_timeout':
+                        raise
+                    # One turn ran past its limit: keep the job, act without reasoning next.
+                    self.history.append({'step': turn, 'phase': 'turn', 'ok': False, 'reason': 'turn_timeout',
+                                         'limit_s': self.generation_limit_s})
+                    self._act_now = True
+                    self.host_note('Your previous turn took too long and was stopped before any tool call. '
+                                   'Act now: make the single most useful tool call for the next step.')
+                    continue
                 except ValueError as error:
                     if str(error) in ('project_context_too_large', 'host_support_changed'):
                         raise
@@ -1032,6 +1056,10 @@ class ToolLoopJob(DeveloperJob):
                     if live_token is not None:
                         LIVE.reset(live_token)
                 self._act_now = False
+                if metrics.get('eval_count') and metrics.get('eval_duration'):
+                    speed = metrics['eval_count'] / (metrics['eval_duration'] / 1e9)
+                    self._speeds = (getattr(self, '_speeds', []) + [speed])[-5:]
+                    self.generation_limit_s = turn_limit_for(min(self._speeds))
                 calls = reply['tool_calls']
                 truncated = reply.get('done_reason') == 'length'
                 self.history.append({'step': turn, 'phase': 'turn', 'ok': not truncated, 'metrics': metrics,
