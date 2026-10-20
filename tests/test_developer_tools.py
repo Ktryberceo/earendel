@@ -375,6 +375,14 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['ok'], result.get('reason'))
         self.assertIs(chat.options[1]['think'], False)
 
+    async def test_a_history_placeholder_is_never_written_as_content(self):
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.rs', content='[10264 bytes elided]')),
+            turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('finish', summary='Empty program.'))])
+        self.assertEqual(tool_results(chat.seen[1])[-1]['reason'], 'placeholder_content')
+        self.assertEqual(workspace.files['main.rs'], 'fn main() {}\n')
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')

@@ -308,6 +308,9 @@ def _step_text(name, arguments, result):
     return f'{ok} {what}' + (f' ({detail})' if detail else '')
 
 
+_ELIDED = re.compile(r'\[\d+ bytes elided\]')
+
+
 def _skills():
     try:
         import developer_skills
@@ -729,6 +732,13 @@ class ToolLoopJob(DeveloperJob):
             return {'ok': True, 'path': path, 'sha256': paths[path]['sha256'],
                     'content': _excerpt(text, READ_LIMIT_BYTES),
                     **({'truncated': True} if len(text.encode()) > READ_LIMIT_BYTES else {})}, None
+        if name in ('write_file', 'apply_edit') and _ELIDED.search(arguments.get('content') or arguments.get('new') or ''):
+            # 2026-10-20 native test: the model copied the history placeholder "[10264 bytes elided]"
+            # into a source file. Shortened history is never content.
+            return {'ok': False, 'reason': 'placeholder_content', 'path': arguments.get('path'),
+                    'detail': 'The text "[N bytes elided]" only marks an earlier call that was shortened '
+                              'in your history; it is not file content. Read the file with read_file and '
+                              'write the real, complete content.'}, None
         if name == 'write_file':
             path, content = arguments['path'], arguments['content']
             before = paths.get(path, {}).get('sha256')
