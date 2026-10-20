@@ -28,6 +28,7 @@ TURN_OUTPUT_TOKENS = 8192
 ACTOR_THINK = True
 ACTOR_OUTPUT_TOKENS = 16384
 ACTOR_NUM_CTX = 65536
+STREAM_LIMIT_BYTES = 48 * 1024 * 1024
 TOOL_CONTEXT_BYTES = 144 * 1024
 ELIDE_TARGET = 0.6
 KEEP_RECENT_EXCHANGES = 6
@@ -314,7 +315,9 @@ async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schem
                     raise ValueError('invalid_upstream_response')
                 key, value = line.split(':', 1)
                 headers[key.lower().strip()] = value.strip()
-            async for chunk in _read_http_body(reader, headers):
+            # A streamed token costs ~150-200 bytes of NDJSON: 16k reasoning tokens exceeded the
+            # 2 MB plan limit and lost a whole turn (2026-10-20). num_predict bounds the real size.
+            async for chunk in _read_http_body(reader, headers, limit=STREAM_LIMIT_BYTES):
                 pending.extend(chunk)
                 while (newline := pending.find(b'\n')) >= 0:
                     raw = bytes(pending[:newline])
@@ -373,7 +376,7 @@ class ToolLoopJob(DeveloperJob):
         self._exchanges = []        # [(message, elided_message)] per actor turn
         self._elided, self._dropped = set(), 0
         self.finish_attempts, self.tool_counts = 0, {}
-        self.plan = []
+        self.plan, self._act_now = [], False
         self._failing_checks = 0
         self._calls_seen = {}       # (tool, arguments) -> (source state, turn, short result)
         self._states_seen = {}      # source state -> first turn it existed
@@ -812,8 +815,8 @@ class ToolLoopJob(DeveloperJob):
                     return stopped
             self.messages = self.opening()
             generator = lambda model, messages, timeout: self.chat(
-                model, messages, TOOLS, timeout=timeout, think=ACTOR_THINK, num_predict=ACTOR_OUTPUT_TOKENS,
-                num_ctx=ACTOR_NUM_CTX, model_sampling=True)
+                model, messages, TOOLS, timeout=timeout, think=ACTOR_THINK and not self._act_now,
+                num_predict=ACTOR_OUTPUT_TOKENS, num_ctx=ACTOR_NUM_CTX, model_sampling=True)
             no_tool_streak = 0
             for turn in range(1, self.max_turns + 1):
                 self.remaining()
@@ -830,6 +833,7 @@ class ToolLoopJob(DeveloperJob):
                     self.host_note(f'Your previous turn failed on the host ({error}). Make smaller tool calls: '
                                    'keep each write_file under about 400 lines and prefer apply_edit.')
                     continue
+                self._act_now = False
                 calls = reply['tool_calls']
                 truncated = reply.get('done_reason') == 'length'
                 self.history.append({'step': turn, 'phase': 'turn', 'ok': not truncated, 'metrics': metrics,
@@ -839,8 +843,15 @@ class ToolLoopJob(DeveloperJob):
                     text = _excerpt(reply['content'], 512)
                     self.add_exchange([({'role': 'assistant', 'content': text},
                                         {'role': 'assistant', 'content': text[:160]})])
-                    self.host_note(f'Your previous turn hit the {TURN_OUTPUT_TOKENS}-token output limit and was '
-                                   'cut off, so none of its tool calls ran. Write smaller files or use apply_edit.')
+                    if not calls and not reply['content'].strip():
+                        # Reasoning ran to the cap without acting: the next turn acts without thinking.
+                        self._act_now = True
+                        self.host_note('Your reasoning reached the output limit before any tool call. Act '
+                                       'now: make the single most useful tool call for the next step.')
+                    else:
+                        self.host_note(f'Your previous turn hit the {ACTOR_OUTPUT_TOKENS}-token output limit '
+                                       'and was cut off, so none of its tool calls ran. Write smaller files '
+                                       'or use apply_edit.')
                     continue
                 if not calls:
                     no_tool_streak += 1

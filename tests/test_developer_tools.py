@@ -299,6 +299,14 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('reflect', tool_results(chat.seen[5])[-1])
         self.assertIn('reflect', tool_results(chat.seen[7])[-1])
 
+    async def test_reasoning_cut_by_the_cap_is_followed_by_an_act_now_turn(self):
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(done_reason='length'),
+            turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('finish', summary='Empty program.'))])
+        self.assertEqual([o['think'] for o in chat.options[:3]], [True, False, True])
+        self.assertIn('Act now', json.dumps(chat.seen[1]))
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')

@@ -609,9 +609,9 @@ def rust_error_summary(feedback, workspace_root=None, max_bytes=RUST_ERROR_SUMMA
     return summary
 
 
-async def _read_http_body(reader, headers):
+async def _read_http_body(reader, headers, limit=2 * MAX_PLAN_BYTES):
     """Yield bounded decoded HTTP body fragments, without buffering a full response."""
-    limit, total = 2 * MAX_PLAN_BYTES, 0
+    total = 0
     transfer = headers.get('transfer-encoding', '').lower()
     if transfer and transfer != 'chunked':
         raise ValueError('invalid_upstream_response')
