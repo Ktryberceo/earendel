@@ -205,6 +205,13 @@ def _failure_focus(text):
     return _excerpt(focused, FAILURE_FOCUS_BYTES)
 
 
+def _host_problem(reason):
+    """A check failure caused by this Mac's setup, not by the project's code."""
+    reason = str(reason or '')
+    return (reason.endswith('_requires_isolation_none') or reason.startswith('missing_')
+            or reason in ('sandbox_unavailable', 'sandbox_probe_failed', 'project_prerequisite_missing'))
+
+
 def _skills():
     try:
         import developer_skills
@@ -549,6 +556,8 @@ class ToolLoopJob(DeveloperJob):
         self._states_seen.setdefault(state, turn)
         self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
         result, final = await self.call_tool(name, arguments, turn)
+        if result is None:
+            result = {'ok': False, 'reason': final.get('reason'), 'detail': final.get('detail')}
         after = self.source_state()
         short = json.dumps({k: result[k] for k in ('ok', 'reason', 'exit_code') if k in result})
         self._calls_seen[key] = (after, turn, short)
@@ -724,6 +733,14 @@ class ToolLoopJob(DeveloperJob):
             seen.add(identity)
             self.progress_event(checks_started=self._progress['checks_started'] + 1)
             self.feedback.append(await self.run_one_check(check, turn, 'finish'))
+        failing = [row for row in self.feedback if not row.get('ok')]
+        if failing and all(_host_problem(row.get('reason')) for row in failing):
+            # The model cannot fix the Mac (2026-10-20: 43 finish calls on an old Node): stop clearly.
+            reason = failing[0]['reason']
+            self.history.append({'step': turn, 'phase': 'failure', 'ok': False, 'reason': 'host_prerequisite',
+                                 'detail': reason})
+            return None, {'ok': False, 'reason': 'host_prerequisite', 'detail': reason, 'history': self.history,
+                          'review_status': self.review_status, 'model_review': self.review_report}
         if not all(row.get('ok') for row in self.feedback):
             return {'ok': False, 'verified': False, 'stage': 'mandatory_checks',
                     'checks': [self.check_feedback(row, row) for row in self.feedback]}, None

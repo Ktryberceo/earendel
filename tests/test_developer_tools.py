@@ -307,6 +307,16 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([o['think'] for o in chat.options[:3]], [True, False, True])
         self.assertIn('Act now', json.dumps(chat.seen[1]))
 
+    async def test_a_missing_host_prerequisite_stops_the_job_at_once(self):
+        workspace = MemoryWorkspace()
+        workspace.results['rust_test'] = {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
+                                          'reason': 'missing_rustc'}
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('finish', summary='Empty program.')),
+            turn(call('finish', summary='Again.'))], workspace=workspace)
+        self.assertEqual((result['ok'], result['reason'], result['finish_attempts']), (False, 'host_prerequisite', 1))
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')
