@@ -1090,7 +1090,24 @@ class Workspace:
             return [[str(build / 'app')]], []
         raise WorkspaceError('unknown_profile')
 
-    async def observe_app(self, seconds, keys='', cancel_event=None):
+    @staticmethod
+    def _screen_pattern_tool():
+        """The host's screen fixture (developer-support/screen_pattern.swift), compiled once."""
+        source = Path(__file__).resolve().parent / 'developer-support' / 'screen_pattern.swift'
+        swiftc = shutil.which('swiftc') or ('/usr/bin/swiftc' if Path('/usr/bin/swiftc').exists() else None)
+        if not source.is_file() or not swiftc:
+            raise WorkspaceError('screen_pattern_unavailable')
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+        cache = Path.home() / 'Library' / 'Caches' / 'Earendel'
+        binary = cache / ('screen_pattern-' + digest)
+        if not binary.is_file():
+            cache.mkdir(parents=True, exist_ok=True)
+            built = subprocess.run([swiftc, '-O', str(source), '-o', str(binary)], capture_output=True, timeout=300)
+            if built.returncode != 0 or not binary.is_file():
+                raise WorkspaceError('screen_pattern_unavailable')
+        return binary
+
+    async def observe_app(self, seconds, keys='', cancel_event=None, screen='', screen_after=''):
         """Run the built window app on the real screen for `seconds` with the SDK probe, which
         records what every frame draws (texts, rectangles) and delivers `keys` at given times.
         Returns the recorded frames so the developer can see its own window (2026-10-20: an app
@@ -1100,6 +1117,12 @@ class Workspace:
             return {**base, 'reason': 'invalid_seconds'}
         if not isinstance(keys, str) or not re.fullmatch(r'(|[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?(,[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?){0,9})', keys):
             return {**base, 'reason': 'invalid_keys'}
+        colors = r'[0-9A-Fa-f]{6}(,[0-9A-Fa-f]{6}){0,11}'
+        if not isinstance(screen, str) or not re.fullmatch('(|' + colors + ')', screen):
+            return {**base, 'reason': 'invalid_screen'}
+        if (not isinstance(screen_after, str) or not re.fullmatch(r'(|\d{1,2}(\.\d)?:' + colors + ')', screen_after)
+                or (screen_after and not screen)):
+            return {**base, 'reason': 'invalid_screen_after'}
         if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
             return {**base, 'reason': 'sandbox_unavailable'}
         with self._lock:
@@ -1118,10 +1141,26 @@ class Workspace:
             step = private / 'observe'
             step.mkdir()
             log = step / 'probe.jsonl'
-            result = await self._execute(commands[0], self._policy(step, False, True, writes='private',
-                                         screen_capture=True), step, seconds + 15,
-                                         cancel_event, probe_env={'EARENDEL_PROBE': str(log),
-                                         'EARENDEL_PROBE_SECONDS': str(seconds), 'EARENDEL_PROBE_KEYS': keys})
+            fixture = None
+            if screen:
+                argv = [str(self._screen_pattern_tool()), str(seconds + 4), screen]
+                if screen_after:
+                    at, after = screen_after.split(':', 1)
+                    argv += [str(float(at) + 1.5), after]
+                fixture = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                await asyncio.sleep(1.5)
+            try:
+                    result = await self._execute(commands[0], self._policy(step, False, True, writes='private',
+                                             screen_capture=True), step, seconds + 15,
+                                             cancel_event, probe_env={'EARENDEL_PROBE': str(log),
+                                             'EARENDEL_PROBE_SECONDS': str(seconds), 'EARENDEL_PROBE_KEYS': keys})
+            finally:
+                if fixture is not None:
+                    fixture.terminate()
+                    try:
+                        fixture.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        fixture.kill()
             frames, raw = [], b''
             try:
                 descriptor = os.open(log, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)

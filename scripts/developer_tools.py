@@ -75,7 +75,12 @@ TOOLS = [
               'window shows is right and changes when it should.',
               {'seconds': {'type': 'string', 'description': 'How long to run, 2 to 20 (default 6).'},
                'keys': {'type': 'string', 'description': 'Keys to press with the second, e.g. R@3 or '
-                        'Space@2,R@4.5 (optional).'}}, []),
+                        'Space@2,R@4.5 (optional).'},
+               'screen': {'type': 'string', 'description': 'For an app that reads the screen: cover the '
+                          'screen with equal vertical stripes of these flat colors while it runs, so you '
+                          'know what it should see, e.g. FF0000,00FF00,0000FF (optional).'},
+               'screen_after': {'type': 'string', 'description': 'Change the stripes at a second, e.g. '
+                                '5:FFFF00,000000 (optional, needs screen).'}}, []),
     _function('update_plan', 'Write or update your plan: the ordered steps to complete the request, each '
               'with a status. Use it at the start and whenever a step is done or the plan changes.',
               {'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {
@@ -99,7 +104,7 @@ TOOL_ARGUMENTS = {
     'run_check': (('profile',), ('path',)),
     'run_command': (('command',), ('stdin',)),
     'install_package': (('name',), ('ecosystem',)),
-    'observe_app': ((), ('seconds', 'keys')),
+    'observe_app': ((), ('seconds', 'keys', 'screen', 'screen_after')),
     'update_plan': (('steps',), ()),
     'read_skill': (('name',), ()),
     'finish': (('summary',), ()),
@@ -153,7 +158,8 @@ real compiler and test output after each step, and fixing what fails.
    is cut off and lost.
 4. For a window app, use observe_app to see what the window actually shows over a few
    seconds and after the keys the request names; check every number it displays means
-   what the request says.
+   what the request says. When the app reads its input from the desktop, give
+   observe_app an input you know (see its parameters) and check the answer against it.
 5. Run the program the way the user will: with run_command, on every example the
    request gives, and compare its output with the expected output character by
    character. Your own tests encode your reading of the request; the examples are
@@ -690,7 +696,8 @@ class ToolLoopJob(DeveloperJob):
         if name == 'run_command':
             return await self.run_command(arguments['command'], turn, arguments.get('stdin')), None
         if name == 'observe_app':
-            return await self.observe_app(arguments.get('seconds', ''), arguments.get('keys', '')), None
+            return await self.observe_app(arguments.get('seconds', ''), arguments.get('keys', ''),
+                                          arguments.get('screen', ''), arguments.get('screen_after', '')), None
         if name == 'update_plan':
             steps = arguments['steps']
             if (not isinstance(steps, list) or not 0 < len(steps) <= 30
@@ -709,14 +716,16 @@ class ToolLoopJob(DeveloperJob):
             return self.workspace.install_package(arguments['name'], arguments.get('ecosystem', '')), None
         return await self.finish(arguments['summary'], turn)
 
-    async def observe_app(self, seconds, keys):
+    async def observe_app(self, seconds, keys, screen='', screen_after=''):
         if not self.contract.get('needs_launch') or not hasattr(self.workspace, 'observe_app'):
             return {'ok': False, 'reason': 'not_a_window_app'}
         try:
             seconds = float(seconds) if str(seconds).strip() else 6.0
         except ValueError:
             return {'ok': False, 'reason': 'invalid_seconds'}
-        result = await self.workspace.observe_app(seconds, keys.replace(' ', ''), cancel_event=self.cancel)
+        result = await self.workspace.observe_app(seconds, keys.replace(' ', ''), cancel_event=self.cancel,
+                                                  screen=screen.replace(' ', '').replace('#', ''),
+                                                  screen_after=screen_after.replace(' ', '').replace('#', ''))
         frames = result.get('frames') or []
         self.history.append({'phase': 'observe', 'ok': result.get('ok'), 'frames': len(frames),
                              'reason': result.get('reason')})
@@ -724,9 +733,12 @@ class ToolLoopJob(DeveloperJob):
         for key in ('reason', 'exit_code', 'timed_out'):
             if result.get(key) not in (None, False):
                 feedback[key] = result[key]
-        if result.get('stderr'):
-            feedback['stderr'] = _failure_focus(result['stderr'])[-1500:]
+        noise = ('Connection invalid', 'NSXPCSharedListener', 'hiservices-xpcservice', 'sandbox_extension_issue')
+        stderr = '\n'.join(line for line in str(result.get('stderr') or '').splitlines()
+                           if not any(word in line for word in noise))
         feedback['timeline'] = _frame_timeline(frames)
+        if stderr.strip():
+            feedback['stderr'] = _failure_focus(stderr)[-1500:]
         return feedback
 
     async def run_command(self, command, turn, stdin=None):
