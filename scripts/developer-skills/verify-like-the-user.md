@@ -15,6 +15,8 @@ examples given in prose ("for 3 it prints 6"). Each one becomes a run.
 - Rust: `run_check rust_build` after the LAST edit. `build/app` is the binary from the last
   successful build, so it is stale after any change to main.rs.
 - Python / Node: nothing to build; `python3 script.py ...` or `node main.js ...`.
+- A server (HTTP, TCP): a test starts the real program on a port from `EARENDEL_TEST_PORTS`
+  and sends it the request's example requests (sandbox-rules, "Testing a server").
 
 ## 3. Create real input files
 The user runs the program on files, so test on files, exactly as the example shows them.

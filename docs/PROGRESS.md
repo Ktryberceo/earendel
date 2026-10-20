@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-20 — M1.9: i test di Arc avviano il server vero (Claude)
+
+- Ogni `python_test`, `node_test` e `run_command` riceve 3 porte di loopback in `EARENDEL_TEST_PORTS`; prima ogni `listen()` falliva con EPERM e il server consegnato non veniva mai avviato.
+- Il sandbox permette solo quelle porte su 127.0.0.1: l'host tiene occupati gli altri indirizzi (LAN, wildcard, IPv6), perché la regola del sandbox da sola apriva la porta anche verso la rete.
+- Un test può fermare i processi che ha avviato (segnali solo ai figli).
+- Skill node-http-server, sandbox-rules, debugging e verify-like-the-user aggiornate con esempi verificati nel sandbox da test automatici.
+- Aperto: le porte di anteprima/API proteggono solo 127.0.0.1 e ::1 (stesso problema, segnalato).
+
 ## 2026-10-19 — M1.9: causa dei 4 falsi accept della serie Medium (Claude)
 
 - Causa comune: il programma consegnato non veniva mai eseguito indipendentemente dal modello che lo ha scritto (solo i suoi test, lettura statica del revisore).
