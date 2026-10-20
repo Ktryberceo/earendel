@@ -282,6 +282,12 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             turn(call('finish', summary='Empty program.'))])
         self.assertIn('turn 1', tool_results(chat.seen[3])[-1]['note'])
 
+    def test_failed_edit_shows_the_closest_real_lines(self):
+        text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
+        found = tools._closest_fragment(text, '    let total = count(lines);')
+        self.assertIn('let total = count(&lines);', found)
+        self.assertEqual(tools._closest_fragment(text, 'completely unrelated words here'), '')
+
     def test_instruction_is_generic(self):
         text = TOOL_INSTRUCTION.lower()
         for word in ('neural', 'screen', 'color', 'rgb', 'snake', 'u03'):

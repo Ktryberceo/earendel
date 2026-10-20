@@ -190,6 +190,24 @@ def _failure_focus(text):
     return _excerpt(focused, FAILURE_FOCUS_BYTES)
 
 
+def _closest_fragment(text, old, context=1):
+    """The file lines most similar to a failed edit's `old` (Aider's "did you mean"), so the
+    model copies the real text instead of retrying the same wrong fragment."""
+    import difflib
+    lines, want = text.splitlines(), old.strip('\n').splitlines()
+    if not lines or not want:
+        return ''
+    size = len(want)
+    best, where = 0.0, 0
+    for start in range(0, max(1, len(lines) - size + 1)):
+        ratio = difflib.SequenceMatcher(None, '\n'.join(lines[start:start + size]), '\n'.join(want)).quick_ratio()
+        if ratio > best:
+            best, where = ratio, start
+    if best < 0.5:
+        return ''
+    return '\n'.join(lines[max(0, where - context):where + size + context])[:3000]
+
+
 def _size(messages):
     return len(json.dumps(messages, ensure_ascii=False).encode())
 
@@ -546,6 +564,11 @@ class ToolLoopJob(DeveloperJob):
                 'before_sha256': paths[path]['sha256'], 'old': arguments['old'], 'new': arguments['new']}],
                 'checks': [], 'finish': False, 'summary': ''})
             if failure:
+                closest = _closest_fragment(self.workspace.read_file(path), arguments['old'])
+                if closest and 'missing' in json.dumps(failure):
+                    failure = {**failure, 'did_you_mean': closest,
+                               'detail': 'old does not occur in the file. These are the actual lines that '
+                                         'look most like it: copy old exactly from them.'}
                 return failure, None
             text = self.workspace.read_file(path)
             return {'ok': True, 'path': path, 'bytes': len(text.encode()),
@@ -777,8 +800,12 @@ class ToolLoopJob(DeveloperJob):
                     continue
                 no_tool_streak = 0
                 assistant = {'role': 'assistant', 'content': reply['content'], 'tool_calls': calls}
-                pairs = [(assistant, {**assistant, 'content': reply['content'][:160],
-                                      'tool_calls': [self.elided_call(c) for c in calls]})]
+                # Ollama's Qwen renderers read earlier reasoning only from this field: without it the
+                # model sees itself acting without thinking (Qwen3.8 preserves thinking by default).
+                thought = reply.get('thinking') or ''
+                pairs = [({**assistant, **({'thinking': thought} if thought else {})},
+                          {**assistant, 'content': reply['content'][:160],
+                           'tool_calls': [self.elided_call(c) for c in calls]})]
                 final = None
                 for index, call in enumerate(calls):
                     function = call.get('function') if isinstance(call, dict) else None
