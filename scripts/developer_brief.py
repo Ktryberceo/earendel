@@ -71,9 +71,22 @@ from, without losing anything the user asked for.
 <output>Return only the JSON object required by the schema.</output>'''
 
 
+ENVIRONMENT = {
+    'rust': 'Rust: one main.rs compiled directly by rustc, standard library only, no crates (no egui, '
+            'eframe, iced, tokio, serde, clap). A window app on the Mac uses the host\'s built-in macOS '
+            'module (window, drawing, keys, screen capture), never a GUI crate.',
+    'python': 'Python 3 standard library only (no numpy, pandas, requests, flask).',
+    'node': 'Node.js built-in modules only (no express or other npm packages).',
+}
+
+
 def brief_messages(request, runtime):
+    # Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
+    environment = ENVIRONMENT.get(runtime, '')
     return [{'role': 'system', 'content': BRIEF_INSTRUCTION},
-            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'}]
+            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'
+                                        + (f'\n<environment>{environment} Every default you choose must fit '
+                                           'this environment.</environment>' if environment else '')}]
 
 
 def validate(value):
