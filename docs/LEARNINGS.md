@@ -53,6 +53,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-21 — The model copies whatever the history shows, placeholders included.** Shortened
+  tool calls read "[N bytes elided]"; Heavy wrote that marker as the whole content of a script and
+  then looped. Writes containing the marker are now refused with an explanation.
+- **2026-10-21 — An oracle written by a model is a second opinion, not a gate.** Blocking finish on
+  oracle disagreements once per source let a wrong oracle reject a correct program forever (each
+  fix changes the source). It now blocks once per job, then informs.
+
 - **2026-10-20 — The app bundle is a file list: a new module can work everywhere except in the app.**
   `developer_acceptance.py` was never copied by `build-mac-app.sh`, so every project inside the app
   died at finish with ModuleNotFoundError, and the exception (outside OSError/ValueError/TimeoutError)

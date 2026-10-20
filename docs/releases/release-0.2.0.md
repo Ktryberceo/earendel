@@ -76,3 +76,17 @@ reviewer accepts a reading that drops what the request means ("learn"); headers 
 a 15-minute reasoning turn is allowed (the per-turn cap raised for Medium also lets Heavy run
 away); header matching still literal despite the new rule; the WebView goes blank after ~40 min
 and needs the app reopened; local time ignored in favour of UTC.
+
+## Native chat test (0.2.4 → 0.2.5, Arc Heavy, night of 2026-10-20/21), five new requests
+
+| Request | Job | Result by hand |
+|---|---|---|
+| Python: card spending per category and month, biggest growth | **failed** (80 turns) | the file held the history placeholder "[10264 bytes elided]" → fixed in 0.2.5 |
+| Python: naive Bayes spam filter from scratch, held-out accuracy, try a message | delivered (0.2.5) | real NB with Laplace, 80/20 split, classifies typed messages; traceback on Ctrl-D |
+| Rust: alarm for >10 errors in any 5 minutes of a log | **failed** (80 turns) | the code is correct on a prepared log; the acceptance oracle blocked finish three times → fixed in 0.2.6 |
+| Node: meeting-room booking, overlap refused, per-day list, file storage | delivered | overlaps, touching slots, bad order, delete and restart all right; Italian |
+| Rust window: pomodoro 25/5, Space, R | delivered | start, pause, resume, reset right; 25/5 cycle in code; Italian |
+
+3/5 working. 0.2.6 (notarized, `~/Downloads/Earendel-0.2.6.zip`, SHA-256
+`a36951882e7be8ccc0708c0551e400b8a60c61724674cf4ba2734d413972b490`) contains both fixes and has
+not yet been tried through the chat.

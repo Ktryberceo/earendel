@@ -3,6 +3,12 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-21 — Terza prova dalla chat, 0.2.4/0.2.5 (Claude)
+
+- 5 richieste nuove: 3 funzionano (antispam naive Bayes, prenotazione sale Node, timer pomodoro), 2 fallite per difetti dell'host poi corretti: il segnaposto "[N bytes elided]" copiato in un file (0.2.5) e l'oracolo di accettazione che bloccava un programma giusto (0.2.6).
+- Bilancio delle tre prove dalla chat: 4/5, 2/5 (richieste più difficili), 3/5. Prima di questa sessione: 0/5.
+- Prossimo: provare la 0.2.6 dalla chat; poi il gate sigillato.
+
 ## 2026-10-20 — Seconda prova dalla chat, 0.2.3 (Claude)
 
 - 5 richieste nuove e più difficili: 2 funzionano (parole più usate in Rust, contatore visite Node), 1 a metà (orologio in UTC), 2 fallite (previsione incassi: tempo scaduto; doppioni rubrica: turni esauriti).
