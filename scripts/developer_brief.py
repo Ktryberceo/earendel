@@ -74,7 +74,7 @@ from, without losing anything the user asked for.
 ENVIRONMENT = {
     'rust': 'Rust: one main.rs compiled directly by rustc, standard library only, no crates (no egui, '
             'eframe, iced, tokio, serde, clap). A window app on the Mac uses the host\'s built-in macOS '
-            'module (window, drawing, keys, screen capture), never a GUI crate.',
+            'module (window, drawing, keys and the features it documents), never a GUI crate.',
     'python': 'Python 3 standard library only (no numpy, pandas, requests, flask).',
     'node': 'Node.js built-in modules only (no express or other npm packages).',
 }
