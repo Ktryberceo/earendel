@@ -1,7 +1,12 @@
-# Earendel 0.2.0 — Arc works like an engineer (candidate, 2026-10-20)
+# Earendel 0.2.x — Arc works like an engineer (0.2.2, 2026-10-20)
 
-Status: release candidate. Not yet tried through the native chat with new requests; that test
-needs the founder at the Mac to approve screen control. Applications is not replaced.
+Status: 0.2.2 notarized, `~/Downloads/Earendel-0.2.2.zip` SHA-256
+`d5a8c3da4ad896065d0360125833ab0d3d50614061a222319934803cd372c23f`. Applications is not replaced.
+
+0.2.1 adds the live view: the chat shows Arc's reasoning streaming ("Sto pensando…") and one line
+per action. 0.2.2 bundles `developer_acceptance.py`, whose absence killed every project at finish
+inside the app (found only through the native chat), and any unexpected error now ends the turn
+with a message instead of leaving it "in corso".
 
 ## What changed
 
@@ -41,3 +46,18 @@ New requests, written as a person would, run through the app's developer job on 
 | Rust window app, screen colours with a Kohonen map | improves each attempt; not yet right (count unstable) |
 
 Not done: the native-chat test with five unseen requests; the sealed human test gate.
+
+## Native chat test (0.2.2, Arc Heavy, founder at the Mac, 2026-10-20)
+
+Five new requests typed into the app's chat; every program used by hand on prepared inputs.
+
+| Request | Route | Result |
+|---|---|---|
+| Python: rename photos by modification date, dry-run option, never overwrite | project (model's choice) | works: dry run touches nothing, duplicates get `_1`, other files untouched, idempotent |
+| Node: shopping-list JSON API persisted to a file | project | works: add, mark bought (`purchased`), delete, list, 400/404, survives restart |
+| Rust: compare two folders recursively | project | exact on a prepared pair; English messages |
+| Python: predict tomorrow's temperature from the last 7 days, error on unseen days | project | **fails**: a moving average, no learning, worse than "tomorrow = today"; insists on an exact header |
+| Rust window game: square, arrow keys, coins, score, Esc | project | works: moves, score 0 → 1 on a coin, Esc quits |
+
+4/5 working. Open defects: output and brief sometimes in English for Italian requests; the
+reviewer accepts a reading that drops what the request means ("learn"); headers matched literally.

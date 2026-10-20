@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-20 — Prova dalla chat vera, 0.2.2 (Claude)
+
+- Prova nell'app con il fondatore al Mac: 5 richieste nuove da chat (Arc Heavy), programmi usati a mano: 4 funzionano (rinomina foto, lista spesa Node, confronto cartelle Rust, gioco con finestra), 1 no (previsione temperatura: media mobile, non impara).
+- Trovati solo provando l'app: modulo `developer_acceptance.py` non incluso nel pacchetto (ogni progetto moriva alla fine) e chat ferma su "in corso" per errori imprevisti. Corretti, con test.
+- Nuovo: la chat mostra il ragionamento di Arc in diretta ("Sto pensando…") e ogni azione.
+- 0.2.2 notarizzata in Scarica. Prossimo: lingua delle risposte, fedeltà al senso della richiesta, intestazioni reali.
+
 ## 2026-10-20 — Svolta: il ciclo di Arc frenava i modelli (Claude, sessione principale)
 
 - Causa letta nelle tracce: ragionamento spento, temperatura 0, memoria di 2 scambi, nessun freno ai cicli ripetuti, programma mai eseguibile, errori dei test nascosti.

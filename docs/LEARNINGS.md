@@ -53,6 +53,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-20 — The app bundle is a file list: a new module can work everywhere except in the app.**
+  `developer_acceptance.py` was never copied by `build-mac-app.sh`, so every project inside the app
+  died at finish with ModuleNotFoundError, and the exception (outside OSError/ValueError/TimeoutError)
+  left the chat on "eseguo build e test" forever. Outside the app the same job passed. Found only by
+  the native-chat test. Now `tests/test_bundle_modules.py` checks every imported module is bundled,
+  and any exception ends the job and the turn with a message (`internal_error:<Type>` in the receipt).
+
 - **2026-10-20 — SBPL cannot name an address: `(local tcp "localhost:P")` admits port P on every
   local address.** Measured with `sandbox-exec`: with that rule a sandboxed program binds P on
   127.0.0.1, [::1], 0.0.0.0, [::] and the LAN address alike, so port rules alone would expose a
