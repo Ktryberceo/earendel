@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Arc starts the server it built and sends it real requests
+
+- Tests and commands get a few private local ports, so a server can be started and checked with
+  real requests before delivery; nothing outside this Mac can reach them.
+
 ### Arc runs what it built before calling it done (M1.9)
 
 - A test run counts only when the test runner reports how many tests ran and that none failed;

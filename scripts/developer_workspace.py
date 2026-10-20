@@ -6,6 +6,7 @@ Tool success is execution evidence, never proof of native UI or factual correctn
 import asyncio
 from contextlib import contextmanager
 import ctypes
+import errno
 import hashlib
 import io
 import json
@@ -49,6 +50,11 @@ CHILD_PROFILES = frozenset({'python_test', 'node_test', 'launch_cli'})
 COMMAND_TOOLS = {'python3': 'python', 'python': 'python', 'node': 'node', 'rustc': 'rustc',
                  'ffmpeg': 'ffmpeg', 'ffprobe': 'ffprobe'}
 MAX_COMMAND_ARGS = 64
+# Loopback ports a test run or run_command may listen on and connect to, so a server can be
+# started and sent real requests (a server never started crashed on its first request,
+# 2026-10-20). Their numbers reach the program in EARENDEL_TEST_PORTS.
+TEST_PORT_COUNT = 3
+TEST_PORTS_ENV = 'EARENDEL_TEST_PORTS'
 MAX_COMMAND_ARG_CHARS = 4096
 
 
@@ -118,6 +124,132 @@ class _LoopbackLease:
                 workspace._loopback_leases.pop(self._token, None)
 
 
+class _Sockaddr(ctypes.Structure):
+    _fields_ = [('sa_len', ctypes.c_uint8), ('sa_family', ctypes.c_uint8), ('sa_data', ctypes.c_char * 14)]
+
+
+class _Ifaddrs(ctypes.Structure):
+    pass
+
+
+_Ifaddrs._fields_ = [('ifa_next', ctypes.POINTER(_Ifaddrs)), ('ifa_name', ctypes.c_char_p),
+                     ('ifa_flags', ctypes.c_uint), ('ifa_addr', ctypes.POINTER(_Sockaddr)),
+                     ('ifa_netmask', ctypes.c_void_p), ('ifa_dstaddr', ctypes.c_void_p), ('ifa_data', ctypes.c_void_p)]
+
+
+def _local_addresses():
+    """Every local IPv4/IPv6 address as a bindable (family, address-tuple-without-port).
+
+    getifaddrs(3) through libSystem; macOS embeds a link-local scope in bytes 2-3 (KAME).
+    Raises OSError when the list cannot be read: callers then lease no ports at all.
+    """
+    libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+    head = ctypes.POINTER(_Ifaddrs)()
+    if libc.getifaddrs(ctypes.byref(head)) != 0:
+        raise OSError(ctypes.get_errno(), 'getifaddrs')
+    found = set()
+    try:
+        node = head
+        while node:
+            item = node.contents
+            if item.ifa_addr:
+                raw = ctypes.string_at(item.ifa_addr, item.ifa_addr.contents.sa_len)
+                family = item.ifa_addr.contents.sa_family
+                if family == socket.AF_INET and len(raw) >= 8:
+                    found.add((socket.AF_INET, (socket.inet_ntop(socket.AF_INET, raw[4:8]),)))
+                elif family == socket.AF_INET6 and len(raw) >= 28:
+                    address, scope = bytearray(raw[8:24]), int.from_bytes(raw[24:28], sys.byteorder)
+                    if address[0] == 0xfe and address[1] & 0xc0 == 0x80:
+                        scope = scope or int.from_bytes(address[2:4], 'big')
+                        address[2:4] = b'\0\0'
+                    found.add((socket.AF_INET6, (socket.inet_ntop(socket.AF_INET6, bytes(address)), 0, scope)))
+            node = item.ifa_next
+    finally:
+        libc.freeifaddrs(head)
+    return found
+
+
+class _TestPorts:
+    """Run-scoped loopback ports for one sandboxed test run or command.
+
+    SBPL cannot name an address: "(local tcp "localhost:P")" admits port P on every local
+    address, the LAN one and the wildcard included (measured 2026-10-20). So the host makes
+    127.0.0.1:P the only address left for the child, with sockets it keeps bound (never
+    listening, so a stray connection is refused): the wildcards 0.0.0.0:P and [::]:P, every
+    other local address on P (link-local, LAN, VPN, [::1]) and 127.0.0.1:P itself until
+    hand_over, called right before spawn. On BSD sockets an exact address held by another
+    socket cannot be bound again, and a specific address under a held wildcard needs
+    SO_REUSEADDR, which Node, socketserver and asyncio servers set. The policy names exactly
+    these ports; port 0 and any other port stay denied. Passing listening fds instead would not
+    survive runners that start their own processes. Residual risks, both bounded by the run's
+    timeout: another local process binding 127.0.0.1:P between hand_over and the child's bind
+    (then the child's bind fails and its connections reach that process), and an interface
+    address that appears during the run.
+    """
+
+    def __init__(self, count=TEST_PORT_COUNT):
+        self.ports, self._holders, self._guards = [], [], []
+        try:
+            addresses = sorted(_local_addresses() - {(socket.AF_INET, ('127.0.0.1',))})
+        except OSError:
+            raise WorkspaceError('test_ports_unavailable') from None
+        for _ in range(8 * count):
+            if len(self.ports) == count:
+                break
+            reserved = self._reserve(addresses)
+            if reserved is not None:
+                port, holder, guards = reserved
+                self.ports.append(port)
+                self._holders.append(holder)
+                self._guards.extend(guards)
+        if len(self.ports) != count:
+            self.close()
+            raise WorkspaceError('test_ports_unavailable')
+
+    @staticmethod
+    def _reserve(addresses):
+        opened = []
+
+        def bound(family, address, reuse):
+            sock = socket.socket(family, socket.SOCK_STREAM)
+            opened.append(sock)
+            if family == socket.AF_INET6:
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            if reuse:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(address)
+            return sock
+
+        try:
+            port = bound(socket.AF_INET, ('0.0.0.0', 0), False).getsockname()[1]
+            bound(socket.AF_INET6, ('::', port), False)
+            for family, address in addresses:
+                try:
+                    bound(family, (address[0], port, *address[1:]), True)
+                except OSError as error:
+                    if error.errno != errno.EADDRNOTAVAIL:  # not bindable by anyone: nothing to guard
+                        raise
+                    opened.pop().close()
+            holder = bound(socket.AF_INET, ('127.0.0.1', port), True)
+            opened.remove(holder)
+            return port, holder, opened
+        except OSError:
+            for sock in opened:
+                sock.close()
+            return None
+
+    def hand_over(self):
+        """Immediately before spawn: free 127.0.0.1 on each port for the child; guards stay."""
+        for holder in self._holders:
+            holder.close()
+        self._holders = []
+
+    def close(self):
+        for sock in self._holders + self._guards:
+            sock.close()
+        self._holders, self._guards = [], []
+
+
 def _digest(payload):
     return hashlib.sha256(payload).hexdigest()
 
@@ -169,6 +301,7 @@ class Workspace:
         self._packaged_app = None
         self._probe_cache = set()
         self._loopback_leases = {}
+        self.last_test_ports = ()
         self._api_sessions = {}
         self._lease_cancel = None
         self._lease_loop = None
@@ -493,7 +626,7 @@ class Workspace:
         return {'commands': {name: bool(self._tools[tool]) for name, tool in sorted(COMMAND_TOOLS.items())},
                 'package_install': 'unavailable_until_local_mirror'}
 
-    def _environment(self, private):
+    def _environment(self, private, test_ports=()):
         home = private / 'home'
         temporary = private / 'tmp'
         home.mkdir(mode=0o700)
@@ -506,6 +639,8 @@ class Workspace:
                 'CARGO_HOME': str(home / '.cargo')}
         if self._sdk:
             environment['SDKROOT'] = self._sdk
+        if test_ports:
+            environment[TEST_PORTS_ENV] = ','.join(str(port) for port in test_ports)
         if self._tools['clang']:
             architecture = 'AARCH64' if platform.machine() == 'arm64' else 'X86_64'
             environment['CARGO_TARGET_' + architecture + '_APPLE_DARWIN_LINKER'] = self._tools['clang']
@@ -564,7 +699,9 @@ class Workspace:
                 self._probe_cache.clear()
 
     def _policy(self, private, loopback=False, gui=False, compiler=False, children=False, writes='workspace',
-                screen_capture=False):
+                screen_capture=False, test_ports=()):
+        if not all(type(port) is int and 0 < port < 65536 for port in test_ports):
+            raise WorkspaceError('invalid_test_ports')
         reads = ['/System/Library', '/usr/lib', '/usr/bin', '/usr/share', '/usr/libexec',
                  '/Library/Developer', '/Library/Fonts', '/Library/Frameworks',
                  '/Applications/Xcode.app', '/opt/homebrew/Cellar', '/opt/homebrew/opt',
@@ -589,11 +726,19 @@ class Workspace:
                  '(deny file-read* (subpath ' + _quote(self.root / '.earendel-tmp/data-stages') + '))']
         if compiler or children:
             lines.append('(allow process-fork)')
+        if children:
+            # A test may start the real program (a server) and must be able to stop it; signals
+            # reach only the run's own children, never another process (measured 2026-10-20).
+            lines.append('(allow signal (target children))')
         if loopback:
             for _, _, _, _, port in self._lease_snapshot():
                 endpoint = 'localhost:' + str(port)
                 lines.append('(allow network-inbound (local tcp ' + _quote(endpoint) + '))')
                 lines.append('(allow network-outbound (remote tcp ' + _quote(endpoint) + '))')
+        for port in test_ports:
+            endpoint = 'localhost:' + str(port)
+            lines.append('(allow network-inbound (local tcp ' + _quote(endpoint) + '))')
+            lines.append('(allow network-outbound (remote tcp ' + _quote(endpoint) + '))')
         if gui:
             services = ['com.apple.windowserver.active', 'com.apple.windowserver', 'com.apple.cfprefsd.daemon',
                         'com.apple.cfprefsd.agent', 'com.apple.FontObjectsServer', 'com.apple.fonts',
@@ -795,7 +940,7 @@ class Workspace:
 
     async def _execute(self, argv, policy, private, timeout, cancel_event=None, *,
                        _inherited_fds=(), _on_spawn=None, sweep=False, cwd=None, file_limit=MAX_ARCHIVE_BYTES,
-                       stdin=None, probe_env=None):
+                       stdin=None, probe_env=None, test_ports=None):
         if any(event is not None and event.is_set() for event in (cancel_event, self._lease_cancel)):
             return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
                     'timed_out': False, 'cancelled': True}
@@ -812,9 +957,11 @@ class Workspace:
         drains = []
         stop = None
         try:
-            env = self._environment(private)
+            env = self._environment(private, test_ports.ports if test_ports is not None else ())
             if probe_env:
                 env.update({key: value for key, value in probe_env.items() if key.startswith('EARENDEL_PROBE')})
+            if test_ports is not None:
+                test_ports.hand_over()
             process = await asyncio.create_subprocess_exec(self._tools['sandbox-exec'], '-f', str(policy_path),
                 *argv, cwd=cwd or self.root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
@@ -1567,6 +1714,7 @@ class Workspace:
                 return {**base, 'reason': 'workspace_busy'}
             self._running = True
         private = self.root / '.earendel-tmp' / uuid.uuid4().hex
+        ports = None
         try:
             self._mkdir(private.relative_to(self.root).as_posix())
             before = {row['path']: row['sha256'] for row in self._sources()}
@@ -1574,10 +1722,14 @@ class Workspace:
                 return {**base, 'reason': 'sandbox_probe_failed'}
             step = private / 'command'
             step.mkdir()
+            ports = _TestPorts()
+            self.last_test_ports = tuple(ports.ports)
             result = await self._execute(command, self._policy(step, children=True, writes='build',
-                                                               compiler=COMMAND_TOOLS.get(argv[0]) == 'rustc'),
+                                                               compiler=COMMAND_TOOLS.get(argv[0]) == 'rustc',
+                                                               test_ports=tuple(ports.ports)),
                                          step, timeout, cancel_event, sweep=True,
-                                         cwd=self.root / cwd if cwd else None, file_limit=file_limit, stdin=stdin)
+                                         cwd=self.root / cwd if cwd else None, file_limit=file_limit, stdin=stdin,
+                                         test_ports=ports)
             if {row['path']: row['sha256'] for row in self._sources()} != before:
                 self._invalidate_artifacts()
                 return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
@@ -1587,6 +1739,8 @@ class Workspace:
         except OSError:
             return {**base, 'reason': 'workspace_io_error', 'prerequisites': self.prerequisites()}
         finally:
+            if ports is not None:
+                ports.close()
             shutil.rmtree(private, ignore_errors=True)
             with self._lock:
                 self._running = False
@@ -1612,6 +1766,7 @@ class Workspace:
             self._lease_cancel = asyncio.Event()
             self._lease_loop = asyncio.get_running_loop()
         private = self.root / '.earendel-tmp' / uuid.uuid4().hex
+        ports = None
         try:
             self._mkdir(private.relative_to(self.root).as_posix())
             if cancel_event and cancel_event.is_set():
@@ -1627,6 +1782,9 @@ class Workspace:
             if profile in ('rust_build', 'rust_test') and not await self._probe(private, False, False, True):
                 return {**base, 'reason': 'sandbox_probe_failed'}
             result = base
+            if loopback:
+                ports = _TestPorts()
+                self.last_test_ports = tuple(ports.ports)
             start = asyncio.get_running_loop().time()
             for index, command in enumerate(commands):
                 remaining = timeout - (asyncio.get_running_loop().time() - start)
@@ -1635,8 +1793,9 @@ class Workspace:
                 step_private = private / ('step-' + str(index))
                 step_private.mkdir()
                 compiler = profile in ('rust_build', 'rust_test') and index == 0
-                result = await self._execute(command, self._policy(step_private, loopback, gui, compiler, children),
-                                             step_private, remaining, cancel_event, sweep=children)
+                result = await self._execute(command, self._policy(step_private, loopback, gui, compiler, children,
+                                                                   test_ports=tuple(ports.ports) if ports else ()),
+                                             step_private, remaining, cancel_event, sweep=children, test_ports=ports)
                 if not result['ok']:
                     break
             after = {row['path']: row['sha256'] for row in self._sources()}
@@ -1654,6 +1813,8 @@ class Workspace:
         except OSError:
             return {**base, 'reason': 'workspace_io_error', 'prerequisites': self.prerequisites()}
         finally:
+            if ports is not None:
+                ports.close()
             shutil.rmtree(private, ignore_errors=True)
             with self._lock:
                 self._release_loopback_leases()

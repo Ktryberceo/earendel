@@ -105,8 +105,8 @@ class UnchangedSourceFinishTests(unittest.IsolatedAsyncioTestCase):
         chat = Scripted([turn(call('finish', summary=f'done {n}')) for n in range(4)])
         job = with_review_v2(ToolLoopJob)(workspace, contract(), 'm', chat=chat)
         job.review_v2_generate = model
-        with self.assertRaises(IndexError):                     # the script ends; the job never passes
-            await job.run()
+        result = await job.run()                                # the script ends; the job never passes
+        self.assertFalse(result['ok'])
         answers = [json.loads([m for m in chat.seen[n] if m['role'] == 'tool'][-1]['content']) for n in (1, 2, 3)]
         self.assertEqual([a.get('reason') for a in answers], [None, None, 'review_no_progress'])
         self.assertIn('unchanged', answers[2]['next'])

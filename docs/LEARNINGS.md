@@ -53,6 +53,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-20 — SBPL cannot name an address: `(local tcp "localhost:P")` admits port P on every
+  local address.** Measured with `sandbox-exec`: with that rule a sandboxed program binds P on
+  127.0.0.1, [::1], 0.0.0.0, [::] and the LAN address alike, so port rules alone would expose a
+  test server to the network. Leased test ports (`_TestPorts`, `EARENDEL_TEST_PORTS`) are safe only
+  because the host keeps every other address on P bound (wildcards without SO_REUSEADDR, each
+  `getifaddrs` address with it) and frees 127.0.0.1:P right before spawn; the child then needs
+  SO_REUSEADDR (Node and `http.server` set it). The older preview/API leases guard only 127.0.0.1
+  and [::1]: a program there can still bind the LAN address on its leased port (open follow-up).
+  Signals: `(allow signal (target children))` lets a test stop the server it started and nothing
+  else. Tests: `tests/test_sandbox_test_ports.py`.
 - **2026-10-20 — The tool loop crippled the models it was measuring.** The actor ran with
   `think=False`, `temperature 0` (the Qwen cards say: never greedy, it causes endless repetition),
   a 64 KB view keeping only 2 exchanges in full, and no earlier reasoning sent back (Ollama's Qwen

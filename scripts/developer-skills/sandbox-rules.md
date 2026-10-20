@@ -1,4 +1,4 @@
-description: What the workspace sandbox allows: no network, no shell or pipes, writes only in build/, no installs; what each run_check profile runs; how to run the built program.
+description: What the workspace sandbox allows: no network except the run's own loopback ports (EARENDEL_TEST_PORTS) for starting a real server, no shell or pipes, writes only in build/, no installs; what each run_check profile runs; how to run the built program.
 
 # Sandbox rules
 
@@ -6,9 +6,15 @@ Every check and command runs in a macOS sandbox on the user's Mac. Knowing its l
 attempts: a limit is not a bug in your code, so work with it instead of retrying.
 
 ## Hard limits
-- No network. Opening any socket fails with `EPERM` / `PermissionError: Operation not
-  permitted`, even `127.0.0.1` port 0. Tests cannot start a server and connect to it:
-  test the request handling as plain functions (see the node-http-server skill).
+- No network, except 3 loopback ports leased to each `python_test`, `node_test` and
+  `run_command` run. Their numbers are in the environment variable `EARENDEL_TEST_PORTS`
+  (`"51107,51108,51109"`). Listen on one of them on `127.0.0.1`; everything else fails with
+  `EPERM` or `EADDRINUSE`: port 0, other ports, `0.0.0.0`, `localhost`, other machines.
+  Clients connect to `http://127.0.0.1:<port>`. A plain Python socket server needs
+  `SO_REUSEADDR` (`http.server`, `socketserver`, asyncio and Node set it already).
+- A program that serves requests is verified only by starting it and sending it real
+  requests: a test starts it on a leased port, as the user would, and stops it at the end
+  (see "Testing a server" below and the node-http-server skill).
 - No shell. `run_command` splits the command like a shell would (quotes work) but runs ONE
   program directly: `|`, `>`, `<`, `&&`, `*`, `$VAR` and `~` are passed as literal text.
   To send input use the `stdin` argument; to save output, have the program write the file.
@@ -66,6 +72,32 @@ binaries cannot spawn programs.
 - Exit code, stdout and stderr come back separately: check all three.
 - Run every example from the request this way before `finish` (see verify-like-the-user).
 
+## Testing a server (Python, verified in the sandbox)
+The test starts the real program with `PORT` set to a leased port, waits for the line it prints
+once it listens (print it with `flush=True`), sends real requests, then stops it. A test may stop
+only processes it started itself.
+```python
+import os, subprocess, sys, unittest, urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PORT = int(os.environ.get('EARENDEL_TEST_PORTS', '8091').split(',')[0])
+
+
+class RealServer(unittest.TestCase):
+    def setUp(self):
+        self.server = subprocess.Popen([sys.executable, str(ROOT / 'server.py')], text=True,
+                                       stdout=subprocess.PIPE, env={**os.environ, 'PORT': str(PORT)})
+        self.addCleanup(self.server.stdout.close)
+        self.addCleanup(self.server.wait, 5)
+        self.addCleanup(self.server.terminate)
+        self.assertIn('listening', self.server.stdout.readline())   # it is ready for requests
+
+    def test_get_answers_over_http(self):
+        with urllib.request.urlopen(f'http://127.0.0.1:{PORT}/', timeout=5) as reply:
+            self.assertEqual((reply.status, reply.read()), (200, b'ok'))
+```
+
 ## When something is refused
 | reason | meaning | do instead |
 |---|---|---|
@@ -76,3 +108,4 @@ binaries cannot spawn programs.
 | `missing_tests` | no tests found for the profile | add `tests/test_*.py` or `*.test.js` |
 | `restricted_file` | write_file to build/, a hidden or secret name | another path |
 | `PermissionError` / `EPERM` at runtime | network, /tmp or outside the project | see the limits above |
+| `EADDRINUSE` on a leased port | wrong address, or no `SO_REUSEADDR` | `127.0.0.1` and `SO_REUSEADDR` |

@@ -1,30 +1,26 @@
-description: Node HTTP JSON server with node:http only: safe body reading with a size limit, status codes, JSON errors, atomic file persistence, PORT from env, node:test tests.
+description: Node HTTP JSON server with node:http only: safe body reading with a size limit, status codes, JSON errors, atomic file persistence, PORT from env, node:test tests that start the real server on the run's leased ports.
 
 # Node HTTP server without dependencies
 
 Plain CommonJS, no npm packages (no express). `node_test` runs every `*.test.js` file.
-In `node_test` and `run_command` the sandbox forbids sockets: `listen()` fails with `EPERM`,
-even on port 0, and a test that just awaits `listen` hangs until the timeout with no output.
-So put the behaviour in a pure `route(store, method, pathname, body) -> { status, body }`
-and test it directly; test body parsing with `Readable.from([...])`; keep one end-to-end test
-on port 0 that skips itself on `EPERM` (it runs for real on a normal machine).
-
+Each test run and `run_command` gets 3 loopback ports in `process.env.EARENDEL_TEST_PORTS`
+(`"51107,51108,51109"`). Listen on one on `127.0.0.1`; port 0, other ports, `0.0.0.0` and
+`localhost` fail. A server nobody started is not verified (a handler can crash on its first
+request), so the tests start the real server, send real requests with `fetch`, and start
+`node server.js` as the user would. Keep `route()` pure for the many small cases.
 ## Rules
-- Bind `127.0.0.1`, port from `process.env.PORT`; on `server.on('error')` print the reason to
-  stderr and exit 1 instead of hanging.
-- Every response is JSON with `Content-Type` and `Content-Length`, errors too:
-  `{ "error": "message" }`. 400 invalid JSON or empty body, 404 unknown path or key,
-  405 wrong method, 413 body too large, 422 valid JSON of the wrong shape, 500 bug (log it,
-  never send the stack). 201 when PUT/POST creates. Validate URL keys with a strict pattern.
-- Atomic save: write a temp file in the SAME directory, then `fs.renameSync` over the target.
-  A crash leaves the old or the new file, never half of one. Keep data files in `build/`.
+- Bind `127.0.0.1`, port from `process.env.PORT`; on `server.on('error')` print why, exit 1.
+- Send headers once: `res.writeHead(status, headers)` sends them, so a later `setHeader` throws
+  `ERR_HTTP_HEADERS_SENT` and kills the request. A redirect is `writeHead(302, { Location })`.
+- Every response is JSON with `Content-Type` and `Content-Length`, errors too: `{ "error": "message" }`.
+  400 invalid JSON or empty body, 404 unknown path or key, 405 wrong method, 413 body too large,
+  422 wrong shape, 500 bug (log it, never send the stack), 201 when PUT/POST creates. Validate keys strictly.
+- Atomic save: temp file in the SAME directory, then `fs.renameSync` over it; data files in `build/`.
 
 ## server.js (verified)
 ```js
 'use strict';
-const http = require('node:http');
-const fs = require('node:fs');
-const path = require('node:path');
+const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
 
 const MAX_BODY = 64 * 1024;
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -105,45 +101,50 @@ if (require.main === module) {
   server.listen(port, '127.0.0.1', () => console.log(`listening on 127.0.0.1:${server.address().port}`));
 }
 ```
-
-## server.test.js (verified: 2 pass + 1 skip in the sandbox, 3 pass on a normal machine)
+## server.test.js (verified in the sandbox: 4 pass)
 ```js
 'use strict';
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const test = require('node:test'), assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), { spawn } = require('node:child_process');
 const { Readable } = require('node:stream');
 const { openStore, route, readJson, createServer } = require('./server.js');
-
 const fresh = (name) => {                                   // tests write only under build/
-  const f = path.join(__dirname, 'build', 'test-data', name); fs.rmSync(f, { force: true }); return f;
-};
-
+  const f = path.join(__dirname, 'build', 'test-data', name); fs.rmSync(f, { force: true }); return f; };
 test('route: create, update, persist, errors', () => {
-  const file = fresh('a.json');
-  const store = openStore(file);
+  const file = fresh('a.json'), store = openStore(file);
   assert.deepEqual(route(store, 'PUT', '/items/a', { value: 1 }), { status: 201, body: { key: 'a', value: 1 } });
   assert.equal(route(store, 'PUT', '/items/a', { value: 2 }).status, 200);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { a: 2 });
   assert.throws(() => route(store, 'GET', '/items/zz', undefined), { status: 404 });
-  assert.throws(() => route(store, 'PUT', '/items/x', [1]), { status: 422 });
+  assert.throws(() => route(store, 'PUT', '/items/x', [1]), { status: 422 });   // wrong shape
   assert.throws(() => route(store, 'POST', '/items/x', {}), { status: 405 });
 });
 test('readJson: invalid, empty and oversized bodies', async () => {
-  await assert.rejects(readJson(Readable.from([Buffer.from('{nope')])), { status: 400 });
-  await assert.rejects(readJson(Readable.from([])), { status: 400 });
+  for (const body of [[Buffer.from('{nope')], []]) await assert.rejects(readJson(Readable.from(body)), { status: 400 });
   await assert.rejects(readJson(Readable.from([Buffer.alloc(20)]), 10), { status: 413 });
 });
-test('server over HTTP on port 0', async (t) => {
+const PORTS = (process.env.EARENDEL_TEST_PORTS ?? '').split(',').filter(Boolean).map(Number);
+const listen = (s, port) => new Promise((ok, fail) => s.once('error', fail).listen(port, '127.0.0.1', ok));
+test('real server: requests over HTTP', async (t) => {
   const server = createServer(openStore(fresh('c.json')));
-  const failed = await new Promise((resolve) => {
-    server.once('error', resolve);
-    server.listen(0, '127.0.0.1', () => resolve(null));    // port 0: the OS picks a free port
-  });
-  if (failed) return t.skip(`cannot listen here: ${failed.code}`);
-  t.after(() => new Promise((resolve) => server.close(resolve)));   // always close
-  const res = await fetch(`http://127.0.0.1:${server.address().port}/items/k`, { method: 'PUT', body: '{' });
+  await listen(server, PORTS[0] ?? 0);          // 0 only outside Earendel: any free port
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  let res = await fetch(`${base}/items/k`, { method: 'PUT', body: '{"value": 5}' });
+  assert.deepEqual([res.status, await res.json()], [201, { key: 'k', value: 5 }]);
+  res = await fetch(`${base}/items/k`, { method: 'PUT', body: '{' });
   assert.deepEqual([res.status, await res.json()], [400, { error: 'invalid JSON' }]);
+});
+test('the program as the user starts it: node server.js', async (t) => {
+  const port = PORTS[1] ?? 8091;
+  const child = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
+    env: { ...process.env, PORT: String(port), DATA_FILE: fresh('d.json') } });
+  t.after(() => child.kill());
+  await new Promise((resolve, reject) => {                 // wait for its "listening" line
+    child.stdout.on('data', (d) => { if (String(d).includes('listening')) resolve(); });
+    child.once('exit', (code) => reject(new Error(`server exited with ${code}`)));
+  });
+  const res = await fetch(`http://127.0.0.1:${port}/items/nope`);
+  assert.deepEqual([res.status, await res.json()], [404, { error: 'no such item' }]);
 });
 ```

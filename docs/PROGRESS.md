@@ -17,6 +17,13 @@ cambiato, risultato misurato, prossimo passo.
 - Il giudice dichiara `code_meets_request` dopo la spiegazione: se è vero il punto non blocca.
 - Terzo finish sullo stesso sorgente: stop chiaro (`review_no_progress`) invece del rifiuto in cache.
 - Test dai dati registrati, rossi prima e verdi dopo; nessuna inferenza. Da misurare nelle interazioni reali.
+## 2026-10-20 — M1.9: i test di Arc avviano il server vero (Claude)
+
+- Ogni `python_test`, `node_test` e `run_command` riceve 3 porte di loopback in `EARENDEL_TEST_PORTS`; prima ogni `listen()` falliva con EPERM e il server consegnato non veniva mai avviato.
+- Il sandbox permette solo quelle porte su 127.0.0.1: l'host tiene occupati gli altri indirizzi (LAN, wildcard, IPv6), perché la regola del sandbox da sola apriva la porta anche verso la rete.
+- Un test può fermare i processi che ha avviato (segnali solo ai figli).
+- Skill node-http-server, sandbox-rules, debugging e verify-like-the-user aggiornate con esempi verificati nel sandbox da test automatici.
+- Aperto: le porte di anteprima/API proteggono solo 127.0.0.1 e ::1 (stesso problema, segnalato).
 
 ## 2026-10-19 — M1.9: causa dei 4 falsi accept della serie Medium (Claude)
 

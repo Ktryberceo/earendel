@@ -16,8 +16,8 @@ description: How to fix a failing build, test or run: first error first, smalles
 - A test failure: compare `left` and `right` (or expected / actual) character by character.
   Typical differences: trailing space, missing final `\n`, `\r\n`, tab vs spaces, ordering of
   equal keys, rounding (2.5 -> 2 vs 3), `-0.00`.
-- A check with no output and a timeout: something waited forever (a socket the sandbox
-  forbids, reading stdin that never closes, an infinite loop). A check whose test summary is
+- A check with no output and a timeout: something waited forever (a server on a port that is
+  not in `EARENDEL_TEST_PORTS`, a child server never stopped, stdin that never closes, a loop). A check whose test summary is
   missing: something called exit or aborted inside the tests.
 
 ## 2. Reproduce with the smallest input
@@ -41,7 +41,7 @@ If two attempts at the same fix have failed, STOP editing. Then:
    - the input is not what you think (encoding, delimiter, trailing newline, BOM, CRLF);
    - the code that runs is not the code you edited (stale build/app: run rust_build again);
    - the expectation is wrong (re-read the request and its examples literally);
-   - an environment limit (sandbox: no network, no /tmp, no sibling imports, no installs);
+   - an environment limit (sandbox: no network beyond the leased loopback ports, no /tmp, no sibling imports, no installs);
    - a type or rounding detail (integer division, float formatting, Decimal from float).
 2. Pick the likeliest and check it with one command that can prove it wrong.
 3. Change one thing based on what the command showed.
