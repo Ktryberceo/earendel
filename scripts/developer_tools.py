@@ -68,6 +68,14 @@ TOOLS = [
               'mirror exists: use the standard library and the installed programs.',
               {'name': {'type': 'string'}, 'ecosystem': {'type': 'string', 'description': 'pip, npm or cargo'}},
               ['name']),
+    _function('update_plan', 'Write or update your plan: the ordered steps to complete the request, each '
+              'with a status. Use it at the start and whenever a step is done or the plan changes.',
+              {'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {
+                  'step': {'type': 'string'}, 'status': {'type': 'string', 'enum': ['todo', 'doing', 'done']}},
+                  'required': ['step', 'status']}}}, ['steps']),
+    _function('read_skill', 'Read one skill from <skills>: a short practical guide (idioms, pitfalls, '
+              'how to test in this sandbox). Read the relevant one before writing code you are unsure of.',
+              {'name': {'type': 'string'}}, ['name']),
     _function('finish', 'Request final verification once the complete request is implemented: the host '
               'runs the mandatory build and tests, then an independent review against the request.',
               {'summary': {'type': 'string', 'description': 'What you built and how it meets each part '
@@ -83,6 +91,8 @@ TOOL_ARGUMENTS = {
     'run_check': (('profile',), ('path',)),
     'run_command': (('command',), ('stdin',)),
     'install_package': (('name',), ('ecosystem',)),
+    'update_plan': (('steps',), ()),
+    'read_skill': (('name',), ()),
     'finish': (('summary',), ()),
 }
 
@@ -120,6 +130,8 @@ real compiler and test output after each step, and fixing what fails.
 </workspace>
 
 <how_to_work>
+0. Plan first: call update_plan with the steps you will take, and keep it current.
+   Read the skills that match the work before writing code you are unsure of.
 1. Look before you change: use list_files and read_file. Do not assume the content
    of a file you have not read in this conversation; the workspace is the only
    source of truth, and earlier tool results may have been shortened.
@@ -188,6 +200,14 @@ def _failure_focus(text):
     dropped = len(text.splitlines()) - len(kept)
     focused = '\n'.join(kept) + (f'\n[{dropped} passing-test or runtime-internal lines removed]' if dropped else '')
     return _excerpt(focused, FAILURE_FOCUS_BYTES)
+
+
+def _skills():
+    try:
+        import developer_skills
+        return developer_skills.index()
+    except (ImportError, OSError, ValueError):
+        return []
 
 
 def _closest_fragment(text, old, context=1):
@@ -353,6 +373,8 @@ class ToolLoopJob(DeveloperJob):
         self._exchanges = []        # [(message, elided_message)] per actor turn
         self._elided, self._dropped = set(), 0
         self.finish_attempts, self.tool_counts = 0, {}
+        self.plan = []
+        self._failing_checks = 0
         self._calls_seen = {}       # (tool, arguments) -> (source state, turn, short result)
         self._states_seen = {}      # source state -> first turn it existed
         self.brief, self.briefer = None, briefer
@@ -383,6 +405,9 @@ class ToolLoopJob(DeveloperJob):
         parts.append('<commands>installed: ' + (', '.join(n for n, ok in commands.items() if ok) or 'none')
                      + '; not installed: ' + (', '.join(n for n, ok in commands.items() if not ok) or 'none')
                      + '</commands>')
+        skills = _skills()
+        if skills:
+            parts.append('<skills>\n' + '\n'.join(f'- {name}: {text}' for name, text in skills) + '\n</skills>')
         parts.append('<files>\n' + json.dumps(files, ensure_ascii=False) + '\n</files>')
         parts.append(f'<mandatory_checks>{checks}</mandatory_checks>')
         parts.append('Start now: inspect what you need, implement the request with tests, '
@@ -517,6 +542,17 @@ class ToolLoopJob(DeveloperJob):
         after = self.source_state()
         short = json.dumps({k: result[k] for k in ('ok', 'reason', 'exit_code') if k in result})
         self._calls_seen[key] = (after, turn, short)
+        if name == 'run_check':
+            if result.get('ok'):
+                self._failing_checks = 0
+            else:
+                self._failing_checks += 1
+                if self._failing_checks % 3 == 0:
+                    result = {**result, 'reflect': (
+                        f'Checks have now failed {self._failing_checks} times in a row. Stop editing for one '
+                        'turn: list 3 to 5 different possible causes of this failure, check the likeliest '
+                        'by reading the code or running the program on a small input, then change one thing. '
+                        'If a test itself may be wrong, compare it with the request, not with your code.')}
         if after != state:
             earlier = self._states_seen.get(after)
             if earlier is not None and earlier < turn:
@@ -583,6 +619,20 @@ class ToolLoopJob(DeveloperJob):
             return self.check_feedback(check, row), None
         if name == 'run_command':
             return await self.run_command(arguments['command'], turn, arguments.get('stdin')), None
+        if name == 'update_plan':
+            steps = arguments['steps']
+            if (not isinstance(steps, list) or not 0 < len(steps) <= 30
+                    or not all(isinstance(x, dict) and isinstance(x.get('step'), str) for x in steps)):
+                return {'ok': False, 'reason': 'invalid_plan'}, None
+            self.plan = [{'step': x['step'][:200], 'status': x.get('status', 'todo')} for x in steps]
+            self.history.append({'step': turn, 'phase': 'plan', 'plan': self.plan})
+            return {'ok': True, 'plan': self.plan}, None
+        if name == 'read_skill':
+            try:
+                import developer_skills
+                return {'ok': True, 'name': arguments['name'], 'content': developer_skills.read(arguments['name'])}, None
+            except (ImportError, ValueError, OSError):
+                return {'ok': False, 'reason': 'unknown_skill', 'skills': [n for n, _ in _skills()]}, None
         if name == 'install_package':
             return self.workspace.install_package(arguments['name'], arguments.get('ecosystem', '')), None
         return await self.finish(arguments['summary'], turn)

@@ -84,7 +84,7 @@ class Scripted:
     async def __call__(self, model, messages, tools_, timeout, **options):
         self.seen.append(json.loads(json.dumps(messages)))
         self.options.append(options)
-        reply = self.turns.pop(0)
+        reply = self.turns.pop(0) if self.turns else turn()  # out of script: a turn without calls
         return (reply(messages) if callable(reply) else reply), {'eval_count': 1}
 
 
@@ -281,6 +281,23 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             turn(call('apply_edit', path='main.rs', old='{ }', new='{}')),
             turn(call('finish', summary='Empty program.'))])
         self.assertIn('turn 1', tool_results(chat.seen[3])[-1]['note'])
+
+    async def test_three_failing_checks_ask_for_reflection_and_plan_is_kept(self):
+        workspace = MemoryWorkspace()
+        workspace.results['rust_test'] = {'ok': False, 'exit_code': 101, 'stdout': 'running 1 test\ntest t ... FAILED\n\n'
+                                          'test result: FAILED. 0 passed; 1 failed', 'stderr': ''}
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('update_plan', steps=[{'step': 'write main.rs', 'status': 'doing'}])),
+            turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('run_check', profile='rust_test', path='main.rs')),
+            turn(call('apply_edit', path='main.rs', old='{}', new='{ }')),
+            turn(call('run_check', profile='rust_test', path='main.rs')),
+            turn(call('apply_edit', path='main.rs', old='{ }', new='{  }')),
+            turn(call('run_check', profile='rust_test', path='main.rs')),
+            turn(call('finish', summary='Empty program.'))], workspace=workspace)
+        self.assertEqual(job.plan, [{'step': 'write main.rs', 'status': 'doing'}])
+        self.assertNotIn('reflect', tool_results(chat.seen[5])[-1])
+        self.assertIn('reflect', tool_results(chat.seen[7])[-1])
 
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
