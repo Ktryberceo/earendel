@@ -164,6 +164,8 @@ real compiler and test output after each step, and fixing what fails.
   it and explain why in finish.
 - Keep the solution as simple as the request allows: no features, files or
   abstractions that were not asked for.
+- Messages the program shows to its user (labels, errors, usage) are in the
+  language of the request, unless the request specifies an exact output format.
 </quality>
 
 <finishing>
