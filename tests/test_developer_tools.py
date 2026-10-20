@@ -320,6 +320,21 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(tools._host_problem('missing_tests'))
         self.assertTrue(tools._host_problem('missing_node'))
 
+    def test_frame_timeline_reports_what_the_window_showed(self):
+        frames = [{'t': 0.0, 'items': [{'text': 'Colors: 0'}]},
+                  {'t': 1.0, 'items': [{'text': 'Colors: 100'}] + [{'rect': [0, 0, 10, 10], 'color': [1, 0, 0]}] * 3},
+                  {'t': 2.0, 'items': [{'text': 'Colors: 100'}] + [{'rect': [0, 0, 10, 10], 'color': [1, 0, 0]}] * 3}]
+        rows = tools._frame_timeline(frames)
+        self.assertEqual([r['texts'] for r in rows], [['Colors: 0'], ['Colors: 100']])
+        self.assertEqual((rows[1]['swatches'], rows[1]['distinct_swatch_colors']), (3, 1))
+
+    async def test_observe_app_is_only_for_window_apps(self):
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('observe_app', seconds='4')),
+            turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('finish', summary='Empty program.'))])
+        self.assertEqual(tool_results(chat.seen[1])[-1]['reason'], 'not_a_window_app')
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')

@@ -69,6 +69,13 @@ TOOLS = [
               'mirror exists: use the standard library and the installed programs.',
               {'name': {'type': 'string'}, 'ecosystem': {'type': 'string', 'description': 'pip, npm or cargo'}},
               ['name']),
+    _function('observe_app', 'For a window app: run the built app (after rust_build) on the real screen '
+              'for some seconds, optionally pressing keys at given times, and get what its window showed '
+              'over time: the texts it drew and the colored rectangles. Use it to check that what the '
+              'window shows is right and changes when it should.',
+              {'seconds': {'type': 'string', 'description': 'How long to run, 2 to 20 (default 6).'},
+               'keys': {'type': 'string', 'description': 'Keys to press with the second, e.g. R@3 or '
+                        'Space@2,R@4.5 (optional).'}}, []),
     _function('update_plan', 'Write or update your plan: the ordered steps to complete the request, each '
               'with a status. Use it at the start and whenever a step is done or the plan changes.',
               {'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {
@@ -92,6 +99,7 @@ TOOL_ARGUMENTS = {
     'run_check': (('profile',), ('path',)),
     'run_command': (('command',), ('stdin',)),
     'install_package': (('name',), ('ecosystem',)),
+    'observe_app': ((), ('seconds', 'keys')),
     'update_plan': (('steps',), ()),
     'read_skill': (('name',), ()),
     'finish': (('summary',), ()),
@@ -143,11 +151,14 @@ real compiler and test output after each step, and fixing what fails.
    current file and occur exactly once. Use write_file for new files or larger
    rewrites, and keep each one under about 400 lines: a very long single output
    is cut off and lost.
-4. Run the program the way the user will: with run_command, on every example the
+4. For a window app, use observe_app to see what the window actually shows over a few
+   seconds and after the keys the request names; check every number it displays means
+   what the request says.
+5. Run the program the way the user will: with run_command, on every example the
    request gives, and compare its output with the expected output character by
    character. Your own tests encode your reading of the request; the examples are
    the user's. A mismatch means the program is wrong, whatever the tests say.
-5. Make at most a few tool calls per turn and wait for their results before you
+6. Make at most a few tool calls per turn and wait for their results before you
    decide the next step. Never repeat a call whose result you already have: if
    something failed, change the code or the approach first.
 </how_to_work>
@@ -211,6 +222,31 @@ def _host_problem(reason):
     tools = ('python', 'node', 'rustc', 'cargo', 'clang', 'ffmpeg', 'ffprobe', 'sandbox-exec')
     return (reason.endswith('_requires_isolation_none') or reason in {'missing_' + t for t in tools}
             or reason in ('sandbox_unavailable', 'sandbox_probe_failed', 'project_prerequisite_missing'))
+
+
+def _frame_timeline(frames, samples=8):
+    """What a person would have seen: per sampled frame, the texts and the small filled
+    rectangles (swatches) with their colors, deduplicated when nothing changed."""
+    if not frames:
+        return []
+    step = max(1, len(frames) // samples)
+    picked = frames[::step][:samples] + ([frames[-1]] if (len(frames) - 1) % step else [])
+    rows, last = [], None
+    for frame in picked:
+        texts = [str(item['text'])[:120] for item in frame.get('items', []) if isinstance(item, dict) and 'text' in item][:12]
+        swatches = []
+        for item in frame.get('items', []):
+            rect = item.get('rect') if isinstance(item, dict) else None
+            if isinstance(rect, list) and len(rect) == 4 and 4 <= rect[2] <= 120 and 4 <= rect[3] <= 120:
+                color = item.get('color') or [0, 0, 0]
+                swatches.append('#%02x%02x%02x' % tuple(max(0, min(255, round(c * 255))) for c in color[:3]))
+        row = {'t': round(float(frame.get('t', 0)), 1), 'texts': texts, 'swatches': len(swatches),
+               'distinct_swatch_colors': len(set(swatches)), 'sample_colors': sorted(set(swatches))[:12]}
+        key = (tuple(texts), row['swatches'], tuple(row['sample_colors']))
+        if key != last:
+            rows.append(row)
+        last = key
+    return rows
 
 
 def _skills():
@@ -653,6 +689,8 @@ class ToolLoopJob(DeveloperJob):
             return self.check_feedback(check, row), None
         if name == 'run_command':
             return await self.run_command(arguments['command'], turn, arguments.get('stdin')), None
+        if name == 'observe_app':
+            return await self.observe_app(arguments.get('seconds', ''), arguments.get('keys', '')), None
         if name == 'update_plan':
             steps = arguments['steps']
             if (not isinstance(steps, list) or not 0 < len(steps) <= 30
@@ -670,6 +708,26 @@ class ToolLoopJob(DeveloperJob):
         if name == 'install_package':
             return self.workspace.install_package(arguments['name'], arguments.get('ecosystem', '')), None
         return await self.finish(arguments['summary'], turn)
+
+    async def observe_app(self, seconds, keys):
+        if not self.contract.get('needs_launch') or not hasattr(self.workspace, 'observe_app'):
+            return {'ok': False, 'reason': 'not_a_window_app'}
+        try:
+            seconds = float(seconds) if str(seconds).strip() else 6.0
+        except ValueError:
+            return {'ok': False, 'reason': 'invalid_seconds'}
+        result = await self.workspace.observe_app(seconds, keys.replace(' ', ''), cancel_event=self.cancel)
+        frames = result.get('frames') or []
+        self.history.append({'phase': 'observe', 'ok': result.get('ok'), 'frames': len(frames),
+                             'reason': result.get('reason')})
+        feedback = {'ok': bool(result.get('ok')), 'frames_recorded': len(frames)}
+        for key in ('reason', 'exit_code', 'timed_out'):
+            if result.get(key) not in (None, False):
+                feedback[key] = result[key]
+        if result.get('stderr'):
+            feedback['stderr'] = _failure_focus(result['stderr'])[-1500:]
+        feedback['timeline'] = _frame_timeline(frames)
+        return feedback
 
     async def run_command(self, command, turn, stdin=None):
         try:

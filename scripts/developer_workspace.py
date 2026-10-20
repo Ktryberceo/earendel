@@ -596,8 +596,13 @@ class Workspace:
             services = ['com.apple.windowserver.active', 'com.apple.windowserver', 'com.apple.cfprefsd.daemon',
                         'com.apple.cfprefsd.agent', 'com.apple.FontObjectsServer', 'com.apple.fonts',
                         'com.apple.coreservices.launchservicesd', 'com.apple.CARenderServer',
-                        'com.apple.windowmanager.server', 'com.apple.tccd.system']
+                        'com.apple.windowmanager.server', 'com.apple.tccd.system',
+                        # Screen capture (the SDK's capture_screen): bisected 2026-10-20 on macOS 27
+                        # as the minimum with IOSurface below. Still gated by the user's Screen
+                        # Recording permission; network and writes stay denied.
+                        'com.apple.replayd']
             lines.append('(allow mach-lookup ' + ' '.join('(global-name ' + _quote(s) + ')' for s in services) + ')')
+            lines.append('(allow iokit-open (iokit-user-client-class "IOSurfaceRootUserClient"))')
             # Own AX server registration lets the host inspect this app. Cross-process
             # AX lookups remain denied, even when host responsibility conveys TCC trust.
             lines.extend(['(allow mach-register (local-name "com.apple.axserver"))', '(deny appleevent-send)'])
@@ -785,7 +790,7 @@ class Workspace:
 
     async def _execute(self, argv, policy, private, timeout, cancel_event=None, *,
                        _inherited_fds=(), _on_spawn=None, sweep=False, cwd=None, file_limit=MAX_ARCHIVE_BYTES,
-                       stdin=None):
+                       stdin=None, probe_env=None):
         if any(event is not None and event.is_set() for event in (cancel_event, self._lease_cancel)):
             return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
                     'timed_out': False, 'cancelled': True}
@@ -803,6 +808,8 @@ class Workspace:
         stop = None
         try:
             env = self._environment(private)
+            if probe_env:
+                env.update({key: value for key, value in probe_env.items() if key.startswith('EARENDEL_PROBE')})
             process = await asyncio.create_subprocess_exec(self._tools['sandbox-exec'], '-f', str(policy_path),
                 *argv, cwd=cwd or self.root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
@@ -1077,6 +1084,62 @@ class Workspace:
             self._check_artifact('build/app')
             return [[str(build / 'app')]], []
         raise WorkspaceError('unknown_profile')
+
+    async def observe_app(self, seconds, keys='', cancel_event=None):
+        """Run the built window app on the real screen for `seconds` with the SDK probe, which
+        records what every frame draws (texts, rectangles) and delivers `keys` at given times.
+        Returns the recorded frames so the developer can see its own window (2026-10-20: an app
+        showed a constant 100 and nothing in the loop could notice)."""
+        base = {'ok': False, 'frames': [], 'stderr': '', 'exit_code': None, 'timed_out': False}
+        if not isinstance(seconds, (int, float)) or not 2 <= seconds <= 20:
+            return {**base, 'reason': 'invalid_seconds'}
+        if not isinstance(keys, str) or not re.fullmatch(r'(|[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?(,[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?){0,9})', keys):
+            return {**base, 'reason': 'invalid_keys'}
+        if platform.system() != 'Darwin' or not self._tools['sandbox-exec']:
+            return {**base, 'reason': 'sandbox_unavailable'}
+        with self._lock:
+            if self._running or self._api_sessions:
+                return {**base, 'reason': 'workspace_busy'}
+            self._running = True
+            self._lease_cancel = asyncio.Event()
+            self._lease_loop = asyncio.get_running_loop()
+        private = self.root / '.earendel-tmp' / uuid.uuid4().hex
+        try:
+            self._mkdir(private.relative_to(self.root).as_posix())
+            before = {row['path']: row['sha256'] for row in self._sources()}
+            commands, _ = self._commands('launch_gui', '')
+            if not await self._probe(private, False, True):
+                return {**base, 'reason': 'sandbox_probe_failed'}
+            step = private / 'observe'
+            step.mkdir()
+            log = step / 'probe.jsonl'
+            result = await self._execute(commands[0], self._policy(step, False, True), step, seconds + 15,
+                                         cancel_event, probe_env={'EARENDEL_PROBE': str(log),
+                                         'EARENDEL_PROBE_SECONDS': str(seconds), 'EARENDEL_PROBE_KEYS': keys})
+            frames = []
+            if log.is_file() and not log.is_symlink():
+                for line in log.read_bytes()[:4 * 1024 * 1024].decode('utf-8', 'replace').splitlines():
+                    try:
+                        frame = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(frame, dict) and isinstance(frame.get('items'), list):
+                        frames.append(frame)
+            if {row['path']: row['sha256'] for row in self._sources()} != before:
+                self._invalidate_artifacts()
+                return {**base, 'reason': 'sources_changed'}
+            return {'ok': bool(frames), 'frames': frames, 'exit_code': result.get('exit_code'),
+                    'timed_out': bool(result.get('timed_out')), 'stderr': str(result.get('stderr') or '')[-2000:],
+                    **({} if frames else {'reason': 'no_frames'})}
+        except WorkspaceError as exc:
+            return {**base, 'reason': str(exc)}
+        finally:
+            shutil.rmtree(private, ignore_errors=True)
+            with self._lock:
+                self._release_loopback_leases()
+                self._lease_cancel = None
+                self._lease_loop = None
+                self._running = False
 
     def _check_artifact(self, relative, retired=False):
         previous = self._verified.get(relative)
