@@ -316,6 +316,9 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             turn(call('finish', summary='Empty program.')),
             turn(call('finish', summary='Again.'))], workspace=workspace)
         self.assertEqual((result['ok'], result['reason'], result['finish_attempts']), (False, 'host_prerequisite', 1))
+        # Missing tests are the model's work, never the Mac's (2026-10-20 regression).
+        self.assertFalse(tools._host_problem('missing_tests'))
+        self.assertTrue(tools._host_problem('missing_node'))
 
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'

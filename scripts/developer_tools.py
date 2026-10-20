@@ -208,7 +208,8 @@ def _failure_focus(text):
 def _host_problem(reason):
     """A check failure caused by this Mac's setup, not by the project's code."""
     reason = str(reason or '')
-    return (reason.endswith('_requires_isolation_none') or reason.startswith('missing_')
+    tools = ('python', 'node', 'rustc', 'cargo', 'clang', 'ffmpeg', 'ffprobe', 'sandbox-exec')
+    return (reason.endswith('_requires_isolation_none') or reason in {'missing_' + t for t in tools}
             or reason in ('sandbox_unavailable', 'sandbox_probe_failed', 'project_prerequisite_missing'))
 
 
