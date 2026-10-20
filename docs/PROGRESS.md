@@ -10,6 +10,13 @@ cambiato, risultato misurato, prossimo passo.
 - Host: canale da 48 MB per il ragionamento, stop chiaro se manca uno strumento, pulizia di `build/` annidate, cattura schermo nella sandbox (replayd + IOSurface).
 - Prova con richieste nuove usate a mano (Heavy): log web Rust, estratti conto Python, rete neurale XOR/cerchio, du in Rust giusti; accorciatore di link in Node rotto (server mai avviato nei test).
 - Prossimo: unire revisore (`ai/m1-9-review-loop-breakers`) e porte di test (`ai/m1-9-test-ports`), poi 5 richieste nuove dalla chat dell'app.
+## 2026-10-20 — M1.9: il revisore non blocca più su requisiti mai tracciati (Claude)
+
+- Caso registrato u05 Heavy: traccia su 1 requisito su 23, 22 "non soddisfatti" mai esaminati, giudice che li conferma spiegando che il codice li soddisfa, 60 finish su codice corretto.
+- Traccia sotto la metà dei requisiti: ripetuta una volta; i requisiti non tracciati passano dalla ricerca di differenze e non diventano mai rifiuti da soli.
+- Il giudice dichiara `code_meets_request` dopo la spiegazione: se è vero il punto non blocca.
+- Terzo finish sullo stesso sorgente: stop chiaro (`review_no_progress`) invece del rifiuto in cache.
+- Test dai dati registrati, rossi prima e verdi dopo; nessuna inferenza. Da misurare nelle interazioni reali.
 
 ## 2026-10-19 — M1.9: causa dei 4 falsi accept della serie Medium (Claude)
 
