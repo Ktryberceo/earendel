@@ -59,6 +59,8 @@ cp scripts/developer_python_diagnostics.py "${APP}/Contents/Resources/developer_
 cp scripts/developer_review.py "${APP}/Contents/Resources/developer_review.py"
 cp scripts/developer_review_v2.py "${APP}/Contents/Resources/developer_review_v2.py"
 cp scripts/developer_tools.py "${APP}/Contents/Resources/developer_tools.py"
+cp scripts/developer_skills.py "${APP}/Contents/Resources/developer_skills.py"
+cp -R scripts/developer-skills "${APP}/Contents/Resources/developer-skills"
 cp scripts/developer_settings.py "${APP}/Contents/Resources/developer_settings.py"
 cp scripts/developer_runtime.py "${APP}/Contents/Resources/developer_runtime.py"
 cp scripts/developer_projects.py "${APP}/Contents/Resources/developer_projects.py"
