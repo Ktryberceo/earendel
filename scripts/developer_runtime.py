@@ -702,8 +702,10 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         await terminal_message(loop, turn, text)
         turn.update(outcome='annullata', phase='annullata', notice=text, settled=True)
         raise
-    except (OSError, ValueError, TimeoutError):
+    except Exception as error:  # noqa: BLE001 - a turn must never stay "in corso" forever
         turn['developer_published'] = False
+        if not isinstance(error, (OSError, ValueError, TimeoutError)):
+            turn['developer_failure_reason'] = 'internal_error:' + type(error).__name__
         record_failure(record, job_receipt(turn, identity, 'failed',
                                          reason=turn.get('developer_failure_reason', 'job_or_publication_failed')))
         text = ('Il progetto non è stato completato o salvato correttamente. Non dichiaro un eseguibile disponibile.'

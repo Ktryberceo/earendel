@@ -1049,9 +1049,16 @@ class ToolLoopJob(DeveloperJob):
                 self.review_status = 'incomplete'
             self.cancel.set()
             raise
-        except (TimeoutError, OSError, ValueError) as error:
+        except Exception as error:  # noqa: BLE001 - every failure must end the job visibly
             if self.review_status == 'pending':
                 self.review_status = 'incomplete'
+            if not isinstance(error, (TimeoutError, OSError, ValueError)):
+                # 2026-10-20: an unexpected exception escaped the job and left the chat on
+                # "eseguo build e test" forever. Record its type and place, then fail visibly.
+                import traceback
+                self.history.append({'phase': 'internal_error', 'type': type(error).__name__,
+                                     'where': traceback.format_exc()[-1500:]})
+                error = ValueError('internal_error')
             reason = str(error) or ('developer_deadline' if time.monotonic() >= self.deadline
                                    else 'local_model_timeout')
             metrics = getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))

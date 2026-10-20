@@ -352,6 +352,14 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool_results(chat.seen[3])[-1]['timeline'][0]['texts'], ['Count: 2'])
         self.assertTrue(result['ok'], result.get('reason'))
 
+    async def test_an_unexpected_exception_ends_the_job_visibly(self):
+        # Regression (2026-10-20): a KeyError escaped the job and the chat stayed "in corso".
+        def broken(messages):
+            raise KeyError('surprise')
+        job, result, workspace, chat, _ = await self.run_job([broken])
+        self.assertEqual((result['ok'], result['reason']), (False, 'internal_error'))
+        self.assertEqual(result['history'][-2]['type'], 'KeyError')
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')
