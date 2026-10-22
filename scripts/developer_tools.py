@@ -899,7 +899,8 @@ class ToolLoopJob(DeveloperJob):
         failures = list(report['examples'])
         # The oracle is a second reading of the request, written by a model, and it can be wrong:
         # in the 0.2.4 native test it blocked a correct log analyser three times until the job ran
-        # out of turns. Its disagreements block one finish per job; after that they are information.
+        # out of turns. It still catches real boundary defects (tests/test_acceptance_evidence.py),
+        # so its disagreements block one finish per job; after that they are information.
         waived = bool(report['disagreements']) and bool(self._acceptance_waived)
         if report['disagreements'] and not waived:
             failures += report['disagreements']
@@ -1044,6 +1045,14 @@ class ToolLoopJob(DeveloperJob):
                 await self.phase('Progetto: genero le modifiche.' if turn == 1 else 'Progetto: correggo e verifico.')
                 view = self.view()
                 self.live('turn', str(turn))
+                left = self.max_turns - turn + 1
+                if left in (10, 3):
+                    # 2026-10-21: correct programs were lost because the actor kept polishing
+                    # until the turn limit without calling finish again.
+                    self.host_note(f'{left} turns are left. If the program already does what the request '
+                                   'asks on its examples, call finish now; otherwise fix only the most '
+                                   'important remaining problem, then call finish.')
+                    view = self.view()
                 live_token = LIVE.set(self.live_sink) if self.live_sink else None
                 try:
                     reply, metrics = await self.generation(generator, view)

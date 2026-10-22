@@ -383,6 +383,17 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool_results(chat.seen[1])[-1]['reason'], 'placeholder_content')
         self.assertEqual(workspace.files['main.rs'], 'fn main() {}\n')
 
+    async def test_the_last_turns_remind_the_actor_to_finish(self):
+        turns = [turn(call('write_file', path='main.rs', content=f'fn main() {{ /* {i} */ }}\n')) for i in range(12)]
+        workspace = MemoryWorkspace()
+        chat = Scripted(turns + [turn(call('finish', summary='Empty program.'))])
+        job = ToolLoopJob(workspace, contract(), 'fixture-model', chat=chat, max_turns=13,
+                          reviewer=lambda *a, **k: asyncio.sleep(0, (verdict(), {})))
+        await job.run()
+        notes = [m['content'] for seen in chat.seen for m in seen if m['role'] == 'user' and 'turns are left' in m['content']]
+        self.assertTrue(any('10 turns are left' in n for n in notes))
+        self.assertTrue(any('3 turns are left' in n for n in notes))
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')
