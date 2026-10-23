@@ -114,7 +114,7 @@ class FinishNeedsARunOnTheRealFile(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after_edit['stage'], 'real_input_required')   # the run was on an older source
         self.assertTrue(result['ok'], result.get('reason'))
         # The host ran the same command itself before the review, on a restored copy.
-        self.assertEqual(workspace.ran[-1], (['build/app', 'build/in/incassi.csv'], None))
+        self.assertEqual(workspace.ran[-1], (['build/app', 'build/host-check/incassi.csv'], None))  # the person's copy is elsewhere
         self.assertEqual(len(workspace.ran), 3)
         accepted = [r for r in job.history if r.get('phase') == 'real_input']
         self.assertEqual([r['ok'] for r in accepted], [True])
@@ -158,7 +158,7 @@ class HostRunsTheProgramOnTheFile(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused['stage'], 'real_input')
         self.assertEqual(refused['exit_code'], 1)
         self.assertIn("KeyError: 'date'", refused['stderr'])
-        self.assertIn('build/in/incassi.csv', refused['command'])
+        self.assertIn('build/host-check/incassi.csv', refused['command'])
         self.assertFalse(outcome['ok'])
         self.assertEqual(workspace.exports, 0)
 
@@ -201,6 +201,38 @@ class RealWorkspace(unittest.IsolatedAsyncioTestCase):
             self.assertIn('KeyError', refused['stderr'])
             self.assertFalse(result['ok'])
             self.assertNotIn('build/in/Incassi_2026.csv', {row['path'] for row in workspace.list_files()})
+
+
+    HARDCODED = ('import sys\nprint(open("build/in/clienti.csv").read().count(chr(10)), "righe")\n')
+    ARGUMENT = ('import sys\nprint(open(sys.argv[1]).read().count(chr(10)), "righe")\n')
+
+    async def test_a_program_tied_to_the_hosts_copy_is_refused(self):
+        # 0.2.10 native chat (2026-10-23): a clustering script opened build/in/clienti_negozio.csv,
+        # the host's test copy, so the person running it on their own file got "file non trovato".
+        for source, delivered in ((self.HARDCODED, False), (self.ARGUMENT, True)):
+            with self.subTest(delivered=delivered), tempfile.TemporaryDirectory() as directory:
+                workspace = Workspace(Path(directory) / 'project')
+                chat = Scripted([turn(call('write_file', path='main.py', content=source)),
+                                 turn(call('run_command', command='python3 main.py build/in/clienti.csv')),
+                                 turn(call('finish', summary='Done.'))] + [turn()] * 3)
+
+                async def reviewer(model, messages, timeout):
+                    return verdict(), {}
+                job = ToolLoopJob(workspace, contract(runtime='python'), 'm', chat=chat, reviewer=reviewer)
+                job.mandatory_checks = lambda: []
+                job.add_inputs([('clienti.csv', b'a;b\n1;2\n3;4\n')])
+                result = await job.run()
+                self.assertEqual(result['ok'], delivered, result.get('reason'))
+                if not delivered:
+                    refused = tool_results(chat.seen[3])[-1]
+                    self.assertEqual(refused['stage'], 'real_input')
+                    self.assertIn('argument', refused['note'])
+                self.assertIn('build/in/clienti.csv', job.person_files_block())
+
+    def test_the_opening_says_the_copy_is_only_for_tests(self):
+        job = ToolLoopJob(FileWorkspace(), contract(runtime='python'), 'm', chat=Scripted([]))
+        job.add_inputs([('clienti.csv', b'a;b\n1;2\n')])
+        self.assertIn('never write this path into the program', job.person_files_block())
 
 
 class BriefDescribesFilesByMeaning(unittest.TestCase):

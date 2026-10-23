@@ -509,6 +509,7 @@ class ToolLoopJob(DeveloperJob):
     # The person's attached files (M1.13): copied under INPUT_DIR, at most this many and this size
     # each (Workspace.write_output's own limit), the first lines shown in the opening message.
     INPUT_DIR = 'build/in'
+    CHECK_DIR = 'build/host-check'
     MAX_INPUT_FILES = 4
     MAX_INPUT_BYTES = 1024 * 1024
     INPUT_PREVIEW_LINES = 8
@@ -603,7 +604,10 @@ class ToolLoopJob(DeveloperJob):
         return ('<person_files>\nThe person attached these files to the request. The program must work on them '
                 'as they are: they are the real input, and their format wins over any description of it. Copies '
                 f'are in {self.INPUT_DIR}/ (not project sources; the host restores them before its final run). '
-                'Before finish, run the program on at least one of them with run_command.\n'
+                'Before finish, run the program on at least one of them with run_command. The person will run '
+                'it on their own copy, wherever it is: take the file path from the command line (or read '
+                f'standard input); {self.INPUT_DIR}/ is only the host\'s copy for your tests, never write this path '
+                'into the program.\n'
                 + '\n'.join(rows) + '\n</person_files>')
 
     def note_input_run(self, argv, stdin):
@@ -631,12 +635,22 @@ class ToolLoopJob(DeveloperJob):
         if self.real_input_gate() is not None or self._input_run is None:
             return None
         await self.phase('Progetto: provo il programma sul file della persona.')
+        # The person's copy is somewhere else: the host runs on a copy at another path, so a program
+        # that opens build/in/ itself fails here (0.2.10 native chat: "file non trovato" for the person).
         self.workspace.remove_output(self.INPUT_DIR)
+        self.workspace.remove_output(self.CHECK_DIR)
         for item in self.copied_inputs():
-            self.workspace.write_output(item['path'], item['data'])
-        argv, stdin = self._input_run['argv'], self._input_run['stdin']
-        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(120, self.remaining()),
-                                                  stdin=stdin)
+            self.workspace.write_output(f'{self.CHECK_DIR}/{item["name"]}', item['data'])
+        argv = [arg.replace(self.INPUT_DIR + '/', self.CHECK_DIR + '/') for arg in self._input_run['argv']]
+        moved = argv != self._input_run['argv']
+        stdin = self._input_run['stdin']
+        try:
+            result = await self.workspace.run_command(argv, cancel_event=self.cancel,
+                                                      timeout=min(120, self.remaining()), stdin=stdin)
+        finally:
+            self.workspace.remove_output(self.CHECK_DIR)
+            for item in self.copied_inputs():
+                self.workspace.write_output(item['path'], item['data'])
         if self.cancel.is_set() or result.get('cancelled'):
             raise asyncio.CancelledError()
         printed = bool(str(result.get('stdout') or '').strip())
@@ -652,7 +666,10 @@ class ToolLoopJob(DeveloperJob):
                    'command': shlex.join(argv) + (' < (the file as stdin)' if stdin is not None else ''),
                    'exit_code': result.get('exit_code'), 'timed_out': bool(result.get('timed_out')),
                    'note': REAL_INPUT_NOTE + (' It printed nothing: print the result, or at least what it did '
-                                              'and where it wrote it.' if reason == 'no_output' else '')}
+                                              'and where it wrote it.' if reason == 'no_output' else '')
+                           + (f' The host put the file at another path ({self.CHECK_DIR}/), as the person\'s copy '
+                              'will be: the program must open the path given as its argument, never '
+                              f'{self.INPUT_DIR}/.' if moved else '')}
         if result.get('stderr'):
             refusal['stderr'] = _failure_focus(str(result['stderr']).replace(root, ''))[-1500:]
         if result.get('stdout'):
