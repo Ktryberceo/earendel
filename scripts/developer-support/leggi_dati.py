@@ -1,6 +1,7 @@
 """leggi_dati: read the files people actually have (CSV/TSV exports, logs with timestamps).
 
 Provided by Earendel to every Python project that reads a person's files. Standard library only.
+leggi_dati.js is the Node version: keep the two identical (tests/test_leggi_dati_parity.py).
 
     from leggi_dati import load_table, find_column, parse_date, parse_number
 
@@ -32,7 +33,8 @@ _GROUPS = {
              "data e ora", "data operazione", "data valuta", "dataora"],
     "amount": ["importo", "amount", "valore", "value", "totale", "total", "prezzo", "price", "incasso",
                "spesa", "euro", "eur"],
-    "name": ["nome", "name", "dipendente", "persona", "cliente", "customer", "client", "contatto", "utente", "user"],
+    "name": ["nome", "name", "dipendente", "persona", "cliente", "customer", "client", "contatto", "utente", "user",
+             "pagato da", "chi ha pagato", "paid by", "payer"],
     "description": ["descrizione", "description", "causale", "dettaglio", "note", "memo"],
     "duration": ["durata", "duration", "tempo", "tempo totale", "moving time", "elapsed time", "elapsed",
                  "tempo di movimento", "tempo trascorso", "time"],
@@ -106,7 +108,7 @@ def load_table(source, encoding="utf-8-sig"):
         dialect = csv.Sniffer().sniff(sample, delimiters=";,\t|")
     except csv.Error:
         dialect = csv.excel
-    rows = [row for row in csv.reader(io.StringIO(text), dialect) if any(cell.strip() for cell in row)]
+    rows = [row for row in csv.reader(io.StringIO(text, newline=""), dialect) if any(cell.strip() for cell in row)]
     if not rows:
         return [], []
     first = rows[0]
