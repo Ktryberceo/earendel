@@ -1745,6 +1745,36 @@ class Workspace:
             with self._lock:
                 self._running = False
 
+    def _output_path(self, relative):
+        if self._parts(relative, internal=True)[0] != 'build' or '/' not in relative:
+            raise WorkspaceError('unsafe_path')
+
+    def write_output(self, relative, payload):
+        """Host-written input for a program run (input variants): only under build/, never
+        through a link a program left there."""
+        self._output_path(relative)
+        if not isinstance(payload, bytes) or len(payload) > 1024 * 1024:
+            raise WorkspaceError('file_too_large')
+        with self._lock:
+            if self._running or self._api_sessions:
+                raise WorkspaceError('workspace_busy')
+            self._atomic(relative, payload, internal=True)
+
+    def remove_output(self, relative):
+        """Remove one file or folder under build/; a link is removed, never followed."""
+        self._output_path(relative)
+        with self._lock:
+            if self._running or self._api_sessions:
+                raise WorkspaceError('workspace_busy')
+            with self._parent(relative, internal=True) as (parent, name):
+                try:
+                    if stat.S_ISDIR(os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode):
+                        shutil.rmtree(name, dir_fd=parent)
+                    else:
+                        os.unlink(name, dir_fd=parent)
+                except FileNotFoundError:
+                    pass
+
     @staticmethod
     def install_package(name, ecosystem=''):
         """Stub until the local mirror (M2): installing is never possible offline today."""

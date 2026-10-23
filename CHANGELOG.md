@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Arc tries its program on the same data written the way real files differ (M1.12)
+
+- A new tool, `try_input_variants`, reruns a program that reads files on copies of a sample that
+  are written differently (separator, decimal comma, date and duration formats, BOM, Windows line
+  endings, blank lines, header case, column order, an extra column) and shows each output that
+  changes, such as a pace of 6:29 becoming 642:42 when a duration is written as 33:42.
+
 ### Arc starts the server it built and sends it real requests
 
 - Tests and commands get a few private local ports, so a server can be started and checked with

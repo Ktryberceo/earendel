@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-23 — M1.12: varianti dell'input (Claude, sessione laterale)
+
+- Nuovo strumento di Arc `try_input_variants`: riscrive un campione che il programma già legge come lo scrivono gli export veri (separatore, virgola decimale, migliaia, date in tre formati con e senza ora, durate h:mm:ss e mm:ss, BOM, CRLF, righe vuote, intestazioni, ordine colonne, colonna in più) e mostra dove l'output cambia.
+- Test: il caso del 23/10 ("33:42" letto come 3342) viene mostrato come `6:29/km → 642:42/km`; un programma robusto passa tutte e 15 le varianti; scritture solo in `build/`.
+- Nessuna inferenza (GPU occupata dalla sessione principale). Ramo `ai/m1-12-input-variants`, non unito.
+- Prossimo: misurarlo nella chat dell'app (Arc lo usa? corregge ciò che vede?), poi decidere se renderlo obbligatorio prima di finish.
+
 ## 2026-10-23 — Notte autonoma: 0.2.7 e 0.2.8 (Claude)
 
 - `main` unito e pulito (rami miei rimossi). 0.2.7: avviso ad Arc a 10 e 3 turni dalla fine. Prova di 5 richieste nuove dal motore dell'app (il fondatore dormiva, niente controllo schermo): 3/5 (quiz Node, k-NN, Pong); falliti i dati della cantina (file reale) e la tabella Markdown.

@@ -53,6 +53,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-23 — Input variants: a fair comparison must allow echoed values, and `33:42` alone is
+  ambiguous.** A program that prints a date as it read it changes its output under a date variant
+  without being wrong, so `developer_variants.same_output` also accepts the original output with
+  the variant's value substitutions applied (whole tokens only: `5,2` never matches inside
+  `15,25`). Clock values without hours are mm:ss only next to h:mm:ss values or under a
+  minutes/seconds header; otherwise they could be h:mm and are skipped, never guessed. Not yet
+  measured with a model (tests only: `tests/test_developer_variants.py`).
+
 - **2026-10-23 — Robustness to real files is a library, not an instruction.** Three prompt rules
   ("match columns by meaning", "run on a realistic sample") left four data scripts breaking on
   real exports. A host-provided, tested reader (`scripts/developer-support/leggi_dati.py`) seeded

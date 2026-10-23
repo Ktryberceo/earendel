@@ -83,6 +83,16 @@ TOOLS = [
                            'build/app --count 3, python3 main.py data.csv, or node server.js'},
                'stdin': {'type': 'string', 'description': 'Text sent to standard input (optional).'}},
               ['command']),
+    _function('try_input_variants', 'For a program that reads files people provide, once it works on your sample: '
+              'the host writes the same data the way real exports differ (separator, decimal comma, date and '
+              'duration formats, BOM, CRLF, blank lines, header case, column order, an extra column), runs '
+              'your command on each and reports where the output changes or the program fails.',
+              {'command': {'type': 'string', 'description': 'How you run the program on the input, as for '
+                           'run_command, e.g. python3 main.py data.csv'},
+               'input': {'type': 'string', 'description': 'Project file the program already handles correctly.'},
+               'how': {'type': 'string', 'enum': ['file', 'stdin'], 'description': 'file (default): input is '
+                       'an argument of command; stdin: it is sent to standard input.'}},
+              ['command', 'input']),
     _function('install_package', 'Install a third-party package. Always fails until a local package '
               'mirror exists: use the standard library and the installed programs.',
               {'name': {'type': 'string'}, 'ecosystem': {'type': 'string', 'description': 'pip, npm or cargo'}},
@@ -123,6 +133,7 @@ TOOL_ARGUMENTS = {
     'apply_edit': (('path', 'old', 'new'), ()),
     'run_check': (('profile',), ('path',)),
     'run_command': (('command',), ('stdin',)),
+    'try_input_variants': (('command', 'input'), ('how',)),
     'install_package': (('name',), ('ecosystem',)),
     'observe_app': ((), ('seconds', 'keys', 'screen', 'screen_after')),
     'update_plan': (('steps',), ()),
@@ -302,6 +313,7 @@ def _step_text(name, arguments, result):
         'apply_edit': 'modifica ' + _code(arguments.get('path', '')),
         'run_check': 'controlla: ' + str(arguments.get('profile', '')),
         'run_command': 'esegue: ' + _code(arguments.get('command', '')),
+        'try_input_variants': 'prova il programma su varianti di ' + _code(arguments.get('input', '')),
         'observe_app': 'apre l’app e osserva la finestra',
         'update_plan': 'aggiorna il piano',
         'read_skill': 'consulta la guida ' + _code(arguments.get('name', '')),
@@ -802,6 +814,9 @@ class ToolLoopJob(DeveloperJob):
             return self.check_feedback(check, row), None
         if name == 'run_command':
             return await self.run_command(arguments['command'], turn, arguments.get('stdin')), None
+        if name == 'try_input_variants':
+            return await self.try_input_variants(arguments['command'], arguments['input'],
+                                                 arguments.get('how', 'file'), turn), None
         if name == 'observe_app':
             return await self.observe_app(arguments.get('seconds', ''), arguments.get('keys', ''),
                                           arguments.get('screen', ''), arguments.get('screen_after', '')), None
@@ -888,6 +903,88 @@ class ToolLoopJob(DeveloperJob):
         for stream in ('stdout', 'stderr'):
             if result.get(stream):
                 feedback[stream] = _excerpt(str(result[stream]).replace(root, ''), OUTPUT_EXCERPT_BYTES)
+        return feedback
+
+    async def try_input_variants(self, command, path, how, turn):
+        """Metamorphic input test (M1.12): the same data written as real exports differ, so a weak
+        model sees a concrete wrong output instead of having to imagine the variation."""
+        import developer_variants as variants
+        if how not in ('file', 'stdin'):
+            return {'ok': False, 'reason': 'invalid_how', 'allowed': ['file', 'stdin']}
+        files = {row['path'] for row in self.workspace.list_files()}
+        if path not in files:
+            return {'ok': False, 'reason': 'file_missing', 'files': sorted(files)}
+        try:
+            argv = shlex.split(command)
+        except ValueError:
+            return {'ok': False, 'reason': 'invalid_command'}
+        if how == 'file' and path not in argv:
+            return {'ok': False, 'reason': 'input_not_in_command',
+                    'detail': f'{path} must appear as its own argument of command, or pass how=stdin.'}
+        try:
+            text = self.workspace.read_file(path)
+        except (OSError, ValueError):
+            return {'ok': False, 'reason': 'unreadable_input'}
+
+        async def run(name, payload):
+            args = [name if arg == path else arg for arg in argv] if how == 'file' else argv
+            result = await self.workspace.run_command(args, cancel_event=self.cancel, timeout=min(120, self.remaining()),
+                                                      stdin=payload if how == 'stdin' else None)
+            if self.cancel.is_set() or result.get('cancelled'):
+                raise asyncio.CancelledError()
+            return result
+        original = await run(path, text.encode())
+        if not original.get('ok') or not variants._lines(original.get('stdout') or ''):
+            return {'ok': False, 'reason': 'original_input_failed' if not original.get('ok') else 'no_output',
+                    'exit_code': original.get('exit_code'), 'timed_out': bool(original.get('timed_out')),
+                    **({'run_reason': original['reason']} if original.get('reason') else {}),
+                    'stderr': _excerpt(str(original.get('stderr') or ''), 1024),
+                    'detail': 'The program must first work on this input and print its result: this tool '
+                              'compares what it prints on the original input with what it prints on each variant.'}
+        made, skipped = variants.variants(text)
+        folder = 'build/input-variants'
+        rows, differences, unrun = [], [], []
+        try:
+            self.workspace.remove_output(folder)
+            for variant in made:
+                if self.remaining() < 60:
+                    unrun.append(variant['name'])
+                    continue
+                target = f'{folder}/{variant["name"]}/{Path(path).name}'
+                self.workspace.write_output(target, variant['text'].encode())
+                result = await run(target, variant['text'].encode())
+                output = str(result.get('stdout') or '').replace(target, path)
+                if result.get('timed_out'):
+                    status = 'timed out'
+                elif not result.get('ok'):
+                    status = f'failed (exit {result.get("exit_code")})'
+                else:
+                    status = 'same' if variants.same_output(original['stdout'], output, variant['subs']) else 'changed'
+                rows.append(f'{variant["name"]} | {status} | {variant["what"]}')
+                if status != 'same' and len(differences) < 3:
+                    shown = variant['text'].lstrip('\ufeff').splitlines(keepends=True)[:3]
+                    differences.append({'variant': variant['name'], 'input_starts': ''.join(shown)[:300],
+                        **({'output_diff': variants.diff(original['stdout'], output)} if status == 'changed' else
+                           {'stderr': _failure_focus(str(result.get('stderr') or ''))[-800:]})})
+        except (OSError, ValueError) as error:
+            return {'ok': False, 'reason': 'variants_not_written', 'detail': str(error)[:200]}
+        bad = [row.split(' | ')[0] for row in rows if ' | same | ' not in row]
+        self.history.append({'step': turn, 'phase': 'input_variants', 'run': len(rows), 'not_same': bad})
+        grouped = {}
+        for item in skipped:
+            grouped.setdefault(item['why'], []).append(item['name'])
+        feedback = {'ok': not bad and not unrun, 'variants': 'variant | output | what\n' + '\n'.join(rows)}
+        if differences:
+            feedback['differences'] = differences
+            feedback['note'] = ('Every variant holds the same values as your input, written as real files often '
+                                'are. The output should stay the same; it may differ only where the program repeats '
+                                'the input as written (column order, an extra column it lists). Any other difference '
+                                'or failure is a defect in how the program reads its input: fix the reading. Each '
+                                f'variant stays in {folder}/<variant>/ for run_command.')
+        if skipped:
+            feedback['not_applicable'] = [f'{", ".join(names)}: {why}' for why, names in grouped.items()]
+        if unrun:
+            feedback['not_run'] = unrun
         return feedback
 
     async def acceptance(self, turn):
