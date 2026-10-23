@@ -619,6 +619,27 @@ def developer_job_class(contract):
     job_class.acceptance_first = True   # run the program before the review (2026-10-19)
     return job_class
 
+async def add_attachments(loop, turn, body, job):
+    """The files attached to the message that starts the project reach the job (M1.13).
+
+    M1.11: data programs broke on the first line of the person's real export because the job
+    never saw it; attachments reached only the chat's run_command sandbox. Same discovery and
+    fetch as chat_commands; the job copies them into build/in/ with its own limits."""
+    import chat_commands
+    files = chat_commands.attachments(body)
+    if not files or not hasattr(job, 'add_inputs'):
+        return
+    await event(loop, turn, 'Copio nel progetto i file allegati.')
+    inputs = []
+    for item in files[:getattr(job, 'MAX_INPUT_FILES', 4)]:
+        try:
+            data = await chat_commands.fetch_input(loop, turn, item)
+        except (OSError, ValueError, asyncio.TimeoutError):
+            data = None
+        inputs.append((item['sandbox_name'], data))
+    await asyncio.to_thread(job.add_inputs, inputs)
+
+
 async def run_owned(loop, body, turn, workspace, record, identity):
     turn['developer_started'] = True
     if 'deadline' not in turn:
@@ -661,6 +682,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             raise ValueError('project_prerequisite_missing')
         if turn.get('cancelled'):
             raise asyncio.CancelledError()
+        await add_attachments(loop, turn, body, job)
         publication_remaining(turn)
         try:
             result = await job.run()
