@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-23 — Prova 0.2.8 dalla chat e correzioni (Claude)
+
+- 5 richieste nuove dalla chat nativa (Heavy), programmi usati a mano: 0 funzionanti su 5, 1 a metà. Corse (Python): durate `1:07:05` lette come numeri. Duplicati (Rust): parola "mostri" presa per finestra, 30 rifiuti di finish (difetto host). Spese coinquilini (Node) e disdette palestra (Python): logica giusta (3 bonifici; regressione logistica vera, 86% su clienti mai visti) ma intestazioni esatte inventate. Simon (Rust): funziona, ma "Invio" impossibile nel kit, sequenza sempre uguale.
+- Analisi di 29 richieste (sessione laterale): la verifica finale non convalidata bloccava programmi giusti 8 volte su 8.
+- Corretti con test: durate nel lettore; oracolo blocca solo se convalidato; il modello decide la finestra; vista live chiusa a fine lavoro (il messaggio di errore veniva coperto); al limite dei turni l'host verifica e consegna; kit con Invio, Tab, Backspace, numeri e `random_seed()`. Uniti: `try_input_variants`, file allegati nei progetti (M1.13), lettore Node `leggi_dati.js`.
+- Prossimo: 0.2.9 e prova dalla chat con file veri allegati.
+
 ## 2026-10-23 — M1.13: il file vero nel progetto (Claude, sessione laterale)
 
 - Il file allegato al messaggio che chiede un programma arriva nel progetto (`build/in/`, max 4 file da 1 MB, nomi puliti, link mai seguiti); Arc ne vede le prime righe.

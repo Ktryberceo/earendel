@@ -110,3 +110,20 @@ the helper and are right on the files (spikes on 10 Aug and 3 Sep; top customers
 takings to the cent) after one fix in the helper's column matching. Month names still in English.
 0.2.8 notarized: `~/Downloads/Earendel-0.2.8.zip`, SHA-256
 `a00367442b952f92408094076d0459d7cac1355966af4ac42e0a731524174931`.
+
+## Native chat test (0.2.8, Arc Heavy, 2026-10-23), five new requests
+
+| Request | Job | Result by hand |
+|---|---|---|
+| Python: monthly running pace, longest run, improving? | delivered | **fails**: durations `33:42`/`1:07:05` read as 3342/10705, paces ~800 min/km; tested only on its own minutes-only CSV |
+| Rust: duplicate files by content, space freed, delete nothing | **failed** (turn limit) | groups right (same-size different files kept apart); counts a symlink as a copy (6.20 MB instead of 4.29); "me li mostri" made it a window app, finish refused 30 times (host) |
+| Node: flatmates' expenses, who pays whom, fewest transfers | delivered | **fails** on `Pagato da`: wants the header "chi ha pagato"; logic right (3 transfers), euros to one decimal |
+| Python: gym churn, logistic regression from scratch, held-out accuracy, new member | delivered | **fails** on the real file (fixed name, exact headers, 0/1 target); with renamed columns a real model, 86 % on 80 unseen (baseline 69 %) |
+| Rust window: Simon with arrows, Enter restarts, Esc quits | delivered | half: sequence grows, game over with score, restart; Enter impossible in the kit (says "Premi Invio", needs Space), same sequence every game, repeated squares merge |
+
+0/5 fully working, 1 half. Three of the four data failures are the same cause: the program is
+tied to a file Arc invented. Fixed after the round (on `main`, not in 0.2.8): duration reading,
+unvalidated oracle never blocks, the model's route decides windows, live view no longer hides the
+final message, host verification at the turn limit, kit keys Enter/Tab/Backspace/digits and
+`random_seed()`, attached files reach project jobs (M1.13), `try_input_variants` (M1.12), Node
+reader `leggi_dati.js`. Failure analysis: `docs/research/m1-11-failure-clusters/README.md`.
