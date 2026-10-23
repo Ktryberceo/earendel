@@ -286,19 +286,25 @@ def _frame_timeline(frames, samples=8):
     return rows
 
 
+def _code(value, limit=80):
+    """An argument as one line of inline code: a multi-line command once turned a comment into a heading."""
+    text = ' '.join(str(value).replace('`', "'").split())
+    return '`' + (text[:limit] + '…' if len(text) > limit else text) + '`'
+
+
 def _step_text(name, arguments, result):
     """One line a person can read: what Arc did and how it went."""
     ok = '✓' if result.get('ok') else '✗'
     what = {
         'list_files': 'guarda i file del progetto',
-        'read_file': 'legge ' + str(arguments.get('path', '')),
-        'write_file': 'scrive ' + str(arguments.get('path', '')),
-        'apply_edit': 'modifica ' + str(arguments.get('path', '')),
+        'read_file': 'legge ' + _code(arguments.get('path', '')),
+        'write_file': 'scrive ' + _code(arguments.get('path', '')),
+        'apply_edit': 'modifica ' + _code(arguments.get('path', '')),
         'run_check': 'controlla: ' + str(arguments.get('profile', '')),
-        'run_command': 'esegue: ' + str(arguments.get('command', ''))[:80],
+        'run_command': 'esegue: ' + _code(arguments.get('command', '')),
         'observe_app': 'apre l’app e osserva la finestra',
         'update_plan': 'aggiorna il piano',
-        'read_skill': 'consulta la guida ' + str(arguments.get('name', '')),
+        'read_skill': 'consulta la guida ' + _code(arguments.get('name', '')),
         'install_package': 'chiede un pacchetto',
         'finish': 'chiede la verifica finale',
     }.get(name, name)

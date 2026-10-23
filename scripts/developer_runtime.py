@@ -298,7 +298,13 @@ class LiveView:
         self.loop, self.turn = loop, turn
         self.reasoning, self.steps = '', []
         self.thinking, self.turn_started = False, time.monotonic()
-        self.last_post, self.pending = 0.0, None
+        self.last_post, self.pending, self.closed = 0.0, None, False
+
+    def close(self):
+        """The job ended: no live update may land after (and overwrite) the final message."""
+        self.closed = True
+        if self.pending is not None and not self.pending.done():
+            self.pending.cancel()
 
     def sink(self, kind, text):
         if kind == 'turn':
@@ -314,13 +320,15 @@ class LiveView:
         self.schedule()
 
     def schedule(self):
-        if self.turn.get('cancelled') or (self.pending is not None and not self.pending.done()):
+        if self.closed or self.turn.get('cancelled') or (self.pending is not None and not self.pending.done()):
             return
         delay = max(0.0, 1.0 - (time.monotonic() - self.last_post))
         self.pending = asyncio.get_running_loop().create_task(self.flush(delay))
 
     async def flush(self, delay):
         await asyncio.sleep(delay)
+        if self.closed:
+            return
         self.last_post = time.monotonic()
         try:
             await post_live(self.loop, self.turn, self.render())
@@ -654,7 +662,11 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         if turn.get('cancelled'):
             raise asyncio.CancelledError()
         publication_remaining(turn)
-        result = await job.run()
+        try:
+            result = await job.run()
+        finally:
+            if turn.get('developer_live') is not None:
+                turn['developer_live'].close()
         if turn.get('cancelled'):
             raise asyncio.CancelledError()
         history = result.pop('history', [])
