@@ -98,6 +98,19 @@ extern "C" {
     fn localtime_r(clock: *const i64, result: *mut Tm) -> *mut Tm;
 }
 
+/// A different seed on every call and every run (time, process and a counter, mixed):
+/// seed a game's random generator with it so no two games repeat.
+pub fn random_seed() -> u64 {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let mut x = nanos ^ (u64::from(std::process::id()) << 32)
+        ^ COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x ^= x >> 30; x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27; x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
 /// Current local time; weekday 0 = Sunday. Cheap: call it from tick or render.
 pub fn local_time() -> LocalTime {
     let mut tm = Tm { tm_sec: 0, tm_min: 0, tm_hour: 0, tm_mday: 1, tm_mon: 0, tm_year: 70, tm_wday: 4,
@@ -546,6 +559,13 @@ pub fn run(title: &str, width: f64, height: f64, application: impl Application +
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn random_seeds_differ_between_calls() {
+        // 0.2.8 native chat: a Simon game seeded with 42 replayed the same sequence every game.
+        let seeds: std::collections::HashSet<u64> = (0..64).map(|_| super::random_seed()).collect();
+        assert_eq!(seeds.len(), 64);
+    }
+
     #[test]
     fn local_time_is_a_plausible_local_clock() {
         let t = super::local_time();
