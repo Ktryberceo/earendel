@@ -53,6 +53,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-23 — An unvalidated oracle is noise, and a keyword can still decide.** The failure
+  analysis of 29 real requests (`docs/research/m1-11-failure-clusters/README.md`) found the
+  acceptance oracle's disagreements wrong 8 times out of 8: chat requests state no exact examples,
+  so nothing validated it, and its `expected(args, stdin)` cannot describe a file argument. Now it
+  blocks only after reproducing a stated example. Same day, "me li mostri a gruppi" in a Rust
+  duplicate finder matched `_RUST_VISIBLE`, and `_routed_contract` OR-ed the keyword with the
+  model's route: the CLI job demanded a window observation 30 times and hit the turn limit. When
+  the model routes, its `graphical` alone sets `needs_launch`. Lesson: every host gate must be
+  checked for what it does when its premise is false (no examples, no window).
+
+- **2026-10-23 — A debounced live update can land after the final message.** LiveView posts at
+  most once a second; an update scheduled 0.7 s before a failed job ended arrived after the
+  failure message and replaced it with "correggo e verifico", so the chat never said the job had
+  stopped (diagnostics: last step 119.47 s, terminal 120.15 s). `LiveView.close()` runs when
+  `job.run()` returns. Found only by looking at the native chat after a failure.
+
 - **2026-10-23 — Input variants: a fair comparison must allow echoed values, and `33:42` alone is
   ambiguous.** A program that prints a date as it read it changes its output under a date variant
   without being wrong, so `developer_variants.same_output` also accepts the original output with
