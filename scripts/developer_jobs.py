@@ -1477,7 +1477,42 @@ This immutable prepared tool contains no game logic or application tests.'''}
         return {'prior_concern': previous['report']['summary'],
                 'actor_response': actor_summary, 'base_review_input_sha256': identity}
 
+    async def wait_for_engine(self, limit):
+        """True once the local engine answers again (a restart or an update stops it briefly)."""
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline:
+            try:
+                reader, writer = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', 11434), 2)
+                writer.write(b'GET /api/version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
+                await writer.drain()
+                line = await asyncio.wait_for(reader.readline(), 2)
+                writer.close()
+                if b' 200 ' in line:
+                    return True
+            except (OSError, TimeoutError):
+                pass
+            await asyncio.sleep(2)
+        return False
+
     async def generation(self, generator, messages):
+        # A stream cut by an engine restart (0.2.10 native chat: Ollama updated itself during the
+        # review of a correct program) is retried once, after the engine answers again.
+        try:
+            return await self._generation(generator, messages)
+        except TimeoutError:
+            raise  # an OSError subclass, with its own handling (act-now turn, deadline)
+        except (ValueError, OSError) as error:
+            reason = str(error) if isinstance(error, ValueError) else 'local_model_unreachable'
+            if reason not in ('local_model_truncated', 'local_model_incomplete', 'local_model_failed',
+                              'local_model_unreachable'):
+                raise
+            back = await self.wait_for_engine(min(180, max(0, self.remaining() - 60)))
+            self.history.append({'phase': 'engine_retry', 'reason': reason, 'engine_back': back})
+            if not back:
+                raise
+        return await self._generation(generator, messages)
+
+    async def _generation(self, generator, messages):
         remaining = self.remaining()
         if remaining <= 1:
             raise TimeoutError('developer_deadline')

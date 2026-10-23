@@ -416,6 +416,31 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
                           chat=Scripted([turn(call('list_files')), turn(call('list_files'))]))
         self.assertEqual((await job.run())['reason'], 'turn_limit')
 
+    async def test_a_model_call_cut_by_an_engine_restart_is_retried_once(self):
+        # 0.2.10 native chat (2026-10-23): Ollama restarted for an update during the review; the
+        # truncated stream failed a job whose program was already right on the person's file.
+        job = ToolLoopJob(MemoryWorkspace(), contract(), 'fixture-model', chat=Scripted([]))
+        waited, calls = [], []
+
+        async def engine_back(limit):
+            waited.append(limit)
+            return True
+        job.wait_for_engine = engine_back
+
+        async def flaky(model, messages, timeout):
+            calls.append(1)
+            if len(calls) == 1:
+                raise ValueError('local_model_truncated')
+            return 'ok'
+        self.assertEqual(await job.generation(flaky, []), 'ok')
+        self.assertEqual((len(calls), len(waited)), (2, 1))
+
+        async def broken(model, messages, timeout):
+            raise ValueError('local_model_truncated')
+        with self.assertRaisesRegex(ValueError, 'local_model_truncated'):
+            await job.generation(broken, [])                       # only once per call
+        self.assertTrue(any(r.get('phase') == 'engine_retry' for r in job.history))
+
     async def test_python_data_projects_start_with_the_data_helper(self):
         job, result, workspace, chat, _ = await self.run_job([
             turn(call('write_file', path='main.py', content='print(1)\n')),
