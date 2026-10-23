@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-23 — M1.13: il file vero nel progetto (Claude, sessione laterale)
+
+- Il file allegato al messaggio che chiede un programma arriva nel progetto (`build/in/`, max 4 file da 1 MB, nomi puliti, link mai seguiti); Arc ne vede le prime righe.
+- `finish` è rifiutato finché il codice attuale non è stato eseguito su quel file; poi l'host lo riesegue su una copia intatta e rifiuta crash, tempo scaduto o nessun output.
+- Il brief descrive le colonne per significato, mai come intestazioni esatte indovinate.
+- Test: uno script scritto per l'intestazione `date,revenue` viene rifiutato sull'export vero `Data;Incasso (€)` nella sandbox reale. Nessuna inferenza (GPU occupata).
+- Non fatto: chiedere righe di esempio quando nulla è allegato (i job del bench non possono rispondere). Ramo non unito.
+- Prossimo: prova dalla chat con cinque richieste di dati e un export vero allegato.
+
 ## 2026-10-23 — M1.12: varianti dell'input (Claude, sessione laterale)
 
 - Nuovo strumento di Arc `try_input_variants`: riscrive un campione che il programma già legge come lo scrivono gli export veri (separatore, virgola decimale, migliaia, date in tre formati con e senza ora, durate h:mm:ss e mm:ss, BOM, CRLF, righe vuote, intestazioni, ordine colonne, colonna in più) e mostra dove l'output cambia.

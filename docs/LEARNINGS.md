@@ -53,6 +53,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-23 — The person's file belongs to the job, and the host can judge only what it knows.**
+  Chat attachments reached the chat's `run_command` sandbox but never a project job, so every
+  check of a data program ran on input the model invented (M1.11 cluster 2). Now they are copied
+  into `build/in/` (not sources: a binary or large export must not break the source listing or
+  the review). The right output on the real file is unknown, so the host refuses only what is
+  certainly wrong there: a crash, a timeout, or nothing printed. It reruns the actor's own last
+  command on a restored copy instead of guessing the command line (the oracle's guesses were wrong
+  8 times out of 8). Not yet measured with a model (tests only: `tests/test_developer_real_input.py`).
+
 - **2026-10-23 — Input variants: a fair comparison must allow echoed values, and `33:42` alone is
   ambiguous.** A program that prints a date as it read it changes its output under a date variant
   without being wrong, so `developer_variants.same_output` also accepts the original output with

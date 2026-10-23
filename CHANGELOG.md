@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Arc builds and checks a program on the file you attach (M1.13)
+
+- A file attached to the message that asks for a program is copied into the project. Arc sees
+  its first lines, must run the program on it before finishing, and the host runs it once more
+  on a fresh copy: a program that crashes on the file or prints nothing is not delivered. The
+  brief describes columns by meaning instead of guessing exact header names.
+
 ### Arc tries its program on the same data written the way real files differ (M1.12)
 
 - A new tool, `try_input_variants`, reruns a program that reads files on copies of a sample that
