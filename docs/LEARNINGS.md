@@ -63,6 +63,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   the model routes, its `graphical` alone sets `needs_launch`. Lesson: every host gate must be
   checked for what it does when its premise is false (no examples, no window).
 
+- **2026-10-23 — No file could ever be attached in the native chat.** WKWebView shows no file
+  picker unless the UI delegate implements `runOpenPanelWith`; `EarendelWindow.swift` did not, so
+  "Carica File" silently did nothing. Every earlier native round typed requests without
+  attachments, so nobody noticed; the host-side attachment flow (M1.13) was unreachable from the
+  app. Found by trying to attach a file the way a person would. Lesson: a feature counts as
+  shipped only after it has been used end to end in the native app.
+
 - **2026-10-23 — A debounced live update can land after the final message.** LiveView posts at
   most once a second; an update scheduled 0.7 s before a failed job ended arrived after the
   failure message and replaced it with "correggo e verifico", so the chat never said the job had
