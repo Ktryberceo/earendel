@@ -11,18 +11,21 @@ Provided by Earendel to every Python project that reads a person's files. Standa
         moment = parse_date(row[when])                  # many formats, returns datetime or None
         start = parse_time("9:05")                      # datetime.time or None
         reading = parse_number(row[value])              # '1.234,5', '1234.5', '-12,30 €' -> float or None
+        took = parse_duration("1:07:05")                # timedelta: '33:42', '1h05', '45' (minutes), 'PT1H2M'
 
 Semantic groups make common columns findable whatever their language or spelling:
-find_column(header, "date") also matches data, giorno, timestamp, ora, time, datetime, quando.
+find_column(header, "date") also matches data, giorno, timestamp, ora, time, datetime, quando;
+find_column(header, "duration") matches durata, tempo, moving time, elapsed time...
+parse_number never turns a time ('33:42') or a date into a number: it returns None for them.
 """
 import csv
-from datetime import datetime
+from datetime import datetime, timedelta
 import io
 import os
 import re
 import unicodedata
 
-__all__ = ["load_table", "find_column", "parse_date", "parse_time", "parse_number", "normalise"]
+__all__ = ["load_table", "find_column", "parse_date", "parse_time", "parse_duration", "parse_number", "normalise"]
 
 _GROUPS = {
     "date": ["date", "data", "giorno", "day", "timestamp", "datetime", "time", "ora", "quando",
@@ -31,6 +34,8 @@ _GROUPS = {
                "spesa", "euro", "eur"],
     "name": ["nome", "name", "dipendente", "persona", "cliente", "customer", "client", "contatto", "utente", "user"],
     "description": ["descrizione", "description", "causale", "dettaglio", "note", "memo"],
+    "duration": ["durata", "duration", "tempo", "tempo totale", "moving time", "elapsed time", "elapsed",
+                 "tempo di movimento", "tempo trascorso", "time"],
     "category": ["categoria", "category", "tipo", "type", "classe", "class", "label", "etichetta"],
 }
 
@@ -138,7 +143,10 @@ def parse_time(text):
 
 
 def parse_number(text):
-    """'1.234,50' '1,234.50' '1234,5' '-12,30 €' '(12.30)' -> float, or None."""
+    """'1.234,50' '1,234.50' '1234,5' '-12,30 €' '(12.30)' -> float, or None.
+    None for a time or duration ('33:42') or a date: read those with parse_duration / parse_date."""
+    if re.search(r"\d\s*[:/]\s*\d", str(text)) or re.fullmatch(r"\s*\d{4}-\d{1,2}-\d{1,2}.*", str(text)):
+        return None
     cell = str(text).strip().replace(" ", "").replace(" ", "")
     negative = cell.startswith("(") and cell.endswith(")")
     cell = re.sub(r"[^\d,.\-+]", "", cell)
@@ -154,3 +162,44 @@ def parse_number(text):
     except ValueError:
         return None
     return -abs(value) if negative else value
+
+
+_UNITS = {"h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600, "ora": 3600, "ore": 3600,
+          "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60, "minuto": 60, "minuti": 60, "'": 60,
+          "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1, "secondo": 1, "secondi": 1, '"': 1, "''": 1}
+
+
+def parse_duration(text, two_parts="minutes"):
+    """timedelta for how apps and people write a duration, or None.
+    '1:07:05' and '33:42' (two parts are minutes:seconds; pass two_parts="hours" for hours:minutes),
+    '1h 05m', '1h05'30"', '38 min', '3725 s', ISO 'PT1H2M3S', and a plain number, which is minutes ('52,5')."""
+    cell = str(text).strip().lower()
+    if not cell:
+        return None
+    iso = re.fullmatch(r"p(?:t)?(?:(\d+(?:[.,]\d+)?)h)?(?:(\d+(?:[.,]\d+)?)m)?(?:(\d+(?:[.,]\d+)?)s)?", cell)
+    if iso and any(iso.groups()):
+        h, m, s = (float((g or "0").replace(",", ".")) for g in iso.groups())
+        return timedelta(hours=h, minutes=m, seconds=s)
+    clock = re.fullmatch(r"(\d+):(\d{1,2})(?::(\d{1,2}(?:[.,]\d+)?))?", cell)
+    if clock:
+        a, b, c = clock.groups()
+        if c is not None:
+            return timedelta(hours=int(a), minutes=int(b), seconds=float(c.replace(",", ".")))
+        return timedelta(hours=int(a), minutes=int(b)) if two_parts == "hours" else timedelta(minutes=int(a), seconds=int(b))
+    parts = re.findall(r"(\d+(?:[.,]\d+)?)\s*(hours|hour|hrs|hr|h|ore|ora|minutes|minute|minuti|minuto|mins|min|m|"
+                       r"seconds|second|secondi|secondo|secs|sec|s|''|'|\")?", cell)
+    parts = [(n, u) for n, u in parts if n]
+    if not parts or re.sub(r"[\d\s.,:hmsinutecondoraexr'\"]", "", cell):
+        return None
+    if len(parts) == 1 and not parts[0][1]:
+        number = parse_number(parts[0][0])
+        return None if number is None else timedelta(minutes=number)
+    total, last = 0.0, None
+    for number, unit in parts:
+        if not unit:  # '1h05' -> the bare number after hours is minutes, after minutes is seconds
+            unit = {3600: "m", 60: "s"}.get(last)
+            if unit is None:
+                return None
+        total += float(number.replace(",", ".")) * _UNITS[unit]
+        last = _UNITS[unit]
+    return timedelta(seconds=total)

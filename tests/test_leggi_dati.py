@@ -1,11 +1,11 @@
 """The host's data helper reads the files people actually have (native tests 2026-10-20..23)."""
 import sys
 import unittest
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'developer-support'))
-from leggi_dati import find_column, load_table, parse_date, parse_number, parse_time  # noqa: E402
+from leggi_dati import find_column, load_table, parse_date, parse_duration, parse_number, parse_time  # noqa: E402
 
 
 class RealFiles(unittest.TestCase):
@@ -40,6 +40,24 @@ class RealFiles(unittest.TestCase):
             self.assertIsNotNone(parse_date(text), text)
         self.assertEqual(parse_time('9.05'), time(9, 5))
         self.assertIsNone(parse_number('n/d'))
+
+    def test_durations_as_apps_export_them(self):
+        # 2026-10-23: '1:07:05' read as 10705 made every running pace ~100 times too large
+        header, rows = load_table('Data;Distanza (km);Durata\n08/01/2026 07:30;10,75;1:07:05\n03/01/2026 07:30;5,32;33:42\n')
+        self.assertEqual((find_column(header, 'distanza'), find_column(header, 'duration')), (1, 2))
+        self.assertEqual(parse_duration(rows[0][2]), timedelta(hours=1, minutes=7, seconds=5))
+        self.assertEqual(parse_duration(rows[1][2]), timedelta(minutes=33, seconds=42))
+        for text, value in (('45', timedelta(minutes=45)), ('52,5', timedelta(minutes=52, seconds=30)),
+                            ('1h 05m', timedelta(hours=1, minutes=5)), ('1h05\'30"', timedelta(hours=1, minutes=5, seconds=30)),
+                            ('38 min', timedelta(minutes=38)), ('PT1H2M3S', timedelta(hours=1, minutes=2, seconds=3)),
+                            ('3725 s', timedelta(seconds=3725))):
+            self.assertEqual(parse_duration(text), value, text)
+        self.assertIsNone(parse_duration('veloce'))
+        self.assertEqual(find_column(['Date', 'Distance', 'Moving Time'], 'duration'), 2)
+
+    def test_a_time_or_a_date_is_never_a_number(self):
+        for text in ('33:42', '1:07:05', '03/01/2026', '2026-01-03'):
+            self.assertIsNone(parse_number(text), text)
 
 
 if __name__ == '__main__':

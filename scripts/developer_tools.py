@@ -536,11 +536,12 @@ class ToolLoopJob(DeveloperJob):
                          'exports: use it to read the person\'s files instead of writing your own parsing. '
                          'load_table(path)->(header,rows) detects the delimiter and the header; '
                          'find_column(header, word, ...) matches names by meaning ("date" also finds Data, '
-                         'Timestamp, Giorno; also groups amount, name, description, category); '
+                         'Timestamp, Giorno; also groups amount, name, description, category, duration); '
                          'parse_date(text)->datetime|None, parse_time(text)->time|None, '
-                         'parse_number(text)->float|None (decimal commas, thousands, currency). '
-                         'Import it: from leggi_dati import load_table, find_column, parse_date, '
-                         'parse_time, parse_number.</helpers>')
+                         'parse_duration(text)->timedelta|None (1:07:05, 33:42, 1h05, 45 = minutes), '
+                         'parse_number(text)->float|None (decimal commas, thousands, currency; None for a time '
+                         'or a date). Import it: from leggi_dati import load_table, find_column, parse_date, '
+                         'parse_time, parse_duration, parse_number.</helpers>')
         skills = _skills()
         if skills:
             parts.append('<skills>\n' + '\n'.join(f'- {name}: {text}' for name, text in skills) + '\n</skills>')
@@ -921,7 +922,8 @@ class ToolLoopJob(DeveloperJob):
             self._acceptance_waived.add(fingerprint)
         self.history.append({'step': turn, 'phase': 'acceptance', 'ok': not failures, 'ran': report['ran'],
                              'oracle': report['oracle'], 'example_failures': report['examples'],
-                             'disagreements': report['disagreements'], 'waived': waived})
+                             'disagreements': report['disagreements'], 'waived': waived,
+                             'unvalidated_disagreements': report.get('unvalidated', [])})
         return failures
 
     async def finish(self, summary, turn):
