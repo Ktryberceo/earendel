@@ -193,6 +193,15 @@ class RecordedProgramsAreRunBeforeAcceptance(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r['waived'] for r in rows], [False, True])
         self.assertTrue(result['ok'])
 
+    async def test_an_oracle_no_stated_example_validated_never_blocks(self):
+        # M1.11 (2026-10-23): people state no exact examples in a chat; all 10 recorded specs had
+        # none, and their oracles blocked 8 times out of 8 without one real defect among them.
+        job, result, _ = await self.run_job('cobs', self.spec([], COBS_ORACLE), acceptance=True)
+        self.assertTrue(result['ok'])
+        row = [r for r in job.history if r.get('phase') == 'acceptance'][0]
+        self.assertEqual((row['oracle'], row['disagreements']), ('unvalidated', []))
+        self.assertTrue(row['unvalidated_disagreements'])                 # kept as information
+
     async def test_not_applicable_or_failed_spec_never_blocks(self):
         job, result, _ = await self.run_job('modbus', {'applicable': False, 'command': [], 'examples': [], 'oracle': ''},
                                             acceptance=True)

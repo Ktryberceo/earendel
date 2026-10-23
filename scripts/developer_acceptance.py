@@ -156,8 +156,8 @@ def _cut(text, limit=200):
 async def check(workspace, spec, cancel_event=None):
     """Run the program on the request's examples and on the oracle's cases.
 
-    Returns {'examples': [failures], 'disagreements': [...], 'oracle': 'used'|'rejected'|'absent',
-    'ran': n}. Each failure states the command, what the program printed and what was expected.
+    Returns {'examples': [failures], 'disagreements': [...], 'oracle': 'used'|'unvalidated'|'rejected'|'absent',
+    'ran': n}, plus 'unvalidated': [...] when no stated example validated the oracle. Each failure states the command, what the program printed and what was expected.
     """
     report = {'examples': [], 'disagreements': [], 'oracle': 'absent', 'ran': 0}
     for example in spec['examples']:
@@ -183,18 +183,22 @@ async def check(workspace, spec, cancel_event=None):
                 or answer['exit_code'] != example['exit_code']):
             report['oracle'] = 'rejected'
             return report
-    report['oracle'] = 'used'
+    # With no stated example nothing has validated it (M1.11: all 10 recorded chat specs had none, and
+    # their oracles blocked 8 times out of 8 on correct readings of a file the oracle could not
+    # describe). Its disagreements are then information, never a block.
+    report['oracle'] = 'used' if spec['examples'] else 'unvalidated'
+    found = report['disagreements'] if spec['examples'] else report.setdefault('unvalidated', [])
     for case in answers['cases']:
         if case.get('error') or len(case['stdin']) > MAX_INPUT_CHARS:
             continue
         result = await run_program(workspace, spec, case['args'], case['stdin'], cancel_event)
         report['ran'] += 1
         if normalize(result.get('stdout', '')) != normalize(case['stdout']) or result.get('exit_code') != case['exit_code']:
-            report['disagreements'].append(
+            found.append(
                 f'{_shown(case["args"], case["stdin"])} printed {_cut(result.get("stdout", ""))!r} with exit code '
                 f'{result.get("exit_code")}; an independent reading of the request expects '
                 f'{_cut(case["stdout"])!r} with exit code {case["exit_code"]}')
-            if len(report['disagreements']) >= 3:
+            if len(found) >= 3:
                 break
     return report
 
