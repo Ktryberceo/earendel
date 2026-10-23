@@ -394,6 +394,19 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any('10 turns are left' in n for n in notes))
         self.assertTrue(any('3 turns are left' in n for n in notes))
 
+    async def test_python_data_projects_start_with_the_data_helper(self):
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.py', content='print(1)\n')),
+            turn(call('finish', summary='Script.'))],
+            runtime='python', request='Leggo un CSV esportato dalla banca e voglio i totali per mese.')
+        self.assertIn('leggi_dati.py', workspace.files)
+        self.assertIn('<helpers>leggi_dati.py', json.dumps(chat.seen[0]))
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.py', content='print(1)\n')),
+            turn(call('finish', summary='Script.'))],
+            runtime='python', request='Una rete neurale che impara XOR.')
+        self.assertNotIn('leggi_dati.py', workspace.files)
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')

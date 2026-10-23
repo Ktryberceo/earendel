@@ -1,0 +1,141 @@
+"""leggi_dati: read the files people actually have (CSV/TSV exports, logs with timestamps).
+
+Provided by Earendel to every Python project that reads a person's files. Standard library only.
+
+    from leggi_dati import load_table, find_column, parse_date, parse_number
+
+    header, rows = load_table("export.csv")            # delimiter and header detected
+    when = find_column(header, "date")                 # 'Data', 'Timestamp', 'Giorno', 'Data e ora'...
+    value = find_column(header, "temperatura", "temp")  # words matched after normalising names
+    for row in rows:
+        moment = parse_date(row[when])                  # many formats, returns datetime or None
+        start = parse_time("9:05")                      # datetime.time or None
+        reading = parse_number(row[value])              # '1.234,5', '1234.5', '-12,30 €' -> float or None
+
+Semantic groups make common columns findable whatever their language or spelling:
+find_column(header, "date") also matches data, giorno, timestamp, ora, time, datetime, quando.
+"""
+import csv
+from datetime import datetime
+import io
+import os
+import re
+import unicodedata
+
+__all__ = ["load_table", "find_column", "parse_date", "parse_time", "parse_number", "normalise"]
+
+_GROUPS = {
+    "date": ["date", "data", "giorno", "day", "timestamp", "datetime", "time", "ora", "quando",
+             "data e ora", "data operazione", "data valuta", "dataora"],
+    "amount": ["importo", "amount", "valore", "value", "totale", "total", "prezzo", "price", "incasso",
+               "spesa", "euro", "eur"],
+    "name": ["nome", "name", "dipendente", "persona", "cliente", "contatto", "utente", "user"],
+    "description": ["descrizione", "description", "causale", "dettaglio", "note", "memo"],
+    "category": ["categoria", "category", "tipo", "type", "classe", "class", "label", "etichetta"],
+}
+
+_DATE_FORMATS = [
+    "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d",
+    "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M", "%d-%m-%Y",
+    "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%d/%m/%y %H:%M", "%d/%m/%y",
+    "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M", "%Y/%m/%d",
+]
+
+
+def normalise(name):
+    """'Temp. Max (°C)' -> 'temp max c'; accents and punctuation removed, lower case."""
+    text = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode()
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def find_column(header, *words):
+    """Index of the first column matching any word (or semantic group: date, amount, name,
+    description, category), comparing normalised names. None when nothing matches."""
+    names = [normalise(h) for h in header]
+    wanted = []
+    for word in words:
+        wanted.extend(_GROUPS.get(normalise(word), []) or [word])
+        if normalise(word) not in wanted:
+            wanted.append(word)
+    for word in (normalise(w) for w in wanted):
+        for index, name in enumerate(names):            # exact name first
+            if name == word:
+                return index
+    for word in (normalise(w) for w in wanted):
+        for index, name in enumerate(names):            # then a whole word inside the name
+            if word and (word in name.split() or name.startswith(word + " ") or (" " in word and word in name)):
+                return index
+    return None
+
+
+def _looks_numeric_or_date(cell):
+    cell = cell.strip()
+    return bool(re.fullmatch(r"[-+]?[\d.,]+\s*[€$%]?", cell)) or parse_date(cell) is not None
+
+
+def load_table(source, encoding="utf-8-sig"):
+    """(header, rows) from a path or text. Detects ; , tab or | delimiters, skips blank lines,
+    keeps quoted fields with commas. header is [] when the first row is data."""
+    if "\n" not in str(source) and os.path.isfile(str(source)):
+        with open(source, encoding=encoding, newline="") as handle:
+            text = handle.read()
+    else:
+        text = str(source)
+    sample = text[:8192]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=";,\t|")
+    except csv.Error:
+        dialect = csv.excel
+    rows = [row for row in csv.reader(io.StringIO(text), dialect) if any(cell.strip() for cell in row)]
+    if not rows:
+        return [], []
+    first = rows[0]
+    if sum(_looks_numeric_or_date(cell) for cell in first) >= max(1, len(first) // 2):
+        return [], rows
+    return [cell.strip() for cell in first], rows[1:]
+
+
+def parse_date(text, formats=None):
+    """datetime for the many ways people write a date and time, or None."""
+    text = str(text).strip().replace("Z", "")
+    text = re.sub(r"[+-]\d{2}:?\d{2}$", "", text) if re.search(r"T\d", text) else text
+    for fmt in formats or _DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def parse_time(text):
+    """datetime.time for '9:05', '09:05:30', '9.05', '9h05', or None."""
+    match = re.fullmatch(r"\s*(\d{1,2})[:.h](\d{2})(?::(\d{2}))?\s*", str(text))
+    if not match:
+        return None
+    hour, minute, second = int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)
+    if hour > 23 or minute > 59 or second > 59:
+        return None
+    from datetime import time
+    return time(hour, minute, second)
+
+
+def parse_number(text):
+    """'1.234,50' '1,234.50' '1234,5' '-12,30 €' '(12.30)' -> float, or None."""
+    cell = str(text).strip().replace(" ", "").replace(" ", "")
+    negative = cell.startswith("(") and cell.endswith(")")
+    cell = re.sub(r"[^\d,.\-+]", "", cell)
+    if not re.search(r"\d", cell):
+        return None
+    if "," in cell and "." in cell:
+        cell = cell.replace(".", "").replace(",", ".") if cell.rfind(",") > cell.rfind(".") else cell.replace(",", "")
+    elif "," in cell:
+        whole, _, frac = cell.rpartition(",")
+        cell = cell.replace(",", "") if len(frac) == 3 and whole.lstrip("-+").isdigit() and cell.count(",") > 1 else cell.replace(",", ".")
+    try:
+        value = float(cell)
+    except ValueError:
+        return None
+    return -abs(value) if negative else value

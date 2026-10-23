@@ -14,6 +14,7 @@ import json
 import re
 import shlex
 import time
+from pathlib import Path
 
 from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EXAMPLE,
                             MACOS_API_EXAMPLE_ID, _read_http_body, _STREAM_PROGRESS,
@@ -309,6 +310,8 @@ def _step_text(name, arguments, result):
 
 
 _ELIDED = re.compile(r'\[\d+ bytes elided\]')
+_FILE_WORDS = re.compile(r'\b(csv|tsv|excel|xlsx?|file|export\w*|esport\w*|log|registro|estratt\w*|tabell\w*|'
+                         r'rubrica|misure|dati|data\s*set|dataset)\b', re.I)
 
 
 def _skills():
@@ -491,6 +494,7 @@ class ToolLoopJob(DeveloperJob):
         self._elided, self._dropped = set(), 0
         self.finish_attempts, self.tool_counts = 0, {}
         self.plan, self._act_now = [], False
+        self._data_helper = False
         self.live_sink = None         # callable(kind, text) set by the app to show the work live
         self.generation_limit_s = ACTOR_TURN_LIMIT_S
         self._observed_state = None   # source state of the last successful observe_app
@@ -527,6 +531,16 @@ class ToolLoopJob(DeveloperJob):
         parts.append('<commands>installed: ' + (', '.join(n for n, ok in commands.items() if ok) or 'none')
                      + '; not installed: ' + (', '.join(n for n, ok in commands.items() if not ok) or 'none')
                      + '</commands>')
+        if self._data_helper:
+            parts.append('<helpers>leggi_dati.py is in the project, prepared by the host and tested on real '
+                         'exports: use it to read the person\'s files instead of writing your own parsing. '
+                         'load_table(path)->(header,rows) detects the delimiter and the header; '
+                         'find_column(header, word, ...) matches names by meaning ("date" also finds Data, '
+                         'Timestamp, Giorno; also groups amount, name, description, category); '
+                         'parse_date(text)->datetime|None, parse_time(text)->time|None, '
+                         'parse_number(text)->float|None (decimal commas, thousands, currency). '
+                         'Import it: from leggi_dati import load_table, find_column, parse_date, '
+                         'parse_time, parse_number.</helpers>')
         skills = _skills()
         if skills:
             parts.append('<skills>\n' + '\n'.join(f'- {name}: {text}' for name, text in skills) + '\n</skills>')
@@ -1027,9 +1041,24 @@ class ToolLoopJob(DeveloperJob):
         await self.phase(developer_brief.understood(self.brief))
         return None
 
+    def seed_data_helper(self):
+        """A Python project that reads the person's files starts with leggi_dati.py (native tests
+        2026-10-20..23: four data scripts broke on real headers, date formats or separators)."""
+        if self.contract.get('runtime') != 'python' or not _FILE_WORDS.search(self.contract.get('request', '')):
+            return
+        if any(row['path'] != 'leggi_dati.py' for row in self.workspace.list_files()):
+            return
+        source = Path(__file__).resolve().parent / 'developer-support' / 'leggi_dati.py'
+        try:
+            self.workspace.write_file('leggi_dati.py', source.read_text())
+            self._data_helper = True
+        except (OSError, ValueError):
+            self._data_helper = False
+
     async def run(self):
         try:
             self.prepare_support()
+            self.seed_data_helper()
             if self.brief_first and self.brief is None:
                 stopped = await self.make_brief()
                 if stopped is not None:

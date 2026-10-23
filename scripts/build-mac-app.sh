@@ -148,6 +148,7 @@ required=(
   developer_skills.py
   developer-support/earendel_macos.rs
   developer-support/screen_pattern.swift
+  developer-support/leggi_dati.py
   backup.sh
   backup-common.sh
   backup-state.py
