@@ -177,9 +177,10 @@ impl Drop for ScreenSampler {
     fn drop(&mut self) { self.stopped.store(true, Ordering::Release); }
 }
 
-/// Physical ANSI W/A/S/D/R keys and layout-independent arrows, space, Escape.
+/// Physical ANSI W/A/S/D/R keys and digits, and layout-independent arrows, space, Escape,
+/// Enter (return or keypad), Tab and Backspace. `Digit(n)` is the top-row key n (0..=9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Key { Up, Down, Left, Right, W, A, S, D, Space, R, Escape }
+pub enum Key { Up, Down, Left, Right, W, A, S, D, Space, R, Escape, Enter, Tab, Backspace, Digit(u8) }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Color { pub r: f64, pub g: f64, pub b: f64, pub a: f64 }
@@ -215,7 +216,10 @@ fn parse_probe_keys(spec: &str) -> Vec<(f64, Key)> {
         let key = match name.trim() {
             "Up" => Key::Up, "Down" => Key::Down, "Left" => Key::Left, "Right" => Key::Right,
             "W" => Key::W, "A" => Key::A, "S" => Key::S, "D" => Key::D, "Space" => Key::Space,
-            "R" => Key::R, "Escape" => Key::Escape, _ => return None,
+            "R" => Key::R, "Escape" => Key::Escape, "Enter" => Key::Enter, "Tab" => Key::Tab,
+            "Backspace" => Key::Backspace,
+            digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => Key::Digit(digit.as_bytes()[0] - b'0'),
+            _ => return None,
         };
         at.trim().parse::<f64>().ok().filter(|t| t.is_finite() && *t >= 0.0).map(|t| (t, key))
     }).collect();
@@ -420,7 +424,12 @@ fn key_for_code(code: u16) -> Option<Key> {
     match code {
         0x7e => Some(Key::Up), 0x7d => Some(Key::Down), 0x7b => Some(Key::Left), 0x7c => Some(Key::Right),
         0x0d => Some(Key::W), 0x00 => Some(Key::A), 0x01 => Some(Key::S), 0x02 => Some(Key::D),
-        0x31 => Some(Key::Space), 0x0f => Some(Key::R), 0x35 => Some(Key::Escape), _ => None,
+        0x31 => Some(Key::Space), 0x0f => Some(Key::R), 0x35 => Some(Key::Escape),
+        0x24 | 0x4c => Some(Key::Enter), 0x30 => Some(Key::Tab), 0x33 => Some(Key::Backspace),
+        0x1d => Some(Key::Digit(0)), 0x12 => Some(Key::Digit(1)), 0x13 => Some(Key::Digit(2)),
+        0x14 => Some(Key::Digit(3)), 0x15 => Some(Key::Digit(4)), 0x17 => Some(Key::Digit(5)),
+        0x16 => Some(Key::Digit(6)), 0x1a => Some(Key::Digit(7)), 0x1c => Some(Key::Digit(8)),
+        0x19 => Some(Key::Digit(9)), _ => None,
     }
 }
 unsafe extern "C" fn key_down(view: Id, _method: Sel, event: Id) {
@@ -562,6 +571,11 @@ mod tests {
     }
     #[test] fn probe_keys_parse_sorted_and_reject_garbage() {
         assert_eq!(parse_probe_keys("Space@5.5, R@3,bogus@1,R@-2,W@x"), vec![(3.0, Key::R), (5.5, Key::Space)]);
+        // 0.2.8 native chat: "con Invio ricomincio" could not be written, the kit had no Enter.
+        assert_eq!(parse_probe_keys("Enter@1,7@2,Backspace@3,Tab@4"),
+                   vec![(1.0, Key::Enter), (2.0, Key::Digit(7)), (3.0, Key::Backspace), (4.0, Key::Tab)]);
+        assert_eq!((key_for_code(0x24), key_for_code(0x4c), key_for_code(0x12), key_for_code(0x1d)),
+                   (Some(Key::Enter), Some(Key::Enter), Some(Key::Digit(1)), Some(Key::Digit(0))));
         assert!(parse_probe_keys("").is_empty());
     }
     #[test] fn probe_json_escapes_text() {

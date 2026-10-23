@@ -105,7 +105,8 @@ TOOLS = [
               'with colors you choose, so you know exactly what it sees.',
               {'seconds': {'type': 'string', 'description': 'How long to run, 2 to 20 (default 6).'},
                'keys': {'type': 'string', 'description': 'Keys to press with the second, e.g. R@3 or '
-                        'Space@2,R@4.5 (optional).'},
+                        'Space@2,Enter@4.5 (optional). Names: Up Down Left Right W A S D Space R '
+                        'Escape Enter Tab Backspace 0-9.'},
                'screen': {'type': 'string', 'description': 'For an app that reads the screen: cover the '
                           'screen with equal vertical stripes of these flat colors while it runs, so you '
                           'know what it should see, e.g. FF0000,00FF00,0000FF (optional).'},
