@@ -63,6 +63,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   the model routes, its `graphical` alone sets `needs_launch`. Lesson: every host gate must be
   checked for what it does when its premise is false (no examples, no window).
 
+- **2026-10-23 — Same model, Claude Code vs Earendel: the host checks are the difference.** With
+  Arc's own model, Claude Code (sandboxed, headless) delivered 0/3 working programs on three
+  native-round requests (a Rust tool that does not compile, declared ready; a wrong total; a file
+  name written into the program), Earendel 1 working + 1 right but lost to an engine restart.
+  Claude Code was 3–7× faster. Where the model's judgement decides, both fail the same way
+  (identical clusters). Evidence: `docs/research/m1-14-claude-code-comparison/README.md`.
+
 - **2026-10-23 — No file could ever be attached in the native chat.** WKWebView shows no file
   picker unless the UI delegate implements `runOpenPanelWith`; `EarendelWindow.swift` did not, so
   "Carica File" silently did nothing. Every earlier native round typed requests without
