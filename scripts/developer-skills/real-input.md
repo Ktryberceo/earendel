@@ -80,5 +80,6 @@ print("ok")
   command and that sample: it runs the program on the same data written as real exports differ
   and shows every output that changes.
 - Dates: accept the formats the request names; when ambiguous, try ISO first, then dd/mm/yyyy.
+- Money is printed with two decimals, written as the person writes it (`1.234,50`, never `1234.5`).
 - An error message names the file, the line and what was expected, never a bare traceback.
 - Do not drop rows silently: count skipped lines and say how many.
