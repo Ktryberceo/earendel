@@ -70,7 +70,9 @@ from, without losing anything the user asked for.
 - open_questions: only gaps that would change what gets built. Set changes_result to true
   only when the answer changes the result substantially and no reasonable default exists;
   otherwise false, with the default you will use. Prefer defaults: asking costs the user
-  a round trip.
+  a round trip. Ask only about what the person wants (what it does, shows or reads), never
+  about how to build it: languages, libraries, frameworks and APIs are yours to choose within
+  the environment, so such a question always has changes_result false.
 - When the request names a technique or a behaviour (it learns from data, a neural network, it
   predicts, it watches the screen, it keeps data across restarts), keep it as its own requirement
   that says what the program must really do, and add an acceptance check that a simpler

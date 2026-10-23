@@ -246,5 +246,13 @@ class RequestLanguageTests(unittest.TestCase):
         self.assertIn('write every field of the brief in Italian', developer_brief.brief_messages(text, 'python')[1]['content'])
         self.assertIsNone(developer_brief.request_language('ok'))
 
+class QuestionsAreAboutWhatNotHow(unittest.TestCase):
+    def test_technical_choices_are_never_asked(self):
+        # 0.2.10 native chat (2026-10-23): a times-tables window app stopped to ask "how to draw
+        # the window without GUI crates?", which the person cannot answer and the host kit solves.
+        import developer_brief
+        self.assertIn('never\n  about how to build it', developer_brief.BRIEF_INSTRUCTION)
+
+
 if __name__ == '__main__':
     unittest.main()
