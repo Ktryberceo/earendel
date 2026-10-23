@@ -57,6 +57,11 @@ from, without losing anything the user asked for.
   and add none the request does not ask for.
 - interfaces: what the user will touch: files, commands and arguments, inputs and outputs
   with their formats, windows, keys, endpoints.
+- Files the program reads: describe their content by meaning, in the user's own words (for
+  example "a column with the date and one with the amount"), never as exact header names, a
+  delimiter or a layout the request does not spell out literally: real files differ from any
+  guess. When attached_files shows the user's real file, its first lines are the format: do not
+  ask about it.
 - constraints: language and runtime; it runs offline on a Mac (no network, no packages
   beyond the standard library); where the result goes when the user says so (for example
   the Desktop); anything the user forbids.
@@ -103,16 +108,21 @@ def request_language(text):
     return best if scores[best] >= 3 and scores[best] > 1.5 * min(scores.values()) else None
 
 
-def brief_messages(request, runtime):
+def brief_messages(request, runtime, files=None):
+    """files: [(path, first lines)] of the files attached to the request (M1.13), or None."""
     # Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
     environment = ENVIRONMENT.get(runtime, '')
     language = request_language(request)
     if language:
         environment += f' The person writes in {language}: write every field of the brief in {language}.'
+    attached = ''
+    if files:
+        attached = ('\n<attached_files note="The user\'s real files; the program reads them.">\n'
+                    + '\n'.join(f'{path}, first lines:\n{lines}' for path, lines in files) + '\n</attached_files>')
     return [{'role': 'system', 'content': BRIEF_INSTRUCTION},
             {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'
                                         + (f'\n<environment>{environment} Every default you choose must fit '
-                                           'this environment.</environment>' if environment else '')}]
+                                           'this environment.</environment>' if environment else '') + attached}]
 
 
 def validate(value):
@@ -139,11 +149,11 @@ def validate(value):
     return brief
 
 
-async def make_brief(model, request, runtime, timeout=BRIEF_LIMIT_S, chat=None):
+async def make_brief(model, request, runtime, timeout=BRIEF_LIMIT_S, chat=None, files=None):
     """(brief, metrics); raises ValueError('invalid_brief') or the transport's error."""
     if chat is None:
         from developer_tools import chat_turn as chat
-    reply, metrics = await chat(model, brief_messages(request, runtime), [], timeout,
+    reply, metrics = await chat(model, brief_messages(request, runtime, files), [], timeout,
                                 format_schema=BRIEF_SCHEMA, num_predict=BRIEF_TOKENS)
     try:
         value = json.loads(reply.get('content') or '')

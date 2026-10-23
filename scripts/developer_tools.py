@@ -146,6 +146,13 @@ ACCEPTANCE_NOTE = ('The host ran your program the way the user will run it. A mi
                    'request may be a defect in your code or in that reading: check the request; fix the code, '
                    'or call finish again on the same source and a reviewer will weigh it.')
 
+REAL_INPUT_REQUIRED_NOTE = ('Before finish, run the current program on at least one of the person\'s files in '
+                            'build/in/ with run_command, the way they will run it (the file as an argument, or '
+                            'its content as stdin), and check its output against the request.')
+REAL_INPUT_NOTE = ('The host ran your program on the person\'s own file, as you last ran it. It must work on that '
+                   'file as it is and print its result: fix how the program reads it. The file stays in '
+                   'build/in/ for run_command.')
+
 TOOL_INSTRUCTION = '''<role>
 You are a careful software engineer working in a local, offline project workspace
 on the user's Mac. You build what the user asked for by calling tools, reading the
@@ -498,6 +505,13 @@ class ToolLoopJob(DeveloperJob):
     # Acceptance by execution before the review (false accepts 2026-10-19); tests inject the spec.
     acceptance_first = False
     acceptance_generate = None
+    # The person's attached files (M1.13): copied under INPUT_DIR, at most this many and this size
+    # each (Workspace.write_output's own limit), the first lines shown in the opening message.
+    INPUT_DIR = 'build/in'
+    MAX_INPUT_FILES = 4
+    MAX_INPUT_BYTES = 1024 * 1024
+    INPUT_PREVIEW_LINES = 8
+    INPUT_PREVIEW_CHARS = 1500
 
     def __init__(self, workspace, contract, model, chat=chat_turn, notify=None, prepared_support=None,
                  reviewer=generate_review, max_turns=MAX_TURNS, briefer=None):
@@ -521,6 +535,128 @@ class ToolLoopJob(DeveloperJob):
         self._states_seen = {}      # source state -> first turn it existed
         self.brief, self.briefer = None, briefer
         self._acceptance_spec, self._acceptance_asked, self._acceptance_waived = None, False, set()
+        self.inputs = []            # the person's attached files (add_inputs)
+        self._input_run = None      # the last run on one of them: source state, argv, stdin bytes
+
+    # The person's files (M1.13) -------------------------------------------
+
+    def add_inputs(self, files):
+        """Copy the files attached to the request into build/in/ before the job runs.
+
+        files: [(name, bytes or None when unreadable)]. Names are made safe, a link a program left
+        in build/ is removed and never followed (Workspace.write_output / remove_output), files over
+        the size limit or past the count limit are named in the opening but not copied."""
+        from chat_commands import safe_name
+        self.inputs, taken = [], []
+        try:
+            self.workspace.remove_output(self.INPUT_DIR)
+            ready = True
+        except (OSError, ValueError):
+            ready = False
+        for name, data in list(files or [])[:self.MAX_INPUT_FILES]:
+            safe = safe_name(name, taken)
+            taken.append(safe)
+            item = {'name': safe, 'path': f'{self.INPUT_DIR}/{safe}', 'bytes': len(data) if data is not None else 0}
+            if data is None or len(data) > self.MAX_INPUT_BYTES:
+                item['skipped'] = 'unreadable' if data is None else f'larger than {self.MAX_INPUT_BYTES // 1024} KB'
+            else:
+                try:
+                    if not ready:
+                        raise ValueError('unsafe_path')
+                    self.workspace.write_output(item['path'], data)
+                except (OSError, ValueError):
+                    item['skipped'] = 'copy failed'
+                    self.inputs.append(item)
+                    continue
+                item['data'] = data
+                try:
+                    item['text'] = data.decode('utf-8-sig')
+                except UnicodeError:
+                    item['text'] = None
+            self.inputs.append(item)
+        self.history.append({'phase': 'inputs', 'files': [{k: v for k, v in item.items() if k not in ('data', 'text')}
+                                                          for item in self.inputs]})
+
+    def copied_inputs(self):
+        return [item for item in self.inputs if 'data' in item]
+
+    def input_previews(self):
+        """[(path, first lines)] of the copied text files, for the opening message and the brief."""
+        previews = []
+        for item in self.copied_inputs():
+            if item['text'] is not None:
+                lines = [line[:300] for line in item['text'].splitlines()[:self.INPUT_PREVIEW_LINES]]
+                previews.append((item['path'], '\n'.join(lines)[:self.INPUT_PREVIEW_CHARS]))
+        return previews
+
+    def person_files_block(self):
+        previews = dict(self.input_previews())
+        rows = []
+        for item in self.inputs:
+            if 'skipped' in item:
+                rows.append(f'- {item["name"]}: not copied ({item["skipped"]})')
+            elif item['path'] in previews:
+                rows.append(f'- {item["path"]} ({item["bytes"]} bytes), first lines:\n{previews[item["path"]]}')
+            else:
+                rows.append(f'- {item["path"]} ({item["bytes"]} bytes): binary')
+        return ('<person_files>\nThe person attached these files to the request. The program must work on them '
+                'as they are: they are the real input, and their format wins over any description of it. Copies '
+                f'are in {self.INPUT_DIR}/ (not project sources; the host restores them before its final run). '
+                'Before finish, run the program on at least one of them with run_command.\n'
+                + '\n'.join(rows) + '\n</person_files>')
+
+    def note_input_run(self, argv, stdin):
+        """Remember a run whose input was one of the person's files (an argument or the stdin)."""
+        copied = self.copied_inputs()
+        on_file = any(item['path'] in arg for item in copied for arg in argv[1:])
+        on_stdin = stdin is not None and any(item['text'] is not None and stdin == item['text'] for item in copied)
+        if on_file or on_stdin:
+            self._input_run = {'state': self.source_state(), 'argv': list(argv),
+                               'stdin': stdin.encode() if on_stdin else None}
+
+    def real_input_gate(self):
+        """Finish refusal while the current source has not run on the person's file, else None.
+        Window apps are observed instead (observe_required); they take no command-line input."""
+        if not self.copied_inputs() or self.contract.get('needs_launch'):
+            return None
+        if self._input_run is not None and self._input_run['state'] == self.source_state():
+            return None
+        return {'ok': False, 'verified': False, 'stage': 'real_input_required',
+                'files': [item['path'] for item in self.copied_inputs()], 'note': REAL_INPUT_REQUIRED_NOTE}
+
+    async def real_input_check(self, turn):
+        """The host runs the actor's last command on the person's file, on a restored copy.
+        The right output is unknown, so only a crash, a timeout or no output at all is refused."""
+        if self.real_input_gate() is not None or self._input_run is None:
+            return None
+        await self.phase('Progetto: provo il programma sul file della persona.')
+        self.workspace.remove_output(self.INPUT_DIR)
+        for item in self.copied_inputs():
+            self.workspace.write_output(item['path'], item['data'])
+        argv, stdin = self._input_run['argv'], self._input_run['stdin']
+        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(120, self.remaining()),
+                                                  stdin=stdin)
+        if self.cancel.is_set() or result.get('cancelled'):
+            raise asyncio.CancelledError()
+        printed = bool(str(result.get('stdout') or '').strip())
+        reason = None if result.get('ok') and printed else ('no_output' if result.get('ok') else
+                                                             result.get('reason') or 'program_failed')
+        self.history.append({'step': turn, 'phase': 'real_input', 'ok': reason is None, 'program': argv[0],
+                             'exit_code': result.get('exit_code'), 'timed_out': bool(result.get('timed_out')),
+                             **({'reason': reason} if reason else {})})
+        if reason is None:
+            return None
+        root = str(self.workspace.root).rstrip('/') + '/'
+        refusal = {'ok': False, 'verified': False, 'stage': 'real_input', 'reason': reason,
+                   'command': shlex.join(argv) + (' < (the file as stdin)' if stdin is not None else ''),
+                   'exit_code': result.get('exit_code'), 'timed_out': bool(result.get('timed_out')),
+                   'note': REAL_INPUT_NOTE + (' It printed nothing: print the result, or at least what it did '
+                                              'and where it wrote it.' if reason == 'no_output' else '')}
+        if result.get('stderr'):
+            refusal['stderr'] = _failure_focus(str(result['stderr']).replace(root, ''))[-1500:]
+        if result.get('stdout'):
+            refusal['stdout'] = _excerpt(str(result['stdout']).replace(root, ''), 1024)
+        return refusal
 
     # Conversation -------------------------------------------------------
 
@@ -560,6 +696,8 @@ class ToolLoopJob(DeveloperJob):
                          'parse_number(text)->float|None (decimal commas, thousands, currency; None for a time '
                          'or a date). Import it: from leggi_dati import load_table, find_column, parse_date, '
                          'parse_time, parse_duration, parse_number.</helpers>')
+        if self.inputs:
+            parts.append(self.person_files_block())
         skills = _skills()
         if skills:
             parts.append('<skills>\n' + '\n'.join(f'- {name}: {text}' for name, text in skills) + '\n</skills>')
@@ -891,6 +1029,9 @@ class ToolLoopJob(DeveloperJob):
                              **{key: value for key, value in result.items() if key not in ('artifacts', 'stdout', 'stderr')}})
         if self.cancel.is_set() or result.get('cancelled'):
             raise asyncio.CancelledError()
+        if argv and result.get('reason') not in ('command_not_allowed', 'invalid_command', 'missing_built_program',
+                                                 'command_path_outside_project', 'workspace_busy'):
+            self.note_input_run(argv, stdin)
         root = str(self.workspace.root).rstrip('/') + '/'
         feedback = {'ok': bool(result.get('ok')), 'exit_code': result.get('exit_code'),
                     'timed_out': bool(result.get('timed_out'))}
@@ -1065,6 +1206,10 @@ class ToolLoopJob(DeveloperJob):
                             'window shows against the request: every number and element, and the '
                             'keys it names. If the app reads its input from the desktop, give it an '
                             'input you know and check the answer.'}, None
+        # The person's own file (M1.13): the program ran on it, and runs on it once more here.
+        refusal = self.real_input_gate() or await self.real_input_check(turn)
+        if refusal:
+            return refusal, None
         if self.acceptance_first:
             failures = await self.acceptance(turn)
             if failures:
@@ -1148,7 +1293,9 @@ class ToolLoopJob(DeveloperJob):
         try:
             self.brief, metrics = await self.generation(
                 lambda model, messages, timeout: briefer(model, self.contract['request'], self.contract['runtime'],
-                                                         timeout=min(timeout, developer_brief.BRIEF_LIMIT_S)), [])
+                                                         timeout=min(timeout, developer_brief.BRIEF_LIMIT_S),
+                                                         **({'files': self.input_previews()}
+                                                            if self.input_previews() else {})), [])
         except (ValueError, OSError, TimeoutError) as error:
             if str(error) == 'developer_deadline':
                 raise
@@ -1165,7 +1312,7 @@ class ToolLoopJob(DeveloperJob):
     def seed_data_helper(self):
         """A Python project that reads the person's files starts with leggi_dati.py (native tests
         2026-10-20..23: four data scripts broke on real headers, date formats or separators)."""
-        if self.contract.get('runtime') != 'python' or not _FILE_WORDS.search(self.contract.get('request', '')):
+        if self.contract.get('runtime') != 'python' or not (self.inputs or _FILE_WORDS.search(self.contract.get('request', ''))):
             return
         if any(row['path'] != 'leggi_dati.py' for row in self.workspace.list_files()):
             return
