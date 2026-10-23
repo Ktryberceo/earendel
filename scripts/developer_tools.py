@@ -736,8 +736,17 @@ class ToolLoopJob(DeveloperJob):
             parts.append(f'<language>The person writes in {language}. Everything the program shows them '
                          f'(labels, messages, errors, usage text, window titles) is in {language}, unless the '
                          f'request fixes an exact output text. Your finish summary is in {language} too.</language>')
-        parts.append('Start now: inspect what you need, implement the request with tests, '
-                     'run the checks, and call finish when it is complete.')
+        if self.script_only():
+            parts.append('<verification>This is a command-line program: do not write unit tests. Verify it by '
+                         'running it with run_command the way the person will, on every example the request '
+                         'gives and on realistic input (the person\'s files when attached), and compare what it '
+                         'prints with what the request asks. The host runs it on real input again at finish.'
+                         '</verification>')
+            parts.append('Start now: inspect what you need, implement the request, run it on real input, '
+                         'and call finish when it is complete.')
+        else:
+            parts.append('Start now: inspect what you need, implement the request with tests, '
+                         'run the checks, and call finish when it is complete.')
         return [{'role': 'system', 'content': TOOL_INSTRUCTION},
                 {'role': 'user', 'content': '\n\n'.join(parts)}]
 
@@ -1276,6 +1285,20 @@ class ToolLoopJob(DeveloperJob):
             'sha256': hashlib.sha256(payload).hexdigest(), 'bytes': len(payload),
             'history': self.history, 'model_review': self.review_report, 'host_support': self.support,
             'launch_observed': False, 'desktop_saved': False}
+
+    def script_only(self):
+        """A Python or Node command-line program: verified by running it, not by tests it wrote itself.
+        The Claude Code comparison (2026-10-23) saw 80 turns lost fighting self-written tests."""
+        return (self.contract.get('runtime') in ('python', 'node')
+                and self.contract.get('role', 'development') == 'development'
+                and not self.contract.get('needs_launch')
+                and getattr(self, 'migration_binding', None) is None)
+
+    def mandatory_checks(self):
+        checks = super().mandatory_checks()
+        if self.script_only():
+            checks = [check for check in checks if not check['profile'].endswith('_test')]
+        return checks
 
     async def finish_at_limit(self, turn):
         """The turns ran out: the host asks for the final verification once on the current source

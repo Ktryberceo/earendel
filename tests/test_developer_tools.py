@@ -441,6 +441,26 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             await job.generation(broken, [])                       # only once per call
         self.assertTrue(any(r.get('phase') == 'engine_retry' for r in job.history))
 
+    async def test_a_command_line_script_is_verified_by_running_it_not_by_its_own_tests(self):
+        # Claude Code comparison (2026-10-23): on a clustering script Arc spent 80 turns and 80k tokens
+        # fighting unit tests it wrote itself and ran out of turns; Claude Code wrote none and finished in
+        # 9. Self-written tests are no proof (AGENTS.md §4); the host runs the program on real input.
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.py', content='print("ok")\n')),
+            turn(call('finish', summary='Script.'))],
+            runtime='python', request='Leggo un CSV esportato e voglio i totali per mese.')
+        self.assertTrue(result['ok'], result.get('reason'))
+        self.assertNotIn('python_test', [r[0] for r in workspace.runs])
+        opening = json.dumps(chat.seen[0])
+        self.assertIn('do not write unit tests', opening)
+        self.assertNotIn('implement the request with tests', opening)
+        # Servers, Rust and window apps keep their tests.
+        for extra in ({'runtime': 'python', 'role': 'backend'}, {'runtime': 'rust'},
+                      {'runtime': 'node', 'needs_launch': True}):
+            with self.subTest(**extra):
+                job = ToolLoopJob(MemoryWorkspace(), contract(**extra), 'm', chat=Scripted([]))
+                self.assertTrue(any(c['profile'].endswith('_test') for c in job.mandatory_checks()))
+
     async def test_python_data_projects_start_with_the_data_helper(self):
         job, result, workspace, chat, _ = await self.run_job([
             turn(call('write_file', path='main.py', content='print(1)\n')),
