@@ -33,6 +33,11 @@ class RealFiles(unittest.TestCase):
         header, rows = load_table('Nome,Note\nAnna,"caffè, tè"\n')
         self.assertEqual(rows[0][1], 'caffè, tè')
 
+    def test_carriage_return_line_endings(self):
+        # Excel for Mac 'CSV (Macintosh)' ends lines with a bare CR; the reader used to raise on it
+        header, rows = load_table('Data;Importo\r01/02/2026;12,00\r02/02/2026;"3,5"\r')
+        self.assertEqual((header, rows), (['Data', 'Importo'], [['01/02/2026', '12,00'], ['02/02/2026', '3,5']]))
+
     def test_numbers_dates_and_times(self):
         for text, value in (('1.234,50', 1234.5), ('1,234.50', 1234.5), ('7,5', 7.5), ('-12,30 €', -12.3), ('(12.30)', -12.3)):
             self.assertEqual(parse_number(text), value, text)
@@ -54,6 +59,14 @@ class RealFiles(unittest.TestCase):
             self.assertEqual(parse_duration(text), value, text)
         self.assertIsNone(parse_duration('veloce'))
         self.assertEqual(find_column(['Date', 'Distance', 'Moving Time'], 'duration'), 2)
+
+    def test_a_payer_column_is_a_name(self):
+        # 2026-10-23: a Node program matched 'chi ha pagato' literally and crashed on a real export
+        header, _ = load_table('Data;Pagato da;Importo (€);Descrizione\n03/10/2026;Anna;45,50;Spesa\n')
+        self.assertEqual((find_column(header, 'date'), find_column(header, 'name'), find_column(header, 'amount'),
+                          find_column(header, 'description')), (0, 1, 2, 3))
+        for payer in ('Chi ha pagato', 'Paid by', 'Payer'):
+            self.assertEqual(find_column(['Date', payer, 'Amount'], 'name'), 1, payer)
 
     def test_a_time_or_a_date_is_never_a_number(self):
         for text in ('33:42', '1:07:05', '03/01/2026', '2026-01-03'):

@@ -78,6 +78,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   command on a restored copy instead of guessing the command line (the oracle's guesses were wrong
   8 times out of 8). Not yet measured with a model (tests only: `tests/test_developer_real_input.py`).
 
+- **2026-10-23 — One data reader per runtime, held identical by a parity test, not by review.**
+  `leggi_dati.js` ports `leggi_dati.py` including Python's `csv.Sniffer`, `csv.reader` state machine
+  and strptime regexes; `tests/test_leggi_dati_parity.py` runs both on one table of cases (and a
+  throwaway fuzz of 16,300 random inputs per seed agreed on 5 seeds). Porting found a shared bug:
+  `csv.reader(io.StringIO(text))` raised on exports whose lines end with a bare `\r` (Excel for Mac
+  "CSV (Macintosh)"); `newline=""` fixes it. Known JS differences: a Date in local time with
+  millisecond precision, timezone offsets dropped, no ISO week dates (`2026-W43-2`). Not yet
+  measured with a model.
+
 - **2026-10-23 — Input variants: a fair comparison must allow echoed values, and `33:42` alone is
   ambiguous.** A program that prints a date as it read it changes its output under a date variant
   without being wrong, so `developer_variants.same_output` also accepts the original output with

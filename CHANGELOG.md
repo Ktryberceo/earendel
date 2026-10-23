@@ -9,6 +9,12 @@
   on a fresh copy: a program that crashes on the file or prints nothing is not delivered. The
   brief describes columns by meaning instead of guessing exact header names.
 
+### Node programs read your files with the same tested reader as Python ones
+
+- A Node project that reads your files now starts with `leggi_dati.js`, which finds columns such as
+  "Pagato da" by meaning and reads decimal commas, dates and durations exactly as `leggi_dati.py`
+  does; both now also read exports whose lines end with a bare carriage return.
+
 ### Arc tries its program on the same data written the way real files differ (M1.12)
 
 - A new tool, `try_input_variants`, reruns a program that reads files on copies of a sample that
