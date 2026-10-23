@@ -29,7 +29,7 @@ _GROUPS = {
              "data e ora", "data operazione", "data valuta", "dataora"],
     "amount": ["importo", "amount", "valore", "value", "totale", "total", "prezzo", "price", "incasso",
                "spesa", "euro", "eur"],
-    "name": ["nome", "name", "dipendente", "persona", "cliente", "contatto", "utente", "user"],
+    "name": ["nome", "name", "dipendente", "persona", "cliente", "customer", "client", "contatto", "utente", "user"],
     "description": ["descrizione", "description", "causale", "dettaglio", "note", "memo"],
     "category": ["categoria", "category", "tipo", "type", "classe", "class", "label", "etichetta"],
 }
@@ -49,23 +49,38 @@ def normalise(name):
 
 
 def find_column(header, *words):
-    """Index of the first column matching any word (or semantic group: date, amount, name,
-    description, category), comparing normalised names. None when nothing matches."""
+    """Index of the best column for any of the words (or semantic groups: date, amount, name,
+    description, category), comparing normalised names. Exact name beats a name that starts with
+    the word, which beats a name that only contains it; a date column is chosen only when a date
+    is asked for ('Data lettura' is the date, 'Lettura contatore' the reading). None if no match."""
     names = [normalise(h) for h in header]
     wanted = []
     for word in words:
-        wanted.extend(_GROUPS.get(normalise(word), []) or [word])
-        if normalise(word) not in wanted:
-            wanted.append(word)
-    for word in (normalise(w) for w in wanted):
-        for index, name in enumerate(names):            # exact name first
+        key = normalise(word)
+        wanted.extend(_GROUPS.get(key, []) or [key])
+        if key not in wanted:
+            wanted.append(key)
+    wanted = [normalise(w) for w in wanted]
+    asks_date = any(w in _GROUPS["date"] for w in wanted) or any(normalise(w) == "date" for w in words)
+    date_like = {i for i, name in enumerate(names)
+                 if name.split() and name.split()[0] in ("data", "date", "giorno", "timestamp", "datetime", "day")}
+    best, best_score = None, 0
+    for order, word in enumerate(wanted):
+        for index, name in enumerate(names):
+            if not word or (index in date_like and not asks_date):
+                continue
             if name == word:
-                return index
-    for word in (normalise(w) for w in wanted):
-        for index, name in enumerate(names):            # then a whole word inside the name
-            if word and (word in name.split() or name.startswith(word + " ") or (" " in word and word in name)):
-                return index
-    return None
+                score = 300
+            elif name.startswith(word + " ") or name.startswith(word):
+                score = 200
+            elif word in name.split() or (" " in word and word in name):
+                score = 100
+            else:
+                continue
+            score -= order  # earlier words in the call are preferred
+            if score > best_score:
+                best, best_score = index, score
+    return best
 
 
 def _looks_numeric_or_date(cell):

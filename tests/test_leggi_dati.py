@@ -21,6 +21,13 @@ class RealFiles(unittest.TestCase):
         self.assertEqual((find_column(header, 'date'), find_column(header, 'category'), find_column(header, 'amount')), (0, 3, 4))
         self.assertEqual(parse_number(rows[0][4]), -1103.59)
 
+    def test_a_date_column_is_not_taken_for_a_value_that_shares_a_word(self):
+        header, _ = load_table('Data lettura;Lettura contatore (kWh)\n01/07/2026;15238,3\n')
+        self.assertEqual((find_column(header, 'date'), find_column(header, 'lettura', 'kwh')), (0, 1))
+        header, _ = load_table('Order Date,Customer,Total (€)\n2026-08-26 16:44,Elena,188.03\n')
+        self.assertEqual((find_column(header, 'date'), find_column(header, 'name', 'cliente', 'customer'),
+                          find_column(header, 'amount', 'totale', 'total')), (0, 1, 2))
+
     def test_no_header_and_quoted_commas(self):
         self.assertEqual(load_table('2026-01-01,7.5\n2026-01-02,8\n')[0], [])
         header, rows = load_table('Nome,Note\nAnna,"caffè, tè"\n')
