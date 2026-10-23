@@ -549,7 +549,18 @@ class ToolLoopJob(DeveloperJob):
         parts.append('<commands>installed: ' + (', '.join(n for n, ok in commands.items() if ok) or 'none')
                      + '; not installed: ' + (', '.join(n for n, ok in commands.items() if not ok) or 'none')
                      + '</commands>')
-        if self._data_helper:
+        if self._data_helper == 'leggi_dati.js':
+            parts.append('<helpers>leggi_dati.js is in the project, prepared by the host and tested on real '
+                         'exports: use it to read the person\'s files instead of writing your own parsing. '
+                         'loadTable(path)->[header,rows] detects the delimiter and the header; '
+                         'findColumn(header, word, ...) matches names by meaning ("date" also finds Data, '
+                         'Timestamp, Giorno; also groups amount, name, description, category, duration); '
+                         'parseDate(text)->Date|null (local time), parseTime(text)->{hour,minute,second}|null, '
+                         'parseDuration(text)->seconds|null (1:07:05, 33:42, 1h05, 45 = minutes), '
+                         'parseNumber(text)->number|null (decimal commas, thousands, currency; null for a time '
+                         'or a date). Import it: const {loadTable, findColumn, parseDate, parseTime, '
+                         'parseDuration, parseNumber} = require(\'./leggi_dati\');</helpers>')
+        elif self._data_helper:
             parts.append('<helpers>leggi_dati.py is in the project, prepared by the host and tested on real '
                          'exports: use it to read the person\'s files instead of writing your own parsing. '
                          'load_table(path)->(header,rows) detects the delimiter and the header; '
@@ -1163,16 +1174,17 @@ class ToolLoopJob(DeveloperJob):
         return None
 
     def seed_data_helper(self):
-        """A Python project that reads the person's files starts with leggi_dati.py (native tests
-        2026-10-20..23: four data scripts broke on real headers, date formats or separators)."""
-        if self.contract.get('runtime') != 'python' or not _FILE_WORDS.search(self.contract.get('request', '')):
+        """A Python or Node project that reads the person's files starts with leggi_dati.py or .js
+        (native tests 2026-10-20..23: data programs broke on real headers, date formats or separators)."""
+        name = {'python': 'leggi_dati.py', 'node': 'leggi_dati.js'}.get(self.contract.get('runtime'))
+        if not name or not _FILE_WORDS.search(self.contract.get('request', '')):
             return
-        if any(row['path'] != 'leggi_dati.py' for row in self.workspace.list_files()):
+        if any(row['path'] != name for row in self.workspace.list_files()):
             return
-        source = Path(__file__).resolve().parent / 'developer-support' / 'leggi_dati.py'
+        source = Path(__file__).resolve().parent / 'developer-support' / name
         try:
-            self.workspace.write_file('leggi_dati.py', source.read_text())
-            self._data_helper = True
+            self.workspace.write_file(name, source.read_text())
+            self._data_helper = name
         except (OSError, ValueError):
             self._data_helper = False
 

@@ -430,6 +430,25 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             runtime='python', request='Una rete neurale che impara XOR.')
         self.assertNotIn('leggi_dati.py', workspace.files)
 
+    async def test_node_data_projects_start_with_the_javascript_data_helper(self):
+        # 2026-10-23: a Node program matched a payer header literally and crashed on a real export.
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.js', content='console.log(1)\n')),
+            turn(call('finish', summary='Script.'))],
+            runtime='node', request='Ho un CSV delle spese condivise: chi ha pagato, importo. Dimmi chi deve a chi.')
+        self.assertIn('leggi_dati.js', workspace.files)
+        self.assertNotIn('leggi_dati.py', workspace.files)
+        opening = json.dumps(chat.seen[0])
+        self.assertIn('<helpers>leggi_dati.js', opening)
+        self.assertIn("require('./leggi_dati')", opening)
+        self.assertIn('parseDuration', opening)
+        self.assertNotIn('from leggi_dati import', opening)
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.js', content='console.log(1)\n')),
+            turn(call('finish', summary='Script.'))],
+            runtime='node', request='Un server HTTP che risponde pong.')
+        self.assertNotIn('leggi_dati.js', workspace.files)
+
     def test_failed_edit_shows_the_closest_real_lines(self):
         text = 'fn main() {\n    let total = count(&lines);\n    println!("{}", total);\n}\n'
         found = tools._closest_fragment(text, '    let total = count(lines);')

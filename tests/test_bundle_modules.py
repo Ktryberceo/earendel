@@ -21,6 +21,13 @@ class BundleModules(unittest.TestCase):
         missing = sorted(name for name in imported if name not in bundled and name not in build)
         self.assertEqual(missing, [])
 
+    def test_every_host_support_file_is_required_in_the_bundle(self):
+        # Seeded helpers (leggi_dati.py, leggi_dati.js) must reach the app, or projects start without them.
+        build = (ROOT / 'scripts/build-mac-app.sh').read_text()
+        listed = set(re.findall(r'^\s+(developer-support/\S+)$', build, re.M))
+        support = {f'developer-support/{p.name}' for p in (ROOT / 'scripts/developer-support').iterdir() if p.is_file()}
+        self.assertEqual(sorted(support - listed), [])
+
 
 if __name__ == '__main__':
     unittest.main()
