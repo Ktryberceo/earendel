@@ -61,6 +61,7 @@ cp scripts/developer_review_v2.py "${APP}/Contents/Resources/developer_review_v2
 cp scripts/developer_tools.py "${APP}/Contents/Resources/developer_tools.py"
 cp scripts/developer_skills.py "${APP}/Contents/Resources/developer_skills.py"
 cp scripts/developer_acceptance.py "${APP}/Contents/Resources/developer_acceptance.py"
+cp scripts/developer_variants.py "${APP}/Contents/Resources/developer_variants.py"
 cp -R scripts/developer-skills "${APP}/Contents/Resources/developer-skills"
 cp scripts/developer_settings.py "${APP}/Contents/Resources/developer_settings.py"
 cp scripts/developer_runtime.py "${APP}/Contents/Resources/developer_runtime.py"
@@ -145,6 +146,7 @@ required=(
   developer_sessions.py
   developer_api.py
   developer_acceptance.py
+  developer_variants.py
   developer_skills.py
   developer-support/earendel_macos.rs
   developer-support/screen_pattern.swift

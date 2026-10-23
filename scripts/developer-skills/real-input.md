@@ -76,6 +76,9 @@ print("ok")
 
 - Try the program on a file with a header and one without, with `,` and `;`, with a blank last
   line, with `°C` or underscores in the header.
+- Once it works on your first sample, and before finish, call `try_input_variants` with the
+  command and that sample: it runs the program on the same data written as real exports differ
+  and shows every output that changes.
 - Dates: accept the formats the request names; when ambiguous, try ISO first, then dd/mm/yyyy.
 - An error message names the file, the line and what was expected, never a bare traceback.
 - Do not drop rows silently: count skipped lines and say how many.
