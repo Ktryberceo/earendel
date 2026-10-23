@@ -1006,6 +1006,22 @@ class ToolLoopJob(DeveloperJob):
             'history': self.history, 'model_review': self.review_report, 'host_support': self.support,
             'launch_observed': False, 'desktop_saved': False}
 
+    async def finish_at_limit(self, turn):
+        """The turns ran out: the host asks for the final verification once on the current source
+        (checks, observation, acceptance, review) instead of discarding it. M1.11: two programs that
+        were correct by hand were thrown away at the limit; SWE-agent submits on its cost limit."""
+        if not any(text.strip() for text in self.source_snapshot().values()):
+            return None
+        try:
+            result, final = await self.finish('The turns ran out; the host verifies the current source.', turn)
+        except (ValueError, TimeoutError) as error:
+            if str(error) == 'developer_deadline':
+                raise
+            result, final = {'reason': str(error)}, None
+        self.history.append({'step': turn, 'phase': 'limit_finish', 'ok': bool(final and final.get('ok')),
+                             **({'stage': result.get('stage') or result.get('reason')} if result else {})})
+        return final
+
     # Loop ---------------------------------------------------------------
 
     def summary_fields(self):
@@ -1188,6 +1204,9 @@ class ToolLoopJob(DeveloperJob):
                 self.add_exchange(pairs)
                 if final is not None:
                     return {**final, **self.summary_fields()}
+            final = await self.finish_at_limit(self.max_turns + 1)
+            if final is not None:
+                return {**final, **self.summary_fields()}
             return {'ok': False, 'reason': 'turn_limit', 'history': self.history,
                     'review_status': self.review_status, 'model_review': self.review_report,
                     **self.summary_fields()}

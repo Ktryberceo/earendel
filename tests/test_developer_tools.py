@@ -394,6 +394,28 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any('10 turns are left' in n for n in notes))
         self.assertTrue(any('3 turns are left' in n for n in notes))
 
+    async def test_a_source_that_passes_is_delivered_at_the_turn_limit(self):
+        # M1.11: two programs that were correct by hand (badge hours, error alarm) were discarded at
+        # the turn limit because the last finish was never called; SWE-agent submits on its limit.
+        source = 'fn main() {}\n#[cfg(test)] mod tests { #[test] fn t() {} }'
+        turns = [turn(call('write_file', path='main.rs', content=source))] + [
+            turn(call('read_file', path='main.rs')) for _ in range(5)]
+        workspace = MemoryWorkspace()
+        reviews = []
+
+        async def reviewer(model, messages, timeout):
+            reviews.append(messages)
+            return verdict(), {}
+        job = ToolLoopJob(workspace, contract(), 'fixture-model', chat=Scripted(turns), max_turns=6, reviewer=reviewer)
+        result = await job.run()
+        self.assertTrue(result['ok'])
+        self.assertEqual((workspace.exports, len(reviews)), (1, 1))
+        self.assertTrue(any(r.get('phase') == 'limit_finish' and r['ok'] for r in job.history))
+        # Nothing written: the limit still ends the job as before.
+        job = ToolLoopJob(MemoryWorkspace(), contract(), 'fixture-model', max_turns=2, reviewer=reviewer,
+                          chat=Scripted([turn(call('list_files')), turn(call('list_files'))]))
+        self.assertEqual((await job.run())['reason'], 'turn_limit')
+
     async def test_python_data_projects_start_with_the_data_helper(self):
         job, result, workspace, chat, _ = await self.run_job([
             turn(call('write_file', path='main.py', content='print(1)\n')),
