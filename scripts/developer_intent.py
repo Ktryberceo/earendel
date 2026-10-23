@@ -296,7 +296,9 @@ def _routed_contract(request, route):
             result.pop('skill_error', None)
             result.pop('help', None)
     graphical = bool(route.get('graphical')) and result['runtime'] == 'rust'
-    result['needs_launch'] = bool(result['needs_launch'] or graphical)
+    # The model's reading decides whether there is a window to watch, not keywords: "me li mostri
+    # a gruppi" made a command-line duplicate finder a window app (0.2.8, 2026-10-23).
+    result['needs_launch'] = graphical
     result['needs_build'] = bool(result['needs_build'] or graphical)
     result['export_desktop'] = bool(result['export_desktop'] or route.get('desktop'))
     if result['runtime'] is None or re.search(r'(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]', request):

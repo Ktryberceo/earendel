@@ -445,6 +445,23 @@ class DeveloperIntentTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(self.request(text))
 
+    def test_the_model_decides_whether_a_routed_rust_program_has_a_window(self):
+        # 0.2.8 native chat (2026-10-23): "me li mostri a gruppi" in a duplicate-file finder matched
+        # the keyword rule, the job demanded a window observation 30 times and ran out of turns.
+        import chat_agent
+        text = ('Vorrei un programma in Rust che, data una cartella, trovi i file con lo stesso contenuto, '
+                'me li mostri a gruppi con la dimensione e mi dica quanto spazio libererei. Eseguilo tu.')
+        for graphical in (False, True):
+            action = {'route': 'develop', 'runtime': 'rust', 'graphical': graphical, 'desktop': False,
+                      'file_format': '', 'task': ''}
+            body = {'user_message': text}
+            try:
+                chat_agent.route_request(body, decide=lambda *_: action)
+                with self.subTest(graphical=graphical):
+                    self.assertEqual(developer.developer_request(body)['needs_launch'], graphical)
+            finally:
+                developer.clear_routes()
+
     def test_visible_rust_software_is_graphical_without_launch_keywords(self):
         # First real user request that failed: no "avvia/esegui", infinitive "mettere".
         text = ('allora mi servirebbe un piccolo software in rust che puoi mettere sul desktop che '
