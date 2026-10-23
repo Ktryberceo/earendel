@@ -53,6 +53,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-23 — Robustness to real files is a library, not an instruction.** Three prompt rules
+  ("match columns by meaning", "run on a realistic sample") left four data scripts breaking on
+  real exports. A host-provided, tested reader (`scripts/developer-support/leggi_dati.py`) seeded
+  into Python data projects fixed it on the first two requests that used it. The helper itself
+  needed one fix found the same way: a value column sharing a word with the date column.
+
 - **2026-10-21 — The model copies whatever the history shows, placeholders included.** Shortened
   tool calls read "[N bytes elided]"; Heavy wrote that marker as the whole content of a script and
   then looped. Writes containing the marker are now refused with an explanation.

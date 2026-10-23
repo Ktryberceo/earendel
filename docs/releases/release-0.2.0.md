@@ -90,3 +90,23 @@ and needs the app reopened; local time ignored in favour of UTC.
 3/5 working. 0.2.6 (notarized, `~/Downloads/Earendel-0.2.6.zip`, SHA-256
 `a36951882e7be8ccc0708c0551e400b8a60c61724674cf4ba2734d413972b490`) contains both fixes and has
 not yet been tried through the chat.
+
+## 0.2.7 and 0.2.8 (2026-10-23, autonomous night; app's developer engine, not the chat window)
+
+The founder was away, so the screen-control card could not be approved; requests went through
+the app's own job class (same code as the bundle), every program used by hand.
+
+0.2.7 (turn reminder at 10 and 3 turns left), five new requests: cellar sensor anomalies in
+Python **failed** on a real export (Timestamp header, dd/mm/yyyy HH:MM); CSV to Markdown in Rust
+**failed** (turn limit, columns not padded); Node quiz server for several players works; k-NN
+from scratch with cross-validation works; Pong in Rust works (lives, game over, R; scoring in code).
+3/5.
+
+0.2.8 adds `leggi_dati.py`, seeded into Python projects that read the person's files: delimiter
+and header detection, columns by meaning, dates, times and numbers as people write them. Two new
+data requests: an electricity meter report (Data lettura;Lettura contatore (kWh), dd/mm/yyyy,
+decimal commas) and an e-commerce orders report (Order Date,Customer,Total (€)). Both scripts used
+the helper and are right on the files (spikes on 10 Aug and 3 Sep; top customers and monthly
+takings to the cent) after one fix in the helper's column matching. Month names still in English.
+0.2.8 notarized: `~/Downloads/Earendel-0.2.8.zip`, SHA-256
+`a00367442b952f92408094076d0459d7cac1355966af4ac42e0a731524174931`.

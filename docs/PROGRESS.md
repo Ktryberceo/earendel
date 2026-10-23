@@ -3,6 +3,12 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-23 — Notte autonoma: 0.2.7 e 0.2.8 (Claude)
+
+- `main` unito e pulito (rami miei rimossi). 0.2.7: avviso ad Arc a 10 e 3 turni dalla fine. Prova di 5 richieste nuove dal motore dell'app (il fondatore dormiva, niente controllo schermo): 3/5 (quiz Node, k-NN, Pong); falliti i dati della cantina (file reale) e la tabella Markdown.
+- 0.2.8: `leggi_dati.py`, lettore collaudato dei file reali, messo nei progetti Python di dati. Due richieste nuove (contatore luce, ordini e-commerce): entrambe giuste sui file reali.
+- Prossimo: prova dalla chat della 0.2.8 con il fondatore al Mac; mesi in italiano; poi il gate sigillato.
+
 ## 2026-10-21 — Terza prova dalla chat, 0.2.4/0.2.5 (Claude)
 
 - 5 richieste nuove: 3 funzionano (antispam naive Bayes, prenotazione sale Node, timer pomodoro), 2 fallite per difetti dell'host poi corretti: il segnaposto "[N bytes elided]" copiato in un file (0.2.5) e l'oracolo di accettazione che bloccava un programma giusto (0.2.6).
