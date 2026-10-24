@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-24 — Notte: 0.2.11/0.2.12, Heavy contro Qwen3-Coder-Next (Claude)
+
+- 0.2.10–0.2.11: allegati dalla chat (mancava il selettore file nella finestra nativa), niente test scritti da Arc per gli script, ripresa dopo un riavvio di Ollama, programma legato alla copia del file rifiutato, domande tecniche vietate al brief.
+- Claude Code sullo stesso modello: 0/3 contro Earendel 1/3 (+1 giusto perso per il riavvio di Ollama); più veloce 3–7×.
+- Giro notturno, 5 richieste nuove: Heavy 3 + ½ in 67 min, Qwen3-Coder-Next 1 + ½ in 169 min. Heavy resta; Coder-Next rimosso.
+- Velocità: il revisore buttava 5 minuti di ragionamento oltre il limite; il modello veniva ricaricato a ogni cambio di contesto. Corretti in 0.2.12. Guida sul clustering (riavvii).
+- Errore mio: la sessione di pulizia, con un'istruzione mia sbagliata, ha perso tre scratchpad di Discman (~5 GB). Regola salvata.
+- Prossimo: misura dei tempi della 0.2.12 e prova dalla chat con il fondatore.
+
 ## 2026-10-23 — Prova 0.2.8 dalla chat e correzioni (Claude)
 
 - 5 richieste nuove dalla chat nativa (Heavy), programmi usati a mano: 0 funzionanti su 5, 1 a metà. Corse (Python): durate `1:07:05` lette come numeri. Duplicati (Rust): parola "mostri" presa per finestra, 30 rifiuti di finish (difetto host). Spese coinquilini (Node) e disdette palestra (Python): logica giusta (3 bonifici; regressione logistica vera, 86% su clienti mai visti) ma intestazioni esatte inventate. Simon (Rust): funziona, ma "Invio" impossibile nel kit, sequenza sempre uguale.

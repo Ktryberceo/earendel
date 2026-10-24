@@ -127,3 +127,22 @@ unvalidated oracle never blocks, the model's route decides windows, live view no
 final message, host verification at the turn limit, kit keys Enter/Tab/Backspace/digits and
 `random_seed()`, attached files reach project jobs (M1.13), `try_input_variants` (M1.12), Node
 reader `leggi_dati.js`. Failure analysis: `docs/research/m1-11-failure-clusters/README.md`.
+
+## Night round 2026-10-24: Heavy vs Qwen3-Coder-Next, five new requests (app engine, 0.2.11 + fixes)
+
+Same code (main after 0.2.11 plus the capability fix), same requests, the person's file attached
+where the request mentions one; every program used by hand on prepared files, the window app
+driven in probe mode (keys and drawn text recorded from the real window).
+
+| Request | Heavy `qwen3.6:35b-coding` | Qwen3-Coder-Next q4_K_M (80B, 3B active, no reasoning) |
+|---|---|---|
+| Card statement subscriptions (attached) | ✗ misses Amazon Prime, gym not marked interrupted, totals wrong; 10 min | ½ all 5 and €800.28 right, interruption missed; 37 min |
+| Node: hours per job order per week (attached timesheet) | ✓ every week and total exact; 11 min | ✗ `7:30` read as minutes:seconds (0:05 for 5 h); 12 min |
+| Rust: CRLF → LF tree, binaries untouched, dry run | ✓ dry run inert, binaries byte-identical, link kept, idempotent; 10 min | ✗ converts to CR (Mac OS 9), no dry run; 38 min |
+| Customer clustering from scratch (attached) | ½ 10 restarts find the 4 real groups (59/59/63/59); descriptions confused; 26 min | ✗ turn limit, nothing delivered; 51 min |
+| Rust window: times tables with digits, Backspace, Enter | ✓ input, correction, 10 questions, score, restart; 10 min | ✓ same (one extra Enter before the score); 31 min |
+
+Heavy 3 + ½ working in 67 min; Coder-Next 1 + ½ in 169 min (plus ~4 min to load 51 GB).
+Decision: Heavy stays the developer model; Coder-Next removed (re-downloadable, digest
+`ca06e9e4087c…`). Same model, run to run: Heavy's subscriptions script was right on 0.2.10 and
+wrong tonight, so one run per request is a noisy measure.
