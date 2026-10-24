@@ -50,6 +50,18 @@ CHILD_PROFILES = frozenset({'python_test', 'node_test', 'launch_cli'})
 COMMAND_TOOLS = {'python3': 'python', 'python': 'python', 'node': 'node', 'rustc': 'rustc',
                  'ffmpeg': 'ffmpeg', 'ffprobe': 'ffprobe'}
 MAX_COMMAND_ARGS = 64
+# run_shell: the Unix tools a model reaches for in a terminal (28 refused in 32 saved jobs,
+# 2026-10-24), started by /bin/sh from a private PATH. They run in run_command's sandbox, so
+# none reaches the network, the person's folders, the clipboard or another app; programs that
+# exist only to act on the Mac (pbcopy, osascript, open, say) are not on the PATH at all.
+SHELL_TOOLS = ('awk', 'base64', 'basename', 'bc', 'cat', 'chmod', 'cksum', 'cmp', 'column', 'comm', 'cp',
+               'cut', 'date', 'diff', 'dirname', 'du', 'echo', 'egrep', 'env', 'expand', 'expr', 'false',
+               'fgrep', 'file', 'find', 'fold', 'grep', 'gunzip', 'gzip', 'head', 'hexdump', 'iconv', 'jq',
+               'join', 'ln', 'ls', 'mkdir', 'mv', 'nl', 'od', 'paste', 'patch', 'printf', 'pwd', 'readlink',
+               'realpath', 'rev', 'rm', 'rmdir', 'sed', 'seq', 'sleep', 'sort', 'split', 'sqlite3', 'stat',
+               'tail', 'tar', 'tee', 'test', 'time', 'touch', 'tr', 'true', 'tsort', 'unexpand', 'uniq',
+               'unzip', 'wc', 'xargs', 'xxd', 'yes', 'zcat', 'zip')
+MAX_SHELL_CHARS = 8192
 # Loopback ports a test run or run_command may listen on and connect to, so a server can be
 # started and sent real requests (a server never started crashed on its first request,
 # 2026-10-20). Their numbers reach the program in EARENDEL_TEST_PORTS.
@@ -66,6 +78,20 @@ def _sandboxed(pid):
         return check(int(pid), None, 0) == 1
     except (OSError, AttributeError, ValueError):
         return False
+
+
+def _program_path(pid):
+    """The executable a process runs (proc_pidpath), or None. `ps -o comm=` shows only the name
+    when a program was started with posix_spawnp (subprocess.Popen(['sleep', …]))."""
+    try:
+        lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+        lib.proc_pidpath.restype = ctypes.c_int
+        lib.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        buffer = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+        size = lib.proc_pidpath(int(pid), buffer, 4096)
+        return buffer.raw[:size].decode('utf-8', 'replace') if size > 0 else None
+    except (OSError, AttributeError, ValueError):
+        return None
 
 
 def _working_directories():
@@ -658,7 +684,18 @@ class Workspace:
         return {'commands': {name: bool(self._tools[tool]) for name, tool in sorted(COMMAND_TOOLS.items())},
                 'package_install': 'unavailable_until_local_mirror'}
 
-    def _environment(self, private, test_ports=()):
+    def shell_programs(self):
+        """name -> path of every program run_shell's PATH offers: the run_command programs that are
+        installed and the SHELL_TOOLS macOS ships in /bin or /usr/bin."""
+        programs = {name: self._tools[tool] for name, tool in COMMAND_TOOLS.items() if self._tools[tool]}
+        for name in SHELL_TOOLS:
+            found = next((path for path in ('/bin/' + name, '/usr/bin/' + name)
+                          if os.path.isfile(path) and os.access(path, os.X_OK)), None)
+            if found:
+                programs[name] = found
+        return dict(sorted(programs.items()))
+
+    def _environment(self, private, test_ports=(), path=None):
         home = private / 'home'
         temporary = private / 'tmp'
         home.mkdir(mode=0o700)
@@ -669,6 +706,8 @@ class Workspace:
                 'PYTHONNOUSERSITE': '1', 'PYTHONDONTWRITEBYTECODE': '1', 'CARGO_NET_OFFLINE': 'true',
                 'OPENSSL_CONF': '/dev/null',
                 'CARGO_HOME': str(home / '.cargo')}
+        if path:
+            environment['PATH'] = path
         if self._sdk:
             environment['SDKROOT'] = self._sdk
         if test_ports:
@@ -972,7 +1011,7 @@ class Workspace:
 
     async def _execute(self, argv, policy, private, timeout, cancel_event=None, *,
                        _inherited_fds=(), _on_spawn=None, sweep=False, cwd=None, file_limit=MAX_ARCHIVE_BYTES,
-                       stdin=None, probe_env=None, test_ports=None):
+                       stdin=None, probe_env=None, test_ports=None, path=None):
         if any(event is not None and event.is_set() for event in (cancel_event, self._lease_cancel)):
             return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '',
                     'timed_out': False, 'cancelled': True}
@@ -989,7 +1028,7 @@ class Workspace:
         drains = []
         stop = None
         try:
-            env = self._environment(private, test_ports.ports if test_ports is not None else ())
+            env = self._environment(private, test_ports.ports if test_ports is not None else (), path)
             if probe_env:
                 env.update({key: value for key, value in probe_env.items() if key.startswith('EARENDEL_PROBE')})
             if test_ports is not None:
@@ -1080,7 +1119,7 @@ class Workspace:
             if sweep:
                 # A child that left the group still holds the output pipes: kill it before
                 # reading to EOF, and never wait on output for long after the program ended.
-                await asyncio.to_thread(self._sweep)
+                await asyncio.to_thread(self._sweep, *(() if sweep is True else (sweep,)))
             done_drains, _ = await asyncio.wait(drains, timeout=10)
             if len(done_drains) < len(drains):
                 for task in drains:
@@ -1649,7 +1688,7 @@ class Workspace:
                 raise WorkspaceError('sources_changed')
             return {'payload': value, 'sha256': _digest(value), 'sources': sources}
 
-    def _sweep(self):
+    def _sweep(self, programs=()):
         """Kill what a run left behind outside its process group.
 
         A child can leave the group (setsid) and survive the killpg in _execute. A leftover is
@@ -1680,13 +1719,14 @@ class Workspace:
         for pid, cwd in directories.items():
             if pid == os.getpid() or cwd != root and not cwd.startswith(root + '/'):
                 continue
+            program = _program_path(pid)
             try:
-                program = subprocess.run(['/bin/ps', '-o', 'comm=', '-p', str(pid)], capture_output=True,
-                                         timeout=5).stdout.decode('utf-8', 'replace').strip()
+                program = program or subprocess.run(['/bin/ps', '-o', 'comm=', '-p', str(pid)], capture_output=True,
+                                                    timeout=5).stdout.decode('utf-8', 'replace').strip()
             except (OSError, subprocess.TimeoutExpired):
                 continue
-            if (program and any(os.path.realpath(program).startswith(home) for home in homes)
-                    and _sandboxed(pid)):
+            if (program and (any(os.path.realpath(program).startswith(home) for home in homes)
+                             or os.path.realpath(program) in programs) and _sandboxed(pid)):
                 try:
                     os.kill(pid, signal.SIGKILL)
                     killed.append(pid)
@@ -1722,7 +1762,30 @@ class Workspace:
             return [tool, '-I', '-B', *args]
         return [tool, *args]
 
-    async def run_command(self, argv, cancel_event=None, timeout=120, cwd='', file_limit=MAX_ARCHIVE_BYTES, stdin=None):
+    async def run_shell(self, script, cancel_event=None, timeout=120, stdin=None):
+        """One command line through /bin/sh in run_command's sandbox: pipes, redirects, VAR=value
+        and && work. Programs come only from shell_programs() (a private PATH; exec is allowed by
+        path), it reads the project and writes only in build/, and has no network."""
+        if not isinstance(script, str) or not 0 < len(script) <= MAX_SHELL_CHARS or '\x00' in script:
+            return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '', 'timed_out': False,
+                    'cancelled': False, 'artifacts': [], 'reason': 'invalid_command'}
+        result = await self.run_command(['/bin/sh', '-c', script], cancel_event, timeout, stdin=stdin, _shell=True)
+        # The shell's own report of a program it could not find (127) or was not allowed to start (126).
+        refused = re.findall(r'^/bin/sh: (?:line \d+: )?([^:\n]+): (?:command not found|Operation not permitted)$',
+                             str(result.get('stderr') or ''), re.M)
+        if refused and result.get('exit_code') in (126, 127):
+            result = {**result, 'reason': 'command_not_allowed', 'commands': sorted(self.shell_programs())}
+        return result
+
+    def _shell_policy(self, private, programs, test_ports):
+        shells = {'/bin/sh', os.path.realpath('/private/var/select/sh')}
+        return '\n'.join([self._policy(private, children=True, writes='build', test_ports=test_ports),
+                          '(allow file-read* (subpath "/bin") (subpath "/private/var/select"))',
+                          '(allow process-exec ' + ' '.join('(literal ' + _quote(path) + ')'
+                                                            for path in sorted(shells | set(programs))) + ')'])
+
+    async def run_command(self, argv, cancel_event=None, timeout=120, cwd='', file_limit=MAX_ARCHIVE_BYTES, stdin=None,
+                          _shell=False):
         """Run one allowlisted program in the project sandbox: no network, reads the project,
         writes only in build/ (sources change only through the guarded writer). `cwd` is a
         directory inside the workspace (the chat sandbox runs in build/); argument paths are
@@ -1732,7 +1795,7 @@ class Workspace:
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 600:
             return {**base, 'reason': 'invalid_timeout'}
         try:
-            command = self.command_argv(argv)
+            command = list(argv) if _shell else self.command_argv(argv)
             if cwd:
                 self._parts(cwd, internal=True)
                 if cwd.split('/')[0] != 'build' or not (self.root / cwd).is_dir() or (self.root / cwd).is_symlink():
@@ -1750,6 +1813,9 @@ class Workspace:
                 return {**base, 'reason': 'workspace_busy'}
             self._running = True
         private = self.root / '.earendel-tmp' / uuid.uuid4().hex
+        # The shell's PATH: links to the allowed programs, in host-owned .earendel/ (never writable
+        # by the sandbox), so a run cannot add a program to it.
+        shell_bin = self.root / '.earendel' / ('bin-' + uuid.uuid4().hex) if _shell else None
         ports = None
         try:
             self._mkdir(private.relative_to(self.root).as_posix())
@@ -1760,12 +1826,20 @@ class Workspace:
             step.mkdir()
             ports = _TestPorts()
             self.last_test_ports = tuple(ports.ports)
-            result = await self._execute(command, self._policy(step, children=True, writes='build',
-                                                               compiler=COMMAND_TOOLS.get(argv[0]) == 'rustc',
-                                                               test_ports=tuple(ports.ports)),
-                                         step, timeout, cancel_event, sweep=True,
+            if _shell:
+                programs = self.shell_programs()
+                shell_bin.mkdir(mode=0o700)
+                for name, path in programs.items():
+                    os.symlink(path, shell_bin / name)
+                real = frozenset(os.path.realpath(path) for path in programs.values())
+                policy = self._shell_policy(step, real, tuple(ports.ports))
+            else:
+                real = True
+                policy = self._policy(step, children=True, writes='build', compiler=COMMAND_TOOLS.get(argv[0]) == 'rustc',
+                                      test_ports=tuple(ports.ports))
+            result = await self._execute(command, policy, step, timeout, cancel_event, sweep=real,
                                          cwd=self.root / cwd if cwd else None, file_limit=file_limit, stdin=stdin,
-                                         test_ports=ports)
+                                         test_ports=ports, path=str(shell_bin) if _shell else None)
             if {row['path']: row['sha256'] for row in self._sources()} != before:
                 self._invalidate_artifacts()
                 return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
@@ -1778,6 +1852,8 @@ class Workspace:
             if ports is not None:
                 ports.close()
             shutil.rmtree(private, ignore_errors=True)
+            if shell_bin is not None:
+                shutil.rmtree(shell_bin, ignore_errors=True)
             with self._lock:
                 self._running = False
 

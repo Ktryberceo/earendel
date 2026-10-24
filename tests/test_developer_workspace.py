@@ -826,6 +826,84 @@ test('detached child',()=>{
         self.assertIn('PermissionError', network['stderr'])
         self.assertEqual([row['path'] for row in self.workspace.list_files()], [])
 
+    async def test_shell_runs_pipes_and_writes_only_build(self):
+        # 2026-10-24: 28 ordinary terminal commands (mkdir, cat, ls, PORT=… node …) were refused
+        # in 32 saved jobs, each costing a model turn. A real /bin/sh in the same sandbox.
+        self.workspace.write_file('a.txt', 'one\ntwo\nthree\n')
+        piped = await self.workspace.run_shell('cat a.txt | grep t | wc -l')
+        self.assertTrue(piped['ok'], piped)
+        self.assertEqual(piped['stdout'].strip(), '2')
+        made = await self.workspace.run_shell('mkdir -p build/out && sort a.txt > build/out/sorted.txt && ls build/out')
+        self.assertTrue(made['ok'], made)
+        self.assertEqual((self.root / 'build/out/sorted.txt').read_text(), 'one\nthree\ntwo\n')
+        variable = await self.workspace.run_shell('PORT=8080 python3 -c "import os; print(os.environ[\'PORT\'])"')
+        self.assertEqual((variable['ok'], variable['stdout'].strip()), (True, '8080'), variable)
+        for script in ('echo bad > b.txt', "sed -i '' s/one/ONE/ a.txt", 'mv a.txt build/a.txt', 'rm a.txt'):
+            with self.subTest(script=script):
+                refused = await self.workspace.run_shell(script)
+                self.assertFalse(refused['ok'], refused)
+                self.assertIn('Operation not permitted', refused['stderr'])
+        self.assertFalse((self.root / 'b.txt').exists())
+        self.assertEqual(self.workspace.read_file('a.txt'), 'one\ntwo\nthree\n')
+        self.assertEqual([row['path'] for row in self.workspace.list_files()], ['a.txt'])
+        self.assertEqual(list((self.root / '.earendel-tmp').iterdir()), [])
+        self.assertEqual([p.name for p in (self.root / '.earendel').iterdir() if p.name.startswith('bin-')], [])
+
+    async def test_shell_cannot_read_or_write_outside_the_workspace_or_reach_the_network(self):
+        # Owned canaries next to the project, never the person's files.
+        outside = Path(self.temp.name) / 'canary'
+        outside.mkdir()
+        (outside / 'secret.txt').write_text('controlled canary')
+        for script in (f'cat {outside}/secret.txt', 'cat ../canary/secret.txt', f'ls {outside}',
+                       f'grep -r canary {self.temp.name}', 'cd .. && cat canary/secret.txt'):
+            with self.subTest(script=script):
+                result = await self.workspace.run_shell(script)
+                self.assertFalse(result['ok'], result)
+                self.assertNotIn('controlled canary', result['stdout'])
+        for script in (f'echo bad > {outside}/written.txt', f'cp /dev/null {outside}/copied.txt',
+                       f'mkdir {outside}/made'):
+            with self.subTest(script=script):
+                self.assertFalse((await self.workspace.run_shell(script))['ok'])
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ['secret.txt'])
+        network = await self.workspace.run_shell(
+            'echo x | python3 -c "import socket;s=socket.socket();s.settimeout(2);s.connect((\'1.1.1.1\',443))"')
+        self.assertFalse(network['ok'])
+        self.assertIn('PermissionError', network['stderr'])
+
+    async def test_shell_refuses_programs_that_act_on_the_mac_and_says_what_is_available(self):
+        for script in ('echo hi | pbcopy', "osascript -e 'display notification \"x\"'", 'open .',
+                       '/usr/bin/osascript -e 1', 'curl http://example.com', 'bash -c id'):
+            with self.subTest(script=script):
+                refused = await self.workspace.run_shell(script)
+                self.assertFalse(refused['ok'], refused)
+                self.assertEqual(refused['reason'], 'command_not_allowed')
+                self.assertIn('grep', refused['commands'])
+                self.assertIn('python3', refused['commands'])
+                for name in ('pbcopy', 'osascript', 'open', 'curl'):
+                    self.assertNotIn(name, refused['commands'])
+        # A copy of the program under build/ may start, but cannot reach another app.
+        copied = await self.workspace.run_shell(
+            "cp /usr/bin/osascript build/o && build/o -e 'tell application \"Finder\" to get name of startup disk'")
+        self.assertFalse(copied['ok'], copied)
+        self.assertNotIn('Macintosh', copied['stdout'])
+
+    async def test_shell_input_is_validated(self):
+        for script in ('', 'x' * 9000, 'echo a\x00b', None, ['ls']):
+            with self.subTest(script=script):
+                self.assertEqual((await self.workspace.run_shell(script))['reason'], 'invalid_command')
+
+    async def test_shell_leftovers_are_swept(self):
+        # A Unix tool started in a new session by sandboxed code leaves the process group; it
+        # must not keep running or hold the output pipes.
+        started = time.monotonic()
+        result = await self.workspace.run_shell(
+            'python3 -c "import subprocess; subprocess.Popen([\'sleep\', \'60\'], start_new_session=True)"; echo done',
+            timeout=30)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(result['stdout'].strip(), 'done', result)
+        listing = subprocess.run(['/bin/ps', '-axo', 'pid,command'], capture_output=True, text=True).stdout
+        self.assertNotIn('sleep 60', listing)
+
     async def test_tests_may_call_ffmpeg_as_a_child(self):
         if not (self.workspace._tools['ffmpeg'] and self.workspace._tools['ffprobe']):
             self.skipTest('ffmpeg and ffprobe required')
