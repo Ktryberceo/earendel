@@ -1515,6 +1515,24 @@ class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(output.values[-1][0], 200)
         self.assertTrue(all('fixture-chat' in route or route in ('/api/tasks', '/api/v1/auths/') for _, route in calls))
 
+    async def test_a_correction_in_plain_words_reopens_the_chats_project(self):
+        # Founder, 2026-10-24: "non funziona, ..." must reopen the code already written, not an empty folder.
+        import developer_intent
+        messages = self.saved_messages()
+        correction = 'Non funziona: il serpente attraversa i muri invece di perdere.'
+        user = {'id': 'next-user', 'role': 'user', 'content': correction, 'parentId': 'first-reply'}
+        route = {'route': 'develop', 'runtime': 'rust', 'graphical': True, 'desktop': True, 'file_format': '',
+                 'task': '', 'source': 'model'}
+        try:
+            developer_intent.remember_route(PROMPT, route)
+            developer_intent.remember_route(correction, route)
+            with tempfile.TemporaryDirectory() as directory:
+                roots, _, receipt, _, _ = await self.admit(directory, messages, user, [self.receipt(messages)])
+        finally:
+            developer_intent.clear_routes()
+        self.assertEqual(roots[0].name, 'owned-snake')
+        self.assertEqual(receipt['workspace_slug'], 'owned-snake')
+
     async def test_explicit_rust_modification_uses_same_branch_project(self):
         messages = self.saved_messages()
         user = {'id': 'next-user', 'role': 'user', 'content': 'Modifica il progetto Rust aggiungendo controlli.', 'parentId': 'first-reply'}

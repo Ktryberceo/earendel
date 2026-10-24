@@ -1108,7 +1108,8 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
     # receipt on this saved branch can select a previous workspace.
     current = project_request({'user_message': user['content']}) or {}
     previous = (ancestor_project(records, chat_id, history, user)
-                if not is_rea(contract) and (project_continuation(user['content']) or current.get('project_slug')) else None)
+                if not is_rea(contract) and (project_continuation(user['content']) or current.get('project_slug')
+                                             or contract.get('continues')) else None)
     slug = (current.get('project_slug') or (previous or {}).get('workspace_slug')
             or contract.get('project_slug') or 'progetto-' + hashlib.sha256(message_id.encode()).hexdigest()[:12])
     turn['chat_id'] = chat_id

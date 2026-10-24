@@ -469,6 +469,19 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result['ok'], result['reason']), (False, 'local_model_failed'))
         self.assertEqual(sum(1 for r in job.history if r.get('phase') == 'turn'), 3)
 
+    async def test_a_follow_up_is_told_to_reproduce_the_problem_before_changing(self):
+        # Founder, 2026-10-24: people repair programs over follow-ups; Arc must start from the program it
+        # already wrote and from what the person reports, not rewrite it.
+        job, result, workspace, chat, _ = await self.run_job([
+            turn(call('write_file', path='main.py', content='print(1)\n')), turn(call('finish', summary='Ok.'))],
+            runtime='python', continues=True,
+            request='Mi fai uno script per gli abbonamenti?\n\nRichiesta successiva dell’utente:\nIl totale è sbagliato.')
+        opening = json.dumps(chat.seen[0])
+        self.assertIn('<follow_up>', opening)
+        self.assertIn('reproduce', opening)
+        job, result, workspace, chat, _ = await self.run_job([turn(call('finish', summary='Ok.'))], runtime='python')
+        self.assertNotIn('<follow_up>', json.dumps(chat.seen[0]))
+
     async def test_python_data_projects_start_with_the_data_helper(self):
         job, result, workspace, chat, _ = await self.run_job([
             turn(call('write_file', path='main.py', content='print(1)\n')),

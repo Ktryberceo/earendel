@@ -235,6 +235,27 @@ class RealWorkspace(unittest.IsolatedAsyncioTestCase):
         self.assertIn('never write this path into the program', job.person_files_block())
 
 
+class FollowUpKeepsThePersonsFile(unittest.IsolatedAsyncioTestCase):
+    async def test_a_correction_without_a_new_attachment_reuses_the_first_file(self):
+        # Founder, 2026-10-24: "il totale è sbagliato" comes without the file again; the program must
+        # still be checked on the export the person attached the first time.
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            inputs = workspace.root / 'build' / 'in'
+            inputs.mkdir(parents=True)
+            (inputs / 'estratto.csv').write_bytes(EXPORT.encode())
+            outside = Path(directory) / 'secret.txt'
+            outside.write_text('not for the job')
+            os.symlink(outside, inputs / 'link.txt')                      # never followed
+            job = ToolLoopJob(workspace, contract(runtime='python', continues=True), 'm', chat=Scripted([]))
+            job.reuse_inputs()
+            self.assertEqual([item['name'] for item in job.copied_inputs()], ['estratto.csv'])
+            self.assertNotIn('not for the job', job.person_files_block())
+            fresh = ToolLoopJob(workspace, contract(runtime='python'), 'm', chat=Scripted([]))
+            fresh.reuse_inputs()                                           # a new project reuses nothing
+            self.assertEqual(fresh.copied_inputs(), [])
+
+
 class BriefDescribesFilesByMeaning(unittest.TestCase):
     def test_rule_in_the_instruction(self):
         prompt = brief_mod.BRIEF_INSTRUCTION

@@ -307,6 +307,36 @@ def _routed_contract(request, route):
 
 
 CLARIFIED_LABEL = '\n\nRisposte dell’utente alle domande:\n'
+FOLLOW_LABEL = '\n\nRichiesta successiva dell’utente:\n'
+
+
+def _continued_project(body, current, route):
+    """A development message in a chat whose previous requests built a project continues that
+    project, whatever its wording (founder, 2026-10-24: "non funziona, il totale è sbagliato" used to
+    start an empty project knowing only that sentence). Another runtime is another program."""
+    if re.search(r'\b(?:nuov[oaie]|altr[oaie]|un\'altr[oa]|da zero|new|another|from scratch)\b', current, re.I):
+        return None  # "crea un nuovo gioco": a new program, even in the same chat
+    priors = []
+    for prior in reversed(_branch_users(body, current)):
+        prior_route = route_of({}, prior)
+        if prior_route is None or prior_route.get('route') != 'develop':
+            break
+        priors.append((prior, prior_route))
+    if not priors:
+        return None
+    first = priors[-1][1]
+    runtime = route.get('runtime') if route.get('runtime') in ('rust', 'python', 'node') else first.get('runtime')
+    if first.get('runtime') in ('rust', 'python', 'node') and runtime != first.get('runtime'):
+        return None
+    merged = {**first, 'runtime': runtime,
+              'graphical': bool(first.get('graphical') or route.get('graphical')),
+              'desktop': bool(first.get('desktop') or route.get('desktop'))}
+    combined = FOLLOW_LABEL.join([text for text, _ in reversed(priors)] + [current])
+    result = _routed_contract(combined, merged)
+    if result.get('skill_error'):
+        return None
+    result['continues'] = True
+    return result
 
 
 def _routed_request(body, current, route):
@@ -318,6 +348,9 @@ def _routed_request(body, current, route):
         selected['clarified'] = True
         return selected
     if route.get('route') == 'develop':
+        continued = _continued_project(body, current, route)
+        if continued is not None:
+            return continued
         selected = _routed_contract(current, route)
         if selected['runtime'] is not None or not selected.get('skill_error'):
             return selected

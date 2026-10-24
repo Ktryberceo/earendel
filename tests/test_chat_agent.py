@@ -188,6 +188,33 @@ class ChatAgentTests(unittest.TestCase):
         self.assertTrue(contract['export_desktop'])
         self.assertTrue(contract['needs_launch'])
 
+    def test_a_correction_in_plain_words_continues_the_project(self):
+        # Founder, 2026-10-24: people fix a program by saying what is wrong ("non funziona, il totale
+        # è sbagliato"), not by starting with "correggi"; those words used to start an empty project.
+        original = 'Mi fai uno script Python che trovi gli abbonamenti nel mio estratto conto?'
+        correction = 'Non funziona: il totale è sbagliato e la palestra si è interrotta a luglio.'
+        self.route(original, project('python'))
+        follow = {'messages': [{'role': 'user', 'content': original},
+                               {'role': 'assistant', 'content': 'Progetto pronto.'},
+                               {'role': 'user', 'content': correction}]}
+        self.route(correction, project('python'), body=follow)
+        contract = developer.developer_request(follow)
+        self.assertIn(original, contract['request'])
+        self.assertIn(correction, contract['request'])
+        self.assertTrue(contract.get('continues'))
+        # A new program in the same chat is a new project.
+        fresh = 'Ora fammi un nuovo script Python che conti le parole di un testo.'
+        follow['messages'][-1] = {'role': 'user', 'content': fresh}
+        self.route(fresh, project('python'), body=follow)
+        self.assertFalse(developer.developer_request(follow).get('continues'))
+        # Another language is another program: no continuation.
+        other = 'Adesso fammi un gioco in Rust con una finestra.'
+        follow['messages'][-1] = {'role': 'user', 'content': other}
+        self.route(other, project('rust', True), body=follow)
+        contract = developer.developer_request(follow)
+        self.assertNotIn(original, contract['request'])
+        self.assertFalse(contract.get('continues'))
+
     def test_open_webui_filter_follows_the_route_in_the_body(self):
         prompt = "Vorrei creare un'app Rust per il meteo, che ne pensi come idea?"
         body, _, _, _ = self.route(prompt, text('Bella idea. ' * 30))

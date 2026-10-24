@@ -11,6 +11,8 @@ import asyncio
 import contextvars
 import hashlib
 import json
+import stat
+import os
 import urllib.request
 import re
 import shlex
@@ -606,6 +608,32 @@ class ToolLoopJob(DeveloperJob):
         self.history.append({'phase': 'inputs', 'files': [{k: v for k, v in item.items() if k not in ('data', 'text')}
                                                           for item in self.inputs]})
 
+    def reuse_inputs(self):
+        """A follow-up without new attachments keeps the person's earlier files from build/in/
+        (regular files only, never through a link, same limits as add_inputs)."""
+        if self.inputs or not self.contract.get('continues'):
+            return
+        root = getattr(self.workspace, 'root', None)
+        folder = Path(root) / self.INPUT_DIR if root else None
+        if folder is None or folder.is_symlink() or not folder.is_dir():
+            return
+        found = []
+        for entry in sorted(folder.iterdir())[:self.MAX_INPUT_FILES]:
+            try:
+                fd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                continue  # a link or something unreadable: not the person's file
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > self.MAX_INPUT_BYTES:
+                    continue
+                with os.fdopen(fd, 'rb', closefd=False) as handle:
+                    found.append((entry.name, handle.read(self.MAX_INPUT_BYTES + 1)))
+            finally:
+                os.close(fd)
+        if found:
+            self.add_inputs(found)
+
     def copied_inputs(self):
         return [item for item in self.inputs if 'data' in item]
 
@@ -767,6 +795,12 @@ class ToolLoopJob(DeveloperJob):
             parts.append(f'<language>The person writes in {language}. Everything the program shows them '
                          f'(labels, messages, errors, usage text, window titles) is in {language}, unless the '
                          f'request fixes an exact output text. Your finish summary is in {language} too.</language>')
+        if self.contract.get('continues'):
+            parts.append('<follow_up>The person already has the program from their earlier request in this project, '
+                         'and the last part of the request is their reply after using it. First read the current '
+                         'files, then reproduce what they report by running the program (on their file when '
+                         'attached) and see it fail; then change only what causes it and run it again. Keep what '
+                         'already works; do not rewrite the program from scratch.</follow_up>')
         if self.script_only():
             parts.append('<verification>This is a command-line program: do not write unit tests. Verify it by '
                          'running it with run_command the way the person will, on every example the request '
@@ -1410,6 +1444,7 @@ class ToolLoopJob(DeveloperJob):
     async def run(self):
         try:
             self.prepare_support()
+            self.reuse_inputs()
             self.seed_data_helper()
             if self.brief_first and self.brief is None:
                 stopped = await self.make_brief()
