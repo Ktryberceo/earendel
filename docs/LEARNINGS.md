@@ -72,6 +72,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   the model routes, its `graphical` alone sets `needs_launch`. Lesson: every host gate must be
   checked for what it does when its premise is false (no examples, no window).
 
+- **2026-10-24 — Repair over a follow-up works; the reviewer was the obstacle.** Every test until
+  2026-10-24 was one-shot, and a plain correction ("non funziona, il totale non torna") started an
+  empty project. With continuation fixed, Heavy repaired the wrong subscriptions script on the first
+  try: it read its code, reproduced the defect on the person's file, made four targeted edits, and the
+  program was right by hand. The job still failed at its 60-minute deadline: the reviewer rejected the
+  correct program six times for requirements nobody asked for ("read build/in/estratto.csv", "use ; as
+  delimiter"), taken from the brief, which had seen the host's copy path. Measure repair, not only
+  first attempts, and keep host details out of what reviewers read.
+
 - **2026-10-24 — A fake server must speak like the real one.** The capability check for
   non-reasoning models passed its test (fake Ollama with `Content-Length`) and failed live: Ollama
   answers `/api/show` with `Transfer-Encoding: chunked`, the raw socket read did not decode it, and
