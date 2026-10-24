@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### A correction reaches the program it is about (0.2.14)
+
+- When you correct a program Arc just delivered ("works, but the months are in English"), the
+  message now goes back to that project, even with your file still attached. In 0.2.13 it could
+  be answered as plain chat and time out.
+
 ### Arc remembers a project between messages (M1.16)
 
 - Each project keeps a short note (`ARC.md`, at most 2 KB, in the project's private folder).

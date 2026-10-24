@@ -314,6 +314,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-24 — The router must be told the chat already has a project.** In the 0.2.13 native
+  round a correction of a delivered script ("Funziona, ma i mesi sono in inglese…") with its CSV
+  still attached went to chat and timed out. `RuntimeDiagnostics/events.jsonl` showed
+  `route_source=unavailable`; the Ollama log showed Light thinking for its full 600-token cap.
+  Replayed on the real conversation (from Open WebUI's `chat.history`), Light thought "I haven't
+  actually created the script", picked `run_command` and wrote the script into its arguments
+  until the cap: 3/3 truncated, and only with the attachment note (without it, 3/3 correct). The
+  routing bench holds only first messages, so it never saw this. Fix: `chat_agent.project_note`
+  adds "[Il progetto python di questa chat è già scritto, verificato e consegnato.]" when the
+  nearest routed earlier message started a project. Measured: correction 8/8 to the project;
+  two questions and "convert the csv to Excel" keep their path. Naming `start_project` in the
+  note was faster on corrections (11 s) but made Light deliberate past the cap on "how do I
+  launch it" (28–31 s, truncated); the neutral wording does not. Still open: the chat fallback
+  itself timed out (77 s) because Light's load had evicted Heavy (7 GB system memory free).
+
 - **2026-10-19 — Running a tool on files is not a project.** "Convert this video" sent to
   `start_project` costs 20–40 minutes of build and review for seconds of ffmpeg. The chat agent
   has a fourth tool, `run_command`, in a per-chat sandbox (`chat_commands.py`); `start_project`
