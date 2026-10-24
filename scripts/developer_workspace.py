@@ -68,6 +68,38 @@ def _sandboxed(pid):
         return False
 
 
+def _working_directories():
+    """{pid: current directory} of this user's processes from libproc, or None if unavailable.
+
+    The same source lsof reads, without lsof: 2026-10-24, lsof took 0.38 s of the 0.47 s each
+    sandboxed command cost; this takes a few milliseconds.
+    """
+    # struct proc_vnodepathinfo: two vnode_info_path {vnode_info (152 bytes), char path[1024]};
+    # the first is the current directory.
+    info_bytes, path_offset, path_bytes = 2 * (152 + 1024), 152, 1024
+    try:
+        lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+        lib.proc_listpids.restype = lib.proc_pidinfo.restype = ctypes.c_int
+        lib.proc_listpids.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int]
+        lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        uid = os.getuid()
+        size = lib.proc_listpids(4, uid, None, 0)  # PROC_UID_ONLY
+        if size <= 0:
+            return None
+        pids = (ctypes.c_int * (size // ctypes.sizeof(ctypes.c_int) + 256))()
+        count = lib.proc_listpids(4, uid, pids, ctypes.sizeof(pids)) // ctypes.sizeof(ctypes.c_int)
+        if count <= 0:
+            return None
+        info, found = ctypes.create_string_buffer(info_bytes), {}
+        for pid in pids[:count]:
+            if pid > 0 and lib.proc_pidinfo(pid, 9, 0, info, info_bytes) == info_bytes:  # PROC_PIDVNODEPATHINFO
+                raw = info.raw[path_offset:path_offset + path_bytes].split(b'\0', 1)[0]
+                found[pid] = raw.decode('utf-8', 'replace')
+        return found
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
 class WorkspaceError(ValueError):
     """Closed reasons suitable for job feedback without provider exception text."""
 
@@ -1631,31 +1663,35 @@ class Workspace:
         homes = {str(Path(path).parent.parent) + '/' for name, path in self._tools.items()
                  if path and name in ('python', 'node', 'ffmpeg', 'ffprobe')}
         homes.add(str(self.root / 'build') + '/')  # the project's own programs (launch_cli)
-        try:
-            listing = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-d', 'cwd', '-u', str(os.getuid()), '-Fpn'],
-                                     capture_output=True, timeout=10, env={'PATH': '/usr/bin:/bin'}).stdout.decode('utf-8', 'replace')
-        except (OSError, subprocess.TimeoutExpired):
-            return []
-        root, pid, killed = str(self.root), None, []
-        for line in listing.splitlines():
-            if line.startswith('p'):
-                pid = int(line[1:]) if line[1:].isdigit() else None
-            elif line.startswith('n') and pid and pid != os.getpid():
-                cwd = line[1:]
-                if cwd != root and not cwd.startswith(root + '/'):
-                    continue
+        directories = _working_directories()
+        if directories is None:
+            try:
+                listing = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-d', 'cwd', '-u', str(os.getuid()), '-Fpn'],
+                                         capture_output=True, timeout=10, env={'PATH': '/usr/bin:/bin'}).stdout.decode('utf-8', 'replace')
+            except (OSError, subprocess.TimeoutExpired):
+                return []
+            directories, pid = {}, None
+            for line in listing.splitlines():
+                if line.startswith('p'):
+                    pid = int(line[1:]) if line[1:].isdigit() else None
+                elif line.startswith('n') and pid:
+                    directories[pid] = line[1:]
+        root, killed = str(self.root), []
+        for pid, cwd in directories.items():
+            if pid == os.getpid() or cwd != root and not cwd.startswith(root + '/'):
+                continue
+            try:
+                program = subprocess.run(['/bin/ps', '-o', 'comm=', '-p', str(pid)], capture_output=True,
+                                         timeout=5).stdout.decode('utf-8', 'replace').strip()
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if (program and any(os.path.realpath(program).startswith(home) for home in homes)
+                    and _sandboxed(pid)):
                 try:
-                    program = subprocess.run(['/bin/ps', '-o', 'comm=', '-p', str(pid)], capture_output=True,
-                                             timeout=5).stdout.decode('utf-8', 'replace').strip()
-                except (OSError, subprocess.TimeoutExpired):
-                    continue
-                if (program and any(os.path.realpath(program).startswith(home) for home in homes)
-                        and _sandboxed(pid)):
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                        killed.append(pid)
-                    except (ProcessLookupError, PermissionError):
-                        pass
+                    os.kill(pid, signal.SIGKILL)
+                    killed.append(pid)
+                except (ProcessLookupError, PermissionError):
+                    pass
         return killed
 
     def command_argv(self, argv):

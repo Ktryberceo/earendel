@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import developer_workspace
 from developer_workspace import Workspace, WorkspaceError, MAX_FILE_BYTES, MAX_FILES, MAX_SOURCE_BYTES, MAX_OUTPUT_BYTES, _tool
 
 
@@ -852,6 +853,42 @@ test('detached child',()=>{
         self.assertIsNone(person.poll())
         self.assertIsNotNone(boxed.poll())
         self.assertNotIn(person.pid, killed)
+
+    async def test_sweep_reads_working_directories_without_lsof(self):
+        # 2026-10-24: lsof over every process of the user took 0.38 s of the 0.47 s each
+        # sandboxed command cost. libproc reads the same directories in milliseconds.
+        marker = 'earendel-sweep-' + self.root.name
+        boxed = subprocess.Popen(['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)',
+                                  self.workspace._tools['python'], '-c', f'import time; time.sleep(30) # {marker}'],
+                                 cwd=self.root, start_new_session=True)
+        self.addCleanup(lambda: boxed.kill() if boxed.poll() is None else None)
+        await asyncio.sleep(.5)
+        listing = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-d', 'cwd', '-p', str(boxed.pid), '-Fpn'],
+                                 capture_output=True).stdout.decode()
+        self.assertIn('n' + str(self.workspace.root), listing.splitlines())
+        self.assertEqual(developer_workspace._working_directories()[boxed.pid], str(self.workspace.root))
+        real_run, programs = subprocess.run, []
+        def recording(argv, *args, **kwargs):
+            programs.append(argv[0])
+            return real_run(argv, *args, **kwargs)
+        with patch.object(developer_workspace.subprocess, 'run', recording):
+            killed = self.workspace._sweep()
+        await asyncio.sleep(.3)
+        self.assertIsNotNone(boxed.poll())
+        self.assertIn(boxed.pid, killed)
+        self.assertNotIn('/usr/sbin/lsof', programs)
+
+    async def test_sweep_falls_back_to_lsof_without_libproc(self):
+        marker = 'earendel-sweep-' + self.root.name
+        boxed = subprocess.Popen(['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)',
+                                  self.workspace._tools['python'], '-c', f'import time; time.sleep(30) # {marker}'],
+                                 cwd=self.root, start_new_session=True)
+        self.addCleanup(lambda: boxed.kill() if boxed.poll() is None else None)
+        await asyncio.sleep(.5)
+        with patch.object(developer_workspace, '_working_directories', return_value=None):
+            killed = self.workspace._sweep()
+        await asyncio.sleep(.3)
+        self.assertIn(boxed.pid, killed)
 
     async def test_rust_detached_child_does_not_survive_the_run(self):
         if not self.workspace._tools['rustc']:
