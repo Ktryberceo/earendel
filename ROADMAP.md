@@ -155,6 +155,10 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 
 ## Founder decisions (newest first)
 
+- **2026-10-24** — Rust migration later, not now: when Earendel is completely stable (the host loop
+  no longer changes from week to week), the whole host (today Python, about 24,500 lines) moves to
+  Rust. Until then it stays in Python: the host is 1–4 % of a job's time, and fast iteration on the
+  loop matters more. Port the test suite first; it is the specification.
 - **2026-10-19** — Always offline: no cloud models, not even as an optional mode. The coding agent
   runs behind the scenes on local models. Own tool loop vs OpenCode is decided on the bench quick
   subset with a rule fixed in advance: adopt OpenCode only if it wins by ≥ 10 points on both Medium
