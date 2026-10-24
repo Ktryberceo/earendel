@@ -54,6 +54,17 @@ async def run(model, source=SOURCE, checks=PASSED, request='Sum two numbers with
 
 
 class ReviewV2RulesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_hosts_copy_path_is_never_a_requirement(self):
+        # Repair run 2026-10-24: "must read build/in/estratto.csv" rejected a correct program six times.
+        model = FakeModel(extracted('sum', 'reads build/in/estratto.csv'), traced(('met', 'add returns a+b', QUOTE)),
+                          {'difference_found': False, 'difference': '', 'quote': ''})
+        result = await run(model)
+        self.assertEqual([r['requirement'] for r in result['requirements']], ['sum'])
+        self.assertTrue(any(d['reason'] == 'host_path' for d in result['dropped']))
+
+    def test_extraction_never_freezes_a_file_layout(self):
+        self.assertIn('never a path, folder, delimiter, header or layout', v2.EXTRACT_INSTRUCTION)
+
     async def test_steps_run_in_order_with_focused_prompts(self):
         model = FakeModel(extracted('sum', 'test'), traced(('met', 'add returns a+b', QUOTE),
                                                             ('met', 'asserts 5', 'assert_eq!(add(2, 3), 5)')),

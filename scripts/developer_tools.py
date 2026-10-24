@@ -1425,7 +1425,8 @@ class ToolLoopJob(DeveloperJob):
             self.brief, metrics = await self.generation(
                 lambda model, messages, timeout: briefer(model, self.contract['request'], self.contract['runtime'],
                                                          timeout=min(timeout, developer_brief.BRIEF_LIMIT_S),
-                                                         **({'files': self.input_previews()}
+                                                         **({'files': [(Path(path).name, lines) for path, lines
+                                                                       in self.input_previews()]}
                                                             if self.input_previews() else {})), [])
         except (ValueError, OSError, TimeoutError) as error:
             if str(error) == 'developer_deadline':

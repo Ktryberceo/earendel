@@ -281,7 +281,8 @@ class BriefDescribesFilesByMeaning(unittest.TestCase):
         job = cls(FileWorkspace(), contract(), 'm', chat=Scripted([turn()] * 3), reviewer=None, briefer=briefer)
         job.add_inputs([('incassi.csv', EXPORT.encode())])
         asyncio.run(job.run())
-        self.assertEqual(seen['files'][0][0], 'build/in/incassi.csv')
+        # The name only: the host's copy path became a reviewer requirement (repair run, 2026-10-24).
+        self.assertEqual(seen['files'][0][0], 'incassi.csv')
         self.assertIn('Data;Incasso', seen['files'][0][1])
 
 

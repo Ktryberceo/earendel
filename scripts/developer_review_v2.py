@@ -31,6 +31,7 @@ MAX_DEFECTS = 8
 THINK_CALL_LIMIT_S = 300
 # Output token caps per step (thinking counts toward the cap).
 OUTPUT_TOKENS = {'extract': 3000, 'trace': 9000, 'check': 900, 'judge': 6000, 'acceptance': 8000}
+HOST_INPUT_DIR = 'build/in/'
 THINK_TOKENS = 2000  # reasoning room beyond the answer; 8000 let a runaway judge burn 300 s (2026-10-24)
 
 _ROLE = '''<role>
@@ -58,6 +59,9 @@ later be checked against code on its own.
   exact expected outcome (exactly 2 is not "at least 2").
 - Keep the exact numbers, thresholds, counts and names from the request in
   "expected". Do not add requirements the request does not state.
+- Files the person gives are described by meaning, as they wrote them:
+  never a path, folder, delimiter, header or layout the request does not state literally.
+  The person runs the program on their own copy, wherever it is.
 </rules>
 
 <output>Return only the JSON object required by the schema.</output>'''
@@ -356,7 +360,11 @@ async def run_review_v2(generate, request, runtime, role, source, host_support, 
     # then fall back to this same no-thinking answer, so it is skipped.
     extracted, metrics['extract'] = await generate(extract_messages(request, runtime, brief), EXTRACT_SCHEMA,
                                                    validator_for(EXTRACT_SCHEMA), timeout, False, 'extract')
-    requirements = extracted['requirements']
+    # The host's test copy of the person's file is never a requirement (2026-10-24 repair run: "must
+    # read build/in/estratto.csv" rejected a correct program six times).
+    dropped = [{'requirement': r['requirement'], 'reason': 'host_path', 'detail': r['requirement']}
+               for r in extracted['requirements'] if HOST_INPUT_DIR in r['requirement'] + r['expected']]
+    requirements = [r for r in extracted['requirements'] if HOST_INPUT_DIR not in r['requirement'] + r['expected']]
     trace, metrics['trace'] = await generate(trace_messages(context, requirements), TRACE_SCHEMA,
                                              validator_for(TRACE_SCHEMA), timeout, thinking, 'trace')
     # A trace covering under half the requirements is inconclusive: retried once, and the
@@ -373,7 +381,7 @@ async def run_review_v2(generate, request, runtime, role, source, host_support, 
             metrics['trace_retry'] = {'inconclusive': str(error)}
     coverage['inconclusive'] = 2 * coverage['traced'] < len(requirements)
     items = merge_traces(requirements, trace)
-    candidates, dropped, searches = [], [], []
+    candidates, searches = [], []
     for item in items:
         if item['status'] in ('partial', 'not_met'):
             candidates.append({'kind': item['status'], 'requirement': item['requirement'],
