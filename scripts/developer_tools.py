@@ -439,6 +439,7 @@ async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schem
         if not isinstance(response, dict):
             raise ValueError('local_model_invalid')
         if 'error' in response:
+            metrics['upstream_error'] = str(response['error'])[:300]
             raise ValueError('local_model_failed')
         if response.get('model', model) != model or type(response.get('done')) is not bool:
             raise ValueError('local_model_invalid')

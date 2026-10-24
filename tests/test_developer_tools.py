@@ -653,8 +653,11 @@ class ChatTransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_error_and_incomplete_stream_fail(self):
         port = await self.serve([{'error': 'runner crashed'}])
-        with self.assertRaisesRegex(ValueError, 'local_model_failed'):
+        with self.assertRaisesRegex(ValueError, 'local_model_failed') as caught:
             await chat_turn('m', [], [], timeout=5, port=port)
+        # 0.2.15 native round: a review call failed twice mid-stream and the job kept only
+        # "local_model_failed"; Ollama's own words go with the metrics into the job history.
+        self.assertEqual(caught.exception.metrics['upstream_error'], 'runner crashed')
         port = await self.serve([{'model': 'm', 'done': False, 'message': {'content': 'x'}}])
         with self.assertRaisesRegex(ValueError, 'local_model_incomplete'):
             await chat_turn('m', [], [], timeout=5, port=port)

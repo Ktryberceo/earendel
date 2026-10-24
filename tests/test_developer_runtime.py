@@ -395,6 +395,32 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ValueError, 'developer_parent_unavailable'):
                     await runtime.active_context(loop, body, {'authorization': 'fixture'})
 
+    async def test_a_model_routed_correction_reads_its_saved_branch_and_continues(self):
+        # 0.2.15 native round, 2026-10-24: "I conti tornano, ma per ogni tavolo…" was routed to the
+        # project, but the saved branch was read only after keyword openers (ok, correggi…), so the
+        # job started an empty project from the correction alone.
+        import chat_agent
+        import developer_intent
+        self.addCleanup(developer_intent.clear_routes)
+        original = 'Mi scrivi un programma in Node che conti i confermati per tavolo dal file degli invitati?'
+        correction = 'I conti tornano, ma per ogni tavolo voglio il numero dei confermati, non solo i nomi.'
+        developer_intent.remember_route(original, {'route': 'develop', 'runtime': 'node', 'graphical': False,
+                                                   'desktop': False, 'source': 'model'})
+        saved = {'u1': {'id': 'u1', 'role': 'user', 'content': original, 'parentId': None},
+                 'a1': {'id': 'a1', 'role': 'assistant', 'content': 'Progetto verificato.', 'parentId': 'u1'}}
+        loop = SimpleNamespace(exchange=AsyncMock(return_value=(200, {}, json.dumps(saved).encode())),
+                               messages_of=lambda value: value)
+        body = {'chat_id': 'fixture-chat', 'user_message': {'id': 'u2', 'role': 'user', 'content': correction,
+                                                            'parentId': 'a1'}, 'messages': []}
+        self.assertIs(await runtime.active_context(loop, body, {'authorization': 'fixture'}), body)
+        body[chat_agent.ROUTE_KEY] = {'route': 'develop', 'runtime': 'node', 'graphical': False, 'desktop': False,
+                                      'source': 'model', 'text_sha256': chat_agent.text_sha256(correction)}
+        resolved = await runtime.active_context(loop, body, {'authorization': 'fixture'})
+        contract = developer_request(resolved)
+        self.assertTrue(contract.get('continues'))
+        self.assertIn(original, contract['request'])
+        self.assertIn(correction, contract['request'])
+
     async def test_saved_branch_overrides_foreign_client_user_and_assistant_authority(self):
         saved = {'parent': {'id': 'parent', 'role': 'user', 'content': 'Ciao', 'parentId': None}}
         loop = SimpleNamespace(exchange=AsyncMock(return_value=(200, {}, json.dumps(saved).encode())),

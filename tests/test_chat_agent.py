@@ -267,6 +267,16 @@ class ChatAgentTests(unittest.TestCase):
         _, _, sent, _ = self.route('E per i mesi?', text('Si divide ' * 30), body=later)
         self.assertNotIn('consegnato', sent[0]['messages'][-1]['content'])
 
+    def test_the_native_app_note_comes_from_the_saved_history(self):
+        # The native app sends only the current message; earlier turns come as history.
+        original = 'Mi scrivi un programma in Node che conti i confermati per tavolo?'
+        self.route(original, project('node'))
+        native = {'model': 'qwen3.8:27b', 'messages': [],
+                  'user_message': {'id': 'u2', 'role': 'user', 'content': 'I conti tornano, ma voglio i numeri.', 'parentId': 'a1'}}
+        history = [{'role': 'user', 'content': original}, {'role': 'assistant', 'content': 'Progetto verificato.'}]
+        _, _, sent, _ = self.route('', project('node'), body=native, history=history)
+        self.assertIn('consegnato', sent[0]['messages'][-1]['content'])
+
     def test_open_webui_filter_follows_the_route_in_the_body(self):
         prompt = "Vorrei creare un'app Rust per il meteo, che ne pensi come idea?"
         body, _, _, _ = self.route(prompt, text('Bella idea. ' * 30))

@@ -236,15 +236,18 @@ def conversation(body, history=None):
     if turns and turns[-1]['role'] == 'user' and turns[-1]['content'] == current[:HISTORY_CHARS]:
         turns.pop()
     import chat_commands
-    notes = [note for note in (project_note(body, current), chat_commands.attachment_note(body)) if note]
+    notes = [note for note in (project_note(body, current, history), chat_commands.attachment_note(body)) if note]
     return turns[-HISTORY_MESSAGES:] + [{'role': 'user', 'content': '\n\n'.join([current] + notes)}]
 
 
-def project_note(body, current):
+def project_note(body, current, history=None):
     """Tell the model when its previous turn in this chat started a project. Without it Light read a
     correction of a delivered script as "I have not written it yet" and rewrote the script inside
-    run_command until it ran out of tokens (0.2.13 native round, 2026-10-24)."""
-    for prior in reversed(developer_intent._branch_users(body, current)):
+    run_command until it ran out of tokens (0.2.13 native round, 2026-10-24). The native app sends
+    only the current message: its earlier turns are the saved history."""
+    priors = developer_intent._branch_users(body, current) or [
+        developer_intent._text(m.get('content')) for m in history or [] if isinstance(m, dict) and m.get('role') == 'user']
+    for prior in reversed(priors):
         route = developer_intent.route_of({}, prior)
         if route is None:
             continue

@@ -829,6 +829,7 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
         if not isinstance(response, dict):
             raise ValueError('local_model_invalid')
         if 'error' in response:
+            metrics['upstream_error'] = str(response['error'])[:300]
             raise ValueError('local_model_failed')
         if response.get('model', model) != model or type(response.get('done')) is not bool:
             raise ValueError('local_model_invalid')
@@ -1507,7 +1508,8 @@ This immutable prepared tool contains no game logic or application tests.'''}
                               'local_model_unreachable'):
                 raise
             back = await self.wait_for_engine(min(180, max(0, self.remaining() - 60)))
-            self.history.append({'phase': 'engine_retry', 'reason': reason, 'engine_back': back})
+            self.history.append({'phase': 'engine_retry', 'reason': reason, 'engine_back': back,
+                                 'upstream_error': (getattr(error, 'metrics', None) or {}).get('upstream_error')})
             if not back:
                 raise
         return await self._generation(generator, messages)

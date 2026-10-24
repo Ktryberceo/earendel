@@ -9,7 +9,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
-from developer_intent import developer_request, normalize_developer_intent, DEVELOPER_INPUT_HELP, DEVELOPER_LIMIT_S
+from developer_intent import developer_request, normalize_developer_intent, route_of, DEVELOPER_INPUT_HELP, DEVELOPER_LIMIT_S
 from developer_jobs import DeveloperJob
 import developer_settings
 import heavy_model
@@ -268,7 +268,10 @@ async def active_context(loop, body, headers):
     if not isinstance(direct, dict) or not chat_id or not direct.get('parentId'):
         return body
     text = str(direct.get('content') or '')
-    if not project_continuation(text):
+    # A message the router sent to a project may correct an earlier one in any words ("I conti
+    # tornano, ma…"); its saved branch decides whether it continues (0.2.15 native round).
+    routed = route_of(body)
+    if not project_continuation(text) and not (routed and routed.get('route') == 'develop'):
         return body
     status, _, raw = await loop.exchange('GET', '/api/v1/chats/' + urllib.parse.quote(chat_id, safe=''),
                                         headers, None, timeout=3)
