@@ -320,9 +320,21 @@ def _routed_contract(request, route):
     result['needs_launch'] = graphical
     result['needs_build'] = bool(result['needs_build'] or graphical)
     result['export_desktop'] = bool(result['export_desktop'] or route.get('desktop'))
-    if result['runtime'] is None or re.search(r'(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]', request):
+    # The project is always made in Earendel's own workspace: a request that places it in one of the
+    # person's folders is refused. A folder the program will read ("lo userei su cartelle come
+    # questa: /Users/…") is not a place for the project (0.2.17 native round): the job gets the
+    # request with the path left out, so neither the actor nor the review reaches for it.
+    if result['runtime'] is None or re.search(_PLACED_AT + _HOST_PATH, request, re.I):
         result.update(skill_error='input_invalid', help=DEVELOPER_INPUT_HELP)
+    elif re.search(_HOST_PATH, request):
+        result['request'] = re.sub(_HOST_PATH + r'\S*', 'una cartella della persona', request)
+        result['request_sha256'] = hashlib.sha256(result['request'].encode('utf-8')).hexdigest()
     return result
+
+
+_HOST_PATH = r'(?:(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/])'
+_PLACED_AT = (r'\b(?:in|nella|dentro|sotto|into|inside|under)\s+(?:(?:la|una|the|my|mia)\s+)?'
+              r'(?:(?:cartella|directory|folder)\s+)?["\'`]?')
 
 
 CLARIFIED_LABEL = '\n\nRisposte dell’utente alle domande:\n'

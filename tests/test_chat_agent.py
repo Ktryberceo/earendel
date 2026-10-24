@@ -277,6 +277,23 @@ class ChatAgentTests(unittest.TestCase):
         _, _, sent, _ = self.route('', project('node'), body=native, history=history)
         self.assertIn('consegnato', sent[0]['messages'][-1]['content'])
 
+    def test_a_folder_the_program_will_read_is_not_where_the_project_goes(self):
+        # 0.2.17 native round, 2026-10-24: "Io lo userei su cartelle come questa: /private/tmp/…" was
+        # refused with the generic project help; the path rule is for where the project is made.
+        use = ('Mi scrivi in Rust un programma che conti le righe di codice di una cartella? '
+               'Io lo userei su cartelle come questa: /Users/someone/code/progetti')
+        body, _, _, _ = self.route(use, project('rust'))
+        contract = developer.developer_request(body)
+        self.assertNotIn('skill_error', contract)
+        self.assertNotIn('/Users/someone', contract['request'])
+        self.assertIn('cartella della persona', contract['request'])
+        for place in ('Crea un progetto Rust in /Users/someone/code',
+                      'Fammi uno script Python nella cartella /tmp/lavoro che rinomini le foto'):
+            with self.subTest(place=place):
+                developer.clear_routes()
+                body, _, _, _ = self.route(place, project('rust' if 'Rust' in place else 'python'))
+                self.assertEqual(developer.developer_request(body)['skill_error'], 'input_invalid')
+
     def test_project_routes_survive_a_restart_of_the_app(self):
         # A person tries the program and writes the correction after reopening Earendel; the
         # routes lived only in memory, so the correction started an empty project.
