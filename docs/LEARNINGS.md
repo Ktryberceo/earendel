@@ -53,6 +53,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-24 — The host is 1–4 % of a developer job; the time is in the model.** Five Heavy jobs
+  of the night round and the 0.2.12 run (8–26 min): actor turns plus the review are 95–99 %,
+  everything else 7–27 s. Every host step measured with the real Workspace is under 0.6 s except
+  `observe_app` (the requested seconds plus the observation's own setup); recorded test suites end
+  in under 2.2 s, so reusing finish checks would save about a second. The only real cost was the
+  leftover sweep: `lsof` over all the user's processes took 0.38 s of each sandboxed command's
+  0.47 s; libproc reads the same directories in ~4 ms. Evidence: `docs/research/host-time-2026-10/`.
+  Before speeding up the host, measure: a job's history records model durations, not host ones.
+
 - **2026-10-23 — An unvalidated oracle is noise, and a keyword can still decide.** The failure
   analysis of 29 real requests (`docs/research/m1-11-failure-clusters/README.md`) found the
   acceptance oracle's disagreements wrong 8 times out of 8: chat requests state no exact examples,

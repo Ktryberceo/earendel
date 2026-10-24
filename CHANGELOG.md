@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Each command Arc runs in the sandbox starts faster
+
+- Checking for leftover processes after each sandboxed command now takes a few milliseconds
+  instead of 0.4 s, which is most of what such a command cost.
+
 ### Arc builds and checks a program on the file you attach (M1.13)
 
 - A file attached to the message that asks for a program is copied into the project. Arc sees
