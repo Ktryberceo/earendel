@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-24 — Tempo dell'host per job (Claude, sessione laterale)
+
+- Misurato su sei job veri di Heavy (8–26 min) e con il `Workspace` reale su copie dei progetti: l'host è l'1–4 % (7–27 s); turni del modello e revisione sono il 95–99 %.
+- Unico costo vero: dopo ogni comando in sandbox la ricerca dei processi rimasti usava `lsof` su tutti i processi (0,38 s su 0,47 s). Ora legge le cartelle da libproc in ~4 ms, stessi tre criteri, `lsof` di riserva.
+- Misura A/B alternata: 0,46–0,66 s risparmiati per comando, 0–13 s per job. Riuso dei check a fine lavoro non fatto: varrebbe ≤ 1 s.
+- Nota: `docs/research/host-time-2026-10/`. Prossimo: invariato (M1.11); la velocità si guadagna sul modello, non sull'host.
+
 ## 2026-10-24 — Notte: 0.2.11/0.2.12, Heavy contro Qwen3-Coder-Next (Claude)
 
 - 0.2.10–0.2.11: allegati dalla chat (mancava il selettore file nella finestra nativa), niente test scritti da Arc per gli script, ripresa dopo un riavvio di Ollama, programma legato alla copia del file rifiutato, domande tecniche vietate al brief.
