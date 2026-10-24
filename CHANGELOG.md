@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Arc remembers a project between messages (M1.16)
+
+- Each project keeps a short note (`ARC.md`, at most 2 KB, in the project's private folder).
+  When a program is delivered, Earendel writes what it knows: Arc's summary, the command last run
+  on your file with its first output lines, and the review's verdict. Arc may add a few lines of its
+  own. Every follow-up message you send is added under "corrections so far". When you write again
+  about the same project, Arc reads the note first. The note is never reviewed or exported.
+- Earendel remembers your language and, for Italian, decimal commas and dd/mm/yyyy dates, so the
+  programs Arc writes show numbers and dates the way you read them.
+
 ### Each command Arc runs in the sandbox starts faster
 
 - Checking for leftover processes after each sandboxed command now takes a few milliseconds

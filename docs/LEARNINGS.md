@@ -53,6 +53,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-24 — Project memory belongs to the host, not to the reader of requirements.** M1.16 keeps
+  `.earendel/ARC.md` per project. Following the M1.17 Claude Code habits research (memory a local model
+  writes about itself is unreliable), the host writes the facts it already has at delivery and appends
+  the person's follow-ups itself; Arc adds at most 300 characters. Putting the file in the host-owned
+  `.earendel/` folder made isolation structural: `Workspace._sources` skips it, so it is outside
+  `list_files`, `source_snapshot`, the review fingerprint and `export_zip` with no new exclusion, and
+  the sandbox profile already denies writes there. It is never given to the brief or the reviewer: a
+  host path the brief saw became a false requirement on 2026-10-24. Not yet measured with a model.
+
 - **2026-10-24 — The host is 1–4 % of a developer job; the time is in the model.** Five Heavy jobs
   of the night round and the 0.2.12 run (8–26 min): actor turns plus the review are 95–99 %,
   everything else 7–27 s. Every host step measured with the real Workspace is under 0.6 s except

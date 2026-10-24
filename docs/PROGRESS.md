@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-24 — M1.16: memoria del progetto e preferenze (Claude, sessione laterale)
+
+- Ogni progetto ha `.earendel/ARC.md` (max 2 KB, cartella dell'host: mai sorgente, mai revisionato, mai esportato, mai dato al brief, nessun link seguito).
+- Alla consegna lo scrive l'host con i fatti che ha: riassunto di finish, ultimo comando sul file della persona e prime righe dell'output, verdetto della revisione; Arc può aggiungere una nota di ≤ 300 caratteri (argomento `memory` di finish).
+- Ogni turno successivo lo legge prima della lista dei file; l'host aggiunge la risposta della persona in "Corrections so far" anche se il job fallisce.
+- Preferenze per account (lingua; per l'italiano virgola decimale e gg/mm/aaaa) ricavate senza modello, una riga nell'apertura.
+- Test: `tests/test_developer_memory.py` (22), `scripts/check.sh` verde. Nessuna inferenza (GPU occupata).
+- Prossimo: cinque correzioni dalla chat nativa per misurare se Arc usa il comando registrato per riprodurre il difetto.
+
 ## 2026-10-24 — Tempo dell'host per job (Claude, sessione laterale)
 
 - Misurato su sei job veri di Heavy (8–26 min) e con il `Workspace` reale su copie dei progetti: l'host è l'1–4 % (7–27 s); turni del modello e revisione sono il 95–99 %.
