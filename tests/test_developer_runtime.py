@@ -1715,5 +1715,18 @@ class WorkspaceBinding(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(running['workspace_slug'], 'owned-snake')
 
 
+
+class DeliveryWithConcerns(unittest.TestCase):
+    def test_a_delivery_with_review_concerns_never_says_verified(self):
+        # 2026-10-24: after two review blocks a program that ran on the person's file is delivered with
+        # the reviewer's concerns; the message says so and invites a follow-up in the same chat.
+        text = runtime.delivery_headline('controlli sui sorgenti e test superati', 'Not delivered. Verified problems:\n- totals')
+        self.assertIn('Consegnato con riserve', text)
+        self.assertIn('totals', text)
+        self.assertIn('scrivimelo qui', text)
+        self.assertNotIn('verificato', text)
+        self.assertEqual(runtime.delivery_headline('build e test superati', None), 'Progetto verificato: build e test superati.')
+
+
 if __name__ == '__main__':
     unittest.main()

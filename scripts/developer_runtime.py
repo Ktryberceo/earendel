@@ -415,6 +415,17 @@ async def terminal_message(loop, turn, text):
     return turn['developer_terminal_ack']
 
 
+def delivery_headline(verification, concerns):
+    """First sentence of a delivery. With review concerns (delivered after two review blocks,
+    2026-10-24) it never says verified and asks for the person's reply in the same chat."""
+    if not concerns:
+        return f'Progetto verificato: {verification}.'
+    detail = ' '.join(concerns.replace('Not delivered. Verified problems:', '').split())[:600]
+    return (f'Consegnato con riserve: {verification}, e il programma ha funzionato sui file disponibili, '
+            f'ma la revisione del codice segnala ancora: {detail} Provalo e, se qualcosa non va, '
+            'scrivimelo qui: continuo dallo stesso progetto.')
+
+
 def incomplete_text(text):
     return (text.replace('nessun artefatto pubblicato.', 'nessun eseguibile verificato.')
             + ' Allego un archivio incompleto contenente solo i sorgenti conservati e il rapporto host. '
@@ -764,11 +775,12 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                     and row.get('profile') in ('rust_build', 'cargo_build') for row in history)
         verification = 'build e test superati' if built else 'controlli sui sorgenti e test superati'
         desktop = desktop_copy(turn, workspace)
+        headline = delivery_headline(verification, result.get('review_concerns'))
         if desktop:
-            text = (f'Progetto verificato: {verification}. App salvata sulla Scrivania: {desktop.name}. '
+            text = (f'{headline} App salvata sulla Scrivania: {desktop.name}. '
                     'Aprila con doppio clic; i sorgenti sono anche in Scarica.')
         else:
-            text = (f'Progetto verificato: {verification}. Usa Scarica per salvarlo sul Mac. '
+            text = (f'{headline} Usa Scarica per salvarlo sul Mac. '
                     'L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.')
         text += migration_notice(turn)
         if getattr(job, 'brief', None):

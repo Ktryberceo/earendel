@@ -505,6 +505,20 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         job, result, workspace, chat, _ = await self.run_job([turn(call('finish', summary='Ok.'))], runtime='python')
         self.assertNotIn('<follow_up>', json.dumps(chat.seen[0]))
 
+    async def test_the_static_review_blocks_at_most_twice_per_job(self):
+        # Repair runs 2026-10-24: a program right by hand was rejected 6 and 5 times by the static review,
+        # each time for a different reading; the jobs died at the deadline and the person got nothing.
+        turns = []
+        for i in range(4):
+            turns += [turn(call('write_file', path='main.rs', content=f'fn main() {{ /* {i} */ }}\n')),
+                      turn(call('finish', summary='Done.'))]
+        reviews = [verdict(False, f'Concern {i}.') for i in range(4)]
+        job, result, workspace, chat, review_calls = await self.run_job(turns, reviews=reviews)
+        self.assertTrue(result['ok'], result.get('reason'))
+        self.assertEqual(len(review_calls), 3)
+        self.assertIn('Concern 2.', result['review_concerns'])
+        self.assertTrue(any(r.get('phase') == 'review_overridden' for r in job.history))
+
     async def test_python_data_projects_start_with_the_data_helper(self):
         job, result, workspace, chat, _ = await self.run_job([
             turn(call('write_file', path='main.py', content='print(1)\n')),

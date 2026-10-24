@@ -37,6 +37,7 @@ TURN_OUTPUT_TOKENS = 8192
 ACTOR_THINK = True
 ACTOR_OUTPUT_TOKENS = 16384
 ACTOR_NUM_CTX = 65536
+REVIEW_BLOCKS_PER_JOB = 2  # then deliver with the concerns written in the message
 ACTOR_THINK_BUDGET_BYTES = 16 * 1024  # ~4k tokens; p99 of real turns is 14 KB, runaways went to 60 KB (M1.15)
 KEEP_ALIVE = '30m'  # the model and its prompt cache outlive a person trying the program (M1.15)
 STREAM_LIMIT_BYTES = 48 * 1024 * 1024
@@ -1334,11 +1335,24 @@ class ToolLoopJob(DeveloperJob):
                         'next': 'The source is unchanged since this concern was confirmed. Change the source '
                                 'to resolve it; finishing again on the same source cannot pass.'}, None
         if not await self.review(turn, actor_summary=summary, reconsideration=reconsideration):
+            self._review_blocks = getattr(self, '_review_blocks', 0) + 1
+            if self._review_blocks > REVIEW_BLOCKS_PER_JOB:
+                # The static review reads code without running it. Twice its concerns went back to the
+                # actor; now the program, which built, passed its checks and ran on the person's file,
+                # is delivered with the concerns written in the message (repair runs 2026-10-24: correct
+                # programs rejected 6 and 5 times, each time for another reading, and lost).
+                self.review_concerns = self.review_report['summary']
+                self.history.append({'step': turn, 'phase': 'review_overridden', 'blocks': self._review_blocks,
+                                     'concern': self.review_concerns[:500]})
+                return await self.deliver(turn)
             return {'ok': False, 'verified': False, 'stage': 'static_review',
                     'concern': self.review_report['summary'],
                     'note': 'A separate model read the source statically; this is not an executed test. '
                             'Compare the concern with the actual code and the request. Fix real defects '
                             'with source changes. If it is mistaken, call finish again and explain why.'}, None
+        return await self.deliver(turn)
+
+    async def deliver(self, turn):
         self.remaining()
         if self.contract['runtime'] == 'rust' and self.contract.get('needs_launch'):
             self.workspace.package_app()
@@ -1353,7 +1367,8 @@ class ToolLoopJob(DeveloperJob):
             'ok': True, 'payload': payload, 'name': 'progetto.zip',
             'sha256': hashlib.sha256(payload).hexdigest(), 'bytes': len(payload),
             'history': self.history, 'model_review': self.review_report, 'host_support': self.support,
-            'launch_observed': False, 'desktop_saved': False}
+            'launch_observed': False, 'desktop_saved': False,
+            **({'review_concerns': self.review_concerns} if getattr(self, 'review_concerns', None) else {})}
 
     def script_only(self):
         """A Python or Node command-line program: verified by running it, not by tests it wrote itself.
