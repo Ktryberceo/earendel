@@ -11,6 +11,7 @@ import asyncio
 import contextvars
 import hashlib
 import json
+import urllib.request
 import re
 import shlex
 import time
@@ -379,16 +380,15 @@ async def thinking_supported(model, port=11434):
     model that does not (Qwen3-Coder-Next, 2026-10-24). Unknown or unreachable: True, as before."""
     if model in _THINKS:
         return _THINKS[model]
+    def show():
+        # urllib decodes the chunked body Ollama sends (a raw socket read did not, 2026-10-24).
+        request = urllib.request.Request(f'http://127.0.0.1:{port}/api/show', json.dumps({'model': model}).encode(),
+                                         {'Content-Type': 'application/json'})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return json.load(response).get('capabilities')
     try:
-        reader, writer = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', port), 3)
-        body = json.dumps({'model': model}).encode()
-        writer.write(b'POST /api/show HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n'
-                     + f'Content-Length: {len(body)}\r\nConnection: close\r\n\r\n'.encode() + body)
-        await writer.drain()
-        raw = await asyncio.wait_for(reader.read(), 5)
-        writer.close()
-        capabilities = json.loads(raw.split(b'\r\n\r\n', 1)[1]).get('capabilities')
-    except (OSError, TimeoutError, ValueError, IndexError, AttributeError):
+        capabilities = await asyncio.to_thread(show)
+    except (OSError, ValueError, AttributeError):
         return True
     if not isinstance(capabilities, list):
         return True

@@ -543,8 +543,9 @@ class ChatTransportTests(unittest.IsolatedAsyncioTestCase):
             async def handle(reader, writer):
                 await reader.readuntil(b'\r\n\r\n')
                 body = json.dumps({'capabilities': listed}).encode()
-                writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
-                             + f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
+                # As the real Ollama sends it (2026-10-24: a Content-Length fake hid a chunked-body bug).
+                writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n'
+                             + f'{len(body):x}\r\n'.encode() + body + b'\r\n0\r\n\r\n')
                 await writer.drain()
                 writer.close()
             server = await asyncio.start_server(handle, '127.0.0.1', 0)
