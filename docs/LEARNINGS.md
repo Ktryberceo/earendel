@@ -63,6 +63,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   the model routes, its `graphical` alone sets `needs_launch`. Lesson: every host gate must be
   checked for what it does when its premise is false (no examples, no window).
 
+- **2026-10-24 — A fake server must speak like the real one.** The capability check for
+  non-reasoning models passed its test (fake Ollama with `Content-Length`) and failed live: Ollama
+  answers `/api/show` with `Transfer-Encoding: chunked`, the raw socket read did not decode it, and
+  every model looked like a reasoning model. Qwen3-Coder-Next then got `400 does not support
+  thinking` on every turn and the loop burned 80 turns in seconds. Fixed: urllib reads the reply;
+  the fake now replies chunked; three identical engine failures in a row stop the job. Also: a cold
+  load of a 52 GB model takes ~230 s on this Mac, longer than the brief's limit.
+
 - **2026-10-23 — Same model, Claude Code vs Earendel: the host checks are the difference.** With
   Arc's own model, Claude Code (sandboxed, headless) delivered 0/3 working programs on three
   native-round requests (a Rust tool that does not compile, declared ready; a wrong total; a file
