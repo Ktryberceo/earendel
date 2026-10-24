@@ -337,6 +337,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-24 — A cleanup brief must name only paths this project created.** The disk-cleanup brief
+  listed "scratchpads under /private/tmp/claude-501 older than today" as Earendel's disposables;
+  that folder holds every Claude session's scratchpad, of every project. Three Discman scratchpads
+  (~5 GB) went to the Trash and were lost when it was emptied. Scope deletions by this project's
+  path prefix and have the session ask before touching anything else.
+
 - **2026-10-18 — Measure the host before blaming it, and re-check an audit.** One run's
   mismatch was attributed to the host SDK, written to LEARNINGS, turned into a ROADMAP task, and
   used by a later audit to mark a real model failure as `error`. Ten minutes of direct
