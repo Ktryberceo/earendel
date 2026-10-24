@@ -31,7 +31,7 @@ MAX_DEFECTS = 8
 THINK_CALL_LIMIT_S = 300
 # Output token caps per step (thinking counts toward the cap).
 OUTPUT_TOKENS = {'extract': 3000, 'trace': 9000, 'check': 900, 'judge': 6000, 'acceptance': 8000}
-THINK_TOKENS = 8000
+THINK_TOKENS = 2000  # reasoning room beyond the answer; 8000 let a runaway judge burn 300 s (2026-10-24)
 
 _ROLE = '''<role>
 You are part of Earendel's independent code review. Earendel is a local app that

@@ -182,6 +182,19 @@ class BoundedGenerationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(calls[1][3], JUDGE_SCHEMA)
             self.assertIn('thinking_fallback', metrics)
 
+    async def test_a_runaway_judgment_is_cut_well_before_five_minutes(self):
+        # 0.2.11 engine run (2026-10-24): the judge reasoned 300 s, hit the time limit and was redone
+        # in 19 s without reasoning; successful judgments reason about 4,500 tokens (100 s on Heavy).
+        calls = []
+
+        async def fake_chat(model, messages, tools, timeout, port=11434, *, format_schema=None, think=False,
+                            num_predict=None):
+            calls.append((think, num_predict))
+            return {'content': '{"verdicts": []}', 'tool_calls': [], 'done_reason': 'stop'}, {}
+        await ollama_generate('m', chat=fake_chat)([], JUDGE_SCHEMA, lambda v: v, 900, True, 'judge')
+        self.assertEqual(calls[0][0], True)
+        self.assertLessEqual(calls[0][1], 8000)
+
     async def test_searches_without_answers_leave_approvals_and_a_failed_judge_blocks(self):
         class Limited(FakeModel):
             async def __call__(self, messages, schema, validator, timeout, thinking, step='check'):
