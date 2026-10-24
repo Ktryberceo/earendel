@@ -154,3 +154,15 @@ Customer clustering, same request and attached file, Heavy, app engine: 0.2.10 3
 reasoning, one 11 s model load in the whole job). Used by hand: k chosen by the elbow (3), loyal
 59 / recent low spenders 66 / inactive 115, descriptions right. Notarized:
 `~/Downloads/Earendel-0.2.12.zip`, SHA-256 `9e3f19ee02c216914eccb8ed99bdf435c515ef28ab2277bc12a1d46ddea9f60f`.
+
+## First real repair turns (2026-10-24, app engine, Heavy)
+
+Last night's wrong subscriptions script (misses Amazon Prime, gym not interrupted, totals wrong),
+continued with the person's own wording: "Non funziona: manca l'abbonamento di Amazon Prime e la
+palestra si è interrotta a luglio, ma il programma la dà attiva. Anche il totale non torna."
+
+| Run | Change in the app | Result by hand |
+|---|---|---|
+| 1 | follow-up continues the project (same folder, original request + reply, attachment kept, reproduce first) | program fixed; reviewer rejected it 6 times ("must read build/in/…", "must use ;"); deadline, not delivered (60 min) |
+| 2 | brief sees file names only, host paths and guessed layouts never requirements | 5 rejections for other readings; turn limit; program half right (42 min) |
+| 3 | static review blocks at most twice, then delivers with concerns | **delivered, correct**: 5 subscriptions, gym interrupted, €58.92/month, €800.28 total (17.6 min, 30 turns, review passed) |
