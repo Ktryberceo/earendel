@@ -599,6 +599,9 @@ class ChatTransportTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(server.close)
         await chat_turn('m', [], [], timeout=5, port=server.sockets[0].getsockname()[1])
         self.assertEqual(seen[0]['options']['num_ctx'], tools.ACTOR_NUM_CTX)
+        # A person tries the program for a while before replying: the model and its prompt cache stay
+        # loaded (M1.15: Ollama's 5-minute default meant a cold start on every follow-up).
+        self.assertEqual(seen[0]['keep_alive'], '30m')
 
     async def test_stream_error_and_incomplete_stream_fail(self):
         port = await self.serve([{'error': 'runner crashed'}])

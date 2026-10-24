@@ -37,6 +37,7 @@ TURN_OUTPUT_TOKENS = 8192
 ACTOR_THINK = True
 ACTOR_OUTPUT_TOKENS = 16384
 ACTOR_NUM_CTX = 65536
+KEEP_ALIVE = '30m'  # the model and its prompt cache outlive a person trying the program (M1.15)
 STREAM_LIMIT_BYTES = 48 * 1024 * 1024
 # A reasoning turn on the dense Medium model runs at ~8-10 tokens/s: ACTOR_OUTPUT_TOKENS at
 # 8 tokens/s is the longest legitimate turn (2026-10-20: a 16-minute first turn was cut).
@@ -411,7 +412,7 @@ async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schem
     if not model_sampling:
         options['temperature'] = 0
     body = {'model': model, 'messages': messages, 'tools': tools, 'stream': True, 'think': think,
-            'options': options}
+            'options': options, 'keep_alive': KEEP_ALIVE}
     if format_schema is not None:
         body['format'] = format_schema
     request = json.dumps(body, ensure_ascii=False).encode()
