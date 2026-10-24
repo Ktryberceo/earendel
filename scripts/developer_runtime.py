@@ -1170,6 +1170,10 @@ async def _admit(loop, writer, body, headers, trace, contract, auth, window, mes
                                prepared_support=turn['developer_host_support'],
                                **({'migration_binding': turn['developer_selected_data']}
                                   if turn.get('developer_selected_data') is not None else {}))
+            if hasattr(job, 'preferences_path'):
+                # The person's language and formats, per account next to their projects (M1.16).
+                from developer_memory import PREFERENCES_FILE
+                job.preferences_path = owner / PREFERENCES_FILE
             if job_class is DeveloperJob:
                 # The tool loop reads files on demand and elides its own context,
                 # so only the current engine needs the complete context up front.

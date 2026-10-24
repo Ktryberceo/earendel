@@ -1796,6 +1796,24 @@ class Workspace:
                 raise WorkspaceError('workspace_busy')
             self._atomic(relative, payload, internal=True)
 
+    def read_memory(self):
+        """The project's ARC.md (M1.16), or None when missing, a link, or not a plain file."""
+        from developer_memory import FILE, MAX_BYTES
+        with self._lock:
+            try:
+                return self._bytes(FILE, internal=True, limit=MAX_BYTES).decode('utf-8')
+            except (WorkspaceError, UnicodeError):
+                return None
+
+    def write_memory(self, text):
+        """Host-owned ARC.md in .earendel/: outside sources, review and export; refused over the cap."""
+        from developer_memory import FILE, MAX_BYTES
+        payload = text.encode('utf-8') if isinstance(text, str) else b''
+        if not payload or len(payload) > MAX_BYTES:
+            raise WorkspaceError('memory_too_large' if payload else 'invalid_text')
+        with self._lock:
+            self._atomic(FILE, payload, internal=True)
+
     def remove_output(self, relative):
         """Remove one file or folder under build/; a link is removed, never followed."""
         self._output_path(relative)

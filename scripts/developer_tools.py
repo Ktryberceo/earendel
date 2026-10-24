@@ -129,7 +129,10 @@ TOOLS = [
     _function('finish', 'Request final verification once the complete request is implemented: the host '
               'runs the mandatory build and tests, then an independent review against the request.',
               {'summary': {'type': 'string', 'description': 'What you built and how it meets each part '
-                           'of the request (at most 2000 characters).'}}, ['summary']),
+                           'of the request (at most 2000 characters).'},
+               'memory': {'type': 'string', 'description': 'Optional note kept for the next turns of this '
+                          'project: what the program does and the exact command to run it (at most 300 '
+                          'characters).'}}, ['summary']),
 ]
 
 # Exact argument contract per tool: (required, optional).
@@ -145,7 +148,7 @@ TOOL_ARGUMENTS = {
     'observe_app': ((), ('seconds', 'keys', 'screen', 'screen_after')),
     'update_plan': (('steps',), ()),
     'read_skill': (('name',), ()),
-    'finish': (('summary',), ()),
+    'finish': (('summary',), ('memory',)),
 }
 
 ACCEPTANCE_NOTE = ('The host ran your program the way the user will run it. A mismatch with an example the '
@@ -573,6 +576,11 @@ class ToolLoopJob(DeveloperJob):
         self._acceptance_spec, self._acceptance_asked, self._acceptance_waived = None, False, set()
         self.inputs = []            # the person's attached files (add_inputs)
         self._input_run = None      # the last run on one of them: source state, argv, stdin bytes
+        self.preferences_path = None  # per-account preferences file, set by the app (M1.16)
+        self.preferences = {}
+        self.memory_text = None     # the project's ARC.md as this continued turn found it (M1.16)
+        self._memory_note = self._finish_summary = None  # from Arc's last finish call
+        self._input_output = None   # first lines the host's own run on the person's file printed
 
     # The person's files (M1.13) -------------------------------------------
 
@@ -742,6 +750,8 @@ class ToolLoopJob(DeveloperJob):
                              'exit_code': result.get('exit_code'), 'timed_out': bool(result.get('timed_out')),
                              **({'reason': reason} if reason else {})})
         if reason is None:
+            from developer_memory import first_lines
+            self._input_output = first_lines(result.get('stdout'))
             return None
         root = str(self.workspace.root).rstrip('/') + '/'
         refusal = {'ok': False, 'verified': False, 'stage': 'real_input', 'reason': reason,
@@ -766,7 +776,7 @@ class ToolLoopJob(DeveloperJob):
                   **({'read_only': True} if self.support and row['path'] == self.support['path'] else {})}
                  for row in self.workspace.list_files()]
         import developer_brief
-        language = developer_brief.request_language(self.contract['request'])
+        language = developer_brief.request_language(self.contract['request']) or self.preferences.get('language')
         parts = [f'<request>\n{self.contract["request"]}\n</request>',
                  f'<runtime>{self.contract["runtime"]}</runtime>\n<role>{self.contract["role"]}</role>']
         if self.brief:
@@ -816,12 +826,21 @@ class ToolLoopJob(DeveloperJob):
         skills = _skills()
         if skills:
             parts.append('<skills>\n' + '\n'.join(f'- {name}: {text}' for name, text in skills) + '\n</skills>')
+        if self.memory_text:
+            parts.append('<project_memory note="Kept from earlier turns of this project: your note at delivery and '
+                         'the person\'s corrections. The current files and the request are authoritative.">\n'
+                         + self.memory_text + '\n</project_memory>')
         parts.append('<files>\n' + json.dumps(files, ensure_ascii=False) + '\n</files>')
         parts.append(f'<mandatory_checks>{checks}</mandatory_checks>')
         if language:
             parts.append(f'<language>The person writes in {language}. Everything the program shows them '
                          f'(labels, messages, errors, usage text, window titles) is in {language}, unless the '
                          f'request fixes an exact output text. Your finish summary is in {language} too.</language>')
+        if self.preferences.get('language') == language:
+            from developer_memory import preferences_block
+            block = preferences_block(self.preferences)
+            if block:
+                parts.append(block)
         if self.contract.get('continues'):
             parts.append('<follow_up>The person already has the program from their earlier request in this project, '
                          'and the last part of the request is their reply after using it. First read the current '
@@ -1109,6 +1128,7 @@ class ToolLoopJob(DeveloperJob):
                 return {'ok': False, 'reason': 'unknown_skill', 'skills': [n for n, _ in _skills()]}, None
         if name == 'install_package':
             return self.workspace.install_package(arguments['name'], arguments.get('ecosystem', '')), None
+        self._memory_note, self._finish_summary = arguments.get('memory'), arguments['summary']
         return await self.finish(arguments['summary'], turn)
 
     async def observe_app(self, seconds, keys, screen='', screen_after=''):
@@ -1393,6 +1413,7 @@ class ToolLoopJob(DeveloperJob):
         payload = self.workspace.export_zip()
         if self.current_review() is None:
             raise ValueError('review_source_changed')
+        self.save_memory(turn)
         return {'ok': True, 'verified': True}, {
             'ok': True, 'payload': payload, 'name': 'progetto.zip',
             'sha256': hashlib.sha256(payload).hexdigest(), 'bytes': len(payload),
@@ -1486,6 +1507,58 @@ class ToolLoopJob(DeveloperJob):
         await self.phase(developer_brief.understood(self.brief))
         return None
 
+    # Project memory and the person's preferences (M1.16) ------------------
+
+    def load_memory(self):
+        """A continued turn reads the project's ARC.md, then the host records the person's reply in it,
+        whatever this job's outcome. A new project never sees a note left in the same folder."""
+        import developer_memory
+        read = getattr(self.workspace, 'read_memory', None)
+        if read is None or not self.contract.get('continues'):
+            return
+        self.memory_text = read()
+        reply = developer_memory.follow_up(self.contract.get('request', ''))
+        if reply:
+            try:
+                self.workspace.write_memory(developer_memory.with_correction(self.memory_text, reply))
+                self.history.append({'phase': 'memory', 'ok': True, 'wrote': 'correction'})
+            except (OSError, ValueError) as error:
+                self.history.append({'phase': 'memory', 'ok': False, 'reason': str(error)})
+
+    def save_memory(self, turn):
+        """At delivery the host writes the facts it has: Arc's finish summary, the last run on the person's
+        file and its first output lines, the review verdict, Arc's optional note, earlier corrections.
+        A fact this turn did not produce (no file run, no note) keeps its value from the earlier turn."""
+        import developer_memory
+        if getattr(self.workspace, 'write_memory', None) is None:
+            return
+        try:
+            previous = developer_memory.parse(self.workspace.read_memory()) if self.contract.get('continues') else {}
+            fields = {'note': self._memory_note, 'summary': self._finish_summary,
+                      'run': shlex.join(self._input_run['argv']) if self._input_run else None,
+                      'output': self._input_output,
+                      'review': (self.review_report or {}).get('summary')}
+            fields = {key: value or previous.get(key) for key, value in fields.items()}
+            self.workspace.write_memory(developer_memory.render(fields, previous.get('corrections', [])))
+            self.history.append({'step': turn, 'phase': 'memory', 'ok': True, 'wrote': 'delivery'})
+        except (OSError, ValueError) as error:
+            self.history.append({'step': turn, 'phase': 'memory', 'ok': False, 'reason': str(error)})
+
+    def load_preferences(self):
+        """The person's language and formats, derived by the host from the request and kept per account."""
+        if not self.preferences_path:
+            return
+        import developer_brief
+        import developer_memory
+        stored = developer_memory.read_preferences(self.preferences_path)
+        self.preferences = developer_memory.derive_preferences(
+            developer_brief.request_language(self.contract.get('request', '')), stored)
+        if self.preferences and self.preferences != stored:
+            try:
+                developer_memory.write_preferences(self.preferences_path, self.preferences)
+            except (OSError, ValueError) as error:
+                self.history.append({'phase': 'preferences', 'ok': False, 'reason': str(error)})
+
     def seed_data_helper(self):
         """A Python or Node project that reads the person's files starts with leggi_dati.py or .js
         (native tests 2026-10-20..23: data programs broke on real headers, date formats or separators)."""
@@ -1506,6 +1579,8 @@ class ToolLoopJob(DeveloperJob):
             self.prepare_support()
             self.reuse_inputs()
             self.seed_data_helper()
+            self.load_memory()
+            self.load_preferences()
             if self.brief_first and self.brief is None:
                 stopped = await self.make_brief()
                 if stopped is not None:
