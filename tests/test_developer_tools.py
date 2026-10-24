@@ -461,6 +461,14 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
                 job = ToolLoopJob(MemoryWorkspace(), contract(**extra), 'm', chat=Scripted([]))
                 self.assertTrue(any(c['profile'].endswith('_test') for c in job.mandatory_checks()))
 
+    async def test_a_model_that_refuses_every_turn_stops_the_job_quickly(self):
+        # 2026-10-24 night: Ollama answered 400 to every turn and the loop burned 80 turns in seconds.
+        def refused(messages):
+            raise ValueError('local_model_failed')
+        job, result, workspace, chat, _ = await self.run_job([refused] * 10)
+        self.assertEqual((result['ok'], result['reason']), (False, 'local_model_failed'))
+        self.assertEqual(sum(1 for r in job.history if r.get('phase') == 'turn'), 3)
+
     async def test_python_data_projects_start_with_the_data_helper(self):
         job, result, workspace, chat, _ = await self.run_job([
             turn(call('write_file', path='main.py', content='print(1)\n')),

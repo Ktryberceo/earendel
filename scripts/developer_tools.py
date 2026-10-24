@@ -1448,6 +1448,12 @@ class ToolLoopJob(DeveloperJob):
                         raise
                     self.history.append({'step': turn, 'phase': 'turn', 'ok': False, 'reason': str(error),
                                          'metrics': getattr(error, 'metrics', {}), 'context_bytes': _size(view)})
+                    recent = [row for row in self.history if row.get('phase') == 'turn'][-3:]
+                    if len(recent) == 3 and all(not row['ok'] and row.get('reason') == str(error) for row in recent):
+                        # The engine refuses every turn the same way (2026-10-24: 80 turns in seconds on a 400).
+                        return {'ok': False, 'reason': str(error), 'history': self.history,
+                                'review_status': self.review_status, 'model_review': self.review_report,
+                                **self.summary_fields()}
                     self.host_note(f'Your previous turn failed on the host ({error}). Make smaller tool calls: '
                                    'keep each write_file under about 400 lines and prefer apply_edit.')
                     continue
