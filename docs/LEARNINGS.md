@@ -328,6 +328,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   note was faster on corrections (11 s) but made Light deliberate past the cap on "how do I
   launch it" (28–31 s, truncated); the neutral wording does not. Still open: the chat fallback
   itself timed out (77 s) because Light's load had evicted Heavy (7 GB system memory free).
+- **2026-10-24 — A repair can break what was right, and the review does not see it.** Guest-list
+  correction on 0.2.18 continued the right project (read files, `apply_edit`, 11 turns) and fixed
+  the counts, but the rewritten output now called people who said no "non risposto" and dropped
+  the confirmed names the correction asked to keep. The review passed it. The host holds the
+  previous run's output on the person's file (ARC.md); comparing it with the new run is the
+  missing check.
 - **2026-10-24 — The native app sends only the current message.** Earlier turns exist only in the
   saved chat. `developer_runtime.active_context` fetched them only after keyword openers (ok,
   correggi, aggiungi…), so a model-routed correction in other words ("I conti tornano, ma…")

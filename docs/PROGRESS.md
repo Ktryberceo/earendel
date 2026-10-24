@@ -9,7 +9,8 @@ cambiato, risultato misurato, prossimo passo.
 - Nuovo set `bench/routing/attachments-a1.json`: 7/8 → 8/8; `commands-c1` resta 30/30.
 - Invitati (Node, CSV allegato, 0.2.15): consegnato in 16 min, corretto a mano; la correzione partì da zero e fallì (errore Ollama a metà flusso, ora registrato).
 - Righe di codice (Rust, 0.2.18): consegnato in 7 min, corretto; correzione dopo riavvio completo del modulo: stesso progetto, 5 min, corretta (file per linguaggio, cartelle saltate).
-- Prossimo: ripetere la correzione degli invitati su 0.2.18 e leggere `upstream_error` se il revisore fallisce ancora; nota di rilascio in Downloads.
+- Invitati su 0.2.18: la correzione continua lo stesso progetto (20 min) e sistema i conteggi, ma rompe due cose giuste ("non risposto" include chi ha detto no, nomi spariti); la revisione non se ne accorge.
+- Prossimo: dopo una modifica a un progetto continuato, l'host rilancia il comando precedente sul file della persona e mostra ad Arc cosa è cambiato rispetto all'output di prima.
 
 ## 2026-10-24 — M1.16: memoria del progetto e preferenze (Claude, sessione laterale)
 
