@@ -222,8 +222,24 @@ def conversation(body, history=None):
     if turns and turns[-1]['role'] == 'user' and turns[-1]['content'] == current[:HISTORY_CHARS]:
         turns.pop()
     import chat_commands
-    note = chat_commands.attachment_note(body)
-    return turns[-HISTORY_MESSAGES:] + [{'role': 'user', 'content': current + ('\n\n' + note if note else '')}]
+    notes = [note for note in (project_note(body, current), chat_commands.attachment_note(body)) if note]
+    return turns[-HISTORY_MESSAGES:] + [{'role': 'user', 'content': '\n\n'.join([current] + notes)}]
+
+
+def project_note(body, current):
+    """Tell the model when its previous turn in this chat started a project. Without it Light read a
+    correction of a delivered script as "I have not written it yet" and rewrote the script inside
+    run_command until it ran out of tokens (0.2.13 native round, 2026-10-24)."""
+    for prior in reversed(developer_intent._branch_users(body, current)):
+        route = developer_intent.route_of({}, prior)
+        if route is None:
+            continue
+        if route.get('route') != 'develop':
+            return ''
+        runtime = route.get('runtime') if route.get('runtime') in RUNTIMES else 'software'
+        # Naming start_project here made Light deliberate past its output cap on plain questions.
+        return f'[Il progetto {runtime} di questa chat è già scritto, verificato e consegnato.]'
+    return ''
 
 
 # Which model takes the first action for each chat model. Heavy (a coding model) started

@@ -215,6 +215,32 @@ class ChatAgentTests(unittest.TestCase):
         self.assertNotIn(original, contract['request'])
         self.assertFalse(contract.get('continues'))
 
+    def test_the_model_is_told_the_chat_already_has_a_project(self):
+        # 0.2.13 native round, 2026-10-24: a correction of a delivered script with its CSV attached
+        # was read by Light as "I have not created the script yet"; it wrote the whole script into
+        # run_command, ran out of tokens and the turn fell to chat.
+        original = 'Mi fai uno script Python che legga i rifornimenti e calcoli i km/l?'
+        correction = 'Funziona, ma i mesi sono in inglese: li voglio in italiano.'
+        _, _, sent, _ = self.route(original, project('python'))
+        self.assertNotIn('consegnato', sent[0]['messages'][-1]['content'])
+        follow = {'model': 'qwen3.8:27b',
+                  'messages': [{'role': 'user', 'content': original},
+                               {'role': 'assistant', 'content': 'Progetto verificato.'},
+                               {'role': 'user', 'content': correction}]}
+        _, _, sent, _ = self.route(correction, project('python'), body=follow)
+        last = sent[0]['messages'][-1]['content']
+        self.assertTrue(last.startswith(correction))
+        self.assertIn('python', last)
+        self.assertIn('consegnato', last)
+        # After a chat answer the chat has no open project to point to.
+        chat = 'Grazie, come si calcola il consumo medio a mano?'
+        follow['messages'] += [{'role': 'assistant', 'content': 'Fatto.'}, {'role': 'user', 'content': chat}]
+        self.route(chat, text('Si divide ' * 30), body=follow)
+        later = {'model': 'qwen3.8:27b', 'messages': follow['messages'] + [
+            {'role': 'assistant', 'content': 'Si divide.'}, {'role': 'user', 'content': 'E per i mesi?'}]}
+        _, _, sent, _ = self.route('E per i mesi?', text('Si divide ' * 30), body=later)
+        self.assertNotIn('consegnato', sent[0]['messages'][-1]['content'])
+
     def test_open_webui_filter_follows_the_route_in_the_body(self):
         prompt = "Vorrei creare un'app Rust per il meteo, che ne pensi come idea?"
         body, _, _, _ = self.route(prompt, text('Bella idea. ' * 30))
