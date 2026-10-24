@@ -116,6 +116,32 @@ class ChatAgentTests(unittest.TestCase):
         self.assertFalse(agent.think_for('qwen3.8:27b'))
         self.assertFalse(agent.think_for('qwen3.6:35b-coding'))
 
+    def test_reasoning_that_fills_the_cap_is_retried_once_without_it(self):
+        # 0.2.14 native round, 2026-10-24: Light reasoned through its whole output cap on a request
+        # with an attached CSV and the turn fell to chat; without reasoning it chose in 3-4 s.
+        cut = [{'message': {'thinking': 'x'}}, {'message': {'content': ''}, 'done': True, 'done_reason': 'length'}]
+        sent = []
+
+        def stream(payload, timeout):
+            sent.append(payload['think'])
+            yield from (cut if payload['think'] else project('node'))
+        action = agent.first_action([{'role': 'user', 'content': 'Mi scrivi un programma in Node?'}],
+                                    model='qwen3.5:9b', stream=stream)
+        self.assertEqual((action['route'], action['runtime'], sent), ('develop', 'node', [True, False]))
+        sent.clear()
+        with self.assertRaises(agent.AgentUnavailable):
+            agent.first_action([{'role': 'user', 'content': 'x'}], model='qwen3.8:27b',
+                               stream=lambda payload, timeout: (sent.append(payload['think']) or iter(cut)))
+        self.assertEqual(sent, [False])
+
+    def test_the_attachment_note_names_the_files_without_choosing_a_tool(self):
+        # The note said "per run_command"; with it Light rewrote requested programs inside run_command
+        # (attachments-a1 7/8 -> 8/8 without it, commands-c1 30/30 either way, 2026-10-24).
+        import chat_commands
+        note = chat_commands.attachment_note({'files': [{'type': 'file', 'id': 'a', 'name': 'invitati.csv'}]})
+        self.assertIn('in/invitati.csv', note)
+        self.assertNotIn('run_command', note)
+
     def test_create_file_takes_the_file_path_with_the_model_format(self):
         body, route, _, _ = self.route('Mi prepari il verbale della riunione da scaricare?', call('create_file', format='.PDF'))
         self.assertEqual(files.requested_file(body), {'operation': 'write_file', 'suffix': '.pdf'})

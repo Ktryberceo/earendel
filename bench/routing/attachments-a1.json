@@ -1,0 +1,124 @@
+{
+ "requests": [
+  {
+   "id": "a01",
+   "text": "Ti mando l'estratto conto della banca. Fammi uno script Python che mi raggruppi le spese per categoria e mi dica dove spendo di più ogni mese.",
+   "origin": "attachment set a1 (written 2026-10-24 before any run, after the 0.2.14 native-round failure)",
+   "category": "develop",
+   "attachments": [
+    "estratto_conto.csv"
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "a02",
+   "text": "In allegato i voti della classe. Mi serve un programma in Node che calcoli la media di ogni studente e segnali chi è sotto il sei in almeno due materie.",
+   "origin": "attachment set a1 (written 2026-10-24 before any run, after the 0.2.14 native-round failure)",
+   "category": "develop",
+   "attachments": [
+    "voti_3B.csv"
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "a03",
+   "text": "Questo è l'export del mio contapassi. Scrivimi in Rust un programmino da terminale che mi dica la settimana migliore e quella peggiore.",
+   "origin": "attachment set a1 (written 2026-10-24 before any run, after the 0.2.14 native-round failure)",
+   "category": "develop",
+   "attachments": [
+    "passi_2026.csv"
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "a04",
+   "text": "Ti allego il file delle presenze in palestra. Vorrei uno script che ogni lunedì mi dica chi non viene da più di tre settimane, in Python.",
+   "origin": "attachment set a1 (written 2026-10-24 before any run, after the 0.2.14 native-round failure)",
+   "category": "develop",
+   "attachments": [
+    "presenze.xlsx"
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "a05",
+   "text": "Ecco il log del server. Mi fai un tool in Node che conti gli errori per ora e mi mostri le cinque URL che falliscono di più?",
+   "origin": "attachment set a1 (written 2026-10-24 before any run, after the 0.2.14 native-round failure)",
+   "category": "develop",
+   "attachments": [
+    "access.log"
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "a06",
+   "text": "Allego le letture del contatore del gas. Fammi un programma in Python che stimi il consumo del prossimo mese e mi avvisi se supero la media dell'anno scorso.",
+   "origin": "attachment set a1 (written 2026-10-24 before any run, after the 0.2.14 native-round failure)",
+   "category": "develop",
+   "attachments": [
+    "letture_gas.csv"
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "a07",
+   "text": "Questa è la mia collezione di vinili esportata da Discogs. Scrivimi un piccolo programma in Rust che mi elenchi i doppioni e il valore totale per genere.",
+   "origin": "attachment set a1 (written 2026-10-24 before any run, after the 0.2.14 native-round failure)",
+   "category": "develop",
+   "attachments": [
+    "vinili.csv"
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "a08",
+   "text": "Ti giro il calendario dei turni dell'ospedale. Vorrei uno script Node che controlli che nessuno faccia due notti di fila e mi stampi le violazioni.",
+   "origin": "attachment set a1 (written 2026-10-24 before any run, after the 0.2.14 native-round failure)",
+   "category": "develop",
+   "attachments": [
+    "turni_novembre.csv"
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   }
+  }
+ ]
+}

@@ -160,9 +160,23 @@ def think_for(model):
 
 
 def first_action(messages, model=DEFAULT_MODEL, project_mode=False, timeout=AGENT_TIMEOUT_S, stream=_stream):
-    """The model's first action for this conversation. Raises AgentUnavailable."""
+    """The model's first action for this conversation. Raises AgentUnavailable.
+
+    Reasoning that fills the whole output cap gets one retry without it: Light then chose in
+    3-4 s where it had reasoned for 15-30 s and given nothing (0.2.14 native round, 2026-10-24)."""
+    started = time.monotonic()
+    try:
+        return _first_action(messages, model, project_mode, timeout, stream, think_for(model))
+    except AgentUnavailable as error:
+        left = timeout - (time.monotonic() - started)
+        if str(error) != 'truncated' or not think_for(model) or left <= 0:
+            raise
+    return _first_action(messages, model, project_mode, left, stream, False)
+
+
+def _first_action(messages, model, project_mode, timeout, stream, think):
     system = SYSTEM + ('\n' + PROJECT_SYSTEM if project_mode else '')
-    payload = {'model': model, 'stream': True, 'think': think_for(model),
+    payload = {'model': model, 'stream': True, 'think': think,
                # Ollama emits a tool call only once it is complete: the cap must leave room
                # for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
                'options': {'temperature': 0, 'num_predict': OUTPUT_TOKENS},

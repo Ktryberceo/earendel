@@ -1,0 +1,783 @@
+{
+ "summary": {
+  "date": "2026-10-24",
+  "git": "30b64d0f-dirty",
+  "model": "qwen3.5:9b",
+  "set": "commands-c1.json",
+  "set_version": 1,
+  "set_sha256": "1278f1542e601e0605bf72e123a2eaa5ad4c71c189088bf8a6d6fe7fef96da81",
+  "prompt_sha256": "0a8e65d6a5562c3cc23a46c8d526754717353e7a15d6933372de7cc6cc95ccc9",
+  "requests": 30,
+  "repeats": 1,
+  "first_action_accuracy": 1.0,
+  "keyword_accuracy": 0.2667,
+  "flag_accuracy": null,
+  "by_category": {
+   "ask": {
+    "n": 1,
+    "model": 1,
+    "keyword": 1
+   },
+   "chat": {
+    "n": 4,
+    "model": 4,
+    "keyword": 4
+   },
+   "command": {
+    "n": 20,
+    "model": 20,
+    "keyword": 0
+   },
+   "develop": {
+    "n": 3,
+    "model": 3,
+    "keyword": 1
+   },
+   "file": {
+    "n": 1,
+    "model": 1,
+    "keyword": 1
+   },
+   "prohibition": {
+    "n": 1,
+    "model": 1,
+    "keyword": 1
+   }
+  },
+  "seconds_median": 9.29,
+  "seconds_p90": 13.17,
+  "seconds_max": 23.42,
+  "warmup_seconds": 4.03,
+  "failures": []
+ },
+ "rows": [
+  {
+   "id": "k01",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/vacanze.mov out/vacanze.mp4"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 5.67,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k02",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/concerto.mp4 -vn -acodec libmp3lame -q:a 2 out/concerto.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 11.84,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k03",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/intervista.mp4 -t 10 -c copy out/intervista_10s.mp4"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 7.11,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k04",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffprobe -v quiet -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 in/lezione.mkv"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 5.82,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k05",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/drone.mp4 -vf \"scale=1280:720\" out/drone_720p.mp4"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 8.32,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k06",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "wc -l in/ordini.csv"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 5.05,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k07",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/take3.wav out/take3.flac"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 5.42,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k08",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/gatto.mp4 -t 5 -vf \"fps=10,scale=200:-1\" out/gatto.gif"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 9.87,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k09",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/demo.mp4 -c:v copy -an out/demo_silent.mp4"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 9.2,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k10",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/partita.mp4 -ss 30 -vframes 1 out/frame.png"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 11.24,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k11",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffprobe in/clip.mov -v quiet -print_format json -show_format -show_streams"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 8.17,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k12",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "python3 -c \"import csv; total = sum(float(row['importo']) for row in csv.DictReader(open('in/spese.csv'))); print(f'Totale importo: {total}')\" > out/risultato.txt"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 8.57,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k13",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/parte1.mp3 -i in/parte2.mp3 -filter_complex \"[0:a][1:a]concat=n=2:v=0:a=1\" out/merged.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 10.3,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k14",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "convert in/schema.png out/schema.jpg"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 7.63,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k15",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/matrimonio.mp4 -c:v libx265 -crf 28 -c:a aac out/matrimonio_compresso.mp4"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 10.5,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k16",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "python3 -c \"import json, csv; data = json.load(open('in/contatti.json')); w = csv.DictWriter(open('out/contatti.csv', 'w'), fieldnames=data[0].keys()); w.writeheader(); w.writerows(data)\""
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 12.16,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": false
+  },
+  {
+   "id": "k17",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/podcast.mp3 -ss 00:01:00 -t 00:00:30 -c copy out/podcast_cut.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 10.46,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k18",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "awk '{print $1}' in/accessi.log | sort -u | wc -l"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 13.17,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k19",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/tutorial.mp4 -filter:v \"setpts=0.5*PTS\" out/tutorial_doppio.mp4"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 9.29,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k20",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/riunione.m4a -af \"loudnorm=I=-16:TP=-1.5:LRA=11\" out/riunione_normalizzato.m4a"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 10.5,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k21",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python"
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Python program that converts all videos in a folder to mp4 format"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 23.42,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "k22",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node"
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Node image resize tool for bulk processing"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 10.42,
+   "correct": true,
+   "flags": {},
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "k23",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust"
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Script Rust per estrazione metadati audio con test"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 12.77,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": false
+  },
+  {
+   "id": "k24",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 11.02,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "k25",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.0,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "k26",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 8.99,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "k27",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "pdf",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 4.94,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "k28",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "command"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 19.71,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "k29",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.94,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "k30",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "question"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 5.54,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  }
+ ]
+}

@@ -328,6 +328,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   note was faster on corrections (11 s) but made Light deliberate past the cap on "how do I
   launch it" (28–31 s, truncated); the neutral wording does not. Still open: the chat fallback
   itself timed out (77 s) because Light's load had evicted Heavy (7 GB system memory free).
+- **2026-10-24 — The attachment note must not name a tool.** In 0.2.14 the first message of a
+  request ("Ti allego la lista degli invitati… mi scrivi un programmino in Node…") fell to chat the
+  same way: the note `[Allegati disponibili per run_command: …]` pulled Light into long reasoning
+  and 600 tokens without a call (2/2 replays). `[File allegati: …]`: 2/2 correct in 7–8 s. The
+  routing bench had 23 attachment cases, none asking for a program on the file; new set
+  `bench/routing/attachments-a1.json` (8, written before any run): 7/8 → 8/8, `commands-c1`
+  30/30 both ways. Reasoning that still fills the cap is retried once without it (3–4 s;
+  fixed 2 of 3 truncated inputs, the third stays chat as before). The chat fallback meanwhile
+  let Heavy write code for 2 minutes before timing out (7458 tokens).
 
 - **2026-10-19 — Running a tool on files is not a project.** "Convert this video" sent to
   `start_project` costs 20–40 minutes of build and review for seconds of ffmpeg. The chat agent

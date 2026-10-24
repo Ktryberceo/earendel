@@ -92,7 +92,8 @@ def attachment_note(body):
     files = attachments(body)
     if not files:
         return ''
-    return '[Allegati disponibili per run_command: ' + ', '.join('in/' + f['sandbox_name'] for f in files) + ']'
+    # Naming run_command here made Light rewrite requested programs inside it (2026-10-24).
+    return '[File allegati: ' + ', '.join('in/' + f['sandbox_name'] for f in files) + ']'
 
 
 class ChatSandbox:

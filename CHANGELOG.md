@@ -7,6 +7,8 @@
 - When you correct a program Arc just delivered ("works, but the months are in English"), the
   message now goes back to that project, even with your file still attached. In 0.2.13 it could
   be answered as plain chat and time out.
+- A request for a program on a file you attach ("here is the guest list, write me a program that…")
+  starts the project instead of being answered in the chat.
 
 ### Arc remembers a project between messages (M1.16)
 
