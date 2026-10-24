@@ -146,3 +146,11 @@ Heavy 3 + ½ working in 67 min; Coder-Next 1 + ½ in 169 min (plus ~4 min to loa
 Decision: Heavy stays the developer model; Coder-Next removed (re-downloadable, digest
 `ca06e9e4087c…`). Same model, run to run: Heavy's subscriptions script was right on 0.2.10 and
 wrong tonight, so one run per request is a noisy measure.
+
+## 0.2.12 (2026-10-24 morning): speed measured on a real request
+
+Customer clustering, same request and attached file, Heavy, app engine: 0.2.10 32 min (failed),
+0.2.11 25–26 min (delivered), **0.2.12 8 min** (delivered; reviewer 4.7 min with no discarded
+reasoning, one 11 s model load in the whole job). Used by hand: k chosen by the elbow (3), loyal
+59 / recent low spenders 66 / inactive 115, descriptions right. Notarized:
+`~/Downloads/Earendel-0.2.12.zip`, SHA-256 `9e3f19ee02c216914eccb8ed99bdf435c515ef28ab2277bc12a1d46ddea9f60f`.
