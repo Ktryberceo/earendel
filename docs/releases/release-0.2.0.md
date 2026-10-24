@@ -166,3 +166,19 @@ palestra si è interrotta a luglio, ma il programma la dà attiva. Anche il tota
 | 1 | follow-up continues the project (same folder, original request + reply, attachment kept, reproduce first) | program fixed; reviewer rejected it 6 times ("must read build/in/…", "must use ;"); deadline, not delivered (60 min) |
 | 2 | brief sees file names only, host paths and guessed layouts never requirements | 5 rejections for other readings; turn limit; program half right (42 min) |
 | 3 | static review blocks at most twice, then delivers with concerns | **delivered, correct**: 5 subscriptions, gym interrupted, €58.92/month, €800.28 total (17.6 min, 30 turns, review passed) |
+
+## Native chat round 0.2.13 → 0.2.18 (2026-10-24, Arc Heavy, attachments and corrections)
+
+| Request | Version | Result by hand |
+|---|---|---|
+| Fuel log (Python, CSV attached) | 0.2.13 | delivered in 8 min, numbers correct; English months and "consumo basso" wording |
+| Its correction | 0.2.13 | answered as chat, timed out (router reasoned past its cap) → fixed in 0.2.14 |
+| Wedding guests (Node, CSV attached) | 0.2.14 | answered as chat, timed out (attachment note) → fixed in 0.2.15 |
+| Same, reworded | 0.2.15 | delivered in 16 min, counts correct; showed names where the number was asked |
+| Its correction | 0.2.15 | new empty project (saved branch not read), then a mid-stream model error → fixed in 0.2.16–0.2.17 |
+| Lines of code (Rust, folder path named) | 0.2.17 | refused with the project help (path rule) → fixed in 0.2.18 |
+| Same, reworded | 0.2.18 | delivered in 7 min, correct (JS 2, Python 5, Rust 4) |
+| Its correction after a full restart | 0.2.18 | same project, 5 min, correct (files per language, `node_modules`/`target`/`.git` skipped) |
+
+0.2.18: `output/dist-0.2.18/Earendel-0.2.18.zip`, SHA-256
+`5a1327089dbc1837ba2805a05b35d88ab9112f89ffc5399edf46443f8319f0d0`, notarized, copied to Downloads.

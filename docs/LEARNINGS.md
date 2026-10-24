@@ -328,6 +328,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   note was faster on corrections (11 s) but made Light deliberate past the cap on "how do I
   launch it" (28–31 s, truncated); the neutral wording does not. Still open: the chat fallback
   itself timed out (77 s) because Light's load had evicted Heavy (7 GB system memory free).
+- **2026-10-24 — The native app sends only the current message.** Earlier turns exist only in the
+  saved chat. `developer_runtime.active_context` fetched them only after keyword openers (ok,
+  correggi, aggiungi…), so a model-routed correction in other words ("I conti tornano, ma…")
+  started an empty project; the engine runner never showed it because it passes `messages`.
+  Every develop-routed message now reads its saved branch, and the router's project note reads
+  the saved history. Test continuation through the app's body shape, not the runner's.
+- **2026-10-24 — Quitting the app does not restart the task module.** Routes lived in its memory
+  and survived a quit, hiding that a Mac restart would lose them. They are now saved (hashes and
+  decisions only) in `Projects/.earendel-routes.json`; verified by stopping the task module:
+  the correction continued the same project. `developer_intent` must stay pure (a test pins its
+  imports), so the file I/O lives in `chat_agent`.
+- **2026-10-24 — A path the program will read is not where the project goes.** Any absolute path
+  refused a routed project with the generic help ("Io lo userei su cartelle come questa: /…").
+  Placements ("in /Users/…", "nella cartella /tmp/…") are still refused; other host paths are
+  replaced by "una cartella della persona" in the job's request.
 - **2026-10-24 — The attachment note must not name a tool.** In 0.2.14 the first message of a
   request ("Ti allego la lista degli invitati… mi scrivi un programmino in Node…") fell to chat the
   same way: the note `[Allegati disponibili per run_command: …]` pulled Light into long reasoning

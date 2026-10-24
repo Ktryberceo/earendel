@@ -9,6 +9,9 @@
   be answered as plain chat and time out.
 - A request for a program on a file you attach ("here is the guest list, write me a program that…")
   starts the project instead of being answered in the chat.
+- A correction in your own words ("the numbers are right, but…") continues the same project, also
+  after Earendel or the Mac restarts.
+- Mentioning the folder you will use the program on no longer stops the request.
 
 ### Arc remembers a project between messages (M1.16)
 

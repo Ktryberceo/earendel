@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-24 — M1.18: prova dalla chat nativa con allegati e correzioni, 0.2.13 → 0.2.18 (Claude)
+
+- Cinque cause trovate nei log reali e corrette con test: il router non sapeva che la chat aveva già un progetto; la nota degli allegati nominava `run_command`; nell'app la cronologia si leggeva solo dopo "ok/correggi…"; le rotte si perdevano al riavvio; un percorso citato bloccava il progetto.
+- Nuovo set `bench/routing/attachments-a1.json`: 7/8 → 8/8; `commands-c1` resta 30/30.
+- Invitati (Node, CSV allegato, 0.2.15): consegnato in 16 min, corretto a mano; la correzione partì da zero e fallì (errore Ollama a metà flusso, ora registrato).
+- Righe di codice (Rust, 0.2.18): consegnato in 7 min, corretto; correzione dopo riavvio completo del modulo: stesso progetto, 5 min, corretta (file per linguaggio, cartelle saltate).
+- Prossimo: ripetere la correzione degli invitati su 0.2.18 e leggere `upstream_error` se il revisore fallisce ancora; nota di rilascio in Downloads.
+
 ## 2026-10-24 — M1.16: memoria del progetto e preferenze (Claude, sessione laterale)
 
 - Ogni progetto ha `.earendel/ARC.md` (max 2 KB, cartella dell'host: mai sorgente, mai revisionato, mai esportato, mai dato al brief, nessun link seguito).
