@@ -383,6 +383,18 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool_results(chat.seen[1])[-1]['reason'], 'placeholder_content')
         self.assertEqual(workspace.files['main.rs'], 'fn main() {}\n')
 
+    async def test_host_notes_ride_on_the_last_tool_result(self):
+        # M1.15: a [host] note sent as a user message made Qwen's renderer drop every earlier reasoning
+        # block and re-read the whole prompt; inside the tool result it does neither.
+        turns = [turn(call('write_file', path='main.rs', content=f'fn main() {{ /* {i} */ }}\n')) for i in range(12)]
+        chat = Scripted(turns + [turn(call('finish', summary='Empty program.'))])
+        job = ToolLoopJob(MemoryWorkspace(), contract(), 'fixture-model', chat=chat, max_turns=13,
+                          reviewer=lambda *a, **k: asyncio.sleep(0, (verdict(), {})))
+        await job.run()
+        notes = [m for seen in chat.seen for m in seen[2:] if 'turns are left' in str(m.get('content'))]
+        self.assertTrue(notes)
+        self.assertTrue(all(m['role'] == 'tool' for m in notes))
+
     async def test_the_last_turns_remind_the_actor_to_finish(self):
         turns = [turn(call('write_file', path='main.rs', content=f'fn main() {{ /* {i} */ }}\n')) for i in range(12)]
         workspace = MemoryWorkspace()
@@ -390,7 +402,7 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         job = ToolLoopJob(workspace, contract(), 'fixture-model', chat=chat, max_turns=13,
                           reviewer=lambda *a, **k: asyncio.sleep(0, (verdict(), {})))
         await job.run()
-        notes = [m['content'] for seen in chat.seen for m in seen if m['role'] == 'user' and 'turns are left' in m['content']]
+        notes = [m['content'] for seen in chat.seen for m in seen if 'turns are left' in str(m['content'])]
         self.assertTrue(any('10 turns are left' in n for n in notes))
         self.assertTrue(any('3 turns are left' in n for n in notes))
 

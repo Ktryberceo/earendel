@@ -1399,6 +1399,16 @@ class ToolLoopJob(DeveloperJob):
         return {**call, 'function': function}
 
     def host_note(self, text):
+        """A host note rides on the latest tool result, not yet sent to the model. As a user message
+        it made Qwen's renderer drop every earlier reasoning block and re-read the whole prompt (M1.15);
+        a user message is used only when the last exchange has no tool result."""
+        last = self._exchanges[-1] if self._exchanges else []
+        if last and last[-1][0].get('role') == 'tool':
+            full, elided = last[-1]
+            full['content'] = f'{full["content"]}\n[host] {text}'
+            if elided is not full:
+                elided['content'] = f'{elided["content"]}\n[host] {text}'
+            return
         message = {'role': 'user', 'content': '[host] ' + text}
         self.add_exchange([(message, message)])
 
