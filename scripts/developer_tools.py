@@ -371,6 +371,31 @@ def _size(messages):
     return len(json.dumps(messages, ensure_ascii=False).encode())
 
 
+_THINKS = {}
+
+
+async def thinking_supported(model, port=11434):
+    """Whether the model reasons (Ollama's declared capabilities); Ollama refuses think=true for a
+    model that does not (Qwen3-Coder-Next, 2026-10-24). Unknown or unreachable: True, as before."""
+    if model in _THINKS:
+        return _THINKS[model]
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection('127.0.0.1', port), 3)
+        body = json.dumps({'model': model}).encode()
+        writer.write(b'POST /api/show HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n'
+                     + f'Content-Length: {len(body)}\r\nConnection: close\r\n\r\n'.encode() + body)
+        await writer.drain()
+        raw = await asyncio.wait_for(reader.read(), 5)
+        writer.close()
+        capabilities = json.loads(raw.split(b'\r\n\r\n', 1)[1]).get('capabilities')
+    except (OSError, TimeoutError, ValueError, IndexError, AttributeError):
+        return True
+    if not isinstance(capabilities, list):
+        return True
+    _THINKS[model] = 'thinking' in capabilities
+    return _THINKS[model]
+
+
 async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schema=None, think=False,
                     num_predict=TURN_OUTPUT_TOKENS, num_ctx=32768, model_sampling=False):
     """One streamed /api/chat turn; only a complete done:true stream counts.
@@ -1385,8 +1410,10 @@ class ToolLoopJob(DeveloperJob):
                 if stopped is not None:
                     return stopped
             self.messages = self.opening()
+            thinks = await thinking_supported(self.model)
             generator = lambda model, messages, timeout: self.chat(
-                model, messages, TOOLS, timeout=timeout, think=ACTOR_THINK and not self._act_now,
+                model, messages, TOOLS, timeout=timeout,
+                think=ACTOR_THINK and not self._act_now and thinks,
                 num_predict=ACTOR_OUTPUT_TOKENS, num_ctx=ACTOR_NUM_CTX, model_sampling=True)
             no_tool_streak = 0
             for turn in range(1, self.max_turns + 1):

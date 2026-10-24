@@ -537,6 +537,25 @@ class ChatTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply['tool_calls'][0]['function']['name'], 'list_files')
         self.assertEqual((reply['done_reason'], metrics['eval_count']), ('stop', 9))
 
+    async def test_reasoning_is_asked_only_of_models_that_reason(self):
+        # Qwen3-Coder-Next (2026-10-24) does not reason; Ollama refuses think=true for such models.
+        async def capabilities(listed):
+            async def handle(reader, writer):
+                await reader.readuntil(b'\r\n\r\n')
+                body = json.dumps({'capabilities': listed}).encode()
+                writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+                             + f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
+                await writer.drain()
+                writer.close()
+            server = await asyncio.start_server(handle, '127.0.0.1', 0)
+            self.addAsyncCleanup(server.wait_closed)
+            self.addCleanup(server.close)
+            return server.sockets[0].getsockname()[1]
+        tools._THINKS.clear()
+        self.assertFalse(await tools.thinking_supported('coder', port=await capabilities(['completion', 'tools'])))
+        self.assertTrue(await tools.thinking_supported('heavy', port=await capabilities(['tools', 'thinking'])))
+        self.assertTrue(await tools.thinking_supported('unknown', port=1))     # unreachable: as before
+
     async def test_stream_error_and_incomplete_stream_fail(self):
         port = await self.serve([{'error': 'runner crashed'}])
         with self.assertRaisesRegex(ValueError, 'local_model_failed'):
