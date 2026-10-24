@@ -737,7 +737,9 @@ class ToolLoopJob(DeveloperJob):
                          'findColumn(header, word, ...) matches names by meaning ("date" also finds Data, '
                          'Timestamp, Giorno; also groups amount, name, description, category, duration); '
                          'parseDate(text)->Date|null (local time), parseTime(text)->{hour,minute,second}|null, '
-                         'parseDuration(text)->seconds|null (1:07:05, 33:42, 1h05, 45 = minutes), '
+                         'parseDuration(text)->seconds|null (1:07:05, 33:42, 1h05, 45 = minutes; two parts '
+                         'like 7:30 are minutes:seconds unless you pass parseDuration(text, \'hours\') for '
+                         'hours worked or opening times), '
                          'parseNumber(text)->number|null (decimal commas, thousands, currency; null for a time '
                          'or a date). Import it: const {loadTable, findColumn, parseDate, parseTime, '
                          'parseDuration, parseNumber} = require(\'./leggi_dati\');</helpers>')
@@ -748,7 +750,9 @@ class ToolLoopJob(DeveloperJob):
                          'find_column(header, word, ...) matches names by meaning ("date" also finds Data, '
                          'Timestamp, Giorno; also groups amount, name, description, category, duration); '
                          'parse_date(text)->datetime|None, parse_time(text)->time|None, '
-                         'parse_duration(text)->timedelta|None (1:07:05, 33:42, 1h05, 45 = minutes), '
+                         'parse_duration(text)->timedelta|None (1:07:05, 33:42, 1h05, 45 = minutes; two parts '
+                         'like 7:30 are minutes:seconds unless you pass two_parts="hours" for hours worked or '
+                         'opening times), '
                          'parse_number(text)->float|None (decimal commas, thousands, currency; None for a time '
                          'or a date). Import it: from leggi_dati import load_table, find_column, parse_date, '
                          'parse_time, parse_duration, parse_number.</helpers>')

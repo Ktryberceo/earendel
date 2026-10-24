@@ -477,6 +477,7 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('leggi_dati.py', workspace.files)
         self.assertIn('<helpers>leggi_dati.py', json.dumps(chat.seen[0]))
         self.assertIn('parse_duration', json.dumps(chat.seen[0]))
+        self.assertIn('two_parts=\\"hours\\" for hours worked', json.dumps(chat.seen[0]))  # 7:30 of work is not 7 min
         job, result, workspace, chat, _ = await self.run_job([
             turn(call('write_file', path='main.py', content='print(1)\n')),
             turn(call('finish', summary='Script.'))],
