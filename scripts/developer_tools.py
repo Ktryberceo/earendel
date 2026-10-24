@@ -37,6 +37,7 @@ TURN_OUTPUT_TOKENS = 8192
 ACTOR_THINK = True
 ACTOR_OUTPUT_TOKENS = 16384
 ACTOR_NUM_CTX = 65536
+ACTOR_THINK_BUDGET_BYTES = 16 * 1024  # ~4k tokens; p99 of real turns is 14 KB, runaways went to 60 KB (M1.15)
 KEEP_ALIVE = '30m'  # the model and its prompt cache outlive a person trying the program (M1.15)
 STREAM_LIMIT_BYTES = 48 * 1024 * 1024
 # A reasoning turn on the dense Medium model runs at ~8-10 tokens/s: ACTOR_OUTPUT_TOKENS at
@@ -400,7 +401,7 @@ async def thinking_supported(model, port=11434):
 
 
 async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schema=None, think=False,
-                    num_predict=TURN_OUTPUT_TOKENS, num_ctx=None, model_sampling=False):
+                    num_predict=TURN_OUTPUT_TOKENS, num_ctx=None, model_sampling=False, think_budget=None):
     """One streamed /api/chat turn; only a complete done:true stream counts.
 
     num_predict bounds output (thinking included): a JSON schema does not bound string
@@ -455,6 +456,8 @@ async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schem
         metrics['outputbytes'] += size
         metrics['thinkingbytes'] += len(thinking.encode())
         content.append(fragment)
+        if think_budget and metrics['thinkingbytes'] > think_budget and not calls and not ''.join(content).strip():
+            raise ValueError('thinking_budget')
         reasoning.append(thinking)
         live = LIVE.get()
         if live is not None and (thinking or fragment):
@@ -1466,7 +1469,8 @@ class ToolLoopJob(DeveloperJob):
             generator = lambda model, messages, timeout: self.chat(
                 model, messages, TOOLS, timeout=timeout,
                 think=ACTOR_THINK and not self._act_now and thinks,
-                num_predict=ACTOR_OUTPUT_TOKENS, num_ctx=ACTOR_NUM_CTX, model_sampling=True)
+                num_predict=ACTOR_OUTPUT_TOKENS, num_ctx=ACTOR_NUM_CTX, model_sampling=True,
+                think_budget=ACTOR_THINK_BUDGET_BYTES)
             no_tool_streak = 0
             for turn in range(1, self.max_turns + 1):
                 self.remaining()
@@ -1498,6 +1502,14 @@ class ToolLoopJob(DeveloperJob):
                 except ValueError as error:
                     if str(error) in ('project_context_too_large', 'host_support_changed'):
                         raise
+                    if str(error) == 'thinking_budget':
+                        # Reasoning ran past its budget before any output (M1.15: 1.6 % of turns took
+                        # 24 % of generation): act now, without reasoning, on the next turn.
+                        self.history.append({'step': turn, 'phase': 'turn', 'ok': False, 'reason': 'thinking_budget'})
+                        self._act_now = True
+                        self.host_note('Your previous turn reasoned past its budget and was stopped before any '
+                                       'tool call. Act now: make the single most useful tool call for the next step.')
+                        continue
                     self.history.append({'step': turn, 'phase': 'turn', 'ok': False, 'reason': str(error),
                                          'metrics': getattr(error, 'metrics', {}), 'context_bytes': _size(view)})
                     recent = [row for row in self.history if row.get('phase') == 'turn'][-3:]

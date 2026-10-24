@@ -366,6 +366,17 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tools.turn_limit_for(8), tools.ACTOR_TURN_LIMIT_S)
         self.assertEqual(tools.turn_limit_for(1000), tools.ACTOR_TURN_FLOOR_S)
 
+    async def test_a_turn_past_its_reasoning_budget_is_followed_by_an_act_now_turn(self):
+        def runaway(messages):
+            raise ValueError('thinking_budget')
+        job, result, workspace, chat, _ = await self.run_job([
+            runaway, turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+            turn(call('finish', summary='Empty program.'))])
+        self.assertTrue(result['ok'], result.get('reason'))
+        self.assertIs(chat.options[1]['think'], False)
+        self.assertGreater(chat.options[0]['think_budget'], 8000)
+        self.assertTrue(any(r.get('reason') == 'thinking_budget' for r in job.history))
+
     async def test_a_turn_past_its_limit_is_followed_by_an_act_now_turn(self):
         def slow(messages):
             raise TimeoutError('local_model_timeout')
@@ -614,6 +625,17 @@ class ChatTransportTests(unittest.IsolatedAsyncioTestCase):
         # A person tries the program for a while before replying: the model and its prompt cache stay
         # loaded (M1.15: Ollama's 5-minute default meant a cold start on every follow-up).
         self.assertEqual(seen[0]['keep_alive'], '30m')
+
+    async def test_reasoning_past_its_budget_is_stopped(self):
+        # M1.15: 1.6 % of turns reasoned past 8 KB and took 24 % of all generation time.
+        port = await self.serve([{'model': 'm', 'done': False, 'message': {'role': 'assistant', 'content': '',
+                                                                          'thinking': 'x' * 400}}] * 5
+                                + [{'model': 'm', 'done': True, 'done_reason': 'stop',
+                                    'message': {'role': 'assistant', 'content': ''}}])
+        with self.assertRaisesRegex(ValueError, 'thinking_budget'):
+            await chat_turn('m', [], [], timeout=5, port=port, think=True, think_budget=1000)
+        reply, _ = await chat_turn('m', [], [], timeout=5, port=port, think=True)   # no budget: as before
+        self.assertEqual(len(reply['thinking']), 2000)
 
     async def test_stream_error_and_incomplete_stream_fail(self):
         port = await self.serve([{'error': 'runner crashed'}])
