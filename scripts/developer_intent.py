@@ -240,12 +240,31 @@ _ROUTES = {}
 _ROUTES_MAX = 256
 
 
+# Project routes also survive a restart of the app: chat_agent saves kept_routes() to a private
+# file and gives them back through restore_routes(). Only text hashes and decisions are kept.
+_KEPT_FIELDS = ('route', 'runtime', 'graphical', 'desktop', 'source', 'text_sha256')
+
+
 def remember_route(text, route):
     key = hashlib.sha256((text or '').encode('utf-8')).hexdigest()
     _ROUTES.pop(key, None)
     _ROUTES[key] = route
     while len(_ROUTES) > _ROUTES_MAX:
         _ROUTES.pop(next(iter(_ROUTES)))
+
+
+def kept_routes():
+    return {key: {field: route[field] for field in _KEPT_FIELDS if field in route}
+            for key, route in _ROUTES.items()
+            if isinstance(route, dict) and route.get('route') == 'develop'
+            and not route.get('clarifies') and route.get('source') != 'clarification'}
+
+
+def restore_routes(kept):
+    for key, route in (kept.items() if isinstance(kept, dict) else []):
+        if isinstance(key, str) and re.fullmatch(r'[0-9a-f]{64}', key) and isinstance(route, dict) \
+                and route.get('route') == 'develop':
+            _ROUTES.setdefault(key, {field: route[field] for field in _KEPT_FIELDS if field in route})
 
 
 def clear_routes():

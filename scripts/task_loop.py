@@ -1912,6 +1912,9 @@ async def handle(reader, writer):
 
 async def serve():
     await asyncio.to_thread(developer_sessions.sessions().prepare)
+    routes = Path(os.environ.get('EARENDEL_PROJECTS_DIR', str(Path.home() / 'Library/Application Support/Earendel/Projects')))
+    if routes.is_dir():
+        chat_agent.load_routes(routes / '.earendel-routes.json')
     last_error = None
     server = None
     for _ in range(50):

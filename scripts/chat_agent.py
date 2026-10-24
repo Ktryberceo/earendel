@@ -21,6 +21,7 @@ kept only to flag a likely mismatch in the diagnostics.
 import hashlib
 import json
 import os
+from pathlib import Path
 import time
 import urllib.error
 import urllib.request
@@ -310,7 +311,37 @@ def route_request(body, project_mode=False, history=None, decide=None):
         route['unavailable_reason'] = reason
     body[ROUTE_KEY] = route
     developer_intent.remember_route(current, route)
+    if route['route'] == 'develop':
+        save_routes()
     return route
+
+
+# Project routes survive a restart of the app (a person tries the program and writes the
+# correction the next day). The task module names the private file at start.
+ROUTES_FILE = None
+
+
+def load_routes(path):
+    global ROUTES_FILE
+    ROUTES_FILE = Path(path)
+    try:
+        developer_intent.restore_routes(json.loads(ROUTES_FILE.read_text(encoding='utf-8'))
+                                        if not ROUTES_FILE.is_symlink() else {})
+    except (OSError, ValueError):
+        pass
+
+
+def save_routes():
+    if ROUTES_FILE is None or ROUTES_FILE.is_symlink():
+        return
+    temporary = ROUTES_FILE.with_name(ROUTES_FILE.name + '.tmp')
+    try:
+        temporary.unlink(missing_ok=True)
+        with os.fdopen(os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w', encoding='utf-8') as output:
+            json.dump(developer_intent.kept_routes(), output)
+        temporary.replace(ROUTES_FILE)
+    except OSError:
+        pass  # memory still holds the route for this run
 
 
 def project_mode_requested(headers):

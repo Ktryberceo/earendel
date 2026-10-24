@@ -277,6 +277,30 @@ class ChatAgentTests(unittest.TestCase):
         _, _, sent, _ = self.route('', project('node'), body=native, history=history)
         self.assertIn('consegnato', sent[0]['messages'][-1]['content'])
 
+    def test_project_routes_survive_a_restart_of_the_app(self):
+        # A person tries the program and writes the correction after reopening Earendel; the
+        # routes lived only in memory, so the correction started an empty project.
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / 'routes.json'
+        agent.load_routes(path)
+        self.addCleanup(setattr, agent, 'ROUTES_FILE', None)
+        original = 'Mi scrivi un programma in Node che conti i confermati per tavolo?'
+        self.route(original, project('node', task='Contare i confermati per tavolo'))
+        self.route('Come stai?', text('Bene, grazie! ' * 20))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn('confermati', path.read_text())   # hashes and decisions, never the words
+        developer.clear_routes()                            # the app quits
+        self.assertIsNone(developer.route_of({}, original))
+        agent.load_routes(path)                             # and starts again
+        self.assertEqual(developer.route_of({}, original)['runtime'], 'node')
+        self.assertIsNone(developer.route_of({}, 'Come stai?'))
+        follow = {'messages': [{'role': 'user', 'content': original}, {'role': 'assistant', 'content': 'Fatto.'},
+                               {'role': 'user', 'content': 'I conti tornano, ma voglio i numeri.'}]}
+        self.route('', project('node'), body=follow)
+        self.assertTrue(developer.developer_request(follow).get('continues'))
+
     def test_open_webui_filter_follows_the_route_in_the_body(self):
         prompt = "Vorrei creare un'app Rust per il meteo, che ne pensi come idea?"
         body, _, _, _ = self.route(prompt, text('Bella idea. ' * 30))
