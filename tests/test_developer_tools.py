@@ -556,6 +556,27 @@ class ChatTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await tools.thinking_supported('heavy', port=await capabilities(['tools', 'thinking'])))
         self.assertTrue(await tools.thinking_supported('unknown', port=1))     # unreachable: as before
 
+    async def test_every_call_of_a_job_uses_the_actors_context_size(self):
+        # 0.2.11 engine run (2026-10-24): brief, acceptance and review asked for 32k, the actor for 64k,
+        # and each switch reloaded the model (5-17 s) and lost its cached prompt.
+        seen = []
+
+        async def handle(reader, writer):
+            head = await reader.readuntil(b'\r\n\r\n')
+            length = int(next(l for l in head.split(b'\r\n') if l.lower().startswith(b'content-length')).split(b':')[1])
+            seen.append(json.loads(await reader.readexactly(length)))
+            body = json.dumps({'model': 'm', 'done': True, 'done_reason': 'stop',
+                               'message': {'role': 'assistant', 'content': '{}'}}).encode() + b'\n'
+            writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\n'
+                         + f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
+            await writer.drain()
+            writer.close()
+        server = await asyncio.start_server(handle, '127.0.0.1', 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        await chat_turn('m', [], [], timeout=5, port=server.sockets[0].getsockname()[1])
+        self.assertEqual(seen[0]['options']['num_ctx'], tools.ACTOR_NUM_CTX)
+
     async def test_stream_error_and_incomplete_stream_fail(self):
         port = await self.serve([{'error': 'runner crashed'}])
         with self.assertRaisesRegex(ValueError, 'local_model_failed'):

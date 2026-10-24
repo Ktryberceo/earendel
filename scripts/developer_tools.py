@@ -397,13 +397,15 @@ async def thinking_supported(model, port=11434):
 
 
 async def chat_turn(model, messages, tools, timeout, port=11434, *, format_schema=None, think=False,
-                    num_predict=TURN_OUTPUT_TOKENS, num_ctx=32768, model_sampling=False):
+                    num_predict=TURN_OUTPUT_TOKENS, num_ctx=None, model_sampling=False):
     """One streamed /api/chat turn; only a complete done:true stream counts.
 
     num_predict bounds output (thinking included): a JSON schema does not bound string
     length, and an unbounded generation can hold the single model slot for minutes.
     """
-    options = {'num_ctx': num_ctx, 'num_predict': num_predict}
+    # One context size for every call of a job (brief, acceptance, review, actor): a different size
+    # makes Ollama reload the model and drop its cached prompt (2026-10-24: 5-17 s per switch).
+    options = {'num_ctx': num_ctx or ACTOR_NUM_CTX, 'num_predict': num_predict}
     if not model_sampling:
         options['temperature'] = 0
     body = {'model': model, 'messages': messages, 'tools': tools, 'stream': True, 'think': think,
