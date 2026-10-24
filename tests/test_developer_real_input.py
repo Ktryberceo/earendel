@@ -235,6 +235,35 @@ class RealWorkspace(unittest.IsolatedAsyncioTestCase):
         self.assertIn('never write this path into the program', job.person_files_block())
 
 
+class TheHostRunsTheProgramAfterEachEdit(unittest.IsolatedAsyncioTestCase):
+    async def test_an_edit_returns_the_programs_new_run(self):
+        # M1.15/M1.17: 15 % of turns only re-ran the program after an edit; the host now does it at once.
+        workspace = FileWorkspace()
+        chat = Scripted([
+            turn(call('write_file', path='main.py', content='print(1)\n')),
+            turn(call('run_command', command='python3 main.py build/in/incassi.csv')),
+            turn(call('apply_edit', path='main.py', old='print(1)', new='print(2)')),
+            turn(call('finish', summary='Done.'))] + [turn()] * 3)
+
+        async def reviewer(model, messages, timeout):
+            return verdict(), {}
+        job = ToolLoopJob(workspace, contract(runtime='python'), 'm', chat=chat, reviewer=reviewer)
+        job.add_inputs([('incassi.csv', EXPORT.encode())])
+        result = await job.run()
+        edit = tool_results(chat.seen[3])[-1]
+        self.assertEqual(edit['program_after_edit']['command'], 'python3 main.py build/in/incassi.csv')
+        self.assertIn('2214,50', edit['program_after_edit']['stdout'])
+        self.assertTrue(result['ok'], result.get('reason'))    # the rerun counts as a run on the person's file
+
+    async def test_no_rerun_before_the_program_ever_ran(self):
+        workspace = FileWorkspace()
+        chat = Scripted([turn(call('write_file', path='main.py', content='print(1)\n')),
+                         turn(call('apply_edit', path='main.py', old='print(1)', new='print(2)'))] + [turn()] * 3)
+        job = ToolLoopJob(workspace, contract(runtime='python'), 'm', chat=chat, reviewer=None)
+        await job.run()
+        self.assertNotIn('program_after_edit', tool_results(chat.seen[2])[-1])
+
+
 class FollowUpKeepsThePersonsFile(unittest.IsolatedAsyncioTestCase):
     async def test_a_correction_without_a_new_attachment_reuses_the_first_file(self):
         # Founder, 2026-10-24: "il totale è sbagliato" comes without the file again; the program must

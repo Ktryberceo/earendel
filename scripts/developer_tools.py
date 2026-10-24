@@ -670,6 +670,28 @@ class ToolLoopJob(DeveloperJob):
                 'into the program.\n'
                 + '\n'.join(rows) + '\n</person_files>')
 
+    async def run_after_edit(self):
+        """After an edit the host runs the program again, as last run on the person's file (or as the
+        actor last ran it), and returns the result with the edit: 15 % of turns did only this (M1.15)."""
+        source = self._input_run or getattr(self, '_program_run', None)
+        if not source or self.remaining() < 60:
+            return None
+        argv = source['argv']
+        stdin = source['stdin'].decode() if isinstance(source.get('stdin'), bytes) else source.get('stdin')
+        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(60, self.remaining()),
+                                                  stdin=stdin.encode() if stdin is not None else None)
+        if self.cancel.is_set() or result.get('cancelled'):
+            raise asyncio.CancelledError()
+        self.note_input_run(argv, stdin)
+        root = str(getattr(self.workspace, 'root', '')).rstrip('/') + '/'
+        shown = {'command': shlex.join(argv), 'exit_code': result.get('exit_code'),
+                 'timed_out': bool(result.get('timed_out'))}
+        if result.get('stdout'):
+            shown['stdout'] = _excerpt(str(result['stdout']).replace(root, ''), 1536)
+        if result.get('stderr'):
+            shown['stderr'] = _failure_focus(str(result['stderr']).replace(root, ''))[-1200:]
+        return shown
+
     def note_input_run(self, argv, stdin):
         """Remember a run whose input was one of the person's files (an argument or the stdin)."""
         copied = self.copied_inputs()
@@ -987,6 +1009,11 @@ class ToolLoopJob(DeveloperJob):
                         'turn: list 3 to 5 different possible causes of this failure, check the likeliest '
                         'by reading the code or running the program on a small input, then change one thing. '
                         'If a test itself may be wrong, compare it with the request, not with your code.')}
+        if (name in ('write_file', 'apply_edit') and result.get('ok') and after != state
+                and self.script_only() and not self.cancel.is_set()):
+            rerun = await self.run_after_edit()
+            if rerun:
+                result = {**result, 'program_after_edit': rerun}
         if after != state:
             earlier = self._states_seen.get(after)
             if earlier is not None and earlier < turn:
@@ -1140,6 +1167,9 @@ class ToolLoopJob(DeveloperJob):
         if argv and result.get('reason') not in ('command_not_allowed', 'invalid_command', 'missing_built_program',
                                                  'command_path_outside_project', 'workspace_busy'):
             self.note_input_run(argv, stdin)
+            if (len(argv) > 1 and argv[0] in ('python3', 'python', 'node')
+                    and argv[1] in self.source_snapshot()):
+                self._program_run = {'argv': list(argv), 'stdin': stdin}
         root = str(self.workspace.root).rstrip('/') + '/'
         feedback = {'ok': bool(result.get('ok')), 'exit_code': result.get('exit_code'),
                     'timed_out': bool(result.get('timed_out'))}
