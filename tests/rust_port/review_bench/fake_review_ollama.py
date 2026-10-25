@@ -20,6 +20,7 @@ import random
 import re
 import socketserver
 import threading
+import time
 from http.server import BaseHTTPRequestHandler
 
 REAL_PORT = 11434
@@ -169,6 +170,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Connection', 'close')
         self.end_headers()
         for frame in frames:
+            # frame_delay > 0 keeps the client mid-stream for a while (callback regression).
+            time.sleep(self.server.frame_delay)
             data = (json.dumps(frame, ensure_ascii=False) + '\n').encode()
             self.wfile.write(f'{len(data):x}\r\n'.encode() + data + b'\r\n')
             self.wfile.flush()
@@ -183,11 +186,13 @@ class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 def serve(log_path):
     """Start the fake in a thread; `server.server_address[1]` is its port, `server.script.reset()`
-    clears the answer counts, `server.log_path` may be changed between runs."""
+    clears the answer counts, `server.log_path` may be changed between runs, `server.frame_delay`
+    (seconds before each streamed frame) slows the answers."""
     server = Server(('127.0.0.1', 0), Handler)
     if server.server_address[1] == REAL_PORT:
         server.server_close()
         raise SystemExit('refusing to serve on 11434 (the real Ollama port)')
     server.script, server.log_path, server.log_lock = Script(), str(log_path), threading.Lock()
+    server.frame_delay = 0
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
