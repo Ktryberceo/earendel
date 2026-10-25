@@ -14,4 +14,8 @@ earendel-sandbox = { path = "../sandbox" }
 earendel-data = { path = "../data" }
 pycompat = { path = "../pycompat" }
 serde_json.workspace = true
+# host leaves: flock, statvfs, getrusage, localtime_r, renameatx_np, fd-relative file operations.
+libc.workspace = true
 tokio = { version = "=1.54.1", features = ["rt", "time", "net", "io-util", "sync", "macros", "process", "fs"] }
+# chat_commands: no-follow dir-fd reads of out/ (libc above: CPython's monotonic clock).
+rustix.workspace = true

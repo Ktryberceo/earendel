@@ -1,8 +1,638 @@
-//! Port of `scripts/chat_agent.py` (not started).
+//! Port of `scripts/chat_agent.py`.
+//!
+//! The chat's first action is the model's: it calls a tool or it answers.
+//!
+//! No selector stands in front of the model. The model the person chose (Light, Medium or
+//! Heavy) reads the recent conversation with two tools available through Ollama tool calling:
+//!
+//! - `start_project` starts the existing developer job (tool loop, build, tests, review);
+//! - `create_file` takes the existing file-action path (one attachment in the chat).
+//!
+//! Text instead of a tool call means "answer in the chat" (a reply, an explanation, or a
+//! question back when the request is unclear); the turn then continues on the normal chat
+//! path, which also brings attachments, web search and memory. The task module asks once
+//! per turn, before anything else reads the request, and carries the result in the body as
+//! `earendel_route` so the developer runtime, the file path, the reasoning choice and the
+//! Open WebUI filter follow the same decision. A client-supplied route is discarded first.
+//!
+//! The "Progetto" button is an explicit override: only `start_project` is offered.
+//!
+//! Keyword rules (developer_intent, file_contract) decide nothing here. Their opinion is
+//! kept only to flag a likely mismatch in the diagnostics.
+//!
+//! Python's module state is explicit here: the route memo is a [`Routes`] the caller owns and
+//! `ROUTES_FILE` is passed where it is read. The model stream is a [`ModelStream`]: Ollama over
+//! HTTP in the host ([`OllamaHttp`]), a Python fake in the bridge.
 
-use serde_json::Value;
+mod http;
+pub(crate) mod support;
 
-pub fn bridge(function: &str, params: &Value, state: &Value) -> Result<Value, String> {
-    let _ = (params, state);
-    Err(format!("chat_agent.{function} is not ported"))
+use earendel_core::developer_context::pyobj;
+use earendel_core::developer_intent::{self as di, Routes};
+use earendel_core::file_contract;
+use earendel_core::py::get;
+pub use http::OllamaHttp;
+use pycompat::text;
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+pub use support::Raise;
+use support::{monotonic, py_path, py_str, truthy};
+
+/// Ollama's address: `OLLAMA_URL` (default `http://127.0.0.1:11434`) without trailing slashes.
+pub fn ollama_url() -> String {
+    std::env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into()).trim_end_matches('/').to_string()
 }
+
+pub const DEFAULT_MODEL: &str = "qwen3.5:9b";
+pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding"];
+
+/// The whole first action, model load included, must fit here; past it the turn goes to
+/// the chat path (docs/research/m1-0-routing/README.md has the measured times).
+/// `float(os.environ.get('EARENDEL_AGENT_TIMEOUT_S', '90'))`; Python fails at import on a value
+/// float() refuses, this keeps 90.
+pub fn agent_timeout_s() -> f64 {
+    std::env::var("EARENDEL_AGENT_TIMEOUT_S").ok().and_then(|v| text::strip(&v).parse::<f64>().ok()).unwrap_or(90.0)
+}
+
+/// Text longer than this without a tool call is an answer: stop and let the chat path write it.
+pub const ANSWER_CHARS: usize = 160;
+pub const OUTPUT_TOKENS: u64 = 600;
+/// Light is fast enough to reason first and gains most from it (tuning 28→32 of 33);
+/// Heavy's reasoning outruns the output cap and Medium is too slow for it.
+pub const THINK_MODELS: [&str; 1] = ["qwen3.5:9b"];
+pub const HISTORY_MESSAGES: usize = 6;
+pub const HISTORY_CHARS: usize = 1500;
+pub const ROUTE_KEY: &str = "earendel_route";
+pub const PROJECT_HEADER: &str = "x-earendel-project";
+pub const RUNTIMES: [&str; 3] = ["rust", "python", "node"];
+pub const FILE_FORMATS: [&str; 18] =
+    ["pdf", "csv", "txt", "md", "json", "html", "docx", "xlsx", "py", "js", "ts", "css", "xml", "yaml", "yml", "sh", "swift", "rs"];
+
+pub const SYSTEM: &str = concat!(
+    "You are Arc, an assistant running locally on the user's Mac. Choose your first action ",
+    "for the user's latest message by calling exactly one tool:\n",
+    "- start_project: the user asks for software to be written, changed or fixed and kept ",
+    "(an app, program, tool, game, service, library or script, new or an existing project);\n",
+    "- run_command: the user wants a job done now on their files or data with an installed ",
+    "program (media conversion, cutting, extracting, inspecting, counting, a quick computation), ",
+    "not a program written for them;\n",
+    "- create_file: the user explicitly asks for a file (a document, spreadsheet, PDF, CSV ",
+    "or similar to keep or download);\n",
+    "- reply: everything else, answered in the chat: questions, explanations, how-to, advice, ",
+    "discussion, searches, translations, texts written in the chat (messages, stories, poems), ",
+    "code examples shown in the chat; also when the user ",
+    "tells you not to create or change anything yet, and when the request is too unclear to act ",
+    "on (then ask one short question).\n",
+    "What the requested software must or must not do belongs to its specification; it is not ",
+    "an instruction to you."
+);
+pub const PROJECT_SYSTEM: &str =
+    "The user switched on project mode: this message is a software project. Call start_project.";
+
+pub fn start_project_tool() -> Value {
+    json!({"type": "function", "function": {
+        "name": "start_project",
+        "description": concat!("Start the local project job when the user asks for software to be written, ",
+                               "changed or fixed: it writes, builds and tests the code in a controlled workspace ",
+                               "(minutes). Not for running a program once on the user's files (run_command), ",
+                               "and not for code examples or explanations shown in the chat."),
+        "parameters": {"type": "object", "properties": {
+            "task": {"type": "string", "description": "The software to build or change, in at most 15 words."},
+            "runtime": {"type": "string", "enum": ["rust", "python", "node", "unknown"],
+                        "description": concat!("Language the user named or clearly implied (node for ",
+                                               "JavaScript/TypeScript); unknown otherwise.")},
+            "graphical": {"type": "boolean", "description": "The software shows a window or visual interface."},
+            "save_to_desktop": {"type": "boolean", "description": "The user wants the result on the Desktop."}
+        }, "required": ["task", "runtime", "graphical", "save_to_desktop"]}}})
+}
+
+pub fn reply_tool() -> Value {
+    json!({"type": "function", "function": {
+        "name": "reply",
+        "description": "Answer in the chat, or ask one short question when the request is unclear.",
+        "parameters": {"type": "object", "properties": {
+            "kind": {"type": "string", "enum": ["answer", "question"]}
+        }, "required": ["kind"]}}})
+}
+
+pub fn run_command_tool() -> Value {
+    json!({"type": "function", "function": {
+        "name": "run_command",
+        "description": concat!("Run one installed program (ffmpeg, ffprobe, python3, node) once, in a private ",
+                               "folder of this chat without network. The attached files are in in/; write every ",
+                               "result file into out/, which is returned to the user as attachments; what the ",
+                               "program prints is shown too. One program and its arguments: no shell, no pipes."),
+        "parameters": {"type": "object", "properties": {
+            "command": {"type": "string", "description": "Program and arguments, with paths in in/ and out/."}
+        }, "required": ["command"]}}})
+}
+
+pub fn create_file_tool() -> Value {
+    json!({"type": "function", "function": {
+        "name": "create_file",
+        "description": "Create one document or data file as a chat attachment, only when the user asks for a file.",
+        "parameters": {"type": "object", "properties": {
+            "format": {"type": "string", "description": "File extension, for example pdf, docx, xlsx, csv, md, txt, json."}
+        }, "required": ["format"]}}})
+}
+
+/// Why the first action failed: `AgentUnavailable(reason)` (a short fixed code), or an
+/// exception the Python function lets through.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentError {
+    Unavailable(String),
+    Raise(Raise),
+}
+
+impl From<Raise> for AgentError {
+    fn from(r: Raise) -> Self {
+        AgentError::Raise(r)
+    }
+}
+
+/// What reading the stream can raise, grouped by the `except` clause that catches it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StreamError {
+    /// `urllib.error.URLError`, `TimeoutError`, `OSError`, with `str(error)`.
+    Os(String),
+    /// `ValueError` (undecodable or invalid JSON line).
+    Value,
+    /// Anything else: not caught.
+    Raise(Raise),
+}
+
+/// `stream(payload, timeout)`: Ollama's chat stream, one decoded JSON chunk at a time. The
+/// caller may stop early. `start` is called once per request (the retry calls it again).
+pub trait ModelStream {
+    fn start(&mut self, payload: &Value, timeout: f64) -> Result<(), StreamError>;
+    /// The next chunk (any JSON value; a non-dict is a model error), `None` at the end.
+    fn next_chunk(&mut self) -> Result<Option<Value>, StreamError>;
+}
+
+/// `hashlib.sha256((text or '').encode('utf-8')).hexdigest()`.
+pub fn text_sha256(text: Option<&str>) -> String {
+    text::sha256_hex(text.unwrap_or("").as_bytes())
+}
+
+fn empty_action(route: &str) -> Map<String, Value> {
+    let mut out = Map::new();
+    out.insert("route".into(), json!(route));
+    out.insert("runtime".into(), Value::Null);
+    out.insert("graphical".into(), json!(false));
+    out.insert("desktop".into(), json!(false));
+    out.insert("file_format".into(), json!(""));
+    out.insert("task".into(), json!(""));
+    out
+}
+
+/// `x.get(key)` where Python would raise AttributeError on a non-dict.
+fn dict_get<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Raise> {
+    match value {
+        Value::Object(_) => Ok(get(value, key)),
+        other => Err(Raise::no_get(other)),
+    }
+}
+
+/// `value or {}` followed by `.get`: falsy values become `{}`.
+fn or_dict(value: &Value) -> Value {
+    if truthy(value) {
+        value.clone()
+    } else {
+        Value::Object(Map::new())
+    }
+}
+
+/// `_action_from_call(call)`.
+pub fn action_from_call(call: &Value) -> Result<Option<Value>, Raise> {
+    let call = or_dict(call);
+    let function = or_dict(dict_get(&call, "function")?);
+    let mut arguments = dict_get(&function, "arguments")?.clone();
+    if let Some(text) = pyobj::py_str(&arguments) {
+        arguments = pyobj::loads_units(&text.units(), &pyobj::Loads::default()).unwrap_or_else(|_| json!({}));
+    }
+    let arguments = if pyobj::is_dict(&arguments) { arguments } else { json!({}) };
+    let name = get(&function, "name");
+    let arg = |key: &str| get(&arguments, key);
+    let plain_or_empty = |key: &str| if truthy(arg(key)) { py_str(arg(key)) } else { String::new() };
+    let action = match name.as_str() {
+        Some("start_project") => {
+            let runtime = arg("runtime");
+            let mut out = empty_action("develop");
+            out.insert("runtime".into(), if runtime.as_str().is_some_and(|r| RUNTIMES.contains(&r)) { runtime.clone() } else { Value::Null });
+            out.insert("graphical".into(), json!(arg("graphical") == &json!(true)));
+            out.insert("desktop".into(), json!(arg("save_to_desktop") == &json!(true)));
+            out.insert("task".into(), json!(text::head(&plain_or_empty("task"), 300)));
+            out
+        }
+        Some("run_command") => {
+            let command = plain_or_empty("command");
+            let command = text::strip(&command);
+            if command.is_empty() {
+                return Ok(None);
+            }
+            let mut out = empty_action("command");
+            out.insert("command".into(), json!(text::head(command, 2000)));
+            out
+        }
+        Some("reply") => {
+            let mut out = empty_action("chat");
+            out.insert("reply".into(), json!(if arg("kind") == &json!("question") { "question" } else { "answer" }));
+            out
+        }
+        Some("create_file") => {
+            let lowered = text::lower(&plain_or_empty("format"));
+            let fmt = text::lstrip_chars(text::strip(&lowered), ".");
+            let mut out = empty_action("file");
+            out.insert("file_format".into(), json!(if FILE_FORMATS.contains(&fmt) { fmt } else { "" }));
+            out
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(Value::Object(action)))
+}
+
+/// Thinking before the first action, where the model is fast enough to afford it.
+pub fn think_for(model: &Value) -> bool {
+    model.as_str().is_some_and(|m| THINK_MODELS.contains(&m))
+}
+
+/// The model's first action for this conversation. Errors with `AgentUnavailable`.
+///
+/// Reasoning that fills the whole output cap gets one retry without it: Light then chose in
+/// 3-4 s where it had reasoned for 15-30 s and given nothing (0.2.14 native round, 2026-10-24).
+pub fn first_action(
+    messages: &Value,
+    model: &Value,
+    project_mode: bool,
+    timeout: f64,
+    stream: &mut dyn ModelStream,
+) -> Result<Value, AgentError> {
+    let started = monotonic();
+    let left = match first_action_once(messages, model, project_mode, timeout, stream, &json!(think_for(model))) {
+        Err(AgentError::Unavailable(reason)) => {
+            let left = timeout - (monotonic() - started);
+            if reason != "truncated" || !think_for(model) || left <= 0.0 {
+                return Err(AgentError::Unavailable(reason));
+            }
+            left
+        }
+        other => return other,
+    };
+    first_action_once(messages, model, project_mode, left, stream, &json!(false))
+}
+
+/// The request body of one attempt (`payload` in `_first_action`).
+pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Value) -> Result<Value, Raise> {
+    let Value::Array(messages) = messages else {
+        return Err(Raise::new("TypeError", format!("can only concatenate list (not \"{}\") to list", pyobj::type_name(messages))));
+    };
+    let system = if project_mode { format!("{SYSTEM}\n{PROJECT_SYSTEM}") } else { SYSTEM.to_string() };
+    let tools = if project_mode {
+        vec![start_project_tool()]
+    } else {
+        vec![start_project_tool(), create_file_tool(), run_command_tool(), reply_tool()]
+    };
+    let mut all = vec![json!({"role": "system", "content": system})];
+    all.extend(messages.iter().cloned());
+    // Ollama emits a tool call only once it is complete: the cap must leave room
+    // for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
+    Ok(json!({"model": model, "stream": true, "think": think,
+              "options": {"temperature": 0, "num_predict": OUTPUT_TOKENS},
+              "tools": tools, "messages": all}))
+}
+
+fn stream_error(error: StreamError) -> AgentError {
+    match error {
+        StreamError::Os(text) => AgentError::Unavailable(if text.contains("timed out") { "timeout" } else { "unreachable" }.into()),
+        StreamError::Value => AgentError::Unavailable("invalid_response".into()),
+        StreamError::Raise(r) => AgentError::Raise(r),
+    }
+}
+
+/// `_first_action`.
+pub fn first_action_once(
+    messages: &Value,
+    model: &Value,
+    project_mode: bool,
+    timeout: f64,
+    stream: &mut dyn ModelStream,
+    think: &Value,
+) -> Result<Value, AgentError> {
+    let payload = payload(messages, model, project_mode, think)?;
+    let deadline = monotonic() + timeout;
+    let mut text_so_far = String::new();
+    stream.start(&payload, timeout).map_err(stream_error)?;
+    loop {
+        let chunk = match stream.next_chunk().map_err(stream_error)? {
+            Some(chunk) => chunk,
+            None => break,
+        };
+        if !pyobj::is_dict(&chunk) || truthy(get(&chunk, "error")) {
+            return Err(AgentError::Unavailable("model_error".into()));
+        }
+        let message = or_dict(get(&chunk, "message"));
+        let calls = dict_get(&message, "tool_calls")?;
+        let calls: Vec<Value> = match calls {
+            _ if !truthy(calls) => Vec::new(),
+            Value::Array(items) => items.clone(),
+            // A str iterates its characters, a dict its keys: each is a str, whose .get fails.
+            Value::String(s) => s.chars().map(|c| Value::String(c.to_string())).collect(),
+            Value::Object(map) => map.keys().map(|k| Value::String(k.clone())).collect(),
+            other => return Err(Raise::new("TypeError", format!("'{}' object is not iterable", pyobj::type_name(other))).into()),
+        };
+        for call in &calls {
+            if let Some(action) = action_from_call(call)? {
+                return Ok(action);
+            }
+        }
+        let content = dict_get(&message, "content")?;
+        if truthy(content) {
+            match content.as_str() {
+                Some(piece) => text_so_far.push_str(piece),
+                None => {
+                    return Err(Raise::new(
+                        "TypeError",
+                        format!("can only concatenate str (not \"{}\") to str", pyobj::type_name(content)),
+                    )
+                    .into())
+                }
+            }
+        }
+        let stripped_empty = text::strip(&text_so_far).is_empty();
+        if truthy(get(&chunk, "done")) && stripped_empty && get(&chunk, "done_reason") == &json!("length") {
+            return Err(AgentError::Unavailable("truncated".into()));
+        }
+        if text::len(text::strip(&text_so_far)) >= ANSWER_CHARS || truthy(get(&chunk, "done")) {
+            break;
+        }
+        if monotonic() > deadline {
+            return Err(AgentError::Unavailable("timeout".into()));
+        }
+    }
+    if text::strip(&text_so_far).is_empty() {
+        return Err(AgentError::Unavailable("empty".into()));
+    }
+    Ok(Value::Object(empty_action("chat")))
+}
+
+/// What the old keyword rules would have chosen; logged, never obeyed.
+pub fn keyword_opinion(body: &Value, routes: &Routes) -> Result<&'static str, Raise> {
+    let Value::Object(map) = body else {
+        return Err(Raise::new("AttributeError", format!("'{}' object has no attribute 'items'", pyobj::type_name(body))));
+    };
+    let mut plain = map.clone();
+    plain.shift_remove(ROUTE_KEY);
+    let plain = Value::Object(plain);
+    if di::developer_request(&plain, false, routes).is_some() {
+        return Ok("develop");
+    }
+    let contract = file_contract::requested_file_with(&plain, false, routes);
+    Ok(match contract {
+        Some(c) if truthy(&c) && !truthy(get(&c, "skill_id")) => "file",
+        _ => "chat",
+    })
+}
+
+/// The dict messages of `body.get('messages') or []` (iteration of a str or dict yields no
+/// dicts; a number cannot be iterated).
+fn body_messages(body: &Value) -> Result<Vec<Value>, Raise> {
+    let messages = get(body, "messages");
+    match messages {
+        _ if !truthy(messages) => Ok(Vec::new()),
+        Value::Array(items) => Ok(items.iter().filter(|m| pyobj::is_dict(m)).cloned().collect()),
+        Value::String(_) | Value::Object(_) => Ok(Vec::new()),
+        other => Err(Raise::new("TypeError", format!("'{}' object is not iterable", pyobj::type_name(other)))),
+    }
+}
+
+fn iterate(history: &Value) -> Result<Vec<Value>, Raise> {
+    match history {
+        Value::Array(items) => Ok(items.clone()),
+        Value::String(s) => Ok(s.chars().map(|c| Value::String(c.to_string())).collect()),
+        Value::Object(map) => Ok(map.keys().map(|k| Value::String(k.clone())).collect()),
+        other => Err(Raise::new("TypeError", format!("'{}' object is not iterable", pyobj::type_name(other)))),
+    }
+}
+
+/// Recent turns, oldest first, ending with the current user message (bounded).
+pub fn conversation(body: &Value, history: Option<&Value>, routes: &Routes) -> Result<Value, Raise> {
+    let current = di::current(body);
+    let history: Vec<Value> = match history {
+        None => body_messages(body)?,
+        Some(h) => iterate(h)?,
+    };
+    let mut turns: Vec<Value> = Vec::new();
+    for message in &history {
+        let role = dict_get(message, "role")?;
+        let Some(role) = role.as_str().filter(|r| *r == "user" || *r == "assistant") else { continue };
+        let content = di::text(dict_get(message, "content")?);
+        if !text::strip(&content).is_empty() {
+            turns.push(json!({"role": role, "content": text::head(&content, HISTORY_CHARS)}));
+        }
+    }
+    if turns.last().is_some_and(|t| t["role"] == "user" && t["content"].as_str() == Some(text::head(&current, HISTORY_CHARS))) {
+        turns.pop();
+    }
+    let mut parts = vec![current.clone()];
+    for note in [project_note(body, &current, Some(&Value::Array(history.clone())), routes)?, crate::chat_commands::attachment_note(body)?] {
+        if !note.is_empty() {
+            parts.push(note);
+        }
+    }
+    let start = turns.len().saturating_sub(HISTORY_MESSAGES);
+    let mut out: Vec<Value> = turns[start..].to_vec();
+    out.push(json!({"role": "user", "content": parts.join("\n\n")}));
+    Ok(Value::Array(out))
+}
+
+/// Tell the model when its previous turn in this chat started a project. Without it Light read a
+/// correction of a delivered script as "I have not written it yet" and rewrote the script inside
+/// run_command until it ran out of tokens (0.2.13 native round, 2026-10-24). The native app sends
+/// only the current message: its earlier turns are the saved history.
+pub fn project_note(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<String, Raise> {
+    let mut priors = di::branch_users(body, current);
+    if priors.is_empty() {
+        let history = match history {
+            Some(h) if truthy(h) => iterate(h)?,
+            _ => Vec::new(),
+        };
+        priors = history
+            .iter()
+            .filter(|m| pyobj::is_dict(m) && get(m, "role") == &json!("user"))
+            .map(|m| di::text(get(m, "content")))
+            .collect();
+    }
+    let empty = json!({});
+    for prior in priors.iter().rev() {
+        let Some(route) = di::route_of(&empty, Some(prior), routes) else { continue };
+        let route = route.value;
+        if get(&route, "route") != &json!("develop") {
+            return Ok(String::new());
+        }
+        let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
+        // Naming start_project here made Light deliberate past its output cap on plain questions.
+        return Ok(format!("[Il progetto {runtime} di questa chat è già scritto, verificato e consegnato.]"));
+    }
+    Ok(String::new())
+}
+
+/// Which model takes the first action for each chat model. Heavy (a coding model) started
+/// projects or files for vague, read-only and writing requests (93-96 %), with or without
+/// thinking; Light thinking first chose right on all 157 measured requests. Heavy still
+/// writes the answer and does the project work. docs/research/m1-0-routing/README.md.
+pub const AGENT_MODELS: [(&str, &str); 1] = [("qwen3.6:35b-coding", "qwen3.5:9b")];
+
+pub fn chat_model(body: &Value) -> &str {
+    match get(body, "model").as_str() {
+        Some(model) if CHAT_MODELS.contains(&model) => model,
+        _ => DEFAULT_MODEL,
+    }
+}
+
+pub fn agent_model(body: &Value) -> &str {
+    let model = chat_model(body);
+    AGENT_MODELS.iter().find(|(chat, _)| *chat == model).map(|(_, agent)| *agent).unwrap_or(model)
+}
+
+/// What `route_request` did to its caller's state, also when it raised.
+#[derive(Debug, Default)]
+pub struct RouteOutcome {
+    pub route: Option<Value>,
+}
+
+/// Ask once; store the action in body[ROUTE_KEY] and remember it by text.
+///
+/// `decide(messages, project_mode)` replaces the model call (tests); `None` asks the model of
+/// [`agent_model`] through `stream` (`OllamaHttp` in the host).
+pub fn route_request(
+    body: &mut Value,
+    project_mode: bool,
+    history: Option<&Value>,
+    decide: Option<&mut dyn FnMut(Value, bool) -> Result<Value, AgentError>>,
+    routes: &mut Routes,
+    routes_file: Option<&Path>,
+    stream: &mut dyn ModelStream,
+) -> Result<Option<Value>, Raise> {
+    let Value::Object(map) = body else { return Ok(None) };
+    map.shift_remove(ROUTE_KEY);
+    let current = di::current(body);
+    // Test runs (scripts/check.sh) set this so no test reaches a live model.
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") && decide.is_none() {
+        return Ok(None);
+    }
+    if di::normalize_developer_intent(&Value::String(current.clone())).is_empty() {
+        return Ok(None);
+    }
+    let model = agent_model(body).to_string();
+    let started = monotonic();
+    let mut reason = String::new();
+    let messages = conversation(body, history, routes)?;
+    let decided = match decide {
+        Some(decide) => decide(messages, project_mode),
+        None => first_action(&messages, &json!(model), project_mode, agent_timeout_s(), stream),
+    };
+    let (mut action, source) = match decided {
+        Ok(action) => (action, if project_mode { "project" } else { "model" }),
+        Err(AgentError::Unavailable(why)) => {
+            reason = why;
+            // The model gave no action in time. Project mode still means a project; anything
+            // else continues as chat, where the person sees the answer or the failure.
+            (Value::Object(empty_action(if project_mode { "develop" } else { "chat" })), if project_mode { "project_unavailable" } else { "unavailable" })
+        }
+        Err(AgentError::Raise(r)) => return Err(r),
+    };
+    let not_mapping = |v: &Value| Raise::new("TypeError", format!("'{}' object is not a mapping", pyobj::type_name(v)));
+    if project_mode {
+        let Value::Object(map) = &mut action else { return Err(not_mapping(&action)) };
+        map.insert("route".into(), json!("develop"));
+    }
+    let Value::Object(mut route) = action.clone() else { return Err(not_mapping(&action)) };
+    route.insert("source".into(), json!(source));
+    route.insert("model".into(), json!(model));
+    route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
+    route.insert("elapsed_ms".into(), json!(((monotonic() - started) * 1000.0) as i64));
+    route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
+    if !reason.is_empty() {
+        route.insert("unavailable_reason".into(), json!(reason));
+    }
+    let route = Value::Object(route);
+    if let Value::Object(map) = body {
+        map.insert(ROUTE_KEY.into(), route.clone());
+    }
+    routes.remember(&current, route.clone());
+    match route.get("route") {
+        None => return Err(Raise::key("route")),
+        Some(r) if r == "develop" => save_routes(routes, routes_file)?,
+        Some(_) => {}
+    }
+    Ok(Some(route))
+}
+
+/// `Path.is_symlink()`: errors other than "not there" propagate (EACCES).
+fn is_symlink(path: &Path) -> Result<bool, std::io::Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(info) => Ok(info.file_type().is_symlink()),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT) | Some(libc::ENOTDIR) | Some(libc::EBADF) | Some(libc::ELOOP)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Project routes survive a restart of the app (a person tries the program and writes the
+/// correction the next day). The task module names the private file at start
+/// (`Projects/.earendel-routes.json`). Returns the path as `ROUTES_FILE` holds it.
+pub fn load_routes(path: &str, routes: &mut Routes) -> PathBuf {
+    let file = PathBuf::from(py_path(path));
+    let saved = (|| -> Option<Value> {
+        if is_symlink(&file).ok()? {
+            return Some(json!({}));
+        }
+        let raw = std::fs::read(&file).ok()?;
+        let text = std::str::from_utf8(&raw).ok()?;
+        // read_text: universal newlines.
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let units: Vec<u32> = text.chars().map(|c| c as u32).collect();
+        pyobj::loads_units(&units, &pyobj::Loads::default()).ok()
+    })();
+    if let Some(saved) = saved {
+        routes.restore(&saved);
+    }
+    file
+}
+
+/// Write the kept project routes next to `ROUTES_FILE` and move them over it.
+pub fn save_routes(routes: &Routes, routes_file: Option<&Path>) -> Result<(), Raise> {
+    let Some(file) = routes_file else { return Ok(()) };
+    if is_symlink(file).map_err(|e| Raise::new("OSError", e.to_string()))? {
+        return Ok(());
+    }
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let temporary = file.with_file_name(format!("{name}.tmp"));
+    let _ = (|| -> std::io::Result<()> {
+        match std::fs::remove_file(&temporary) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
+        output.write_all(pycompat::json::dumps(&routes.kept()).as_bytes())?;
+        drop(output);
+        std::fs::rename(&temporary, file)
+    })(); // memory still holds the route for this run
+    Ok(())
+}
+
+pub fn project_mode_requested(headers: &Value) -> Result<bool, Raise> {
+    let headers = or_dict(headers);
+    let value = dict_get(&headers, PROJECT_HEADER)?;
+    let value = if value.is_null() && !headers.as_object().is_some_and(|h| h.contains_key(PROJECT_HEADER)) { json!("") } else { value.clone() };
+    Ok(text::strip(&py_str(&value)) == "1")
+}
+
+// ---- bridge (test tooling) -------------------------------------------------------------------
+
+mod bridge_impl;
+pub use bridge_impl::bridge;
+
+#[cfg(test)]
+mod tests;

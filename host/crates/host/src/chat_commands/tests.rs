@@ -1,0 +1,268 @@
+//! Rust tests for chat_commands: names, replies, the strict `out/` reading on hostile trees,
+//! upload's multipart bytes and a whole command turn through in-memory trait fakes.
+
+use super::*;
+use std::cell::RefCell;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("chat-commands-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::canonicalize(&dir).unwrap()
+}
+
+#[test]
+fn chat_commands_attachments_get_plain_unique_names_in_order() {
+    let body = json!({"files": [{"type": "file", "id": "a", "name": "Vacanze 2026.MOV"},
+                                {"type": "file", "file": {"id": "b", "filename": "../../etc/passwd"}},
+                                {"type": "file", "id": "c", "name": "Vacanze 2026.MOV"},
+                                {"type": "file", "id": "a", "name": "dup"}],
+                      "user_message": {"files": [{"type": "image", "url": "data:image/png;base64,iVBORw0KGgo="}]}});
+    let names: Vec<Value> = attachments(&body).unwrap().iter().map(|f| f["sandbox_name"].clone()).collect();
+    assert_eq!(names, vec![json!("Vacanze_2026.MOV"), json!("passwd"), json!("Vacanze_2026-2.MOV"), json!("immagine4.png")]);
+    assert_eq!(attachment_note(&body).unwrap().matches("in/").count(), 4);
+    assert_eq!(attachment_note(&json!({})).unwrap(), "");
+    assert!(!attachment_note(&body).unwrap().contains("run_command"));
+    assert_eq!(safe_name(&json!(".hidden"), &[]), "hidden");
+    assert_eq!(safe_name(&json!("a\"b\r\nX-Evil: 1.txt"), &[]), "a_b_X-Evil_1.txt");
+}
+
+#[test]
+fn chat_commands_reply_is_written_from_facts() {
+    let ok = describe("ffprobe -v error in/a.mp4", &json!({"ok": true, "exit_code": 0, "stdout": "7.400000\n"}), &[], 0.4).unwrap();
+    assert!(ok.contains("uscita 0") && ok.contains("7.400000") && ok.contains("Non ha creato file"));
+    let made = describe("ffmpeg -i in/a.mov out/a.mp4", &json!({"ok": true, "exit_code": 0}), &[json!({"name": "a.mp4", "size": 2_500_000})], 3.0).unwrap();
+    assert!(made.contains("a.mp4 (2,4 MB)"));
+    let failed = describe("ffmpeg -i in/x out/y", &json!({"ok": false, "exit_code": 1, "stderr": "No such file"}), &[], 1.0).unwrap();
+    assert!(failed.contains("non è riuscito (uscita 1") && failed.contains("No such file"));
+    assert!(describe("bash -c id", &json!({"ok": false, "reason": "command_not_allowed"}), &[], 0.0).unwrap().contains("rustc"));
+    assert!(describe("ffmpeg", &json!({"ok": false, "reason": "missing_ffmpeg"}), &[], 0.0).unwrap().contains("ffmpeg non è installato"));
+    assert_eq!(size_text(1023.0), "1023 B");
+    assert_eq!(size_text(1024.0 * 1024.0 * 1024.0 * 5.0), "5,0 GB");
+}
+
+/// test_symlinks_and_hard_links_left_by_a_command_are_not_published_or_followed,
+/// test_fifos_are_skipped_and_the_total_output_is_capped and
+/// test_output_names_are_made_safe_for_headers_and_replies, on the Rust reader alone.
+#[test]
+fn chat_commands_out_is_read_without_following_links() {
+    let base = scratch("out");
+    let secret = base.join("secret.txt");
+    std::fs::write(&secret, "private").unwrap();
+    let out = base.join("build/out");
+    std::fs::create_dir_all(&out).unwrap();
+    symlink(&secret, out.join("link.txt")).unwrap();
+    std::fs::hard_link(&secret, out.join("hard.txt")).unwrap();
+    std::fs::write(out.join("ok.txt"), "fine").unwrap();
+    assert!(std::process::Command::new("/usr/bin/mkfifo").arg(out.join("a-fifo")).status().unwrap().success());
+    std::fs::write(out.join("a\"b\r\nX-Evil: 1.txt"), "x").unwrap();
+    let found = read_outputs(&out, Limits::default()).unwrap();
+    assert_eq!(found, vec![("a_b_X-Evil_1.txt".to_string(), b"x".to_vec()), ("ok.txt".to_string(), b"fine".to_vec())]);
+    for name in ["b.bin", "c.bin", "d.bin"] {
+        std::fs::write(out.join(name), vec![b'x'; 400]).unwrap();
+    }
+    std::fs::remove_file(out.join("ok.txt")).unwrap();
+    std::fs::remove_file(out.join("a\"b\r\nX-Evil: 1.txt")).unwrap();
+    let capped = read_outputs(&out, Limits { max_total: 1000, ..Limits::default() }).unwrap();
+    assert_eq!(capped.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["b.bin", "c.bin"]);
+    std::fs::remove_dir_all(&out).unwrap();
+    symlink(&base, &out).unwrap(); // out/ itself replaced by a link
+    assert!(read_outputs(&out, Limits::default()).unwrap().is_empty());
+    std::fs::remove_file(&out).unwrap();
+    std::fs::write(&out, "a file").unwrap();
+    assert!(read_outputs(&out, Limits::default()).unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "private");
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// A workspace that only has a root (reset and inputs need nothing else).
+struct Rooted(PathBuf);
+
+impl CommandWorkspace for Rooted {
+    type Cancel = ();
+    fn root(&self) -> Result<PathBuf, ChatError> {
+        Ok(self.0.clone())
+    }
+    fn run_command(&self, argv: &[String], _: Option<&()>, _: f64, cwd: &str, _: u64) -> Result<Value, ChatError> {
+        // Writes what an allowlisted program would leave in out/.
+        std::fs::write(self.0.join(cwd).join("out").join("result.txt"), argv.join(" ")).map_err(|e| ChatError::Os(e.to_string()))?;
+        Ok(json!({"ok": true, "exit_code": 0, "stdout": "done\n", "stderr": ""}))
+    }
+}
+
+fn open_rooted(root: &str) -> Result<Rooted, ChatError> {
+    let root = PathBuf::from(root);
+    std::fs::create_dir_all(root.join("build")).unwrap();
+    Ok(Rooted(root))
+}
+
+#[test]
+fn chat_commands_reset_removes_replaced_folders_without_following_them() {
+    let base = scratch("reset");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let sandbox = ChatSandbox::open(base.join("chat").to_str().unwrap(), open_rooted).unwrap();
+    std::fs::remove_dir_all(&sandbox.inputs).unwrap();
+    symlink(&outside, &sandbox.inputs).unwrap();
+    sandbox.reset().unwrap();
+    assert!(!std::fs::symlink_metadata(&sandbox.inputs).unwrap().file_type().is_symlink());
+    sandbox.add_input("x.txt", b"data").unwrap();
+    assert!(!outside.join("x.txt").exists());
+    assert_eq!(sandbox.add_input("../x", b"").unwrap_err(), ChatError::Value("unsafe_input_name".into()));
+    let (result, outputs) = sandbox.run("python3 -c 'print(1)'", None, 600.0, Limits::default()).unwrap();
+    assert_eq!(result["ok"], json!(true));
+    assert_eq!(outputs, vec![("result.txt".to_string(), b"python3 -c print(1)".to_vec())]);
+    let (invalid, none) = sandbox.run("python3 'open", None, 600.0, Limits::default()).unwrap();
+    assert_eq!((invalid["reason"].clone(), none.len()), (json!("invalid_command"), 0));
+    assert!(matches!(ChatSandbox::open(sandbox.inputs.join("x.txt").join("y").to_str().unwrap(), open_rooted), Err(ChatError::Os(_))));
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+// --- a command turn through in-memory fakes ----------------------------------------------------
+
+#[derive(Default)]
+struct FakeTurn {
+    fields: RefCell<Map<String, Value>>,
+}
+
+struct NoTrace;
+
+impl Trace for NoTrace {
+    fn emit(&self, _: &str, _: Map<String, Value>) -> Result<(), ChatError> {
+        Ok(())
+    }
+    fn finish(&self, _: &str) -> Result<(), ChatError> {
+        Ok(())
+    }
+}
+
+impl Turn for FakeTurn {
+    type Event = ();
+    type Trace = NoTrace;
+    fn get(&self, key: &str) -> Result<Value, ChatError> {
+        Ok(self.fields.borrow().get(key).cloned().unwrap_or(Value::Null))
+    }
+    fn item(&self, key: &str) -> Result<Value, ChatError> {
+        self.fields.borrow().get(key).cloned().ok_or_else(|| Raise::key(key).into())
+    }
+    fn update(&self, fields: Map<String, Value>) -> Result<(), ChatError> {
+        self.fields.borrow_mut().extend(fields);
+        Ok(())
+    }
+    fn cancel_event(&self) -> Result<(), ChatError> {
+        Ok(())
+    }
+    fn trace(&self) -> Result<Option<NoTrace>, ChatError> {
+        Ok(Some(NoTrace))
+    }
+    fn set_cancel_event(&self) -> Result<(), ChatError> {
+        Ok(())
+    }
+    fn cancel_task(&self) -> Result<(), ChatError> {
+        Ok(())
+    }
+}
+
+/// (method, path, body) of one exchange.
+type Exchange = (String, String, Option<Vec<u8>>);
+
+#[derive(Default)]
+struct FakeLoop {
+    files: RefCell<Vec<Vec<u8>>>,
+    calls: RefCell<Vec<Exchange>>,
+    declared: RefCell<Vec<(String, Vec<Value>)>>,
+}
+
+impl TaskLoop for FakeLoop {
+    type Turn = FakeTurn;
+    type Writer = ();
+    type Reply = (u16, String);
+    fn auth_from(&self, _: &Value) -> Result<Value, ChatError> {
+        Ok(json!({"authorization": "Bearer t"}))
+    }
+    fn reply(&self, status: u16, body: &str) -> Result<(u16, String), ChatError> {
+        Ok((status, body.to_string()))
+    }
+    fn send(&self, _: &(), _: (u16, String)) -> Result<(), ChatError> {
+        Ok(())
+    }
+    fn exchange(&self, method: &str, path: &str, _: &Value, body: Option<&[u8]>, _: Option<f64>) -> Result<Response, ChatError> {
+        self.calls.borrow_mut().push((method.into(), path.into(), body.map(<[u8]>::to_vec)));
+        if path.starts_with("/api/v1/files/?") {
+            let body = body.unwrap();
+            let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+            self.files.borrow_mut().push(body[start..end].to_vec());
+            return Ok(Response { status: json!(200), body: Body::Bytes(format!("{{\"id\": \"file-{}\"}}", self.files.borrow().len() - 1).into_bytes()) });
+        }
+        if let Some(rest) = path.strip_prefix("/api/v1/files/file-") {
+            let index: usize = rest.trim_end_matches("/content").parse().unwrap();
+            return Ok(Response { status: json!(200), body: Body::Bytes(self.files.borrow()[index].clone()) });
+        }
+        if path == "/api/v1/files/upload-in/content" {
+            return Ok(Response { status: json!(200), body: Body::Bytes(b"a,b\n1,2\n".to_vec()) });
+        }
+        Ok(Response { status: json!(200), body: Body::Bytes(b"{}".to_vec()) })
+    }
+    fn begin_turn(&self, _: &str, _: &Value, _: &Value) -> Result<(bool, Option<FakeTurn>), ChatError> {
+        Ok((true, Some(FakeTurn::default())))
+    }
+    fn active_pop(&self, _: &str) -> Result<(), ChatError> {
+        Ok(())
+    }
+    fn declare_message(&self, _: &Value, _: &Value, _: &Value, text: &str, files: &[Value]) -> Result<bool, ChatError> {
+        self.declared.borrow_mut().push((text.to_string(), files.to_vec()));
+        Ok(true)
+    }
+    fn remember(&self, _: &FakeTurn) -> Result<(), ChatError> {
+        Ok(())
+    }
+    fn start_turn(&self, turn: &FakeTurn, fields: Map<String, Value>, _: &str, _: &Value) -> Result<(), ChatError> {
+        turn.update(fields)
+    }
+    fn spawn_turn(&self, _: &FakeTurn, _: &str, _: &Value, _: &str, _: &str) -> Result<(), ChatError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn chat_commands_command_turn_publishes_verified_files_and_a_factual_reply() {
+    let base = scratch("turn");
+    let lp = FakeLoop::default();
+    let turn = FakeTurn::default();
+    turn.update(fields(vec![("chat_id", json!("chat-1")), ("message_id", json!("reply-1")), ("auth", json!({"authorization": "Bearer t"}))])).unwrap();
+    let body = json!({"user_message": {"files": [{"type": "file", "id": "upload-in", "name": "dati.csv"}]}});
+    let open = |root: &str| open_rooted(root);
+    run_turn(&lp, &turn, &body, "python3 count.py", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    let (text, files) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(text.contains("uscita 0") && text.contains("result.txt"));
+    assert_eq!(files[0]["sha256"], json!(text::sha256_hex(b"python3 count.py")));
+    assert_eq!(turn.get("outcome").unwrap(), json!("risposta"));
+    let sandbox = base.join(&text::sha256_hex(b"chat-1")[..24]).join("build/in/dati.csv");
+    assert_eq!(std::fs::read(sandbox).unwrap(), b"a,b\n1,2\n");
+    // Cancelled before the run: the cancel reply, nothing published.
+    let lp = FakeLoop::default();
+    run_turn(&lp, &turn, &body, "python3 count.py", base.to_str().unwrap(), &open, Limits::default(), &|| true).unwrap();
+    assert_eq!(lp.declared.borrow().last().unwrap(), &(CANCELLED.to_string(), vec![]));
+    assert_eq!(turn.get("outcome").unwrap(), json!("annullata"));
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn chat_commands_upload_refuses_unsafe_names_and_pins_the_multipart_bytes() {
+    let lp = FakeLoop::default();
+    let turn = FakeTurn::default();
+    turn.update(fields(vec![("auth", json!({}))])).unwrap();
+    assert_eq!(upload(&lp, &turn, "bad\"name.txt", b"x", None).unwrap_err(), ChatError::Value("unsafe_output_name".into()));
+    assert!(lp.calls.borrow().is_empty());
+    let card = upload(&lp, &turn, "a.txt", b"hi", Some("earendel-0")).unwrap();
+    assert_eq!(card["content_type"], "text/plain");
+    assert_eq!(
+        lp.calls.borrow()[0].2.as_deref().unwrap(),
+        &b"--earendel-0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nhi\r\n--earendel-0--\r\n"[..]
+    );
+    assert_eq!(quote("file/0 ü"), "file%2F0%20%C3%BC");
+    let _ = Path::new("/");
+}
