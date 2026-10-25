@@ -907,12 +907,13 @@ test('detached child',()=>{
         # must not keep running or hold the output pipes.
         started = time.monotonic()
         result = await self.workspace.run_shell(
-            'python3 -c "import subprocess; subprocess.Popen([\'sleep\', \'60\'], start_new_session=True)"; echo done',
+            'python3 -c "import subprocess; subprocess.Popen([\'sleep\', \'61.4173\'], start_new_session=True)"; echo done',
             timeout=30)
         self.assertLess(time.monotonic() - started, 20)
         self.assertEqual(result['stdout'].strip(), 'done', result)
-        listing = subprocess.run(['/bin/ps', '-axo', 'pid,command'], capture_output=True, text=True).stdout
-        self.assertNotIn('sleep 60', listing)
+        # Only this test's own sleeper: another program on the Mac may loop on `sleep 60` (2026-10-25).
+        listing = subprocess.run(['/bin/ps', '-axo', 'command'], capture_output=True, text=True).stdout
+        self.assertNotIn('sleep 61.4173', [line.strip() for line in listing.splitlines()])
 
     async def test_tests_may_call_ffmpeg_as_a_child(self):
         if not (self.workspace._tools['ffmpeg'] and self.workspace._tools['ffprobe']):
