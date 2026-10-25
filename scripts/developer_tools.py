@@ -163,11 +163,13 @@ REAL_INPUT_REQUIRED_NOTE = ('Before finish, run the current program on at least 
 # an edit changed in it. A correction must not lose lines the person did not ask to change.
 PREVIOUS_OUTPUT_CHARS = 8000
 CHANGE_LINES = 15
-OUTPUT_CHANGED_NOTE = ('These lines the program printed on the person\'s file before this turn are gone (removed), '
-                       'and these are new (added). The person asked only for the change in their reply: every '
-                       'removed line they did not ask to change must come back with the same meaning. '
-                       'Fix the program, or call finish again if each removal is '
-                       'what they asked for.')
+CHANGE_WORDS = 40
+OUTPUT_CHANGED_NOTE = ('Compared with what the program printed on the person\'s file before this turn: the words '
+                       'and values in "gone" no longer appear anywhere in its output, those in "new" did not '
+                       'appear before (removed/added are whole lines). A new layout may rewrite every line, '
+                       'but content the person did not ask to drop must still be shown, with the same meaning '
+                       'and under the same label. Check each gone and new value against their reply; fix the '
+                       'program, or call finish again if every one of them is what they asked for.')
 REAL_INPUT_NOTE = ('The host ran your program on the person\'s own file, as you last ran it. It must work on that '
                    'file as it is and print its result: fix how the program reads it. The file stays in '
                    'build/in/ for run_command.')
@@ -726,7 +728,17 @@ class ToolLoopJob(DeveloperJob):
                 removed.remove(line)
             else:
                 added.append(line)
-        return {'removed': removed[:CHANGE_LINES], 'added': added[:CHANGE_LINES]}
+        # Words and values, in their first order: a requested change of format rewrites every line, so
+        # lines alone cannot tell a new layout from lost content (0.2.19: the confirmed names vanished).
+        def words(text):
+            seen = {}
+            for word in re.findall(r"[^\W_]+", str(text or '')):
+                seen.setdefault(word.lower(), word)
+            return seen
+        earlier, now = words(self._previous_output), words(printed)
+        return {'removed': removed[:CHANGE_LINES], 'added': added[:CHANGE_LINES],
+                'gone': [word for key, word in earlier.items() if key not in now][:CHANGE_WORDS],
+                'new': [word for key, word in now.items() if key not in earlier][:CHANGE_WORDS]}
 
     async def run_after_edit(self):
         """After an edit the host runs the program again, as last run on the person's file (or as the
@@ -749,7 +761,7 @@ class ToolLoopJob(DeveloperJob):
         if result.get('stderr'):
             shown['stderr'] = _failure_focus(str(result['stderr']).replace(root, ''))[-1200:]
         change = self.output_change(result.get('stdout')) if result.get('ok') else None
-        if change and (change['removed'] or change['added']):
+        if change and any(change.values()):
             shown['compared_to_before'] = change
         return shown
 
@@ -806,11 +818,12 @@ class ToolLoopJob(DeveloperJob):
             from developer_memory import first_lines
             self._input_output = first_lines(result.get('stdout'))
             change = self.output_change(result.get('stdout'))
-            if change and change['removed'] and change['removed'] != self._change_shown \
+            if change and change['gone'] and change['gone'] != self._change_shown \
                     and self._change_refusals < 2:
-                self._change_shown, self._change_refusals = change['removed'], self._change_refusals + 1
+                self._change_shown, self._change_refusals = change['gone'], self._change_refusals + 1
                 self.history.append({'step': turn, 'phase': 'output_changed', 'removed': len(change['removed']),
-                                     'added': len(change['added'])})
+                                     'added': len(change['added']), 'gone': len(change['gone']),
+                                     'new': len(change['new'])})
                 return {'ok': False, 'verified': False, 'stage': 'output_changed', **change,
                         'note': OUTPUT_CHANGED_NOTE}
             return None

@@ -339,6 +339,27 @@ class ACorrectionKeepsWhatWasRight(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Tavolo 1: Confermati: Giulia, Paolo', refused['removed'])
         self.assertTrue(result['ok'], result.get('reason'))
 
+    def test_a_reformat_that_loses_values_is_seen_word_by_word(self):
+        # 0.2.19 native round, 2026-10-25: the person asked for "Tavolo 1: 4 confermati" with the names
+        # below. Every earlier line changed format, so lines alone said "all removed, as asked"; Arc
+        # finished again and the confirmed names were gone, replaced by the people who said no.
+        before = ('Tavolo 1: Confermati: 4 (Giulia Bianchi, Paolo Colombo); Non risposto: 0 (-)\n'
+                  'Tavolo 5: Confermati: 2 (Sara Romano, Pietro Longo); Non risposto: 1 (Martina Costa)\n'
+                  'Bambini: 4\n')
+        after = ('Tavolo 1: 4 confermati\n  - Federico Giordano\n'
+                 'Tavolo 5: 2 confermati\n  - Andrea Bruno\n  - Martina Costa\n'
+                 'Totale confermati: 6\nBambini: 4\n')
+        job = ToolLoopJob(FileWorkspace(), contract(runtime='python', continues=True), 'm', chat=Scripted([]))
+        job._previous_output = before
+        change = job.output_change(after)
+        self.assertEqual(change['gone'][:4], ['Giulia', 'Bianchi', 'Paolo', 'Colombo'])
+        self.assertIn('risposto', change['gone'])
+        self.assertNotIn('Martina', change['gone'])              # still printed
+        self.assertNotIn('confermati', change['gone'])           # same word, other case
+        self.assertIn('Federico', change['new'])
+        self.assertIn('Totale', change['new'])
+        self.assertEqual(job.output_change(before), {'removed': [], 'added': [], 'gone': [], 'new': []})
+
     async def test_a_new_project_has_no_earlier_output(self):
         workspace = FileWorkspace()
         chat = Scripted([turn(call('write_file', path='main.py', content='print(1)\n')),
