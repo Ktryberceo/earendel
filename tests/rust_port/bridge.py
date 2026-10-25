@@ -24,7 +24,7 @@ def binary():
         path = HOST / 'target' / profile / 'earendel-core-bridge'
         if path.exists():
             return path
-    raise FileNotFoundError('build the bridge first: cargo build -p earendel-core-bridge (in host/)')
+    raise FileNotFoundError('build the bridge first: cargo build --release -p earendel-core-bridge (in host/)')
 
 
 class Bridge:
@@ -33,8 +33,8 @@ class Bridge:
                                       stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1)
         self._lock = threading.Lock()
 
-    def call(self, name, *args):
-        line = json.dumps({'fn': name, 'args': list(args)}, ensure_ascii=False)
+    def call(self, name, params=None, state=None):
+        line = json.dumps({'fn': name, 'params': params or {}, 'state': state or {}}, ensure_ascii=False)
         with self._lock:
             self._proc.stdin.write(line + '\n')
             self._proc.stdin.flush()

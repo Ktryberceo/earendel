@@ -15,3 +15,5 @@ serde_json = { version = "=1.0.154", features = ["preserve_order", "arbitrary_pr
 sha2 = "=0.10.9"
 unicode-normalization = "=0.1.26"
 caseless = "=0.2.2"
+num-bigint = "=0.4.6"
+num-traits = "=0.2.19"

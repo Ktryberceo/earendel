@@ -192,10 +192,7 @@ pub fn translate(pattern: &str, flags: u32) -> String {
                         i += 2 + width;
                         continue;
                     }
-                    _ => {
-                        out.push('\\');
-                        out.push(n);
-                    }
+                    _ => push_escaped(&mut out, n),
                 }
                 i += 2;
                 continue;
@@ -299,10 +296,7 @@ pub fn translate(pattern: &str, flags: u32) -> String {
                         i += 2 + width;
                         continue;
                     }
-                    _ => {
-                        out.push('\\');
-                        out.push(n);
-                    }
+                    _ => push_escaped(&mut out, n),
                 }
                 i += 2;
             }
@@ -451,6 +445,17 @@ impl Re {
     /// `re.split` for patterns without groups.
     pub fn split_str(&self, text: &str, maxsplit: usize) -> Vec<String> {
         self.split(text, maxsplit).into_iter().map(|s| s.unwrap_or_default()).collect()
+    }
+}
+
+/// An escape Python accepts: Rust accepts escapes of its own metacharacters only, so any other
+/// escaped punctuation (`\'`, `\/`, `\ `) becomes a hex escape with the same meaning.
+fn push_escaped(out: &mut String, n: char) {
+    if n.is_ascii_alphanumeric() || r".+*?()|[]{}^$#&-~\".contains(n) {
+        out.push('\\');
+        out.push(n);
+    } else {
+        out.push_str(&format!(r"\x{{{:x}}}", n as u32));
     }
 }
 

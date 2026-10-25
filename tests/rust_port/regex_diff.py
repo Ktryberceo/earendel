@@ -136,7 +136,7 @@ def main():
         rx = re.compile(pattern, flags)
         rust_flags = sum(v for k, v in RUST_FLAG.items() if flags & k)
         try:
-            got = rust.call('re.probe', pattern, rust_flags, texts)
+            got = rust.call('re.probe', {'pattern': pattern, 'flags': rust_flags, 'texts': texts})
         except bridge.RustError as error:
             report['errors'].append({'where': where, 'pattern': pattern, 'error': str(error)})
             continue
