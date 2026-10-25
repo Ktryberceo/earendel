@@ -517,10 +517,8 @@ class LiveView:
         return await _run(call, 'obj.call', self._payload(call, 'flush', {'delay': delay}), {'delay': delay})
 
     def __del__(self):
-        try:
-            bridge.shared().call('obj.drop', {'id': self.__dict__['_rust_id']})
-        except Exception:  # noqa: BLE001 - interpreter shutdown
-            pass
+        if '_rust_id' in self.__dict__:
+            bridge.drop_later(('obj.drop', {'id': self.__dict__['_rust_id']}))
 
 
 def install():

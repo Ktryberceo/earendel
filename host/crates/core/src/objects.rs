@@ -51,7 +51,10 @@ pub fn bridge(function: &str, p: &Value) -> Result<Value, String> {
         }
         "drop" => {
             let id = p["id"].as_u64().ok_or("id")?;
-            objects().lock().unwrap().remove(&id);
+            // Release the table lock before the object is dropped: its `Drop` may drop objects
+            // it owns through this table (developer_agents' AgentObject drops its inner job).
+            let removed = objects().lock().unwrap().remove(&id);
+            drop(removed);
             Ok(Value::Null)
         }
         _ => Err(format!("obj.{function} is unknown")),
@@ -95,4 +98,45 @@ pub fn register_builtin() {
     register("objects.Probe", |p| {
         Ok(Arc::new(Probe { count: Mutex::new(p["start"].as_i64().unwrap_or(0)), gate: Mutex::new(false), signal: Default::default() }))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An object owning another bridge object, as `developer_agents`' `AgentObject` owns its
+    /// inherited job: dropping it drops the inner one through the table.
+    struct Owner {
+        inner: u64,
+    }
+
+    impl BridgeObject for Owner {
+        fn call(&self, _method: &str, _params: &Value) -> Result<Value, String> {
+            Ok(Value::Null)
+        }
+    }
+
+    impl Drop for Owner {
+        fn drop(&mut self) {
+            let _ = bridge("drop", &json!({"id": self.inner}));
+        }
+    }
+
+    /// Regression (combined run under 3.12, 2026-10-25): `drop` released the object while the
+    /// table lock was held, so an object whose `Drop` drops another one locked the table again
+    /// and every later bridge object call hung (test_developer_agents).
+    #[test]
+    fn dropping_an_object_that_drops_another_does_not_deadlock() {
+        register_builtin();
+        register("objects.test.Owner", |p| Ok(Arc::new(Owner { inner: p["inner"].as_u64().unwrap_or(0) })));
+        let inner = bridge("new", &json!({"class": "objects.Probe", "params": {}})).unwrap()["__rust_object__"].as_u64().unwrap();
+        let outer = bridge("new", &json!({"class": "objects.test.Owner", "params": {"inner": inner}})).unwrap()["__rust_object__"].clone();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = bridge("drop", &json!({"id": outer}));
+            let _ = done.send(());
+        });
+        assert!(finished.recv_timeout(std::time::Duration::from_secs(10)).is_ok(), "obj.drop deadlocked");
+        assert!(bridge("call", &json!({"id": inner, "method": "add", "params": {}})).is_err(), "inner object not dropped");
+    }
 }

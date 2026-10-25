@@ -518,6 +518,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-25 — A thread-local must follow work moved to another thread.** The Rust bridge tags
+  each Python callback with the request id held in a thread-local; `with_big_stack` runs the
+  ollama transport, developer_context and developer_review on a new 1 GiB-stack thread, where the
+  id was unset. Every callback from there went out untagged, Python's reader dropped it, and the
+  call hung at 0 % CPU (`sample` of the bridge showed `PyObject::send` waiting; no TCP connection
+  to the test's fake Ollama). It went unnoticed because per-module runs of those tests predate the
+  concurrent bridge. Found only by the first combined run (`tests/rust_port/run_all.py`); fixed
+  in `earendel_core::rpc` (`510aac53`). Run combined suites after changing shared plumbing.
+
 - **2026-10-25 — A wait loop must not find itself.** `while ps … | grep -q "[b]ench/run"` ran inside a
   shell whose own command line contained "bench/run", so it waited on itself from 04:27 to 08:33 and
   the brief-language bench never started (four GPU hours lost). Wait on a pid, or match the

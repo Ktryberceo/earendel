@@ -273,12 +273,8 @@ class JobProxy:
             raise AttributeError(name)
 
     def __del__(self):
-        if sys.is_finalizing() or '_rust_id' not in self.__dict__:
-            return  # the bridge's reader thread is gone at shutdown
-        try:
-            bridge.shared().call('obj.drop', {'id': self.__dict__['_rust_id']})
-        except Exception:  # noqa: BLE001 - interpreter shutdown
-            pass
+        if '_rust_id' in self.__dict__:
+            bridge.drop_later(('obj.drop', {'id': self.__dict__['_rust_id']}))
 
 
 def _method(original, name):
