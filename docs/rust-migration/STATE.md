@@ -82,6 +82,12 @@ merges their branches (never into `main`).
 | rust-review-bench (`local_ca4b3b85…`) | `rust-review-bench` | Rust review benchmark harness + plan (GPU run scheduled by the lead) | its proofs pass |
 | rust-bugfixes (`local_664620d8…`) | `rust-bugfixes` | product bugs found in the port fixed in Rust as D13.n | **after** the GPU bench parity run |
 
+Main session (2026-10-25 ~18:00): modules in flux on main are `developer_brief.py` (small),
+then `developer_tools.py` and `developer_acceptance.py` after its current experiment — keep their
+Rust syncs last. Its GPU job `bench/tools/earendel_bridge.py serve` (not bench/run.py) runs 3–6 h:
+every wait pattern of ours includes it (`9913633e`); no GPU run of ours starts after the
+hw-cobs-rust smoke until those runs end.
+
 In this session: the task-loop agent (task_loop + `earendel-host`), the GPU bench parity run
 (scratch worktree at `93f345fa`), and integration. Main merged up to `93bab159` (`d2390a05`).
 
