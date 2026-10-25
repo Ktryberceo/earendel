@@ -144,12 +144,21 @@ def prepare():
     # Light is last: if Ollama only has one usable slot, the default chat wins.
     for model in ((MEDIUM, LIGHT) if dual else (LIGHT,)):
         report("loading", f"Carico {LABELS[model]} in memoria…",
-               "I download sono terminati. Preparo la prima risposta; non sto generando testo.")
+               "I download sono terminati. Lo carico e controllo che risponda a una domanda breve.")
         try:
             resident.warm(model)
         except Exception as error:
             if model == LIGHT:
                 raise RuntimeError(f"Arc Light non si è caricato: {ollama_reason(error)}. "
+                                   "Controlla Ollama e premi Riprova.") from None
+            medium_error = True
+            continue
+        # Loaded is not ready: one short known answer proves it generates (Hermes's rule).
+        try:
+            resident.touch(model)
+        except Exception as error:
+            if model == LIGHT:
+                raise RuntimeError(f"Arc Light si è caricato ma non risponde: {ollama_reason(error)}. "
                                    "Controlla Ollama e premi Riprova.") from None
             medium_error = True
     # A preload answered by Ollama means the weights load on this Mac. Another Ollama client
