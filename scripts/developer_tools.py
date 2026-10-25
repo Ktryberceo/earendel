@@ -1243,7 +1243,7 @@ class ToolLoopJob(DeveloperJob):
         if note:
             feedback['host_note'] = note
         elif (argv[:2] == SHELL_ARGV and result.get('reason') != 'command_not_allowed'
-              and 'Operation not permitted' in str(result.get('stderr') or '')):
+              and 'operation not permitted' in str(result.get('stderr') or '').lower()):
             feedback['host_note'] = ('The sandbox refused that: commands read the project, write only in build/ '
                                      'and have no network. Change sources with write_file or apply_edit.')
         for key in ('reason', 'commands'):

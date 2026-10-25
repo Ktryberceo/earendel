@@ -62,6 +62,10 @@ SHELL_TOOLS = ('awk', 'base64', 'basename', 'bc', 'cat', 'chmod', 'cksum', 'cmp'
                'tail', 'tar', 'tee', 'test', 'time', 'touch', 'tr', 'true', 'tsort', 'unexpand', 'uniq',
                'unzip', 'wc', 'xargs', 'xxd', 'yes', 'zcat', 'zip')
 MAX_SHELL_CHARS = 8192
+# The interpreter: zsh in sh emulation. macOS /bin/sh (bash 3.2) writes here-documents to /tmp
+# whatever TMPDIR says, and /tmp is not writable in the sandbox (2026-10-25 bench); zsh takes
+# their folder from TMPPREFIX and also accepts [[ ]]. -f: no startup files.
+SHELL_COMMAND = ('/bin/zsh', '--emulate', 'sh', '-f', '-c')
 # Loopback ports a test run or run_command may listen on and connect to, so a server can be
 # started and sent real requests (a server never started crashed on its first request,
 # 2026-10-20). Their numbers reach the program in EARENDEL_TEST_PORTS.
@@ -708,6 +712,7 @@ class Workspace:
                 'CARGO_HOME': str(home / '.cargo')}
         if path:
             environment['PATH'] = path
+            environment['TMPPREFIX'] = str(temporary / 'zsh')
         if self._sdk:
             environment['SDKROOT'] = self._sdk
         if test_ports:
@@ -1763,26 +1768,25 @@ class Workspace:
         return [tool, *args]
 
     async def run_shell(self, script, cancel_event=None, timeout=120, stdin=None):
-        """One command line through /bin/sh in run_command's sandbox: pipes, redirects, VAR=value
-        and && work. Programs come only from shell_programs() (a private PATH; exec is allowed by
+        """One command line through sh (SHELL_COMMAND) in run_command's sandbox: pipes, redirects,
+        here-documents, VAR=value and && work. Programs come only from shell_programs() (a private PATH; exec is allowed by
         path), it reads the project and writes only in build/, and has no network."""
         if not isinstance(script, str) or not 0 < len(script) <= MAX_SHELL_CHARS or '\x00' in script:
             return {'ok': False, 'exit_code': None, 'stdout': '', 'stderr': '', 'timed_out': False,
                     'cancelled': False, 'artifacts': [], 'reason': 'invalid_command'}
-        result = await self.run_command(['/bin/sh', '-c', script], cancel_event, timeout, stdin=stdin, _shell=True)
+        result = await self.run_command([*SHELL_COMMAND, script], cancel_event, timeout, stdin=stdin, _shell=True)
         # The shell's own report of a program it could not find (127) or was not allowed to start (126).
-        refused = re.findall(r'^/bin/sh: (?:line \d+: )?([^:\n]+): (?:command not found|Operation not permitted)$',
+        refused = re.findall(r'^zsh:\d+: (?:command not found|operation not permitted): (.+)$',
                              str(result.get('stderr') or ''), re.M)
         if refused and result.get('exit_code') in (126, 127):
             result = {**result, 'reason': 'command_not_allowed', 'commands': sorted(self.shell_programs())}
         return result
 
     def _shell_policy(self, private, programs, test_ports):
-        shells = {'/bin/sh', os.path.realpath('/private/var/select/sh')}
         return '\n'.join([self._policy(private, children=True, writes='build', test_ports=test_ports),
-                          '(allow file-read* (subpath "/bin") (subpath "/private/var/select"))',
+                          '(allow file-read* (subpath "/bin"))',
                           '(allow process-exec ' + ' '.join('(literal ' + _quote(path) + ')'
-                                                            for path in sorted(shells | set(programs))) + ')'])
+                                                            for path in sorted({SHELL_COMMAND[0], *programs})) + ')'])
 
     async def run_command(self, argv, cancel_event=None, timeout=120, cwd='', file_limit=MAX_ARCHIVE_BYTES, stdin=None,
                           _shell=False):

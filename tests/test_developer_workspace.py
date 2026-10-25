@@ -842,7 +842,7 @@ test('detached child',()=>{
             with self.subTest(script=script):
                 refused = await self.workspace.run_shell(script)
                 self.assertFalse(refused['ok'], refused)
-                self.assertIn('Operation not permitted', refused['stderr'])
+                self.assertIn('operation not permitted', refused['stderr'].lower())
         self.assertFalse((self.root / 'b.txt').exists())
         self.assertEqual(self.workspace.read_file('a.txt'), 'one\ntwo\nthree\n')
         self.assertEqual([row['path'] for row in self.workspace.list_files()], ['a.txt'])
@@ -886,6 +886,16 @@ test('detached child',()=>{
             "cp /usr/bin/osascript build/o && build/o -e 'tell application \"Finder\" to get name of startup disk'")
         self.assertFalse(copied['ok'], copied)
         self.assertNotIn('Macintosh', copied['stdout'])
+
+    async def test_shell_here_documents_work_without_writing_tmp(self):
+        # 2026-10-25 bench: macOS /bin/sh (bash 3.2) writes here-documents to /tmp whatever TMPDIR
+        # says, so every `cat <<'EOF'` Arc wrote failed with "cannot create temp file".
+        written = await self.workspace.run_shell("cat > build/in.txt <<'EOF'\nb\na\nEOF\nsort build/in.txt")
+        self.assertEqual((written['ok'], written['stdout']), (True, 'a\nb\n'), written)
+        python = await self.workspace.run_shell("python3 - <<'EOF'\nprint(6 * 7)\nEOF")
+        self.assertEqual(python['stdout'].strip(), '42', python)
+        tests = await self.workspace.run_shell('[[ -f build/in.txt ]] && echo yes')
+        self.assertEqual(tests['stdout'].strip(), 'yes', tests)
 
     async def test_shell_input_is_validated(self):
         for script in ('', 'x' * 9000, 'echo a\x00b', None, ['ls']):
