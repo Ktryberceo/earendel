@@ -1,0 +1,31 @@
+[package]
+name = "earendel-data"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Host-owned copies of the person's SQLite databases: import, receipts, locks, migration runner"
+
+# SQLite: libsqlite3-sys 0.38.0 bundles SQLite 3.53.1, the exact version of the app's CPython
+# 3.12.14 `sqlite3` module (0.38.1/0.38.2 bundle 3.53.2, 0.39.x bundle 3.54.x). rusqlite 0.40.0
+# is the release that depends on libsqlite3-sys ^0.38; the `=0.38.0` pin below holds the
+# resolver on 3.53.1. The compile options must also match CPython's build (foreign keys off,
+# no STAT4/SOUNDEX, math/percentile/geopoly functions on): `LIBSQLITE3_FLAGS`, see
+# `sqlite_build.rs` and the test `compile_options_match_the_app_python`.
+[dependencies]
+rusqlite = { version = "=0.40.0", default-features = false, features = ["bundled"] }
+libsqlite3-sys = { version = "=0.38.0", default-features = false, features = ["bundled"] }
+sha2.workspace = true
+rustix.workspace = true
+serde_json.workspace = true
+num-bigint.workspace = true
+num-traits.workspace = true
+pycompat = { path = "../pycompat" }
+
+[[bin]]
+name = "earendel-migrate"
+path = "src/bin/earendel-migrate.rs"
+
+[[bin]]
+name = "earendel-data-bridge"
+path = "src/bin/earendel-data-bridge.rs"

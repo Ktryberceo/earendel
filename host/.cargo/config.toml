@@ -1,0 +1,6 @@
+# The bundled SQLite (earendel-data) must be compiled like the app's CPython 3.12 sqlite3 module
+# (3.53.1): `PRAGMA compile_options` then matches except the compiler and API-only options.
+# Without it ANALYZE bytes, foreign keys, math/percentile functions, soundex and geopoly differ
+# (69 differences measured); the test compile_options_match_the_app_python guards it.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_DEFAULT_FOREIGN_KEYS -USQLITE_ENABLE_STAT4 -USQLITE_SOUNDEX -USQLITE_USE_URI -DSQLITE_ENABLE_FTS4 -DSQLITE_ENABLE_GEOPOLY -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_PERCENTILE"

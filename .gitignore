@@ -25,3 +25,5 @@ __pycache__/
 
 # Rust host (rust/migration branch)
 /host/target/
+!host/crates/data/
+!tests/rust_port/data/
