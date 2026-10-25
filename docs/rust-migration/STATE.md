@@ -102,6 +102,16 @@ informed and asked to message if it needs the GPU. The overlapped smoke result i
 with a concern; 4 calls per turn) and its coming developer_acceptance.py fix are synced after
 the parity run.
 
+Founder decisions 2026-10-25 evening (via the main session): the Rust migration continues in
+parallel; main starts three workstreams. A) environment fixes from the Claude-inside-Earendel
+experiment in `developer_tools.py`, `developer_brief.py`, `developer_workspace.py`,
+`developer_review_v2.py`, `developer_acceptance.py` — their Rust syncs come last, after they land
+(one main-sync per merge, logged in SYNC.md). B) a permanent "Claude inside Earendel" bench runner
+(`bench/tools/earendel_bridge.py`), measured next to Heavy and Medium. C) Medium tuned like Heavy;
+stronger open-weight models evaluated; verified runs collected for a local fine-tune. GPU: B and C
+need bursts; we yield between parity runs, and stop after the current run when one of main's
+sessions asks. Main's sessions treat bench/run.py, record.py and earendel_bridge.py as inference.
+
 In this session: the task-loop agent (task_loop + `earendel-host`), the GPU bench parity run
 (scratch worktree at `93f345fa`), and integration. Main merged up to `93bab159` (`d2390a05`).
 
