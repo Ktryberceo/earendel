@@ -20,6 +20,16 @@ cambiato, risultato misurato, prossimo passo.
 - Test che falliscono prima e passano dopo: `test_model_preparation` (Ollama finto, chunked), `test_reasoning` (repliche dei due turni). Nessuna prova dal vivo: un bench Heavy girava.
 - Prossimo: prova nell'app nativa di una risposta lunga e di un avvio con un altro client Ollama attivo.
 
+## 2026-10-25 — M1.18 notte: la correzione degli invitati regge, 0.2.19 → 0.2.21 (Claude)
+
+- 0.2.19: Arc vede l'output di prima sul file della persona; l'host confronta le righe dopo ogni modifica.
+- 0.2.20: confronto anche parola per parola (le righe cambiano tutte quando si chiede un nuovo formato).
+- 0.2.21: il revisore prende i requisiti dalla richiesta, non dal brief (il brief aveva inventato "ogni altro valore = non risposto").
+- Risultato in app su 0.2.21: correzione giusta in 10 min (conteggi, nomi sotto, solo Martina Costa senza risposta, totale 21).
+- Router italiano contro inglese: 52/52 in entrambe le lingue, stessi tempi; il brief in inglese resta da misurare.
+- Sessioni: analisi migrazione Rust (55-80 giornate-agente, guadagno < 0,1 % per job), Muse Glimmer (da misurare, non adottare), avvio e chat più robusti.
+- Prossimo: 0.2.22 con bytecode (avvio del modulo 0,5 → 0,17 s CPU), brief in inglese sul bench.
+
 ## 2026-10-24 — M1.18: prova dalla chat nativa con allegati e correzioni, 0.2.13 → 0.2.18 (Claude)
 
 - Cinque cause trovate nei log reali e corrette con test: il router non sapeva che la chat aveva già un progetto; la nota degli allegati nominava `run_command`; nell'app la cronologia si leggeva solo dopo "ok/correggi…"; le rotte si perdevano al riavvio; un percorso citato bloccava il progetto.

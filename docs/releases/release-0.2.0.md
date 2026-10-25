@@ -184,3 +184,18 @@ palestra si è interrotta a luglio, ma il programma la dà attiva. Anche il tota
 
 0.2.18: `output/dist-0.2.18/Earendel-0.2.18.zip`, SHA-256
 `5a1327089dbc1837ba2805a05b35d88ab9112f89ffc5399edf46443f8319f0d0`, notarized, copied to Downloads.
+
+## Guest-list correction until it held (2026-10-25, Arc Heavy, same request and correction each time)
+
+| Version | First delivery | Correction ("Tavolo 1: 4 confermati", names below, total) |
+|---|---|---|
+| 0.2.18 | names only, right | same project; counts right; "non risposto" listed people who said no; confirmed names dropped |
+| 0.2.19 (earlier output shown, lines compared) | counts and names, right | check fired once on lines; Arc finished again; confirmed names replaced by people who said no |
+| 0.2.20 (words compared) | counts and names, right | names kept; review enforced a rule the brief invented ("any other value is non risposto") and Arc complied |
+| 0.2.21 (review requirements from the request only) | names only, right (20 min) | **right**: counts, confirmed names below, only Martina Costa without reply, total 21, menus 3/3/4 (10 min, 7 turns, review passed first time) |
+
+0.2.21: `output/dist-0.2.21/Earendel-0.2.21.zip`, SHA-256
+`33feb82266de12e16b5a52fa826bf7b5f331128d578b445d18d47f56b756aada`, notarized, in Downloads.
+
+Router, Italian vs English (Light, held-out set h1, 52 requests, 43 translated): 52/52 in both
+languages, median 7.2 s both. The language does not change the first action.

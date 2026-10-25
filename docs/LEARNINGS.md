@@ -368,6 +368,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   note was faster on corrections (11 s) but made Light deliberate past the cap on "how do I
   launch it" (28–31 s, truncated); the neutral wording does not. Still open: the chat fallback
   itself timed out (77 s) because Light's load had evicted Heavy (7 GB system memory free).
+- **2026-10-25 — The router does not need English.** Held-out set h1 translated to English
+  (`bench/routing/heldout-h1-en.json`): Light 52/52 in Italian and 52/52 in English, same median time
+  (7.2 s). The brief is a different question: on one real request the Italian brief invented a rule
+  the English one did not; measure briefs in English on the bench before changing them.
 - **2026-10-25 — Lines cannot tell a new layout from lost content; words can.** 0.2.19's check compared
   whole lines: the guest-list correction asked for a new layout, every line changed, Arc called
   finish again ("all removed as asked") and the confirmed names were gone. 0.2.20 compares words
