@@ -171,6 +171,11 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 
 ## Founder decisions (newest first)
 
+- **2026-10-26** — Earendel follows Hermes Agent's best approaches (analysis:
+  `docs/research/hermes-agent/README.md`, ecosystem and adoption list: session E). Everything is
+  adapted to Earendel's rule that only verified work counts: skills learned only from host-verified
+  jobs, subagents for clean context, a Docker execution backend, model choice by machine memory.
+  Work runs in parallel sessions (A–F) coordinated by the main session; the Rust session mirrors.
 - **2026-10-25** — The Rust migration starts now, as a separate team: one dedicated session works
   without interruption on branch `rust/migration`, never merges into `main`, and brings `main` into
   its branch regularly. The Python host keeps improving on `main` meanwhile. The switch happens only
