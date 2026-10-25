@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-25 — Avvio con Light sfrattato e risposte lunghe in chat (Claude, sessione laterale)
+
+- Avvio 21:35 del 24/10: Light caricato (200 alle 21:35:17.33), sfrattato 50 ms dopo da una richiesta Heavy del bench (num_ctx 65536); `prepare()` rileggeva `/api/ps` e falliva. Ora un precaricamento riuscito vale "pronto" e il testo dice chi occupa la memoria; errore di caricamento, modello assente, Ollama irraggiungibile restano errori, con il motivo di Ollama.
+- Chat 16:02: risposta estrazione in streaming da 51 s, sostituita a 77 s (limite fisso 45 s). Chat 17:01: Heavy ha ragionato 7458 token per 120 s senza testo visibile.
+- Ora una risposta che cresce riceve di nuovo il suo limite, fino a 600 s (4800 token a 8 token/s, Medium); alla scadenza resta il testo mostrato con "Risposta incompleta"; ragionamento senza risposta: messaggio con la durata.
+- Test che falliscono prima e passano dopo: `test_model_preparation` (Ollama finto, chunked), `test_reasoning` (repliche dei due turni). Nessuna prova dal vivo: un bench Heavy girava.
+- Prossimo: prova nell'app nativa di una risposta lunga e di un avvio con un altro client Ollama attivo.
+
 ## 2026-10-24 — M1.18: prova dalla chat nativa con allegati e correzioni, 0.2.13 → 0.2.18 (Claude)
 
 - Cinque cause trovate nei log reali e corrette con test: il router non sapeva che la chat aveva già un progetto; la nota degli allegati nominava `run_command`; nell'app la cronologia si leggeva solo dopo "ok/correggi…"; le rotte si perdevano al riavvio; un percorso citato bloccava il progetto.

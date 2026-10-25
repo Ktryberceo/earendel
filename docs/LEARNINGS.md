@@ -5,6 +5,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-25 — "Loaded" is a moment; another Ollama client can evict a model 50 ms later.**
+  Startup at 21:35 on 2026-10-24 failed with "Arc Light non risulta pronto" (diagnostic zip
+  `Earendel-diagnostica-20261024-213457-3df2ecb7`). `~/.ollama/logs/server.log`: Light's preload
+  answered 200 at 21:35:17.33; at 21:35:17.388 a bench's queued Heavy request (num_ctx 65536,
+  22.8 GiB predicted) evicted it, and startup's `/api/ps` read at 21:35:17.39 found only Heavy. A
+  successful preload proves the weights load on this Mac; Ollama reloads Light on the next request.
+  Startup now treats that as ready and says who holds the memory; only a failed preload (Ollama's
+  reason shown) or an unreachable Ollama fails. Test against a fake Ollama that answers chunked.
+
 - **2026-10-19 — Heavy GGUF is stable; MLX is faster only at long context.** Same prompts on the
   M2 Max (`bench/tools/engine_speed.py`): short prompts are equal (GGUF generation 42–71 vs MLX
   65–69 tok/s), but at ≈20k tokens GGUF evaluates prompts at 270–350 vs 605–770 tok/s and
@@ -52,6 +61,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   owner first).
 
 ## Harness and agent loop
+
+- **2026-10-25 — A chat time limit must count silence, and a cut answer must stay visible.** Two
+  native chat turns of 2026-10-24 ended "Questa richiesta è scaduta. Non uso una risposta parziale."
+  (`RuntimeDiagnostics/events.jsonl`): `db97388294c1…` (extraction, fixed 45 s from forwarding)
+  streamed text from 51 s and was replaced at 77 s; `a4d767af4bec…` (analysis, 120 s) has no
+  `first_content` event at all: Heavy reasoned 7,458 tokens at 70 tokens/s (Ollama log, 17:01:53 to
+  17:03:53) and never wrote visible text. Limits picked by keyword kind count model reload and prompt
+  evaluation and know nothing about length. Now a plain chat reply gets its limit again each time the
+  visible text grows, up to 600 s (4,800 tokens at Medium's 8 tokens/s); reasoning alone keeps the
+  plain limit; at expiry the host publishes what was shown (raw, not `prose_of`'s whitespace-collapsed
+  copy, an open code fence closed) under an explicit "Risposta incompleta". The poller also returned
+  blind when the limit passed during its sleep; it now reads once more. Tests replay both turns
+  (`tests/test_reasoning.py`). Not yet seen in the native app.
 
 - **2026-10-24 — Project memory belongs to the host, not to the reader of requirements.** M1.16 keeps
   `.earendel/ARC.md` per project. Following the M1.17 Claude Code habits research (memory a local model
@@ -357,7 +379,7 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `bench/routing/attachments-a1.json` (8, written before any run): 7/8 → 8/8, `commands-c1`
   30/30 both ways. Reasoning that still fills the cap is retried once without it (3–4 s;
   fixed 2 of 3 truncated inputs, the third stays chat as before). The chat fallback meanwhile
-  let Heavy write code for 2 minutes before timing out (7458 tokens).
+  let Heavy reason for 2 minutes before timing out (7458 tokens, none of them visible text; corrected 2026-10-25).
 
 - **2026-10-19 — Running a tool on files is not a project.** "Convert this video" sent to
   `start_project` costs 20–40 minutes of build and review for seconds of ffmpeg. The chat agent
