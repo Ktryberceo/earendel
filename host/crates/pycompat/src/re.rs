@@ -710,14 +710,22 @@ pub fn translate(pattern: &str, flags: u32) -> String {
     .run()
 }
 
+/// Python's `re` has no backtracking limit: a pathological pattern is slow, never an error.
+/// fancy-regex stops at 1,000,000 steps by default and the host then panicked (setup agent,
+/// `setup_diagnostics.redact` on a 5,000-character word, 2026-10-25). Same behaviour as
+/// Python: no limit.
+fn build(pattern: &str) -> Result<Regex, fancy_regex::Error> {
+    fancy_regex::RegexBuilder::new(pattern).backtrack_limit(usize::MAX).build()
+}
+
 impl Re {
     pub fn new(pattern: &str, flags: u32) -> Result<Re, fancy_regex::Error> {
         let body = translate(pattern, flags);
-        let search = Regex::new(&body)?;
+        let search = build(&body)?;
         // Inline flags must stay at the front: wrap only the part after them.
         let (prefix, rest) = split_flags(&body);
-        let anchored = Regex::new(&format!(r"{prefix}\A(?:{rest})"))?;
-        let full = Regex::new(&format!(r"{prefix}\A(?:{rest})\z"))?;
+        let anchored = build(&format!(r"{prefix}\A(?:{rest})"))?;
+        let full = build(&format!(r"{prefix}\A(?:{rest})\z"))?;
         let names = search.capture_names().map(|n| n.map(str::to_string)).collect();
         Ok(Re { pattern: pattern.to_string(), search, anchored, full, names })
     }
@@ -1049,5 +1057,27 @@ mod tests {
             assert_eq!(text::simple_lower(lo), lo, "U+{c:04X}");
             assert_eq!(c <= 0xFFFF, lo <= 0xFFFF, "U+{c:04X}");
         }
+    }
+}
+
+#[cfg(test)]
+mod backtracking {
+    use super::*;
+
+    /// `setup_diagnostics.redact`'s second pattern (scripts/setup_diagnostics.py:22): quadratic
+    /// on a long word, which made fancy-regex hit its default limit and the host panic.
+    const PATTERN: &str = concat!(
+        r"(?i)((?:[\w-]*(?:password|passwd|secret|token|api[_-]?key)[\w-]*|authorization|cookie)",
+        r#"["']?\s*[:=]\s*)(?!\[redacted\]|"\[redacted\]")[^\s,;}]+"#
+    );
+
+    #[test]
+    fn a_pathological_pattern_is_slow_never_a_panic() {
+        let text = "x".repeat(1500);
+        let default = fancy_regex::Regex::new(&translate(PATTERN, 0)).unwrap();
+        assert!(default.is_match(&text).is_err(), "the default limit was not reached");
+        let re = Re::compile(PATTERN, 0);
+        assert!(re.search(&text).is_none());
+        assert_eq!(re.sub(r"\1[redacted]", &text, 0), text);
     }
 }
