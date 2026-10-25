@@ -223,3 +223,308 @@ replacement possible (§4.3).
 | Byte-exact pins | 112 SHA-256 literals in 8 files; byte budgets such as `CONTEXT_BYTES` | `test_developer_context_feedback.py:93,216` |
 
 The last row is the hardest constraint on a port (§2.3).
+
+## 2. Rust equivalents, hard parts and effort per module
+
+### 2.1 Crate stack
+
+All crates below are compatible with AGPL-3.0: MIT, BSD, Unlicense, Zlib and Unicode-3.0 are
+permissive; Apache-2.0-only crates (`similar`, `insta`, `command-fds`, `pyo3-async-runtimes`) are
+compatible with GPLv3/AGPLv3 in that direction. Versions, licenses and dates are from the
+crates.io API on 2026-10-25 ("released" is the date of the latest stable version).
+
+| Need in the host | Crate | Version | License | Released | Maturity |
+|---|---|---|---|---|---|
+| async runtime, processes, timers | `tokio` (+ `tokio-util`) | 1.54.1 | MIT | 2026-10-21 | since 2016, 1.1 G downloads |
+| HTTP/1.1 client and server, proxy | `hyper` 1.x + `hyper-util` + `http-body-util` | 1.12.0 / 0.1.21 / 0.1.5 | MIT | 2026-10-06 / 09-24 / 08-12 | since 2014 |
+| HTTP routing for `/earendel/*` (optional) | `axum` | 0.8.9 | MIT | 2026-04-14 | since 2021 |
+| HTTP client for setup and Open WebUI calls | `reqwest` | 0.13.5 | MIT OR Apache-2.0 | 2026-09-08 | since 2016 |
+| WebSocket client (verification runner) | `tokio-tungstenite` | 0.30.0 | MIT | 2026-07-11 | since 2017 |
+| JSON | `serde` + `serde_json` (`preserve_order`) | 1.0.229 / 1.0.154 | MIT OR Apache-2.0 | 2026-07-18 / 10-11 | since 2014 |
+| JSON Schema checks (if typed structs are not enough) | `jsonschema` | 0.60.1 | MIT | 2026-10-23 | since 2020, pre-1.0 |
+| regular expressions | `regex` | 1.13.1 | MIT OR Apache-2.0 | 2026-07-15 | since 2014 |
+| lookaround and backreferences | `fancy-regex` | 0.20.0 | MIT | 2026-10-24 | since 2017, pre-1.0 |
+| Unicode NFC/NFKD | `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | 2026-10-16 | since 2015 |
+| full case folding (`str.casefold`) | `caseless` | 0.2.2 | MIT | 2024-12-30 | small, slow-moving |
+| Unicode categories | `unicode-properties` | 0.1.4 | MIT/Apache-2.0 | 2025-10-30 | since 2023 |
+| POSIX: `openat`, no-follow, `fstat`, `renameat` | `rustix` | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 2026-09-16 | since 2021, Bytecode Alliance |
+| capability-style directories (alternative) | `cap-std` | 4.0.3 | same as rustix | 2026-08-20 | since 2020 |
+| signals, `setsid`, `killpg`, rlimits | `nix` (+ `rlimit`) | 0.31.3 / 0.11.0 | MIT | 2026-05-11 / 02-01 | since 2014 |
+| raw FFI (`sandbox_check`, `getifaddrs`) | `libc` | 0.2.191 | MIT OR Apache-2.0 | 2026-10-16 | since 2015 |
+| per-process current directory | `libproc` | 0.14.11 | MIT | 2025-10-01 | since 2016, one maintainer |
+| socket options (no `SO_REUSEADDR`) | `socket2` | 0.6.5 | MIT OR Apache-2.0 | 2026-07-13 | since 2017 |
+| passing listener fds to a child | `command-fds` | 0.3.3 | Apache-2.0 | 2026-04-10 | Google, small |
+| SQLite (person's data copies) | `rusqlite` (`bundled`) | 0.41.0 | MIT | 2026-10-24 | since 2014 |
+| hashes, UUID, base64, HMAC | `sha2`, `uuid`, `base64`, `hmac` | 0.11.1, 1.29.0, 0.23.1, 0.13.0 | MIT OR Apache-2.0 | 2026 | RustCrypto et al. |
+| ZIP, tar, gzip | `zip`, `tar`, `flate2` | 9.1.0, 0.4.46, 1.1.10 | MIT; MIT OR Apache-2.0 | 2026 | `zip` changes major versions often |
+| plists (DMG, app bundle) | `plist` | 1.10.3 | MIT | 2026-10-21 | since 2015 |
+| CSV | `csv` | 1.4.0 | Unlicense/MIT | 2025-10-17 | since 2014 (no `Sniffer`: §2.2) |
+| diffs | `similar` | 3.2.1 | Apache-2.0 | 2026-10-24 | since 2021 (not `difflib`'s algorithm: §2.2) |
+| Python's `difflib` port | `difflib` | 0.4.0 | MIT | **2018-07-22** | unmaintained |
+| shell-word splitting and quoting | `shlex` | 2.0.1 | MIT OR Apache-2.0 | 2026-05-17 | since 2015 |
+| decimals (calculator) | `rust_decimal` | 1.43.0 | MIT | 2026-09-02 | since 2016 (semantics differ from `decimal`: §2.2) |
+| MIME types | `mime_guess` | 2.0.5 | MIT | 2024-06-29 | stable |
+| errors, logging | `thiserror`, `anyhow`, `tracing` | 2.0.21, 1.0.104, 0.1.44 | MIT (OR Apache-2.0) | 2025–2026 | standard |
+| test tooling | `insta`, `proptest`, `pretty_assertions`, `assert_cmd`, `wiremock`, `cargo-nextest` | 1.49.0, 1.12.0, 1.4.1, 2.2.2, 0.6.5, 0.9.149 | Apache-2.0; MIT OR Apache-2.0 | 2024–2026 | standard |
+| Python bridge during the transition | `pyo3` + `maturin` (+ `pyo3-async-runtimes`) | 0.30.1, 1.15.0, 0.30.0 | MIT OR Apache-2.0 (async: Apache-2.0) | 2026-10 | since 2017 |
+
+Deliberately **not** adopted: `ollama-rs` 0.3.6 (crates.io license field "non-standard", 0.56 M
+downloads; the host needs ≈150 lines of streaming client whose error codes are specified by
+tests, `scripts/developer_tools.py:416-545`), `rust_socketio` 0.6.0 (last release 2024-04-16; the
+verification runner needs a few Engine.IO frames), and any crate wrapping SBPL (none is
+maintained; the host keeps generating policy text and calling `/usr/bin/sandbox-exec`).
+
+### 2.2 What is hard, with the code that makes it hard
+
+**1. Hand-written HTTP with exact error semantics.** There is no HTTP library in the host. The
+task module parses requests and responses itself (`scripts/task_loop.py:311-447`), always
+answers `Connection: close`, rewrites HTML and one JavaScript chunk on the fly
+(`:1880-1890`, `literal_input.py:52-61`), and tunnels WebSocket upgrades byte for byte
+(`:1749-1771`). The developer jobs have a *second*, strict decoder for streamed bodies
+(`scripts/developer_jobs.py:612-676`) whose outcomes are named error codes
+(`local_model_truncated`, `invalid_upstream_response`, `model_output_too_large`) that
+`tests/test_developer_transport.py` (20 tests) and the job receipts depend on. `hyper` gives a
+correct HTTP/1.1 implementation, but its errors are not these codes: the port must map each
+`hyper` failure class to the same code and prove it with the same fake-server cases. LEARNINGS
+2026-10-24 ("A fake server must speak like the real one") shows why: the first raw reader did
+not decode Ollama's chunked `/api/show` and every model looked like a reasoning model. The proxy
+itself maps well: `hyper` server + `hyper-util` client, `tokio::io::copy_bidirectional` for the
+upgrade tunnel.
+
+**2. Streamed NDJSON from Ollama.** `chat_turn` (`scripts/developer_tools.py:416-545`) validates
+every line (one JSON object, `done` must be a bool, the model name must match, an `error` frame
+after HTTP 200 is a failure — LEARNINGS 2026-10-16), counts output and reasoning bytes against two
+caps, aborts on a reasoning budget, feeds a live view through a `contextvars.ContextVar`
+(`LIVE`, `:29`) and returns timing metrics. In Rust this is a `Stream` of body chunks split on
+`\n` and `serde_json::from_slice` per line; the context variable becomes an explicit
+`TurnContext` argument or `tokio::task_local!`. Straightforward, but every cap and error is
+specified by tests and by job histories, so it is ported line by line, not rewritten.
+
+**3. Processes and the sandbox.** `_execute` (`scripts/developer_workspace.py:973-1135`) spawns
+`sandbox-exec -f <policy>` with `start_new_session=True`, a `preexec_fn` that sets four rlimits
+(core, file size, open files, CPU), `pass_fds` for leased listener sockets, separate stdout and
+stderr drains that keep head and tail within 32 KiB without splitting UTF-8, a poll of the direct
+child instead of `Process.wait` (descendants can hold the pipes, `:1051-1055`), cancellation by
+process group, and a sweep of sandboxed leftovers. Rust mapping: `tokio::process::Command` with
+an `unsafe pre_exec` that calls `setsid` and `setrlimit` (only async-signal-safe calls),
+`command-fds` (or clearing `FD_CLOEXEC` in `pre_exec`) for the inherited sockets,
+`nix::sys::signal::killpg`, and `tokio`'s child reaping (no 20 ms polling). Three traps found
+while writing this analysis:
+- **`SO_REUSEADDR`.** Measured: a Rust `std::net::TcpListener` has `SO_REUSEADDR` set (value 4),
+  a Python socket has it unset (0). The test-port lease (`_TestPorts`, `:204-283`) is safe
+  *because* the host binds the wildcard addresses **without** `SO_REUSEADDR` (LEARNINGS
+  2026-10-20). A port with `std` or `tokio` listeners would silently open the leased port to the
+  LAN. The lease must use `socket2` and set options explicitly, and
+  `tests/test_sandbox_test_ports.py` must be among the first tests ported.
+- **`ctypes` calls.** `sandbox_check` (`:61-68`) and `proc_listpids`/`proc_pidinfo` with
+  `PROC_PIDVNODEPATHINFO` (`:71-100`, struct offsets hard-coded) become `libc` FFI or the
+  `libproc` crate; `getifaddrs` with hand-declared structures (`:159-202`) becomes `libc` or
+  `nix::ifaddrs`. Safer in Rust (typed structures) but each needs a test on the real kernel.
+- **The probe and migrations run Python.** The sandbox probe executes Python code
+  (`:1164`), Python checks use the host interpreter (`'python': sys.executable`, `:353`,
+  `:1237`, `:1246`), and SQLite migrations run `migration.argv(self._tools['python'])` (`:901`).
+  A Rust host still needs a Python for Arc's programs (§3.3), and the probe and migration runner
+  must be re-targeted (a tiny Rust helper binary, or the toolchain Python).
+
+**4. No-follow filesystem operations.** Every file access walks from the workspace root with
+`O_NOFOLLOW | O_DIRECTORY` directory descriptors (`_parent` `:445-462`), refuses non-regular
+files and link counts ≠ 1 (`_bytes` `:489-502`), and writes atomically with
+`O_EXCL | O_NOFOLLOW`, `fsync` and `os.replace` relative to the parent descriptor (`_atomic`
+`:504-525`). `rustix::fs::{openat, mkdirat, renameat, unlinkat, fstat}` express exactly this;
+`cap-std` would make it structural. This is a security boundary (LEARNINGS 2026-10-19 on links
+in `out/`): port it with its tests first and have it security-reviewed on its own.
+
+**5. Regular expressions.** 218 literal patterns in 28 modules (`re.compile`/`search`/`match`/
+`sub`/…), 54 in `developer_intent.py` alone, plus 32 built at run time. 11 use lookaround and 2
+use backreferences (`developer_intent.py` 6, `calculator.py` 2, `frontend_prototype.py`,
+`rea_intent.py`, `setup_diagnostics.py`, `context_budget.py`), which the `regex` crate does not
+support: they need `fancy-regex` or a rewrite. Python details that change meaning silently:
+`\Z` (Rust `\z`), `re.I` on non-ASCII, `\w`/`\b` in `bytes` patterns (ASCII) versus `str`
+patterns (Unicode; Rust's default). This code decides routing and intent, and LEARNINGS
+2026-10-16 and 2026-10-18 record what a wrong match costs. Port with a differential test that
+runs the Python and the Rust pattern on every request in `bench/routing/` and every test string.
+
+**6. JSON that must be byte-identical.** 185 `json.dumps` calls; 32 with `sort_keys=True`, 51 with
+`ensure_ascii=False`. Python's defaults differ from `serde_json`: separators `", "`/`": "`,
+non-ASCII escaped as `è` and astral characters as surrogate pairs (`"😀"`), floats
+as `1e+16` and `1e-05` (measured; `serde_json`/Rust print `1e16`, `1e-5`), and insertion order
+preserved. Where it matters: review fingerprints (`developer_review_v2.py:212-217` hashes
+`json.dumps(..., sort_keys=True, separators=(',', ':'))`), byte budgets measured on
+`json.dumps(messages, ensure_ascii=False)` (`CONTEXT_BYTES`, tests at
+`tests/test_developer_context_feedback.py:93,216,238,304,307`), the 112 SHA-256 values pinned in
+8 test files, and the schemas sent to Ollama as `format` (a different byte sequence is a
+different prompt for the prompt cache). Needed: a small `pyjson` serializer (a custom
+`serde_json::ser::Formatter` plus escaping) with golden tests, used wherever bytes are hashed,
+counted or sent as a prompt.
+
+**7. Unicode semantics.** Python `len(str)` counts code points; Rust `str::len` counts bytes.
+Limits are written both ways in the host (`MAX_FILE_BYTES` in bytes, but `len(relative) > 240`
+`developer_workspace.py:466`, `MAX_COMMAND_ARG_CHARS = 4096` `:58`, the 300-character memory note
+of M1.16 in characters), and so are slices (`str(response['error'])[:300]`,
+`developer_tools.py:451`). Each needs the right unit in Rust (`chars().count()`, `char_indices`).
+`unicodedata.normalize('NFC', path).casefold()` decides path collisions in four modules
+(`developer_context.py:65`, `developer_jobs.py:305`, `developer_projects.py:185`,
+`developer_review.py:88`, `rea_adapter.py:252`); `casefold` is *full* case folding (`ß` → `ss`),
+which `str::to_lowercase` is not: use `caseless` and check its Unicode version against
+Python 3.12's. Measured: Python's `decode('utf-8', 'replace')` and Rust's `from_utf8_lossy`
+produced the same output on 8 invalid sequences (truncated, surrogate, overlong, out of range),
+so the output-excerpt code can keep its byte arithmetic.
+
+**8. Python-library semantics without a Rust twin.**
+- `calculator.py` parses expressions with Python's `ast` and evaluates in `Decimal`
+  (`:9-130`). Rust needs its own parser for the accepted subset (precedence, unary signs, `//`,
+  `%`, `**` if allowed) and `rust_decimal`, whose precision and rounding are not Python's default
+  28-digit context: a property test against Python on random expressions is required.
+- `csv.Sniffer` and `csv.reader` behaviour in `developer_variants.py` (and `leggi_dati.py`,
+  which stays Python because it is given to Arc's programs). The `csv` crate has no sniffer. The
+  JavaScript port of `leggi_dati` already reimplemented `Sniffer` and found a shared bug, held
+  equal by a parity test and 16,300 fuzzed inputs per seed (LEARNINGS 2026-10-23): the same
+  method applies.
+- `difflib.SequenceMatcher.ratio()` decides whether an `apply_edit` failure shows the closest
+  fragment (`developer_tools.py:379-383`, threshold 0.6) and `difflib.unified_diff` shapes the
+  variant report the model reads (`developer_variants.py:320`). `similar` computes a different
+  ratio (Myers, not Ratcliff/Obershelp with autojunk); the `difflib` crate is a port but was last
+  released in 2018. Port `SequenceMatcher` itself (≈300 lines) with golden tests.
+- `shlex.split` turns the model's command line into an argument vector, never a shell line
+  (`chat_commands.py:183`, `developer_tools.py:1241`, `:1282`), and `shlex.join` shows it back
+  (`:745`, `:819`). The `shlex` crate splits POSIX-style too, but quoting and escape edge cases must
+  be compared on a table, because this is part of what keeps a model's text from becoming a
+  command it was not allowed to run.
+- `zipfile`, `tarfile`, `plistlib`, `mimetypes`, `sqlite3` map to `zip`, `tar`,
+  `plist`, `mime_guess`, `rusqlite`. Watch `zip` timestamps and attributes where tests
+  compare deterministic archives (`test_developer_workspace.py:97`), and that `rusqlite`
+  `bundled` ships a different SQLite version than the bundled CPython does (migrations must
+  produce the same database).
+
+**9. Concurrency model.** One `asyncio` event loop owns everything; blocking work goes through 39
+`asyncio.to_thread` calls; `developer_preview.py` and `developer_api.py` use threads; turn state
+lives in module-level dicts mutated without locks (`task_loop.py:64-66`,
+`developer_intent.py:239`, `developer_tools.py:392`), which is correct only because one thread
+runs the loop. A first Rust version should keep that model — a `tokio` current-thread runtime
+with `LocalSet` and `spawn_blocking` for file and process work — so the ordering assumptions stay
+true; going multi-threaded is a later, separate change.
+
+**10. Coupling to Open WebUI internals.** The task module patches the minified chunk
+`/_app/immutable/chunks/BCYN5LlE.js` of Open WebUI 0.11.4 after checking its SHA-256
+(`literal_input.py:9-61`), rewrites `<title>`, and installs plug-ins through the admin API
+(`pin-chat-models.py:196-305`). 30 Open WebUI endpoints are called (`/api/v1/chats/*`,
+`/api/v1/files/*`, `/api/tasks/*`, `/api/v1/auths/*`, …). None of this gets harder in Rust, but
+none gets easier: the coupling is the same.
+
+### 2.3 Per-module estimates
+
+"Agent-day" = one focused session of a capable coding agent (≈ 6–8 hours of work), with the
+Python implementation runnable as an oracle and the Python tests as the specification, including
+porting those tests. Confidence: **H** ±20 %, **M** ±35 %, **L** ±50 % or more. Estimates assume
+the prerequisites of §7 phase 0 (plan engine removed, REA decided, test suite classified).
+
+| Group / module | Python lines | Rust shape | Maps directly | Hard | Agent-days | Conf. |
+|---|---:|---|---|---|---:|---|
+| **Test harness** (golden capture, differential runner, `cargo` workspace in `check.sh`, PyO3 build, signing of the extension) | — | `tools/`, `host/` workspace | `cargo test`, `insta` | capturing Python outputs for ≈ 1,000 cases without freezing bugs | 4–6 | M |
+| **B** pure intent and routing: `developer_intent`, `reasoning`, `calculator`, `file_contract`, `frontend_prototype`, `rea_intent`, `context_budget` | 2,195 | `earendel-core` library | data tables, contracts | 59 + 13 non-`regex` patterns, Python `Decimal`, the Open WebUI copies (§3.2) | 5–8 | M |
+| **D** pure parts: `developer_context`, `developer_python_diagnostics`, `developer_review` contract, `developer_variants`, `developer_skills`, `developer_memory` text | 1,245 | `earendel-core` | framing, validation | `csv.Sniffer`, `difflib`, byte budgets | 3–4 | M |
+| **E** `developer_workspace` + `developer_data` | 2,648 | `earendel-sandbox` crate + helper binary | profiles, limits, ZIP export | no-follow I/O, SBPL text, rlimits/`setsid`/fds, sweep, port leases, SQLite migrations; security review | 8–11 | M |
+| Ollama and Open WebUI transport; `chat_agent`, `chat_commands` | ≈ 1,100 | `earendel-ollama`, `earendel-webui` | request bodies | error-code mapping, NDJSON caps, multipart, route memo file | 3–4 | M |
+| **D** job: `developer_tools` (1,815), `DeveloperJob` base after plan-engine removal (≈ 1,100 of 2,105), `developer_review_v2` (601), `developer_acceptance` (224), `developer_brief` (196), `developer_agents` (448, or drop) | ≈ 4,400 | `earendel-job` | the tool table, the loop | prompt bytes, repeat breaker, gates, review pipeline, byte-pinned compaction | 9–13 | L |
+| **C** project runtime: `developer_runtime`, `developer_sessions`, `developer_projects`, `developer_preview`, `developer_api`, `developer_settings` | 2,655 | `earendel-host` modules | controllers | 27 `patch`-based runtime tests to rewrite; preview/API threads; Desktop copy | 5–7 | M |
+| **A** edge: `task_loop`, `literal_input`, `runtime_diagnostics`, `chat_context`, `heavy_model`, `resident_model` | 3,026 | `earendel-host` binary | routes, health | turn lifecycle (`ACTIVE`, `ROUTING`, duplicate waits, cancellation), HTML/JS rewriting, chat polling | 6–8 | M |
+| **G** verification runner | 841 | `earendel-verify` | case table | WebSocket + Engine.IO frames | 2–3 | M |
+| **H** shipped setup code (`pin-chat-models`, `prepare_models`, `setup-runner`, `setup_diagnostics`, `installer_io`, backup helpers) + `python3` heredocs in `mac-setup.sh` | ≈ 1,530 + shell | `earendel-setup` binary | HTTP calls, progress lines | resumable downloads, DMG plists, the Open WebUI plug-in installation | 4–6 | M |
+| Swift launch changes, build and notarization scripts, bundle tests | — | — | — | `tests/test_bundle_modules.py` equivalent for the binary | 1–2 | H |
+| Integration: bench parity per phase, native-chat rounds, fixes they find | — | — | — | drift found only end to end | 5–8 | L |
+| **Total without REA** | ≈ 19,600 shipped | | | | **55–80** | **M–L** |
+| **F** REA lane, if kept | 2,719 | `earendel-rea` | contracts | 32-`patch` tests, the Node tool adapter | 5–7 | M |
+| Developer-only scripts (`measure-local`, `check-*`, `build-brand*`) | 443 | keep in Python (not shipped) | — | — | 0 | — |
+| Open WebUI plug-ins (`write_file_tool`, `see_image_filter`) | 911 | stay Python while Open WebUI stays | — | — | 0 | — |
+
+Scaling rule for re-estimating when the decision comes: ≈ 2.8–4.1 agent-days per 1,000 shipped
+Python lines (55–80 days over ≈ 19,600 lines), plus a fixed ≈ 10 days for the harness and
+integration. The host grew by +4,575/−388 lines in the last week alone (git log
+2026-10-18..25), so the number at decision time will be higher than today's.
+
+Calibration and why the range is wide: there is one in-repo data point of a parity port — the
+JavaScript `leggi_dati` (207 Python lines, 412 JavaScript lines, parity test and fuzzing) was done
+inside one session together with other work (LEARNINGS 2026-10-23). Pure modules port at
+≈ 500–800 Python lines per agent-day with golden tests; I/O and protocol code at ≈ 300–500;
+security-sensitive sandbox code at ≈ 250–300 plus review. The low end assumes the loop does not
+change during the port; every behavioural change during the port is done twice.
+
+## 3. The parts that are not Python
+
+### 3.1 Swift app: keep it
+
+`packaging/*.swift` (2,587 lines) is a thin native shell: the `WKWebView` window and its policy
+(`ChatPolicy.swift`), the native file picker (LEARNINGS 2026-10-23), setup views, the developer
+and verification windows, and process launches of the bundled Python (`EarendelWindow.swift:332`,
+`:1149`, `:1193`, `:1259`; `VerificationWindow.swift:179`). It talks to the host only over HTTP
+on `127.0.0.1:47321` and by launching processes, so a Rust host changes four launch sites (the
+executable path and arguments) and nothing else.
+
+Tauri 2 (`tauri` 2.12.5, `wry` 0.57.1, Apache-2.0 OR MIT, released 2026-10) would also render
+the chat in `WKWebView` on macOS, but it would mean rewriting working native code (setup views,
+the file-picker delegate, window identity, Screen Recording and Apple-Event-sensitive launches)
+for no product gain, and re-learning the native traps that took several native rounds to find.
+Recommendation: keep Swift. If one process is wanted later, the Rust host can be linked into the
+app as a static library through a C ABI (`swift-bridge` 0.1.59, Apache-2.0/MIT, or `uniffi`
+0.32.2, MPL-2.0 — MPL is file-level copyleft and compatible with AGPL), but the HTTP boundary is
+also what the chat page uses, so keeping a separate host process is simpler.
+
+### 3.2 Open WebUI and its Python plug-ins
+
+Open WebUI 0.11.4 runs in Docker with Postgres, Qdrant and SearXNG (`docker-compose.yml`) and
+holds the person's chats. It is a large Python and Svelte application of its own; replacing it is
+a product decision (a chat UI, accounts, files, RAG, search) far larger than this migration, and
+is not proposed here.
+
+What the migration must handle is the code that runs **inside** it (§1.4): the context-budget
+filter and the file tool are built from seven host modules (3,106 distinct lines). Three options:
+
+1. **Keep a Python copy for the plug-ins, held equal by a parity test** (as `leggi_dati.py`/`.js`).
+   Cost: every change to intent or file-contract code is made twice, for as long as Open WebUI
+   runs it. Cheapest to start.
+2. **Thin plug-ins that ask the host.** The filter and the tool call a small endpoint on the Rust
+   host (`host.docker.internal:47321`, the same way Open WebUI already reaches Ollama on the host's
+   loopback, `docker-compose.yml` `OLLAMA_BASE_URL`), and fail closed when the host is down. One
+   implementation, one more runtime dependency.
+3. **Find out whether the plug-ins still decide anything.** Since M1.0 the host's chat agent
+   takes the first action before Open WebUI sees the request (`chat_agent.py`); the filter's
+   routing branches may now be dead for app traffic and only guard direct use of the WebUI.
+   Measuring this (diagnostic counters in the filter for one native round) is phase 0 work and may
+   shrink the problem to the budget logic alone.
+
+Recommendation: do 3 first; then 2 for whatever still decides, 1 only as a stopgap.
+`see_image_filter.py` (379) and `write_file_tool.py` (532) stay Python in any case.
+
+### 3.3 The bundled Python runtime: it cannot be removed entirely
+
+Measured on the notarized 0.2.19 build (`output/dist-0.2.19/Earendel.app`): the app is
+70,208 KiB on disk (`du -sk`), of which `Contents/Resources/python` is 67,328 KiB (96 %): CPython
+3.12.14 from python-build-standalone 20260901 (`scripts/bundle-python.sh:6-8`), with
+`libpython3.12.dylib` 17.1 MiB, `lib/python3.12` 21.7 MiB, Tcl/Tk 5.8 MiB, `bin` 17.2 MiB. The
+Swift executable is 553 KiB. The distributed ZIP is 26,281,690 bytes.
+
+The host is not its only user:
+- **Arc's Python programs run on it.** The workspace uses `sys.executable` as the `python` tool
+  (`developer_workspace.py:353`) for `python_check`, `python_test`, `run_command python3`, the
+  sandbox probe and data migrations (§2.2 item 3). Removing it removes Python as a language Arc
+  can deliver in, unless another Python is provided.
+- `mac-setup.sh` and `setup-runner.py` drive setup with `python3` heredocs.
+
+So the realistic end state is: **the host is a Rust binary; Python remains as a toolchain for the
+programs Arc writes**, next to Node, rustc and ffmpeg. Where that Python lives is the M2 decision
+("toolchains pack"): inside the app (no size gain, ≈ 66 MiB stays) or in the offline toolchain
+pack under Application Support (app ≈ 3 MiB + the Rust binary, estimated 8–15 MiB, so ≈ 12–18 MiB
+total; the 66 MiB moves to the pack). Tcl/Tk (5.8 MiB) could be dropped from the toolchain Python
+in either case unless Arc's programs should be able to use `tkinter`.
+
+### 3.4 Helpers and skills given to Arc's programs stay
+
+`scripts/developer-support/leggi_dati.py` and `leggi_dati.js` (held identical by
+`tests/test_leggi_dati_parity.py`), the Rust SDK `earendel_macos.rs` (615 lines, its own unit
+tests in `check.sh`), `screen_pattern.swift`, and the skills in `scripts/developer-skills/` are
+product features for the programs Arc writes, in those programs' languages. They are not part of
+the host and do not move. The Rust host only copies them into projects
+(`ToolLoopJob.seed_data_helper`, `developer_tools.py:1627`), so their paths and hashes become
+inputs of the Rust build. Prompts and tool descriptions that the model reads
+(`TOOL_INSTRUCTION`, `developer_tools.py:175`; the skills) move as text files embedded with
+`include_str!`, byte-identical, with their hashes pinned as today.
