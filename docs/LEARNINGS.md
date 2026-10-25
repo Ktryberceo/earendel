@@ -522,7 +522,7 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   no `sleep 60` appears in the full `ps` listing, so any other session's shell loop waiting with
   `sleep 60` turns `check.sh` red with no code change (here: session C's bench-queue runner). Alone,
   after renaming the runner's waits, it passed 63/63. Wait loops in other sessions must not use
-  `sleep 60`; the test should look only at processes of its own workspace.
+  `sleep 60`. Fixed on main in `a3a9201b`: the test now looks only for its own sleeper.
 - **2026-10-25 — A wait loop must not find itself.** `while ps … | grep -q "[b]ench/run"` ran inside a
   shell whose own command line contained "bench/run", so it waited on itself from 04:27 to 08:33 and
   the brief-language bench never started (four GPU hours lost). Wait on a pid, or match the
