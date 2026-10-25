@@ -52,7 +52,7 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | hardening | D10: fix H1, M1, M2, L2, L4, L5 with real-sandbox regression tests | sandbox, data staging, acceptance L4, chat L2 |
 | preview | S4: developer_preview, developer_api on the in-process Rust Workspace | `host/src/developer_{preview,api}.rs` |
 | rea | done (`31a3c29c`): 163 unchanged tests, differentials 0 | — |
-| runtime | S4: developer_runtime | `host/src/developer_runtime*` |
+| runtime | done (see log): 350/350 unchanged tests, differentials 0 | — |
 | task-loop | S4: task_loop + `earendel-host` binary (drop-in for `python3 task_loop.py`) | `host/src/task_loop*`, `bin/earendel-host.rs` |
 | main-sync | mirror main's changes into Rust after each merge; `docs/rust-migration/SYNC.md` | changed modules only |
 | dataint | done (`see log`): Rust store behind the Workspace; e2e 99 cases 0 differences | — |
@@ -187,6 +187,11 @@ Older plan (kept for reference):
    `developer_review`, `developer_variants`, `developer_skills`, `developer_memory`.
 
 ## Open problems
+
+- Test isolation: Rust `ProjectSessions` (like Python's) defaults to the real
+  `~/Library/Application Support/Earendel/native-project-access`; a runtime test run with the real
+  HOME tried to open it (refused, file unchanged, dated Oct 16). Add a bridge-mode guard refusing
+  real Application Support paths in every crate (host leaves already have one) — before S4 closes.
 
 - S4: the migration policy must allow exec/read of the exact `earendel-migrate` path next to the
   host binary (measured: execvp EPERM today); parity runs used a copy of the app's Python home
