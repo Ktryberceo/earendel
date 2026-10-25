@@ -62,6 +62,42 @@ pub fn sandboxed(pid: i32) -> bool {
     unsafe { sandbox_check(pid, std::ptr::null(), 0) == 1 }
 }
 
+/// `SANDBOX_FILTER_GLOBAL_NAME`: the variadic argument is a Mach global service name.
+const SANDBOX_FILTER_GLOBAL_NAME: c_int = 2;
+
+/// D10 (M1): may `pid`'s sandbox look up the Mach service `name`? `Some(true)` allowed,
+/// `Some(false)` denied, None when the check fails (no such process, unreadable). An unsandboxed
+/// process is allowed everything; callers combine this with [`sandboxed`]. Measured on macOS 27
+/// (2026-10-25): a name-filter query needs no existing service (a path-filter query answers
+/// "denied" for a path that does not exist, even for unsandboxed processes, so a path marker
+/// cannot be used).
+pub fn sandbox_allows_lookup(pid: i32, name: &str) -> Option<bool> {
+    let name = std::ffi::CString::new(name).ok()?;
+    // SAFETY: both strings are live NUL-terminated buffers for the duration of the call; with
+    // SANDBOX_FILTER_GLOBAL_NAME libsandbox reads exactly one variadic `const char *`, which is
+    // passed (variadic, as the real prototype requires on arm64).
+    let answer = unsafe { sandbox_check(pid, c"mach-lookup".as_ptr(), SANDBOX_FILTER_GLOBAL_NAME, name.as_ptr()) };
+    match answer {
+        0 => Some(true),
+        1 => Some(false),
+        _ => None,
+    }
+}
+
+/// The pids libproc lists in process group `pgid` (`proc_listpgrppids`), or None on failure.
+pub fn group_members(pgid: i32) -> Option<Vec<i32>> {
+    let mut pids = vec![0 as c_int; 512];
+    let bytes = (pids.len() * std::mem::size_of::<c_int>()) as c_int;
+    // SAFETY: `pids` is a live, writable buffer of exactly `bytes` bytes.
+    let written = unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast::<c_void>(), bytes) };
+    if written < 0 {
+        return None;
+    }
+    pids.truncate((written as usize / std::mem::size_of::<c_int>()).min(pids.len()));
+    pids.retain(|pid| *pid > 0);
+    Some(pids)
+}
+
 /// `PROC_PIDPATHINFO_MAXSIZE`
 const PATH_MAX_SIZE: usize = 4096;
 

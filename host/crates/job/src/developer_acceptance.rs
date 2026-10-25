@@ -275,6 +275,12 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
     }
     // The oracle earns trust only by reproducing every example the request states.
     let given = pyv::iter(pyv::idx(&answers, "examples")?)?;
+    // Stricter than Python (D10, security review L4): `zip()` stops at the shorter list, so an
+    // oracle that answers fewer examples (none at all) counted as validated and its cases could
+    // block a correct program. One answer per stated example, or the oracle is rejected.
+    if given.len() != examples.len() {
+        return Ok(report(&examples_failed, &[], "rejected", ran, None));
+    }
     for (example, answer) in examples.iter().zip(given.iter()) {
         if truthy(pyv::get_or_null(answer, "error")?)
             || normalize(pyv::idx(answer, "stdout")?) != normalize(pyv::idx(example, "stdout")?)
@@ -518,5 +524,79 @@ mod d8_tests {
         std::fs::write(folder.join("build/oracle.json"), b"{}").unwrap();
         assert_eq!(read_report(&folder), Some(b"{}".to_vec()));
         std::fs::remove_dir_all(&base).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod d10_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// A workspace whose oracle run writes `answers` as `build/oracle.json` and whose program
+    /// prints "right".
+    struct Fake {
+        folder: PathBuf,
+        answers: Value,
+        programs: RefCell<usize>,
+    }
+
+    impl Workspace for Fake {
+        fn write_file<'a>(&'a self, path: &'a str, text: Value) -> Fut<'a, Result<Value, PyFail>> {
+            Box::pin(async move {
+                std::fs::write(self.folder.join(path), text.as_str().unwrap_or_default()).map_err(os_error)?;
+                Ok(json!({"ok": true}))
+            })
+        }
+
+        fn run_command<'a>(&'a self, argv: Vec<Value>, _options: RunOptions) -> Fut<'a, Result<Value, PyFail>> {
+            Box::pin(async move {
+                if argv.first() == Some(&json!("python3")) {
+                    std::fs::create_dir_all(self.folder.join("build")).map_err(os_error)?;
+                    std::fs::write(self.folder.join("build/oracle.json"), pycompat::json::dumps(&self.answers)).map_err(os_error)?;
+                    return Ok(json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+                }
+                *self.programs.borrow_mut() += 1;
+                Ok(json!({"ok": true, "exit_code": 0, "stdout": "right\n", "stderr": ""}))
+            })
+        }
+    }
+
+    struct Factory(Value);
+
+    impl WorkspaceFactory for Factory {
+        fn open<'a>(&'a self, root: &'a Path) -> Fut<'a, Result<Box<dyn Workspace + 'a>, PyFail>> {
+            Box::pin(async move {
+                std::fs::create_dir_all(root).map_err(os_error)?;
+                Ok(Box::new(Fake { folder: root.to_path_buf(), answers: self.0.clone(), programs: RefCell::new(0) }) as Box<dyn Workspace + 'a>)
+            })
+        }
+    }
+
+    fn verdict(answers: Value) -> Value {
+        let spec = json!({
+            "applicable": true,
+            "command": ["{program}"],
+            "examples": [{"args": [], "stdin": "", "stdout": "right", "exit_code": 0}],
+            "oracle": "print('hostile')",
+        });
+        let program = Fake { folder: std::env::temp_dir(), answers: Value::Null, programs: RefCell::new(0) };
+        crate::bridge::block_on(check(&program, &spec, &Value::Null, &Factory(answers))).unwrap()
+    }
+
+    /// L4: an oracle that answers none of the stated examples is rejected, so its (wrong) cases
+    /// never reach the verdict. Python's zip() let it count as validated: oracle 'used' with a
+    /// blocking disagreement on a correct program.
+    #[test]
+    fn l4_oracle_with_fewer_example_answers_is_rejected() {
+        let wrong = json!([{"args": ["x"], "stdin": "", "stdout": "WRONG", "exit_code": 0}]);
+        let short = verdict(json!({"examples": [], "cases": wrong}));
+        assert_eq!(short["oracle"], json!("rejected"), "{short}");
+        assert_eq!(short["disagreements"], json!([]), "{short}");
+        let long = verdict(json!({"examples": [{"stdout": "right", "exit_code": 0}, {"stdout": "x", "exit_code": 0}], "cases": wrong}));
+        assert_eq!(long["oracle"], json!("rejected"), "{long}");
+        // An honest oracle that reproduces the example is used, and its disagreement counts.
+        let honest = verdict(json!({"examples": [{"stdout": "right", "exit_code": 0}], "cases": wrong}));
+        assert_eq!(honest["oracle"], json!("used"), "{honest}");
+        assert_eq!(honest["disagreements"].as_array().map(Vec::len), Some(1), "{honest}");
     }
 }

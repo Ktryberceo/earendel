@@ -2,7 +2,7 @@
 //! history (`write_file`, `rollback_file`), host-written outputs under `build/`
 //! (`write_output`, `remove_output`, `remove_stray_outputs`) and the project memory `ARC.md`.
 
-use std::os::fd::BorrowedFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
@@ -37,6 +37,34 @@ fn listing(directory: &Path) -> Result<Option<(Vec<String>, Vec<String>)>> {
             Ok(kind) if kind.is_symlink() => std::fs::metadata(entry.path()).map(|m| m.is_dir()).unwrap_or(false),
             Ok(kind) => kind.is_dir(),
             Err(_) => false,
+        };
+        if is_dir {
+            dirs.push(name);
+        } else {
+            names.push(name);
+        }
+    }
+    Ok(Some((dirs, names)))
+}
+
+/// [`listing`] through a directory descriptor (D10, L2): the same classification (`is_dir`
+/// follows links, like `DirEntry.is_dir()`) without naming the directory by path.
+fn listing_at(directory: BorrowedFd<'_>) -> Result<Option<(Vec<String>, Vec<String>)>> {
+    let Ok(entries) = rustix::fs::Dir::read_from(directory) else { return Ok(None) };
+    let (mut dirs, mut names) = (Vec::new(), Vec::new());
+    for entry in entries {
+        let Ok(entry) = entry else { return Ok(None) };
+        let raw = entry.file_name().to_bytes();
+        if raw == b"." || raw == b".." {
+            continue;
+        }
+        let name = std::str::from_utf8(raw).map_err(|_| Error::Workspace(WorkspaceError::UnsafePath))?.to_owned();
+        let is_dir = match entry.file_type() {
+            FileType::Directory => true,
+            FileType::Symlink | FileType::Unknown => rustix::fs::statat(directory, name.as_str(), AtFlags::empty())
+                .map(|info| FileType::from_raw_mode(info.st_mode as _) == FileType::Directory)
+                .unwrap_or(false),
+            _ => false,
         };
         if is_dir {
             dirs.push(name);
@@ -136,32 +164,46 @@ impl Workspace {
     /// created below the root (2026-10-20: tests/build/ from a node test made every later listing
     /// fail). The listing stays fail-closed; only real directories inside the root named build
     /// are removed.
+    ///
+    /// D10 (security review L2, stricter than Python): walked and removed through directory
+    /// descriptors opened without following links from the root, so a process that renames or
+    /// replaces a parent with a symlink between the check and the removal cannot redirect the
+    /// removal outside the project (Python checks `is_symlink`/`resolve()` and then calls
+    /// `shutil.rmtree(path)` by path). Same walk order, same result on an unchanged tree.
     pub fn remove_stray_outputs(&mut self) -> Result<Vec<String>> {
         let mut removed = Vec::new();
-        let Some((mut dirs, _)) = listing(self.root.path())? else { return Ok(removed) };
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let Ok(root) = rustix::fs::open(self.root.path(), flags, Mode::empty()) else { return Ok(removed) };
+        let Some((mut dirs, _)) = listing_at(root.as_fd())? else { return Ok(removed) };
         dirs.retain(|d| !ROOT_SKIPPED.contains(&d.as_str()));
-        let root = self.root.path().to_path_buf();
-        let mut pending: Vec<(PathBuf, String)> = Vec::new();
+        let mut pending: Vec<(OwnedFd, String)> = Vec::new();
         for name in dirs {
-            let child = root.join(&name);
-            if !is_symlink(&child) {
+            // A link (ELOOP) is not walked (`followlinks=False`); an unreadable one is skipped.
+            if let Ok(child) = rustix::fs::openat(root.as_fd(), name.as_str(), flags, Mode::empty()) {
                 pending.push((child, name));
             }
         }
         // os.walk is depth first, top down: a stack of directories still to visit, in order.
         pending.reverse();
         while let Some((base, relative)) = pending.pop() {
-            let Some((dirs, _)) = listing(&base)? else { continue };
+            let Some((dirs, _)) = listing_at(base.as_fd())? else { continue };
             let mut children = Vec::new();
             for name in dirs {
-                let path = base.join(&name);
-                if name == "build" && !is_symlink(&path) && crate::sweep::py_realpath(&path.to_string_lossy()).starts_with(&format!("{}/", self.root_text)) {
-                    std::fs::remove_dir_all(&path)?;
+                let is_link = rustix::fs::statat(base.as_fd(), name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+                    .map(|info| FileType::from_raw_mode(info.st_mode as _) == FileType::Symlink)
+                    .unwrap_or(false);
+                if is_link {
+                    continue;
+                }
+                if name == "build" {
+                    // Inside the root by construction: every descriptor above was opened no-follow
+                    // from it (Python's `resolve().is_relative_to(root)`).
+                    remove_tree_at(base.as_fd(), name.as_str()).map_err(|e| Error::Os(e.raw_os_error()))?;
                     removed.push(join(&relative, &name));
                     continue;
                 }
-                if !is_symlink(&path) {
-                    children.push((path, join(&relative, &name)));
+                if let Ok(child) = rustix::fs::openat(base.as_fd(), name.as_str(), flags, Mode::empty()) {
+                    children.push((child, join(&relative, &name)));
                 }
             }
             for child in children.into_iter().rev() {
@@ -330,19 +372,20 @@ impl Workspace {
 
 /// `shutil.rmtree(name, dir_fd=parent)`: remove a directory tree through descriptors, never
 /// following a link (a link inside is unlinked).
-pub(crate) fn remove_tree_at(parent: BorrowedFd<'_>, name: &str) -> std::result::Result<(), Errno> {
+pub fn remove_tree_at<P: rustix::path::Arg + Copy>(parent: BorrowedFd<'_>, name: P) -> std::result::Result<(), Errno> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let directory = rustix::fs::openat(parent, name, flags, Mode::empty())?;
-    let mut children: Vec<(String, bool)> = Vec::new();
+    // Names as the kernel gives them (a non-UTF-8 name is removed too, not skipped).
+    let mut children: Vec<(std::ffi::CString, bool)> = Vec::new();
     {
         let entries = rustix::fs::Dir::read_from(&directory)?;
         for entry in entries {
             let entry = entry?;
-            let child = entry.file_name().to_string_lossy().into_owned();
-            if child == "." || child == ".." {
+            let child = entry.file_name().to_owned();
+            if child.as_bytes() == b"." || child.as_bytes() == b".." {
                 continue;
             }
-            let is_dir = match rustix::fs::statat(&directory, child.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+            let is_dir = match rustix::fs::statat(&directory, child.as_c_str(), AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(info) => FileType::from_raw_mode(info.st_mode as _) == FileType::Directory,
                 Err(Errno::NOENT) => continue,
                 Err(error) => return Err(error),
@@ -352,9 +395,9 @@ pub(crate) fn remove_tree_at(parent: BorrowedFd<'_>, name: &str) -> std::result:
     }
     for (child, is_dir) in children {
         let removed = if is_dir {
-            remove_tree_at(std::os::fd::AsFd::as_fd(&directory), &child)
+            remove_tree_at(std::os::fd::AsFd::as_fd(&directory), child.as_c_str())
         } else {
-            rustix::fs::unlinkat(&directory, child.as_str(), AtFlags::empty())
+            rustix::fs::unlinkat(&directory, child.as_c_str(), AtFlags::empty())
         };
         match removed {
             Ok(()) | Err(Errno::NOENT) => {}

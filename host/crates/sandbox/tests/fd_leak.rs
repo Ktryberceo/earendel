@@ -77,7 +77,7 @@ fn no_child_inherits_a_descriptor_outside_pass_fds() {
                     let mut request = Request::new(argv, policy, &private, 30.0);
                     request.inherited_fds = vec![passed];
                     let result = sandbox.execute(request).unwrap();
-                    assert!(result.ok, "{result:?}");
+                    assert!(result.ok, "{result:?} cause {:?}", earendel_sandbox::exec::unavailable_cause());
                     if result.stdout.trim() != expected {
                         leaks.fetch_add(1, Ordering::Relaxed);
                         eprintln!("leak: {} (expected {expected})", result.stdout.trim());

@@ -1,10 +1,12 @@
 //! SBPL goldens: every policy the Python workspace produces, regenerated in Rust byte for byte
 //! (tests/rust_port/goldens/sbpl/, captured by tests/rust_port/sandbox/capture_sbpl_goldens.py),
 //! plus the sha256 of all 192 `_policy` option combinations per host. Any difference is a
-//! security finding, never an accepted change.
+//! security finding, never an accepted change, except the D10 lines (`policy::d10_lines`: the
+//! stage-write denial and the run marker; the marker only in the migration policy), which must
+//! each appear exactly once and are removed before the comparison.
 use std::path::PathBuf;
 
-use earendel_sandbox::policy::{self, Host, Options, Tools, Writes};
+use earendel_sandbox::policy::{self, Host, Options, PyPath, Tools, Writes};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -62,6 +64,25 @@ fn options(value: &Value) -> Options {
     }
 }
 
+/// D10 (STATE.md, review "Fixes (D10)"): the only lines the Rust text may add to Python's. Each
+/// must appear exactly once; removing them must give Python's text byte for byte.
+fn without_d10(produced: &str, private: &str, migration: bool) -> Result<String, String> {
+    let expected: Vec<String> = if migration {
+        vec![policy::run_marker_line(private)]
+    } else {
+        policy::d10_lines(ROOT, private)
+    };
+    let mut lines: Vec<&str> = produced.split('\n').collect();
+    for line in &expected {
+        let count = lines.iter().filter(|l| **l == line.as_str()).count();
+        if count != 1 {
+            return Err(format!("D10 line {line:?} found {count} times"));
+        }
+        lines.retain(|l| *l != line.as_str());
+    }
+    Ok(lines.join("\n"))
+}
+
 #[test]
 fn every_profile_matches_its_python_golden_byte_for_byte() {
     let cases: Value = serde_json::from_str(&std::fs::read_to_string(goldens().join("cases.json")).unwrap()).unwrap();
@@ -71,7 +92,9 @@ fn every_profile_matches_its_python_golden_byte_for_byte() {
     for (name, entry) in cases["hosts"].as_object().unwrap() {
         let host = host(entry, placeholder);
         for (profile, case) in entry["profiles"].as_object().unwrap() {
-            let produced = match case["kind"].as_str().unwrap() {
+            let kind = case["kind"].as_str().unwrap();
+            let private = text(if kind == "migration_policy" { &case["directory"] } else { &case["private"] }, placeholder);
+            let produced = match kind {
                 "policy" => policy::policy(&host, &text(&case["private"], placeholder), &options(&case["options"])),
                 "shell_policy" => {
                     let programs: Vec<String> = case["programs"].as_array().unwrap().iter().map(|p| text(p, placeholder)).collect();
@@ -82,20 +105,28 @@ fn every_profile_matches_its_python_golden_byte_for_byte() {
                 }
                 other => panic!("kind {other}"),
             }
-            .unwrap()
-            .replace(ROOT, placeholder);
+            .unwrap();
             let golden = std::fs::read_to_string(goldens().join(case["file"].as_str().unwrap())).unwrap();
             compared += 1;
-            if produced != golden {
-                differences.push(format!("{name}/{profile}"));
+            match without_d10(&produced, &PyPath::new(&private).as_string(), kind == "migration_policy") {
+                Ok(python) if python.replace(ROOT, placeholder) == golden => {}
+                Ok(_) => differences.push(format!("{name}/{profile}")),
+                Err(missing) => differences.push(format!("{name}/{profile}: {missing}")),
             }
         }
         let matrix = &entry["matrix"];
         let private = text(&matrix["private"], placeholder);
         for row in matrix["rows"].as_array().unwrap() {
-            let produced = policy::policy(&host, &private, &options(&row["options"])).unwrap().replace(ROOT, placeholder);
-            let digest: String = Sha256::digest(produced.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            let produced = policy::policy(&host, &private, &options(&row["options"])).unwrap();
             compared += 1;
+            let python = match without_d10(&produced, &PyPath::new(&private).as_string(), false) {
+                Ok(python) => python.replace(ROOT, placeholder),
+                Err(missing) => {
+                    differences.push(format!("{name}/matrix {}: {missing}", row["options"]));
+                    continue;
+                }
+            };
+            let digest: String = Sha256::digest(python.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             if digest != row["sha256"].as_str().unwrap() {
                 differences.push(format!("{name}/matrix {}", row["options"]));
             }

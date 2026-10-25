@@ -288,7 +288,10 @@ fn session_escape_does_not_survive_the_run() {
 }
 
 /// Without the sweep the escaped child holds the pipes: `output_held_by_child` after the 10 s
-/// drain limit (the branch the sweep exists to avoid, LEARNINGS 2026-10-19).
+/// drain limit (the branch the sweep exists to avoid, LEARNINGS 2026-10-19). Since D10 every
+/// host-built policy carries a run marker and `_execute` sweeps by it even without `sweep=`
+/// (tests/d10_hardening.rs); the branch is reached here with Python's policy text, the marker
+/// line removed.
 #[test]
 fn escaped_child_without_sweep_is_output_held_by_child() {
     let project = Project::new();
@@ -297,7 +300,11 @@ fn escaped_child_without_sweep_is_output_held_by_child() {
         "import subprocess,sys\nprint('started',flush=True)\nsubprocess.Popen([sys.executable,\"-I\",\"-B\",\"-c\",\"import time;time.sleep(30) # {marker}\"],start_new_session=True)"
     );
     let started = Instant::now();
-    let result = project.run(&code, &children(), 20.0);
+    let mut request = project.request(&code, &children(), 20.0);
+    let marker_line = policy::run_marker_line(&request.private.to_string_lossy());
+    request.policy = request.policy.split('\n').filter(|line| *line != marker_line).collect::<Vec<_>>().join("\n");
+    assert!(policy::policy_marker(&request.policy).is_none());
+    let result = project.sandbox.execute(request).unwrap();
     let elapsed = started.elapsed();
     assert_eq!(result.reason, Some("output_held_by_child"), "{result:?}");
     assert!(!result.ok && result.exit_code == Some(0) && result.stdout.is_empty() && result.stderr.is_empty());
@@ -321,8 +328,10 @@ fn shell_leftovers_are_swept() {
     let real: BTreeSet<String> = programs.iter().map(|(_, p)| sweep::py_realpath(p)).collect();
     let private = project.private();
     let policy = policy::shell_policy(&project.sandbox.host, private.to_str().unwrap(), &real.iter().cloned().collect::<Vec<_>>(), &[]).unwrap();
-    let script = "python3 -c \"import subprocess; subprocess.Popen(['sleep', '60'], start_new_session=True)\"; echo done";
-    let argv = ["/bin/zsh", "--emulate", "sh", "-f", "-c", script].map(str::to_owned).to_vec();
+    // A duration no other process on the Mac uses (another session's `sleep 60` matched once).
+    let seconds = format!("60.{}", u64::from_str_radix(&uuid4_hex()[..8], 16).unwrap());
+    let script = format!("python3 -c \"import subprocess; subprocess.Popen(['sleep', '{seconds}'], start_new_session=True)\"; echo done");
+    let argv = ["/bin/zsh", "--emulate", "sh", "-f", "-c", script.as_str()].map(str::to_owned).to_vec();
     let mut request = Request::new(argv, policy, private, 30.0);
     request.sweep = Sweep::Programs(real);
     request.path = Some(bin.to_string_lossy().into_owned());
@@ -331,7 +340,7 @@ fn shell_leftovers_are_swept() {
     assert!(started.elapsed() < Duration::from_secs(20));
     assert_eq!(result.stdout.trim(), "done", "{result:?}");
     let listing = sweep::capture(&["/bin/ps", "-axo", "pid,command"], None, Duration::from_secs(10)).unwrap();
-    assert!(!String::from_utf8_lossy(&listing).contains("sleep 60"));
+    assert!(!String::from_utf8_lossy(&listing).contains(&format!("sleep {seconds}")));
     std::fs::remove_dir_all(&bin).unwrap();
 }
 

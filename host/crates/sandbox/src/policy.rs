@@ -172,6 +172,57 @@ fn network_lines(lines: &mut Vec<String>, port: impl std::fmt::Display) {
     lines.push(format!("(allow network-outbound (remote tcp {}))", quote(&endpoint)));
 }
 
+/// D10 (H1, stricter than Python): a program may not rename, replace or write `.earendel-tmp`
+/// itself or anything under `.earendel-tmp/data-stages`. The stage-read denial is path based, so
+/// a rename of either folder (rename needs only write access to the source) used to move the
+/// retained copies of the person's database out from under it (security review H1, measured).
+/// Creating the stage folder (a directory or a symlink the program owns) is refused too.
+pub fn stage_write_denial(root: &str) -> String {
+    let root = PyPath::new(root);
+    format!(
+        "(deny file-write* (literal {}) (subpath {}))",
+        quote(&root.join(".earendel-tmp").as_string()),
+        quote(&root.join(".earendel-tmp/data-stages").as_string())
+    )
+}
+
+/// The prefix of every run marker (see [`run_marker`]).
+pub const RUN_MARKER_PREFIX: &str = "com.formray.earendel.run.";
+
+/// D10 (M1): the Mach service name only the profile written for `private` may look up. No such
+/// service exists and the profiles never allow registering one, so the rule grants nothing; it
+/// makes this run's processes recognisable by their sandbox alone ([`crate::sweep::sweep_marker`]),
+/// wherever they stand and whatever they run. Derived from the private directory, which is
+/// unique per run (its `home`/`tmp` are created exclusively), so the goldens stay deterministic.
+pub fn run_marker(private: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(PyPath::new(private).as_string().as_bytes());
+    let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    format!("{RUN_MARKER_PREFIX}{hex}")
+}
+
+/// The marker rule of a profile for `private`.
+pub fn run_marker_line(private: &str) -> String {
+    format!("(allow mach-lookup (global-name {}))", quote(&run_marker(private)))
+}
+
+/// The marker a policy text names, if any (the sweep's key; host-built policies always have one).
+pub fn policy_marker(policy: &str) -> Option<String> {
+    policy.split('\n').find_map(|line| {
+        let rest = line.strip_prefix("(allow mach-lookup (global-name \"")?.strip_suffix("\"))")?;
+        (rest.starts_with(RUN_MARKER_PREFIX)
+            && rest.len() == RUN_MARKER_PREFIX.len() + 32
+            && rest[RUN_MARKER_PREFIX.len()..].bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| rest.to_owned())
+    })
+}
+
+/// Every line D10 adds to Python's `_policy` text, in order, after the stage-read denial. The
+/// golden test removes exactly these from the Rust text and compares the rest with Python's.
+pub fn d10_lines(root: &str, private: &str) -> Vec<String> {
+    vec![stage_write_denial(root), run_marker_line(private)]
+}
+
 /// `Workspace._policy(private, loopback, gui, compiler, children, writes, screen_capture, test_ports)`.
 pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, WorkspaceError> {
     if !options.test_ports.iter().all(|port| 0 < *port && *port < 65536) {
@@ -230,6 +281,7 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
         format!("(deny file-read* (subpath {}))", quote(&root.join(".earendel/data").as_string())),
         format!("(deny file-read* (subpath {}))", quote(&root.join(".earendel-tmp/data-stages").as_string())),
     ];
+    lines.extend(d10_lines(&host.root, &private));
     if options.compiler || options.children {
         lines.push("(allow process-fork)".into());
     }
@@ -297,10 +349,13 @@ pub fn migration_policy(host: &Host, directory: &str, sql: &str) -> Result<Strin
     let sql = PyPath::new(sql).as_string();
     let base = policy(host, &directory, &Options::default())?;
     let stage_denial = format!("(deny file-read* (subpath {}))", quote(&root.join(".earendel-tmp/data-stages").as_string()));
+    // D10 (H1): the migration writes inside its own stage, so the stage-write denial goes with
+    // the stage-read denial; its writes stay limited to `directory` below.
+    let stage_write_denial = stage_write_denial(&host.root);
     // `.splitlines()`: `quote` escapes every character Python splits lines on except "\n".
     let mut lines: Vec<String> = base
         .split('\n')
-        .filter(|line| !line.starts_with("(allow file-write*") && *line != stage_denial)
+        .filter(|line| !line.starts_with("(allow file-write*") && *line != stage_denial && *line != stage_write_denial)
         .map(str::to_owned)
         .collect();
     lines.push(format!("(allow file-write* (subpath {}) (literal \"/dev/null\"))", quote(&directory)));

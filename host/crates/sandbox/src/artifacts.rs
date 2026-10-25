@@ -292,7 +292,7 @@ impl Workspace {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
         let Some(packaged) = self.packaged_app.clone() else { return Err(WorkspaceError::AppNotPackaged.into()) };
-        self.check_app(&packaged.path, false)?;
+        let files = self.check_app(&packaged.path, false)?;
         if is_symlink(directory) || !directory.is_dir() {
             return Err(WorkspaceError::UnsafePath.into());
         }
@@ -301,15 +301,44 @@ impl Workspace {
             .map(|index| PathBuf::from(folder.join(&if index == 1 { format!("{name}.app") } else { format!("{name} {index}.app") }).as_string()))
             .find(|candidate| !candidate.exists() && !is_symlink(candidate))
             .ok_or(Error::Workspace(WorkspaceError::AppNameUnavailable))?;
-        let source = self.path_of(&packaged.path);
+        // D10 (security review L2, stricter than Python): `ditto` copies by path, and `build/` is
+        // writable by sandboxed code, so a leftover could swap the bundle between the check and the
+        // copy for another one that still passes `codesign --verify` (model code may run codesign).
+        // The copy is made from the verified bytes instead: read without following links, checked
+        // against the seal, staged in `.earendel/` (write-denied to every profile) with the sealed
+        // modes, and copied from there.
+        let stage_relative = format!(".earendel/app-copy-{}", uuid4_hex());
+        let bundle = packaged.path.rsplit('/').next().unwrap_or(&packaged.path).to_owned();
+        let staged = (|| -> Result<()> {
+            for file in &files {
+                let row = self.verified.get(file).cloned().ok_or(Error::Workspace(WorkspaceError::UnverifiedArtifact))?;
+                let content = self.root.bytes(file, true, MAX_ARCHIVE_BYTES)?;
+                if digest(&content) != row.sha256 {
+                    return Err(WorkspaceError::ArtifactChanged.into());
+                }
+                let inside = &file[packaged.path.len()..];
+                let mode = row.mode.unwrap_or(if row.executable { 0o755 } else { 0o644 });
+                self.root.atomic(&format!("{stage_relative}/{bundle}{inside}"), &content, true, mode)?;
+                std::fs::set_permissions(self.root.path().join(format!("{stage_relative}/{bundle}{inside}")), std::fs::Permissions::from_mode(mode))?;
+            }
+            Ok(())
+        })();
+        let stage = self.root.path().join(&stage_relative);
+        if let Err(error) = staged {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(error);
+        }
+        let source = self.path_of(&format!("{stage_relative}/{bundle}"));
         let target_text = target.to_string_lossy().into_owned();
         for argv in [vec!["/usr/bin/ditto", source.as_str(), target_text.as_str()], vec!["/usr/bin/codesign", "--verify", "--strict", target_text.as_str()]] {
             let ok = matches!(self.host_run(&argv, Some(&[("PATH", "/usr/bin:/bin")]), Duration::from_secs(30)), Ok(result) if result.code == 0);
             if !ok {
                 let _ = std::fs::remove_dir_all(&target);
+                let _ = std::fs::remove_dir_all(&stage);
                 return Err(WorkspaceError::AppCopyFailed.into());
             }
         }
+        let _ = std::fs::remove_dir_all(&stage);
         Ok(target)
     }
 

@@ -266,3 +266,66 @@ fn chat_commands_upload_refuses_unsafe_names_and_pins_the_multipart_bytes() {
     assert_eq!(quote("file/0 ü"), "file%2F0%20%C3%BC");
     let _ = Path::new("/");
 }
+
+/// Swap `folder` for a symlink to `target` and back, in a loop, until `stop` (a command still
+/// running in build/ after the host checked the folder: security review L2).
+fn swapper(folder: PathBuf, target: PathBuf, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let real = folder.with_extension("real");
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if std::fs::rename(&folder, &real).is_ok() {
+                let _ = symlink(&target, &folder);
+                let _ = std::fs::remove_file(&folder);
+                let _ = std::fs::rename(&real, &folder);
+            }
+        }
+    })
+}
+
+/// D10 (L2): with in/ (or build/) swapped for a symlink in a loop, `add_input` never creates the
+/// person's attachment outside the chat folder and `reset` never removes a folder outside it.
+/// Python's (and the earlier port's) path-based open and rmtree follow the swapped parent.
+#[test]
+fn d10_inputs_and_reset_never_follow_a_swapped_parent() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let base = scratch("d10-swap");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(outside.join("in")).unwrap();
+    std::fs::create_dir_all(outside.join("out")).unwrap();
+    std::fs::write(outside.join("in/keep.txt"), "person's file").unwrap();
+    let sandbox = ChatSandbox::open(base.join("chat").to_str().unwrap(), open_rooted).unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let attacker = swapper(sandbox.inputs.clone(), outside.clone(), stop.clone());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let mut added = 0;
+    while std::time::Instant::now() < deadline {
+        if sandbox.add_input(&format!("a{added}.txt"), b"attachment").is_ok() {
+            added += 1;
+        }
+        if std::fs::read_dir(&outside).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with('a')) {
+            break;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    attacker.join().unwrap();
+    let leaked: Vec<String> = std::fs::read_dir(&outside).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with('a')).collect();
+    assert!(leaked.is_empty(), "attachments created outside the chat folder: {leaked:?} ({added} added)");
+    assert!(added > 50, "{added}");
+
+    let build = sandbox.inputs.parent().unwrap().to_path_buf();
+    let stop = Arc::new(AtomicBool::new(false));
+    let attacker = swapper(build, outside.clone(), stop.clone());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let mut rounds = 0;
+    while std::time::Instant::now() < deadline && outside.join("in/keep.txt").exists() {
+        let _ = sandbox.reset();
+        rounds += 1;
+    }
+    stop.store(true, Ordering::Relaxed);
+    attacker.join().unwrap();
+    let kept = outside.join("in/keep.txt").exists();
+    std::fs::remove_dir_all(&base).unwrap();
+    assert!(kept, "reset removed a folder outside the chat folder after {rounds} rounds");
+}

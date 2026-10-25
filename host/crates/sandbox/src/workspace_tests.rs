@@ -729,3 +729,62 @@ fn test_read_only_identity_retains_sources_and_workspace_state() {
     assert_eq!(workspace.list_files().unwrap(), before_files);
     assert_eq!((workspace.verified_rows(), workspace.packaged_app().cloned(), workspace.running(), workspace.has_api_sessions()), before);
 }
+
+/// D10 (security review L2): a leftover that swaps the sealed bundle for another ad-hoc signed
+/// one while the host copies it must never get its bundle onto the person's Desktop. Python's
+/// `ditto` by path (and the port before D10) copies whatever the path names at that moment, and
+/// `codesign --verify` accepts any validly signed bundle; the copy now comes from the verified
+/// bytes.
+#[test]
+fn d10_copy_app_to_copies_the_sealed_bytes_only() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    if !rustc_available(&workspace) {
+        return;
+    }
+    let root = workspace.root().to_path_buf();
+    built(&mut workspace, "fn main(){println!(\"sealed\");}\n");
+    let packaged = workspace.package_app("Progetto").unwrap();
+    let sealed = std::fs::read(root.join(&packaged.executable)).unwrap();
+    // The impostor: the same bundle with another program, re-signed ad hoc (valid signature).
+    let app = root.join("build/Progetto.app");
+    let evil = root.join("build/evil.app");
+    assert!(std::process::Command::new("/usr/bin/ditto").arg(&app).arg(&evil).status().unwrap().success());
+    std::fs::copy("/bin/echo", evil.join("Contents/MacOS/Progetto")).unwrap();
+    assert!(std::process::Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&evil).output().unwrap().status.success());
+    let impostor = std::fs::read(evil.join("Contents/MacOS/Progetto")).unwrap();
+    assert_ne!(impostor, sealed);
+    let desktop = temp.0.join("Desktop");
+    std::fs::create_dir(&desktop).unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let attacker = {
+        let (stop, app, evil) = (stop.clone(), app.clone(), evil.clone());
+        std::thread::spawn(move || {
+            let real = app.with_extension("real");
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                if std::fs::rename(&app, &real).is_ok() {
+                    let _ = std::fs::rename(&evil, &app);
+                    std::thread::sleep(Duration::from_millis(15));
+                    let _ = std::fs::rename(&app, &evil);
+                    let _ = std::fs::rename(&real, &app);
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (mut copies, mut impostors) = (0, 0);
+    while Instant::now() < deadline && copies < 25 {
+        let Ok(copied) = workspace.copy_app_to(&desktop, "Copia") else { continue };
+        copies += 1;
+        if std::fs::read(copied.join("Contents/MacOS/Progetto")).unwrap() != sealed {
+            impostors += 1;
+        }
+        std::fs::remove_dir_all(&copied).unwrap();
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    attacker.join().unwrap();
+    assert_eq!(impostors, 0, "{impostors} of {copies} copies were the impostor bundle");
+    assert!(copies >= 5, "{copies}");
+    assert!(std::fs::read_dir(root.join(".earendel")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("app-copy-")));
+}

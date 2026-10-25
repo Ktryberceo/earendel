@@ -89,6 +89,29 @@ fn real_dir(path: &Path) -> Result<(), ChatError> {
     Ok(())
 }
 
+/// D10 (security review L2, stricter than Python): a descriptor on the directory at exactly
+/// `path`, opened component by component from `/` without following any link (so it succeeds
+/// only where [`real_dir`] does). Later operations go through it with `*at` calls, so a command
+/// still running that renames `build/` or swaps it for a symlink after the check cannot redirect
+/// them (Python checks `realpath` and then opens `inputs / name` by path).
+fn dir_fd(path: &Path) -> Result<OwnedFd, ChatError> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    if !path.is_absolute() {
+        return Err(unsafe_sandbox());
+    }
+    let mut current = rustix::fs::open("/", flags, Mode::empty()).map_err(|e| os(std::io::Error::from(e)))?;
+    for component in path.components() {
+        match component {
+            std::path::Component::RootDir => {}
+            std::path::Component::Normal(name) => {
+                current = rustix::fs::openat(&current, name, flags, Mode::empty()).map_err(|_| unsafe_sandbox())?;
+            }
+            _ => return Err(unsafe_sandbox()),
+        }
+    }
+    Ok(current)
+}
+
 /// `Path.mkdir(mode, parents=True, exist_ok=True)`: parents with the default mode.
 fn mkdir_parents(path: &Path, mode: u32) -> Result<(), ChatError> {
     use std::os::unix::fs::DirBuilderExt;
@@ -146,16 +169,19 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
     pub fn reset(&self) -> Result<(), ChatError> {
         let build = self.inputs.parent().map(Path::to_path_buf).unwrap_or_default();
         real_dir(&build)?;
+        // D10 (L2): removed and recreated through a no-follow descriptor on the folder's parent.
+        let errno = |e: rustix::io::Errno| os(std::io::Error::from(e));
         for folder in [&self.inputs, &self.outputs] {
-            if let Ok(info) = std::fs::symlink_metadata(folder) {
-                if info.file_type().is_symlink() || !info.is_dir() {
-                    std::fs::remove_file(folder).map_err(os)?;
+            let parent = dir_fd(folder.parent().unwrap_or(Path::new("/")))?;
+            let name = folder.file_name().ok_or_else(unsafe_sandbox)?;
+            if let Ok(info) = rustix::fs::statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+                if FileType::from_raw_mode(info.st_mode as _) == FileType::Directory {
+                    earendel_sandbox::files::remove_tree_at(std::os::fd::AsFd::as_fd(&parent), name).map_err(errno)?;
                 } else {
-                    std::fs::remove_dir_all(folder).map_err(os)?;
+                    rustix::fs::unlinkat(&parent, name, AtFlags::empty()).map_err(errno)?;
                 }
             }
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new().mode(0o700).create(folder).map_err(os)?;
+            rustix::fs::mkdirat(&parent, name, Mode::from_raw_mode(0o700)).map_err(errno)?;
             real_dir(folder)?;
         }
         Ok(())
@@ -166,8 +192,10 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
             return Err(ChatError::Value("unsafe_input_name".into()));
         }
         real_dir(&self.inputs)?;
+        // D10 (L2): created through a no-follow descriptor on in/, never by path.
+        let inputs = dir_fd(&self.inputs)?;
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let handle = rustix::fs::open(self.inputs.join(sandbox_name), flags, Mode::from_raw_mode(0o600)).map_err(os)?;
+        let handle = rustix::fs::openat(&inputs, sandbox_name, flags, Mode::from_raw_mode(0o600)).map_err(|e| os(std::io::Error::from(e)))?;
         let mut out = std::fs::File::from(handle);
         std::io::Write::write_all(&mut out, data).map_err(os)?;
         Ok(format!("in/{sandbox_name}"))

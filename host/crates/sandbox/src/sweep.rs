@@ -303,6 +303,50 @@ pub fn sweep_directories(root: &str, tools: &Tools, programs: &BTreeSet<String>,
     killed
 }
 
+/// D10 (M1, stricter than Python): kill every process of this user that runs the profile whose
+/// run marker is `marker` ([`crate::policy::run_marker`]), wherever it stands and whatever it
+/// runs, repeating until a round finds none; the pids killed.
+///
+/// Python's three facts (sandboxed, current directory in the workspace, program from an allowed
+/// home) let a leftover escape with `setsid` + `chdir("/")` or by exec'ing an allowed program
+/// outside the homes (security review M1). Here a process matches only when all of these hold:
+/// it is sandboxed (`sandbox_check(pid, NULL, 0) == 1`: the person's own processes never are);
+/// its sandbox allows looking up `marker` (only this run's profile names it); and its sandbox
+/// denies a fresh control name (a broad sandbox such as `(allow default)`, Claude Code's or a
+/// verifier's, allows both and never matches). Sandboxes are inherited and `sandbox-exec` cannot
+/// be nested, so a descendant of the run can neither leave the marker nor fake it.
+pub fn sweep_marker(marker: &str) -> Vec<i32> {
+    let uid = rustix::process::getuid().as_raw();
+    let own = std::process::id() as i32;
+    let control = format!("{}control-{}", crate::policy::RUN_MARKER_PREFIX, crate::exec::uuid4_hex());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut killed: Vec<i32> = Vec::new();
+    let mut quiet_rounds = 0;
+    // A process may still fork while its SIGKILL is pending: two consecutive rounds without a
+    // new match, a few milliseconds apart, end the sweep.
+    while quiet_rounds < 2 && Instant::now() < deadline {
+        let Some(pids) = ffi::list_user_pids(uid) else { break };
+        let mut found = false;
+        for pid in pids {
+            if pid <= 0 || pid == own || killed.contains(&pid) || !ffi::sandboxed(pid) {
+                continue;
+            }
+            if ffi::sandbox_allows_lookup(pid, marker) != Some(true) || ffi::sandbox_allows_lookup(pid, &control) != Some(false) {
+                continue;
+            }
+            if let Some(target) = rustix::process::Pid::from_raw(pid) {
+                if rustix::process::kill_process(target, rustix::process::Signal::KILL).is_ok() {
+                    killed.push(pid);
+                    found = true;
+                }
+            }
+        }
+        quiet_rounds = if found { 0 } else { quiet_rounds + 1 };
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    killed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

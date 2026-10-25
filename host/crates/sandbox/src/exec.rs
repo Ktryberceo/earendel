@@ -337,6 +337,7 @@ impl Sandbox {
 
     /// `Workspace._execute(...)`.
     pub fn execute(&self, mut request: Request<'_>) -> Result<Outcome, ExecError> {
+        UNAVAILABLE.with(|cause| cause.borrow_mut().take());
         let stopped = |request: &Request<'_>| request.cancel.iter().any(Event::is_set);
         if stopped(&request) {
             return Ok(Outcome { cancelled: true, ..Outcome::default() });
@@ -366,7 +367,7 @@ impl Sandbox {
         let ports: Vec<u16> = request.test_ports.as_ref().map(|p| p.ports.clone()).unwrap_or_default();
         let mut environment = match self.environment(&request.private, &ports, request.path.as_deref()) {
             Ok(environment) => environment,
-            Err(_) => return Ok(Outcome { reason: Some("process_unavailable"), ..result }),
+            Err(error) => return Ok(unavailable(result, format!("environment: {error}"))),
         };
         for (key, value) in &request.probe_env {
             if key.starts_with("EARENDEL_PROBE") {
@@ -383,22 +384,32 @@ impl Sandbox {
         let child = match Child::start(&sandbox_exec, &argv, &environment, &cwd, request) {
             Ok(child) => child,
             Err(StartError::Value) => return Err(ExecError::Value),
-            Err(StartError::Os) => return Ok(Outcome { reason: Some("process_unavailable"), ..result }),
+            Err(StartError::Os(cause)) => return Ok(unavailable(result, cause)),
         };
         let Child { pid, wake, waiter, io: drains } = child;
+        // D10 (M1): this run's processes are found by the marker of its profile, whatever group,
+        // session or directory they moved to; swept on every way out, before the caller releases
+        // test ports or leases.
+        let marker = policy::policy_marker(&request.policy);
+        let sweep_run = || {
+            if let Some(marker) = marker.as_deref() {
+                sweep::sweep_marker(marker);
+            }
+        };
         let finish_killed = |drains: Drains, waiter: std::thread::JoinHandle<i32>| {
             // Spawn callbacks and startup setup may fail after the real child exists. Always
             // terminate/reap before releasing policy/capability.
             kill_group(pid);
             let _ = waiter.join();
+            sweep_run();
             let _ = drains.collect(Duration::from_secs(DRAIN_SECONDS));
         };
         if let Some(callback) = request.on_spawn.as_mut() {
             match callback(pid.as_raw_nonzero().get()) {
                 Ok(()) => {}
-                Err(CallbackError::Os(_)) => {
+                Err(CallbackError::Os(error)) => {
                     finish_killed(drains, waiter);
-                    return Ok(Outcome { reason: Some("process_unavailable"), ..result });
+                    return Ok(unavailable(result, format!("spawn callback: {error}")));
                 }
                 Err(CallbackError::Other(error)) => {
                     finish_killed(drains, waiter);
@@ -436,13 +447,16 @@ impl Sandbox {
         result.cancelled = cancelled;
         result.timed_out = !exited && !cancelled;
         // Kill descendants too even if the direct process exited normally.
-        if kill_group_after_exit(pid).is_err() {
+        if let Err(error) = kill_group_after_exit(pid) {
             // Python: an OSError other than ProcessLookupError leaves the try with the flags set.
+            let members = ffi::group_members(pid.as_raw_nonzero().get());
+            let alive: Option<Vec<(i32, bool)>> =
+                members.map(|m| m.into_iter().map(|p| (p, Pid::from_raw(p).is_some_and(|p| rustix::process::test_kill_process(p).is_ok()))).collect());
             finish_killed(drains, waiter);
-            result.reason = Some("process_unavailable");
-            return Ok(result);
+            return Ok(unavailable(result, format!("killpg after exit: {error}; group members (pid, signalable) {alive:?}")));
         }
         let code = waiter.join().unwrap_or(-libc::SIGKILL);
+        sweep_run();
         match &request.sweep {
             Sweep::No => {}
             // A child that left the group still holds the output pipes: kill it before reading
@@ -467,6 +481,22 @@ impl Sandbox {
     }
 }
 
+thread_local! {
+    static UNAVAILABLE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Why the last `execute` on this thread answered `process_unavailable` (the stage and the OS
+/// error), for logs and tests; None when it did not. Python reports only the reason; the cause is
+/// what the security review's L5 needed to find (D10).
+pub fn unavailable_cause() -> Option<String> {
+    UNAVAILABLE.with(|cause| cause.borrow().clone())
+}
+
+fn unavailable(result: Outcome, cause: String) -> Outcome {
+    UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(cause));
+    Outcome { reason: Some("process_unavailable"), ..result }
+}
+
 fn set(environment: &mut Vec<(String, String)>, key: &str, value: String) {
     match environment.iter_mut().find(|(k, _)| k == key) {
         Some(entry) => entry.1 = value,
@@ -476,15 +506,22 @@ fn set(environment: &mut Vec<(String, String)>, key: &str, value: String) {
 
 /// `os.killpg(pid, SIGKILL)` ignoring ProcessLookupError, after the direct child may have been
 /// reaped. Measured on macOS 27 (about 1 in 500 runs with 4 concurrent spawners, load ~350):
-/// right after the leader is reaped, killpg fails with EPERM for up to ~15 ms while the kernel
-/// still lists the exiting process in its group, then turns into ESRCH. Python polls the exit
-/// every 20 ms and so usually kills after that window; this retries EPERM for up to 250 ms
-/// before treating it as Python treats a PermissionError (`process_unavailable`).
+/// right after the leader is reaped, killpg fails with EPERM for a while before it turns into
+/// ESRCH. Python polls the exit every 20 ms and so usually kills after that window, and treats a
+/// PermissionError as `process_unavailable`.
+///
+/// D10 (security review L5): under load (4 parallel fd_leak runs, load ~190-240, 2026-10-25) the
+/// window outlasted a 250 ms retry 15 times in 8 runs (every run failed), and each time libproc
+/// listed no member at all in the group (`proc_listpgrppids` empty): the kernel's group outlives its last member. An EPERM for a
+/// group without members means nothing is left to kill, so it counts as done; EPERM with a
+/// member listed is retried for 250 ms and then still fails like Python. The run marker sweep
+/// runs after this either way.
 fn kill_group_after_exit(pid: Pid) -> Result<(), Errno> {
     let deadline = Instant::now() + Duration::from_millis(250);
     loop {
         match rustix::process::kill_process_group(pid, Signal::KILL) {
             Ok(()) | Err(Errno::SRCH) => return Ok(()),
+            Err(Errno::PERM) if ffi::group_members(pid.as_raw_nonzero().get()).is_some_and(|m| m.is_empty()) => return Ok(()),
             Err(Errno::PERM) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
             Err(error) => return Err(error),
         }
@@ -505,7 +542,8 @@ fn return_code(status: rustix::process::WaitStatus) -> i32 {
 
 enum StartError {
     Value,
-    Os,
+    /// The stage and the error, for [`unavailable_cause`].
+    Os(String),
 }
 
 struct Child {
@@ -529,7 +567,7 @@ impl Child {
         let envp: Vec<CString> = environment.iter().map(|(k, v)| c(&format!("{k}={v}"))).collect::<Result<_, _>>()?;
         let path = c(program)?;
         let directory = CString::new(cwd.as_os_str().as_bytes()).map_err(|_| StartError::Value)?;
-        let os = |_: io::Error| StartError::Os;
+        let os = |error: io::Error| StartError::Os(format!("start: {error}"));
         let (out_r, out_w) = cloexec_pipe().map_err(os)?;
         let (err_r, err_w) = cloexec_pipe().map_err(os)?;
         let (wake_r, wake_w) = cloexec_pipe().map_err(os)?;
@@ -565,14 +603,14 @@ impl Child {
             drop(in_r);
             (in_w, bytes)
         });
-        let pid = Pid::from_raw(raw).ok_or(StartError::Os)?;
+        let pid = Pid::from_raw(raw).ok_or_else(|| StartError::Os("start: pid 0".into()))?;
         let wake = Arc::new(Wake::default());
         let io = match Drains::start(out_r, err_r, input, wake_r, wake_w) {
             Ok(io) => io,
-            Err(_) => {
+            Err(error) => {
                 kill_group(pid);
                 reap(pid);
-                return Err(StartError::Os);
+                return Err(StartError::Os(format!("output thread: {error}")));
             }
         };
         let notify = wake.clone();
@@ -584,11 +622,11 @@ impl Child {
         });
         match waiter {
             Ok(waiter) => Ok(Child { pid, wake, waiter, io }),
-            Err(_) => {
+            Err(error) => {
                 kill_group(pid);
                 reap(pid);
                 let _ = io.collect(Duration::from_secs(DRAIN_SECONDS));
-                Err(StartError::Os)
+                Err(StartError::Os(format!("wait thread: {error}")))
             }
         }
     }
