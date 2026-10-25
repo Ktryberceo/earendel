@@ -6,7 +6,17 @@ The switch to the Rust host is the founder's decision.
 
 ## Current phase
 
-**Phase 1 · Core (S1)** — harness in place; porting the pure modules.
+Phases run in parallel (one agent per task):
+- **Phase 1 · Core (S1)** — every pure module ported and differentially proven under 3.12.14,
+  Unicode 15 aligned. Left: one combined shim run of all test modules with all ports active,
+  port-map statuses, check.sh step.
+- **Phase 2 · Sandbox (S2)** — whole Workspace, data store, migrations ported; the security review
+  has 1 high finding → D10 fixes running. Exit when the review shows no open high finding.
+- **Phase 3 · Job (S3)** — DeveloperJob, ToolLoopJob, review v2, brief, acceptance, plan engine
+  ported; replay differential 0. Left: native job runner + bench wrapper (agent), then GPU bench
+  parity (quick tier Heavy, Medium) and recorded-job replays.
+- **Phase 4 · Host (S4)** — leaves, chat agent/commands done; preview/API, sessions/agents, setup,
+  verify, REA running; developer_runtime and task_loop next.
 
 ## Layout
 
@@ -33,7 +43,7 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | variants | `pycompat` csv/difflib/shlex; `developer_variants`, `developer_memory` text | `pycompat/{csv,difflib,shlex}.rs`, their `core/*.rs` |
 | test-map | phase 0.5: classify every test, `tests/port-map.tsv` + checker | `tests/rust_port/classify.py`, `port_map_check.py` |
 | sandbox | S2 slice 1 done (`d2696006`); slice 2 running: `_execute`, sweep, probe | `host/crates/sandbox`, workspace `Cargo.toml` |
-| unicode | Unicode 15.0 tables for every pycompat function, full-range differential | `pycompat/{text,re,decimal,unicode15}.rs` |
+| unicode | done (`1a5eff2f`); follow-ups: `developer_variants::title`, `file_contract::repr_printable`, `developer_context` printable should use `text::*`; drop `caseless` | — |
 | data | `developer_data` → crate `earendel-data`, migration runner binary | `host/crates/data` |
 | workspace | S2 done (`8937315c`): whole `Workspace`, helper + `RustWorkspace`; 51 tests left (27 ported as Rust, 24 API/preview → preview agent) | — |
 | secreview | done (`3979c232`): high 1, medium 2, low 5 → phase 2 not met until fixed | — |
@@ -43,7 +53,8 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | dataint | done (`see log`): Rust store behind the Workspace; e2e 99 cases 0 differences | — |
 | transport | S3: `chat_turn`, `thinking_supported`, `_read_http_body`, plan-engine HTTP | `job/src/ollama.rs`, `core/src/ollama_stream.rs` |
 | review | S3: review v2 functions, brief, acceptance | `job/src/developer_{review_v2,brief,acceptance}.rs` |
-| tool-loop | S3: `DeveloperJob` base → `ToolLoopJob` (+ review mixin) → plan engine; replay differential | `job/src/developer_{jobs,tools}.rs`, `tests/rust_port/jobs/` |
+| tool-loop | done (`6235a87d`): 626/632 unchanged tests, 6 as Rust tests; replay 320 scripts 0 differences | — |
+| bench-runner | S3 exit: `earendel-job-runner` + `tests/rust_port/bench/run_rust.py`, fake-Ollama parity on 5 tasks | `job/src/bin/`, `tests/rust_port/bench/` |
 | host-leaves | S4 done (`9d0b1392`) | — |
 | setup | S4: pin-chat-models, prepare_models, setup-runner/diagnostics/installer_io, backups, mac-setup heredocs → crate `earendel-setup` | `host/crates/setup` |
 | verify | S4: portable_verification, verify-delivery → crate `earendel-verify` | `host/crates/verify` |
@@ -131,6 +142,9 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | Host leaves (7 modules) | `9d0b1392` |
 | D9: bounded HTTP bodies, fd-safe spawn in the host crate | `5c017bda` |
 | Security review document | `3979c232` |
+| Data store behind the Rust Workspace | `80ca95fa` |
+| Unicode 15.0 tables | `1a5eff2f` |
+| DeveloperJob, ToolLoopJob, plan engine | `6235a87d` |
 
 ## Next
 
