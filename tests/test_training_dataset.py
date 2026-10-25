@@ -123,5 +123,35 @@ class Build(unittest.TestCase):
         self.assertNotIn(HELDOUT_TASK, train)
 
 
+spec = importlib.util.spec_from_file_location('to_chat_samples', ROOT / 'training' / 'to_chat_samples.py')
+chat = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(chat)
+
+
+class ChatSamples(unittest.TestCase):
+    def record(self):
+        steps = [step for i in range(4) for step in (call('read_file', {'path': f'f{i}'}),
+                                                     answer('read_file', {'ok': True, 'content': 'x' * 400}))]
+        return {'id': 'r', 'task': TRAIN_TASK, 'messages': transcript(steps)}
+
+    def test_one_sample_per_assistant_turn_ending_with_that_turn(self):
+        record = self.record()
+        rows = list(chat.samples(record, [], 100000))
+        turns = [m for m in record['messages'] if m['role'] == 'assistant']
+        self.assertEqual(len(rows), len(turns))
+        for row, turn in zip(rows, turns):
+            last = row['messages'][-1]
+            self.assertEqual(last['tool_calls'][0]['function'], turn['tool_calls'][0]['function'])
+            self.assertEqual(last['reasoning_content'], 'plan')
+            self.assertEqual([m['role'] for m in row['messages'][:2]], ['system', 'user'])
+
+    def test_a_small_window_keeps_whole_exchanges_and_never_cuts_the_learned_turn(self):
+        rows = list(chat.samples(self.record(), [], 1500))
+        for row in rows:
+            self.assertNotEqual(row['messages'][2]['role'], 'tool')
+        self.assertLess(len(rows[-1]['messages']), len(self.record()['messages']))
+        self.assertEqual(rows[-1]['messages'][-1]['tool_calls'][0]['function']['name'], 'finish')
+
+
 if __name__ == '__main__':
     unittest.main()
