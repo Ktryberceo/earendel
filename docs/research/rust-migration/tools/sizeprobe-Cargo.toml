@@ -1,0 +1,25 @@
+[package]
+name = "sizeprobe"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "1.54", features = ["rt", "net", "process", "time", "io-util", "macros", "sync", "fs", "signal"] }
+hyper = { version = "1.12", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+http-body-util = "0.1.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1.13"
+fancy-regex = "0.20"
+rusqlite = { version = "0.41", features = ["bundled"] }
+sha2 = "0.11"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+unicode-normalization = "0.1.26"
+rustix = { version = "1.1", features = ["fs", "process"] }
+socket2 = "0.6"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 4

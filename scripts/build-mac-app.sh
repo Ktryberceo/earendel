@@ -185,6 +185,14 @@ for name in "${required[@]}"; do
   fi
 done
 
+# Bytecode shipped in the signed app: every Python start compiled the host from source (task module
+# 0.5 s of CPU, 0.17 s with this; docs/research/rust-migration). unchecked-hash: the app is sealed,
+# and the launchers keep -B / PYTHONDONTWRITEBYTECODE so nothing is written at run time.
+RES_PY="${APP}/Contents/Resources/python/bin/python3"
+"$RES_PY" -m compileall -q -j0 --invalidation-mode unchecked-hash \
+  -x '/(test|tests|idlelib|tkinter|turtledemo|ensurepip|lib2to3)/' "${APP}/Contents/Resources/python/lib/python3.12" >/dev/null
+"$RES_PY" -m compileall -q -l --invalidation-mode unchecked-hash "${APP}/Contents/Resources" >/dev/null
+
 chmod 755 "${APP}/Contents/MacOS/Earendel" \
   "${APP}/Contents/Resources/mac-setup.sh" \
   "${APP}/Contents/Resources/install-ollama-limits.sh"

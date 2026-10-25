@@ -11,6 +11,15 @@ cambiato, risultato misurato, prossimo passo.
 - Trovati durante la misura: `/bin/sh` di macOS scrive gli here-document in `/tmp` (corretto con zsh); il comando registrato nella memoria del progetto si rieseguiva diviso in parole (corretto).
 - Prossimo: provare dalla chat nativa richieste nuove in cui Arc usa la shell.
 
+## 2026-10-25 — Analisi della migrazione dell'host a Rust (Claude, sessione laterale)
+
+- Scritta `docs/research/rust-migration/README.md`: inventario dei 55 moduli (24.287 righe, solo stdlib), grafo delle dipendenze, crate con licenza e data, parti difficili con riferimenti al codice, stime per modulo, test, rischi, criteri di stabilità, piano in fasi.
+- Stima: 55–80 giornate-agente (±35 %), più 6–9 di preparazione in Python; ordine: test e replay dei job, poi strangler S1 nucleo PyO3 → S2 sandbox → S3 job runner → S4 modulo su 47321.
+- Misure (nessun modello, Mac carico 270–500): avvio del modulo 1,44 s (0,5 s CPU) perché l'app non ha bytecode, 0,25 s con cache, 8–21 ms in Rust; RSS 34–45 MiB; comando nel sandbox 95 ms di cui ≈ 38 di host; app 69 MiB, 96 % Python.
+- Trovati: sette moduli dell'host girano anche dentro Open WebUI (filtri concatenati); un socket Rust ha `SO_REUSEADDR` e romperebbe il lease delle porte; i programmi Python di Arc usano l'interprete dell'host.
+- `check.sh`: un test a tempo fallisce col Mac saturo, passa da solo (LEARNINGS).
+- Prossimo: fase 0.1, bytecode precompilato nell'app (una riga nel build, −0,4 s di CPU a ogni avvio).
+
 ## 2026-10-25 — Avvio con Light sfrattato e risposte lunghe in chat (Claude, sessione laterale)
 
 - Avvio 21:35 del 24/10: Light caricato (200 alle 21:35:17.33), sfrattato 50 ms dopo da una richiesta Heavy del bench (num_ctx 65536); `prepare()` rileggeva `/api/ps` e falliva. Ora un precaricamento riuscito vale "pronto" e il testo dice chi occupa la memoria; errore di caricamento, modello assente, Ollama irraggiungibile restano errori, con il motivo di Ollama.
@@ -18,6 +27,16 @@ cambiato, risultato misurato, prossimo passo.
 - Ora una risposta che cresce riceve di nuovo il suo limite, fino a 600 s (4800 token a 8 token/s, Medium); alla scadenza resta il testo mostrato con "Risposta incompleta"; ragionamento senza risposta: messaggio con la durata.
 - Test che falliscono prima e passano dopo: `test_model_preparation` (Ollama finto, chunked), `test_reasoning` (repliche dei due turni). Nessuna prova dal vivo: un bench Heavy girava.
 - Prossimo: prova nell'app nativa di una risposta lunga e di un avvio con un altro client Ollama attivo.
+
+## 2026-10-25 — M1.18 notte: la correzione degli invitati regge, 0.2.19 → 0.2.21 (Claude)
+
+- 0.2.19: Arc vede l'output di prima sul file della persona; l'host confronta le righe dopo ogni modifica.
+- 0.2.20: confronto anche parola per parola (le righe cambiano tutte quando si chiede un nuovo formato).
+- 0.2.21: il revisore prende i requisiti dalla richiesta, non dal brief (il brief aveva inventato "ogni altro valore = non risposto").
+- Risultato in app su 0.2.21: correzione giusta in 10 min (conteggi, nomi sotto, solo Martina Costa senza risposta, totale 21).
+- Router italiano contro inglese: 52/52 in entrambe le lingue, stessi tempi; il brief in inglese resta da misurare.
+- Sessioni: analisi migrazione Rust (55-80 giornate-agente, guadagno < 0,1 % per job), Muse Glimmer (da misurare, non adottare), avvio e chat più robusti.
+- Prossimo: 0.2.22 con bytecode (avvio del modulo 0,5 → 0,17 s CPU), brief in inglese sul bench.
 
 ## 2026-10-24 — M1.18: prova dalla chat nativa con allegati e correzioni, 0.2.13 → 0.2.18 (Claude)
 

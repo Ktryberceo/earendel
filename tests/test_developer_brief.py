@@ -127,13 +127,12 @@ class ToolLoopWithBrief(unittest.IsolatedAsyncioTestCase):
 
 
 class ReviewerWithBrief(unittest.TestCase):
-    def test_reviewer_reads_the_brief_next_to_the_request_and_is_unchanged_without_one(self):
-        plain = review_v2.extract_messages('Conta i colori', 'rust')
-        self.assertNotIn('<brief', plain[1]['content'])
-        with_brief = review_v2.extract_messages('Conta i colori', 'rust', BRIEF)
-        self.assertIn('<brief', with_brief[1]['content'])
-        self.assertIn('request is authoritative', with_brief[1]['content'])
-        self.assertEqual(plain[0], with_brief[0])            # same system prompt
+    def test_requirements_come_from_the_request_and_the_brief_only_helps_reading_the_code(self):
+        # 0.2.20 native round, 2026-10-25: the brief of a guest-list correction invented "any other value
+        # is 'non risposto'"; extraction copied it from the brief (replayed: with the brief 1/1, without
+        # 0/1) and the review twice rejected a program that kept "no" apart, until Arc broke it.
+        messages = review_v2.extract_messages('Conta i colori', 'rust')
+        self.assertNotIn('<brief', messages[1]['content'])
         context = review_v2.render_context('Conta i colori', 'rust', 'development', {'main.rs': 'fn main(){}'}, None, [], BRIEF)
         self.assertLess(context.index('<request>'), context.index('<brief'))
 

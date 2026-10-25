@@ -1,0 +1,712 @@
+{
+ "tokio": {
+  "version": "1.54.1",
+  "license": "MIT",
+  "released": "2026-10-21",
+  "created": "2016-07-01",
+  "downloads": 1103722209,
+  "recent": 275069040,
+  "repo": "https://github.com/tokio-rs/tokio",
+  "msrv": "1.85"
+ },
+ "hyper": {
+  "version": "1.12.0",
+  "license": "MIT",
+  "released": "2026-10-06",
+  "created": "2014-11-22",
+  "downloads": 1044332528,
+  "recent": 251047099,
+  "repo": "https://github.com/hyperium/hyper",
+  "msrv": "1.63"
+ },
+ "hyper-util": {
+  "version": "0.1.21",
+  "license": "MIT",
+  "released": "2026-09-24",
+  "created": "2022-01-15",
+  "downloads": 569796875,
+  "recent": 183870930,
+  "repo": "https://github.com/hyperium/hyper-util",
+  "msrv": "1.85"
+ },
+ "http-body-util": {
+  "version": "0.1.5",
+  "license": "MIT",
+  "released": "2026-08-12",
+  "created": "2022-10-25",
+  "downloads": 553808808,
+  "recent": 183919525,
+  "repo": "https://github.com/hyperium/http-body",
+  "msrv": "1.61"
+ },
+ "axum": {
+  "version": "0.8.9",
+  "license": "MIT",
+  "released": "2026-04-14",
+  "created": "2021-07-22",
+  "downloads": 542101006,
+  "recent": 142459760,
+  "repo": "https://github.com/tokio-rs/axum",
+  "msrv": "1.80"
+ },
+ "reqwest": {
+  "version": "0.13.5",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-09-08",
+  "created": "2016-10-16",
+  "downloads": 834581635,
+  "recent": 232746713,
+  "repo": "https://github.com/seanmonstar/reqwest",
+  "msrv": "1.85.0"
+ },
+ "serde": {
+  "version": "1.0.229",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-07-18",
+  "created": "2014-12-05",
+  "downloads": 1583493785,
+  "recent": 384145557,
+  "repo": "https://github.com/serde-rs/serde",
+  "msrv": "1.56"
+ },
+ "serde_json": {
+  "version": "1.0.154",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-10-11",
+  "created": "2015-08-07",
+  "downloads": 1487625012,
+  "recent": 384314043,
+  "repo": "https://github.com/serde-rs/json",
+  "msrv": "1.71"
+ },
+ "regex": {
+  "version": "1.13.1",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-07-15",
+  "created": "2014-12-13",
+  "downloads": 1298861215,
+  "recent": 296570432,
+  "repo": "https://github.com/rust-lang/regex",
+  "msrv": "1.65"
+ },
+ "fancy-regex": {
+  "version": "0.20.0",
+  "license": "MIT",
+  "released": "2026-10-24",
+  "created": "2017-02-05",
+  "downloads": 272639139,
+  "recent": 87179991,
+  "repo": "https://github.com/fancy-regex/fancy-regex",
+  "msrv": "1.66"
+ },
+ "jsonschema": {
+  "version": "0.60.1",
+  "license": "MIT",
+  "released": "2026-10-23",
+  "created": "2020-03-29",
+  "downloads": 108638869,
+  "recent": 33263169,
+  "repo": "https://github.com/Stranger6667/jsonschema",
+  "msrv": "1.85.0"
+ },
+ "rusqlite": {
+  "version": "0.41.0",
+  "license": "MIT",
+  "released": "2026-10-24",
+  "created": "2014-11-21",
+  "downloads": 134241559,
+  "recent": 49100345,
+  "repo": "https://github.com/rusqlite/rusqlite",
+  "msrv": "1.89.0"
+ },
+ "sha2": {
+  "version": "0.11.1",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-10-12",
+  "created": "2016-05-06",
+  "downloads": 1111357782,
+  "recent": 328758961,
+  "repo": "https://github.com/RustCrypto/hashes",
+  "msrv": "1.88"
+ },
+ "uuid": {
+  "version": "1.29.0",
+  "license": "Apache-2.0 OR MIT",
+  "released": "2026-10-23",
+  "created": "2014-11-11",
+  "downloads": 914535162,
+  "recent": 228044635,
+  "repo": "https://github.com/uuid-rs/uuid",
+  "msrv": "1.89.0"
+ },
+ "zip": {
+  "version": "9.1.0",
+  "license": "MIT",
+  "released": "2026-10-24",
+  "created": "2014-11-21",
+  "downloads": 314612118,
+  "recent": 91481756,
+  "repo": "https://github.com/zip-rs/zip2",
+  "msrv": "1.88"
+ },
+ "tar": {
+  "version": "0.4.46",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-05-18",
+  "created": "2014-11-11",
+  "downloads": 265618038,
+  "recent": 68334299,
+  "repo": "https://github.com/composefs/tar-rs",
+  "msrv": "1.63"
+ },
+ "flate2": {
+  "version": "1.1.10",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-08-28",
+  "created": "2014-11-11",
+  "downloads": 781318177,
+  "recent": 198748582,
+  "repo": "https://github.com/rust-lang/flate2-rs",
+  "msrv": "1.67.0"
+ },
+ "nix": {
+  "version": "0.31.3",
+  "license": "MIT",
+  "released": "2026-05-11",
+  "created": "2014-11-11",
+  "downloads": 905705566,
+  "recent": 218220732,
+  "repo": "https://github.com/nix-rust/nix",
+  "msrv": "1.69"
+ },
+ "rustix": {
+  "version": "1.1.5",
+  "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+  "released": "2026-09-16",
+  "created": "2021-10-29",
+  "downloads": 1295666831,
+  "recent": 317611670,
+  "repo": "https://github.com/bytecodealliance/rustix",
+  "msrv": "1.65"
+ },
+ "cap-std": {
+  "version": "4.0.3",
+  "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+  "released": "2026-08-20",
+  "created": "2020-06-25",
+  "downloads": 27848750,
+  "recent": 13209979,
+  "repo": "https://github.com/bytecodealliance/cap-std",
+  "msrv": null
+ },
+ "libc": {
+  "version": "0.2.191",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-10-16",
+  "created": "2015-01-15",
+  "downloads": 1839189380,
+  "recent": 437390969,
+  "repo": "https://github.com/rust-lang/libc",
+  "msrv": "1.65"
+ },
+ "libproc": {
+  "version": "0.14.11",
+  "license": "MIT",
+  "released": "2025-10-01",
+  "created": "2016-08-22",
+  "downloads": 10823893,
+  "recent": 3732565,
+  "repo": "https://github.com/andrewdavidmackenzie/libproc-rs",
+  "msrv": "1.72"
+ },
+ "command-fds": {
+  "version": "0.3.3",
+  "license": "Apache-2.0",
+  "released": "2026-04-10",
+  "created": "2021-05-04",
+  "downloads": 6764320,
+  "recent": 3376890,
+  "repo": "https://github.com/google/command-fds/",
+  "msrv": null
+ },
+ "tempfile": {
+  "version": "3.27.0",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-03-11",
+  "created": "2015-04-14",
+  "downloads": 921659473,
+  "recent": 223770189,
+  "repo": "https://github.com/Stebalien/tempfile",
+  "msrv": "1.63"
+ },
+ "tracing": {
+  "version": "0.1.44",
+  "license": "MIT",
+  "released": "2025-12-18",
+  "created": "2017-11-27",
+  "downloads": 967763587,
+  "recent": 237965414,
+  "repo": "https://github.com/tokio-rs/tracing",
+  "msrv": "1.65.0"
+ },
+ "anyhow": {
+  "version": "1.0.104",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-07-18",
+  "created": "2019-10-05",
+  "downloads": 1085804404,
+  "recent": 258710347,
+  "repo": "https://github.com/dtolnay/anyhow",
+  "msrv": "1.68"
+ },
+ "thiserror": {
+  "version": "2.0.21",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-09-23",
+  "created": "2019-10-09",
+  "downloads": 1694707879,
+  "recent": 459927240,
+  "repo": "https://github.com/dtolnay/thiserror",
+  "msrv": "1.77"
+ },
+ "unicode-normalization": {
+  "version": "0.1.26",
+  "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+  "released": "2026-10-16",
+  "created": "2015-04-15",
+  "downloads": 635755598,
+  "recent": 127581225,
+  "repo": "https://github.com/unicode-rs/unicode-normalization",
+  "msrv": "1.36"
+ },
+ "caseless": {
+  "version": "0.2.2",
+  "license": "MIT",
+  "released": "2024-12-30",
+  "created": "2014-12-30",
+  "downloads": 14875294,
+  "recent": 8992506,
+  "repo": "https://github.com/unicode-rs/rust-caseless",
+  "msrv": null
+ },
+ "similar": {
+  "version": "3.2.1",
+  "license": "Apache-2.0",
+  "released": "2026-10-24",
+  "created": "2021-01-24",
+  "downloads": 229072897,
+  "recent": 63725633,
+  "repo": "https://github.com/mitsuhiko/similar",
+  "msrv": "1.85"
+ },
+ "difflib": {
+  "version": "0.4.0",
+  "license": "MIT",
+  "released": "2018-07-22",
+  "created": "2016-03-01",
+  "downloads": 150074405,
+  "recent": 26156024,
+  "repo": "https://github.com/DimaKudosh/difflib",
+  "msrv": null
+ },
+ "shlex": {
+  "version": "2.0.1",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-05-17",
+  "created": "2015-06-22",
+  "downloads": 982566147,
+  "recent": 308183237,
+  "repo": "https://github.com/comex/rust-shlex",
+  "msrv": "1.46.0"
+ },
+ "plist": {
+  "version": "1.10.3",
+  "license": "MIT",
+  "released": "2026-10-21",
+  "created": "2015-08-04",
+  "downloads": 86032735,
+  "recent": 35960859,
+  "repo": "https://github.com/ebarnard/rust-plist/",
+  "msrv": "1.88.0"
+ },
+ "mime_guess": {
+  "version": "2.0.5",
+  "license": "MIT",
+  "released": "2024-06-29",
+  "created": "2015-07-04",
+  "downloads": 319019878,
+  "recent": 80982162,
+  "repo": "https://github.com/abonander/mime_guess",
+  "msrv": null
+ },
+ "csv": {
+  "version": "1.4.0",
+  "license": "Unlicense/MIT",
+  "released": "2025-10-17",
+  "created": "2014-11-21",
+  "downloads": 274437056,
+  "recent": 59853632,
+  "repo": "https://github.com/BurntSushi/rust-csv",
+  "msrv": "1.73"
+ },
+ "insta": {
+  "version": "1.49.0",
+  "license": "Apache-2.0",
+  "released": "2026-10-03",
+  "created": "2019-01-13",
+  "downloads": 117177803,
+  "recent": 34625846,
+  "repo": "https://github.com/mitsuhiko/insta",
+  "msrv": "1.66.0"
+ },
+ "proptest": {
+  "version": "1.12.0",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-10-10",
+  "created": "2017-06-18",
+  "downloads": 221110396,
+  "recent": 63132012,
+  "repo": "https://github.com/proptest-rs/proptest",
+  "msrv": "1.88"
+ },
+ "assert_cmd": {
+  "version": "2.2.2",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-05-11",
+  "created": "2018-05-28",
+  "downloads": 93327661,
+  "recent": 20534637,
+  "repo": "https://github.com/assert-rs/assert_cmd.git",
+  "msrv": "1.85"
+ },
+ "wiremock": {
+  "version": "0.6.5",
+  "license": "MIT/Apache-2.0",
+  "released": "2025-08-24",
+  "created": "2020-04-13",
+  "downloads": 93943049,
+  "recent": 29823986,
+  "repo": "https://github.com/LukeMathWalker/wiremock-rs",
+  "msrv": null
+ },
+ "clap": {
+  "version": "4.6.7",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-09-14",
+  "created": "2015-03-01",
+  "downloads": 1261729619,
+  "recent": 267656626,
+  "repo": "https://github.com/clap-rs/clap",
+  "msrv": "1.85"
+ },
+ "tauri": {
+  "version": "2.12.5",
+  "license": "Apache-2.0 OR MIT",
+  "released": "2026-10-21",
+  "created": "2019-11-27",
+  "downloads": 38935374,
+  "recent": 15708144,
+  "repo": "https://github.com/tauri-apps/tauri",
+  "msrv": "1.90"
+ },
+ "wry": {
+  "version": "0.57.1",
+  "license": "Apache-2.0 OR MIT",
+  "released": "2026-10-23",
+  "created": "2021-01-29",
+  "downloads": 42074183,
+  "recent": 16602198,
+  "repo": "https://github.com/tauri-apps/wry",
+  "msrv": "1.85"
+ },
+ "objc2": {
+  "version": "0.6.5",
+  "license": "MIT",
+  "released": "2026-10-05",
+  "created": "2021-11-19",
+  "downloads": 142436681,
+  "recent": 56210463,
+  "repo": "https://github.com/madsmtm/objc2",
+  "msrv": "1.71"
+ },
+ "objc2-app-kit": {
+  "version": "0.3.2",
+  "license": "Zlib OR Apache-2.0 OR MIT",
+  "released": "2025-10-04",
+  "created": "2024-04-17",
+  "downloads": 76107811,
+  "recent": 33771304,
+  "repo": "https://github.com/madsmtm/objc2",
+  "msrv": "1.71"
+ },
+ "pyo3": {
+  "version": "0.30.1",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-10-14",
+  "created": "2017-07-23",
+  "downloads": 284060658,
+  "recent": 68473014,
+  "repo": "https://github.com/pyo3/pyo3",
+  "msrv": "1.85"
+ },
+ "ollama-rs": {
+  "version": "0.3.6",
+  "license": "non-standard",
+  "released": "2026-07-24",
+  "created": "2023-11-11",
+  "downloads": 557423,
+  "recent": 117227,
+  "repo": "https://github.com/pepperoni21/ollama-rs",
+  "msrv": null
+ },
+ "rust_decimal": {
+  "version": "1.43.0",
+  "license": "MIT",
+  "released": "2026-09-02",
+  "created": "2016-11-16",
+  "downloads": 163961409,
+  "recent": 40796015,
+  "repo": "https://github.com/paupino/rust-decimal",
+  "msrv": "1.67.1"
+ },
+ "unicode-segmentation": {
+  "version": "1.13.3",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-06-01",
+  "created": "2015-04-14",
+  "downloads": 631390689,
+  "recent": 159221078,
+  "repo": "https://github.com/unicode-rs/unicode-segmentation",
+  "msrv": "1.85.0"
+ },
+ "tokio-util": {
+  "version": "0.7.20",
+  "license": "MIT",
+  "released": "2026-10-09",
+  "created": "2018-02-01",
+  "downloads": 882686233,
+  "recent": 208287550,
+  "repo": "https://github.com/tokio-rs/tokio",
+  "msrv": "1.85"
+ },
+ "bytes": {
+  "version": "1.12.1",
+  "license": "MIT",
+  "released": "2026-07-08",
+  "created": "2015-01-30",
+  "downloads": 1183508281,
+  "recent": 298245590,
+  "repo": "https://github.com/tokio-rs/bytes",
+  "msrv": "1.57"
+ },
+ "walkdir": {
+  "version": "2.5.0",
+  "license": "Unlicense/MIT",
+  "released": "2024-03-01",
+  "created": "2015-09-27",
+  "downloads": 712894797,
+  "recent": 180109249,
+  "repo": "https://github.com/BurntSushi/walkdir",
+  "msrv": null
+ },
+ "rlimit": {
+  "version": "0.11.0",
+  "license": "MIT",
+  "released": "2026-02-01",
+  "created": "2019-04-05",
+  "downloads": 26234588,
+  "recent": 6166393,
+  "repo": "https://github.com/Nugine/rlimit/",
+  "msrv": "1.65.0"
+ },
+ "cargo-nextest": {
+  "version": "0.9.149",
+  "license": "Apache-2.0 OR MIT",
+  "released": "2026-10-20",
+  "created": "2022-02-13",
+  "downloads": 13439480,
+  "recent": 1859885,
+  "repo": "https://github.com/nextest-rs/nextest",
+  "msrv": "1.91"
+ },
+ "pretty_assertions": {
+  "version": "1.4.1",
+  "license": "MIT OR Apache-2.0",
+  "released": "2024-09-15",
+  "created": "2017-03-26",
+  "downloads": 226688797,
+  "recent": 43863919,
+  "repo": "https://github.com/rust-pretty-assertions/rust-pretty-assertions",
+  "msrv": null
+ },
+ "unicode-properties": {
+  "version": "0.1.4",
+  "license": "MIT/Apache-2.0",
+  "released": "2025-10-30",
+  "created": "2023-07-27",
+  "downloads": 223487726,
+  "recent": 76627925,
+  "repo": "https://github.com/unicode-rs/unicode-properties",
+  "msrv": null
+ },
+ "chrono": {
+  "version": "0.4.45",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-06-04",
+  "created": "2014-11-20",
+  "downloads": 911188198,
+  "recent": 213963233,
+  "repo": "https://github.com/chronotope/chrono",
+  "msrv": "1.62.0"
+ },
+ "base64": {
+  "version": "0.23.1",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-08-04",
+  "created": "2015-12-04",
+  "downloads": 1803393912,
+  "recent": 436581039,
+  "repo": "https://github.com/marshallpierce/rust-base64",
+  "msrv": "1.71.0"
+ },
+ "hmac": {
+  "version": "0.13.0",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-03-29",
+  "created": "2016-10-06",
+  "downloads": 682431896,
+  "recent": 197052882,
+  "repo": "https://github.com/RustCrypto/MACs",
+  "msrv": "1.85"
+ },
+ "getrandom": {
+  "version": "0.4.3",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-06-17",
+  "created": "2019-01-19",
+  "downloads": 2362216864,
+  "recent": 705408527,
+  "repo": "https://github.com/rust-random/getrandom",
+  "msrv": "1.85"
+ },
+ "schemars": {
+  "version": "1.2.3",
+  "license": "MIT",
+  "released": "2026-10-12",
+  "created": "2019-08-08",
+  "downloads": 576392247,
+  "recent": 217809821,
+  "repo": "https://github.com/GREsau/schemars",
+  "msrv": "1.74"
+ },
+ "encoding_rs": {
+  "version": "0.8.42",
+  "license": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
+  "released": "2026-09-24",
+  "created": "2016-07-09",
+  "downloads": 595184412,
+  "recent": 134377048,
+  "repo": "https://github.com/hsivonen/encoding_rs",
+  "msrv": "1.88"
+ },
+ "memchr": {
+  "version": "2.8.3",
+  "license": "Unlicense OR MIT",
+  "released": "2026-07-08",
+  "created": "2015-06-11",
+  "downloads": 1611346538,
+  "recent": 423402310,
+  "repo": "https://github.com/BurntSushi/memchr",
+  "msrv": "1.61"
+ },
+ "tokio-tungstenite": {
+  "version": "0.30.0",
+  "license": "MIT",
+  "released": "2026-07-11",
+  "created": "2017-03-17",
+  "downloads": 325484389,
+  "recent": 98261941,
+  "repo": "https://github.com/snapview/tokio-tungstenite",
+  "msrv": "1.85"
+ },
+ "pyo3-async-runtimes": {
+  "version": "0.30.0",
+  "license": "Apache-2.0",
+  "released": "2026-10-15",
+  "created": "2024-10-04",
+  "downloads": 26493193,
+  "recent": 8375584,
+  "repo": "https://github.com/PyO3/pyo3-async-runtimes",
+  "msrv": "1.85"
+ },
+ "maturin": {
+  "version": "1.15.0",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-08-24",
+  "created": "2019-08-30",
+  "downloads": 1155594,
+  "recent": 125513,
+  "repo": "https://github.com/pyo3/maturin",
+  "msrv": "1.89"
+ },
+ "cargo-bundle": {
+  "version": "0.12.0",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-09-20",
+  "created": "2016-03-22",
+  "downloads": 181191,
+  "recent": 23259,
+  "repo": "https://github.com/burtonageo/cargo-bundle",
+  "msrv": null
+ },
+ "tauri-plugin-shell": {
+  "version": "2.5.0",
+  "license": "Apache-2.0 OR MIT",
+  "released": "2026-10-10",
+  "created": "2023-05-24",
+  "downloads": 12810158,
+  "recent": 4174483,
+  "repo": "https://github.com/tauri-apps/plugins-workspace",
+  "msrv": "1.90"
+ },
+ "socket2": {
+  "version": "0.6.5",
+  "license": "MIT OR Apache-2.0",
+  "released": "2026-07-13",
+  "created": "2017-06-07",
+  "downloads": 1383154203,
+  "recent": 347453240,
+  "repo": "https://github.com/rust-lang/socket2",
+  "msrv": "1.70"
+ },
+ "swift-bridge": {
+  "version": "0.1.59",
+  "license": "Apache-2.0/MIT",
+  "released": "2026-01-06",
+  "created": "2021-11-23",
+  "downloads": 2128955,
+  "recent": 218014,
+  "repo": "https://github.com/chinedufn/swift-bridge",
+  "msrv": null
+ },
+ "uniffi": {
+  "version": "0.32.2",
+  "license": "MPL-2.0",
+  "released": "2026-09-23",
+  "created": "2020-09-11",
+  "downloads": 15251600,
+  "recent": 5416449,
+  "repo": "https://github.com/mozilla/uniffi-rs",
+  "msrv": null
+ },
+ "rust_socketio": {
+  "version": "0.6.0",
+  "license": "MIT",
+  "released": "2024-04-16",
+  "created": "2021-01-05",
+  "downloads": 665281,
+  "recent": 80616,
+  "repo": "https://github.com/1c3t3a/rust-socketio",
+  "msrv": null
+ }
+}
