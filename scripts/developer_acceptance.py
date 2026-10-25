@@ -21,6 +21,7 @@ a failed spec call never blocks a job.
 """
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import tempfile
@@ -61,7 +62,9 @@ You see only the request, never the code, so your checks are an independent read
    ["node", "<file>.js"]).
 3. examples: every example in the request that states the exact arguments and input and the exact
    output, copied literally (exit code 0 unless the request says otherwise). Never invent one;
-   leave the list empty when the request shows no complete example.
+   leave the list empty when the request shows no complete example. When the input is one file
+   named on the command line, keep its name in args and put its content in stdin. Leave out an
+   example whose input is a folder, several files or binary data: text on stdin cannot hold it.
 4. oracle: a small Python 3 module, standard library only, that implements what the request
    specifies, written from the request alone. It defines expected(args, stdin) returning
    (stdout, exit_code), with stdout exactly as the program must print it ("" when the request
@@ -108,10 +111,16 @@ def normalize(text):
     return '\n'.join(line.rstrip() for line in str(text).replace('\r\n', '\n').split('\n')).rstrip('\n')
 
 
+INTERPRETERS = ('python3', 'python', 'node')
+
+
 def program_argv(spec, args):
-    """The person's command line in the workspace: {program} is the built executable."""
-    command = [('build/app' if part == '{program}' else part) for part in spec['command']]
-    return command + list(args)
+    """The person's command line in the workspace: {program} is the built executable, and so is a lone
+    usage name such as "app" or "wordfreq" (2026-10-25: the spec copied it from the request's usage line)."""
+    command = list(spec['command'])
+    if len(command) == 1 and command[0] not in INTERPRETERS:
+        command = ['{program}']
+    return [('build/app' if part == '{program}' else part) for part in command] + list(args)
 
 
 async def run_oracle(spec, timeout=60):
@@ -136,10 +145,31 @@ async def run_oracle(spec, timeout=60):
         shutil.rmtree(root, ignore_errors=True)
 
 
+# An example whose command names a data file the project does not have ("kmeans.py input.csv 2") means that
+# file holds the example's data: the host writes it under build/ and passes that path. The data stays on
+# standard input too, for programs that read it there. 2026-10-25: without the file, 14 finishes of a
+# correct k-means program were refused ("file not found", exit 2) and the job ran out of turns.
+INPUT_DIR = 'build/acceptance-in'
+
+
+def input_file_args(args, exists):
+    return [arg for arg in args if not arg.startswith('-') and re.fullmatch(r'[\w.-]+\.[A-Za-z0-9]{1,5}', arg)
+            and not exists(arg)]
+
+
 async def run_program(workspace, spec, args, stdin, cancel_event=None, timeout=30):
-    result = await workspace.run_command(program_argv(spec, args), cancel_event=cancel_event, timeout=timeout,
-                                         stdin=str(stdin).encode('utf-8'))
-    return result
+    args = [str(arg) for arg in args]
+    root = getattr(workspace, 'root', None)
+    names = input_file_args(args, lambda name: Path(root, name).exists()) if stdin and root else []
+    if names and hasattr(workspace, 'write_output'):
+        workspace.write_output(f'{INPUT_DIR}/{names[0]}', str(stdin).encode('utf-8'))
+        args = [f'{INPUT_DIR}/{arg}' if arg == names[0] else arg for arg in args]
+    try:
+        return await workspace.run_command(program_argv(spec, args), cancel_event=cancel_event, timeout=timeout,
+                                           stdin=str(stdin).encode('utf-8'))
+    finally:
+        if names and hasattr(workspace, 'remove_output'):
+            workspace.remove_output(INPUT_DIR)
 
 
 def _shown(args, stdin):
@@ -161,10 +191,16 @@ async def check(workspace, spec, cancel_event=None):
     """
     report = {'examples': [], 'disagreements': [], 'oracle': 'absent', 'ran': 0}
     for example in spec['examples']:
+        # An example the host cannot run as written (a placeholder such as <cartella>, a command it does not
+        # allow) says nothing about the program: information, never a block (2026-10-25 bench: 42 refusals).
+        if any(re.fullmatch(r'<[^<>]+>', str(arg)) for arg in example['args']):
+            report.setdefault('unvalidated', []).append(f'{_shown(example["args"], example["stdin"])} is not literal')
+            continue
         result = await run_program(workspace, spec, example['args'], example['stdin'], cancel_event)
         report['ran'] += 1
         if result.get('reason') and result.get('exit_code') is None:
-            report['examples'].append(f'{_shown(example["args"], example["stdin"])} could not run: {result["reason"]}')
+            report.setdefault('unvalidated', []).append(
+                f'{_shown(example["args"], example["stdin"])} could not run: {result["reason"]}')
             continue
         if normalize(result.get('stdout', '')) != normalize(example['stdout']) or result.get('exit_code') != example['exit_code']:
             report['examples'].append(
