@@ -239,8 +239,23 @@ def generate(seed):
                                   **({'memory': 'run: python3 main.py data.csv'} if rng.random() < 0.3 else {})))
         turns.append(turn(*calls, thinking=rng.choice(['', 'I will act.'])))
     reviews = [rng.random() < 0.6 for _ in range(6)]
-    return {'contract': contract, 'turns': turns, 'reviews': reviews, 'data': data,
-            'max_turns': rng.choice([4, 8, 12, 15]), 'v2': rng.random() < 0.2, 'shell': rng.random() < 0.85}
+    script = {'contract': contract, 'turns': turns, 'reviews': reviews, 'data': data,
+              'max_turns': rng.choice([4, 8, 12, 15]), 'v2': rng.random() < 0.2, 'shell': rng.random() < 0.85}
+    # Acceptance by execution (sync of 2026-10-25): its own random stream, so the scripts above stay as
+    # they were. A stated example with a data file, a placeholder, a usage name; repeated finishes reach
+    # ACCEPTANCE_BLOCKS_PER_JOB and the override.
+    extra = random.Random(seed * 7919 + 1)
+    if runtime != 'rust' and extra.random() < 0.3:
+        examples = [{'args': extra.choice([['input.csv'], ['<cartella>', '--top', '2'], [], ['data.csv', '2'], ['x.py']]),
+                     'stdin': extra.choice(['a\nb\n', '', 'Data;Importo\n1;2\n']), 'stdout': extra.choice(['2', 'ok', '']),
+                     'exit_code': 0} for _ in range(extra.choice([0, 1, 1, 2]))]
+        command = extra.choice([['python3', main], ['node', main], ['app'], ['{program}'], [main]])
+        script['acceptance'] = extra.choice([{'applicable': True, 'command': command, 'examples': examples, 'oracle': ''},
+                                             {'applicable': False, 'command': [], 'examples': [], 'oracle': ''},
+                                             'raise'])
+        script['turns'] = script['turns'] + [turn(call('finish', summary='Done.'))] * extra.choice([2, 5, 6])
+        script['max_turns'] = max(script['max_turns'], len(script['turns']))
+    return script
 
 
 class Scripted:
@@ -296,6 +311,16 @@ async def run_one(seed, script, root, side, replay=None):
         cls = type('NoShell', (cls,), {'shell': False})
     if script['v2']:
         cls = with_review_v2(cls, model=None, thinking=False)
+    if 'acceptance' in script:
+        spec = script['acceptance']
+
+        async def accept(messages, schema, validator, timeout, thinking, step='check'):
+            record['reviewer'].append({'step': step, 'messages': json.dumps(messages, ensure_ascii=False),
+                                       'thinking': thinking, 'timeout': timeout})
+            if spec == 'raise':
+                raise ValueError('local_model_unavailable')
+            return validator(json.loads(json.dumps(spec))), {'step': step}
+        cls = type('Accepting', (cls,), {'acceptance_first': True, 'acceptance_generate': staticmethod(accept)})
     try:
         job = cls(workspace, script['contract'], 'fixture-model', chat=Scripted(script['turns'], record['chat']),
                   reviewer=reviewer, max_turns=script['max_turns'])

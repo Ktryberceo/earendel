@@ -12,7 +12,9 @@ You see only the request, never the code, so your checks are an independent read
    ["node", "<file>.js"]).
 3. examples: every example in the request that states the exact arguments and input and the exact
    output, copied literally (exit code 0 unless the request says otherwise). Never invent one;
-   leave the list empty when the request shows no complete example.
+   leave the list empty when the request shows no complete example. When the input is one file
+   named on the command line, keep its name in args and put its content in stdin. Leave out an
+   example whose input is a folder, several files or binary data: text on stdin cannot hold it.
 4. oracle: a small Python 3 module, standard library only, that implements what the request
    specifies, written from the request alone. It defines expected(args, stdin) returning
    (stdout, exit_code), with stdout exactly as the program must print it ("" when the request

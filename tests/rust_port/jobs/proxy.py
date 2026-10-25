@@ -47,6 +47,7 @@ def state():
     import developer_tools as tools
     import developer_workspace as w
     tool_names = ('MAX_CALLS_PER_TURN', 'ACTOR_THINK', 'ACTOR_OUTPUT_TOKENS', 'ACTOR_NUM_CTX', 'REVIEW_BLOCKS_PER_JOB',
+                  'ACCEPTANCE_BLOCKS_PER_JOB',
                   'ACTOR_THINK_BUDGET_BYTES', 'ACTOR_TURN_LIMIT_S', 'ACTOR_TURN_FLOOR_S', 'TOOL_CONTEXT_BYTES',
                   'ELIDE_TARGET', 'KEEP_RECENT_EXCHANGES', 'READ_LIMIT_BYTES', 'OUTPUT_EXCERPT_BYTES',
                   'NO_TOOL_STREAK_LIMIT', 'PREVIOUS_OUTPUT_CHARS', 'CHANGE_LINES', 'CHANGE_WORDS', 'MAX_PLAN_BYTES')

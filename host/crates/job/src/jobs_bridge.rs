@@ -354,6 +354,18 @@ impl acc::Workspace for AccWorkspace<'_> {
     fn run_command<'a>(&'a self, argv: Vec<Value>, options: acc::RunOptions) -> Fut<'a, Result<Value, PyFail>> {
         acc_run(self.0, argv, options)
     }
+    fn has_root(&self) -> Result<bool, PyFail> {
+        Ok(self.0.root().map_err(JobError::into_fail)?.is_some_and(|root| !root.is_empty()))
+    }
+    fn has(&self, name: &str) -> Result<bool, PyFail> {
+        Ok(self.0.has(name))
+    }
+    fn write_output(&self, path: &str, payload: &[u8]) -> Result<(), PyFail> {
+        self.0.write_output(path, &py::bytes_value(payload)).map_err(JobError::into_fail)
+    }
+    fn remove_output(&self, path: &str) -> Result<(), PyFail> {
+        self.0.remove_output(path).map_err(JobError::into_fail)
+    }
 }
 
 struct AccOwned<'w>(Box<dyn Workspace + 'w>);
@@ -778,6 +790,7 @@ fn configs(state: &Value) -> (JobsConfig, ToolsConfig) {
     tools.actor_output_tokens = int_of(&t["ACTOR_OUTPUT_TOKENS"], tools.actor_output_tokens);
     tools.actor_num_ctx = int_of(&t["ACTOR_NUM_CTX"], tools.actor_num_ctx);
     tools.review_blocks_per_job = int_of(&t["REVIEW_BLOCKS_PER_JOB"], tools.review_blocks_per_job);
+    tools.acceptance_blocks_per_job = int_of(&t["ACCEPTANCE_BLOCKS_PER_JOB"], tools.acceptance_blocks_per_job);
     tools.actor_think_budget_bytes = int_of(&t["ACTOR_THINK_BUDGET_BYTES"], tools.actor_think_budget_bytes);
     tools.actor_turn_limit_s = int_of(&t["ACTOR_TURN_LIMIT_S"], tools.actor_turn_limit_s);
     tools.actor_turn_floor_s = int_of(&t["ACTOR_TURN_FLOOR_S"], tools.actor_turn_floor_s);

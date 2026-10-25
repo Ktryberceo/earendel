@@ -48,6 +48,9 @@ def constants_differ():
     rust = bridge.shared().call('developer_acceptance.constants')
     expected = {name: getattr(acc, name) for name in ('MAX_EXAMPLES', 'MAX_CASES', 'MAX_INPUT_CHARS', 'MAX_ORACLE_CHARS',
                                                       'SPEC_LIMIT_S', 'SPEC_INSTRUCTION', 'RUNNER', 'SPEC_SCHEMA')}
+    for name in ('INTERPRETERS', 'INPUT_DIR', 'SOURCE_SUFFIXES'):
+        value = getattr(acc, name)
+        expected[name] = list(value) if isinstance(value, tuple) else value
     out = [key for key, value in expected.items() if rust.get(key) != value]
     if json.dumps(rust.get('SPEC_SCHEMA')) != json.dumps(acc.SPEC_SCHEMA):
         out.append('SPEC_SCHEMA order')
@@ -63,14 +66,20 @@ def pure_cases(texts, rng):
         if i % 3 == 0:
             yield 'spec_messages', (text, rng.choice(['rust', 'python', None])), {}
             yield 'source_fingerprint', ({'main.rs': text, 'b/é.py': texts[(i * 13) % len(texts)]},), {}
-            command = rng.choice([['{program}'], ['python3', 'app.py'], [], ['{program}', ''], 'ab', None, [1], ['node', '{program}']])
+            command = rng.choice([['{program}'], ['python3', 'app.py'], [], ['{program}', ''], 'ab', None, [1], ['node', '{program}'],
+                                  ['app'], ['wordfreq'], ['python3'], ['node'], ['python'], [None]])
             yield 'program_argv', ({'command': command or []}, rng.choice([words, (), 'xy'])), {}
+            names = rng.sample(DATA_ARGS, rng.randint(0, 4)) + words
+            rng.shuffle(names)
+            yield 'input_file_args', (names,), {}
             yield 'validate_spec', ({'applicable': rng.choice([True, False, 1, None]), 'command': command,
                                      'examples': [], 'oracle': ''},), {}
 
 
-# ---------------------------------------------------------------------------------------------
-# Scripted workspaces
+# Arguments around the 2026-10-25 change: data files, sources, options, placeholders, odd names.
+DATA_ARGS = ['input.csv', 'points.CSV', 'data.json', 'x.py', 'App.JS', 'm.mjs', 'lib.rs', 'a.TS', '-o', '--seed', 'out',
+             '2', '3.5', 'file.toolong', 'a.b.c', '.csv', 'é.txt', 'dir/in.csv', 'in put.csv', '<cartella>', '<a<b>',
+             'x.', 'x.c', 'données.tsv', 'ﬁle.csv', 'K.PY', '-input.csv', 'r.Rs', 'z.1234', 'n.12345', 'q.123456']
 
 SCRIPT = {}
 
@@ -161,13 +170,40 @@ class ProjectWorkspace:
         return result
 
 
+class RootedWorkspace(ProjectWorkspace):
+    """A project workspace with a root and the output methods (run_program's data file)."""
+
+    def __init__(self, seed, root):
+        super().__init__(seed)
+        self.root = root
+
+    def write_output(self, relative, payload):
+        self.calls.append(('write_output', relative, payload))
+        if self.rng.random() < 0.02:
+            raise developer_workspace.WorkspaceError('workspace_busy')
+
+    def remove_output(self, relative):
+        self.calls.append(('remove_output', relative))
+        if self.rng.random() < 0.02:
+            raise developer_workspace.WorkspaceError('workspace_busy')
+
+
+class WriteOnlyWorkspace(ProjectWorkspace):
+    root = Path('/owned-fixture/project')
+
+    def write_output(self, relative, payload):
+        self.calls.append(('write_output', relative, payload))
+
+
 def random_spec(rng, texts):
     examples = []
     for _ in range(rng.choice([0, 0, 1, 2, 3])):
-        examples.append({'args': rng.choice([['encode'], [], ['a b', 'c'], ['x' * 10]]),
+        examples.append({'args': rng.choice([['encode'], [], ['a b', 'c'], ['x' * 10], ['input.csv', '2'], ['<cartella>', '--top', '2'],
+                                             ['points.csv'], ['--in', 'data.json', 'x.py'], ['<n>'], ['a<b>'], [3, 'in.csv'],
+                                             rng.sample(DATA_ARGS, 3)]),
                          'stdin': rng.choice(['', '00', '1122 0033', rng.choice(texts)[:300]]),
                          'stdout': rng.choice(['01', '0101', '0311220233', '', 'zz']), 'exit_code': rng.choice([0, 0, 2])})
-    command = rng.choice([['{program}'], ['python3', 'app.py'], ['node', 'a.js', '{program}']])
+    command = rng.choice([['{program}'], ['python3', 'app.py'], ['node', 'a.js', '{program}'], ['app'], ['kmeans.py'], ['python3']])
     oracle = rng.choice(['', '  \n', 'def expected(a, s):\n    return "", 0\n'])
     return {'applicable': True, 'command': command, 'examples': examples, 'oracle': oracle}
 
@@ -179,7 +215,9 @@ def run_checks(items, texts):
         for seed, spec in items:
             SCRIPT.clear()
             SCRIPT.update(rng=random.Random(seed + 1), spec=spec, log=[], event=asyncio.Event() if seed % 2 else None)
-            project = ProjectWorkspace(seed)
+            kind = seed % 5
+            project = (ProjectWorkspace(seed) if kind == 0 else WriteOnlyWorkspace(seed) if kind == 1
+                       else RootedWorkspace(seed, None if kind == 2 else Path('/owned-fixture/project')))
 
             def call():
                 return asyncio.run(acc.check(project, copy.deepcopy(spec), SCRIPT['event']))
@@ -219,6 +257,22 @@ def real_checks():
                 workspace = REAL_WORKSPACE(project)
                 spec = {'applicable': True, 'command': ['python3', 'app.py'], 'examples': examples, 'oracle': oracle}
                 out.append(((name, len(examples)), outcome(lambda: asyncio.run(acc.check(workspace, spec)))))
+    # 2026-10-25: an example naming a data file gets its data in that file (and on stdin).
+    reads = {'file': 'import sys\nprint(len(open(sys.argv[1]).read().splitlines()))\n',
+             'stdin': 'import sys\nprint(len(sys.stdin.read().splitlines()))\n'}
+    for name, program in reads.items():
+        for args, command in ((['input.csv'], ['python3', 'count.py']), ([], ['python3', 'count.py']),
+                              (['<cartella>', '--top', '2'], ['python3', 'count.py']), (['input.csv'], ['app'])):
+            with tempfile.TemporaryDirectory() as tmp:
+                project = Path(tmp) / 'project'
+                project.mkdir()
+                (project / 'count.py').write_text(program)
+                workspace = REAL_WORKSPACE(project)
+                spec = {'applicable': True, 'command': command, 'oracle': '',
+                        'examples': [{'args': args, 'stdin': '0,0\n0,1\n10,10\n', 'stdout': '3', 'exit_code': 0}]}
+                result = outcome(lambda: asyncio.run(acc.check(workspace, spec)))
+                left = sorted(str(p.relative_to(project)) for p in project.rglob('*'))
+                out.append(((name, tuple(args), tuple(command)), (result, left)))
     return out
 
 

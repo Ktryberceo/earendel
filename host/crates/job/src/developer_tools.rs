@@ -25,6 +25,9 @@ pub const ACTOR_OUTPUT_TOKENS: i64 = 16384;
 pub const ACTOR_NUM_CTX: i64 = 65536;
 /// Then deliver with the concerns written in the message.
 pub const REVIEW_BLOCKS_PER_JOB: i64 = 2;
+/// Acceptance by execution likewise: a stated example can be unreliable (cluster numbers in another order,
+/// a file the spec could not describe) and once took all 80 turns of a correct program (2026-10-25 bench).
+pub const ACCEPTANCE_BLOCKS_PER_JOB: i64 = 3;
 /// ~4k tokens; p99 of real turns is 14 KB, runaways went to 60 KB (M1.15).
 pub const ACTOR_THINK_BUDGET_BYTES: i64 = 16 * 1024;
 /// The model and its prompt cache outlive a person trying the program (M1.15).
@@ -107,6 +110,7 @@ pub struct ToolsConfig {
     pub actor_output_tokens: i64,
     pub actor_num_ctx: i64,
     pub review_blocks_per_job: i64,
+    pub acceptance_blocks_per_job: i64,
     pub actor_think_budget_bytes: i64,
     pub actor_turn_limit_s: i64,
     pub actor_turn_floor_s: i64,
@@ -131,6 +135,7 @@ impl Default for ToolsConfig {
             actor_output_tokens: ACTOR_OUTPUT_TOKENS,
             actor_num_ctx: ACTOR_NUM_CTX,
             review_blocks_per_job: REVIEW_BLOCKS_PER_JOB,
+            acceptance_blocks_per_job: ACCEPTANCE_BLOCKS_PER_JOB,
             actor_think_budget_bytes: ACTOR_THINK_BUDGET_BYTES,
             actor_turn_limit_s: ACTOR_TURN_LIMIT_S,
             actor_turn_floor_s: ACTOR_TURN_FLOOR_S,

@@ -1,0 +1,70 @@
+# Syncs of `main` into `rust/migration`
+
+The Python product on `main` changes daily. After each merge of `main` into `rust/migration`, every
+behaviour change in an already-ported module is made in Rust too, and the differentials are rerun
+under the shipped CPython 3.12.14 (STATE.md D6). One section per merge, newest last. Each section
+lists the `main` commits, the Python behaviour changes, the Rust files changed, and the results.
+
+## 2026-10-25 · merge `59f8271a` (main `a12dcabc`, `79571fcf`, `d750322f`)
+
+### Python behaviour changes
+
+`scripts/developer_acceptance.py`
+- `SPEC_INSTRUCTION`: an example whose input is one file named on the command line keeps the name
+  in args and its content in stdin; examples whose input is a folder, several files or binary data
+  are left out.
+- `INTERPRETERS = ('python3', 'python', 'node')`; `program_argv`: a one-word command that is not an
+  interpreter (a usage name such as `app`) is the built program (`build/app`).
+- `INPUT_DIR = 'build/acceptance-in'`, `SOURCE_SUFFIXES`, `input_file_args(args)`: arguments that
+  look like data file names (`[\w.-]+\.[A-Za-z0-9]{1,5}`, not an option, not a source file).
+- `run_program`: arguments become `str`; with stdin and a workspace `root`, the first data file the
+  example names is written as `build/acceptance-in/<name>` through `write_output` and the argument
+  points there; stdin still carries the data; `remove_output(INPUT_DIR)` in a `finally`.
+- `check`: an example with a placeholder argument (`<...>`) is not run and goes to `unvalidated`
+  ("... is not literal"); an example that could not run goes to `unvalidated` instead of
+  `examples` (so it no longer blocks).
+
+`scripts/developer_tools.py`
+- `ACCEPTANCE_BLOCKS_PER_JOB = 3`; `ToolLoopJob.acceptance`: after more than three refused
+  finishes, the failures become `review_concerns` ("Prova sugli esempi della richiesta non
+  superata: ..." , joined failures cut at 900 code points), a history row
+  `{'phase': 'acceptance_overridden', 'blocks', 'concern'[:500]}` is added and the finish goes on.
+
+Tests: `tests/test_developer_acceptance.py` (new, 6), `tests/test_acceptance_evidence.py` (+1),
+`tests/test_earendel_bridge.py` (new, 2; bench tool `bench/tools/earendel_bridge.py`).
+
+### Rust changes
+
+| File | Change |
+|---|---|
+| `host/crates/job/src/developer_acceptance.rs` | `INTERPRETERS`, `INPUT_DIR`, `SOURCE_SUFFIXES`, `input_file_args`; `program_argv` usage name; `run_program` data file (write, rewrite the argument, remove in all outcomes); `check` placeholder / could-not-run to `unvalidated` (one `Option<Vec>` carried through every return, so the key appears in Python's position); `Workspace` trait gains `has_root`, `has`, `write_output`, `remove_output` (defaults: absent); bridge `input_file_args`, new constants; Rust test for usage name and data files. D8 (host-side case cap, no-follow report read) and D10 L4 (one oracle answer per stated example) kept unchanged on top. |
+| `host/crates/job/texts/acceptance_spec_instruction.txt` | regenerated (`extract_job_texts.py`; `--check` ok) |
+| `host/crates/job/src/developer_tools.rs` | `ACCEPTANCE_BLOCKS_PER_JOB`, `ToolsConfig::acceptance_blocks_per_job` |
+| `host/crates/job/src/tool_loop.rs` | `ToolState::acceptance_blocks`; the override in `acceptance()` (history row, `review_concerns`) |
+| `host/crates/job/src/jobs_bridge.rs` (lead-owned, minimal) | reads `ACCEPTANCE_BLOCKS_PER_JOB` from the Python module state; `AccWorkspace` implements the four new workspace methods through the job `Workspace` (`root`, `has`, `write_output`, `remove_output`) |
+| `tests/rust_port/specs/developer_acceptance.py` | `input_file_args` in `PURE`; `test_developer_acceptance` in `tests` |
+| `tests/rust_port/jobs/proxy.py` | `ACCEPTANCE_BLOCKS_PER_JOB` in the module state sent to Rust |
+| `tests/rust_port/developer_acceptance_diff.py` | constants `INTERPRETERS`/`INPUT_DIR`/`SOURCE_SUFFIXES`; `input_file_args` and usage-name `program_argv` cases; scripted workspaces with and without `root`/`write_output`/`remove_output` (and raising ones); examples with data files, placeholders, non-str args; real-Workspace cases for a program reading the file or stdin, a placeholder and a usage name |
+| `tests/rust_port/jobs/replay_diff.py` | ~30 % of non-Rust seeds get acceptance (own random stream, so earlier scripts are unchanged): scripted spec (data file, placeholder, usage name, not applicable, failing spec call) and extra finishes that reach the override |
+| `tests/port-map.tsv` | 9 new rows (classify.py); 8 `shim`, 1 `python_only` |
+
+`docs/research/claude-in-earendel/` and `bench/tools/earendel_bridge.py` are bench tooling:
+the bridge replaces only the actor's chat callable. Its job test runs green against the Rust
+`ToolLoopJob` (`jobs/run_tests.py`), so it is mapped `shim`; the reply-shape test touches only
+the bridge and stays `python_only`.
+
+### Results (CPython 3.12.14, `-B`)
+
+| Run | Result |
+|---|---|
+| `extract_job_texts.py --check`, `jobs/extract_texts.py --check` | ok, ok |
+| `jobs/texts_diff.py` | 26 texts, 0 differences |
+| `developer_acceptance_diff.py` | 28,446 corpus texts, 132,748 pure calls (9,482 `input_file_args`, 9,482 `program_argv`); 3,000 scripted `check` runs (absent 1,764, unvalidated 295, failed 205, rejected 215, used 170, raised 351); 16 real-Workspace checks (8 new: data file, stdin, placeholder, usage name): **0 differences** |
+| `developer_review_v2_diff.py` | 1,500 reviews (9,628 generate calls), 1,500 generations: **0 differences** |
+| `developer_brief_diff.py` | 87,669 calls, 1,500 `make_brief`: **0 differences** |
+| `jobs/replay_diff.py` | 300 scripts (seeds 0:300; ~74 with acceptance, overrides reached), **0 differences**. Seeds 0:184 from the first run, 184:300 rerun (116 scripts, 994 chat requests, 8,746 workspace calls): the first run's Rust side hung idle at seed 184 under machine load (bridge blocked reading stdin, 0 % CPU); seed 184 alone and the rerun passed. Not reproduced; noted as a possible bridge race under load. |
+| `bench/compare.py` (fake Ollama) | hw-cobs-rust (acceptance with examples), ml-kmeans-python, sys-hexdump-rust: every chat request, workspace call, job/history/transcript, project file and verdict identical, **0 differences** |
+| `jobs/run_tests.py --port developer_acceptance` | `test_developer_acceptance` + `test_acceptance_evidence` 15/15 OK (real HOME, so `rustc` is found; with a scratch HOME 7 skip); `test_developer_tools` + `test_developer_real_input` 71/71 OK; `test_earendel_bridge` 2/2 OK (Rust `ToolLoopJob`) |
+| `shim.py --count --port developer_acceptance test_developer_acceptance` | 6/6 OK; Rust `check` 5, `program_argv` 3, `input_file_args` 1 |
+| `cargo test --release -p earendel-job` | 63 passed (new: usage name and data files); clippy clean on the changed files |
+| `classify.py`, `port_map_check.py` | 1,269 tests (+9); OK (python_only 1,261, shim 8) |

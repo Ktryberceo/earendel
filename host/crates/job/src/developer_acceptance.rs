@@ -70,6 +70,22 @@ pub struct RunOptions {
 pub trait Workspace {
     fn write_file<'a>(&'a self, path: &'a str, text: Value) -> Fut<'a, Result<Value, PyFail>>;
     fn run_command<'a>(&'a self, argv: Vec<Value>, options: RunOptions) -> Fut<'a, Result<Value, PyFail>>;
+    /// `getattr(workspace, 'root', None)` is truthy.
+    fn has_root(&self) -> Result<bool, PyFail> {
+        Ok(false)
+    }
+    /// `hasattr(workspace, name)` (`write_output`, `remove_output`).
+    fn has(&self, _name: &str) -> Result<bool, PyFail> {
+        Ok(false)
+    }
+    /// `workspace.write_output(path, payload)`: host-written data under build/.
+    fn write_output(&self, _path: &str, _payload: &[u8]) -> Result<(), PyFail> {
+        Err(PyFail::raise("AttributeError", "'Workspace' object has no attribute 'write_output'"))
+    }
+    /// `workspace.remove_output(path)`.
+    fn remove_output(&self, _path: &str) -> Result<(), PyFail> {
+        Err(PyFail::raise("AttributeError", "'Workspace' object has no attribute 'remove_output'"))
+    }
 }
 
 /// `Workspace(root)`.
@@ -84,14 +100,39 @@ pub fn normalize(value: &Value) -> String {
     lines.join("\n").trim_end_matches('\n').to_string()
 }
 
-/// The person's command line in the workspace: {program} is the built executable.
+pub const INTERPRETERS: [&str; 3] = ["python3", "python", "node"];
+
+/// The person's command line in the workspace: {program} is the built executable, and so is a lone
+/// usage name such as "app" or "wordfreq" (2026-10-25: the spec copied it from the request's usage line).
 pub fn program_argv(spec: &Value, args: &Value) -> Result<Vec<Value>, PyFail> {
-    let mut command: Vec<Value> = pyv::iter(pyv::idx(spec, "command")?)?
-        .into_iter()
-        .map(|part| if part == "{program}" { json!("build/app") } else { part })
-        .collect();
+    let mut command: Vec<Value> = pyv::iter(pyv::idx(spec, "command")?)?;
+    if command.len() == 1 && !INTERPRETERS.iter().any(|name| command[0] == *name) {
+        command = vec![json!("{program}")];
+    }
+    let mut command: Vec<Value> = command.into_iter().map(|part| if part == "{program}" { json!("build/app") } else { part }).collect();
     command.extend(pyv::iter(args)?);
     Ok(command)
+}
+
+/// An example whose command names a data file the project does not have ("kmeans.py input.csv 2") means that
+/// file holds the example's data: the host writes it under build/ and passes that path. The data stays on
+/// standard input too, for programs that read it there. 2026-10-25: without the file, 14 finishes of a
+/// correct k-means program were refused ("file not found", exit 2) and the job ran out of turns.
+pub const INPUT_DIR: &str = "build/acceptance-in";
+
+pub const SOURCE_SUFFIXES: [&str; 6] = [".py", ".js", ".mjs", ".cjs", ".ts", ".rs"];
+
+/// Data files the example names. One the actor made for its own tests (a points.csv with other data)
+/// must not stand in for the example's data; source files are never data.
+pub fn input_file_args(args: &[String]) -> Vec<String> {
+    args.iter()
+        .filter(|arg| {
+            !arg.starts_with('-')
+                && pycompat::pyre!(r"[\w.-]+\.[A-Za-z0-9]{1,5}").is_fullmatch(arg)
+                && !SOURCE_SUFFIXES.iter().any(|suffix| text::lower(arg).ends_with(suffix))
+        })
+        .cloned()
+        .collect()
 }
 
 /// `tempfile.mkdtemp(prefix=prefix)`: a new 0700 directory in the default temporary directory.
@@ -177,12 +218,28 @@ pub async fn run_oracle(spec: &Value, timeout: &Value, factory: &dyn WorkspaceFa
 }
 
 pub async fn run_program(workspace: &dyn Workspace, spec: &Value, args: &Value, stdin: &Value, cancel_event: &Value, timeout: &Value) -> Result<Value, PyFail> {
+    let mut args: Vec<String> = pyv::iter(args)?.iter().map(pyv::fstr).collect();
+    let names = if truthy(stdin) && workspace.has_root()? { input_file_args(&args) } else { Vec::new() };
+    let written = !names.is_empty() && workspace.has("write_output")?;
+    if written {
+        workspace.write_output(&format!("{INPUT_DIR}/{}", names[0]), pyv::fstr(stdin).as_bytes())?;
+        args = args.into_iter().map(|arg| if arg == names[0] { format!("{INPUT_DIR}/{arg}") } else { arg }).collect();
+    }
     let options = RunOptions {
         cancel_event: Some(cancel_event.clone()),
         timeout: timeout.clone(),
         stdin: Some(pyv::fstr(stdin).into_bytes()),
     };
-    workspace.run_command(program_argv(spec, args)?, options).await
+    let args = Value::Array(args.into_iter().map(Value::String).collect());
+    let result = match program_argv(spec, &args) {
+        Ok(argv) => workspace.run_command(argv, options).await,
+        Err(error) => Err(error),
+    };
+    // finally: remove the example's data again.
+    if !names.is_empty() && workspace.has("remove_output")? {
+        workspace.remove_output(INPUT_DIR)?;
+    }
+    result
 }
 
 fn shown(args: &Value, stdin: &Value) -> Result<String, PyFail> {
@@ -234,6 +291,9 @@ fn differs(result: &Value, expected: &Value) -> Result<bool, PyFail> {
 pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value, factory: &dyn WorkspaceFactory) -> Result<Value, PyFail> {
     let mut examples_failed: Vec<Value> = Vec::new();
     let mut ran = 0usize;
+    // report.setdefault('unvalidated', []): examples the host could not run, then (with no stated
+    // example) the unvalidated oracle's disagreements.
+    let mut unvalidated: Option<Vec<Value>> = None;
     let report = |examples: &[Value], disagreements: &[Value], oracle: &str, ran: usize, unvalidated: Option<&[Value]>| {
         let mut out = Map::new();
         out.insert("examples".into(), Value::Array(examples.to_vec()));
@@ -249,10 +309,18 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
     for example in &examples {
         let args = pyv::idx(example, "args")?;
         let stdin = pyv::idx(example, "stdin")?;
+        // An example the host cannot run as written (a placeholder such as <cartella>, a command it does not
+        // allow) says nothing about the program: information, never a block (2026-10-25 bench: 42 refusals).
+        if pyv::iter(args)?.iter().any(|arg| pycompat::pyre!(r"<[^<>]+>").is_fullmatch(&pyv::fstr(arg))) {
+            let line = format!("{} is not literal", shown(args, stdin)?);
+            unvalidated.get_or_insert_with(Vec::new).push(json!(line));
+            continue;
+        }
         let result = run_program(workspace, spec, args, stdin, cancel_event, &json!(30)).await?;
         ran += 1;
         if truthy(pyv::get_or_null(&result, "reason")?) && pyv::get_or_null(&result, "exit_code")?.is_null() {
-            examples_failed.push(json!(format!("{} could not run: {}", shown(args, stdin)?, pyv::fstr(pyv::idx(&result, "reason")?))));
+            let line = format!("{} could not run: {}", shown(args, stdin)?, pyv::fstr(pyv::idx(&result, "reason")?));
+            unvalidated.get_or_insert_with(Vec::new).push(json!(line));
             continue;
         }
         if differs(&result, example)? {
@@ -267,11 +335,11 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
         }
     }
     if text::strip(pyv::str_method(pyv::idx(spec, "oracle")?, "strip")?).is_empty() {
-        return Ok(report(&examples_failed, &[], "absent", ran, None));
+        return Ok(report(&examples_failed, &[], "absent", ran, unvalidated.as_deref()));
     }
     let answers = run_oracle(spec, &json!(60), factory).await?;
     if answers.is_null() {
-        return Ok(report(&examples_failed, &[], "failed", ran, None));
+        return Ok(report(&examples_failed, &[], "failed", ran, unvalidated.as_deref()));
     }
     // The oracle earns trust only by reproducing every example the request states.
     let given = pyv::iter(pyv::idx(&answers, "examples")?)?;
@@ -279,14 +347,14 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
     // oracle that answers fewer examples (none at all) counted as validated and its cases could
     // block a correct program. One answer per stated example, or the oracle is rejected.
     if given.len() != examples.len() {
-        return Ok(report(&examples_failed, &[], "rejected", ran, None));
+        return Ok(report(&examples_failed, &[], "rejected", ran, unvalidated.as_deref()));
     }
     for (example, answer) in examples.iter().zip(given.iter()) {
         if truthy(pyv::get_or_null(answer, "error")?)
             || normalize(pyv::idx(answer, "stdout")?) != normalize(pyv::idx(example, "stdout")?)
             || !pyv::eq(pyv::idx(answer, "exit_code")?, pyv::idx(example, "exit_code")?)
         {
-            return Ok(report(&examples_failed, &[], "rejected", ran, None));
+            return Ok(report(&examples_failed, &[], "rejected", ran, unvalidated.as_deref()));
         }
     }
     // With no stated example nothing has validated it (M1.11: all 10 recorded chat specs had none, and
@@ -329,8 +397,9 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
         }
     }
     Ok(if validated {
-        report(&examples_failed, &found, "used", ran, None)
+        report(&examples_failed, &found, "used", ran, unvalidated.as_deref())
     } else {
+        // No stated example, so nothing went into 'unvalidated' before: the disagreements are the list.
         report(&examples_failed, &[], "unvalidated", ran, Some(&found))
     })
 }
@@ -397,6 +466,24 @@ impl Workspace for PyWorkspace {
             Ok(self.0.call("run_command", vec![Value::Array(argv)], kwargs)?)
         })
     }
+
+    fn has_root(&self) -> Result<bool, PyFail> {
+        Ok(self.0.hasattr("root")? && truthy(&self.0.getattr("root")?))
+    }
+
+    fn has(&self, name: &str) -> Result<bool, PyFail> {
+        Ok(self.0.hasattr(name)?)
+    }
+
+    fn write_output(&self, path: &str, payload: &[u8]) -> Result<(), PyFail> {
+        self.0.call("write_output", vec![json!(path), bytes_value(payload)], Map::new())?;
+        Ok(())
+    }
+
+    fn remove_output(&self, path: &str) -> Result<(), PyFail> {
+        self.0.call("remove_output", vec![json!(path)], Map::new())?;
+        Ok(())
+    }
 }
 
 pub struct PyWorkspaceClass(pub PyObject);
@@ -419,7 +506,8 @@ fn constants() -> Value {
     json!({
         "MAX_EXAMPLES": MAX_EXAMPLES, "MAX_CASES": MAX_CASES, "MAX_INPUT_CHARS": MAX_INPUT_CHARS,
         "MAX_ORACLE_CHARS": MAX_ORACLE_CHARS, "SPEC_LIMIT_S": SPEC_LIMIT_S, "SPEC_INSTRUCTION": SPEC_INSTRUCTION,
-        "RUNNER": RUNNER, "SPEC_SCHEMA": spec_schema(),
+        "RUNNER": RUNNER, "SPEC_SCHEMA": spec_schema(), "INTERPRETERS": INTERPRETERS, "INPUT_DIR": INPUT_DIR,
+        "SOURCE_SUFFIXES": SOURCE_SUFFIXES,
     })
 }
 
@@ -429,6 +517,10 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
         "_text" => Ok(crate::developer_review_v2::text_schema(p["limit"].as_u64().unwrap_or(0) as usize, 0)),
         "normalize" => Ok(json!(normalize(&p["text"]))),
         "program_argv" => reply(program_argv(&p["spec"], &p["args"]).map(Value::Array)),
+        "input_file_args" => {
+            let args: Vec<String> = p["args"].as_array().map(|a| a.iter().map(pyv::fstr).collect()).unwrap_or_default();
+            Ok(json!(input_file_args(&args)))
+        }
         "_shown" => reply(shown(&p["args"], &p["stdin"]).map(Value::String)),
         "_cut" => Ok(json!(cut(&p["text"], p["limit"].as_u64().unwrap_or(200) as usize))),
         "validate_spec" => reply(validate_spec(&p["value"])),
@@ -474,6 +566,16 @@ mod tests {
         assert!(validate_spec(&json!({"applicable": true, "command": ["", "x"]})).unwrap().is_null());
         assert!(validate_spec(&json!({"applicable": false, "command": ["x"]})).unwrap().is_null());
         assert_eq!(program_argv(&json!({"command": ["{program}", "x"]}), &json!(["a"])).unwrap(), vec![json!("build/app"), json!("x"), json!("a")]);
+    }
+
+    #[test]
+    fn a_usage_name_is_the_compiled_program_and_data_files_are_inputs() {
+        // tests/test_developer_acceptance.py (main 2026-10-25).
+        assert_eq!(program_argv(&json!({"command": ["app"]}), &json!(["a", "b"])).unwrap(), vec![json!("build/app"), json!("a"), json!("b")]);
+        assert_eq!(program_argv(&json!({"command": ["python3", "x.py"]}), &json!(["1"])).unwrap(), vec![json!("python3"), json!("x.py"), json!("1")]);
+        assert_eq!(program_argv(&json!({"command": ["node"]}), &json!([])).unwrap(), vec![json!("node")]);
+        let args: Vec<String> = ["input.csv", "--seed", "3", "count.py", "-o", "out", "2", "K.PY", "z.123456"].map(String::from).to_vec();
+        assert_eq!(input_file_args(&args), vec!["input.csv".to_string()]);
     }
 
     #[test]

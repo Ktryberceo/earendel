@@ -62,6 +62,8 @@ pub struct ToolState {
     pub speeds: Vec<f64>,
     pub review_blocks: i64,
     pub review_concerns: Value,
+    /// `_acceptance_blocks`: finishes acceptance by execution refused.
+    pub acceptance_blocks: i64,
 }
 
 /// `json.dumps(arguments, sort_keys=True, ensure_ascii=False)`.
@@ -1607,6 +1609,24 @@ impl Job {
             ("waived", json!(waived)),
             ("unvalidated_disagreements", unvalidated),
         ]));
+        if !failures.is_empty() {
+            let blocks = self.tl(|t| {
+                t.acceptance_blocks += 1;
+                t.acceptance_blocks
+            });
+            if blocks > self.tcfg().acceptance_blocks_per_job {
+                let joined: Vec<String> = failures.iter().map(py::str_of).collect();
+                let concern = format!("Prova sugli esempi della richiesta non superata: {}", text::head(&joined.join("; "), 900));
+                self.tl(|t| t.review_concerns = s(&concern));
+                self.history_push(dict(vec![
+                    ("step", json!(turn)),
+                    ("phase", s("acceptance_overridden")),
+                    ("blocks", json!(blocks)),
+                    ("concern", s(text::head(&concern, 500))),
+                ]));
+                return Ok(Vec::new());
+            }
+        }
         Ok(failures)
     }
 

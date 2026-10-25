@@ -38,7 +38,7 @@ def _check(module, params):
     params['_workspace_class'] = _workspace_class()
 
 
-PURE = ['_text', 'normalize', 'program_argv', '_shown', '_cut', 'validate_spec', 'spec_messages', 'source_fingerprint']
+PURE = ['_text', 'normalize', 'program_argv', 'input_file_args', '_shown', '_cut', 'validate_spec', 'spec_messages', 'source_fingerprint']
 FUNCTIONS = PURE + ['run_oracle', 'run_program', 'check']
 
 SPEC = {
@@ -47,5 +47,5 @@ SPEC = {
     'handles': True,
     'hooks': {**{name: _encode for name in PURE}, 'run_oracle': _run_oracle, 'run_program': _run_program, 'check': _check},
     'results': {name: jh.result for name in FUNCTIONS},
-    'tests': ['test_acceptance_evidence', 'test_developer_real_input', 'test_developer_engine_setting', 'test_bench_runner'],
+    'tests': ['test_developer_acceptance', 'test_acceptance_evidence', 'test_developer_real_input', 'test_developer_engine_setting', 'test_bench_runner'],
 }
