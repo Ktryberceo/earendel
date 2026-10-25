@@ -16,5 +16,7 @@ pub mod developer_skills;
 pub mod developer_variants;
 pub mod developer_memory;
 pub mod modules;
+pub mod objects;
 pub mod ollama_stream;
 pub mod py;
+pub mod unicode_probe;

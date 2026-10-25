@@ -16,6 +16,11 @@ pub fn call(module: &str, function: &str, p: &Value, state: &Value) -> Option<Re
     }
 }
 
+/// Register the job classes the Python proxies construct (called once by the bridge binary).
+pub fn register() {
+    earendel_core::objects::register_builtin();
+}
+
 /// Run an async entry point to completion on a fresh current-thread runtime.
 pub fn block_on<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime").block_on(future)

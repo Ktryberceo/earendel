@@ -58,6 +58,9 @@ pub fn call(name: &str, p: &Value, state: &Value) -> Result<Value, String> {
     if name == "re.probe" {
         return re_probe(p);
     }
+    if let Some(function) = name.strip_prefix("obj.") {
+        return crate::objects::bridge(function, p);
+    }
     if name == "rpc.selftest" {
         // obj.method(*args), then getattr(obj, attr): proves callbacks and handles round-trip.
         let obj = crate::rpc::PyObject::from_value(&p["obj"]).ok_or("obj must be a handle")?;

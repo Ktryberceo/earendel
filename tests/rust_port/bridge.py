@@ -4,9 +4,11 @@ One long-lived child process; one JSON request per line. Test tooling only (rust
 """
 import asyncio
 import inspect
+import itertools
 import json
 import os
 from pathlib import Path
+import queue
 import subprocess
 import threading
 
@@ -113,31 +115,62 @@ def binary():
 
 
 class Bridge:
+    """One bridge process; calls from several threads run concurrently (each request has an id,
+    replies and callbacks are routed to the calling thread by a reader thread)."""
+
     def __init__(self, path=None):
         self._proc = subprocess.Popen([str(path or binary())], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1)
-        self._lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._queues = {}
+        self._queues_lock = threading.Lock()
+        self._ids = itertools.count(1)
+        self._reader = threading.Thread(target=self._read, name='earendel-bridge-reader', daemon=True)
+        self._reader.start()
+
+    def _read(self):
+        for line in self._proc.stdout:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            with self._queues_lock:
+                target = self._queues.get(message.get('id'))
+            if target is not None:
+                target.put(message)
+        with self._queues_lock:
+            for target in self._queues.values():
+                target.put(None)
+
+    def _send(self, message):
+        with self._write_lock:
+            self._proc.stdin.write(json.dumps(message, ensure_ascii=False) + '\n')
+            self._proc.stdin.flush()
 
     def call(self, name, params=None, state=None):
         """One call. Python objects JSON cannot carry travel as handles: while the call runs,
-        Rust may ask for their methods and attributes (earendel_core::rpc); coroutines are
-        awaited on the event loop registered for this thread with `use_loop`."""
+        Rust may ask for their methods and attributes (earendel_core::rpc); the callback runs in
+        this thread, and coroutines are awaited on the loop registered with `use_loop`."""
         handles = {}
-        line = json.dumps({'fn': name, 'params': _handles_out(params or {}, handles), 'state': state or {}},
-                          ensure_ascii=False)
-        with self._lock:
-            self._proc.stdin.write(line + '\n')
-            self._proc.stdin.flush()
+        request_id = next(self._ids)
+        replies = queue.Queue()
+        with self._queues_lock:
+            self._queues[request_id] = replies
+        try:
+            self._send({'id': request_id, 'fn': name, 'params': _handles_out(params or {}, handles),
+                        'state': state or {}})
             while True:
-                reply = self._proc.stdout.readline()
-                if not reply:
+                reply = replies.get()
+                if reply is None:
                     raise RustError(f'bridge exited during {name}')
-                reply = json.loads(reply)
                 if 'callback' not in reply:
                     break
                 answer = _run_callback(reply['callback'], handles)
-                self._proc.stdin.write(json.dumps(answer, ensure_ascii=False) + '\n')
-                self._proc.stdin.flush()
+                answer['id'] = request_id
+                self._send(answer)
+        finally:
+            with self._queues_lock:
+                self._queues.pop(request_id, None)
         if 'error' in reply:
             raise RustError(f'{name}: {reply["error"]}')
         return _handles_in(reply['ok'], handles)
@@ -147,14 +180,18 @@ class Bridge:
         self._proc.wait(timeout=10)
 
 
-_LOCAL = threading.local()
+_SHARED = None
+_SHARED_LOCK = threading.Lock()
 
 
 def shared():
-    """One bridge process per thread: async proxies run in worker threads."""
-    if not hasattr(_LOCAL, 'bridge'):
-        _LOCAL.bridge = Bridge()
-    return _LOCAL.bridge
+    """One bridge process for the whole test run (it serves threads concurrently), so Rust
+    objects created in one thread can be used from another."""
+    global _SHARED
+    with _SHARED_LOCK:
+        if _SHARED is None:
+            _SHARED = Bridge()
+        return _SHARED
 
 
 def assign_in_place(old, new):
