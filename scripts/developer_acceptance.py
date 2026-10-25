@@ -118,7 +118,9 @@ def program_argv(spec, args):
     """The person's command line in the workspace: {program} is the built executable, and so is a lone
     usage name such as "app" or "wordfreq" (2026-10-25: the spec copied it from the request's usage line)."""
     command = list(spec['command'])
-    if len(command) == 1 and command[0] not in INTERPRETERS:
+    # Anything but an interpreter is the compiled program: "app", "./app", or the brief's "cargo run --"
+    # (there is no Cargo here; Claude inside Earendel, runs 1 and 1b).
+    if command and command[0] not in INTERPRETERS:
         command = ['{program}']
     return [('build/app' if part == '{program}' else part) for part in command] + list(args)
 
@@ -233,6 +235,8 @@ async def check(workspace, spec, cancel_event=None):
         if case.get('error') or len(case['stdin']) > MAX_INPUT_CHARS:
             continue
         result = await run_program(workspace, spec, case['args'], case['stdin'], cancel_event)
+        if result.get('exit_code') is None and not result.get('timed_out'):
+            continue   # the host could not run it: says nothing about the program (runs 1 and 1b)
         report['ran'] += 1
         if normalize(result.get('stdout', '')) != normalize(case['stdout']) or result.get('exit_code') != case['exit_code']:
             found.append(

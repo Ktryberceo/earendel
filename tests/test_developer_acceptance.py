@@ -71,6 +71,18 @@ class ExamplesWithFiles(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(acceptance.program_argv({'command': ['app']}, ['a', 'b']), ['build/app', 'a', 'b'])
         self.assertEqual(acceptance.program_argv({'command': ['{program}']}, []), ['build/app'])
         self.assertEqual(acceptance.program_argv({'command': ['python3', 'x.py']}, ['1']), ['python3', 'x.py', '1'])
+        # Claude inside Earendel, runs 1 and 1b: the brief's `cargo run` reached the spec; there is no Cargo.
+        self.assertEqual(acceptance.program_argv({'command': ['cargo', 'run', '--']}, ['a']), ['build/app', 'a'])
+        self.assertEqual(acceptance.program_argv({'command': ['./app']}, []), ['build/app'])
+
+    async def test_oracle_cases_the_host_cannot_run_never_count_against_the_program(self):
+        # Runs 1 and 1b: every oracle case "printed '' with exit code None" and blocked a correct program once.
+        workspace = self.workspace(READS_FILE)
+        oracle = 'def expected(args, stdin):\n    return "1", 0\ndef cases():\n    return [(["x"], "a")]\n'
+        spec = {'command': ['app'], 'oracle': oracle, 'examples': []}
+        report = await acceptance.check(workspace, spec)
+        self.assertEqual(report.get('disagreements'), [])
+        self.assertEqual(report.get('unvalidated'), [])
 
     def test_a_data_file_name_is_an_input_file_even_when_the_actor_made_one(self):
         # 2026-10-25 rerun: Arc had its own points.csv in the project; acceptance ran on it instead of the
