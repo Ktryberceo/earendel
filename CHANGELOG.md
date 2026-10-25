@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Preparing to train and to compare models (M1.21, development tools only)
+
+- `training/build_dataset.py` collects Arc's verified bench trajectories (job delivered and hidden
+  verifier passed) in Earendel's exact tool format, with a quality filter, deduplication and a
+  held-out split by task; transcripts written by Claude agents are excluded. First build: 14
+  trajectories (10 train, 4 held-out).
+- `training/to_chat_samples.py`, `training/next_call_eval.py` and `training/with_tinker_key.sh`
+  prepare per-turn samples, measure a fine-tune pilot offline, and load a Tinker key from the
+  gitignored `.ops/` without printing it. `.ops/` is now ignored by git.
+- `bench/tools/run_profile.py` profiles bench runs to find failure clusters;
+  `bench/tools/mac128_campaign.sh` measures large models unattended on the 128 GB Mac.
+- `tests/review_evaluation.py` accepts any installed reviewer model.
+
 ### Arc can use a terminal inside its projects (M1.20)
 
 - Inside a project Arc can now run ordinary terminal command lines (`ls`, `cat`, `grep`, pipes,
