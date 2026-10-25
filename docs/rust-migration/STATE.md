@@ -38,7 +38,10 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | workspace | S2: the whole `Workspace` class (files, leases, runs, artifacts, observe, staging), helper binary + `RustWorkspace` proxy | `host/crates/sandbox` |
 | transport | S3: `chat_turn`, `thinking_supported`, `_read_http_body`, plan-engine HTTP | `job/src/ollama.rs`, `core/src/ollama_stream.rs` |
 | review | S3: review v2 functions, brief, acceptance | `job/src/developer_{review_v2,brief,acceptance}.rs` |
-| lead | integration, callback bridge (`core::rpc`, done), job crate, recorder, check.sh | shared files |
+| tool-loop | S3: `DeveloperJob` base → `ToolLoopJob` (+ review mixin) → plan engine; replay differential | `job/src/developer_{jobs,tools}.rs`, `tests/rust_port/jobs/` |
+| host-leaves | S4: literal_input, runtime_diagnostics, chat_context, heavy_model, resident_model, developer_settings, developer_projects | `host/crates/host/src/` |
+| chat | S4: chat_agent, chat_commands | `host/src/chat_{agent,commands}.rs` |
+| lead | integration; concurrent bridge + Rust objects (`core::objects`, `tests/rust_port/objects.py`); crates job, host; recorder; check.sh | shared files |
 
 ## Decisions (adaptations of the plan, with the reason)
 
@@ -91,6 +94,10 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | Sandbox slice 2 (execute, sweep, probe) | `16321153` |
 | Callback bridge (Rust calls Python fakes) | `6abd1c40` |
 | `earendel-job` crate | `36491623` |
+| developer_data (earendel-data), SQLite 3.53.1 with the app's compile options | `a960f02c` |
+| Job transport (chat_turn, generate_plan, thinking_supported); shim cancellation | `bab8d6d4` |
+| Concurrent bridge, Rust objects with proxy classes | `908f92f9` |
+| `earendel-host` crate | `8491ccfe` |
 
 ## Next
 
@@ -121,6 +128,10 @@ Older plan (kept for reference):
   not use the core (D1): moved to S4, where the app launches the Rust host.
 
 ## Measured numbers
+
+- developer_data (lead rerun, 3.12.14): 6,120 cases, exact database bytes, 0 differences; 49 Rust tests.
+- Transport: 5,000 scripted fake-Ollama cases, 0 differences (3.12.14 and 3.15); 305 tests in 6 modules
+  through the shim. Sandbox integration tests flake at load 470–530 in pure Python too.
 
 - Tooling pitfall: the Write tool turns `\\uXXXX` text into the character; write non-ASCII literally.
 - `developer_intent`: 377 tests in 14 unchanged test modules pass against Rust (13 min);
