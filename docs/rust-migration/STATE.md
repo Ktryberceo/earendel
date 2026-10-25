@@ -223,6 +223,10 @@ Older plan (kept for reference):
 
 ## Open problems
 
+- **GPU overlap 2026-10-25 18:17–18:27:** the hw-cobs-rust smoke (Python host, Heavy) started
+  while main's `earendel_bridge.py` run 1 (17:48–18:27) was still running; the wait pattern did not
+  know that process yet (fixed `9913633e`). Both runs' timings in that window are invalid; the
+  smoke is a path check only and is rerun in a quiet window before it counts. Main informed.
 - **Incident 2026-10-25 (task-loop agent):** one harness run of scenario `developer-job-model-fails`
   let the *Python* developer job reach the live Ollama: `developer_tools.chat_turn` and
   `thinking_supported` hard-code 127.0.0.1:11434 and the launcher redirected only urllib. One
