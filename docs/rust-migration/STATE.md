@@ -19,6 +19,22 @@ The switch to the Rust host is the founder's decision.
 | `tests/rust_port/` | Python tooling: bridge client, regex differential, shim that runs unchanged Python tests against Rust |
 | `tests/port-map.tsv` | Python test id → Rust test / differential run (to come) |
 
+## Team (founder request 2026-10-25: one agent per dedicated task)
+
+The lead session integrates, reviews, commits and owns shared files (`bridge.rs`, `lib.rs`,
+`modules.rs`, `shim.py`, `ported.py`, `check.sh`, STATE.md). Agents follow
+[AGENT-BRIEF.md](AGENT-BRIEF.md): disjoint files, own cargo target dirs, no commits.
+
+| Agent | Task | Files |
+|---|---|---|
+| calculator | `calculator` + Python `Decimal` parity (property test) | `core/calculator.rs`, `pycompat/decimal.rs` |
+| pure-intent | `file_contract`, `frontend_prototype`, `rea_intent` | their `core/*.rs`, specs |
+| job-core | `developer_context`, `developer_python_diagnostics`, `developer_review`, `developer_skills` | their `core/*.rs`, specs |
+| variants | `pycompat` csv/difflib/shlex; `developer_variants`, `developer_memory` text | `pycompat/{csv,difflib,shlex}.rs`, their `core/*.rs` |
+| test-map | phase 0.5: classify every test, `tests/port-map.tsv` + checker | `tests/rust_port/classify.py`, `port_map_check.py` |
+| sandbox | S2 first slice: path validation, no-follow I/O, SBPL goldens, port leases | `host/crates/sandbox`, workspace `Cargo.toml` |
+| lead | `reasoning`, `context_budget` (depend on the above), integration, check.sh | shared files |
+
 ## Decisions (adaptations of the plan, with the reason)
 
 - **D1 — no PyO3 in S1.** The analysis used PyO3 so Rust code would ship in the Python app early.
@@ -46,7 +62,8 @@ The switch to the Rust host is the founder's decision.
 
 | Item | Commit |
 |---|---|
-| Workspace, `pycompat::re`, bridge, regex differential (0 differences) | (this commit) |
+| Workspace, `pycompat::re`, bridge, regex differential (0 differences) | `eb7e62d6` |
+| `developer_intent` in Rust: 31/31 unchanged tests through the shim; `json`, `text`, `Decimal` in pycompat; modular bridge | `cd067dbf` |
 
 ## Next
 
@@ -66,4 +83,5 @@ The switch to the Rust host is the founder's decision.
 
 ## Measured numbers
 
+- Tooling pitfall: the Write tool turns `\\uXXXX` text into the character; write non-ASCII literally.
 - Regex differential: 189 patterns × 28,369 texts, 0 differences, 43 s (release bridge).
