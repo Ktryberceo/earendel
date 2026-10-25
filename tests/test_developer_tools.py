@@ -708,7 +708,9 @@ class SandboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('ffprobe version', version['stdout'])
             self.assertEqual(outside['reason'], 'command_path_outside_project')
             self.assertEqual(shell['reason'], 'command_not_allowed')
-            self.assertEqual(quoting['reason'], 'invalid_command')
+            # A line shlex cannot split goes to the shell, which reports the syntax error itself.
+            self.assertFalse(quoting['ok'])
+            self.assertIn('unmatched', quoting['stderr'])
             stub = tool_results(chat.seen[5])[-1]
             self.assertEqual((stub['ok'], stub['reason']), (False, 'package_mirror_unavailable'))
             self.assertIn('command', [row['phase'] for row in job.history])
@@ -751,6 +753,9 @@ class SandboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 workspace, contract(runtime='python'), 'm', chat=chat, reviewer=None)
             await job.run()
             self.assertEqual(tool_results(chat.seen[1])[-1]['reason'], 'command_not_allowed')
+            self.assertEqual(job.command_argv('ls build'), ['ls', 'build'])
+            with self.assertRaises(ValueError):
+                job.command_argv('python3 "unterminated')
             description = next(t for t in chat.tools[0] if t['function']['name'] == 'run_command')['function']
             self.assertIn('no shell', description['description'])
             self.assertIn('no shell', chat.seen[0][0]['content'])

@@ -737,12 +737,12 @@ class ToolLoopJob(DeveloperJob):
             return
         recorded = developer_memory.parse(self.memory_text).get('run')
         try:
-            argv = shlex.split(recorded or '')
+            argv = self.command_argv(recorded or '')
         except ValueError:
             return
         if not argv or not any(item['path'] in arg for item in self.copied_inputs() for arg in argv[1:]):
             return
-        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(60, self.remaining()))
+        result = await self.run_argv(argv, timeout=min(60, self.remaining()))
         printed = str(result.get('stdout') or '')
         ok = bool(result.get('ok') and printed.strip())
         self.history.append({'phase': 'previous_output', 'ok': ok, 'program': argv[0],
@@ -1289,17 +1289,28 @@ class ToolLoopJob(DeveloperJob):
             return await self.workspace.run_shell(argv[2], cancel_event=self.cancel, timeout=timeout, stdin=stdin)
         return await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=timeout, stdin=stdin)
 
-    async def run_command(self, command, turn, stdin=None):
+    def command_argv(self, command):
+        """The run for a command line: one allowlisted program with plain arguments keeps the direct
+        path (python -I, argument checks); with the shell on, anything else is a shell line, including
+        what shlex cannot split (a here-document with an apostrophe). ValueError when neither fits."""
         try:
             argv = shlex.split(command)
+        except ValueError:
+            argv = None
+        if self.shell and command.strip() and (argv is None or argv[0] not in COMMAND_TOOLS and argv[0] != 'build/app'
+                                               or _SHELL_SYNTAX.search(command)):
+            return [*SHELL_ARGV, command]
+        if argv is None:
+            raise ValueError('invalid_command')
+        return argv
+
+    async def run_command(self, command, turn, stdin=None):
+        try:
+            argv = self.command_argv(command)
         except ValueError:
             return {'ok': False, 'reason': 'invalid_command'}
         if stdin is not None and not isinstance(stdin, str):
             return {'ok': False, 'reason': 'invalid_command_input'}
-        # One allowlisted program with plain arguments keeps the direct path (python -I, argument
-        # checks); anything a shell must interpret goes to /bin/sh.
-        if self.shell and argv and (argv[0] not in COMMAND_TOOLS and argv[0] != 'build/app' or _SHELL_SYNTAX.search(command)):
-            argv = [*SHELL_ARGV, command]
         result = await self.run_argv(argv, timeout=min(120, self.remaining()),
                                      stdin=stdin.encode() if stdin is not None else None)
         self.history.append({'step': turn, 'phase': 'command', 'program': 'sh' if argv[:2] == SHELL_ARGV else
