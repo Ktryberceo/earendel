@@ -474,7 +474,9 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
             **({} if SHELL else {'shell': False}),
             **({'delegate': True, 'delegations': [{key: row.get(key) for key in ('kind', 'turns', 'ok', 'reason')}
                                                   for row in job.get('history') or [] if row.get('phase') == 'delegate']}
-               if DELEGATE else {})}
+               if DELEGATE else {}),
+            **({'docker_runs': sum(1 for row in job.get('history') or [] if row.get('backend') == 'docker')}
+               if sys.modules.get('developer_docker') and sys.modules['developer_docker'].FORCE else {})}
     write_json(evidence / 'run.json', line)
     append_result(results, line)
     log(f'outcome {outcome}: {notes}')
@@ -501,6 +503,9 @@ def main(argv=None):
                         help='run_command without /bin/sh (one allowlisted program), to compare with the shell')
     parser.add_argument('--delegate', action='store_true',
                         help='offer Arc the delegate tool (fresh-context subagents), to compare with runs without it')
+    parser.add_argument('--docker', action='store_true',
+                        help='run the job\'s project commands in the Docker toolchain image (developer_docker; '
+                             'needs scripts/setup-docker-toolchain.sh once), as if the setting were on')
     parser.add_argument('--allow-dirty', action='store_true',
                         help='run uncommitted scripts/bench/tests code (recorded as <sha>-dirty)')
     args = parser.parse_args(argv)
@@ -514,6 +519,9 @@ def main(argv=None):
         raise SystemExit('Python >= 3.11 required (LEARNINGS: python3 may be Xcode 3.9); '
                          'use /opt/homebrew/bin/python3')
     sys.path.insert(0, str(ROOT / 'scripts'))
+    if args.docker:
+        import developer_docker
+        developer_docker.FORCE = True
     tasks = load_tasks(args.task)
     runnable = [task for task in tasks if verifier_path(task)]
     for task in tasks:
