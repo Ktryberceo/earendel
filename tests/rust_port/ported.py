@@ -3,7 +3,8 @@
 One file per ported module in specs/<module>.py defines SPEC:
 `functions`: names replaced in the module. `state`: module globals sent with every call (the
 Rust functions take them as explicit arguments). `hooks`: add bridge-only parameters, such as
-object identity that JSON cannot carry. `results`: convert a JSON result back (tuples, objects).
+object identity that JSON cannot carry. `results`: convert a JSON result back (tuples, objects); a two-parameter converter also gets
+the caller's argument objects (to write mutations back in place).
 `tests`: the test modules that must pass with the Rust functions in place.
 """
 import importlib.util

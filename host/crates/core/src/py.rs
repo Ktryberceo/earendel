@@ -48,3 +48,15 @@ pub fn obj(v: &Value) -> Option<&Map<String, Value>> {
 pub fn s(text: &str) -> Value {
     Value::String(text.to_string())
 }
+
+/// `str(value)` for JSON values (Python's spelling of None/True/False and floats).
+pub fn py_str(v: &Value) -> String {
+    match v {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::String(s) => s.clone(),
+        Value::Number(_) => pycompat::json::dumps(v),
+        other => pycompat::json::dumps(other),
+    }
+}

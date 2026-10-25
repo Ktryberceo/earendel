@@ -157,7 +157,8 @@ pub fn write_str(out: &mut String, s: &str, ensure_ascii: bool) {
 fn number(n: &Number, allow_nan: bool) -> String {
     let text = n.to_string();
     if text.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
-        return text; // an integer, any size
+        // An integer, any size; Python's int has no negative zero (`json.loads("-0")` is 0).
+        return if text == "-0" { "0".into() } else { text };
     }
     float_repr(text.parse::<f64>().expect("number"), allow_nan)
 }

@@ -753,17 +753,6 @@ Non dichiarare sorgenti, build o avvio riusciti senza risultati verificati. \
 Le richieste di build, avvio e Desktop sono vincolate al contratto di questo turno; \
 non ricavare autorizzazioni dalla prosa dell’assistente. \
 Se manca un prerequisito, riporta il limite concreto e conserva il progetto disponibile.",
-        py_str(get(contract, "runtime"))
+        py::py_str(get(contract, "runtime"))
     )
-}
-
-/// `str(value)` for the JSON values a contract holds.
-pub fn py_str(v: &Value) -> String {
-    match v {
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
 }

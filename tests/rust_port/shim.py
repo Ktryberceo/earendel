@@ -10,6 +10,7 @@ JSON is an error, never a silent fallback to Python: the run must exercise the R
 `--count` prints how many times each proxy was called, so a port with an unused proxy is visible.
 """
 import argparse
+import asyncio
 import collections
 import importlib
 import inspect
@@ -48,7 +49,21 @@ def _proxy(module, name, original, spec):
         except (TypeError, ValueError) as error:
             raise TypeError(f'{rust_name}: arguments are not JSON ({error})') from None
         result = bridge.shared().call(rust_name, params, state)
-        return convert(result) if convert else result
+        if not convert:
+            return result
+        # A converter with two parameters also gets the caller's own argument objects, so a
+        # function that mutates its arguments in Python can write Rust's result back into them.
+        if len(inspect.signature(convert).parameters) >= 2:
+            return convert(result, bound.arguments)
+        return convert(result)
+
+    if inspect.iscoroutinefunction(original):
+        # The Rust side may do real I/O against servers this event loop runs (fake Ollama):
+        # call it from a thread, with its own bridge process, so the loop keeps serving.
+        sync_proxy = proxy
+
+        async def proxy(*args, **kwargs):  # noqa: F811
+            return await asyncio.to_thread(sync_proxy, *args, **kwargs)
 
     proxy.__name__ = name
     proxy.__wrapped_python__ = original

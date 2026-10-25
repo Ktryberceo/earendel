@@ -51,11 +51,29 @@ class Bridge:
         self._proc.wait(timeout=10)
 
 
-_SHARED = None
+_LOCAL = threading.local()
 
 
 def shared():
-    global _SHARED
-    if _SHARED is None:
-        _SHARED = Bridge()
-    return _SHARED
+    """One bridge process per thread: async proxies run in worker threads."""
+    if not hasattr(_LOCAL, 'bridge'):
+        _LOCAL.bridge = Bridge()
+    return _LOCAL.bridge
+
+
+def assign_in_place(old, new):
+    """Make `old` equal to `new` keeping the identity of every nested dict and list both share."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        for key in [k for k in old if k not in new]:
+            del old[key]
+        for key, value in new.items():
+            if key in old and isinstance(old[key], (dict, list)) and type(old[key]) is type(value):
+                assign_in_place(old[key], value)
+            else:
+                old[key] = value
+        # Python dict order follows new's order for keys new added; existing keys keep theirs.
+        return old
+    if isinstance(old, list) and isinstance(new, list):
+        old[:] = new
+        return old
+    return new
