@@ -44,10 +44,11 @@ def _proxy(module, name, original, spec):
             hooks(module, params)
         state = {key: getattr(module, key) for key in spec.get('state', ())}
         CALLS[rust_name] += 1
-        try:
-            json.dumps(params, ensure_ascii=False)
-        except (TypeError, ValueError) as error:
-            raise TypeError(f'{rust_name}: arguments are not JSON ({error})') from None
+        if not spec.get('handles'):
+            try:
+                json.dumps(params, ensure_ascii=False)
+            except (TypeError, ValueError) as error:
+                raise TypeError(f'{rust_name}: arguments are not JSON ({error})') from None
         result = bridge.shared().call(rust_name, params, state)
         if not convert:
             return result
@@ -63,7 +64,13 @@ def _proxy(module, name, original, spec):
         sync_proxy = proxy
 
         async def proxy(*args, **kwargs):  # noqa: F811
-            return await asyncio.to_thread(sync_proxy, *args, **kwargs)
+            loop = asyncio.get_running_loop()
+
+            def in_thread():
+                bridge.use_loop(loop)
+                return sync_proxy(*args, **kwargs)
+
+            return await asyncio.to_thread(in_thread)
 
     proxy.__name__ = name
     proxy.__wrapped_python__ = original

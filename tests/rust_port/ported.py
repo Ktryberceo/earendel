@@ -5,6 +5,7 @@ One file per ported module in specs/<module>.py defines SPEC:
 Rust functions take them as explicit arguments). `hooks`: add bridge-only parameters, such as
 object identity that JSON cannot carry. `results`: convert a JSON result back (tuples, objects); a two-parameter converter also gets
 the caller's argument objects (to write mutations back in place).
+`handles`: True lets non-JSON arguments travel as handles Rust can call back (earendel_core::rpc).
 `tests`: the test modules that must pass with the Rust functions in place.
 """
 import importlib.util

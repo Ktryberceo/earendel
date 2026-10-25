@@ -58,6 +58,18 @@ pub fn call(name: &str, p: &Value, state: &Value) -> Result<Value, String> {
     if name == "re.probe" {
         return re_probe(p);
     }
+    if name == "rpc.selftest" {
+        // obj.method(*args), then getattr(obj, attr): proves callbacks and handles round-trip.
+        let obj = crate::rpc::PyObject::from_value(&p["obj"]).ok_or("obj must be a handle")?;
+        let args = p["args"].as_array().cloned().unwrap_or_default();
+        let called = obj.call(p["method"].as_str().unwrap_or(""), args, serde_json::Map::new());
+        let attr = obj.getattr(p["attr"].as_str().unwrap_or(""));
+        let show = |r: Result<Value, crate::rpc::PyErr>| match r {
+            Ok(v) => json!({"ok": v}),
+            Err(e) => json!({"raise": [e.kind, e.message]}),
+        };
+        return Ok(json!({"called": show(called), "attr": show(attr)}));
+    }
     let (module, function) = name.split_once('.').ok_or("name must be module.function")?;
     match module {
         "developer_intent" => developer_intent_bridge(function, p, state),

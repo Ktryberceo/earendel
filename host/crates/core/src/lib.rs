@@ -8,6 +8,7 @@ pub mod file_contract;
 pub mod frontend_prototype;
 pub mod rea_intent;
 pub mod reasoning;
+pub mod rpc;
 pub mod developer_context;
 pub mod developer_python_diagnostics;
 pub mod developer_review;
