@@ -95,7 +95,12 @@ Rust syncs last. Its GPU job `bench/tools/earendel_bridge.py serve` (not bench/r
 every wait pattern of ours includes it (`9913633e`). The hw-cobs-rust smoke (Python host) ran
 18:17–19:18 (fail at the 60-min deadline; overlapped main's run 1 for 9 min, so timing invalid; the
 recording and baseline path work). Its Rust half was stopped before starting; main runs run 1b and
-run 2 from 19:18, done ≈ 20:xx. **Quick-tier parity on Heavy started** at commit `66dbcf5e`
+run 2 from 19:18, done ≈ 20:xx. **Quick-tier parity on Heavy** at commit `66dbcf5e`, **paused 2026-10-25 23:07** at the request of
+main's model-comparison session C (≈ 30 h queue on bench/run.py; it messages when done). Done so
+far: hw-can-dbc-decode-node — Python `error` (local_model_failed, not comparable), Rust `fail`
+(job finished, review accepted, hidden verifier FAIL); hw-cobs-rust — Python `fail` (turn_limit,
+59.9 min), Rust run finishing after the pause. Resume with `parity.sh` on the remaining 13 tasks.
+Started
 (Python = main 93bab159) in the scratch worktree, 15 tasks × (Python, Rust), ≈ 16–24 h; main
 informed and asked to message if it needs the GPU. The overlapped smoke result is kept apart as
 `python-baseline-smoke-overlap-93f345fa.jsonl`. Main's b91da971 (review model breakdown → deliver
