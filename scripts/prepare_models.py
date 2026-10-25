@@ -127,6 +127,14 @@ def _pull(model):
     report("downloaded", f"Download completato: {label}.")
 
 
+def ollama_reason(error):
+    """Ollama's own error text (HTTP errors carry it as JSON), or the exception itself."""
+    try:
+        return json.loads(error.read()).get("error") or str(error)
+    except Exception:
+        return str(getattr(error, "reason", None) or error)
+
+
 def prepare():
     for model in REQUIRED:
         pull(model)
@@ -139,14 +147,27 @@ def prepare():
                "I download sono terminati. Preparo la prima risposta; non sto generando testo.")
         try:
             resident.warm(model)
-        except Exception:
+        except Exception as error:
             if model == LIGHT:
-                raise RuntimeError("Arc Light non si è caricato. Controlla Ollama e premi Riprova.") from None
+                raise RuntimeError(f"Arc Light non si è caricato: {ollama_reason(error)}. "
+                                   "Controlla Ollama e premi Riprova.") from None
             medium_error = True
-    loaded = set(resident.loaded_names())
+    # A preload answered by Ollama means the weights load on this Mac. Another Ollama client
+    # (a bench, another app) may evict them a moment later; Ollama reloads Light on the first
+    # reply, so that is ready, said as it is, not a failed startup (2026-10-24 21:35).
+    try:
+        loaded = set(resident.loaded_names())
+    except Exception as error:
+        raise RuntimeError(f"Ollama non risponde dopo aver caricato Arc Light: {ollama_reason(error)}. "
+                           "Controlla Ollama e premi Riprova.") from None
     if LIGHT not in loaded:
-        raise RuntimeError("Arc Light non risulta pronto. Controlla Ollama e premi Riprova.")
-    if dual and not medium_error and MEDIUM in loaded:
+        others = [LABELS.get(name, name) for name in sorted(loaded)]
+        holder = (f"ora Ollama tiene in memoria {', '.join(others)} per un'altra richiesta"
+                  if others else "poi Ollama lo ha tolto dalla memoria")
+        report("ready", "Arc Light pronto. Arc Medium scaricato.",
+               f"Light si è caricato correttamente, {holder}. Verrà ricaricato alla prima "
+               "risposta: qualche secondo in più.", 100)
+    elif dual and not medium_error and MEDIUM in loaded:
         report("ready", "Arc Light e Arc Medium pronti.", "Entrambi sono scaricati e caricati in memoria.", 100)
     else:
         report("ready", "Arc Light pronto. Arc Medium scaricato.",
