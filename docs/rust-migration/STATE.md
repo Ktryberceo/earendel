@@ -33,7 +33,9 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | variants | `pycompat` csv/difflib/shlex; `developer_variants`, `developer_memory` text | `pycompat/{csv,difflib,shlex}.rs`, their `core/*.rs` |
 | test-map | phase 0.5: classify every test, `tests/port-map.tsv` + checker | `tests/rust_port/classify.py`, `port_map_check.py` |
 | sandbox | S2 slice 1 done (`d2696006`); slice 2 running: `_execute`, sweep, probe | `host/crates/sandbox`, workspace `Cargo.toml` |
-| lead | `reasoning`, `context_budget` (depend on the above), integration, check.sh | shared files |
+| unicode | Unicode 15.0 tables for every pycompat function, full-range differential | `pycompat/{text,re,decimal,unicode15}.rs` |
+| data | `developer_data` → crate `earendel-data`, migration runner binary | `host/crates/data` |
+| lead | `reasoning` (done), integration, Workspace skeleton for the next S2 agents, check.sh | shared files |
 
 ## Decisions (adaptations of the plan, with the reason)
 
@@ -58,6 +60,16 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
   the `scripts/` modules, kept as they are; parity between them and the Rust core is the
   differential run itself.
 
+- **D6 — parity target is the interpreter the app ships, CPython 3.12.14**
+  (`output/dist-<v>/Earendel.app/Contents/Resources/python/bin/python3`, run with `-B`), not the
+  Homebrew 3.15 that `check.sh` uses. Measured: 3.12 and 3.15 differ in `csv` dialect validation
+  and Sniffer, `json` error messages and recursion depth, and `pathlib` suffixes (`secrets.` is a
+  restricted name on 3.15, allowed on 3.12). Every differential must give 0 differences under 3.12;
+  the unchanged Python tests keep running under 3.15 too. Unicode tables: 3.12 is Unicode 15.0
+  (unicode agent running).
+- **D7 — `context_budget` stays Python.** It runs only inside Open WebUI as a filter (no host
+  module imports it); D5 applies. Its tests are marked `plugin` in the port map.
+
 ## Done
 
 | Item | Commit |
@@ -67,8 +79,21 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | Port map (1,260 tests classified) | `96529004` |
 | Sandbox slice 1 | `d2696006` |
 | `calculator` | `3b957b0e` |
+| developer_context, python_diagnostics, review v1, skills | `0fd91e26` |
+| csv, difflib, shlex; developer_variants, developer_memory | `c60a805d` |
+| file_contract, frontend_prototype, rea_intent | `f3291982` |
+| 3.12 alignment: csv | `3f60be50` |
+| 3.12 alignment: json.loads, pathlib | `daa6c9ff` |
+| `reasoning` | `f3000cb0` |
 
 ## Next
+
+Phase 1 remaining: Unicode 15 alignment; one combined shim run of every test module touching a
+ported module, with all ports active; all differentials under 3.12; port-map statuses; check.sh
+step for cargo test + differentials. Phase 2 continues in parallel (exec/sweep running, data running;
+then Workspace skeleton → sources, artifacts/packaging, commands agents).
+
+Older plan (kept for reference):
 
 1. `pycompat`: `json.dumps` formatter (Python separators, `ensure_ascii`, float repr), `str` helpers
    (`split()`, `strip`, `casefold`, `isspace`).
