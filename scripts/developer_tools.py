@@ -24,6 +24,7 @@ from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EX
                             apply_plan_changes, rust_error_summary, generate_review,
                             guard_test_result, TEST_EVIDENCE_NOTE)
 from developer_workspace import COMMAND_TOOLS
+import developer_docker
 import developer_subagent
 
 # Live view (2026-10-20, founder): the chat shows the actor's reasoning while it streams and
@@ -597,6 +598,8 @@ class ToolLoopJob(DeveloperJob):
     shell = True
     # delegate (2026-10-26): Arc may hand a focused question to a fresh-context subagent; off until measured.
     delegate = False
+    # Docker backend (2026-10-26): chosen on the first command by developer_docker.backend_for; off by default.
+    docker = None
     # Acceptance by execution before the review (false accepts 2026-10-19); tests inject the spec.
     acceptance_first = False
     acceptance_generate = None
@@ -1297,6 +1300,10 @@ class ToolLoopJob(DeveloperJob):
 
     async def run_argv(self, argv, timeout, stdin=None):
         """A recorded run: ['/bin/sh', '-c', line] goes through the shell, anything else is one program."""
+        if self.docker is None:
+            self.docker = developer_docker.backend_for(self.contract) or False
+        if self.docker and self.docker.takes(argv):
+            return await self.docker.run(self.workspace, argv, cancel_event=self.cancel, timeout=timeout, stdin=stdin)
         if argv[:2] == SHELL_ARGV and len(argv) == 3:
             return await self.workspace.run_shell(argv[2], cancel_event=self.cancel, timeout=timeout, stdin=stdin)
         return await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=timeout, stdin=stdin)
