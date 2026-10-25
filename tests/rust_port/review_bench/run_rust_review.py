@@ -88,11 +88,19 @@ def git_state(root=ROOT):
 
 
 def other_runs():
-    """bench/run.py's own check (its ACTIVE_PATTERN), loaded unchanged."""
+    """bench/run.py's own check (its ACTIVE_PATTERN, loaded unchanged), plus the main session's Heavy
+    bridge (`bench/tools/earendel_bridge.py serve`), which is an inference run bench/run.py does not list."""
     spec = importlib.util.spec_from_file_location('bench_run', ROOT / 'bench' / 'run.py')
     bench = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bench)
-    return bench.other_runs()
+    ps = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
+    found = bench.other_runs(ps)
+    own = {os.getpid(), os.getppid()}
+    for line in ps.splitlines():
+        pid, _, command = line.strip().partition(' ')
+        if pid.isdigit() and int(pid) not in own and 'earendel_bridge.py' in command and 'grep' not in command:
+            found.append(line.strip())
+    return found
 
 
 def build_bridge():

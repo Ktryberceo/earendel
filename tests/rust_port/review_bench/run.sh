@@ -23,8 +23,9 @@ PY=/opt/homebrew/bin/python3
 LOG="$OUT/run-$(date +%Y%m%d-%H%M%S).log"
 mkdir -p "$OUT"
 busy() {
-  # Interpreter-path match: an inference run of any session (bench, evaluations, our wrappers).
-  pgrep -f '^/opt/homebrew.*(bench/run\.py|developer_evaluation\.py|review_evaluation\.py)' >/dev/null
+  # Interpreter-path match: an inference run of any session (bench, evaluations, our wrappers,
+  # the main session's `bench/tools/earendel_bridge.py serve` on Heavy).
+  pgrep -f '^/opt/homebrew.*(bench/run\.py|developer_evaluation\.py|review_evaluation\.py|earendel_bridge\.py)' >/dev/null
 }
 wait_free() {
   local quiet=0
