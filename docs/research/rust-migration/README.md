@@ -513,8 +513,9 @@ The host is not its only user:
 So the realistic end state is: **the host is a Rust binary; Python remains as a toolchain for the
 programs Arc writes**, next to Node, rustc and ffmpeg. Where that Python lives is the M2 decision
 ("toolchains pack"): inside the app (no size gain, ≈ 66 MiB stays) or in the offline toolchain
-pack under Application Support (app ≈ 3 MiB + the Rust binary, estimated 8–15 MiB, so ≈ 12–18 MiB
-total; the 66 MiB moves to the pack). Tcl/Tk (5.8 MiB) could be dropped from the toolchain Python
+pack under Application Support (app ≈ 2.8 MiB without Python + the Rust binary, estimated 8–12 MiB
+from a measured 4.4 MiB probe with the main crates (§5), so ≈ 11–15 MiB in all; the 66 MiB move to
+the pack). Tcl/Tk (5.8 MiB) could be dropped from the toolchain Python
 in either case unless Arc's programs should be able to use `tkinter`.
 
 ### 3.4 Helpers and skills given to Arc's programs stay
@@ -618,6 +619,64 @@ the real app early; S2 is the security boundary and benefits from being a small,
 reviewed binary; S3 is where the bench can compare like with like; S4 removes the Python process.
 The PyO3 bridge costs ≈ 2 agent-days (maturin build, signing the extension in the bundle,
 `tests/test_bundle_modules.py` for it) and is deleted at S4.
+
+## 5. Measured gains and costs
+
+No model was run. Measured 2026-10-25 between 02:20 and 02:50 on the development Mac (M2 Max,
+64 GB, macOS 27) while other projects saturated it: load average 270–500 (a Discman simulator,
+`xcodebuild`, a geometry benchmark, a Heavy bench run in Ollama, three other `check.sh` runs) and
+27 % free memory. Wall-clock times are therefore inflated and noisy; for each I report the minimum
+and the median of repeated runs, and CPU time where it is load-independent. Scripts are in
+[`tools/`](tools/); every Python measurement uses the interpreter of the notarized 0.2.19 build
+(`output/dist-0.2.19/Earendel.app/Contents/Resources/python/bin/python3`, CPython 3.12.14) on this
+branch's `scripts/`, with `HOME` pointed at a scratch folder so nothing of the founder's state was
+read or written.
+
+### 5.1 Numbers
+
+| Metric | Python today (as shipped) | Python + bytecode cache | Rust | Source |
+|---|---|---|---|---|
+| Task module, process start → first `/earendel/task-loop` reply | 1,439 ms min, 1,776 ms median (n = 10) | 247 ms min, 393 ms median | std-only responder 8 ms min, 14 median; `sizeprobe` (tokio + hyper + crates below) 21 ms min, 30 median | `tools/inter.py`, interleaved runs under the same load |
+| CPU time per task-module start (load-independent) | 0.47–0.56 s user | 0.06–0.07 s user | < 0.02 s (estimate from the probes) | `tools/phases.py` with `/usr/bin/time` |
+| `import task_loop` alone | 0.33 s best (0.5–1.7 s under load) | 0.033–0.036 s | — | `tools/phases.py`, `-X importtime` |
+| Resident memory of the task module | 43.9–45.1 MiB after start; the live 0.2.19 instance of another session: 31.6 MiB after 4 h 35 min (`ps`, read only); `resident_model.py hold`: 6.0 MiB | 34.5 MiB after start | std-only 1.8 MiB; `sizeprobe` 6.3 MiB; full host estimated 10–20 MiB | `ps -o rss` |
+| Proxy overhead per request through the task module (fake upstream) | small JSON: +0.8 ms min (0.78 → 1.55 ms); 1 MiB body: +2.4 ms min (1.14 → 3.53 ms); medians under load +4 / +8 ms | same | estimated +0.1–0.3 ms; streaming instead of buffering (`exchange` reads whole responses up to 32 MiB, `task_loop.py:352-381`) | `tools/startup.py`, 100 requests each |
+| One sandboxed command, `run_command(['python3', 'main.py'])` | 95 ms min, 124 ms median (n = 20) | same | estimated 65–75 ms: the sandboxed interpreter stays, host overhead drops | `tools/sandbox.py` |
+| of which: sandboxed Python itself (`sandbox-exec -f policy python -I -c pass`) | 57 ms min, 77 median | | same (language-independent) | |
+| of which: `sandbox-exec` alone (`(allow default)`, `/usr/bin/true`: 30.3 vs 6.4 ms) | +24 ms | | same | |
+| of which: host overhead (sweep 9.1 ms min with a libproc scan of 1,436 processes, 20 ms exit-poll granularity `developer_workspace.py:1051-1055`, policy file with `fsync`, two source snapshots 0.2 ms each, port leases) | ≈ 38 ms | | estimated 10–15 ms | |
+| `Workspace()` constructor (`xcrun` ×2, `node --help`, tool discovery) | 657 ms under load (0.09–0.17 s on a quiet Mac, `docs/research/host-time-2026-10/`) | same | same: these are subprocesses, not Python | |
+| App bundle | 70,208 KiB; Python 67,328 KiB (96 %); ZIP 26,281,690 B | + ≈ 5 MiB of `.pyc` for the modules actually imported (the scratch cache was 4.9 MiB) | Rust binary measured 4.4 MiB for `sizeprobe`, estimated 8–12 MiB for the full host; app ≈ 11–15 MiB **if** the toolchain Python moves to the M2 pack, otherwise ≈ 77–81 MiB (Python stays as a toolchain and the binary is added) | `du -sk`, §3.3 |
+| Build time | none (sources copied) | `compileall` ≈ seconds | `sizeprobe` clean release build 3 min 12 s (205 s CPU); after touching one file 39 s (thin LTO) | `cargo build --release` |
+| Test suite | `check.sh` 1,466 s wall, 488 s user CPU, 1,232 tests | | not measurable yet | §4 |
+
+### 5.2 What the numbers mean
+
+- **Per job, the gain is a rounding error.** A developer job runs 8–19 sandboxed commands and
+  checks and lasts 8–26 minutes, 95–99 % of it in the model (`docs/research/host-time-2026-10/`).
+  Saving ≈ 25 ms of host overhead per command is 0.2–0.5 s per job, under 0.1 %. Rust does not
+  make Arc faster in any way a person would notice.
+- **Start-up is the visible gain, and most of it is available in Python today.** The shipped app
+  has no bytecode at all (`python-build-standalone` "install_only_stripped" has no `__pycache__`,
+  and every launch path sets `PYTHONDONTWRITEBYTECODE=1` or `-B`: `EarendelWindow.swift:334-340`,
+  `mac-setup.sh:9`), so every start of the task module compiles ≈ 24,000 lines of the host plus the
+  standard-library modules it imports: ≈ 0.5 s of CPU, 1.4–1.8 s of wall time on a loaded Mac.
+  The same start with a bytecode cache costs 0.06–0.07 s of CPU. The same applies to the other
+  Python processes of a launch (`setup-runner.py`, `prepare_models.py`, `pin-chat-models.py`,
+  `resident_model.py`, the `python3` heredocs of `mac-setup.sh`). Shipping precompiled
+  `unchecked-hash` bytecode is a one-line build change with a measurable effect (phase 0.1);
+  Rust would then save a further ≈ 0.05 s per process.
+- **Memory**: ≈ 30–45 MiB of Python against an estimated 10–20 MiB for Rust, next to a 15 GiB
+  `llama-server` (`ps` during this measurement). Irrelevant for the product.
+- **Bundle size** shrinks only if Python leaves the app entirely, which depends on M2 (§3.3).
+- **Costs**: the build step (minutes clean, tens of seconds incremental with release settings)
+  and a slower edit–try cycle for the experiments that drive the loop today; the effort of §2.3;
+  the double maintenance of whatever stays in two languages (§3.2).
+
+The real benefits are not in this table: types and a compiler checking a 24,000-line host edited
+by one agent session after another, one static binary instead of an interpreter plus a file list
+(LEARNINGS 2026-10-20, 2026-10-18), explicit concurrency, and a smaller security surface around
+the sandbox.
 
 ## 6. Risks, and when Earendel is stable enough
 
