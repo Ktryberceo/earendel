@@ -398,6 +398,11 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   name is the built program, an example the host cannot run or that holds a placeholder is
   information only, and the spec leaves out folder and binary examples. The language comparison
   told nothing (both arms hit the same wall); it is rerun on the fixed host.
+  The rerun showed two more: Arc's own `points.csv` in the project stood in for the example's data
+  (now the example's data always wins), and a literal example cannot judge a random algorithm
+  (cluster numbers 1,1,0,0 for 0,0,1,1; the verifier, comparing groupings, passed it). Acceptance
+  now refuses at most three finishes per job, like the review, then delivery carries its concern.
+  Principle: no single host gate may spend the whole turn budget.
 - **2026-10-25 — The router does not need English.** Held-out set h1 translated to English
   (`bench/routing/heldout-h1-en.json`): Light 52/52 in Italian and 52/52 in English, same median time
   (7.2 s). The brief is a different question: on one real request the Italian brief invented a rule

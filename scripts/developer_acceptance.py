@@ -152,15 +152,20 @@ async def run_oracle(spec, timeout=60):
 INPUT_DIR = 'build/acceptance-in'
 
 
-def input_file_args(args, exists):
+SOURCE_SUFFIXES = ('.py', '.js', '.mjs', '.cjs', '.ts', '.rs')
+
+
+def input_file_args(args):
+    """Data files the example names. One the actor made for its own tests (a points.csv with other data)
+    must not stand in for the example's data; source files are never data."""
     return [arg for arg in args if not arg.startswith('-') and re.fullmatch(r'[\w.-]+\.[A-Za-z0-9]{1,5}', arg)
-            and not exists(arg)]
+            and not arg.lower().endswith(SOURCE_SUFFIXES)]
 
 
 async def run_program(workspace, spec, args, stdin, cancel_event=None, timeout=30):
     args = [str(arg) for arg in args]
     root = getattr(workspace, 'root', None)
-    names = input_file_args(args, lambda name: Path(root, name).exists()) if stdin and root else []
+    names = input_file_args(args) if stdin and root else []
     if names and hasattr(workspace, 'write_output'):
         workspace.write_output(f'{INPUT_DIR}/{names[0]}', str(stdin).encode('utf-8'))
         args = [f'{INPUT_DIR}/{arg}' if arg == names[0] else arg for arg in args]

@@ -193,6 +193,19 @@ class RecordedProgramsAreRunBeforeAcceptance(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r['waived'] for r in rows], [False, True])
         self.assertTrue(result['ok'])
 
+    async def test_a_stated_example_blocks_at_most_three_finishes_then_the_job_goes_on(self):
+        # 2026-10-25 bench: a k-means program the hidden verifier passed was refused 14 times by the
+        # request's example (cluster numbers in another order) and the job ran out of turns. Like the
+        # review, acceptance gets three refusals per job; then delivery carries its concern.
+        spec = self.spec([{'args': ['build', '1', 'read-holding', '0', '10'], 'stdin': '',
+                           'stdout': '01 03 00 00 00 0A C5 CD', 'exit_code': 0}])
+        job, result, _ = await self.run_job('modbus', spec, acceptance=True, finishes=5)
+        rows = [r for r in job.history if r.get('phase') == 'acceptance']
+        self.assertEqual([r['ok'] for r in rows[:3]], [False, False, False])
+        self.assertTrue(any(r.get('phase') == 'acceptance_overridden' for r in job.history))
+        self.assertTrue(result['ok'])
+        self.assertIn('01 03 00 00 00 0A C5 CD', result['review_concerns'])
+
     async def test_an_oracle_no_stated_example_validated_never_blocks(self):
         # M1.11 (2026-10-23): people state no exact examples in a chat; all 10 recorded specs had
         # none, and their oracles blocked 8 times out of 8 without one real defect among them.

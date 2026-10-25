@@ -72,9 +72,10 @@ class ExamplesWithFiles(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(acceptance.program_argv({'command': ['{program}']}, []), ['build/app'])
         self.assertEqual(acceptance.program_argv({'command': ['python3', 'x.py']}, ['1']), ['python3', 'x.py', '1'])
 
-    def test_only_a_missing_file_name_is_an_input_file(self):
-        names = acceptance.input_file_args(['input.csv', '--seed', '3', 'count.py', '-o', 'out', '2'],
-                                           exists=lambda name: name == 'count.py')
+    def test_a_data_file_name_is_an_input_file_even_when_the_actor_made_one(self):
+        # 2026-10-25 rerun: Arc had its own points.csv in the project; acceptance ran on it instead of the
+        # example's data.
+        names = acceptance.input_file_args(['input.csv', '--seed', '3', 'count.py', '-o', 'out', '2'])
         self.assertEqual(names, ['input.csv'])
 
 
