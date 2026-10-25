@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-25 — M1.20: una shell per Arc nei progetti (Claude, sessione laterale)
+
+- `run_command` passa ogni riga che non è un solo programma ammesso a una shell (zsh in modalità sh) nella stessa sandbox: niente rete, legge solo progetto e cartelle di sistema, scrive solo in `build/`; PATH con i programmi di sempre e 76 strumenti Unix; pbcopy, osascript, open, curl assenti.
+- Test dei confini nella sandbox vera (pipe, scritture e letture fuori, rete, programmi che agiscono sul Mac, processi rimasti); `scripts/check.sh` verde.
+- Bench, Heavy, 4 compiti con e senza shell: comandi rifiutati 0 contro 18, superati 2/4 contro 0/4 (una prova per braccio), turni 233 contro 294, 139,6 contro 157,3 minuti.
+- Trovati durante la misura: `/bin/sh` di macOS scrive gli here-document in `/tmp` (corretto con zsh); il comando registrato nella memoria del progetto si rieseguiva diviso in parole (corretto).
+- Prossimo: provare dalla chat nativa richieste nuove in cui Arc usa la shell.
+
 ## 2026-10-25 — Avvio con Light sfrattato e risposte lunghe in chat (Claude, sessione laterale)
 
 - Avvio 21:35 del 24/10: Light caricato (200 alle 21:35:17.33), sfrattato 50 ms dopo da una richiesta Heavy del bench (num_ctx 65536); `prepare()` rileggeva `/api/ps` e falliva. Ora un precaricamento riuscito vale "pronto" e il testo dice chi occupa la memoria; errore di caricamento, modello assente, Ollama irraggiungibile restano errori, con il motivo di Ollama.

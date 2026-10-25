@@ -51,10 +51,12 @@ started only after 5 minutes without other Ollama requests). Evidence:
 | hw-can-dbc-decode-node | shell | **pass** | 41.2 | 43 | 26 | 26 | 0 |
 | hw-can-dbc-decode-node | no shell | fail: 60-min deadline, verifier FAIL | 60.0 | 61 | 36 | – | 3 |
 | sys-video-clips-python | no shell | fail: accepted, verifier FAIL (empty clip) | 38.7 | 73 | 35 | – | 3 |
-| sys-video-clips-python | shell | PENDING | | | | | |
+| sys-video-clips-python | shell | **pass** | 25.1 | 43 | 24 | 23 | 0 |
 
-So far: with the shell 1 pass of 3, without 0 of 4; refused commands 0 vs 18; turns 190 vs 221
-on the three complete pairs.
+Totals over the 4 pairs: passes 2 of 4 with the shell, 0 of 4 without; refused commands 0 vs 18;
+turns 233 vs 294; wall time 139.6 vs 157.3 minutes; 113 command lines with the shell, 106 of them
+through sh. The last shell run used zsh in sh emulation and the merged branch (`3125b476`, main's
+0.2.19 changes, which act only on continued turns); the other seven ran on `23807466`.
 
 How Arc used it: in the shell arms most lines were the program itself with `2>&1 | head/tail`,
 `; echo "exit: $?"`, comment lines before the command, `printf … | build/app` and here-documents.
@@ -70,11 +72,11 @@ and also accepts `[[ ]]`; regression test `test_shell_here_documents_work_withou
 
 ## Reading
 
-One run per arm and task: the outcome differences are within the noise of a single run (the ini
-no-shell run wrote correct code and ran out of turns; the CAN no-shell run ran out of time). What
-the data does show without noise: the shell removes the refusals entirely (18 → 0) without new
-failure modes, and no task scored lower with it. Wall time is not lower with it (the shell arms
-used their turns on more runs, not fewer turns per result).
+One run per arm and task, so the pass difference (2 vs 0) is suggestive, not proven: the ini
+no-shell run wrote correct code and ran out of turns, the CAN no-shell run ran out of time. What
+the data shows without that noise: the shell removes the refusals (18 → 0) without new failure
+modes, no task scored lower with it, and the shell arms used 61 fewer turns and 18 fewer minutes
+in total. The two passes with the shell finished in 43 turns each.
 
 Decision: the shell stays on (the bench subset does not score lower). Still open: a larger sample,
 and the native chat with unseen requests (AGENTS.md §4) before calling it a release change.
