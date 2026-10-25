@@ -1,0 +1,1392 @@
+{
+ "summary": {
+  "date": "2026-10-25",
+  "git": "b73a31cb",
+  "model": "qwen3.5:9b",
+  "set": "heldout-h1-en.json",
+  "set_version": 1,
+  "set_sha256": "25b8e2749b0f97e165225e43ac719ff5d1e6a30a5bdcc45f682f498476c5afd0",
+  "prompt_sha256": "0a8e65d6a5562c3cc23a46c8d526754717353e7a15d6933372de7cc6cc95ccc9",
+  "requests": 52,
+  "repeats": 1,
+  "first_action_accuracy": 1.0,
+  "keyword_accuracy": 0.7885,
+  "flag_accuracy": 0.8636,
+  "by_category": {
+   "ask": {
+    "n": 5,
+    "model": 5,
+    "keyword": 5
+   },
+   "chat": {
+    "n": 10,
+    "model": 10,
+    "keyword": 10
+   },
+   "develop": {
+    "n": 18,
+    "model": 18,
+    "keyword": 9
+   },
+   "file": {
+    "n": 6,
+    "model": 6,
+    "keyword": 4
+   },
+   "instruction": {
+    "n": 7,
+    "model": 7,
+    "keyword": 7
+   },
+   "prohibition": {
+    "n": 6,
+    "model": 6,
+    "keyword": 6
+   }
+  },
+  "seconds_median": 7.25,
+  "seconds_p90": 10.67,
+  "seconds_max": 13.26,
+  "warmup_seconds": 5.1,
+  "failures": []
+ },
+ "rows": [
+  {
+   "id": "h01",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": false,
+    "file_format": "",
+    "task": "PNG image viewer in Rust with window and arrow keys navigation"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 10.67,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h02",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Python script reads mbox emails and counts frequent senders"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 11.37,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h03",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Create Node.js guestbook REST service with GET/POST /entries and tests"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 11.03,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": false
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h04",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "memory card matching game in Rust with colored cards and mouse controls"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 10.35,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h05",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "add search by ingredient feature to ricette Python project"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.47,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h06",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Fix the crash at startup in the rust project called lavagna"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 10.58,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h07",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Markdown to HTML converter script"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.21,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "file",
+   "keyword_correct": false
+  },
+  {
+   "id": "h08",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "node program that checks site availability every minute and logs results"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.38,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h09",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Rust app showing key presses per minute in a window"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.07,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h10",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Arithmetic expression interpreter in Python with tests"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 10.12,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h11",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Rust CLI tool that splits CSV files into 1000-row chunks"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 10.15,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h12",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Rust desktop app with circle following mouse cursor"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.93,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h13",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Update prenotazioni project to use Italian date format"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.33,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h14",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Neural network for binary classification of points above/below a line with generated data and tests"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 10.27,
+   "correct": true,
+   "flags": {
+    "graphical": true,
+    "desktop": false
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h15",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "Resize JPEG photos to 800px wide, keeping originals"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 12.22,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h16",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Pomodoro timer app with 25-minute work and 5-minute break"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.79,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h17",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Node.js household expense manager with recording, totals, JSON storage and tests"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 11.51,
+   "correct": true,
+   "flags": {
+    "desktop": false
+   },
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h18",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Arabic to Roman numeral converter with tests"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.93,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h19",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "pdf",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 6.25,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "h20",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "xlsx"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "xlsx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 5.72,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h21",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "txt"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "txt",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 5.93,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "h22",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "csv",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 5.47,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "h23",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "docx"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "docx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 7.17,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "h24",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file",
+    "file_format": "md"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "md",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 5.78,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "h25",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.17,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h26",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.67,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h27",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.2,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h28",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.32,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h29",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.62,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h30",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.02,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h31",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 13.26,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h32",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.94,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h33",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.3,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h34",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 5.55,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h35",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 5.65,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h36",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 5.15,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h37",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 5.74,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h38",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.26,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h39",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 5.28,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h40",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 9.82,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h41",
+   "category": "instruction",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.25,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h42",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.71,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h43",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "question"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.25,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h44",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.25,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h45",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.12,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h46",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 9.54,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h47",
+   "category": "prohibition",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 8.2,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h48",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "question"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 5.51,
+   "correct": true,
+   "flags": {},
+   "keyword": "develop",
+   "keyword_correct": true
+  },
+  {
+   "id": "h49",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "question"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 8.98,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h50",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "question"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 6.93,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h51",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "question"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 5.76,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "h52",
+   "category": "ask",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "question"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.85,
+   "correct": true,
+   "flags": {},
+   "keyword": "develop",
+   "keyword_correct": true
+  }
+ ]
+}

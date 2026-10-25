@@ -461,7 +461,8 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
             else str(evidence),
             'level': task.get('level') or {'real': 'L3', 'hidden': 'L2'}.get(task.get('kind'), 'audited'),
             'job': {'ok': bool(job.get('ok')), 'reason': job.get('reason')},
-            'verifier': verdict, 'offline': offline, 'runner': RUNNER, 'notes': notes, **flags}
+            'verifier': verdict, 'offline': offline, 'runner': RUNNER, 'notes': notes, **flags,
+            **({'brief_language': os.environ['EARENDEL_BRIEF_LANGUAGE']} if os.environ.get('EARENDEL_BRIEF_LANGUAGE') else {})}
     write_json(evidence / 'run.json', line)
     append_result(results, line)
     log(f'outcome {outcome}: {notes}')

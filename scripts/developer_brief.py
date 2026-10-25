@@ -11,6 +11,7 @@ One local-model call with structured output, on the job's model. If it fails or 
 job continues from the request alone: the brief helps, it never blocks.
 """
 import json
+import os
 import re
 
 # Medium writes about 8-10 tokens/s (LEARNINGS 2026-10-16); a full brief is a few hundred
@@ -115,8 +116,11 @@ def brief_messages(request, runtime, files=None):
     # Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
     environment = ENVIRONMENT.get(runtime, '')
     language = request_language(request)
-    if language:
-        environment += f' The person writes in {language}: write every field of the brief in {language}.'
+    # The bench may ask for the brief in another language than the request's (A/B, 2026-10-25); the app never does.
+    written = os.environ.get('EARENDEL_BRIEF_LANGUAGE') or language
+    if language or written:
+        environment += (f' The person writes in {language or "their language"}: write every field of the brief '
+                        f'in {written}.')
     attached = ''
     if files:
         attached = ('\n<attached_files note="The user\'s real files; the program reads them.">\n'

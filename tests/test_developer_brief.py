@@ -245,6 +245,17 @@ class RequestLanguageTests(unittest.TestCase):
         self.assertIn('write every field of the brief in Italian', developer_brief.brief_messages(text, 'python')[1]['content'])
         self.assertIsNone(developer_brief.request_language('ok'))
 
+    def test_the_bench_can_ask_for_an_english_brief(self):
+        # 2026-10-25: on one real request the Italian brief invented a rule and the English one did not;
+        # EARENDEL_BRIEF_LANGUAGE lets the bench compare both. The app never sets it.
+        import developer_brief
+        text = 'Mi fai uno script Python che prende una cartella di foto e le rinomina con la data?'
+        with patch.dict(os.environ, {'EARENDEL_BRIEF_LANGUAGE': 'English'}):
+            self.assertIn('write every field of the brief in English', developer_brief.brief_messages(text, 'python')[1]['content'])
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('EARENDEL_BRIEF_LANGUAGE', None)
+            self.assertIn('in Italian', developer_brief.brief_messages(text, 'python')[1]['content'])
+
 class QuestionsAreAboutWhatNotHow(unittest.TestCase):
     def test_technical_choices_are_never_asked(self):
         # 0.2.10 native chat (2026-10-23): a times-tables window app stopped to ask "how to draw
