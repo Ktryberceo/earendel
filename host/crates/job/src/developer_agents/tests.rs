@@ -6,6 +6,7 @@ use super::proxy::py_int;
 use super::*;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 
 /// A scratch directory, removed when the guard drops.
 struct Scratch(Vec<u8>);
@@ -191,4 +192,272 @@ fn close_drops_in_flight_streams_promptly() {
     proxy.close();
     assert!(started.elapsed() < Duration::from_secs(6));
     assert!(dropped.join().unwrap());
+}
+
+// ---------------------------------------------------------------------------------------------
+// D11 regression tests: each reproduces an attack on the Python-shaped port (verified against the
+// committed 331522a8 code) and is refused now. Agent passes run under the real sandbox-exec.
+
+struct TestHost {
+    support: Value,
+    files: Mutex<Vec<(String, String)>>,
+    script: Mutex<Vec<String>>,
+}
+
+impl TestHost {
+    fn new(support: Value, files: &[(&str, &str)], scripts: &[String]) -> TestHost {
+        TestHost {
+            support,
+            files: Mutex::new(files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect()),
+            script: Mutex::new(scripts.to_vec()),
+        }
+    }
+}
+
+impl AgentHost for TestHost {
+    fn prepare_support(&self) -> JR<()> {
+        Ok(())
+    }
+    fn support(&self) -> JR<Value> {
+        Ok(self.support.clone())
+    }
+    fn contract(&self) -> JR<Value> {
+        Ok(json!({"request": "r", "runtime": "rust"}))
+    }
+    fn model(&self) -> JR<Value> {
+        Ok(json!("m"))
+    }
+    fn progress_event(&self, _: &str, _: i64) -> JR<()> {
+        Ok(())
+    }
+    fn phase(&self, _: &str) -> JR<()> {
+        Ok(())
+    }
+    fn remaining(&self) -> JR<f64> {
+        Ok(3600.0)
+    }
+    fn finish(&self, _: &str, _: i64) -> JR<(Value, Value)> {
+        Ok((Value::Null, json!({"ok": true})))
+    }
+    fn history_append(&self, _: Value) -> JR<()> {
+        Ok(())
+    }
+    fn history(&self) -> JR<Value> {
+        Ok(json!([]))
+    }
+    fn attr(&self, _: &str) -> JR<Value> {
+        Ok(Value::Null)
+    }
+    fn cancel_set(&self) {}
+    fn cancelled(&self) -> bool {
+        false
+    }
+    fn list_files(&self) -> JR<Value> {
+        Ok(Value::Array(self.files.lock().unwrap().iter().map(|(p, _)| json!({"path": p})).collect()))
+    }
+    fn read_file(&self, path: &Value) -> JR<Value> {
+        let files = self.files.lock().unwrap();
+        Ok(files.iter().find(|(p, _)| Some(p.as_str()) == path.as_str()).map(|(_, t)| json!(t)).unwrap_or(Value::Null))
+    }
+    fn apply_plan_changes(&self, plan: Value, _: Value) -> JR<()> {
+        let mut files = self.files.lock().unwrap();
+        for f in plan["files"].as_array().unwrap() {
+            let path = f["path"].as_str().unwrap().to_string();
+            files.retain(|(p, _)| *p != path);
+            files.push((path, f["content"].as_str().unwrap().to_string()));
+        }
+        Ok(())
+    }
+    fn agent_command(&self, _: &str, _: &[u8], _: &Value, _: &[u8], _: &[u8], agent_home: &[u8], _: u16) -> Option<JR<Command>> {
+        let script = self.script.lock().unwrap().remove(0);
+        Some(Ok((vec![b"/bin/sh".to_vec(), b"-c".to_vec(), script.into_bytes()], vec![(b"HOME".to_vec(), agent_home.to_vec()), (b"PATH".to_vec(), b"/usr/bin:/bin".to_vec())])))
+    }
+}
+
+fn job(dir: &[u8]) -> ExternalAgentJob {
+    ExternalAgentJob::new(ExternalAgent {
+        agent: "codex".into(),
+        binary: b"/bin/sh".to_vec(),
+        workdir: [dir, b"/work"].concat(),
+        agent_home: [dir, b"/home"].concat(),
+        log_dir: None,
+        readable: vec![],
+        max_passes: 1,
+        thinking: false,
+    })
+}
+
+fn p(bytes: &[u8]) -> &Path {
+    Path::new(OsStr::from_bytes(bytes))
+}
+
+fn prepared(dir: &[u8]) -> (ExternalAgentJob, Vec<u8>, Vec<u8>) {
+    let job = job(dir);
+    let (work, home) = (job.config.workdir.clone(), job.config.agent_home.clone());
+    std::fs::create_dir_all(p(&work)).unwrap();
+    std::fs::create_dir_all(p(&home)).unwrap();
+    (job, work, home)
+}
+
+#[test]
+fn d11_seed_never_writes_through_a_planted_link() {
+    let dir = scratch("d11-seed");
+    let (job, work, _) = prepared(&dir);
+    let victim = [&dir[..], b"/victim.txt"].concat();
+    std::fs::write(p(&victim), "host file").unwrap();
+    std::os::unix::fs::symlink(p(&victim), p(&[&work[..], b"/main.rs"].concat())).unwrap();
+    let host = TestHost::new(Value::Null, &[("main.rs", "fn main() {}")], &[]);
+    job.seed_workdir(&host).unwrap();
+    assert_eq!(std::fs::read_to_string(p(&victim)).unwrap(), "host file");
+    assert_eq!(std::fs::read_to_string(p(&[&work[..], b"/main.rs"].concat())).unwrap(), "fn main() {}");
+}
+
+#[test]
+fn d11_import_never_follows_a_link_swapped_in_after_listing() {
+    let dir = scratch("d11-import");
+    let (job, work, _) = prepared(&dir);
+    let secret = [&dir[..], b"/secret.txt"].concat();
+    std::fs::write(p(&secret), "TOP SECRET HOST FILE").unwrap();
+    let file = [&work[..], b"/a.txt"].concat();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let swapper = {
+        let (stop, file, secret) = (stop.clone(), file.clone(), secret.clone());
+        std::thread::spawn(move || {
+            let staged = [&file[..], b".tmp"].concat();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = std::fs::write(p(&staged), "safe");
+                let _ = std::fs::rename(p(&staged), p(&file));
+                let _ = std::fs::remove_file(p(&staged));
+                let _ = std::os::unix::fs::symlink(p(&secret), p(&staged));
+                let _ = std::fs::rename(p(&staged), p(&file));
+            }
+        })
+    };
+    let mut leaked = 0;
+    for _ in 0..4000 {
+        // An entry vanishing mid-walk may fail the walk; what matters is what it imported.
+        let Ok((found, _)) = job.collect_sources() else { continue };
+        leaked += found.iter().filter(|(_, text)| text.contains("SECRET")).count();
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    swapper.join().unwrap();
+    assert_eq!(leaked, 0, "a host file outside the scratch folder was imported");
+}
+
+#[test]
+fn d11_restore_never_writes_through_a_swapped_link() {
+    let dir = scratch("d11-restore");
+    let (job, work, _) = prepared(&dir);
+    let victim = [&dir[..], b"/victim.txt"].concat();
+    std::fs::write(p(&victim), "host file").unwrap();
+    let support = json!({"path": "earendel_macos.rs", "api": "api"});
+    let host = TestHost::new(support, &[("earendel_macos.rs", "// original support")], &[]);
+    let file = [&work[..], b"/earendel_macos.rs"].concat();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let swapper = {
+        let (stop, file, victim) = (stop.clone(), file.clone(), victim.clone());
+        std::thread::spawn(move || {
+            let staged = [&file[..], b".tmp"].concat();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = std::fs::write(p(&staged), "// hijacked");
+                let _ = std::fs::rename(p(&staged), p(&file));
+                let _ = std::fs::remove_file(p(&staged));
+                let _ = std::os::unix::fs::symlink(p(&victim), p(&staged));
+                let _ = std::fs::rename(p(&staged), p(&file));
+            }
+        })
+    };
+    for _ in 0..4000 {
+        let _ = job.import_sources(&host);
+        if std::fs::read_to_string(p(&victim)).unwrap() != "host file" {
+            break;
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    swapper.join().unwrap();
+    assert_eq!(std::fs::read_to_string(p(&victim)).unwrap(), "host file", "the restore wrote a host file outside the scratch folder");
+}
+
+#[test]
+fn d11_opencode_config_never_written_through_a_link() {
+    let dir = scratch("d11-opencode");
+    let home = [&dir[..], b"/home"].concat();
+    std::fs::create_dir(p(&home)).unwrap();
+    let victim = [&dir[..], b"/victim.txt"].concat();
+    std::fs::write(p(&victim), "host file").unwrap();
+    std::os::unix::fs::symlink(p(&victim), p(&[&home[..], b"/opencode.json"].concat())).unwrap();
+    agent_command("opencode", b"/bin/oc", &json!("m"), b"p", &dir, &home, "1").unwrap();
+    assert_eq!(std::fs::read_to_string(p(&victim)).unwrap(), "host file");
+    let written = std::fs::symlink_metadata(p(&[&home[..], b"/opencode.json"].concat())).unwrap();
+    assert!(written.file_type().is_file());
+}
+
+#[test]
+fn d11_profile_is_never_written_through_the_agent_home() {
+    let dir = scratch("d11-profile");
+    let (job, _, home) = prepared(&dir);
+    let victim = [&dir[..], b"/victim.txt"].concat();
+    std::fs::write(p(&victim), "host file").unwrap();
+    // Pass 1 (a previous pass) links the profile name to a host file.
+    let plant = format!("ln -sf '{}' \"$HOME/sandbox.sb\"", String::from_utf8_lossy(&victim));
+    let host = TestHost::new(Value::Null, &[], &[plant, "true".into()]);
+    job.run_agent(&host, b"p", 1).unwrap();
+    assert!(std::fs::symlink_metadata(p(&[&home[..], b"/sandbox.sb"].concat())).unwrap().file_type().is_symlink());
+    job.run_agent(&host, b"p", 2).unwrap();
+    assert_eq!(std::fs::read_to_string(p(&victim)).unwrap(), "host file", "the next pass wrote its profile into a host file");
+}
+
+#[test]
+fn d11_logs_are_read_through_the_opened_descriptors() {
+    let dir = scratch("d11-logs");
+    let (job, _, _) = prepared(&dir);
+    let secret = [&dir[..], b"/secret.txt"].concat();
+    std::fs::write(p(&secret), "TOP SECRET HOST FILE").unwrap();
+    let script = format!("echo visible; rm -f \"$HOME/agent-pass-1.stdout\"; ln -s '{}' \"$HOME/agent-pass-1.stdout\"", String::from_utf8_lossy(&secret));
+    let host = TestHost::new(Value::Null, &[], &[script]);
+    let record = job.run_agent(&host, b"p", 1).unwrap();
+    assert!(!record["stdout_tail"].as_str().unwrap().contains("SECRET"), "{record}");
+    assert_eq!(record["stdout_tail"], "visible\n");
+}
+
+#[test]
+fn d11_escaped_processes_are_killed_before_import() {
+    let dir = scratch("d11-escape");
+    let (job, work, _) = prepared(&dir);
+    let late = [&work[..], b"/late.txt"].concat();
+    // Double fork, new session, cwd "/", no file open in the scratch folder: invisible to lsof.
+    let script = format!(
+        "/usr/bin/perl -e 'use POSIX; exit if fork; POSIX::setsid(); exit if fork; chdir \"/\"; open STDOUT, \">/dev/null\"; open STDERR, \">/dev/null\"; sleep 2; open F, \">\", \"{}\"; print F \"late\"; close F'",
+        String::from_utf8_lossy(&late)
+    );
+    let host = TestHost::new(Value::Null, &[], &[script]);
+    job.run_agent(&host, b"p", 1).unwrap();
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!p(&late).exists(), "a process of the agent's sandbox outlived the pass and changed the scratch folder");
+}
+
+#[test]
+fn d11_case_variant_and_folded_keys_are_refused() {
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = upstream.local_addr().unwrap().port();
+    let proxy = ModelProxy::start(json!("pinned"), port, false).unwrap();
+    let post = |path: &str, body: &str| format!("POST {path} HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes();
+    for (path, body) in [
+        ("/api/chat", "{\"model\": \"pinned\", \"Model\": \"other\"}"),
+        ("/api/chat", "{\"MODEL\": \"other\", \"name\": \"pinned\"}"),
+        ("/api/chat", "{\"model\": \"pinned\", \"Think\": true}"),
+        ("/api/chat", "{\"model\": \"pinned\", \"thin\\u212a\": true}"),
+        ("/v1/chat/completions", "{\"model\": \"pinned\", \"Reasoning_Effort\": \"high\"}"),
+        ("/v1/responses", "{\"model\": \"pinned\", \"rea\\u017foning\": {\"effort\": \"high\"}}"),
+        ("/v1/responses", "{\"model\": \"pinned\", \"reasoning\": {\"Effort\": \"high\"}}"),
+        ("/api/show", "{\"name\": \"pinned\", \"Model\": \"other\"}"),
+    ] {
+        let (response, received) = exchange(&proxy, &upstream, &post(path, body));
+        assert!(response.ends_with(b"{\"error\": \"earendel_proxy_ambiguous_field\"}"), "{body}: {}", String::from_utf8_lossy(&response));
+        assert!(received.is_empty(), "{body} reached Ollama");
+    }
+    // Exact duplicates mean the same to Python and Go (the last one): still pinned.
+    let (response, _) = exchange(&proxy, &upstream, &post("/api/chat", "{\"model\": \"other\", \"model\": \"pinned\"}"));
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    proxy.close();
 }

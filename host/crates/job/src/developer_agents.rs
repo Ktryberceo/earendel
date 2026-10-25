@@ -25,6 +25,7 @@ use pycompat::json::Dumps;
 use serde_json::{json, Map, Value};
 use std::ffi::{CString, OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -167,6 +168,17 @@ pub fn sandbox_profile(workdir: &[u8], agent_home: &[u8], readable: &[Vec<u8>], 
     ))
 }
 
+/// D11: what the host appends to [`sandbox_profile`] for one pass: control names under the run
+/// marker prefix are denied and this pass's marker allowed (later rules win), so
+/// [`earendel_sandbox::sweep::sweep_marker`] recognises the pass's processes by their sandbox.
+pub fn d11_lines(marker: &str) -> String {
+    format!(
+        "(deny mach-lookup (global-name-prefix \"{}\"))\n{}\n",
+        earendel_sandbox::policy::RUN_MARKER_PREFIX,
+        format_args!("(allow mach-lookup (global-name \"{marker}\"))")
+    )
+}
+
 /// argv and environment of one agent pass (bytes, as the child receives them).
 pub type Command = (Vec<Vec<u8>>, Vec<(Vec<u8>, Vec<u8>)>);
 
@@ -249,7 +261,8 @@ pub fn agent_command(name: &str, binary: &[u8], model: &Value, prompt: &[u8], wo
                                 "headerTimeout": 1800000, "chunkTimeout": 1800000},
                     "models": models_value}}});
             let text = py::dumps(&document, &Dumps::new())?;
-            std::fs::write(OsStr::from_bytes(&config), text.as_bytes()).map_err(|e| fs::os_error(&e, Some(&config)))?;
+            // D11: never through a link the agent planted in its home (a host write elsewhere).
+            fs::write_beneath(&agent_home, b"opencode.json", text.as_bytes(), 0o666).map_err(|e| fs::os_error(&e, Some(&config)))?;
             set(&mut env, "OPENCODE_CONFIG", config);
             set(&mut env, "OPENCODE_DISABLE_AUTOUPDATE", b("1"));
             set(&mut env, "OPENCODE_DISABLE_MODELS_FETCH", b("1"));
@@ -381,18 +394,6 @@ fn str_of(value: &Value) -> String {
     pyobj::lossy(&pyobj::str_units(value))
 }
 
-fn private_file(path: &[u8]) -> JR<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(OsStr::from_bytes(path))
-        .map_err(|e| fs::os_error(&e, Some(path)))
-}
-
 fn c(bytes: &[u8]) -> JR<CString> {
     CString::new(bytes.to_vec()).map_err(|_| JobError::value("embedded null byte"))
 }
@@ -498,59 +499,82 @@ impl ExternalAgentJob {
         for row in py::list(&rows) {
             let path = py::get(row, "path");
             let relative = fs::bytes(path)?;
-            let target = if relative.starts_with(b"/") { fs::pure(&relative) } else { fs::pure(&[&self.config.workdir[..], b"/", &relative].concat()) };
-            mkdirs(&fs::parent(&target))?;
             let text = h.read_file(path)?;
             let data = py::encode(&text)?;
-            std::fs::write(OsStr::from_bytes(&target), data).map_err(|e| fs::os_error(&e, Some(&target)))?;
+            // D11: a scratch folder reused across jobs may hold links; never write through one.
+            let target = [&self.config.workdir[..], b"/", &relative].concat();
+            fs::write_beneath(&self.config.workdir, &relative, &data, 0o666).map_err(|e| fs::os_error(&e, Some(&target)))?;
         }
         Ok(())
     }
 
     /// Text files the agent produced, excluding build outputs, hidden state and host support:
     /// `(found, skipped)`, the relative paths as bytes.
+    ///
+    /// D11 (stricter than Python, which lstat-s then reads by path): the walk holds a no-follow
+    /// descriptor of every directory and reads each file through `openat(O_NOFOLLOW)` + `fstat`
+    /// of the opened descriptor, so a link swapped in after the listing is never followed.
+    /// Classification keeps Python's: a link to a directory is not walked and not listed, any
+    /// other link or non-regular entry is skipped.
     #[allow(clippy::type_complexity)]
     pub fn collect_sources(&self) -> JR<(Vec<(Vec<u8>, String)>, Vec<Vec<u8>>)> {
         let mut found = Vec::new();
         let mut skipped = Vec::new();
-        let top = self.config.workdir.clone();
-        let mut stack = vec![top.clone()];
-        while let Some(directory) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(OsStr::from_bytes(&directory)) else { continue };
+        let Ok(top) = fs::open_dir(&self.config.workdir) else { return Ok((found, skipped)) };
+        let mut stack: Vec<(std::os::fd::OwnedFd, Vec<u8>)> = vec![(top, Vec::new())];
+        while let Some((directory, prefix)) = stack.pop() {
+            use std::os::fd::AsRawFd;
+            let dir = directory.as_raw_fd();
+            let Ok(entries) = fs::list_at(dir) else { continue };
             let mut dirs = Vec::new();
             let mut names = Vec::new();
-            for entry in entries.flatten() {
-                let name = entry.file_name().into_vec();
+            for name in entries {
                 // os.walk: scandir's is_dir() follows links.
-                let is_dir = std::fs::metadata(entry.path()).map(|m| m.is_dir()).unwrap_or(false);
+                let is_dir = fs::fstatat(dir, &name, true).map(|i| fs::kind(&i) == libc::S_IFDIR).unwrap_or(false);
                 if is_dir {
                     dirs.push(name);
                 } else {
                     names.push(name);
                 }
             }
-            let path_of = |name: &[u8]| [&directory[..], b"/", name].concat();
-            let is_symlink = |p: &[u8]| std::fs::symlink_metadata(OsStr::from_bytes(p)).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+            let relative_of = |name: &[u8]| if prefix.is_empty() { name.to_vec() } else { [&prefix[..], b"/", name].concat() };
+            let is_symlink = |name: &[u8]| fs::fstatat(dir, name, false).map(|i| fs::kind(&i) == libc::S_IFLNK).unwrap_or(false);
             let mut kept: Vec<Vec<u8>> = dirs
                 .into_iter()
-                .filter(|d| !IMPORT_SKIP_DIRS.iter().any(|s| s.as_bytes() == d.as_slice()) && !d.starts_with(b".") && !is_symlink(&path_of(d)))
+                .filter(|d| !IMPORT_SKIP_DIRS.iter().any(|s| s.as_bytes() == d.as_slice()) && !d.starts_with(b".") && !is_symlink(d))
                 .collect();
             kept.sort_by_key(|d| fs::units(d));
             names.sort_by_key(|n| fs::units(n));
             for name in names {
-                let path = path_of(&name);
-                let relative = path[top.len() + 1..].to_vec();
-                let is_file = std::fs::metadata(OsStr::from_bytes(&path)).map(|m| m.is_file()).unwrap_or(false);
-                if name.starts_with(b".") || is_symlink(&path) || !is_file {
+                let relative = relative_of(&name);
+                if name.starts_with(b".") {
                     skipped.push(relative);
                     continue;
                 }
-                let payload = std::fs::read(OsStr::from_bytes(&path)).map_err(|e| fs::os_error(&e, Some(&path)))?;
-                let Ok(text) = String::from_utf8(payload.clone()) else {
+                let opened = fs::openat(dir, &name, libc::O_RDONLY | libc::O_NONBLOCK, 0);
+                let file = match opened {
+                    Ok(file) => file,
+                    // A link (ELOOP) or a vanished entry: skipped, never followed.
+                    Err(_) => {
+                        skipped.push(relative);
+                        continue;
+                    }
+                };
+                let info = fs::fstat(file.as_raw_fd()).map_err(|e| fs::os_error(&e, None))?;
+                if fs::kind(&info) != libc::S_IFREG {
+                    skipped.push(relative);
+                    continue;
+                }
+                let payload = fs::read_fd(file.as_raw_fd(), 128 * 1024 + 1).map_err(|e| fs::os_error(&e, None))?;
+                if payload.len() > 128 * 1024 {
+                    skipped.push(relative);
+                    continue;
+                }
+                let Ok(text) = String::from_utf8(payload) else {
                     skipped.push(relative);
                     continue;
                 };
-                if text.contains('\0') || payload.len() > 128 * 1024 {
+                if text.contains('\0') {
                     skipped.push(relative);
                     continue;
                 }
@@ -558,7 +582,9 @@ impl ExternalAgentJob {
             }
             // Top-down: the subdirectories are walked next, in sorted order.
             for d in kept.into_iter().rev() {
-                stack.push(path_of(&d));
+                if let Ok(child) = fs::openat(dir, &d, libc::O_RDONLY | libc::O_DIRECTORY, 0) {
+                    stack.push((child, relative_of(&d)));
+                }
             }
         }
         Ok((found, skipped))
@@ -578,9 +604,10 @@ impl ExternalAgentJob {
                 None => false,
             };
             if support_changed {
-                // restore for the next pass; never import it
-                let target = [&self.config.workdir[..], b"/", &fs::bytes(&support_path)?].concat();
-                std::fs::write(OsStr::from_bytes(&target), py::encode(&original)?).map_err(|e| fs::os_error(&e, Some(&target)))?;
+                // restore for the next pass; never import it (D11: a fresh file, never a link)
+                let relative = fs::bytes(&support_path)?;
+                let target = [&self.config.workdir[..], b"/", &relative].concat();
+                fs::write_beneath(&self.config.workdir, &relative, &py::encode(&original)?, 0o666).map_err(|e| fs::os_error(&e, Some(&target)))?;
             }
         }
         let current: Vec<Value> = py::list(&h.list_files()?).iter().map(|row| py::get(row, "path").clone()).collect();
@@ -613,7 +640,7 @@ impl ExternalAgentJob {
         let outcome = self.run_agent_proxied(h, prompt, index, timeout, &model, &proxy);
         // finally: await proxy.close()
         proxy.close();
-        let (process_code, timed_out, started, out_path, err_path) = outcome?;
+        let (process_code, timed_out, started, out_file, err_file) = outcome?;
         // A child that left the process group (setsid) is still sandboxed, but must
         // not keep changing the scratch directory while the host imports from it.
         let survivors = remaining_processes(&self.config.workdir);
@@ -621,9 +648,13 @@ impl ExternalAgentJob {
             kill(*pid, false, true)?;
         }
         let elapsed = started.elapsed().as_secs_f64();
-        let stdout = std::fs::read(OsStr::from_bytes(&out_path)).map_err(|e| fs::os_error(&e, Some(&out_path)))?;
-        let stderr = std::fs::read(OsStr::from_bytes(&err_path)).map_err(|e| fs::os_error(&e, Some(&err_path)))?;
-        let tail = |data: &[u8], n: usize| String::from_utf8_lossy(&data[data.len().saturating_sub(n)..]).into_owned();
+        // D11: read back through the descriptors opened before the start; the agent may have
+        // replaced the names in its home with links to host files.
+        use std::os::fd::AsRawFd;
+        let (stdout_tail, stdout_bytes) = fs::tail_fd(out_file.as_raw_fd(), OUTPUT_TAIL_BYTES).map_err(|e| fs::os_error(&e, None))?;
+        let (stderr_tail, stderr_bytes) = fs::tail_fd(err_file.as_raw_fd(), 4096).map_err(|e| fs::os_error(&e, None))?;
+        let tail = |data: &[u8], _: usize| String::from_utf8_lossy(data).into_owned();
+        let (stdout, stderr) = (stdout_tail, stderr_tail);
         let refused = proxy.refused();
         Ok(py::dict(vec![
             ("pass", json!(index)),
@@ -634,36 +665,43 @@ impl ExternalAgentJob {
             ("proxy_refused", Value::Array(refused.iter().take(20).map(|r| s(r)).collect())),
             ("proxy_requests", Value::Object(proxy.requests().into_iter().map(|(k, v)| (k, json!(v))).collect())),
             ("thinking", json!(self.config.thinking)),
-            ("stdout_bytes", json!(stdout.len())),
-            ("stderr_bytes", json!(stderr.len())),
+            ("stdout_bytes", json!(stdout_bytes)),
+            ("stderr_bytes", json!(stderr_bytes)),
             ("stdout_tail", s(&tail(&stdout, OUTPUT_TAIL_BYTES))),
             ("stderr_tail", s(&tail(&stderr, 4096))),
         ]))
     }
 
     #[allow(clippy::type_complexity)]
-    fn run_agent_proxied(&self, h: &dyn AgentHost, prompt: &[u8], index: i64, timeout: f64, model: &Value, proxy: &ModelProxy) -> JR<(Option<i32>, bool, Instant, Vec<u8>, Vec<u8>)> {
+    fn run_agent_proxied(&self, h: &dyn AgentHost, prompt: &[u8], index: i64, timeout: f64, model: &Value, proxy: &ModelProxy) -> JR<(Option<i32>, bool, Instant, OwnedFd, OwnedFd)> {
         let port = proxy.port();
         let cfg = &self.config;
         let (argv, env) = match h.agent_command(&cfg.agent, &cfg.binary, model, prompt, &cfg.workdir, &cfg.agent_home, port) {
             Some(command) => command?,
             None => agent_command(&cfg.agent, &cfg.binary, model, prompt, &cfg.workdir, &cfg.agent_home, &port.to_string())?,
         };
-        let profile = join(&cfg.agent_home, "sandbox.sb");
         let mut readable = vec![fs::parent(&fs::pure(&cfg.binary))];
         readable.extend(cfg.readable.iter().cloned());
-        let policy = sandbox_profile(&cfg.workdir, &cfg.agent_home, &readable, &port.to_string())?;
-        std::fs::write(OsStr::from_bytes(&profile), policy.as_bytes()).map_err(|e| fs::os_error(&e, Some(&profile)))?;
+        // D11: the profile goes to sandbox-exec as an argument (`-p`), never through a file in
+        // the agent-writable home that a previous pass could have replaced or linked away; it
+        // ends with this pass's run marker, so every process of the pass can be found.
+        let marker = earendel_sandbox::policy::run_marker(&format!("/earendel-agent-pass/{}", crate::developer_agents::fs::nonce()));
+        let policy = sandbox_profile(&cfg.workdir, &cfg.agent_home, &readable, &port.to_string())? + &d11_lines(&marker);
         let started = Instant::now();
         // Output goes straight to files: a killed agent's output survives, and no
         // surviving grandchild can block the host on a pipe.
         let logs = cfg.log_dir.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| cfg.agent_home.clone());
         let out_path = join(&logs, &format!("agent-pass-{index}.stdout"));
         let err_path = join(&logs, &format!("agent-pass-{index}.stderr"));
+        let (out_file, err_file) = {
+            let directory = fs::open_dir(&logs).map_err(|e| fs::os_error(&e, Some(&logs)))?;
+            use std::os::fd::AsRawFd;
+            let out_file = fs::create_new_at(directory.as_raw_fd(), format!("agent-pass-{index}.stdout").as_bytes(), 0o600).map_err(|e| fs::os_error(&e, Some(&out_path)))?;
+            let err_file = fs::create_new_at(directory.as_raw_fd(), format!("agent-pass-{index}.stderr").as_bytes(), 0o600).map_err(|e| fs::os_error(&e, Some(&err_path)))?;
+            (out_file, err_file)
+        };
         let pid = {
-            let out_file = private_file(&out_path)?;
-            let err_file = private_file(&err_path)?;
-            let mut args: Vec<CString> = vec![c(b"/usr/bin/sandbox-exec")?, c(b"-f")?, c(&profile)?];
+            let mut args: Vec<CString> = vec![c(b"/usr/bin/sandbox-exec")?, c(b"-p")?, c(policy.as_bytes())?];
             for item in &argv {
                 args.push(c(item)?);
             }
@@ -695,11 +733,14 @@ impl ExternalAgentJob {
                 kill(survivor, false, true)?;
             }
             code = wait(pid, Instant::now() + Duration::from_secs(15), &|| false).0;
-            if cancelled {
-                return Err(JobError::cancelled());
-            }
         }
-        Ok((code, timed_out, started, out_path, err_path))
+        // D11 (stricter than Python's lsof sweep): every process of this pass's sandbox, in
+        // the scratch folder, the agent home or anywhere else, is dead before anything is read.
+        earendel_sandbox::sweep::sweep_marker(&marker);
+        if cancelled {
+            return Err(JobError::cancelled());
+        }
+        Ok((code, timed_out, started, out_file, err_file))
     }
 
     pub fn summary_fields(&self, h: &dyn AgentHost) -> JR<Vec<(&'static str, Value)>> {

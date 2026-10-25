@@ -255,6 +255,44 @@ fn dict_get<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
+/// Go's `bytes.EqualFold` for the ASCII names below: ASCII case, plus U+212A (Kelvin) for `k`
+/// and U+017F (long s) for `s`, the only other members of those letters' fold orbits.
+fn go_fold(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\u{212a}' => 'k',
+            '\u{17f}' => 's',
+            c => c.to_ascii_lowercase(),
+        })
+        .collect()
+}
+
+const CONTROLLED: [&str; 5] = ["model", "name", "think", "reasoning_effort", "reasoning"];
+
+/// The keys of a dict in either form (a tagged key with a lone surrogate never folds to ASCII).
+fn keys(v: &Value) -> Vec<String> {
+    match pyobj::kind(v) {
+        None => v.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default(),
+        _ => v["items"].as_array().map(|items| items.iter().filter_map(|pair| pair[0].as_str().map(String::from)).collect()).unwrap_or_default(),
+    }
+}
+
+fn variant(keys: &[String], names: &[&str]) -> bool {
+    keys.iter().any(|key| names.iter().any(|name| key != name && go_fold(key) == *name))
+}
+
+/// A key Ollama would read as a controlled field but this proxy would not (top level, and
+/// `effort` inside `reasoning`).
+pub fn ambiguous(value: &Value) -> bool {
+    if variant(&keys(value), &CONTROLLED) {
+        return true;
+    }
+    match dict_get(value, "reasoning") {
+        Some(reasoning) if pyobj::is_dict(reasoning) => variant(&keys(reasoning), &["effort"]),
+        _ => false,
+    }
+}
+
 /// `d[key] = value` keeping an existing key's place.
 fn dict_set(v: &mut Value, key: &str, value: Value) {
     match pyobj::kind(v) {
@@ -328,6 +366,14 @@ async fn exchange(client: &mut TcpStream, config: &Config) -> Result<(), Quiet> 
         let mut value = pyobj::loads_bytes(source, &pyobj::Loads::default()).map_err(|_| Quiet)?;
         if !pyobj::is_dict(&value) {
             return Err(Quiet);
+        }
+        // D11 (stricter than Python): Ollama decodes with Go's encoding/json, which matches keys
+        // case-insensitively (with Unicode simple folding: "thinK" is "think") and keeps the
+        // last match. Measured (go1.27): {"model":"pinned","Model":"other"} runs "other", and
+        // {"think":false,"Think":true} thinks. A body whose controlled keys could mean
+        // something else to Ollama than to this check is refused.
+        if ambiguous(&value) {
+            return refuse(client, config, 403, "ambiguous_field").await;
         }
         let model = dict_get(&value, "model").or_else(|| dict_get(&value, "name")).cloned().unwrap_or(Value::Null);
         if !py::eq(&model, &config.model) {

@@ -275,3 +275,209 @@ pub fn os_error(e: &std::io::Error, filename: Option<&[u8]>) -> JobError {
     kinds.extend(["Exception", "BaseException"]);
     error(&kinds, &message)
 }
+
+// ---------------------------------------------------------------------------------------------
+// D11: descriptor-relative, no-follow access to agent-writable directories
+
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+
+fn last_os() -> std::io::Error {
+    std::io::Error::last_os_error()
+}
+
+fn cstr(b: &[u8]) -> std::io::Result<std::ffi::CString> {
+    std::ffi::CString::new(b.to_vec()).map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))
+}
+
+/// `open(path, O_DIRECTORY | O_NOFOLLOW)`: the last component must be a real directory.
+pub fn open_dir(path: &[u8]) -> std::io::Result<OwnedFd> {
+    let c = cstr(path)?;
+    // SAFETY: open with a NUL-terminated path; the descriptor is owned below.
+    let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return Err(last_os());
+    }
+    // SAFETY: a fresh descriptor this function owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// `openat(dir, name, flags | O_NOFOLLOW | O_CLOEXEC, mode)`.
+pub fn openat(dir: RawFd, name: &[u8], flags: i32, mode: libc::c_uint) -> std::io::Result<OwnedFd> {
+    let c = cstr(name)?;
+    // SAFETY: openat relative to a descriptor the caller holds, NUL-terminated name.
+    let fd = unsafe { libc::openat(dir, c.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC, mode) };
+    if fd < 0 {
+        return Err(last_os());
+    }
+    // SAFETY: a fresh descriptor this function owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+pub fn fstat(fd: RawFd) -> std::io::Result<libc::stat> {
+    // SAFETY: fstat into a zeroed struct we own.
+    let mut info: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(fd, &mut info) } != 0 {
+        return Err(last_os());
+    }
+    Ok(info)
+}
+
+/// `fstatat(dir, name, flags)`.
+pub fn fstatat(dir: RawFd, name: &[u8], follow: bool) -> std::io::Result<libc::stat> {
+    let c = cstr(name)?;
+    // SAFETY: fstatat into a zeroed struct we own.
+    let mut info: libc::stat = unsafe { std::mem::zeroed() };
+    let flags = if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW };
+    if unsafe { libc::fstatat(dir, c.as_ptr(), &mut info, flags) } != 0 {
+        return Err(last_os());
+    }
+    Ok(info)
+}
+
+pub fn kind(info: &libc::stat) -> libc::mode_t {
+    info.st_mode & libc::S_IFMT
+}
+
+/// The entry names of an open directory (`.` and `..` excluded), read through a duplicate.
+pub fn list_at(dir: RawFd) -> std::io::Result<Vec<Vec<u8>>> {
+    // SAFETY: dup of a descriptor we hold; fdopendir takes ownership of the duplicate.
+    let dup = unsafe { libc::dup(dir) };
+    if dup < 0 {
+        return Err(last_os());
+    }
+    let stream = unsafe { libc::fdopendir(dup) };
+    if stream.is_null() {
+        let error = last_os();
+        unsafe { libc::close(dup) };
+        return Err(error);
+    }
+    // SAFETY: rewind so a reused descriptor lists from the start.
+    unsafe { libc::rewinddir(stream) };
+    let mut names = Vec::new();
+    loop {
+        // SAFETY: readdir on the stream we opened; the entry is copied before the next call.
+        let entry = unsafe { libc::readdir(stream) };
+        if entry.is_null() {
+            break;
+        }
+        let name = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes().to_vec();
+        if name != b"." && name != b".." {
+            names.push(name);
+        }
+    }
+    // SAFETY: closes the stream and its duplicate descriptor.
+    unsafe { libc::closedir(stream) };
+    Ok(names)
+}
+
+/// Read up to `limit` bytes of an open file.
+pub fn read_fd(fd: RawFd, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut chunk = vec![0u8; 65536];
+    while out.len() < limit {
+        let want = (limit - out.len()).min(chunk.len());
+        // SAFETY: read into a buffer we own.
+        let n = unsafe { libc::read(fd, chunk.as_mut_ptr().cast(), want) };
+        if n < 0 {
+            let error = last_os();
+            if error.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return Err(error);
+        }
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&chunk[..n as usize]);
+    }
+    Ok(out)
+}
+
+/// `pread` of the last `n` bytes of an open file and its size.
+pub fn tail_fd(fd: RawFd, n: usize) -> std::io::Result<(Vec<u8>, usize)> {
+    let size = fstat(fd)?.st_size.max(0) as usize;
+    let start = size.saturating_sub(n);
+    let mut out = vec![0u8; size - start];
+    let mut got = 0;
+    while got < out.len() {
+        // SAFETY: pread into the unfilled tail of a buffer we own.
+        let r = unsafe { libc::pread(fd, out[got..].as_mut_ptr().cast(), out.len() - got, (start + got) as libc::off_t) };
+        if r < 0 {
+            let error = last_os();
+            if error.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return Err(error);
+        }
+        if r == 0 {
+            break;
+        }
+        got += r as usize;
+    }
+    out.truncate(got);
+    Ok((out, size))
+}
+
+fn write_all(fd: RawFd, mut data: &[u8]) -> std::io::Result<()> {
+    while !data.is_empty() {
+        // SAFETY: write from a borrowed slice.
+        let n = unsafe { libc::write(fd, data.as_ptr().cast(), data.len()) };
+        if n < 0 {
+            let error = last_os();
+            if error.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return Err(error);
+        }
+        data = &data[n as usize..];
+    }
+    Ok(())
+}
+
+/// A new file `name` in `dir`: whatever is there (a file or a planted link) is unlinked first,
+/// then `O_CREAT | O_EXCL | O_NOFOLLOW` creates the file itself. A directory there is an error.
+pub fn create_new_at(dir: RawFd, name: &[u8], mode: libc::c_uint) -> std::io::Result<OwnedFd> {
+    let c = cstr(name)?;
+    // SAFETY: unlinkat relative to a held descriptor.
+    if unsafe { libc::unlinkat(dir, c.as_ptr(), 0) } != 0 {
+        let error = last_os();
+        if error.raw_os_error() != Some(libc::ENOENT) {
+            return Err(error);
+        }
+    }
+    openat(dir, name, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL, mode)
+}
+
+/// Write `data` to `relative` under the directory `root` without following any link: parents
+/// are walked (and created, mode 0777 as `mkdir(parents=True)`) with `O_DIRECTORY | O_NOFOLLOW`
+/// from a descriptor of `root`, and the file is created fresh ([`create_new_at`]).
+pub fn write_beneath(root: &[u8], relative: &[u8], data: &[u8], mode: libc::c_uint) -> std::io::Result<()> {
+    let parts: Vec<&[u8]> = relative.split(|&c| c == b'/').filter(|p| !p.is_empty() && *p != b".").collect();
+    if parts.is_empty() || parts.contains(&&b".."[..]) || relative.starts_with(b"/") {
+        return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    let mut current = open_dir(root)?;
+    for part in &parts[..parts.len() - 1] {
+        let c = cstr(part)?;
+        // SAFETY: mkdirat relative to a held descriptor.
+        if unsafe { libc::mkdirat(current.as_raw_fd(), c.as_ptr(), 0o777) } != 0 {
+            let error = last_os();
+            if error.raw_os_error() != Some(libc::EEXIST) {
+                return Err(error);
+            }
+        }
+        current = openat(current.as_raw_fd(), part, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+    }
+    let file = create_new_at(current.as_raw_fd(), parts[parts.len() - 1], mode)?;
+    write_all(file.as_raw_fd(), data)
+}
+
+/// 32 random hex digits (`uuid.uuid4().hex`-like), for the pass's run marker.
+pub fn nonce() -> String {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = f.read_exact(&mut bytes);
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
