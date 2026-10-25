@@ -1,8 +1,9 @@
 """Differential test of developer_brief: Python vs Rust.
 
 Constants byte for byte; on the regex corpus (tests/rust_port/regex_diff.py) request_language and
-brief_messages (runtimes, attached files, EARENDEL_BRIEF_LANGUAGE unset, empty or set); validate
-on generated and mutated briefs; understood, questions_text, render_for_model and
+brief_messages (runtimes, attached files, EARENDEL_BRIEF_LANGUAGE unset, empty, equal to the
+request's language or another one; Italian, English and unknown-language requests); validate on
+generated and mutated briefs, with and without a summary (blank, long, non-string); understood, questions_text, render_for_model and
 blocking_questions on validated and raw briefs; make_brief with scripted fake chats (valid,
 invalid and non-JSON replies, missing or non-string content, transport exceptions), comparing the
 calls made to `chat` and the result.
@@ -30,7 +31,14 @@ import regex_diff  # noqa: E402
 import shim  # noqa: E402
 import developer_brief as b  # noqa: E402
 
-LANGUAGES = [None, None, '', 'English', 'Deutsch']
+LANGUAGES = [None, None, '', 'English', 'Italian', 'Deutsch', 'italian']
+# Requests whose language request_language names (Italian, English) or not, so that the written
+# language is equal to, different from, or absent next to the person's.
+REQUESTS = ['Mi fai uno script Python che prende una cartella di foto e le rinomina con la data?',
+            'Scrivi un programma che legge il file e deve contare le righe per ogni cartella, anche vuote.',
+            'Write a tool that reads each file from the folder and should build the report for every line.',
+            'I want a program that must make this into a table with the totals for each month.',
+            'ok', 'Hallo, bitte ein Programm, das Dateien sortiert.', '']
 
 
 def outcome(fn, *args, **kwargs):
@@ -79,6 +87,13 @@ def random_brief(rng, texts):
              'open_questions': [{'question': piece(rng, texts, 310), 'changes_result': rng.choice([True, False, 1, 'yes', None]),
                                  'default': rng.choice([piece(rng, texts, 310), '', None, 5])}
                                 for _ in range(rng.choice([0, 1, 2, 6]))]}
+    summary = rng.random()
+    if summary < 0.5:
+        brief['summary'] = piece(rng, texts, rng.choice([620, 601, 600, 599, 40]))
+    elif summary < 0.6:
+        brief['summary'] = rng.choice([None, 3, ['x'], {}, '   ', True])
+    if 'summary' in brief and rng.random() < 0.3:
+        brief = {'goal': brief['goal'], 'summary': brief.pop('summary'), **brief}
     roll = rng.random()
     if roll < 0.05:
         return rng.choice([None, [], 'brief', 3])
@@ -125,6 +140,10 @@ class FakeChat:
 
 
 def cases(texts, n, rng):
+    for text in REQUESTS:
+        for language in LANGUAGES:
+            for runtime in ('rust', 'python', 'node', 'shell'):
+                yield 'brief_messages', (text, runtime), {'files': None}, language
     for i, text in enumerate(texts):
         yield 'request_language', (text,), {}, None
         if i % 2 == 0:
@@ -147,7 +166,7 @@ def cases(texts, n, rng):
 
 def make_brief_cases(n, rng, texts):
     for _ in range(n):
-        yield (rng.randrange(1 << 30), rng.choice(texts), rng.choice(['rust', 'python']), rng.choice([240, 12.5]),
+        yield (rng.randrange(1 << 30), rng.choice(texts + REQUESTS * 50), rng.choice(['rust', 'python']), rng.choice([240, 12.5]),
                rng.choice([None, [('x.csv', 'a;b')]]), rng.choice(LANGUAGES))
 
 

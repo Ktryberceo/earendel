@@ -37,7 +37,9 @@ from, without losing anything the user asked for.
   that says what the program must really do, and add an acceptance check that a simpler
   shortcut would fail. For a program that learns: it fits its parameters on part of the data,
   measures the error on data it did not see, and compares it with a naive guess.
-- Write the brief in the language of the request.
+- summary: two or three sentences for the person: what will be built, in plain words. It is shown
+  after "Ho capito così:", so do not start with "I understood" or repeat it. The environment says
+  which language each field is written in.
 </rules>
 
 <output>Return only the JSON object required by the schema.</output>
