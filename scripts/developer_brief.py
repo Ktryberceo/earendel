@@ -269,26 +269,44 @@ is the authority; a brief item that says something else misleads the developer.
 <task>
 Compare every numbered item of the brief with the request. List each item that contradicts the
 request: it states a different number, numbering, exact text, format, count, order, structure or
-rule than the request does, or it is a default (D) that the request rules out. Quote the request's
-own words that the item contradicts. An item that restates the request in other words, or adds a
-detail the request leaves open, is not a contradiction. When no item contradicts the request,
-return an empty list.
+rule than the request does, or it is a default (D) that the request rules out. Read items that
+restate an exact rule (how things are counted or numbered, an exact output, a count) word by word
+against the request's sentence. For each, copy the request's own words that the item contradicts,
+exactly as they are written in the request. Never list an item about something the request does
+not mention: an added detail, a default for something the request leaves open, or a rule of the
+environment (what is installed, how the program is built and run) is not a contradiction. When no
+item contradicts the request, return an empty list.
 </task>
 
 <output>Return only the JSON object required by the schema.</output>'''
 
 
-def check_messages(request, brief):
+def check_messages(request, brief, runtime=None):
     rows = '\n'.join(f'{key}. {text}' for key, text in numbered_items(brief).items())
+    environment = ENVIRONMENT.get(runtime or '', '')
     return [{'role': 'system', 'content': CHECK_INSTRUCTION},
-            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<brief_items>\n{rows}\n</brief_items>'}]
+            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n'
+                                        + (f'<environment>{environment}</environment>\n' if environment else '')
+                                        + f'<brief_items>\n{rows}\n</brief_items>'}]
 
 
-async def check_brief(model, request, brief, chat=None, timeout=CHECK_LIMIT_S):
-    """(brief, dropped): one structured call names the items that contradict the request; they are removed."""
+def _quoted_from(request, says):
+    """The check's quote is the request's own text (white space and quote marks aside), as the
+    reviewer's quotes must be: a paraphrase is the model's opinion, not the request."""
+    strip = lambda text: re.sub(r'[\s"\'“”«»`]+', '', text).lower()
+    quote = strip(says)
+    return len(quote) >= 8 and quote in strip(request)
+
+
+async def check_brief(model, request, brief, chat=None, timeout=CHECK_LIMIT_S, runtime=None):
+    """(brief, dropped): one structured call names the items that contradict the request, quoting it;
+    an item is removed only when the quote is really in the request. Replayed on the recorded briefs
+    (2026-10-25): without the quote rule Heavy dropped two environment rules on a paraphrase; with it,
+    Heavy drops the reworded record numbering (3/3) and one default, Medium nothing. Thinking with the
+    schema timed out or broke the JSON."""
     if chat is None:
         from developer_tools import chat_turn as chat
-    reply, _ = await chat(model, check_messages(request, brief), [], timeout,
+    reply, _ = await chat(model, check_messages(request, brief, runtime), [], timeout,
                           format_schema=CHECK_SCHEMA, num_predict=CHECK_TOKENS)
     try:
         found = json.loads(reply.get('content') or '').get('contradictions')
@@ -296,7 +314,8 @@ async def check_brief(model, request, brief, chat=None, timeout=CHECK_LIMIT_S):
         raise ValueError('invalid_brief_check') from None
     numbered = numbered_items(brief)
     wrong = {row['item'].strip().rstrip('.'): row.get('request_says', '') for row in found or []
-             if isinstance(row, dict) and isinstance(row.get('item'), str) and row['item'].strip().rstrip('.') in numbered}
+             if isinstance(row, dict) and isinstance(row.get('item'), str) and row['item'].strip().rstrip('.') in numbered
+             and _quoted_from(request, str(row.get('request_says', '')))}
     if not wrong:
         return brief, []
     checked = json.loads(json.dumps(brief))
@@ -328,7 +347,8 @@ async def make_brief(model, request, runtime, timeout=BRIEF_LIMIT_S, chat=None, 
     metrics = dict(metrics or {})
     if check:
         try:
-            brief, contradicted = await check_brief(model, request, brief, chat=chat, timeout=min(timeout, CHECK_LIMIT_S))
+            brief, contradicted = await check_brief(model, request, brief, chat=chat, timeout=min(timeout, CHECK_LIMIT_S),
+                                                    runtime=runtime)
             dropped += contradicted
             metrics['check'] = f'dropped {len(contradicted)}'
         except (ValueError, OSError, TimeoutError) as error:

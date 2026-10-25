@@ -314,11 +314,14 @@ class BriefFaithful(unittest.IsolatedAsyncioTestCase):
             seen.append((messages, options))
             return {'content': json.dumps({'contradictions': [
                 {'item': wrong, 'request_says': "N conta i record a partire dall'intestazione (record 1)"},
-                {'item': 'Z9', 'request_says': 'unknown ids are ignored'}]})}, {}
-        checked, dropped = await developer_brief.check_brief('m', case['request'], brief, chat=chat)
+                {'item': 'Z9', 'request_says': 'unknown ids are ignored'},
+                # Replayed Heavy: a paraphrase, not the request's words, wanted the environment's rule gone.
+                {'item': 'R1', 'request_says': 'The request does not forbid external crates.'}]})}, {}
+        checked, dropped = await developer_brief.check_brief('m', case['request'], brief, chat=chat, runtime='rust')
         self.assertFalse([text for text in items(checked) if 'header is not record 1' in text])
         self.assertEqual([row['item'] for row in dropped], [wrong])
         self.assertIn(case['request'], seen[0][0][1]['content'])
+        self.assertIn('<environment>', seen[0][0][1]['content'])
         self.assertEqual(seen[0][1]['format_schema'], developer_brief.CHECK_SCHEMA)
 
     async def test_a_failed_check_keeps_the_sanitized_brief(self):
