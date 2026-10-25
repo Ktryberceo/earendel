@@ -460,8 +460,11 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 - **2026-10-25 — Timing-bound tests fail on a saturated Mac.** At load average 300–500 (other
   projects' simulators and builds, a bench, three `check.sh` runs) `test_developer_api`'s
   `test_startup_and_total_lifetime_are_bounded` ended `api_startup_timeout`: it patches the API
-  lifetime to 0.5 s and a sandboxed Node start took longer. Alone it passed 12/12. Before blaming a
-  change for a red `check.sh`, read `uptime` and rerun the failing module alone.
+  lifetime to 0.5 s and a sandboxed Node start took longer. Alone it passed 12/12. Same night, at
+  load ≈ 70–110, `test_developer_runtime`'s `test_source_finalization_timeout_does_not_extend_job_or_hide_failure`
+  (deadline patched to 0.02 s) missed its DELETE once and passed 3/3 alone. Before blaming a change
+  for a red `check.sh`, read `uptime` and rerun the failing module alone; such tests need deadlines
+  that do not race the work they measure.
 
 - **2026-10-24 — A cleanup brief must name only paths this project created.** The disk-cleanup brief
   listed "scratchpads under /private/tmp/claude-501 older than today" as Earendel's disposables;
