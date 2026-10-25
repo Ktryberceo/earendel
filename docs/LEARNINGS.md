@@ -489,6 +489,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-25 — A wait loop must not find itself.** `while ps … | grep -q "[b]ench/run"` ran inside a
+  shell whose own command line contained "bench/run", so it waited on itself from 04:27 to 08:33 and
+  the brief-language bench never started (four GPU hours lost). Wait on a pid, or match the
+  interpreter path (`pgrep -f "^/opt/homebrew.*bench/run.py"`), and check the first run started.
 - **2026-10-25 — Timing-bound tests fail on a saturated Mac.** At load average 300–500 (other
   projects' simulators and builds, a bench, three `check.sh` runs) `test_developer_api`'s
   `test_startup_and_total_lifetime_are_bounded` ended `api_startup_timeout`: it patches the API
