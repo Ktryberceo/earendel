@@ -10,8 +10,9 @@ The plan stops at "Authorizations needed" in ROADMAP until he provides them.
 | Choice | Decision | Why |
 |---|---|---|
 | Base model | **`Qwen/Qwen3.6-35B-A3B`** (Heavy's family) first; `Qwen/Qwen3.8-27B` (Medium) second | Heavy locally is `qwen3.6:35b-coding`: `/api/show` gives architecture `qwen35moe`, 35,505,251,456 parameters, parent `qwen3.6-source:35b-a3b-mtp-q4_K_M-20260824` and a coding sampling preset (temperature 0.6). HF has one Qwen3.6-35B-A3B (Apache-2.0); Tinker lists it at **1.177 USD per million training tokens**, 3.5× cheaper than Qwen3.8-27B (4.103). Medium follows once the pipeline is proven, because it is the founder's priority model too. |
-| Method | **LoRA SFT** (rank 32, Tinker's default; attention + MLP; not the unembedding), loss on **all assistant turns** of whole trajectories | Our data are complete multi-turn trajectories; whole-trajectory training costs one pass per trajectory (≈ 20k tokens each today), while one sample per turn costs ≈ 7× more (1.55M tokens for 209 turns of 10 trajectories, measured with the Qwen3.5 tokenizer). |
-| Hyper-parameters | learning rate from the cookbook's LoRA recipe for the base (`get_lr`), batch 8 trajectories, 2 epochs, checkpoint every epoch, early stop on the held-out task loss | Recorded, not tuned on the bench. |
+| Method | **LoRA SFT**, rank 32 (Tinker's default); attention, MLP (MoE experts included: "MLP layers (including MoE layers)") and unembedding are trained by default; loss `TrainOnWhat.ALL_ASSISTANT_MESSAGES` on whole trajectories | Our data are complete multi-turn trajectories; whole-trajectory training costs one pass per trajectory (≈ 20k tokens each today), while one sample per turn costs ≈ 7× more (1.55M tokens for 209 turns of 10 trajectories, measured with the Qwen3.5 tokenizer). Caveat: when a renderer drops earlier turns' reasoning, the cookbook's `build_supervised_examples` makes one example per trained message, which brings the 7× back; measure on the smoke run. |
+| Renderer | `qwen3_5` for Qwen3.6-35B-A3B; `qwen3_8_xhigh_reasoning` (the HF default) for Qwen3.8-27B; tools via `create_conversation_prefix_with_tools`, tool results as `role="tool"` | The smoke run compares the rendered tokens with what Ollama sends for the same messages before any paid pilot. |
+| Hyper-parameters | `get_lr(model_name, is_lora=True)` (calibrated for Qwen; LoRA ≈ 10× the full fine-tune rate), linear decay, batch 8 trajectories, 2 epochs, sampler checkpoint each epoch with a 30-day TTL, early stop on the held-out loss | Recorded, not tuned on the bench. |
 | Context | 64K (the price tier) | Arc's view never exceeds 64 KiB of messages; trajectories over 60k tokens are filtered out. |
 | Data | `training/build_dataset.py` output: **train split only** | Held-out tasks are never uploaded. Claude-agent transcripts are excluded until the founder clears Anthropic's terms (ROADMAP Authorizations needed). |
 
@@ -77,18 +78,40 @@ the **128 GB Mac is the right place for steps 2–4**.
 - A train-task gain without a held-out gain is rehearsal and counts as failure.
 - Overfitting guard: held-out loss logged per epoch; stop when it rises.
 
+## Billing facts that shape the budget (docs, 2026-10-25)
+
+No free tier and no minimum spend are stated ("Unless we specify otherwise, the Services are paid
+services"); credits only as discretionary grants. Payment by card, optionally prepaid credits
+(non-refundable, expire after a year). **No spending cap is documented**, only `tinker billing usage`
+afterwards, so the budget is enforced on our side: every run prints its token count × price before
+it starts and refuses to start above the remaining authorized budget. Uploaded data are not used by
+Thinking Machines for training ("will not use your Customer Content for model training or
+fine-tuning"); trained models are ours, "including lawful commercial or production purposes"; the
+base weights stay under Qwen's Apache-2.0. Full notes with quotes: [tinker-docs.md](tinker-docs.md).
+
 ## Founder steps (only he can do these)
 
-1. Create a Tinker account at <https://tinker.thinkingmachines.ai/> and add a payment method under
-   Billing (<https://tinker.thinkingmachines.ai/billing/>). Set a spending limit if the console
-   offers one.
-2. Create an API key at <https://tinker.thinkingmachines.ai/keys?new_key=true> and store it in the
-   Earendel `.ops/` Secret Manager entry (formray-ops standard), never in the repository. A session
-   reads it as `TINKER_API_KEY` from there.
-3. Write the budget line in ROADMAP "Authorizations" (proposed: 100 USD for smoke + pilot).
-4. Decide whether transcripts written by Claude agents inside Earendel may be used as training data
-   (check Anthropic's commercial terms on using outputs to train models). Until then they are
-   excluded by code (`training/build_dataset.py`, `not_agent`).
+He is already logged in to Tinker (main session, 2026-10-25).
+
+1. **Billing**: add the payment method under <https://tinker.thinkingmachines.ai/billing/>. Prepaid
+   credits of the authorized amount are the simplest hard cap, since no spending limit is documented.
+2. **API key**, without its value ever passing through a session or the repository: create it at
+   <https://tinker.thinkingmachines.ai/keys?new_key=true>, copy it, then in Terminal:
+
+   ```bash
+   cd ~/Repos/Formray/earendel && mkdir -p .ops && chmod 700 .ops
+   read -s "k?Tinker key: " && printf 'TINKER_API_KEY=%s\n' "$k" > .ops/tinker.env && unset k
+   chmod 600 .ops/tinker.env && git check-ignore .ops/tinker.env
+   ```
+
+   (`read -s` hides what you paste; the last command must print the path, proving git ignores it.)
+   Scripts run as `bash training/with_tinker_key.sh <command>`: it refuses a file that git tracks or
+   that others can read, loads the key into that one process's environment, and never prints it.
+   Delete the line or revoke the key in the console to withdraw access.
+3. **Budget**: the line in ROADMAP "Authorizations" (proposed: 100 USD for smoke + pilot).
+4. **Claude transcripts**: not usable as training data under Anthropic's current terms without
+   Anthropic's written authorization ([anthropic-terms.md](anthropic-terms.md)); they stay excluded
+   by code (`training/build_dataset.py`, `outside_agent`). Asking Anthropic is his call.
 
 ## Sources (fetched 2026-10-25)
 
