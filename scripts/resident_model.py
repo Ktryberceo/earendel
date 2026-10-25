@@ -94,6 +94,32 @@ def warm(model):
     )
 
 
+TOUCH_PROMPT = "What is the capital of France? Answer with one word."
+
+
+def touch(model):
+    """A loaded model is not a ready model: ask for one short, known answer (Hermes Agent's
+    readiness rule; the MLX runners of 2026-10-16 loaded and then failed every generation).
+    Raises RuntimeError with Ollama's reason or what the model wrote instead."""
+    reply = post(
+        {
+            "model": model,
+            "prompt": TOUCH_PROMPT,
+            "stream": False,
+            "think": False,
+            "keep_alive": -1,
+            "options": {"num_ctx": NUM_CTX, "temperature": 0, "num_predict": 16},
+        },
+        timeout=180,
+    )
+    if reply.get("error"):
+        raise RuntimeError(str(reply["error"]))
+    text = (reply.get("response") or "").strip()
+    if "paris" not in text.lower() and "parigi" not in text.lower():
+        raise RuntimeError(f"risposta inattesa {text[:80]!r}" if text else "nessuna risposta")
+    return text
+
+
 def soften(model):
     """Hand the model back to the normal five-minute idle timer.
 
