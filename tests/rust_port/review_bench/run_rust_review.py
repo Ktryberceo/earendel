@@ -134,15 +134,8 @@ def install(evaluation, host, port):
     import developer_tools
     python_generate = v2.ollama_generate
     if host == 'rust':
-        import bridge
         import shim
         shim.rebind(shim.install(['developer_review_v2', 'ollama_tools']))
-        # No cancellation probe for Rust chat_turn: ollama.rs's bridge entry runs in
-        # `pyobj::with_big_stack`'s own thread, where the bridge binary's request id (CURRENT) is
-        # unset, so a `_cancelled` callback goes out without an id and Python's reader drops it:
-        # the call then waits forever (2026-10-25: hung whenever the probe was polled while the
-        # answer was pending). The benchmark never cancels a review; Rust's own timeouts still apply.
-        bridge.cancel_event = lambda: None
         rust_generate, rust_chat = v2.ollama_generate, developer_tools.chat_turn
         assert evaluation.run_review_v2 is v2.run_review_v2 and hasattr(rust_chat, '__wrapped_python__')
         evaluation.ollama_generate = lambda model: rust_generate(model, port=port, chat=rust_chat)
