@@ -62,6 +62,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-25 — A shell removes the refusals, and macOS `/bin/sh` cannot hold a here-document
+  in a sandbox.** Project jobs refused 28 ordinary terminal commands in 32 saved jobs. With
+  `run_command` through sh in the same sandbox (M1.20), Heavy wrote 113 command lines in 4 bench
+  runs, 106 through the shell, with 0 refusals against 18 in the 4 runs without it; no line asked for
+  a program missing from the PATH. Models use it for `2>&1 | tail`, `; echo "exit: $?"`,
+  `printf … | build/app` and here-documents. macOS `/bin/sh` is bash 3.2, which writes
+  here-documents to `/tmp` whatever `TMPDIR` says; with `/tmp` closed every `cat <<'EOF'` failed
+  ("cannot create temp file for here document"). zsh in sh emulation takes the folder from
+  `TMPPREFIX` and accepts `[[ ]]` (dash does not). Also: `ps -o comm=` shows only the name of a
+  program started with `posix_spawnp`, so the leftover sweep now reads `proc_pidpath`. Passes 2/4
+  vs 0/4, one run per arm (suggestive, not proven); see `docs/research/shell-run-command-2026-10/`.
+
 - **2026-10-25 — A chat time limit must count silence, and a cut answer must stay visible.** Two
   native chat turns of 2026-10-24 ended "Questa richiesta è scaduta. Non uso una risposta parziale."
   (`RuntimeDiagnostics/events.jsonl`): `db97388294c1…` (extraction, fixed 45 s from forwarding)

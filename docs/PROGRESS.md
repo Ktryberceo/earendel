@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-25 — M1.20: una shell per Arc nei progetti (Claude, sessione laterale)
+
+- `run_command` passa ogni riga che non è un solo programma ammesso a una shell (zsh in modalità sh) nella stessa sandbox: niente rete, legge solo progetto e cartelle di sistema, scrive solo in `build/`; PATH con i programmi di sempre e 76 strumenti Unix; pbcopy, osascript, open, curl assenti.
+- Test dei confini nella sandbox vera (pipe, scritture e letture fuori, rete, programmi che agiscono sul Mac, processi rimasti); `scripts/check.sh` verde.
+- Bench, Heavy, 4 compiti con e senza shell: comandi rifiutati 0 contro 18, superati 2/4 contro 0/4 (una prova per braccio), turni 233 contro 294, 139,6 contro 157,3 minuti.
+- Trovati durante la misura: `/bin/sh` di macOS scrive gli here-document in `/tmp` (corretto con zsh); il comando registrato nella memoria del progetto si rieseguiva diviso in parole (corretto).
+- Prossimo: provare dalla chat nativa richieste nuove in cui Arc usa la shell.
+
 ## 2026-10-25 — Analisi della migrazione dell'host a Rust (Claude, sessione laterale)
 
 - Scritta `docs/research/rust-migration/README.md`: inventario dei 55 moduli (24.287 righe, solo stdlib), grafo delle dipendenze, crate con licenza e data, parti difficili con riferimenti al codice, stime per modulo, test, rischi, criteri di stabilità, piano in fasi.

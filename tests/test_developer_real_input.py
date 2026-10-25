@@ -339,6 +339,33 @@ class ACorrectionKeepsWhatWasRight(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Tavolo 1: Confermati: Giulia, Paolo', refused['removed'])
         self.assertTrue(result['ok'], result.get('reason'))
 
+    async def test_an_earlier_shell_line_is_replayed_through_the_shell(self):
+        # M1.20: the recorded run can be a shell line; split into words it would be refused.
+        import developer_memory
+
+        class Project(FileWorkspace):
+            memory = developer_memory.render({'run': 'python3 main.py build/in/invitati.csv | head -20',
+                                              'output': 'Tavolo 1: Confermati: Giulia, Paolo'})
+
+            def read_memory(self):
+                return self.memory
+
+            def write_memory(self, text):
+                self.memory = text
+
+            async def run_shell(self, line, cancel_event=None, timeout=120, stdin=None):
+                self.ran.append((['shell', line], stdin))
+                return {'ok': True, 'exit_code': 0, 'stdout': 'Tavolo 1: Confermati: Giulia, Paolo\n', 'stderr': ''}
+        workspace = Project()
+        workspace.files['main.py'] = 'print("v1")\n'
+        chat = Scripted([turn()] * 3)
+        job = ToolLoopJob(workspace, contract(runtime='python', continues=True, request='Aggiungi i bambini.'),
+                          'm', chat=chat, reviewer=None)
+        job.add_inputs([('invitati.csv', b'Nome,Tavolo,Risposta\nGiulia,1,si\n')])
+        await job.run()
+        self.assertEqual(workspace.ran[0][0], ['shell', 'python3 main.py build/in/invitati.csv | head -20'])
+        self.assertIn('Tavolo 1: Confermati: Giulia, Paolo', chat.seen[0][1]['content'])
+
     def test_a_reformat_that_loses_values_is_seen_word_by_word(self):
         # 0.2.19 native round, 2026-10-25: the person asked for "Tavolo 1: 4 confermati" with the names
         # below. Every earlier line changed format, so lines alone said "all removed, as asked"; Arc

@@ -23,6 +23,7 @@ from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EX
                             MACOS_API_EXAMPLE_ID, _read_http_body, _STREAM_PROGRESS,
                             apply_plan_changes, rust_error_summary, generate_review,
                             guard_test_result, TEST_EVIDENCE_NOTE)
+from developer_workspace import COMMAND_TOOLS
 
 # Live view (2026-10-20, founder): the chat shows the actor's reasoning while it streams and
 # every action it takes. The sink is set per generation by the job; chat_turn feeds it.
@@ -81,12 +82,14 @@ TOOLS = [
               {'profile': {'type': 'string', 'enum': list(TOOL_PROFILES)},
                'path': {'type': 'string', 'description': 'Entry file, e.g. main.rs; empty string for the '
                         'workspace default.'}}, ['profile']),
-    _function('run_command', 'Run one installed program listed in <commands>, or your own built program '
-              'build/app (after rust_build), with its arguments and optional standard input, in the '
-              'sandbox: no network, no shell, no pipes; it reads the project and writes only in build/. '
-              'Use it to try your program exactly as the user would, on the examples of the request.',
-              {'command': {'type': 'string', 'description': 'Program and arguments, e.g. '
-                           'build/app --count 3, python3 main.py data.csv, or node server.js'},
+    _function('run_command', 'Run a command line with /bin/sh in the sandbox: pipes, redirects, && and '
+              'VAR=value work. Programs: those in <commands>, common Unix tools (ls, cat, grep, sed, awk, '
+              'find, sort, head, wc, diff, mkdir, cp, mv, rm) and your built program build/app (after '
+              'rust_build). No network; it reads the project and writes only in build/ (change sources with '
+              'write_file or apply_edit). Use it to try your program exactly as the user would, on the '
+              'examples of the request.',
+              {'command': {'type': 'string', 'description': 'Command line, e.g. build/app --count 3, '
+                           'python3 main.py data.csv | head, or ls build'},
                'stdin': {'type': 'string', 'description': 'Text sent to standard input (optional).'}},
               ['command']),
     _function('try_input_variants', 'For a program that reads files people provide, once it works on your sample: '
@@ -135,6 +138,19 @@ TOOLS = [
                           'characters).'}}, ['summary']),
 ]
 
+# The run_command of jobs without the shell (bench/run.py --no-shell): one allowlisted program, no
+# shell, exactly as before 2026-10-24, so runs with and without it stay comparable.
+NO_SHELL_TOOLS = [_function('run_command', 'Run one installed program listed in <commands>, or your own built '
+                            'program build/app (after rust_build), with its arguments and optional standard input, '
+                            'in the sandbox: no network, no shell, no pipes; it reads the project and writes only '
+                            'in build/. Use it to try your program exactly as the user would, on the examples of '
+                            'the request.',
+                            {'command': {'type': 'string', 'description': 'Program and arguments, e.g. '
+                                         'build/app --count 3, python3 main.py data.csv, or node server.js'},
+                             'stdin': {'type': 'string', 'description': 'Text sent to standard input (optional).'}},
+                            ['command'])
+                  if tool['function']['name'] == 'run_command' else tool for tool in TOOLS]
+
 # Exact argument contract per tool: (required, optional).
 TOOL_ARGUMENTS = {
     'list_files': ((), ()),
@@ -181,10 +197,10 @@ real compiler and test output after each step, and fixing what fails.
 </role>
 
 <workspace>
-- Paths are relative to the project workspace. There is no network and no shell.
-  run_check builds and tests the project; run_command runs one installed program from
-  <commands>, or your built program build/app, with arguments and standard input,
-  writing only in build/. Packages cannot be installed, so
+- Paths are relative to the project workspace. There is no network.
+  run_check builds and tests the project; run_command runs a command line with /bin/sh
+  (pipes, redirects) using the programs in <commands>, common Unix tools and your built
+  program build/app, writing only in build/. Packages cannot be installed, so
   code must work with the standard library and the installed programs. Programs and
   tests may call the installed programs as child processes.
 - When the first message lists host_support, it is a prepared read-only module.
@@ -264,6 +280,15 @@ change the source and call finish again. If you believe a reviewer concern is
 mistaken, you may call finish once more with a summary that explains why, using
 the actual source and the original request.
 </finishing>'''
+# The same instruction for jobs without the shell (bench/run.py --no-shell), as before 2026-10-24.
+NO_SHELL_INSTRUCTION = TOOL_INSTRUCTION.replace('''- Paths are relative to the project workspace. There is no network.
+  run_check builds and tests the project; run_command runs a command line with /bin/sh
+  (pipes, redirects) using the programs in <commands>, common Unix tools and your built
+  program build/app, writing only in build/.''', '''- Paths are relative to the project workspace. There is no network and no shell.
+  run_check builds and tests the project; run_command runs one installed program from
+  <commands>, or your built program build/app, with arguments and standard input,
+  writing only in build/.''')
+assert NO_SHELL_INSTRUCTION != TOOL_INSTRUCTION
 
 
 def _excerpt(text, cap):
@@ -356,6 +381,14 @@ def _step_text(name, arguments, result):
 
 
 _ELIDED = re.compile(r'\[\d+ bytes elided\]')
+SHELL_ARGV = ['/bin/sh', '-c']
+# Text only a shell interprets: pipes, redirects, lists, substitutions, globs, comments.
+_SHELL_SYNTAX = re.compile(r'[|&;<>()$`*?\[\]{}~#\n]')
+
+
+def _shown(argv):
+    """A recorded run as the model wrote it: the shell line itself, or the quoted program and arguments."""
+    return argv[2] if argv[:2] == SHELL_ARGV and len(argv) == 3 else shlex.join(argv)
 _FILE_WORDS = re.compile(r'\b(csv|tsv|excel|xlsx?|file|export\w*|esport\w*|log|registro|estratt\w*|tabell\w*|'
                          r'rubrica|misure|dati|data\s*set|dataset)\b', re.I)
 
@@ -552,6 +585,8 @@ class ToolLoopJob(DeveloperJob):
 
     # Spec first (M1.8): the app's job class turns this on (developer_runtime.developer_job_class).
     brief_first = False
+    # run_command through /bin/sh (2026-10-24); bench/run.py --no-shell turns it off to compare.
+    shell = True
     # Acceptance by execution before the review (false accepts 2026-10-19); tests inject the spec.
     acceptance_first = False
     acceptance_generate = None
@@ -702,12 +737,12 @@ class ToolLoopJob(DeveloperJob):
             return
         recorded = developer_memory.parse(self.memory_text).get('run')
         try:
-            argv = shlex.split(recorded or '')
+            argv = self.command_argv(recorded or '')
         except ValueError:
             return
         if not argv or not any(item['path'] in arg for item in self.copied_inputs() for arg in argv[1:]):
             return
-        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(60, self.remaining()))
+        result = await self.run_argv(argv, timeout=min(60, self.remaining()))
         printed = str(result.get('stdout') or '')
         ok = bool(result.get('ok') and printed.strip())
         self.history.append({'phase': 'previous_output', 'ok': ok, 'program': argv[0],
@@ -748,13 +783,13 @@ class ToolLoopJob(DeveloperJob):
             return None
         argv = source['argv']
         stdin = source['stdin'].decode() if isinstance(source.get('stdin'), bytes) else source.get('stdin')
-        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(60, self.remaining()),
-                                                  stdin=stdin.encode() if stdin is not None else None)
+        result = await self.run_argv(argv, timeout=min(60, self.remaining()),
+                                     stdin=stdin.encode() if stdin is not None else None)
         if self.cancel.is_set() or result.get('cancelled'):
             raise asyncio.CancelledError()
         self.note_input_run(argv, stdin)
         root = str(getattr(self.workspace, 'root', '')).rstrip('/') + '/'
-        shown = {'command': shlex.join(argv), 'exit_code': result.get('exit_code'),
+        shown = {'command': _shown(argv), 'exit_code': result.get('exit_code'),
                  'timed_out': bool(result.get('timed_out'))}
         if result.get('stdout'):
             shown['stdout'] = _excerpt(str(result['stdout']).replace(root, ''), 1536)
@@ -800,8 +835,7 @@ class ToolLoopJob(DeveloperJob):
         moved = argv != self._input_run['argv']
         stdin = self._input_run['stdin']
         try:
-            result = await self.workspace.run_command(argv, cancel_event=self.cancel,
-                                                      timeout=min(120, self.remaining()), stdin=stdin)
+            result = await self.run_argv(argv, timeout=min(120, self.remaining()), stdin=stdin)
         finally:
             self.workspace.remove_output(self.CHECK_DIR)
             for item in self.copied_inputs():
@@ -829,7 +863,7 @@ class ToolLoopJob(DeveloperJob):
             return None
         root = str(self.workspace.root).rstrip('/') + '/'
         refusal = {'ok': False, 'verified': False, 'stage': 'real_input', 'reason': reason,
-                   'command': shlex.join(argv) + (' < (the file as stdin)' if stdin is not None else ''),
+                   'command': _shown(argv) + (' < (the file as stdin)' if stdin is not None else ''),
                    'exit_code': result.get('exit_code'), 'timed_out': bool(result.get('timed_out')),
                    'note': REAL_INPUT_NOTE + (' It printed nothing: print the result, or at least what it did '
                                               'and where it wrote it.' if reason == 'no_output' else '')
@@ -936,7 +970,7 @@ class ToolLoopJob(DeveloperJob):
         else:
             parts.append('Start now: inspect what you need, implement the request with tests, '
                          'run the checks, and call finish when it is complete.')
-        return [{'role': 'system', 'content': TOOL_INSTRUCTION},
+        return [{'role': 'system', 'content': TOOL_INSTRUCTION if self.shell else NO_SHELL_INSTRUCTION},
                 {'role': 'user', 'content': '\n\n'.join(parts)}]
 
     def add_exchange(self, pairs):
@@ -1249,16 +1283,38 @@ class ToolLoopJob(DeveloperJob):
             feedback['stderr'] = _failure_focus(stderr)[-1500:]
         return feedback
 
-    async def run_command(self, command, turn, stdin=None):
+    async def run_argv(self, argv, timeout, stdin=None):
+        """A recorded run: ['/bin/sh', '-c', line] goes through the shell, anything else is one program."""
+        if argv[:2] == SHELL_ARGV and len(argv) == 3:
+            return await self.workspace.run_shell(argv[2], cancel_event=self.cancel, timeout=timeout, stdin=stdin)
+        return await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=timeout, stdin=stdin)
+
+    def command_argv(self, command):
+        """The run for a command line: one allowlisted program with plain arguments keeps the direct
+        path (python -I, argument checks); with the shell on, anything else is a shell line, including
+        what shlex cannot split (a here-document with an apostrophe). ValueError when neither fits."""
         try:
             argv = shlex.split(command)
+        except ValueError:
+            argv = None
+        if self.shell and command.strip() and (argv is None or argv[0] not in COMMAND_TOOLS and argv[0] != 'build/app'
+                                               or _SHELL_SYNTAX.search(command)):
+            return [*SHELL_ARGV, command]
+        if argv is None:
+            raise ValueError('invalid_command')
+        return argv
+
+    async def run_command(self, command, turn, stdin=None):
+        try:
+            argv = self.command_argv(command)
         except ValueError:
             return {'ok': False, 'reason': 'invalid_command'}
         if stdin is not None and not isinstance(stdin, str):
             return {'ok': False, 'reason': 'invalid_command_input'}
-        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(120, self.remaining()),
-                                                  stdin=stdin.encode() if stdin is not None else None)
-        self.history.append({'step': turn, 'phase': 'command', 'program': argv[0] if argv else '',
+        result = await self.run_argv(argv, timeout=min(120, self.remaining()),
+                                     stdin=stdin.encode() if stdin is not None else None)
+        self.history.append({'step': turn, 'phase': 'command', 'program': 'sh' if argv[:2] == SHELL_ARGV else
+                             argv[0] if argv else '',
                              **{key: value for key, value in result.items() if key not in ('artifacts', 'stdout', 'stderr')}})
         if self.cancel.is_set() or result.get('cancelled'):
             raise asyncio.CancelledError()
@@ -1274,6 +1330,10 @@ class ToolLoopJob(DeveloperJob):
         note = self.stray_note()
         if note:
             feedback['host_note'] = note
+        elif (argv[:2] == SHELL_ARGV and result.get('reason') != 'command_not_allowed'
+              and 'operation not permitted' in str(result.get('stderr') or '').lower()):
+            feedback['host_note'] = ('The sandbox refused that: commands read the project, write only in build/ '
+                                     'and have no network. Change sources with write_file or apply_edit.')
         for key in ('reason', 'commands'):
             if result.get(key):
                 feedback[key] = result[key]
@@ -1613,7 +1673,7 @@ class ToolLoopJob(DeveloperJob):
         try:
             previous = developer_memory.parse(self.workspace.read_memory()) if self.contract.get('continues') else {}
             fields = {'note': self._memory_note, 'summary': self._finish_summary,
-                      'run': shlex.join(self._input_run['argv']) if self._input_run else None,
+                      'run': _shown(self._input_run['argv']) if self._input_run else None,
                       'output': self._input_output,
                       'review': (self.review_report or {}).get('summary')}
             fields = {key: value or previous.get(key) for key, value in fields.items()}
@@ -1667,7 +1727,7 @@ class ToolLoopJob(DeveloperJob):
             self.messages = self.opening()
             thinks = await thinking_supported(self.model)
             generator = lambda model, messages, timeout: self.chat(
-                model, messages, TOOLS, timeout=timeout,
+                model, messages, TOOLS if self.shell else NO_SHELL_TOOLS, timeout=timeout,
                 think=ACTOR_THINK and not self._act_now and thinks,
                 num_predict=ACTOR_OUTPUT_TOKENS, num_ctx=ACTOR_NUM_CTX, model_sampling=True,
                 think_budget=ACTOR_THINK_BUDGET_BYTES)

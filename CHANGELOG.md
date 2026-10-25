@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Arc can use a terminal inside its projects (M1.20)
+
+- Inside a project Arc can now run ordinary terminal command lines (`ls`, `cat`, `grep`, pipes,
+  `2>&1 | tail`, here-documents) instead of being refused and losing a step each time. They run
+  in the same closed box as before: no network, nothing outside the project readable, writes only
+  in the project's `build/` folder, and no access to the clipboard, notifications or other apps.
+
 ### Startup and long chat answers
 
 - Startup no longer stops with "Arc Light non risulta pronto" when another program using Ollama

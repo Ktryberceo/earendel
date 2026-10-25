@@ -79,10 +79,11 @@ class Scripted:
     """Returns scripted turns and records the exact messages each turn received."""
 
     def __init__(self, turns):
-        self.turns, self.seen, self.options = list(turns), [], []
+        self.turns, self.seen, self.options, self.tools = list(turns), [], [], []
 
     async def __call__(self, model, messages, tools_, timeout, **options):
         self.seen.append(json.loads(json.dumps(messages)))
+        self.tools.append(tools_)
         self.options.append(options)
         reply = self.turns.pop(0) if self.turns else turn()  # out of script: a turn without calls
         return (reply(messages) if callable(reply) else reply), {'eval_count': 1}
@@ -707,10 +708,63 @@ class SandboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('ffprobe version', version['stdout'])
             self.assertEqual(outside['reason'], 'command_path_outside_project')
             self.assertEqual(shell['reason'], 'command_not_allowed')
-            self.assertEqual(quoting['reason'], 'invalid_command')
+            # A line shlex cannot split goes to the shell, which reports the syntax error itself.
+            self.assertFalse(quoting['ok'])
+            self.assertIn('unmatched', quoting['stderr'])
             stub = tool_results(chat.seen[5])[-1]
             self.assertEqual((stub['ok'], stub['reason']), (False, 'package_mirror_unavailable'))
             self.assertIn('command', [row['phase'] for row in job.history])
+
+    async def test_shell_commands_through_the_tool_loop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('data.txt', 'alpha\nbeta\ngamma\n')
+            chat = Scripted([
+                turn(call('run_command', command='cat data.txt | grep a | wc -l')),
+                turn(call('run_command', command='mkdir -p build/x && ls data.txt > build/x/list.txt && cat build/x/list.txt')),
+                turn(call('run_command', command='pbcopy < data.txt')),
+                turn(call('run_command', command="sed -i '' s/beta/BETA/ data.txt")),
+                turn(call('run_command', command='python3 -c "print(1+1)"')),
+            ] + [turn()] * 3)
+            job = ToolLoopJob(workspace, contract(runtime='python'), 'm', chat=chat, reviewer=None)
+            await job.run()
+            piped, made, clipboard, edit, plain = (tool_results(chat.seen[i])[-1] for i in range(1, 6))
+            self.assertEqual((piped['ok'], piped['stdout'].strip()), (True, '3'), piped)
+            self.assertEqual(made['stdout'].strip(), 'data.txt', made)
+            self.assertEqual(clipboard['reason'], 'command_not_allowed')
+            self.assertIn('grep', clipboard['commands'])
+            self.assertFalse(edit['ok'])
+            self.assertIn('write_file', edit['host_note'])
+            self.assertEqual(workspace.read_file('data.txt'), 'alpha\nbeta\ngamma\n')
+            self.assertEqual(plain['stdout'].strip(), '2', plain)
+            description = next(t for t in chat.tools[0] if t['function']['name'] == 'run_command')['function']
+            self.assertIn('/bin/sh', description['description'])
+            self.assertNotIn('no shell', chat.seen[0][0]['content'])
+            self.assertEqual([row['program'] for row in job.history if row.get('phase') == 'command'][:3],
+                             ['sh', 'sh', 'sh'])
+
+    async def test_without_shell_the_job_is_unchanged(self):
+        # bench/run.py --no-shell: the job exactly as before, for the with/without measurement.
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Workspace(Path(directory) / 'project')
+            workspace.write_file('data.txt', 'alpha\n')
+            chat = Scripted([turn(call('run_command', command='cat data.txt | wc -l'))] + [turn()] * 3)
+            job = type('NoShell', (ToolLoopJob,), {'shell': False})(
+                workspace, contract(runtime='python'), 'm', chat=chat, reviewer=None)
+            await job.run()
+            self.assertEqual(tool_results(chat.seen[1])[-1]['reason'], 'command_not_allowed')
+            self.assertEqual(job.command_argv('ls build'), ['ls', 'build'])
+            with self.assertRaises(ValueError):
+                job.command_argv('python3 "unterminated')
+            description = next(t for t in chat.tools[0] if t['function']['name'] == 'run_command')['function']
+            self.assertIn('no shell', description['description'])
+            self.assertIn('no shell', chat.seen[0][0]['content'])
+
+    def test_shell_wording_is_generic_and_short(self):
+        description = next(t for t in tools.TOOLS if t['function']['name'] == 'run_command')['function']['description']
+        self.assertLess(len(description), 600)
+        for word in ('csv', 'kohonen', 'invitati', 'guest'):
+            self.assertNotIn(word, description.lower())
 
 
 if __name__ == '__main__':
