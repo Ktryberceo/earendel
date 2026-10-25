@@ -128,21 +128,21 @@ One review by hand (e.g. to repeat a disputed item):
       --host rust --model qwen3.6:35b-coding --reviewer v2 --output output/rust-migration/review-bench/qwen3.6_35b-coding \
       --repeat 3 --only output/ear-104/review-v2-runs/u04-tools-heavy/project
 
-## Known limitation of the Rust host path (test tooling)
+## Rust host path: callbacks from big-stack threads (fixed)
 
-`ollama.rs`'s bridge entry runs in `pyobj::with_big_stack`'s own thread, where the bridge binary's
-request id (`CURRENT`, `host/crates/bridge/src/main.rs`) is unset: an rpc callback from Rust
-`chat_turn` goes out without an id and `tests/rust_port/bridge.py` drops it, so the call waits
-forever. It hit the `_cancelled` probe whenever Rust polled it while an answer was pending (the
-first fake proof hung 4.5 h). The harness passes no cancel probe on the Rust host
-(`bridge.cancel_event = lambda: None`): the benchmark never cancels a review and Rust's own
-timeouts still apply. The bridge bug is reported to the lead; once fixed, the workaround can go.
-`compare_review.py` runs each repeat under a watchdog (`REVIEW_BENCH_WATCHDOG_S`, 900 s) that
-dumps every thread's stack and exits.
+`ollama.rs`'s bridge entry runs in `pyobj::with_big_stack`'s own thread. Before 510aac53 the bridge
+request id did not reach that thread: an rpc callback from Rust `chat_turn` (the shim's `_cancelled`
+probe, polled while an answer is pending) went out without an id, `tests/rust_port/bridge.py`
+dropped it, and the call waited forever (the first fake proof hung 4.5 h). 510aac53 (in
+rust/migration, merged here) carries the id; the harness keeps the cancel probe, so it measures
+the real path. `tests/rust_port/review_bench/callback_regression.py` holds it: the fake waits
+0.3 s before every streamed frame, so Rust polls the cancel probe and calls the progress observer
+mid-stream; Python and Rust `run_review_v2` must finish and match. `compare_review.py` runs each
+repeat under a watchdog (`REVIEW_BENCH_WATCHDOG_S`, 900 s) that dumps every thread's stack and exits.
 
 ## Results
 
-### Fake Ollama (no GPU), 2026-10-26, commit 72363cf6
+### Fake Ollama (no GPU), 2026-10-26, commit 97fc1cb6 (rust/migration c7c2c82e merged, cancel probe on)
 
     HOME=<scratch>/home EARENDEL_CORE_BRIDGE=<target>/release/earendel-core-bridge PYTHONDONTWRITEBYTECODE=1 \
       <earendel>/output/dist-0.2.23/Earendel.app/Contents/Resources/python/bin/python3 -B \
@@ -159,6 +159,14 @@ Errors drawn: `review_invalid_answer`, `review_output_limit`, `local_model_faile
 step (v2): extract 66, trace 91, difference search 173, judge 62. On the Rust host every review
 went through Rust `run_review_v2` and Rust `chat_turn` (shim call counts, checked by the harness).
 `analyze.py` on the merged fake verdicts: no consistent flip, `p = 1.0`, pass.
+
+Callback regression (3 items, 0.3 s per frame):
+
+| Bridge | Interpreter | Result |
+|---|---|---|
+| before the fix (`d2390a05`) | 3.12.14 | **fails**: hang detected after 60 s |
+| with 510aac53 | 3.12.14 | passes: 15 requests, 852 cancel-probe polls, 35 observer calls mid-stream, 0 differences |
+| with 510aac53 | 3.15.1 | passes: 15 requests, 837 cancel-probe polls, 35 observer calls, 0 differences |
 
 ### GPU (Heavy)
 

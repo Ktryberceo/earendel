@@ -19,6 +19,7 @@ import argparse
 import asyncio
 import faulthandler
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -55,8 +56,10 @@ async def review(evaluation, v2, tools, item, port, chat, calls):
                                  checks, thinking=True), LIMIT_S)
         except (ValueError, TimeoutError) as error:
             if isinstance(error, TimeoutError) and not str(error):
+                # The stuck bridge worker would keep asyncio.run from returning: exit hard.
+                print(f'FAIL: {item["project"]}: no answer in {LIMIT_S} s (hang)', flush=True)
                 faulthandler.dump_traceback(all_threads=True)
-                raise SystemExit(f'{item["project"]}: no answer in {LIMIT_S} s (hang)')
+                os._exit(1)
             return {'raised': [type(error).__name__, str(error)]}
     finally:
         tools._STREAM_PROGRESS.reset(token)
@@ -78,11 +81,14 @@ def run(items, server, log):
 
 
 def main():
+    global LIMIT_S
     parser = argparse.ArgumentParser()
     parser.add_argument('--items', type=int, default=3)
     parser.add_argument('--delay', type=float, default=0.3)
     parser.add_argument('--scratch', type=Path, required=True)
+    parser.add_argument('--limit', type=float, default=LIMIT_S, help='seconds per review before it counts as a hang')
     args = parser.parse_args()
+    LIMIT_S = args.limit
     args.scratch.mkdir(parents=True, exist_ok=True)
     print(f'python {sys.version.split()[0]} ({sys.executable})', flush=True)
     labels = json.loads((ROOT / 'tests/review-benchmark/labels.json').read_text())['items'][:args.items]
