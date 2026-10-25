@@ -9,6 +9,7 @@ pub fn bridge(module: &str, function: &str, p: &Value, state: &Value) -> Result<
         "calculator" => crate::calculator::bridge(function, p, state),
         "file_contract" => crate::file_contract::bridge(function, p, state),
         "frontend_prototype" => crate::frontend_prototype::bridge(function, p, state),
+        "reasoning" => crate::reasoning::bridge(function, p, state),
         "rea_intent" => crate::rea_intent::bridge(function, p, state),
         "developer_context" => crate::developer_context::bridge(function, p, state),
         "developer_python_diagnostics" => crate::developer_python_diagnostics::bridge(function, p, state),

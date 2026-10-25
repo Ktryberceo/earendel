@@ -16,6 +16,7 @@ use pycompat::pyre;
 use pycompat::re::Re;
 use pycompat::text::{head, len, rstrip, strip};
 use serde_json::{json, Map, Value};
+use crate::file_contract::err_raise;
 
 pub const EXTRACTION: &str = "extraction";
 pub const ANALYSIS: &str = "analysis";
@@ -263,36 +264,51 @@ pub fn has_files(body: &Value) -> bool {
 }
 
 /// `_ensure_system`.
-pub fn ensure_system(body: &mut Value, text: &str) {
+/// `Err` is the `AttributeError` Python raises when a non-dict message is reached in the second loop.
+pub fn ensure_system(body: &mut Value, text: &str) -> Result<(), String> {
     let probe = head(text, 28).to_string();
     let messages = match body.get_mut("messages").and_then(Value::as_array_mut) {
         Some(m) => m,
-        None => return,
+        None => return Ok(()),
     };
     for message in messages.iter() {
         if message.is_object() {
             let content = get(message, "content");
             let content = if truthy(content) { py::py_str(content) } else { String::new() };
             if content.contains(&probe) {
-                return;
+                return Ok(());
             }
         }
     }
     for message in messages.iter_mut() {
         if !message.is_object() {
-            continue;
+            return Err(format!("AttributeError: '{}' object has no attribute 'get'", py_type(message)));
         }
         if get(message, "role").as_str() == Some("system") {
             if let Some(content) = get(message, "content").as_str().map(str::to_string) {
                 if content.contains(MARKER) || content.contains(UNVERIFIED_MARK) {
-                    return;
+                    return Ok(());
                 }
                 message["content"] = Value::String(format!("{}\n{}", rstrip(&content), text));
-                return;
+                return Ok(());
             }
         }
     }
     messages.insert(0, json!({"role": "system", "content": text}));
+    Ok(())
+}
+
+/// Python's type name of a JSON value, for error messages.
+fn py_type(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::Number(n) if n.is_f64() || n.to_string().contains(['.', 'e', 'E']) => "float",
+        Value::Number(_) => "int",
+        Value::String(_) => "str",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
 }
 
 fn merge_features(body: &mut Value, base: Value) {
@@ -317,9 +333,11 @@ fn decide(body: &Value, routes: &Routes) -> (Decision, Option<Value>, Option<Val
 }
 
 /// Set thinking on this request and name a verified value when there is one.
-pub fn apply_request(body: &mut Value, routes: &Routes) -> Decision {
+///
+/// `Err` carries a Python exception from the file contract (`Type: message`), as in Python.
+pub fn apply_request(body: &mut Value, routes: &Routes) -> Result<Decision, String> {
     if !body.is_object() {
-        return choose("", false, false, routes);
+        return Ok(choose("", false, false, routes));
     }
     let (decision, developer, contract) = decide(body, routes);
     if !get(body, "options").is_object() {
@@ -340,15 +358,16 @@ pub fn apply_request(body: &mut Value, routes: &Routes) -> Decision {
         } else {
             developer_instruction(developer)
         };
-        ensure_system(body, &text);
+        ensure_system(body, &text)?;
     } else if let Some(contract) = contract.as_ref() {
         if truthy(get(contract, "skill_id")) {
-            restrict_text_export(body, contract);
+            restrict_text_export(body, contract)?;
         }
         body["tool_ids"] = json!(["write_file"]);
         let base = get(body, "features").clone();
         merge_features(body, if truthy(&base) { base } else { json!({}) });
-        ensure_system(body, &file_instruction(contract));
+        let instruction = file_instruction(contract)?;
+        ensure_system(body, &instruction)?;
     }
     if decision.kind == CALCULATION {
         // Exact local arithmetic needs neither search-query generation nor tools.
@@ -360,11 +379,11 @@ pub fn apply_request(body: &mut Value, routes: &Routes) -> Decision {
         body["tool_ids"] = json!([]);
     }
     if !decision.verified.is_empty() {
-        ensure_system(body, &format!("{MARKER} {}. Scrivi soltanto quel valore, senza ricalcolarlo.", decision.verified));
+        ensure_system(body, &format!("{MARKER} {}. Scrivi soltanto quel valore, senza ricalcolarlo.", decision.verified))?;
     } else if decision.kind == CALCULATION {
-        ensure_system(body, &format!("{UNVERIFIED_MARK} {UNVERIFIED}"));
+        ensure_system(body, &format!("{UNVERIFIED_MARK} {UNVERIFIED}"))?;
     }
-    decision
+    Ok(decision)
 }
 
 /// A fast reply is not accepted unless the calculator verified that number.
@@ -522,4 +541,53 @@ pub fn attach_decision(turn: &mut Value, body: &Value, now: f64, routes: &Routes
     turn["notice"] = json!("");
     turn["settled"] = json!(false);
     decision
+}
+
+fn routes_of(p: &Value) -> Routes {
+    Routes::from_value(&p["_routes"])
+}
+
+fn f(p: &Value, name: &str) -> f64 {
+    p[name].as_f64().unwrap_or(0.0)
+}
+
+fn s<'a>(p: &'a Value, name: &str) -> &'a str {
+    p[name].as_str().unwrap_or("")
+}
+
+pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
+    Ok(match function {
+        "choose" => choose(s(p, "text"), truthy(&p["has_files"]), truthy(&p["routed"]), &routes_of(p)).to_value(),
+        "_text_of" => json!(text_of(&p["content"])),
+        "latest_user_text" => json!(latest_user_text(&p["body"])),
+        "has_files" => json!(has_files(&p["body"])),
+        "_ensure_system" => {
+            let mut body = p["body"].clone();
+            match ensure_system(&mut body, s(p, "text")) {
+                Ok(()) => json!({"result": null, "body": body}),
+                Err(e) => err_raise(&e),
+            }
+        }
+        "apply_request" => {
+            let mut body = p["body"].clone();
+            match apply_request(&mut body, &routes_of(p)) {
+                Ok(decision) => json!({"result": decision.to_value(), "body": body}),
+                Err(e) => err_raise(&e),
+            }
+        }
+        "model_answer_passes" => json!(model_answer_passes(s(p, "user_text"), s(p, "answer"), truthy(&p["has_files"]), &routes_of(p))),
+        "extend" => {
+            let mut turn = p["turn"].clone();
+            extend(&mut turn, s(p, "prose"), f(p, "now"));
+            json!({"result": null, "turn": turn})
+        }
+        "expired" => expired(&p["turn"], s(p, "prose"), f(p, "now")),
+        "resolution" => resolution(&p["turn"], s(p, "prose"), truthy(&p["finished"]), f(p, "now")),
+        "attach_decision" => {
+            let mut turn = p["turn"].clone();
+            let decision = attach_decision(&mut turn, &p["body"], f(p, "now"), &routes_of(p));
+            json!({"result": decision.to_value(), "turn": turn})
+        }
+        _ => return Err(format!("reasoning.{function} is not ported")),
+    })
 }

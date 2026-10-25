@@ -499,7 +499,7 @@ fn routes(p: &Value) -> Routes {
     Routes::from_value(&p["_routes"])
 }
 
-fn err_raise(e: &str) -> Value {
+pub fn err_raise(e: &str) -> Value {
     match e.split_once(": ") {
         Some((kind @ ("KeyError" | "TypeError" | "AttributeError" | "UnicodeEncodeError"), msg)) => raise(kind, msg),
         _ => raise("ValueError", e),
