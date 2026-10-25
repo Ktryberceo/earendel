@@ -74,6 +74,24 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   copy, an open code fence closed) under an explicit "Risposta incompleta". The poller also returned
   blind when the limit passed during its sleep; it now reads once more. Tests replay both turns
   (`tests/test_reasoning.py`). Not yet seen in the native app.
+- **2026-10-25 — The shipped app has no bytecode, so every Python start compiles the host.**
+  python-build-standalone "install_only_stripped" ships no `__pycache__`, and every launch path sets
+  `-B` or `PYTHONDONTWRITEBYTECODE=1`, so each start of `task_loop.py` compiles ≈ 24,000 host lines
+  plus the stdlib it imports: 0.47–0.56 s of CPU, 1.4–1.8 s wall on a loaded Mac. With a bytecode
+  cache the same start costs 0.06–0.07 s of CPU (measured with `-X pycache_prefix`, 0.2.19
+  interpreter). Shipping `unchecked-hash` `.pyc` files fixes it without a language change.
+  Evidence: `docs/research/rust-migration/README.md` §5.
+- **2026-10-25 — Seven host modules also run inside Open WebUI.** `pin-chat-models.py` builds the
+  context-budget filter and the file tool by concatenating `developer_intent`, `rea_intent`,
+  `frontend_prototype`, `file_contract`, `calculator`, `reasoning` and `context_budget` with their
+  `import` lines stripped by string matching (`budget_source`, `file_tool_source`). A change to one of
+  them changes code in Open WebUI's interpreter too, and a new `from x import` line in them can
+  break the filter's build. Any port to another language must keep these copies or replace the
+  plug-ins (rust-migration §3.2).
+- **2026-10-25 — A Rust listener sets `SO_REUSEADDR`; a Python socket does not.** Measured:
+  `std::net::TcpListener` reports 4, Python's `socket` 0. The test-port lease is safe only because
+  wildcard binds are made without it (2026-10-20 below); a port to Rust (`std`, `tokio`) would
+  silently expose leased ports to the LAN. Use `socket2` and set options explicitly.
 
 - **2026-10-24 — Project memory belongs to the host, not to the reader of requirements.** M1.16 keeps
   `.earendel/ARC.md` per project. Following the M1.17 Claude Code habits research (memory a local model
@@ -438,6 +456,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `Workspace.copy_app_to` copies the sealed bundle to the Desktop under a free name.
 
 ## Process
+
+- **2026-10-25 — Timing-bound tests fail on a saturated Mac.** At load average 300–500 (other
+  projects' simulators and builds, a bench, three `check.sh` runs) `test_developer_api`'s
+  `test_startup_and_total_lifetime_are_bounded` ended `api_startup_timeout`: it patches the API
+  lifetime to 0.5 s and a sandboxed Node start took longer. Alone it passed 12/12. Before blaming a
+  change for a red `check.sh`, read `uptime` and rerun the failing module alone.
 
 - **2026-10-24 — A cleanup brief must name only paths this project created.** The disk-cleanup brief
   listed "scratchpads under /private/tmp/claude-501 older than today" as Earendel's disposables;
