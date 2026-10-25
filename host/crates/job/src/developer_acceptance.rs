@@ -1,8 +1,456 @@
-//! Port of `developer_acceptance` (not started).
+//! Port of `developer_acceptance`: acceptance by execution, before the static review (false
+//! accepts, Medium baseline 2026-10-19).
+//!
+//! Four delivered programs passed the host checks and reviewer v2 and failed their hidden verifier.
+//! None was ever run the way its user would run it: the only executed evidence was tests the model
+//! wrote itself. This step runs the delivered program, independently of the model that wrote it.
+//!
+//! 1. spec (one structured call on the reviewer's model, reading only the request, never the code):
+//!    is this a command-line program; how a person runs it; every example the request states with
+//!    its exact output; and a small independent Python oracle written from the request alone, with
+//!    cases that exercise the stated rules (boundaries, limits, empty and larger inputs).
+//! 2. examples: the host runs the program on each stated example and compares stdout and exit code.
+//!    A mismatch with the request's own example is always a failure.
+//! 3. oracle: it runs jailed (no network, writes only in its own folder). It counts only if it
+//!    reproduces every stated example exactly; otherwise it is discarded. The host then runs the
+//!    program on the oracle's cases and reports disagreements. An oracle is a second reading, not
+//!    proof: its disagreements block a finish at most once per source; if the source is unchanged
+//!    on the next finish they go to the reviewer as information instead.
+//!
+//! Nothing here is task-specific; a request that is not a command-line program skips the step, and
+//! a failed spec call never blocks a job.
+//!
+//! Programs run only through the injected [`Workspace`]: the project's for the delivered program,
+//! a fresh one from [`WorkspaceFactory`] for the oracle (Python: `Workspace(root / 'oracle')`),
+//! so the oracle is jailed by `Workspace.run_command` exactly as in Python.
 
-use serde_json::Value;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-pub fn bridge(function: &str, params: &Value, state: &Value) -> Result<Value, String> {
-    let _ = (params, state);
-    Err(format!("developer_acceptance.{function} is not ported"))
+use earendel_core::developer_context::pyobj;
+use earendel_core::py::truthy;
+use earendel_core::rpc::PyObject;
+use pycompat::text;
+use serde_json::{json, Map, Value};
+
+use crate::developer_review_v2::{handle, pyv, Fut, PyFail};
+
+pub const MAX_EXAMPLES: usize = 12;
+pub const MAX_CASES: usize = 30;
+pub const MAX_INPUT_CHARS: usize = 64 * 1024;
+pub const MAX_ORACLE_CHARS: usize = 24 * 1024;
+pub const SPEC_LIMIT_S: i64 = 600;
+
+pub const SPEC_INSTRUCTION: &str = include_str!("../texts/acceptance_spec_instruction.txt");
+/// Trusted runner executed in the oracle's jail: it imports the untrusted oracle module and
+/// records its answers as data. A crash of the oracle is recorded, never trusted.
+/// run_command starts python with -I, so the oracle is loaded by path, not from sys.path.
+pub const RUNNER: &str = include_str!("../texts/acceptance_runner.py.txt");
+
+pub fn spec_schema() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    CELL.get_or_init(|| serde_json::from_str(include_str!("../texts/acceptance_spec_schema.json")).expect("embedded schema"))
+}
+
+/// `Workspace.run_command`'s keyword arguments as the callers here pass them.
+#[derive(Debug, Clone, Default)]
+pub struct RunOptions {
+    /// `cancel_event=` (passed by run_program, also when None).
+    pub cancel_event: Option<Value>,
+    pub timeout: Value,
+    /// `stdin=` bytes (run_program).
+    pub stdin: Option<Vec<u8>>,
+}
+
+/// The workspace methods acceptance uses.
+pub trait Workspace {
+    fn write_file<'a>(&'a self, path: &'a str, text: Value) -> Fut<'a, Result<Value, PyFail>>;
+    fn run_command<'a>(&'a self, argv: Vec<Value>, options: RunOptions) -> Fut<'a, Result<Value, PyFail>>;
+}
+
+/// `Workspace(root)`.
+pub trait WorkspaceFactory {
+    fn open<'a>(&'a self, root: &'a Path) -> Fut<'a, Result<Box<dyn Workspace + 'a>, PyFail>>;
+}
+
+/// Lines without trailing whitespace, no trailing blank lines (what a person would compare).
+pub fn normalize(value: &Value) -> String {
+    let text = pyv::fstr(value).replace("\r\n", "\n");
+    let lines: Vec<&str> = text.split('\n').map(text::rstrip).collect();
+    lines.join("\n").trim_end_matches('\n').to_string()
+}
+
+/// The person's command line in the workspace: {program} is the built executable.
+pub fn program_argv(spec: &Value, args: &Value) -> Result<Vec<Value>, PyFail> {
+    let mut command: Vec<Value> = pyv::iter(pyv::idx(spec, "command")?)?
+        .into_iter()
+        .map(|part| if part == "{program}" { json!("build/app") } else { part })
+        .collect();
+    command.extend(pyv::iter(args)?);
+    Ok(command)
+}
+
+/// `tempfile.mkdtemp(prefix=prefix)`: a new 0700 directory in the default temporary directory.
+fn mkdtemp(prefix: &str) -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let base = ["TMPDIR", "TEMP", "TMP"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .find(|p| p.is_dir())
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    let base = std::path::absolute(&base)?;
+    const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
+    for _ in 0..10_000 {
+        let mut random = [0u8; 8];
+        io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut random)?;
+        let name: String = random.iter().map(|b| LETTERS[*b as usize % LETTERS.len()] as char).collect();
+        let path = base.join(format!("{prefix}{name}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "No usable temporary directory name found"))
+}
+
+fn os_error(error: io::Error) -> PyFail {
+    PyFail::raise("OSError", error.to_string())
+}
+
+/// What `try: ... except (OSError, ValueError): return None` lets through.
+fn caught(error: &PyFail) -> bool {
+    error.is("OSError") || error.is("ValueError")
+}
+
+async fn oracle_attempt(spec: &Value, timeout: &Value, factory: &dyn WorkspaceFactory, root: &Path) -> Result<Value, PyFail> {
+    let folder = root.join("oracle");
+    let workspace = factory.open(&folder).await?;
+    workspace.write_file("oracle.py", pyv::idx(spec, "oracle")?.clone()).await?;
+    workspace.write_file("runner.py", json!(RUNNER)).await?;
+    let mut pending = Vec::new();
+    for e in pyv::iter(pyv::idx(spec, "examples")?)? {
+        pending.push(json!({"args": pyv::idx(&e, "args")?, "stdin": pyv::idx(&e, "stdin")?}));
+    }
+    workspace.write_file("examples.json", json!(pycompat::json::dumps(&Value::Array(pending)))).await?;
+    let options = RunOptions { cancel_event: None, timeout: timeout.clone(), stdin: None };
+    let result = workspace.run_command(vec![json!("python3"), json!("runner.py")], options).await?;
+    // `workspace.root` is Path(root).absolute().resolve().
+    let report = std::fs::canonicalize(&folder).map_err(os_error)?.join("build").join("oracle.json");
+    let is_file = std::fs::metadata(&report).map(|m| m.is_file()).unwrap_or(false);
+    let is_link = std::fs::symlink_metadata(&report).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+    if !truthy(pyv::get_or_null(&result, "ok")?) || !is_file || is_link {
+        return Ok(Value::Null);
+    }
+    let bytes = std::fs::read(&report).map_err(os_error)?;
+    let text = String::from_utf8(bytes).map_err(|_| PyFail::raise("UnicodeDecodeError", "invalid utf-8"))?;
+    // read_text() translates newlines.
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let value = pyobj::loads(&json!(text), &pyobj::Loads::default())?;
+    Ok(if truthy(pyv::get_or_null(&value, "error")?) { Value::Null } else { value })
+}
+
+/// (example answers, cases) from the oracle, run in its own sandbox folder; None if it fails.
+pub async fn run_oracle(spec: &Value, timeout: &Value, factory: &dyn WorkspaceFactory) -> Result<Value, PyFail> {
+    let root = mkdtemp("earendel-oracle-").map_err(os_error)?;
+    let result = oracle_attempt(spec, timeout, factory, &root).await;
+    let _ = std::fs::remove_dir_all(&root);
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) if caught(&error) => Ok(Value::Null),
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn run_program(workspace: &dyn Workspace, spec: &Value, args: &Value, stdin: &Value, cancel_event: &Value, timeout: &Value) -> Result<Value, PyFail> {
+    let options = RunOptions {
+        cancel_event: Some(cancel_event.clone()),
+        timeout: timeout.clone(),
+        stdin: Some(pyv::fstr(stdin).into_bytes()),
+    };
+    workspace.run_command(program_argv(spec, args)?, options).await
+}
+
+fn shown(args: &Value, stdin: &Value) -> Result<String, PyFail> {
+    let line = if truthy(args) {
+        let mut parts = Vec::new();
+        for (i, a) in pyv::iter(args)?.iter().enumerate() {
+            parts.push(
+                a.as_str()
+                    .ok_or_else(|| PyFail::raise("TypeError", format!("sequence item {i}: expected str instance, {} found", pyv::type_name(a))))?
+                    .to_string(),
+            );
+        }
+        parts.join(" ")
+    } else {
+        "(no arguments)".to_string()
+    };
+    let data = match stdin.as_str() {
+        Some(s) if text::len(s) <= 120 => s.to_string(),
+        Some(s) => text::head(s, 117).to_string() + "...",
+        None => return Err(PyFail::raise("TypeError", format!("object of type '{}' has no len()", pyv::type_name(stdin)))),
+    };
+    let input = if truthy(stdin) { format!(" with input {}", pyv::repr_str(&data)) } else { String::new() };
+    Ok(format!("`{line}`{input}"))
+}
+
+fn cut(value: &Value, limit: usize) -> String {
+    let text = normalize(value);
+    let n = text::len(&text);
+    if n <= limit {
+        text
+    } else {
+        format!("{}... ({n} characters)", text::head(&text, limit))
+    }
+}
+
+fn stdout_of(result: &Value) -> Result<Value, PyFail> {
+    Ok(pyv::get(result, "stdout")?.cloned().unwrap_or_else(|| json!("")))
+}
+
+fn differs(result: &Value, expected: &Value) -> Result<bool, PyFail> {
+    Ok(normalize(&stdout_of(result)?) != normalize(pyv::idx(expected, "stdout")?)
+        || !pyv::eq(pyv::get_or_null(result, "exit_code")?, pyv::idx(expected, "exit_code")?))
+}
+
+/// Run the program on the request's examples and on the oracle's cases.
+///
+/// Returns {'examples': [failures], 'disagreements': [...], 'oracle': 'used'|'unvalidated'|'rejected'|'absent',
+/// 'ran': n}, plus 'unvalidated': [...] when no stated example validated the oracle. Each failure states the command, what the program printed and what was expected.
+pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value, factory: &dyn WorkspaceFactory) -> Result<Value, PyFail> {
+    let mut examples_failed: Vec<Value> = Vec::new();
+    let mut ran = 0usize;
+    let report = |examples: &[Value], disagreements: &[Value], oracle: &str, ran: usize, unvalidated: Option<&[Value]>| {
+        let mut out = Map::new();
+        out.insert("examples".into(), Value::Array(examples.to_vec()));
+        out.insert("disagreements".into(), Value::Array(disagreements.to_vec()));
+        out.insert("oracle".into(), json!(oracle));
+        out.insert("ran".into(), json!(ran));
+        if let Some(found) = unvalidated {
+            out.insert("unvalidated".into(), Value::Array(found.to_vec()));
+        }
+        Value::Object(out)
+    };
+    let examples = pyv::iter(pyv::idx(spec, "examples")?)?;
+    for example in &examples {
+        let args = pyv::idx(example, "args")?;
+        let stdin = pyv::idx(example, "stdin")?;
+        let result = run_program(workspace, spec, args, stdin, cancel_event, &json!(30)).await?;
+        ran += 1;
+        if truthy(pyv::get_or_null(&result, "reason")?) && pyv::get_or_null(&result, "exit_code")?.is_null() {
+            examples_failed.push(json!(format!("{} could not run: {}", shown(args, stdin)?, pyv::fstr(pyv::idx(&result, "reason")?))));
+            continue;
+        }
+        if differs(&result, example)? {
+            examples_failed.push(json!(format!(
+                "the request's example {} printed {} with exit code {}; the request says {} with exit code {}",
+                shown(args, stdin)?,
+                pyv::repr_str(&cut(&stdout_of(&result)?, 200)),
+                pyv::fstr(pyv::get_or_null(&result, "exit_code")?),
+                pyv::repr_str(&cut(pyv::idx(example, "stdout")?, 200)),
+                pyv::fstr(pyv::idx(example, "exit_code")?)
+            )));
+        }
+    }
+    if text::strip(pyv::str_method(pyv::idx(spec, "oracle")?, "strip")?).is_empty() {
+        return Ok(report(&examples_failed, &[], "absent", ran, None));
+    }
+    let answers = run_oracle(spec, &json!(60), factory).await?;
+    if answers.is_null() {
+        return Ok(report(&examples_failed, &[], "failed", ran, None));
+    }
+    // The oracle earns trust only by reproducing every example the request states.
+    let given = pyv::iter(pyv::idx(&answers, "examples")?)?;
+    for (example, answer) in examples.iter().zip(given.iter()) {
+        if truthy(pyv::get_or_null(answer, "error")?)
+            || normalize(pyv::idx(answer, "stdout")?) != normalize(pyv::idx(example, "stdout")?)
+            || !pyv::eq(pyv::idx(answer, "exit_code")?, pyv::idx(example, "exit_code")?)
+        {
+            return Ok(report(&examples_failed, &[], "rejected", ran, None));
+        }
+    }
+    // With no stated example nothing has validated it (M1.11: all 10 recorded chat specs had none, and
+    // their oracles blocked 8 times out of 8 on correct readings of a file the oracle could not
+    // describe). Its disagreements are then information, never a block.
+    let validated = !examples.is_empty();
+    let mut found: Vec<Value> = Vec::new();
+    for case in pyv::iter(pyv::idx(&answers, "cases")?)? {
+        if truthy(pyv::get_or_null(&case, "error")?) || pyv::len(pyv::idx(&case, "stdin")?)? > MAX_INPUT_CHARS {
+            continue;
+        }
+        let args = pyv::idx(&case, "args")?;
+        let stdin = pyv::idx(&case, "stdin")?;
+        let result = run_program(workspace, spec, args, stdin, cancel_event, &json!(30)).await?;
+        ran += 1;
+        if normalize(&stdout_of(&result)?) != normalize(pyv::idx(&case, "stdout")?)
+            || !pyv::eq(pyv::get_or_null(&result, "exit_code")?, pyv::idx(&case, "exit_code")?)
+        {
+            found.push(json!(format!(
+                "{} printed {} with exit code {}; an independent reading of the request expects {} with exit code {}",
+                shown(args, stdin)?,
+                pyv::repr_str(&cut(&stdout_of(&result)?, 200)),
+                pyv::fstr(pyv::get_or_null(&result, "exit_code")?),
+                pyv::repr_str(&cut(pyv::idx(&case, "stdout")?, 200)),
+                pyv::fstr(pyv::idx(&case, "exit_code")?)
+            )));
+            if found.len() >= 3 {
+                break;
+            }
+        }
+    }
+    Ok(if validated {
+        report(&examples_failed, &found, "used", ran, None)
+    } else {
+        report(&examples_failed, &[], "unvalidated", ran, Some(&found))
+    })
+}
+
+pub fn validate_spec(value: &Value) -> Result<Value, PyFail> {
+    if !truthy(pyv::get_or_null(value, "applicable")?) {
+        return Ok(Value::Null);
+    }
+    let command = pyv::get_or_null(value, "command")?;
+    let command = if truthy(command) { pyv::iter(command)? } else { Vec::new() };
+    if command.is_empty() || !command.iter().all(|part| part.is_string() && truthy(part)) {
+        return Ok(Value::Null);
+    }
+    Ok(value.clone())
+}
+
+pub fn spec_messages(request: &Value, runtime: &Value) -> Value {
+    json!([
+        {"role": "system", "content": SPEC_INSTRUCTION},
+        {"role": "user", "content": format!("<request>\n{}\n</request>\n<runtime>{}</runtime>", pyv::fstr(request), pyv::fstr(runtime))},
+    ])
+}
+
+pub fn source_fingerprint(source: &Value) -> Result<String, PyFail> {
+    let files = source.as_object().ok_or_else(|| {
+        PyFail::raise("AttributeError", format!("'{}' object has no attribute 'items'", pyv::type_name(source)))
+    })?;
+    let mut rows: Vec<(&String, &Value)> = files.iter().collect();
+    rows.sort_by(|a, b| a.0.cmp(b.0));
+    let mut data = Vec::new();
+    for (path, text) in rows {
+        data.extend_from_slice(path.as_bytes());
+        data.push(0);
+        data.extend_from_slice(pyv::str_method(text, "encode")?.as_bytes());
+        data.push(0);
+    }
+    Ok(text::sha256_hex(&data))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bridge: the workspace and the Workspace class are Python objects passed as handles
+
+pub struct PyWorkspace(pub PyObject);
+
+fn bytes_value(data: &[u8]) -> Value {
+    json!({pyobj::PY: "bytes", "hex": data.iter().map(|b| format!("{b:02x}")).collect::<String>()})
+}
+
+impl Workspace for PyWorkspace {
+    fn write_file<'a>(&'a self, path: &'a str, text: Value) -> Fut<'a, Result<Value, PyFail>> {
+        Box::pin(async move { Ok(self.0.call("write_file", vec![json!(path), text], Map::new())?) })
+    }
+
+    fn run_command<'a>(&'a self, argv: Vec<Value>, options: RunOptions) -> Fut<'a, Result<Value, PyFail>> {
+        Box::pin(async move {
+            let mut kwargs = Map::new();
+            if let Some(cancel) = options.cancel_event {
+                kwargs.insert("cancel_event".into(), cancel);
+            }
+            kwargs.insert("timeout".into(), options.timeout);
+            if let Some(stdin) = options.stdin {
+                kwargs.insert("stdin".into(), bytes_value(&stdin));
+            }
+            Ok(self.0.call("run_command", vec![Value::Array(argv)], kwargs)?)
+        })
+    }
+}
+
+pub struct PyWorkspaceClass(pub PyObject);
+
+impl WorkspaceFactory for PyWorkspaceClass {
+    fn open<'a>(&'a self, root: &'a Path) -> Fut<'a, Result<Box<dyn Workspace + 'a>, PyFail>> {
+        Box::pin(async move {
+            let made = self.0.invoke(vec![json!(root.to_string_lossy())], Map::new())?;
+            let object = PyObject::from_value(&made).ok_or_else(|| PyFail::raise("TypeError", "Workspace did not return an object"))?;
+            Ok(Box::new(PyWorkspace(object)) as Box<dyn Workspace + 'a>)
+        })
+    }
+}
+
+fn reply(result: Result<Value, PyFail>) -> Result<Value, String> {
+    Ok(result.unwrap_or_else(PyFail::into_reply))
+}
+
+fn constants() -> Value {
+    json!({
+        "MAX_EXAMPLES": MAX_EXAMPLES, "MAX_CASES": MAX_CASES, "MAX_INPUT_CHARS": MAX_INPUT_CHARS,
+        "MAX_ORACLE_CHARS": MAX_ORACLE_CHARS, "SPEC_LIMIT_S": SPEC_LIMIT_S, "SPEC_INSTRUCTION": SPEC_INSTRUCTION,
+        "RUNNER": RUNNER, "SPEC_SCHEMA": spec_schema(),
+    })
+}
+
+pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
+    match function {
+        "constants" => Ok(constants()),
+        "_text" => Ok(crate::developer_review_v2::text_schema(p["limit"].as_u64().unwrap_or(0) as usize, 0)),
+        "normalize" => Ok(json!(normalize(&p["text"]))),
+        "program_argv" => reply(program_argv(&p["spec"], &p["args"]).map(Value::Array)),
+        "_shown" => reply(shown(&p["args"], &p["stdin"]).map(Value::String)),
+        "_cut" => Ok(json!(cut(&p["text"], p["limit"].as_u64().unwrap_or(200) as usize))),
+        "validate_spec" => reply(validate_spec(&p["value"])),
+        "spec_messages" => Ok(spec_messages(&p["request"], &p["runtime"])),
+        "source_fingerprint" => reply(source_fingerprint(&p["source"]).map(Value::String)),
+        "run_oracle" => {
+            let factory = PyWorkspaceClass(handle(p, "_workspace_class")?);
+            reply(crate::bridge::block_on(run_oracle(&p["spec"], &p["timeout"], &factory)))
+        }
+        "run_program" => {
+            let workspace = PyWorkspace(handle(p, "workspace")?);
+            reply(crate::bridge::block_on(run_program(&workspace, &p["spec"], &p["args"], &p["stdin"], &p["cancel_event"], &p["timeout"])))
+        }
+        "check" => {
+            let workspace = PyWorkspace(handle(p, "workspace")?);
+            let factory = PyWorkspaceClass(handle(p, "_workspace_class")?);
+            reply(crate::bridge::block_on(check(&workspace, &p["spec"], &p["cancel_event"], &factory)))
+        }
+        _ => Err(format!("developer_acceptance.{function} is not ported")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_compares_what_a_person_sees() {
+        assert_eq!(normalize(&json!("a  \r\nb\t\n\n\n")), "a\nb");
+        assert_eq!(normalize(&json!(5)), "5");
+    }
+
+    #[test]
+    fn shown_quotes_input_like_python_repr() {
+        assert_eq!(shown(&json!(["encode"]), &json!("00")).unwrap(), "`encode` with input '00'");
+        assert_eq!(shown(&json!([]), &json!("")).unwrap(), "`(no arguments)`");
+        assert_eq!(shown(&json!(["a"]), &json!("it's")).unwrap(), "`a` with input \"it's\"");
+    }
+
+    #[test]
+    fn spec_needs_an_applicable_command() {
+        assert!(validate_spec(&json!({"applicable": true, "command": ["{program}"]})).unwrap().is_object());
+        assert!(validate_spec(&json!({"applicable": true, "command": ["", "x"]})).unwrap().is_null());
+        assert!(validate_spec(&json!({"applicable": false, "command": ["x"]})).unwrap().is_null());
+        assert_eq!(program_argv(&json!({"command": ["{program}", "x"]}), &json!(["a"])).unwrap(), vec![json!("build/app"), json!("x"), json!("a")]);
+    }
+
+    #[test]
+    fn fingerprint_hashes_paths_and_texts_in_order() {
+        let a = source_fingerprint(&json!({"b": "2", "a": "1"})).unwrap();
+        assert_eq!(a, text::sha256_hex(b"a\x001\x00b\x002\x00"));
+    }
 }

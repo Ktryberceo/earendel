@@ -1,0 +1,1 @@
+Rust: one main.rs compiled directly by rustc, standard library only, no crates (no egui, eframe, iced, tokio, serde, clap). A window app on the Mac uses the host's built-in macOS module (window, drawing, keys and the features it documents), never a GUI crate.
