@@ -528,3 +528,93 @@ the host and do not move. The Rust host only copies them into projects
 inputs of the Rust build. Prompts and tool descriptions that the model reads
 (`TOOL_INSTRUCTION`, `developer_tools.py:175`; the skills) move as text files embedded with
 `include_str!`, byte-identical, with their hashes pinned as today.
+
+## 4. The test suite: porting the specification first
+
+Baseline on this branch (docs only, same code as `main` `50c840d7`): `scripts/check.sh` ran
+1,199 suite tests + 33 root tests, 6 skipped, 6 Node files and the Rust SDK tests in 1,466 s
+wall (488 s user CPU) at load average 300–500 from other work. One test failed:
+`test_developer_api.APITests.test_startup_and_total_lifetime_are_bounded`, with
+`api_startup_timeout` (`scripts/developer_api.py:194`); rerun alone it passed 12/12. It patches
+the API lifetime to 0.5 s (`tests/test_developer_api.py:232-234`), which a sandboxed Node start
+can exceed on a saturated Mac. Timing-bound tests like this one must become load-robust before
+they can arbitrate a port (§6).
+
+### 4.1 Three kinds of test, three treatments
+
+Of 1,238 test definitions (`def test` in `tests/test_*.py`):
+
+| Kind | Share (estimate from the §1.6 counts) | Treatment |
+|---|---|---|
+| **Data in, data out**: pure functions, no process, no mock (intent, reasoning, file contract, calculator, context codec, Python diagnostics, variants, REA intent, frontend categories) | ≈ 35 % | Turn into **golden tables**: one JSON file per module of `{input, expected}` cases, generated once by running the Python implementation and reviewed (a captured bug is still a bug). Both implementations read the same table: `unittest` for Python, a `cargo test` that iterates the table for Rust. The Python test files keep their names and docstrings as the index of behaviours. |
+| **Behaviour at a real boundary**: fake Ollama / Open WebUI servers, real `sandbox-exec`, real processes and files | ≈ 30 % | Keep as **black-box scenarios** that drive a process from outside: HTTP on the task-module port, or a JSON-in/JSON-out CLI of the sandbox helper. The driver stays Python `unittest` (test tooling may stay Python; only the shipped host changes language), and the same scenario runs against the Python and the Rust implementation until the Python one is removed. |
+| **White-box orchestration**: `unittest.mock.patch` (150 calls), private attributes (338 uses), `ToolLoopJob` built on fakes | ≈ 35 % | **Rewrite** as Rust unit tests, one or more per Python test, with the same name. A traceability file (`tests/port-map.tsv`: Python test id → Rust test ids) is checked by a test: a module marked ported fails `check.sh` if any of its Python tests has no mapped Rust test. |
+
+Pinned bytes (the 112 SHA-256 literals, prompt texts, `CONTEXT_BYTES` margins, schemas sent to
+Ollama) become `insta` snapshots generated from the Python output, so a byte that changes is a
+visible diff, never a silent drift.
+
+### 4.2 Golden-file and property-test candidates
+
+**Golden files** (exact expected bytes, captured from Python):
+- system prompts and tool tables: `TOOL_INSTRUCTION` (`developer_tools.py:175`), `TOOLS`
+  (`:70-138`), the brief, acceptance and reviewer v2 schemas (`developer_brief.py:23`,
+  `developer_acceptance.py:40`, `developer_review_v2.py:142-170`);
+- the SBPL policy text of every profile (`developer_workspace.py:733-791`), with the
+  workspace path normalized: a security-relevant diff must be reviewed, never accepted silently;
+- review fingerprints and source fingerprints (`developer_review_v2.py:212-217`);
+- context compaction and elision results at the byte thresholds;
+- the recorded review and acceptance fixtures that already exist (`tests/fixtures/review_loop/`,
+  `tests/fixtures/false_accepts/`);
+- **job replays**: a recorded job (every model request body and streamed response) replayed
+  through a fake Ollama must produce the same sequence of host actions — tool results, gates,
+  checks, review calls, final state. Today's `history.json` keeps tool names and metrics but not
+  the full model messages (checked on `output/bench/2026-10-19/u05-python-mlp-circle-…/history.json`),
+  so a recorder is needed first (phase 0). This is the strongest drift detector for the loop,
+  because it tests the whole host against real model behaviour without a GPU.
+
+**Property tests** (`proptest`, with the Python implementation as the oracle through a small
+JSON-lines bridge process):
+- workspace path validation `_parts` (`developer_workspace.py:464-478`): random relative paths
+  with Unicode, `..`, NUL, backslashes, colons, secret names, hidden files;
+- the calculator: random expressions inside and outside the accepted subset;
+- `shlex.split` / `shlex.join` round trips on model-like command lines;
+- chunked and NDJSON decoding with random chunk boundaries and injected malformed frames;
+- head/tail output truncation with invalid UTF-8 at the cut points (`_execute`'s `drain`,
+  `:1011-1047`);
+- routing and intent regexes on the routing sets in `bench/routing/` plus random mutations
+  (case, accents, punctuation, typos as in the founder's "permettoo");
+- CSV sniffing and variants, reusing the 16,300-input fuzz generator of the `leggi_dati` parity
+  work (LEARNINGS 2026-10-23).
+
+### 4.3 Strangler or big bang
+
+**Big bang** (a new Rust host written beside the Python one, switched over at the end) has the
+smaller total: no bridges, no double maintenance of moved modules, no PyO3. I estimate it 10–15 %
+cheaper in agent-days. But for its whole duration `scripts/check.sh` tests code that is about to
+be deleted, the bench can measure the new host only at the end, and every drift — prompt bytes,
+an error code, a regex, a sandbox rule — surfaces in the same few native rounds. It also needs a
+long-lived branch while `main` changes weekly (§6), and AGENTS.md §3 lets a change reach `main`
+only when `check.sh` is green and the bench does not regress: a big bang cannot satisfy that until
+it is finished.
+
+**Strangler** keeps the product shipping and measured at every step. The useful seams are not
+HTTP routes — the one route that matters, `/api/chat/completions`, contains routing, jobs and
+review — but four boundaries that already exist in the code:
+
+| Seam | What moves to Rust | How Python uses it | What keeps `check.sh` green |
+|---|---|---|---|
+| S1 `earendel_core` (PyO3 extension, abi3 for 3.12+) | pure modules of B and D | the Python module becomes a re-export of the Rust functions with the same names | the unchanged Python tests now test the Rust code; golden tables added |
+| S2 `earendel-sandbox` (helper binary) | path-safe file operations, SBPL generation, `_execute`, sweep, port leases, packaging, data migrations | `Workspace._execute` and the file methods call the helper with a JSON request | sandbox scenarios run against the helper; `test_developer_workspace` white-box parts rewritten in Rust |
+| S3 `earendel-job` (job runner process) | `ToolLoopJob`, brief, acceptance, variants, memory, review v2, the Ollama client | `developer_runtime` starts the job with the contract and request and reads progress events as JSON lines | job replays; `bench/run.py` drives the same entry, so the bench measures the Rust job directly |
+| S4 `earendel-host` (the task module) | edge proxy, routing, chat agent and commands, runtime, sessions, preview, API, verification, setup | Swift launches the Rust binary instead of `python3 task_loop.py` | HTTP scenarios against port 47321; native-chat rounds |
+
+A route-level strangler fig (a Rust proxy on 47321 forwarding unported routes to Python on a
+private port) would move only the edge (≈ 2 of 24 thousand lines) before hitting the same
+completion route, so it is not recommended as the first step.
+
+Recommendation: **strangler, in the order S1 → S2 → S3 → S4**. S1 is cheap and puts Rust code in
+the real app early; S2 is the security boundary and benefits from being a small, separately
+reviewed binary; S3 is where the bench can compare like with like; S4 removes the Python process.
+The PyO3 bridge costs ≈ 2 agent-days (maturin build, signing the extension in the bundle,
+`tests/test_bundle_modules.py` for it) and is deleted at S4.
