@@ -1,0 +1,14 @@
+[package]
+name = "earendel-job"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The developer job (seam S3): Ollama client, tool loop, brief, acceptance, review v2.
+# One tokio current-thread runtime, like the Python host's single asyncio loop (README §2.2 item 9).
+[dependencies]
+earendel-core = { path = "../core" }
+pycompat = { path = "../pycompat" }
+serde_json.workspace = true
+tokio = { version = "=1.54.1", features = ["rt", "time", "net", "io-util", "sync", "macros"] }

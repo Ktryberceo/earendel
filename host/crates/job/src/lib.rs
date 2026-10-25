@@ -1,0 +1,11 @@
+//! Earendel's developer job (seam S3), ported from `developer_tools.py`, `developer_jobs.py`,
+//! `developer_review_v2.py`, `developer_brief.py`, `developer_acceptance.py`.
+//!
+//! Python's single asyncio loop becomes one tokio current-thread runtime per job, so the ordering
+//! assumptions of the Python code (module state mutated without locks) stay true.
+
+pub mod bridge;
+pub mod developer_acceptance;
+pub mod developer_brief;
+pub mod developer_review_v2;
+pub mod ollama;

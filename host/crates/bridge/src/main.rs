@@ -25,6 +25,16 @@ fn write_line(value: &serde_json::Value) {
     let _ = out.flush();
 }
 
+/// Job modules first (earendel-job), then earendel-core.
+fn dispatch(name: &str, params: &serde_json::Value, state: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if let Some((module, function)) = name.split_once('.') {
+        if let Some(result) = earendel_job::bridge::call(module, function, params, state) {
+            return result;
+        }
+    }
+    earendel_core::bridge::call(name, params, state)
+}
+
 fn main() {
     std::panic::set_hook(Box::new(|_| {}));
     earendel_core::rpc::set_transport(Box::new(|request| {
@@ -40,7 +50,7 @@ fn main() {
                 let name = request["fn"].as_str().unwrap_or("").to_string();
                 let params = request["params"].clone();
                 let state = request["state"].clone();
-                match std::panic::catch_unwind(|| earendel_core::bridge::call(&name, &params, &state)) {
+                match std::panic::catch_unwind(|| dispatch(&name, &params, &state)) {
                     Ok(Ok(value)) => serde_json::json!({"ok": value}),
                     Ok(Err(error)) => serde_json::json!({"error": error}),
                     Err(panic) => {
