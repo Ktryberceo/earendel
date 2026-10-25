@@ -1,17 +1,25 @@
 //! Pure decoders for the developer job's model transport (seam S3), ported from
-//! `developer_jobs._read_http_body` and the `decode_line` closure of `developer_tools.chat_turn`.
+//! `developer_jobs._read_http_body`, the `decode_line` closure of `developer_tools.chat_turn` and
+//! the `decode_line` closure of `developer_jobs.generate_plan`.
 //!
-//! Both are byte-fed state machines with no I/O, so the async client (and its tests against a
-//! fake Ollama) only moves bytes. Outcomes are the host's named error codes, which job receipts
-//! and `tests/test_developer_transport.py` depend on.
+//! All three are byte-fed state machines with no I/O, so the async client (`earendel-job`'s
+//! `ollama`) only moves bytes. Outcomes are the host's named error codes, which job receipts and
+//! `tests/test_developer_transport.py` depend on. Frames are decoded with Python's own
+//! `json.loads` semantics (`developer_context::pyobj`): NaN, Infinity and lone surrogates are
+//! accepted by the parser and fail (or pass) where Python's later checks make them fail.
 
-use crate::py::{self, get};
-use pycompat::json::dumps_utf8;
-use pycompat::text::head;
+use crate::developer_context::pyobj::{self, PyStr};
+use crate::py;
+use pycompat::json::{dumps_utf8, write_str};
+use pycompat::text::sha256_hex;
 use serde_json::{Map, Value};
 
 pub const MAX_PLAN_BYTES: usize = 1024 * 1024;
 pub const STREAM_LIMIT_BYTES: usize = 48 * 1024 * 1024;
+/// `asyncio.open_connection(..., limit=2 * MAX_PLAN_BYTES)`: the StreamReader line limit.
+pub const READER_LIMIT: usize = 2 * MAX_PLAN_BYTES;
+/// `reader.read(min(size, 65536))`: the largest piece `_read_http_body` yields.
+pub const READ_PIECE: usize = 65536;
 
 pub const TRUNCATED: &str = "local_model_truncated";
 pub const INVALID_UPSTREAM: &str = "invalid_upstream_response";
@@ -20,6 +28,46 @@ pub const MODEL_INVALID: &str = "local_model_invalid";
 pub const MODEL_FAILED: &str = "local_model_failed";
 pub const THINKING_BUDGET: &str = "thinking_budget";
 pub const INCOMPLETE: &str = "local_model_incomplete";
+/// `StreamReader.readline` past its limit raises `ValueError` with LimitOverrunError's message.
+pub const LINE_FOUND_TOO_LONG: &str = "Separator is found, but chunk is longer than limit";
+pub const LINE_NOT_FOUND: &str = "Separator is not found, and chunk exceed the limit";
+
+/// An exception raised by a host callback (the progress observer), handed back unchanged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookRaise {
+    /// The exception object, as the callback bridge's handle.
+    pub object: Value,
+    /// `isinstance(error, ValueError)`, `TimeoutError`, `(IncompleteReadError, LimitOverrunError)`:
+    /// the except clauses of the Python transport that would catch it.
+    pub value_error: bool,
+    pub timeout: bool,
+    pub incomplete: bool,
+}
+
+/// How a decoder step fails, as the Python code raises it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fail {
+    /// `ValueError(message)`: the host's codes, or a message Python's own code raises.
+    Value(String),
+    /// `UnicodeEncodeError('utf-8', text, start, end, 'surrogates not allowed')` from `str.encode()`.
+    Encode { text: Vec<u32>, start: usize, end: usize },
+    /// The progress observer raised.
+    Hook(HookRaise),
+}
+
+pub fn code(c: &str) -> Fail {
+    Fail::Value(c.to_string())
+}
+
+impl Fail {
+    /// The `ValueError` message, when this is one.
+    pub fn value(&self) -> Option<&str> {
+        match self {
+            Fail::Value(m) => Some(m),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum Body {
@@ -39,29 +87,41 @@ pub struct BodyReader {
     pending: Vec<u8>,
     total: usize,
     limit: usize,
+    line_limit: usize,
+}
+
+/// Python's `int(str)` refuses more than 4,300 decimal digits.
+fn int_digits_error(digits: usize) -> Fail {
+    Fail::Value(format!(
+        "Exceeds the limit (4300 digits) for integer string conversion: value has {digits} digits; use sys.set_int_max_str_digits() to increase the limit"
+    ))
 }
 
 impl BodyReader {
-    /// `headers` are lower-cased names with stripped values, as the Python head parser makes them.
-    pub fn new(headers: &Map<String, Value>, limit: usize) -> Result<BodyReader, &'static str> {
+    /// `headers` are lower-cased names with stripped values, as the Python head parsers make
+    /// them; `limit` bounds the body, `line_limit` is the StreamReader limit for its lines.
+    pub fn new(headers: &Map<String, Value>, limit: usize, line_limit: usize) -> Result<BodyReader, Fail> {
         let transfer = headers.get("transfer-encoding").and_then(Value::as_str).unwrap_or("").to_lowercase();
         if !transfer.is_empty() && transfer != "chunked" {
-            return Err(INVALID_UPSTREAM);
+            return Err(code(INVALID_UPSTREAM));
         }
         if !transfer.is_empty() && headers.contains_key("content-length") {
-            return Err(INVALID_UPSTREAM);
+            return Err(code(INVALID_UPSTREAM));
         }
         let state = if !transfer.is_empty() {
             Body::SizeLine
         } else if let Some(raw) = headers.get("content-length") {
             let raw = raw.as_str().unwrap_or("");
             if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(INVALID_UPSTREAM);
+                return Err(code(INVALID_UPSTREAM));
+            }
+            if raw.len() > 4300 {
+                return Err(int_digits_error(raw.len()));
             }
             // Python's int() has no size limit; anything beyond usize is over the limit.
             let size = raw.parse::<usize>().unwrap_or(usize::MAX);
             if size > limit {
-                return Err(TOO_LARGE);
+                return Err(code(TOO_LARGE));
             }
             if size == 0 {
                 Body::Done
@@ -71,53 +131,61 @@ impl BodyReader {
         } else {
             Body::UntilClose
         };
-        Ok(BodyReader { state, pending: Vec::new(), total: 0, limit })
+        Ok(BodyReader { state, pending: Vec::new(), total: 0, limit, line_limit })
     }
 
     pub fn done(&self) -> bool {
         self.state == Body::Done
     }
 
-    /// Feed received bytes; returns the decoded body bytes they complete.
-    pub fn feed(&mut self, input: &[u8]) -> Result<Vec<u8>, &'static str> {
+    /// `reader.readline()`: the next line, `None` until one is buffered; past the limit it is
+    /// LimitOverrunError's ValueError.
+    fn line(&mut self) -> Result<Option<Vec<u8>>, Fail> {
+        match self.pending.iter().position(|&b| b == b'\n') {
+            Some(newline) if newline > self.line_limit => Err(code(LINE_FOUND_TOO_LONG)),
+            Some(newline) => Ok(Some(self.pending.drain(..=newline).collect())),
+            None if self.pending.len() > self.line_limit => Err(code(LINE_NOT_FOUND)),
+            None => Ok(None),
+        }
+    }
+
+    /// Feed received bytes; `out` gets the decoded body bytes they complete, also those
+    /// decoded before a framing error (Python yields them before it reads further).
+    pub fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), Fail> {
         self.pending.extend_from_slice(input);
-        let mut out = Vec::new();
         loop {
             match self.state.clone() {
                 Body::Done => {
                     self.pending.clear();
-                    return Ok(out);
+                    return Ok(());
                 }
                 Body::UntilClose => {
                     self.total += self.pending.len();
                     if self.total > self.limit {
-                        return Err(TOO_LARGE);
+                        return Err(code(TOO_LARGE));
                     }
                     out.append(&mut self.pending);
-                    return Ok(out);
+                    return Ok(());
                 }
                 Body::Length(left) => {
                     let n = left.min(self.pending.len());
                     out.extend(self.pending.drain(..n));
                     self.state = if left == n { Body::Done } else { Body::Length(left - n) };
-                    if self.pending.is_empty() || self.state == Body::Done {
-                        if self.state == Body::Done {
-                            self.pending.clear();
-                        }
-                        return Ok(out);
+                    if self.state == Body::Done {
+                        self.pending.clear();
                     }
+                    return Ok(());
                 }
                 Body::SizeLine => {
-                    let Some(newline) = self.pending.iter().position(|&b| b == b'\n') else {
-                        return Ok(out);
+                    let Some(line) = self.line()? else {
+                        return Ok(());
                     };
-                    let line: Vec<u8> = self.pending.drain(..=newline).collect();
                     let size = chunk_size(&line)?;
                     if !line.ends_with(b"\r\n") {
-                        return Err(INVALID_UPSTREAM);
+                        return Err(code(INVALID_UPSTREAM));
                     }
                     if self.total.saturating_add(size) > self.limit {
-                        return Err(TOO_LARGE);
+                        return Err(code(TOO_LARGE));
                     }
                     if size == 0 {
                         self.state = Body::Trailer(0);
@@ -128,7 +196,7 @@ impl BodyReader {
                 }
                 Body::Data(left) => {
                     if self.pending.is_empty() {
-                        return Ok(out);
+                        return Ok(());
                     }
                     let n = left.min(self.pending.len());
                     out.extend(self.pending.drain(..n));
@@ -136,29 +204,28 @@ impl BodyReader {
                 }
                 Body::DataEnd => {
                     if self.pending.len() < 2 {
-                        return Ok(out);
+                        return Ok(());
                     }
                     if &self.pending[..2] != b"\r\n" {
-                        return Err(INVALID_UPSTREAM);
+                        return Err(code(INVALID_UPSTREAM));
                     }
                     self.pending.drain(..2);
                     self.state = Body::SizeLine;
                 }
                 Body::Trailer(seen) => {
-                    let Some(newline) = self.pending.iter().position(|&b| b == b'\n') else {
-                        return Ok(out);
+                    let Some(line) = self.line()? else {
+                        return Ok(());
                     };
-                    let line: Vec<u8> = self.pending.drain(..=newline).collect();
                     let seen = seen + line.len();
                     if seen > 65536 {
-                        return Err(INVALID_UPSTREAM);
+                        return Err(code(INVALID_UPSTREAM));
                     }
                     if line == b"\r\n" {
                         self.state = Body::Done;
                         continue;
                     }
                     if !line.ends_with(b"\r\n") || !line.contains(&b':') {
-                        return Err(INVALID_UPSTREAM);
+                        return Err(code(INVALID_UPSTREAM));
                     }
                     self.state = Body::Trailer(seen);
                 }
@@ -167,85 +234,283 @@ impl BodyReader {
     }
 
     /// The connection closed: the outcome of what was left unread.
-    pub fn eof(&mut self) -> Result<(), &'static str> {
+    pub fn eof(&mut self) -> Result<(), Fail> {
         match self.state {
             Body::Done | Body::UntilClose => Ok(()),
             Body::SizeLine => {
                 if self.pending.is_empty() {
-                    Err(TRUNCATED)
+                    Err(code(TRUNCATED))
                 } else {
                     // readline() returns the partial line: its size is parsed, then it lacks CRLF.
                     let line = std::mem::take(&mut self.pending);
                     chunk_size(&line)?;
-                    Err(INVALID_UPSTREAM)
+                    Err(code(INVALID_UPSTREAM))
                 }
             }
-            Body::Trailer(seen) => {
+            Body::Trailer(_) => {
                 if self.pending.is_empty() {
-                    return Err(TRUNCATED);
+                    return Err(code(TRUNCATED));
                 }
-                if seen + self.pending.len() > 65536 {
-                    return Err(INVALID_UPSTREAM);
-                }
-                Err(INVALID_UPSTREAM)
+                // Over 65,536 bytes or without CRLF: invalid either way.
+                Err(code(INVALID_UPSTREAM))
             }
-            Body::Data(_) | Body::DataEnd | Body::Length(_) => Err(TRUNCATED),
+            Body::Data(_) | Body::DataEnd | Body::Length(_) => Err(code(TRUNCATED)),
         }
     }
 }
 
 /// The hex size of a chunk-size line (`line.split(b';', 1)[0].strip()`).
-fn chunk_size(line: &[u8]) -> Result<usize, &'static str> {
+fn chunk_size(line: &[u8]) -> Result<usize, Fail> {
     let raw = line.split(|&b| b == b';').next().unwrap_or(b"");
     let raw = trim_ascii(raw);
     if raw.is_empty() || !raw.iter().all(u8::is_ascii_hexdigit) {
-        return Err(INVALID_UPSTREAM);
+        return Err(code(INVALID_UPSTREAM));
     }
     let text = std::str::from_utf8(raw).unwrap();
     Ok(usize::from_str_radix(text, 16).unwrap_or(usize::MAX))
 }
 
 /// `bytes.strip()`: ASCII whitespace (space, \t, \n, \r, \x0b, \x0c).
-fn trim_ascii(b: &[u8]) -> &[u8] {
+pub fn trim_ascii(b: &[u8]) -> &[u8] {
     let ws = |c: &u8| matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
     let start = b.iter().position(|c| !ws(c)).unwrap_or(b.len());
     let end = b.iter().rposition(|c| !ws(c)).map(|i| i + 1).unwrap_or(start);
     &b[start..end]
 }
 
-/// What a decoded line contributed, for the live view and the progress observer.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Event {
-    /// `live('thinking' | 'text', fragment)`.
-    Live(&'static str, String),
-    /// `observer({'outputbytes': …, 'thinkingbytes': …})`.
-    Progress(usize, usize),
+// ---- Python values decoded by json.loads -------------------------------------------------------
+
+/// `value.get(key)` for a dict (plain, or tagged because a key is not plain text).
+pub fn dict_get<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    match pyobj::kind(v) {
+        None => v.as_object()?.get(key),
+        Some("dict") => v["items"].as_array()?.iter().find_map(|pair| {
+            let pair = pair.as_array()?;
+            (pair.first()?.as_str() == Some(key)).then(|| &pair[1])
+        }),
+        Some(_) => None,
+    }
+}
+
+/// `len(units.encode())`, or the UnicodeEncodeError for the first run of lone surrogates.
+pub fn utf8_len(units: &[u32]) -> Result<usize, Fail> {
+    let mut size = 0;
+    for (i, &u) in units.iter().enumerate() {
+        if (0xD800..=0xDFFF).contains(&u) {
+            let end = units[i..].iter().position(|u| !(0xD800..=0xDFFF).contains(u)).map(|n| i + n).unwrap_or(units.len());
+            return Err(Fail::Encode { text: units.to_vec(), start: i, end });
+        }
+        size += match u {
+            0..=0x7f => 1,
+            0x80..=0x7ff => 2,
+            0x800..=0xffff => 3,
+            _ => 4,
+        };
+    }
+    Ok(size)
+}
+
+/// `len(s.encode())` for a decoded `str`.
+fn str_len(s: &PyStr) -> Result<usize, Fail> {
+    match s {
+        PyStr::Plain(text) => Ok(text.len()),
+        PyStr::Lone(units) => utf8_len(units),
+    }
+}
+
+/// `json.dumps(value, ensure_ascii=False)` as code points, for values json.loads made.
+pub fn dumps_units(v: &Value) -> Vec<u32> {
+    let mut out = Vec::new();
+    dump(v, &mut out);
+    out
+}
+
+fn push(out: &mut Vec<u32>, s: &str) {
+    out.extend(s.chars().map(|c| c as u32));
+}
+
+fn dump_units_str(units: &[u32], out: &mut Vec<u32>) {
+    out.push('"' as u32);
+    for &u in units {
+        match u {
+            0x22 => push(out, "\\\""),
+            0x5c => push(out, "\\\\"),
+            0x0a => push(out, "\\n"),
+            0x0d => push(out, "\\r"),
+            0x09 => push(out, "\\t"),
+            0x08 => push(out, "\\b"),
+            0x0c => push(out, "\\f"),
+            u if u < 0x20 => push(out, &format!("\\u{u:04x}")),
+            u => out.push(u),
+        }
+    }
+    out.push('"' as u32);
+}
+
+fn dump(v: &Value, out: &mut Vec<u32>) {
+    if !pyobj::has_wrapped(v) {
+        push(out, &dumps_utf8(v));
+        return;
+    }
+    match v {
+        Value::Array(items) => {
+            out.push('[' as u32);
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    push(out, ", ");
+                }
+                dump(item, out);
+            }
+            out.push(']' as u32);
+        }
+        Value::Object(map) => match pyobj::kind(v) {
+            Some("str") => dump_units_str(&pyobj::py_str(v).map(|s| s.units()).unwrap_or_default(), out),
+            Some("float") => push(
+                out,
+                match v["repr"].as_str() {
+                    Some("inf") => "Infinity",
+                    Some("-inf") => "-Infinity",
+                    _ => "NaN",
+                },
+            ),
+            Some("dict") => {
+                out.push('{' as u32);
+                for (i, pair) in v["items"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
+                    if i > 0 {
+                        push(out, ", ");
+                    }
+                    let key = pyobj::py_str(&pair[0]).map(|s| s.units()).unwrap_or_default();
+                    dump_units_str(&key, out);
+                    push(out, ": ");
+                    dump(&pair[1], out);
+                }
+                out.push('}' as u32);
+            }
+            _ => {
+                out.push('{' as u32);
+                for (i, (key, item)) in map.iter().enumerate() {
+                    if i > 0 {
+                        push(out, ", ");
+                    }
+                    let mut k = String::new();
+                    write_str(&mut k, key, false);
+                    push(out, &k);
+                    push(out, ": ");
+                    dump(item, out);
+                }
+                out.push('}' as u32);
+            }
+        },
+        _ => push(out, &dumps_utf8(v)),
+    }
+}
+
+/// `str(value)[:300]`, as JSON (tagged when it holds lone surrogates).
+fn upstream_error(error: &Value) -> Value {
+    let mut units = pyobj::str_units(error);
+    units.truncate(300);
+    pyobj::units_value(units)
+}
+
+/// A final-frame duration or count kept in the metrics: `type(v) in (int, float) and v >= 0`
+/// (and `v < inf` when `finite`), else None. The value is returned as decoded (tagged for inf).
+pub fn metric(v: Option<&Value>, finite: bool) -> Value {
+    match v {
+        Some(Value::Number(n)) => {
+            let text = n.to_string();
+            let float = !text.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+            let negative = text.starts_with('-') && !(float && text.parse::<f64>().map(|x| x == 0.0).unwrap_or(false));
+            if negative {
+                Value::Null
+            } else {
+                Value::Number(n.clone())
+            }
+        }
+        Some(tagged) if pyobj::kind(tagged) == Some("float") && tagged["repr"] == "inf" && !finite => tagged.clone(),
+        _ => Value::Null,
+    }
+}
+
+fn text_of(v: Option<&Value>) -> Result<PyStr<'_>, Fail> {
+    match v {
+        None => Ok(PyStr::Plain("")),
+        Some(v) => pyobj::py_str(v).ok_or_else(|| code(MODEL_INVALID)),
+    }
+}
+
+/// Where a decoder sends what it saw: the live view and the progress observer.
+pub trait Sink {
+    /// `live('thinking' | 'text', fragment)`; its exceptions never break a turn.
+    fn live(&mut self, kind: &'static str, text: &str);
+    /// `observer({'outputbytes': …, 'thinkingbytes': …})`; its exceptions propagate.
+    fn progress(&mut self, outputbytes: usize, thinkingbytes: usize) -> Result<(), Fail>;
+}
+
+/// A sink that drops everything (no live view, no observer).
+pub struct NoSink;
+
+impl Sink for NoSink {
+    fn live(&mut self, _kind: &'static str, _text: &str) {}
+    fn progress(&mut self, _o: usize, _t: usize) -> Result<(), Fail> {
+        Ok(())
+    }
+}
+
+/// The checks both decoders share, up to the message: one frame, or the error it raises.
+fn frame(raw: &[u8], model: &str, has_final: bool, upstream: &mut Option<Value>) -> Result<Option<Value>, Fail> {
+    if trim_ascii(raw).is_empty() {
+        return Ok(None);
+    }
+    if has_final {
+        return Err(code(MODEL_INVALID));
+    }
+    let response = pyobj::loads_bytes(raw, &pyobj::Loads::default()).map_err(|_| code(MODEL_INVALID))?;
+    if !pyobj::is_dict(&response) {
+        return Err(code(MODEL_INVALID));
+    }
+    if let Some(error) = dict_get(&response, "error") {
+        *upstream = Some(upstream_error(error));
+        return Err(code(MODEL_FAILED));
+    }
+    let model_ok = match dict_get(&response, "model") {
+        None => true,
+        Some(m) => m.as_str() == Some(model),
+    };
+    if !model_ok || !dict_get(&response, "done").map(Value::is_boolean).unwrap_or(false) {
+        return Err(code(MODEL_INVALID));
+    }
+    Ok(Some(response))
 }
 
 /// The NDJSON lines of one `/api/chat` stream (`decode_line` of `chat_turn`).
 #[derive(Debug)]
 pub struct ChatStream {
     model: String,
-    think_budget: Option<usize>,
+    think_budget: Option<f64>,
+    max_plan_bytes: usize,
     pending: Vec<u8>,
-    pub content: Vec<String>,
-    pub reasoning: Vec<String>,
+    content_nonblank: bool,
+    pub content: String,
+    pub reasoning: String,
     pub calls: Vec<Value>,
     pub final_frame: Option<Value>,
     pub firstcontent_ms: Option<f64>,
     pub outputbytes: usize,
     pub thinkingbytes: usize,
-    pub upstream_error: Option<String>,
+    pub upstream_error: Option<Value>,
 }
 
 impl ChatStream {
-    pub fn new(model: &str, think_budget: Option<usize>) -> Self {
+    /// `think_budget` is applied only when truthy, as `if think_budget and …`.
+    pub fn new(model: &str, think_budget: Option<f64>, max_plan_bytes: usize) -> Self {
         ChatStream {
             model: model.to_string(),
-            think_budget: think_budget.filter(|b| *b > 0),
+            think_budget: think_budget.filter(|b| *b != 0.0),
+            max_plan_bytes,
             pending: Vec::new(),
-            content: Vec::new(),
-            reasoning: Vec::new(),
+            content_nonblank: false,
+            content: String::new(),
+            reasoning: String::new(),
             calls: Vec::new(),
             final_frame: None,
             firstcontent_ms: None,
@@ -255,104 +520,239 @@ impl ChatStream {
         }
     }
 
-    /// Feed decoded body bytes; complete lines are decoded at once (`elapsed_ms` stamps the first
-    /// content).
-    pub fn feed(&mut self, body: &[u8], elapsed_ms: f64, events: &mut Vec<Event>) -> Result<(), &'static str> {
+    /// Feed one decoded body piece; its complete lines are decoded at once (`elapsed_ms` stamps
+    /// the first content).
+    pub fn feed(&mut self, body: &[u8], elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
         self.pending.extend_from_slice(body);
-        while let Some(newline) = self.pending.iter().position(|&b| b == b'\n') {
-            let raw: Vec<u8> = self.pending.drain(..=newline).collect();
-            self.decode_line(&raw[..raw.len() - 1], elapsed_ms, events)?;
+        let mut start = 0;
+        while let Some(newline) = self.pending[start..].iter().position(|&b| b == b'\n') {
+            let end = start + newline;
+            let raw = self.pending[start..end].to_vec();
+            start = end + 1;
+            if let Err(e) = self.decode_line(&raw, elapsed_ms, sink) {
+                self.pending.drain(..start);
+                return Err(e);
+            }
         }
+        self.pending.drain(..start);
         Ok(())
     }
 
     /// End of body: the last unterminated line, then a complete `done:true` stream is required.
-    pub fn finish(&mut self, elapsed_ms: f64, events: &mut Vec<Event>) -> Result<(), &'static str> {
+    pub fn finish(&mut self, elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
         if !self.pending.is_empty() {
             let raw = std::mem::take(&mut self.pending);
-            self.decode_line(&raw, elapsed_ms, events)?;
+            self.decode_line(&raw, elapsed_ms, sink)?;
         }
         if self.final_frame.is_none() {
-            return Err(INCOMPLETE);
+            return Err(code(INCOMPLETE));
         }
         Ok(())
     }
 
-    fn decode_line(&mut self, raw: &[u8], elapsed_ms: f64, events: &mut Vec<Event>) -> Result<(), &'static str> {
-        if trim_ascii(raw).is_empty() {
+    fn decode_line(&mut self, raw: &[u8], elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
+        let Some(response) = frame(raw, &self.model, self.final_frame.is_some(), &mut self.upstream_error)? else {
             return Ok(());
-        }
-        if self.final_frame.is_some() {
-            return Err(MODEL_INVALID);
-        }
-        // json.loads(bytes) also accepts UTF-16/32 with a BOM; Ollama sends UTF-8.
-        let response: Value = serde_json::from_slice(raw).map_err(|_| MODEL_INVALID)?;
-        if !response.is_object() {
-            return Err(MODEL_INVALID);
-        }
-        if let Some(error) = response.get("error") {
-            self.upstream_error = Some(head(&py::py_str(error), 300).to_string());
-            return Err(MODEL_FAILED);
-        }
-        let model_ok = match response.get("model") {
-            None => true,
-            Some(m) => m.as_str() == Some(self.model.as_str()),
         };
-        if !model_ok || !get(&response, "done").is_boolean() {
-            return Err(MODEL_INVALID);
+        let message = dict_get(&response, "message").unwrap_or(&py::NULL);
+        if !pyobj::is_dict(message) {
+            return Err(code(MODEL_INVALID));
         }
-        let message = get(&response, "message");
-        if !message.is_object() {
-            return Err(MODEL_INVALID);
-        }
-        let fragment = match message.get("content") {
-            None => String::new(),
-            Some(Value::String(s)) => s.clone(),
-            Some(_) => return Err(MODEL_INVALID),
-        };
-        let thinking = match message.get("thinking") {
-            None => String::new(),
-            Some(Value::String(s)) => s.clone(),
-            Some(_) => return Err(MODEL_INVALID),
-        };
-        let received = match message.get("tool_calls") {
+        let fragment = text_of(dict_get(message, "content"))?;
+        let thinking = text_of(dict_get(message, "thinking"))?;
+        let received = match dict_get(message, "tool_calls") {
             Some(v) if py::truthy(v) => match v {
                 Value::Array(a) => a.clone(),
-                _ => return Err(MODEL_INVALID),
+                _ => return Err(code(MODEL_INVALID)),
             },
             _ => Vec::new(),
         };
         self.calls.extend(received.iter().cloned());
-        let size = fragment.len() + dumps_utf8(&Value::Array(received)).len();
-        if self.outputbytes + size > MAX_PLAN_BYTES || self.thinkingbytes + thinking.len() > MAX_PLAN_BYTES {
-            return Err(TOO_LARGE);
+        let size = str_len(&fragment)? + utf8_len(&dumps_units(&Value::Array(received)))?;
+        if self.outputbytes + size > self.max_plan_bytes || self.thinkingbytes + str_len(&thinking)? > self.max_plan_bytes {
+            return Err(code(TOO_LARGE));
         }
+        // Both encode now: a lone surrogate raised above.
+        let (PyStr::Plain(fragment), PyStr::Plain(thinking)) = (fragment, thinking) else {
+            unreachable!("encodable text is plain")
+        };
         if size > 0 && self.firstcontent_ms.is_none() {
             self.firstcontent_ms = Some(elapsed_ms);
         }
         self.outputbytes += size;
         self.thinkingbytes += thinking.len();
-        self.content.push(fragment.clone());
+        self.content.push_str(fragment);
+        self.content_nonblank |= !pycompat::text::strip(fragment).is_empty();
         if let Some(budget) = self.think_budget {
-            if self.thinkingbytes > budget && self.calls.is_empty() && pycompat::text::strip(&self.content.concat()).is_empty() {
-                return Err(THINKING_BUDGET);
+            if self.thinkingbytes as f64 > budget && self.calls.is_empty() && !self.content_nonblank {
+                return Err(code(THINKING_BUDGET));
             }
         }
-        self.reasoning.push(thinking.clone());
+        self.reasoning.push_str(thinking);
         if !thinking.is_empty() || !fragment.is_empty() {
             if !thinking.is_empty() {
-                events.push(Event::Live("thinking", thinking.clone()));
+                sink.live("thinking", thinking);
             } else {
-                events.push(Event::Live("text", fragment.clone()));
+                sink.live("text", fragment);
             }
         }
         if size > 0 || !thinking.is_empty() {
-            events.push(Event::Progress(self.outputbytes, self.thinkingbytes));
+            sink.progress(self.outputbytes, self.thinkingbytes)?;
         }
-        if get(&response, "done").as_bool() == Some(true) {
+        if dict_get(&response, "done") == Some(&Value::Bool(true)) {
             self.final_frame = Some(response);
         }
         Ok(())
+    }
+
+    /// `metrics` as chat_turn holds it so far (errors carry this dict).
+    pub fn metrics(&self) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("firstcontent_ms".into(), self.firstcontent_ms.map(pycompat::json::float).unwrap_or(Value::Null));
+        m.insert("outputbytes".into(), self.outputbytes.into());
+        m.insert("thinkingbytes".into(), self.thinkingbytes.into());
+        if let Some(e) = &self.upstream_error {
+            m.insert("upstream_error".into(), e.clone());
+        }
+        m
+    }
+
+    /// The final frame's counters, added to the metrics after a complete stream.
+    pub fn final_metrics(&self, m: &mut Map<String, Value>) {
+        let final_frame = self.final_frame.as_ref().unwrap_or(&py::NULL);
+        for key in ["prompt_eval_count", "prompt_eval_duration", "eval_count", "eval_duration", "load_duration", "total_duration"] {
+            m.insert(key.into(), metric(dict_get(final_frame, key), false));
+        }
+    }
+}
+
+/// The NDJSON lines of the plan engine's `/api/chat` stream (`decode_line` of `generate_plan`).
+#[derive(Debug)]
+pub struct PlanStream {
+    model: String,
+    max_plan_bytes: usize,
+    pending: Vec<u8>,
+    pub content: String,
+    thought: Vec<u8>,
+    pub final_frame: Option<Value>,
+    pub firstcontent_ms: Option<f64>,
+    pub lastcontent_ms: Option<f64>,
+    pub outputbytes: usize,
+    pub thinkingbytes: usize,
+    pub upstream_error: Option<Value>,
+    durations: Option<Map<String, Value>>,
+}
+
+impl PlanStream {
+    pub fn new(model: &str, max_plan_bytes: usize) -> Self {
+        PlanStream {
+            model: model.to_string(),
+            max_plan_bytes,
+            pending: Vec::new(),
+            content: String::new(),
+            thought: Vec::new(),
+            final_frame: None,
+            firstcontent_ms: None,
+            lastcontent_ms: None,
+            outputbytes: 0,
+            thinkingbytes: 0,
+            upstream_error: None,
+            durations: None,
+        }
+    }
+
+    /// Feed one decoded body piece (at most [`READ_PIECE`] bytes, as `_read_http_body` yields).
+    pub fn feed(&mut self, body: &[u8], elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
+        self.pending.extend_from_slice(body);
+        let mut start = 0;
+        while let Some(newline) = self.pending[start..].iter().position(|&b| b == b'\n') {
+            let end = start + newline;
+            let raw = self.pending[start..end].to_vec();
+            start = end + 1;
+            if let Err(e) = self.decode_line(&raw, elapsed_ms, sink) {
+                self.pending.drain(..start);
+                return Err(e);
+            }
+        }
+        self.pending.drain(..start);
+        if self.pending.len() > 2 * self.max_plan_bytes {
+            return Err(code(TOO_LARGE));
+        }
+        Ok(())
+    }
+
+    pub fn finish(&mut self, elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
+        if !self.pending.is_empty() {
+            let raw = std::mem::take(&mut self.pending);
+            self.decode_line(&raw, elapsed_ms, sink)?;
+        }
+        if self.final_frame.is_none() {
+            return Err(code(INCOMPLETE));
+        }
+        let final_frame = self.final_frame.as_ref().unwrap();
+        let mut d = Map::new();
+        for key in ["load_duration", "prompt_eval_duration", "eval_duration", "prompt_eval_count", "eval_count", "total_duration"] {
+            d.insert(key.into(), metric(dict_get(final_frame, key), true));
+        }
+        self.durations = Some(d);
+        Ok(())
+    }
+
+    fn decode_line(&mut self, raw: &[u8], elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
+        let Some(response) = frame(raw, &self.model, self.final_frame.is_some(), &mut self.upstream_error)? else {
+            return Ok(());
+        };
+        let message = dict_get(&response, "message").unwrap_or(&py::NULL);
+        if !pyobj::is_dict(message) || dict_get(message, "tool_calls").map(py::truthy).unwrap_or(false) {
+            return Err(code(MODEL_INVALID));
+        }
+        let fragment = text_of(dict_get(message, "content"))?;
+        let thinking = text_of(dict_get(message, "thinking"))?;
+        let (PyStr::Plain(fragment), PyStr::Plain(thinking)) = (fragment, thinking) else {
+            // str.encode() raised UnicodeError.
+            return Err(code(MODEL_INVALID));
+        };
+        if self.outputbytes + fragment.len() > self.max_plan_bytes || self.thinkingbytes + thinking.len() > self.max_plan_bytes {
+            return Err(code(TOO_LARGE));
+        }
+        if !fragment.is_empty() {
+            if self.firstcontent_ms.is_none() {
+                self.firstcontent_ms = Some(elapsed_ms);
+            }
+            self.lastcontent_ms = Some(elapsed_ms);
+            self.outputbytes += fragment.len();
+            self.content.push_str(fragment);
+        }
+        self.thinkingbytes += thinking.len();
+        self.thought.extend_from_slice(thinking.as_bytes());
+        if !fragment.is_empty() || !thinking.is_empty() {
+            sink.progress(self.outputbytes, self.thinkingbytes)?;
+        }
+        if dict_get(&response, "done") == Some(&Value::Bool(true)) {
+            self.final_frame = Some(response);
+        }
+        Ok(())
+    }
+
+    /// `snapshot()`: the metrics, the reasoning's SHA-256 and the elapsed time.
+    pub fn snapshot(&self, elapsed_ms: f64) -> Map<String, Value> {
+        let float = |x: Option<f64>| x.map(pycompat::json::float).unwrap_or(Value::Null);
+        let mut m = Map::new();
+        m.insert("firstcontent_ms".into(), float(self.firstcontent_ms));
+        m.insert("lastcontent_ms".into(), float(self.lastcontent_ms));
+        m.insert("outputbytes".into(), self.outputbytes.into());
+        m.insert("thinkingbytes".into(), self.thinkingbytes.into());
+        if let Some(e) = &self.upstream_error {
+            m.insert("upstream_error".into(), e.clone());
+        }
+        if let Some(d) = &self.durations {
+            for (k, v) in d {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        m.insert("thinking_sha256".into(), Value::String(sha256_hex(&self.thought)));
+        m.insert("elapsed_ms".into(), pycompat::json::float(elapsed_ms));
+        m
     }
 }
 
@@ -365,47 +765,90 @@ mod tests {
         v.as_object().unwrap().clone()
     }
 
+    fn chunked(limit: usize) -> BodyReader {
+        BodyReader::new(&headers(json!({"transfer-encoding": "chunked"})), limit, 16).unwrap()
+    }
+
     #[test]
     fn chunked_body_with_trailer() {
-        let mut r = BodyReader::new(&headers(json!({"transfer-encoding": "chunked"})), 100).unwrap();
-        let mut out = r.feed(b"3\r\nabc\r\n2;x=1\r\nde\r\n0\r\nX-T: 1\r\n\r\n").unwrap();
+        let mut r = chunked(100);
+        let mut out = Vec::new();
+        r.feed(b"3\r\nabc\r\n2;x=1\r\nde\r\n0\r\nX-T: 1\r\n\r\n", &mut out).unwrap();
         assert_eq!(out, b"abcde");
         assert!(r.done());
-        out = r.feed(b"ignored").unwrap();
+        out.clear();
+        r.feed(b"ignored", &mut out).unwrap();
         assert!(out.is_empty());
+        // Bytes decoded before a framing error are handed over with the error.
+        let mut r = chunked(100);
+        let mut out = Vec::new();
+        assert_eq!(r.feed(b"3\r\nab\n\r\nzz\r\n", &mut out), Err(code(INVALID_UPSTREAM)));
+        assert_eq!(out, b"ab\n");
     }
 
     #[test]
     fn body_errors_have_python_codes() {
-        let chunked = || BodyReader::new(&headers(json!({"transfer-encoding": "chunked"})), 4).unwrap();
-        assert_eq!(chunked().feed(b"zz\r\n"), Err(INVALID_UPSTREAM));
-        assert_eq!(chunked().feed(b"5\r\n"), Err(TOO_LARGE));
-        assert_eq!(chunked().feed(b"3\n"), Err(INVALID_UPSTREAM));
-        let mut r = chunked();
-        r.feed(b"3\r\nab").unwrap();
-        assert_eq!(r.eof(), Err(TRUNCATED));
-        let mut r = chunked();
-        assert_eq!(r.feed(b"3\r\nabcXY"), Err(INVALID_UPSTREAM));
-        assert!(BodyReader::new(&headers(json!({"transfer-encoding": "gzip"})), 4).is_err());
-        assert_eq!(BodyReader::new(&headers(json!({"content-length": "9"})), 4).unwrap_err(), TOO_LARGE);
-        assert_eq!(BodyReader::new(&headers(json!({"content-length": "-1"})), 4).unwrap_err(), INVALID_UPSTREAM);
+        assert_eq!(chunked(4).feed(b"zz\r\n", &mut Vec::new()), Err(code(INVALID_UPSTREAM)));
+        assert_eq!(chunked(4).feed(b"5\r\n", &mut Vec::new()), Err(code(TOO_LARGE)));
+        assert_eq!(chunked(4).feed(b"3\n", &mut Vec::new()), Err(code(INVALID_UPSTREAM)));
+        let mut r = chunked(4);
+        r.feed(b"3\r\nab", &mut Vec::new()).unwrap();
+        assert_eq!(r.eof(), Err(code(TRUNCATED)));
+        assert_eq!(chunked(4).feed(b"3\r\nabcXY", &mut Vec::new()), Err(code(INVALID_UPSTREAM)));
+        assert!(BodyReader::new(&headers(json!({"transfer-encoding": "gzip"})), 4, 16).is_err());
+        assert_eq!(BodyReader::new(&headers(json!({"content-length": "9"})), 4, 16).unwrap_err(), code(TOO_LARGE));
+        assert_eq!(BodyReader::new(&headers(json!({"content-length": "-1"})), 4, 16).unwrap_err(), code(INVALID_UPSTREAM));
+        assert!(BodyReader::new(&headers(json!({"content-length": "0".repeat(4301)})), 4, 16).unwrap_err().value().unwrap().starts_with("Exceeds the limit"));
+    }
+
+    #[test]
+    fn readline_limit_is_limit_overrun_message() {
+        assert_eq!(chunked(4).feed(&[b'1'; 17], &mut Vec::new()), Err(code(LINE_NOT_FOUND)));
+        let mut line = vec![b'0'; 17];
+        line.extend_from_slice(b"1\r\n");
+        assert_eq!(chunked(4).feed(&line, &mut Vec::new()), Err(code(LINE_FOUND_TOO_LONG)));
+        // A line of exactly limit + 1 bytes (newline at index limit) is accepted.
+        let mut line = vec![b'0'; 15];
+        line.extend_from_slice(b"\r\n");
+        assert!(chunked(4).feed(&line, &mut Vec::new()).is_ok());
     }
 
     #[test]
     fn chat_stream_rules() {
-        let mut events = Vec::new();
-        let mut s = ChatStream::new("m", None);
-        s.feed(b"{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"hi\"}}\n", 5.0, &mut events).unwrap();
-        s.feed(b"{\"model\":\"m\",\"done\":true,\"message\":{\"content\":\"\"}}", 9.0, &mut events).unwrap();
-        s.finish(10.0, &mut events).unwrap();
-        assert_eq!(s.content.concat(), "hi");
+        let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
+        s.feed(b"{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"hi\"}}\n", 5.0, &mut NoSink).unwrap();
+        s.feed(b"{\"model\":\"m\",\"done\":true,\"message\":{\"content\":\"\"}}", 9.0, &mut NoSink).unwrap();
+        s.finish(10.0, &mut NoSink).unwrap();
+        assert_eq!(s.content, "hi");
         assert_eq!(s.firstcontent_ms, Some(5.0));
-        let mut s = ChatStream::new("m", None);
-        assert_eq!(s.feed(b"{\"model\":\"other\",\"done\":false,\"message\":{}}\n", 0.0, &mut events), Err(MODEL_INVALID));
-        let mut s = ChatStream::new("m", None);
-        assert_eq!(s.feed(b"{\"error\":\"boom\"}\n", 0.0, &mut events), Err(MODEL_FAILED));
-        assert_eq!(s.upstream_error.as_deref(), Some("boom"));
-        let mut s = ChatStream::new("m", None);
-        assert_eq!(s.finish(0.0, &mut events), Err(INCOMPLETE));
+        let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
+        assert_eq!(s.feed(b"{\"model\":\"other\",\"done\":false,\"message\":{}}\n", 0.0, &mut NoSink), Err(code(MODEL_INVALID)));
+        let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
+        assert_eq!(s.feed(b"{\"error\":\"boom\"}\n", 0.0, &mut NoSink), Err(code(MODEL_FAILED)));
+        assert_eq!(s.upstream_error, Some(json!("boom")));
+        let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
+        assert_eq!(s.finish(0.0, &mut NoSink), Err(code(INCOMPLETE)));
+    }
+
+    #[test]
+    fn python_json_values_fail_where_python_fails() {
+        // A lone surrogate is a str to json.loads; chat_turn's str.encode() raises on it.
+        let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
+        let err = s.feed(b"{\"done\":false,\"message\":{\"content\":\"a\\ud800\\ud801b\"}}\n", 0.0, &mut NoSink).unwrap_err();
+        assert_eq!(err, Fail::Encode { text: vec![0x61, 0xd800, 0xd801, 0x62], start: 1, end: 3 });
+        // The plan engine catches it.
+        let mut p = PlanStream::new("m", MAX_PLAN_BYTES);
+        assert_eq!(p.feed(b"{\"done\":false,\"message\":{\"thinking\":\"\\udc00\"}}\n", 0.0, &mut NoSink), Err(code(MODEL_INVALID)));
+        // NaN in tool calls is valid JSON for Python and counts as "NaN".
+        let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
+        s.feed(b"{\"done\":true,\"message\":{\"tool_calls\":[{\"a\":NaN}]}}\n", 0.0, &mut NoSink).unwrap();
+        assert_eq!(s.outputbytes, "[{\"a\": NaN}]".len());
+        // str() of a non-str error is Python's repr.
+        let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
+        let _ = s.feed(b"{\"error\":{\"a\":[1,true,null]}}\n", 0.0, &mut NoSink);
+        assert_eq!(s.upstream_error, Some(json!("{'a': [1, True, None]}")));
+        assert_eq!(metric(Some(&json!(-0.0)), true), json!(-0.0));
+        assert_eq!(metric(Some(&json!(-1)), true), Value::Null);
+        assert_eq!(metric(Some(&json!(true)), true), Value::Null);
     }
 }

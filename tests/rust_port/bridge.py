@@ -22,6 +22,18 @@ _JSON = (str, int, float, bool, type(None))
 _LOOPS = threading.local()
 
 
+_CANCEL = threading.local()
+
+
+def use_cancel(event):
+    """The threading.Event a cancelled caller sets; Rust code polls it (async proxies)."""
+    _CANCEL.event = event
+
+
+def cancel_event():
+    return getattr(_CANCEL, 'event', None)
+
+
 def use_loop(loop):
     """Coroutines returned by callbacks in this thread run on `loop` (the test's event loop)."""
     _LOOPS.loop = loop

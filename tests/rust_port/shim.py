@@ -17,6 +17,7 @@ import inspect
 import json
 from pathlib import Path
 import sys
+import threading
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -65,12 +66,29 @@ def _proxy(module, name, original, spec):
 
         async def proxy(*args, **kwargs):  # noqa: F811
             loop = asyncio.get_running_loop()
+            cancel = threading.Event()
 
             def in_thread():
                 bridge.use_loop(loop)
+                bridge.use_cancel(cancel)
                 return sync_proxy(*args, **kwargs)
 
-            return await asyncio.to_thread(in_thread)
+            # A cancelled caller must stop the Rust call, as cancelling the Python coroutine
+            # would: the worker is shielded, the event set, and Rust's partial metrics kept.
+            work = asyncio.ensure_future(asyncio.to_thread(in_thread))
+            try:
+                return await asyncio.shield(work)
+            except asyncio.CancelledError as cancelled:
+                cancel.set()
+                await asyncio.wait({work}, timeout=10)
+                if work.done():
+                    try:
+                        outcome = work.exception()
+                    except asyncio.CancelledError as raised:
+                        outcome = raised
+                    if outcome is not None and hasattr(outcome, 'metrics'):
+                        cancelled.metrics = outcome.metrics
+                raise
 
     proxy.__name__ = name
     proxy.__wrapped_python__ = original
