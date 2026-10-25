@@ -192,14 +192,20 @@ fn sha256_hex(data: &[u8]) -> String {
     pycompat::text::sha256_hex(data)
 }
 
-/// `secrets.token_hex(32)`.
-fn token_hex() -> String {
-    use std::io::Read;
+/// `secrets.token_hex(32)`. Fails closed like Python's `secrets` (which raises): a key is never
+/// written from a failed or partial read of the system's random source (automated review).
+fn token_hex() -> Res<String> {
     let mut bytes = [0u8; 32];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut bytes);
+    // SAFETY: getentropy fills at most 256 bytes of a buffer we own; 32 here.
+    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 || bytes.iter().all(|b| *b == 0) {
+        return Err(SessError::session("unsafe_native_access"));
     }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Whether anything (even a link) is at `path`, without following it.
+fn paths_exists(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
 }
 
 fn cstring(path: &Path) -> Res<CString> {
@@ -462,10 +468,18 @@ impl ProjectSessions {
         let _state = self.lock();
         safe_directory(&self.base)?;
         safe_directory(&paths::parent(&self.key_path))?;
+        // The key is generated before the file exists, so a failed generation leaves no empty key file.
+        let fresh = if paths_exists(&self.key_path) { None } else { Some(token_hex()?) };
         match open(&self.key_path, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW, 0o600) {
             Err(e) if e.is("FileExistsError") => {}
             Err(e) => return Err(e),
-            Ok(fd) => write_all(fd.0, token_hex().as_bytes())?,
+            Ok(fd) => {
+                let token = match fresh {
+                    Some(token) => token,
+                    None => token_hex()?, // created between the check and the open
+                };
+                write_all(fd.0, token.as_bytes())?
+            }
         }
         let source = open(&self.key_path, libc::O_RDONLY | libc::O_NOFOLLOW, 0)?;
         let info = fstat(source.0)?;
