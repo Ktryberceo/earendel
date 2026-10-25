@@ -618,3 +618,87 @@ the real app early; S2 is the security boundary and benefits from being a small,
 reviewed binary; S3 is where the bench can compare like with like; S4 removes the Python process.
 The PyO3 bridge costs ≈ 2 agent-days (maturin build, signing the extension in the bundle,
 `tests/test_bundle_modules.py` for it) and is deleted at S4.
+
+## 6. Risks, and when Earendel is stable enough
+
+### 6.1 Risks, most serious first
+
+1. **Behaviour drift (main risk).** The host's value is thousands of small decisions tuned on real
+   failures: which regex routes a request, which byte budget elides a message, which error code
+   ends a turn, which gate refuses a finish. A port that is "equivalent" but not identical changes
+   what the model sees and what the person gets, and most of it is invisible to unit tests. The
+   concrete sources found here: JSON bytes (§2.2 item 6), regex dialect (item 5), code points
+   versus bytes (item 7), error-code mapping (item 1), `difflib`, `Decimal` and `csv.Sniffer`
+   semantics (item 8), and scheduling order under a different runtime (item 9). Mitigation: golden
+   bytes and job replays before any module moves (§4.2), differential property tests while both
+   implementations exist, bench parity at S3, native-chat rounds at S1, S3 and S4.
+2. **Security boundaries.** The workspace is what stops model-written code from reading the
+   person's files, opening the network or writing outside `build/`. Its guarantees live in details
+   a rewrite can drop: no-follow directory descriptors and link-count checks (§2.2 item 4), the
+   SBPL text, rlimits and new sessions applied before exec, inherited descriptors, the sweep's
+   three-fact identification (LEARNINGS 2026-10-19), and the test-port lease, which a Rust
+   listener would silently break because it sets `SO_REUSEADDR` (measured, §2.2 item 3). The chat
+   sandbox's `out/` handling (`O_NOFOLLOW` through a directory handle, one link, `safe_name`
+   before any multipart header; LEARNINGS 2026-10-19) is the same kind of code. Mitigation: S2 as
+   its own small binary with `unsafe` confined to one module, SBPL goldens, the existing canary
+   tests (`test_real_confinement_canaries_read_write_fork_network` and the port-lease tests) run
+   against it, and an independent security review before S2 reaches `main`.
+3. **Iteration speed while the loop still changes.** In the week 2026-10-18..25, 95 commits
+   touched `scripts/*.py` (+4,575/−388 lines), 54 of them `developer_tools.py`. During a port every
+   behavioural change is made twice (or queued), and Rust's edit-compile cycle and stricter types
+   slow the kind of quick experiment that found most LEARNINGS entries. Starting early would tax
+   exactly the work that improves the bench. Mitigation: the criteria of §6.2, and a "port window"
+   per seam during which that seam's behaviour is frozen and changes are queued.
+4. **Measured gains are small** (§5). The migration buys maintainability, compile-time checking of
+   a codebase edited by one agent after another (the `ModuleNotFoundError` at finish of
+   LEARNINGS 2026-10-20 and the wrong-Python failures of 2026-10-18 cannot happen in a single
+   static binary), less memory, and a smaller app only if the toolchain Python moves out (§3.3) —
+   not speed. If the decision is taken expecting faster jobs, it will disappoint: jobs are
+   95–99 % model time.
+5. **Two runtimes for the Open WebUI plug-ins** (§3.2) and the coupling to one minified Open WebUI
+   build (`literal_input.py`) stay whatever the host's language.
+6. **Platform.** `sandbox-exec` has been deprecated for years and is still the mechanism; this is
+   the same risk for Python and Rust (Rust could call `sandbox_init` directly, but that is not a
+   reason to change).
+7. **Bridge complexity during the transition.** PyO3 and a second process add build steps,
+   signing and failure modes (an extension that does not load inside the app is the
+   2026-10-20 bundle lesson again). Mitigation: `tests/test_bundle_modules.py` extended to the
+   extension and helper binaries from the first day.
+
+### 6.2 "Stable enough to migrate": criteria
+
+All of these, each with its measurement:
+
+| # | Criterion | How it is measured | Today (2026-10-25) |
+|---|---|---|---|
+| C1 | The loop has stopped changing week to week: ≤ 3 behaviour-changing commits per week to `developer_tools.py`, `developer_review_v2.py`, `developer_runtime.py`, `developer_jobs.py`, `developer_workspace.py`, `chat_agent.py`, `task_loop.py` for 4 consecutive weeks, and no change to prompts or tool descriptions in the last 2 | `git log --since` on those files | 95 commits on `scripts/*.py` in the last week; 54 on `developer_tools.py` |
+| C2 | The product works for the founder: the human test gate passed on a release; M1 exit criteria met | ROADMAP gate table, `bench/results.jsonl` | not yet: M1 active, gate not run |
+| C3 | The bench can detect a regression: two consecutive quick-tier runs per model on the same code agree within ±1 task, 0 false PASS | `bench/results.jsonl` | quick-tier baseline still pending (M1.2) |
+| C4 | Scope is fixed: plan engine removed, REA lane decided, Open WebUI plug-in usage measured (§3.2 option 3) | ROADMAP Now; code | plan engine still behind a menu item (M1.3 open) |
+| C5 | The specification is reliable: `check.sh` green on `main` for 4 weeks with no flaky failure; timing-bound tests load-robust | `check.sh` logs | one load-related failure today (§4) |
+| C6 | Phase 0 assets exist: test classification and `port-map.tsv`, golden capture, job recorder with ≥ 20 recorded jobs over Python, Node and Rust projects | files in `tests/`, `bench/` | none yet |
+| C7 | The toolchain decision for Python is taken (inside the app or in the M2 pack) | ROADMAP M2 | open |
+
+C1–C3 are the founder's "completely stable"; C4–C7 make the port measurable and bounded.
+
+## 7. Phased plan
+
+Each phase ends on `main` with `scripts/check.sh` green and, from phase 3 on, the bench not lower
+than the last Python run for the same model (AGENTS.md §3). Estimates are the §2.3 numbers grouped
+by phase.
+
+| Phase | Content | Agent-days | Exit criterion (verifiable) |
+|---|---|---:|---|
+| **0 · Prepare** (in Python, during stabilization; useful even without a migration) | 0.1 ship a bytecode cache in the app (`compileall --invalidation-mode unchecked-hash` in `build-mac-app.sh`, keep `-B` so nothing is written at run time); 0.2 remove the plan engine after bench parity; 0.3 decide REA, measure the Open WebUI plug-ins; 0.4 job recorder and replay on the Python host; 0.5 classify the tests, `port-map.tsv`, golden capture tool, make timing tests load-robust | 6–9 (not in the migration total) | 0.1: task module start ≤ 0.1 s CPU measured on the built app; 0.4: 20 recorded jobs replay twice with identical host actions; 0.5: every test id classified, `check.sh` green 5 runs in a row on a loaded Mac; C1–C7 met |
+| **1 · Core (S1)** | `host/` cargo workspace in `check.sh` (`cargo test`, `clippy -D warnings`); `earendel_core` PyO3 extension built, signed and bundled; port B pure and D pure modules; Python modules re-export them | 12–18 | all existing Python tests pass against the Rust core; golden tables equal for both implementations; `bench/routing/*` decisions identical (100 %) Python vs Rust; bundle test covers the extension; 5 unseen requests in the native chat take the right path |
+| **2 · Sandbox (S2)** | `earendel-sandbox` helper: file operations, SBPL, `_execute`, sweep, port leases, packaging, export, data migrations | 9–12 | every workspace, sandbox, real-input, port-lease and data test green against the helper; SBPL goldens identical; confinement canaries pass; security review in `docs/research/` with no open high finding; per-command overhead measured ≤ Python's |
+| **3 · Job (S3)** | `earendel-job`: Ollama client, tool loop, brief, acceptance, variants, memory, review v2 | 13–19 | 20 job replays give identical host actions; bench quick tier on Medium and Heavy not lower than the last Python run, 0 false PASS; review benchmark verdicts within the repeat variance of the Python reviewer; 5 native-chat project requests delivered and used by hand |
+| **4 · Host (S4)** | `earendel-host` on 47321: edge proxy, routing, chat agent and commands, runtime, sessions, preview, API, verification runner, setup and `mac-setup.sh` heredocs; Swift launches the binary | 20–30 | HTTP scenarios green against the Rust host; no Python process started by the app except Arc's programs (checked with `ps`); fresh install on a clean account works offline after setup; human-test-gate checks re-run at their thresholds; notarized release |
+| **5 · Remove** | delete the Python host modules and their Python-only tests once `port-map.tsv` maps every test; Python kept only as a toolchain (or moved per M2) | included above | `check.sh` green; no `python3` in any launch path of the host; bundle size measured and recorded |
+| **Total phases 1–5** | | **55–80** | |
+
+GPU time is the serial resource: phases 3 and 4 each need a quick-tier run per model (≈ 6 h per
+model, ROADMAP M1.2) plus the review benchmark, about 30–40 GPU hours in all, and native-chat
+rounds need the founder at the Mac for computer-use approval (ROADMAP "Human test gate"). With one
+agent working ≈ one agent-day per calendar day the port takes ≈ 3–4 months; phases 1 and 2 can
+run in parallel sessions (no shared files), shortening it by ≈ 2–3 weeks.
