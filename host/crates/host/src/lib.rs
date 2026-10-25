@@ -11,5 +11,6 @@ pub mod developer_sessions;
 pub mod developer_settings;
 pub mod heavy_model;
 pub mod literal_input;
+pub mod rea_adapter;
 pub mod resident_model;
 pub mod runtime_diagnostics;

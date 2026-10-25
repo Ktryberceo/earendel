@@ -7,6 +7,7 @@ pub mod calculator;
 pub mod file_contract;
 pub mod frontend_prototype;
 pub mod rea_intent;
+pub mod rea_contract;
 pub mod reasoning;
 pub mod rpc;
 pub mod developer_context;

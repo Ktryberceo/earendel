@@ -19,6 +19,7 @@ pub mod job_runner;
 pub mod ollama;
 pub mod plan_context;
 pub mod plan_engine;
+pub mod rea_job;
 pub mod review_v2_job;
 pub mod tool_loop;
 #[cfg(test)]
