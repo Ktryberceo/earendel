@@ -764,7 +764,7 @@ class SandboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(workspace.read_file('data.txt'), 'alpha\nbeta\ngamma\n')
             self.assertEqual(plain['stdout'].strip(), '2', plain)
             description = next(t for t in chat.tools[0] if t['function']['name'] == 'run_command')['function']
-            self.assertIn('/bin/sh', description['description'])
+            self.assertIn('POSIX shell (zsh in sh mode', description['description'])  # what really runs (run 1b)
             self.assertNotIn('no shell', chat.seen[0][0]['content'])
             self.assertEqual([row['program'] for row in job.history if row.get('phase') == 'command'][:3],
                              ['sh', 'sh', 'sh'])
