@@ -20,8 +20,12 @@ Phases run in parallel (one agent per task):
   then Rust, only after 3 quiet minutes; log in `<worktree>/output/rust-migration/parity-*.log`):
   smoke task hw-cobs-rust first, then the other 14 on Heavy, then Medium. Results:
   `docs/rust-migration/bench/{python-baseline,rust-results}.jsonl` in that worktree (copy back).
-- **Phase 4 · Host (S4)** — leaves, chat agent/commands done; preview/API, sessions/agents, setup,
-  verify, REA running; developer_runtime and task_loop next.
+- **Phase 4 · Host (S4)** — every module ported; `earendel-host` replaces `python3 task_loop.py`
+  (`6a2d13dd`: 91 black-box scenarios 0 differences; start 28–107 ms vs 200–2,484 ms; RSS 9–11 vs
+  44–46 MiB). Left: app integration (Swift launch sites, mac-setup heredocs, bundle build/sign,
+  migrate exec in policy, probe retarget), native REA Env, 34 unproven task_loop tests (plug-in
+  fixtures, verification backend) — proposed session `rust-app-integration` (card task_c27b928f) —
+  then native-chat rounds and the human test gate with the founder.
 
 ## Layout
 
@@ -198,6 +202,7 @@ In this session: the task-loop agent (task_loop + `earendel-host`), the GPU benc
 | Unicode follow-ups, caseless dropped | `a5eccb5d` |
 | Sync with main 59f8271a | `475d0248` |
 | Parity script, --marker | `93f345fa` |
+| task_loop + earendel-host, test-isolation guards | `6a2d13dd` |
 
 ## Next
 
@@ -235,6 +240,10 @@ Older plan (kept for reference):
 - S4: the migration policy must allow exec/read of the exact `earendel-migrate` path next to the
   host binary (measured: execvp EPERM today); parity runs used a copy of the app's Python home
   with the runner in `bin/`.
+- Load-bound Rust tests (fail only in the full parallel `cargo test --workspace` at load ≈ 400–600,
+  pass alone 2/2): host `test_a_stalled_answer_is_shown…`, `d10_m2_sandboxed_api_cannot_bind…`,
+  `test_allocation_failure_cleanup…`; data `test_stop_during_sql_execution…`. Need deadlines that
+  do not race the work, or serial execution for sandbox-spawning tests.
 - `earendel-data` `test_trailing_sql_comments_preserve_complete_migration_and_reject_unfinished_statements`
   failed once in a full run (load ≈ 180), passed alone and in 2 further full runs: suspected
   timing-bound; investigate before it can arbitrate.
