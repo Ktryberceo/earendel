@@ -80,14 +80,20 @@ fn main() {
         let inline_rx = inline_rx.clone();
         earendel_core::rpc::set_transport(Box::new(move |request| {
             let id = CURRENT.with(Cell::get);
-            write_line(&with_id(request, id));
+            // Register the reply channel before writing: a fast answer must find its waiter
+            // (writing first lost replies and hung the request, 2026-10-25).
             let reply = match id {
                 Some(id) => {
                     let (tx, rx) = channel();
                     waiters.lock().unwrap().insert(id, tx);
+                    write_line(&with_id(request, Some(id)));
                     rx.recv().ok()
                 }
-                None => inline_rx.lock().unwrap().recv().ok(),
+                None => {
+                    let inline = inline_rx.lock().unwrap();
+                    write_line(&request);
+                    inline.recv().ok()
+                }
             };
             reply.unwrap_or_else(|| json!({"raise": ["EOFError", "the Python side closed during a callback"]}))
         }));
