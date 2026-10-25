@@ -3,7 +3,7 @@
 Fails (exit 1) when
   - a test id that exists is missing from the map (regenerate: python3 tests/rust_port/classify.py),
   - a row names a test that no longer exists, or a test id appears twice,
-  - a status is not one of python_only / shim / rust_test / scenario, or rust_test/scenario has an
+  - a status is not one of python_only / shim / rust_test / scenario / plugin, or rust_test/scenario has an
     empty rust_proof,
   - a module whose spec in tests/rust_port/specs/<module>.py sets `'complete': True` (fully ported)
     has a test touching it (column `modules`) whose status is still python_only.

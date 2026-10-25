@@ -7,7 +7,26 @@
 //! host's own traits get a Python-backed implementation only in the bridge.
 
 use serde_json::{json, Map, Value};
+use std::cell::Cell;
 use std::sync::OnceLock;
+
+thread_local! {
+    /// The bridge request this thread serves: its callbacks are tagged with it, so the Python
+    /// side routes them to the thread that waits for that request.
+    static REQUEST: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// The bridge request this thread serves (None: the old in-line protocol, or no bridge).
+pub fn current_request() -> Option<u64> {
+    REQUEST.with(Cell::get)
+}
+
+/// Set by the bridge on each request thread, and by code that moves a request's work to another
+/// thread ([`crate::developer_context::pyobj::with_big_stack`]): a callback sent from a thread
+/// without it goes out untagged, the Python side drops it, and both sides wait forever.
+pub fn set_current_request(id: Option<u64>) {
+    REQUEST.with(|c| c.set(id));
+}
 
 /// A Python exception raised by a callback, with its type name and `str()`.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,5 +103,21 @@ impl PyObject {
     /// `setattr(obj, name, value)`.
     pub fn setattr(&self, name: &str, value: Value) -> Result<(), PyErr> {
         self.send("setattr", name, vec![value], Map::new()).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression (combined run 2026-10-25): `ollama.generate_plan` runs inside `with_big_stack`;
+    /// its callbacks lost the request id and test_rea_job / test_developer_transport hung.
+    #[test]
+    fn big_stack_threads_keep_the_request_id() {
+        set_current_request(Some(42));
+        let seen = crate::developer_context::pyobj::with_big_stack(current_request);
+        assert_eq!(seen, Some(42));
+        set_current_request(None);
+        assert_eq!(crate::developer_context::pyobj::with_big_stack(current_request), None);
     }
 }

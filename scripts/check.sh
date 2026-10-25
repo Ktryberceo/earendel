@@ -56,4 +56,21 @@ done
 if command -v rustc >/dev/null 2>&1; then
   run rust-sdk "$LOG_DIR" bash -c "rustc --edition=2021 --test -o sdk-tests '$PWD/scripts/developer-support/earendel_macos.rs' && ./sdk-tests"
 fi
+# Rust host (branch rust/migration): the workspace's tests, then the fast differentials under the
+# interpreter the app ships (D6), when a built app is found. EARENDEL_APP_PYTHON overrides it.
+if [ -f host/Cargo.toml ] && command -v cargo >/dev/null 2>&1; then
+  run rust-host host cargo test --release --workspace
+  APP_PYTHON="${EARENDEL_APP_PYTHON:-}"
+  if [ -z "$APP_PYTHON" ]; then
+    MAIN_CHECKOUT="$(cd "$(git rev-parse --git-common-dir 2>/dev/null || echo .git)/.." && pwd)"
+    APP_PYTHON="$(ls -d output/dist-*/Earendel.app/Contents/Resources/python/bin/python3 \
+      "$MAIN_CHECKOUT"/output/dist-*/Earendel.app/Contents/Resources/python/bin/python3 2>/dev/null | sort -V | tail -1)"
+  fi
+  if [ -x "$APP_PYTHON" ]; then
+    (cd host && cargo build --release -q -p earendel-core-bridge) >/dev/null 2>&1
+    run rust-differentials . bash tests/rust_port/fast_differentials.sh "$APP_PYTHON" "$PWD/host/target/release/earendel-core-bridge"
+  else
+    echo "SKIP  rust-differentials  (no app interpreter; set EARENDEL_APP_PYTHON)"
+  fi
+fi
 exit "$FAILED"

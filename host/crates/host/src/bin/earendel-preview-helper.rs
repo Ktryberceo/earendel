@@ -5,8 +5,9 @@
 //! descriptors are shared in process, as in Python.
 //!
 //! The protocol is the whole protocol of `earendel-sandbox-helper` (its source is compiled into
-//! this binary as a module, so every `RustWorkspace` method and the copied-data callbacks work
-//! unchanged), plus:
+//! this binary as a module, so every `RustWorkspace` method works unchanged; the copied-data
+//! store is the Rust one, as in `earendel-workspace-helper`, unless `new` asks for
+//! `"store": "python"`), plus:
 //! - `lease_fds {handle, token}`: a duplicate of the lease's listener goes to the proxy over the
 //!   descriptor channel (`$EARENDEL_PREVIEW_FD_CHANNEL`, a Unix socket, SCM_RIGHTS), so Python
 //!   test servers can accept on it; `lease_close_listener` / `lease_close_guard` close one
@@ -38,6 +39,12 @@ use serde_json::{json, Value};
 mod sandbox_helper;
 
 use sandbox_helper::{error_json, failure, Held, Link, Registry};
+
+// The Rust copied-data store (earendel-data), as in earendel-workspace-helper: one helper then
+// serves every Workspace of a combined run (tests/rust_port/run_all.py), previews and data alike.
+use sandbox_helper as helper;
+#[path = "../../../data/src/bin/support/store_ops.rs"]
+mod store_ops;
 
 enum Object {
     Preview(Arc<FrontendPreview>, u64),
@@ -268,6 +275,7 @@ fn own(sessions: &Sessions, request: &Value) -> Option<Result<Value, Value>> {
 }
 
 fn main() {
+    sandbox_helper::use_rust_store(store_ops::factory);
     let channel = std::env::var("EARENDEL_PREVIEW_FD_CHANNEL").ok().and_then(|v| v.parse::<RawFd>().ok());
     let link = Arc::new(Link { out: Mutex::new(std::io::stdout()), next_callback: AtomicU64::new(1), waiting: Mutex::new(HashMap::new()) });
     let sessions = Arc::new(Sessions {
