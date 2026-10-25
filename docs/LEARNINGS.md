@@ -53,6 +53,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-25 — A shell removes the refusals, and macOS `/bin/sh` cannot hold a here-document
+  in a sandbox.** Project jobs refused 28 ordinary terminal commands in 32 saved jobs. With
+  `run_command` through sh in the same sandbox (M1.20), Heavy wrote 89 command lines in 3 bench
+  runs, 83 through the shell, with 0 refusals against 18 in the runs without it; no line asked for
+  a program missing from the PATH. Models use it for `2>&1 | tail`, `; echo "exit: $?"`,
+  `printf … | build/app` and here-documents. macOS `/bin/sh` is bash 3.2, which writes
+  here-documents to `/tmp` whatever `TMPDIR` says; with `/tmp` closed every `cat <<'EOF'` failed
+  ("cannot create temp file for here document"). zsh in sh emulation takes the folder from
+  `TMPPREFIX` and accepts `[[ ]]` (dash does not). Also: `ps -o comm=` shows only the name of a
+  program started with `posix_spawnp`, so the leftover sweep now reads `proc_pidpath`. Outcomes
+  over one run per arm are noise; see `docs/research/shell-run-command-2026-10/`.
+
 - **2026-10-24 — Project memory belongs to the host, not to the reader of requirements.** M1.16 keeps
   `.earendel/ARC.md` per project. Following the M1.17 Claude Code habits research (memory a local model
   writes about itself is unreliable), the host writes the facts it already has at delivery and appends

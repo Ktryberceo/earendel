@@ -45,7 +45,8 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
    (`rust_build`, `rust_test`, `python_test`, `node_test`, …), `package_app` (ad-hoc signed
    `.app`), `export_zip`, `copy_app_to`.
    `run_command` runs one allowlisted program (python3, node, rustc, ffmpeg, ffprobe) writing only
-   `build/`; in project jobs anything else goes to `run_shell`: `/bin/sh -c` in the same sandbox,
+   `build/`; in project jobs anything else goes to `run_shell`: zsh in sh emulation (`SHELL_COMMAND`;
+   macOS `/bin/sh` writes here-documents to `/tmp`) in the same sandbox,
    with a private PATH of those programs plus `SHELL_TOOLS` (ls, cat, grep, sed, …; never pbcopy,
    osascript, open) and exec allowed only for them. Test profiles may start children, and
    sandboxed leftovers are swept after each run.
