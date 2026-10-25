@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/pycompat", "crates/core", "crates/bridge"]
+
+[workspace.package]
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+# Exact versions: every dependency is pinned here and in Cargo.lock (checksums).
+[workspace.dependencies]
+fancy-regex = "=0.20.0"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["preserve_order", "arbitrary_precision"] }
+sha2 = "=0.10.9"
+unicode-normalization = "=0.1.26"
+caseless = "=0.2.2"

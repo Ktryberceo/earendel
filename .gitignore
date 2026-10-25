@@ -22,3 +22,6 @@ __pycache__/
 # Local evidence and tool caches (kept on disk, not versioned)
 /output/
 .serena/
+
+# Rust host (rust/migration branch)
+/host/target/
