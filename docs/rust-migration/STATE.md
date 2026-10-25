@@ -64,6 +64,9 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 |---|---|
 | Workspace, `pycompat::re`, bridge, regex differential (0 differences) | `eb7e62d6` |
 | `developer_intent` in Rust: 31/31 unchanged tests through the shim; `json`, `text`, `Decimal` in pycompat; modular bridge | `cd067dbf` |
+| Port map (1,260 tests classified) | `96529004` |
+| Sandbox slice 1 | `d2696006` |
+| `calculator` | `3b957b0e` |
 
 ## Next
 
@@ -89,5 +92,8 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 - Sandbox slice 1 (lead rerun): 40,000 `_parts`, 6,000 policies, 3,929 file ops, 33 local addresses, 0 differences;
   84 SBPL goldens identical; 29 Rust tests. Findings: fds leak into children without CLOEXEC-default
   spawn (119/300), non-ASCII paths fail closed in SBPL (also on main; note in shared notes).
+- `calculator` (lead rerun): 50,000 random expressions, 6,821 literals, extract/answer_matches on
+  11,744 texts, 0 differences; 6 test modules through the shim. `test_reasoning`'s
+  `test_cancel_stops_the_wait` (< 2 s) failed 1/9 at load 739: timing-bound, not parity.
 - Test map: 1,260 tests — pure 521, boundary 160, white-box 579 (`docs/rust-migration/TEST-CLASSES.md`).
 - Regex differential: 189 patterns × 28,369 texts, 0 differences, 43 s (release bridge).
