@@ -295,10 +295,11 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
         if truthy(pyv::get_or_null(&case, "error")?) || pyv::len(pyv::idx(&case, "stdin")?)? > MAX_INPUT_CHARS {
             continue;
         }
-        let bounded = pyv::idx(&case, "args")?.as_array().map(|items| {
-            items.len() <= 40 && items.iter().all(|a| a.as_str().map(|t| t.chars().count() <= 4000).unwrap_or(false))
+        // Fail closed: only a list of at most 40 strings of at most 4,000 characters runs.
+        let bounded = case.get("args").and_then(Value::as_array).is_some_and(|items| {
+            items.len() <= 40 && items.iter().all(|a| a.as_str().is_some_and(|t| t.chars().count() <= 4000))
         });
-        if bounded == Some(false) {
+        if !bounded {
             continue;
         }
         let args = pyv::idx(&case, "args")?;
