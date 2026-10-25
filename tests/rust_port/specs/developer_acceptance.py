@@ -42,6 +42,8 @@ PURE = ['_text', 'normalize', 'program_argv', 'input_file_args', '_shown', '_cut
 FUNCTIONS = PURE + ['run_oracle', 'run_program', 'check']
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'functions': FUNCTIONS,
     'state': [],
     'handles': True,

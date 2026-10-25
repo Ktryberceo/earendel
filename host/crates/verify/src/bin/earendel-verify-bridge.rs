@@ -1,7 +1,8 @@
 //! `earendel-verify-bridge`: `earendel-core-bridge` (host/crates/bridge/src/main.rs, copied) plus
 //! `earendel_verify::bridge` for `portable_verification.*`. JSON lines on stdin and stdout. Test
-//! tooling only, until the lead adds earendel-verify to the shared bridge: the shipped host
-//! never starts it.
+//! tooling only: the shipped host never starts it. `earendel-core-bridge` now dispatches
+//! `portable_verification.*` too (combined runs, tests/rust_port/run_all.py); this binary stays
+//! for the commands written against it.
 //!
 //! Request `{"id": n, "fn": name, "params": {...}, "state": {...}}`; reply `{"id": n, "ok": value}`
 //! or `{"id": n, "error": text}`. Each request with an id runs on its own thread, so a test can
@@ -12,16 +13,10 @@
 //! answered in line, without an id, as before.
 
 use serde_json::{json, Value};
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-
-thread_local! {
-    /// The id of the request this thread serves (callbacks are tagged with it).
-    static CURRENT: Cell<Option<u64>> = const { Cell::new(None) };
-}
 
 type Waiters = Arc<Mutex<HashMap<u64, Sender<Value>>>>;
 
@@ -86,7 +81,7 @@ fn main() {
         let waiters = waiters.clone();
         let inline_rx = inline_rx.clone();
         earendel_core::rpc::set_transport(Box::new(move |request| {
-            let id = CURRENT.with(Cell::get);
+            let id = earendel_core::rpc::current_request();
             // Register the reply channel before writing: a fast answer must find its waiter
             // (writing first lost replies and hung the request, 2026-10-25).
             let reply = match id {
@@ -135,7 +130,7 @@ fn main() {
             std::thread::Builder::new()
                 .stack_size(64 * 1024 * 1024)
                 .spawn(move || {
-                    CURRENT.with(|c| c.set(id));
+                    earendel_core::rpc::set_current_request(id);
                     write_line(&with_id(answer(&message), id));
                 })
                 .expect("request thread"),

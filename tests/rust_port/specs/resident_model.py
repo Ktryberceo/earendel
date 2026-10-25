@@ -207,6 +207,8 @@ FUNCTIONS = ['support_dir', 'state_path', 'log_path', 'record', 'remember', 'rem
              'soften', 'loaded_names', 'dual_residency', 'note', 'window_open', 'ensure_resident', 'hold', 'check']
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'module': 'resident_model',
     'functions': FUNCTIONS,
     'state': list(RESIDENT_STATE),

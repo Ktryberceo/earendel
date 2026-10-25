@@ -115,6 +115,7 @@ dependencies = [
  "earendel-core",
  "earendel-host",
  "earendel-job",
+ "earendel-verify",
  "pycompat",
  "serde_json",
 ]
@@ -142,6 +143,7 @@ dependencies = [
  "earendel-data",
  "earendel-job",
  "earendel-sandbox",
+ "earendel-setup",
  "libc",
  "pycompat",
  "rustix",

@@ -89,6 +89,8 @@ FUNCTIONS = ['validate_evidence', '_records', '_graph', '_path', '_json', '_iner
              'export_report']
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'functions': FUNCTIONS,
     'state': ['MAX_RECORD_BYTES', 'MAX_RECORDS_BYTES', 'MAX_ZIP_BYTES'],
     'handles': True,

@@ -9,6 +9,8 @@ _spec.loader.exec_module(codec)
 FUNCTIONS = ['_rea_text', '_rea_current', '_rea_unquoted', 'rea_request']
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'functions': FUNCTIONS,
     'state': [],
     'hooks': {name: codec.encode_params for name in FUNCTIONS},

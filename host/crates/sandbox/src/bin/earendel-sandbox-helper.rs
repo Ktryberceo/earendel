@@ -169,10 +169,16 @@ pub(crate) type RustStoreFactory = fn(&Path, Option<&Path>) -> Result<RustStore,
 static RUST_STORE: OnceLock<RustStoreFactory> = OnceLock::new();
 static RUST_STORES: LazyLock<Mutex<HashMap<u64, Arc<dyn StoreOps>>>> = LazyLock::new(Mutex::default);
 
+/// Install the Rust store for every later `new` (a binary that links one and runs its own loop).
+#[allow(dead_code)]
+pub(crate) fn use_rust_store(factory: RustStoreFactory) {
+    let _ = RUST_STORE.set(factory);
+}
+
 /// The entry point of a binary that links a Rust store.
 #[allow(dead_code, clippy::main_recursion)]
 pub(crate) fn main_with_rust_store(factory: RustStoreFactory) {
-    let _ = RUST_STORE.set(factory);
+    use_rust_store(factory);
     main();
 }
 

@@ -445,6 +445,9 @@ impl<'e> Rt<'e> {
             Some(dir) => dir,
             None => py::join(&self.env.home()?, "Library/Application Support/Earendel/Projects"),
         };
+        if crate::resident_model::io::test_isolation() && crate::resident_model::io::in_real_support(std::path::Path::new(&base)) {
+            return Err(RtErr::raise("PermissionError", format!("test isolation: refusing the real Earendel support folder ({base})")));
+        }
         Ok(py::normalize(&base))
     }
 

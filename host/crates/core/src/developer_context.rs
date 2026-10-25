@@ -49,12 +49,17 @@ pub mod pyobj {
     const STACK_BYTES: usize = 1 << 30;
 
     /// Run `f` on a thread with a 1 GiB stack (reserved, not committed): parsing, comparing
-    /// and dropping values nested 100,000 deep recurse that far.
+    /// and dropping values nested 100,000 deep recurse that far. The thread serves the caller's
+    /// bridge request, so Python callbacks made from it reach the waiting caller.
     pub fn with_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+        let request = crate::rpc::current_request();
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(STACK_BYTES)
-                .spawn_scoped(scope, f)
+                .spawn_scoped(scope, move || {
+                    crate::rpc::set_current_request(request);
+                    f()
+                })
                 .expect("spawn parser thread")
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))

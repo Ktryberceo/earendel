@@ -68,3 +68,42 @@ the bridge and stays `python_only`.
 | `shim.py --count --port developer_acceptance test_developer_acceptance` | 6/6 OK; Rust `check` 5, `program_argv` 3, `input_file_args` 1 |
 | `cargo test --release -p earendel-job` | 63 passed (new: usage name and data files); clippy clean on the changed files |
 | `classify.py`, `port_map_check.py` | 1,269 tests (+9); OK (python_only 1,261, shim 8) |
+
+## 2026-10-25 · merge `d2390a05` (main `93bab159`)
+
+### Python behaviour changes
+
+`scripts/developer_brief.py`
+- `BRIEF_SCHEMA`: new `summary` (string, maxLength 600), required after `goal`.
+- `BRIEF_INSTRUCTION`: the rule "Write the brief in the language of the request" is replaced by the
+  `summary` rule (two or three sentences for the person, shown after "Ho capito così:").
+- `brief_messages`: the brief is written in `EARENDEL_BRIEF_LANGUAGE or 'English'` (unset or empty
+  means English). When the request's language is known and equal to it, "write every field of the
+  brief in <language>"; otherwise "write the brief in <written>, except the summary and the open
+  questions (question and default) in <language or 'the language of the request'>: ...".
+- `validate`: a non-blank `summary` (stripped, cut at 600 code points) is kept right after `goal`.
+- `understood`: with a truthy `summary` the line is "Ho capito così: <summary>" and the numbered
+  requirements are not listed (nor read); otherwise unchanged. The assumed defaults follow as before.
+
+Tests: `tests/test_developer_brief.py` (2 rewritten, 1 new).
+
+### Rust changes
+
+| File | Change |
+|---|---|
+| `host/crates/job/src/developer_brief.rs` | `brief_messages_with`: `written` defaults to `"English"` (empty counts as unset), the two environment sentences; `validate` keeps `summary`; `understood` summary branch; Rust tests mirror the new Python ones |
+| `host/crates/job/texts/brief_instruction.txt`, `brief_schema.json` | regenerated (`extract_job_texts.py`; `--check` ok) |
+| `tests/rust_port/developer_brief_diff.py` | briefs with a summary (blank, at the 600 limit, non-string, placed first or after `goal`); `EARENDEL_BRIEF_LANGUAGE` unset, empty, `English`, `Italian`, `italian`, `Deutsch` on Italian, English and unknown-language requests, every runtime |
+
+`tests/rust_port/jobs/extract_texts.py` / `texts_diff.py` pin no brief text: nothing to change.
+
+### Results (CPython 3.12.14, `-B`, scratch HOME)
+
+| Run | Result |
+|---|---|
+| `extract_job_texts.py --check`, `jobs/extract_texts.py --check` | ok, ok |
+| `jobs/texts_diff.py` | 26 texts, 0 differences |
+| `developer_brief_diff.py` | 87,894 calls (14,429 `brief_messages`, 5,000 `validate`, 10,000 `understood`), 1,500 `make_brief`: **0 differences** |
+| `jobs/replay_diff.py` | 120 scripts (seeds 0:120; 983 chat requests, 9,224 workspace calls): **0 differences** |
+| `shim.py --count --port developer_brief test_developer_brief test_developer_review_v2` | 38/38 OK; Rust `validate` 9, `request_language` 6, `understood` 5, `brief_messages` 2, `make_brief` 2 |
+| `cargo test --release -p earendel-job` | 65 passed; clippy (`--all-targets`) clean |

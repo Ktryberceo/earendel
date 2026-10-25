@@ -43,7 +43,11 @@ as the worked example (31 + dependent test modules pass against Rust).
 - Port line by line, keep the Python docstrings/comments as Rust doc comments, keep names.
 - Writing files: the Write tool may turn `\uXXXX` text into the character itself; write
   non-ASCII characters literally or as Rust `\u{...}` and check with grep after writing.
-- No network at run time, no model calls, no GPU. Licenses: MIT/Apache/BSD only.
+- No network at run time, no model calls, no GPU. When Python reference code runs in a harness,
+  block 127.0.0.1:11434 at the socket level (`asyncio.open_connection`, `socket.create_connection`),
+  as `tests/rust_port/task_loop/run_python.py` does: `chat_turn` and `thinking_supported` hard-code
+  the port, and redirecting only urllib once let a real brief request reach the GPU. Set
+  `EARENDEL_TEST_ISOLATION=1` for Rust code under test. Licenses: MIT/Apache/BSD only.
 - Never delete or move files you did not create. Scratch files go in your scratchpad.
 
 ## Final report (keep it short)

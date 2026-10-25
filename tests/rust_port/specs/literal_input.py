@@ -20,6 +20,8 @@ def _bytes_result(value):
 
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'module': 'literal_input',
     'functions': ['patch_chunk', 'asset_path', 'html'],
     'state': ['PREFIX', 'SHA256'],

@@ -10,16 +10,10 @@
 //! answered in line, without an id, as before.
 
 use serde_json::{json, Value};
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-
-thread_local! {
-    /// The id of the request this thread serves (callbacks are tagged with it).
-    static CURRENT: Cell<Option<u64>> = const { Cell::new(None) };
-}
 
 type Waiters = Arc<Mutex<HashMap<u64, Sender<Value>>>>;
 
@@ -29,9 +23,14 @@ fn write_line(value: &Value) {
     let _ = out.flush();
 }
 
-/// Job modules first (earendel-job), then earendel-core.
+/// `portable_verification.*` (earendel-verify), the job modules (earendel-job), the host, earendel-core.
 fn dispatch(name: &str, params: &Value, state: &Value) -> Result<Value, String> {
     if let Some((module, function)) = name.split_once('.') {
+        if module == "portable_verification" {
+            if let Some(result) = earendel_verify::bridge::call(function, params, state) {
+                return result;
+            }
+        }
         if let Some(result) = earendel_job::bridge::call(module, function, params, state) {
             return result;
         }
@@ -79,7 +78,7 @@ fn main() {
         let waiters = waiters.clone();
         let inline_rx = inline_rx.clone();
         earendel_core::rpc::set_transport(Box::new(move |request| {
-            let id = CURRENT.with(Cell::get);
+            let id = earendel_core::rpc::current_request();
             // Register the reply channel before writing: a fast answer must find its waiter
             // (writing first lost replies and hung the request, 2026-10-25).
             let reply = match id {
@@ -128,7 +127,7 @@ fn main() {
             std::thread::Builder::new()
                 .stack_size(64 * 1024 * 1024)
                 .spawn(move || {
-                    CURRENT.with(|c| c.set(id));
+                    earendel_core::rpc::set_current_request(id);
                     write_line(&with_id(answer(&message), id));
                 })
                 .expect("request thread"),

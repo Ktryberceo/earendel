@@ -31,7 +31,7 @@ TESTS = ROOT / 'tests'
 SCRIPTS = ROOT / 'scripts'
 MAP = TESTS / 'port-map.tsv'
 HEADER = ['python_test', 'kind', 'modules', 'status', 'rust_proof', 'patches', 'private']
-STATUSES = ('python_only', 'shim', 'rust_test', 'scenario')
+STATUSES = ('python_only', 'shim', 'rust_test', 'scenario', 'plugin')
 
 HOST = {p.stem.replace('-', '_') for p in SCRIPTS.glob('*.py')}
 TEST_BASES = {'TestCase', 'IsolatedAsyncioTestCase', 'AsyncTestCase'}

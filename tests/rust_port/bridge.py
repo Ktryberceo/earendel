@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import queue
 import subprocess
+import sys
 import threading
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -192,6 +193,37 @@ def shared():
         if _SHARED is None:
             _SHARED = Bridge()
         return _SHARED
+
+
+_DROPS = queue.Queue()
+_DROPPER_LOCK = threading.Lock()
+_DROPPER = []
+
+
+def _dropper():
+    while True:
+        calls = _DROPS.get()
+        for name, params in calls:
+            try:
+                shared().call(name, params)
+            except Exception:  # noqa: BLE001 - the bridge may be gone at exit
+                pass
+
+
+def drop_later(*calls):
+    """Make bridge calls `(name, params)` from a finalizer without waiting for them.
+
+    `__del__` runs wherever the collector runs: on the test's event loop thread, or in the reader
+    thread. A blocking call there deadlocks when a Rust call in progress waits for a callback on
+    that loop (test_developer_agents under 3.12, 2026-10-25), and at interpreter exit the reader
+    no longer runs at all. One worker thread makes the calls, in order."""
+    if sys.is_finalizing():
+        return
+    with _DROPPER_LOCK:
+        if not _DROPPER:
+            _DROPPER.append(threading.Thread(target=_dropper, name='earendel-bridge-drops', daemon=True))
+            _DROPPER[0].start()
+    _DROPS.put(calls)
 
 
 def assign_in_place(old, new):

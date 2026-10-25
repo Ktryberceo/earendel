@@ -13,8 +13,9 @@ PY=/opt/homebrew/bin/python3
 LOG=output/rust-migration/parity-$(date +%Y%m%d-%H%M%S)-${MODEL//[:\/]/_}.log
 mkdir -p output/rust-migration
 busy() {
-  # Interpreter-path match: an inference run of any session (bench, evaluations, our wrappers).
-  pgrep -f '^/opt/homebrew.*(bench/run\.py|developer_evaluation\.py|review_evaluation\.py)' >/dev/null
+  # Interpreter-path match: an inference run of any session (bench, evaluations, our wrappers, and
+  # main's bench/tools/earendel_bridge.py serve, which runs Heavy without bench/run.py).
+  pgrep -f '^/opt/homebrew.*(bench/run\.py|developer_evaluation\.py|review_evaluation\.py|earendel_bridge\.py)' >/dev/null
 }
 wait_free() {
   local quiet=0

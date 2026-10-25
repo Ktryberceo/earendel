@@ -9,5 +9,6 @@ publish.workspace = true
 earendel-core = { path = "../core" }
 earendel-job = { path = "../job" }
 earendel-host = { path = "../host" }
+earendel-verify = { path = "../verify" }
 pycompat = { path = "../pycompat" }
 serde_json.workspace = true
