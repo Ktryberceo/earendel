@@ -86,7 +86,7 @@ merges their branches (never into `main`).
 |---|---|---|---|
 | rust-sync-brief (`local_edb411f4…`) | `rust-sync-brief` | done, merged `d3f36d08` | — |
 | rust-phase1-closure (`local_52094ed8…`) | `rust-phase1-closure` | done, merged (fast-forward to `0001c9b8`) | — |
-| rust-review-bench (`local_ca4b3b85…`) | `rust-review-bench` | Rust review benchmark harness + plan (GPU run scheduled by the lead) | its proofs pass |
+| rust-review-bench (`local_ca4b3b85…`) | `rust-review-bench` | done, merged (fast-forward to `4b4b2414`): harness `tests/rust_port/review_bench/`, fake-Ollama proof 0 differences, mid-stream callback regression 0 differences (15 chat_turn, 758 cancel-probe polls); GPU run still to schedule (`run.sh`) | — |
 | rust-bugfixes (`local_664620d8…`) | `rust-bugfixes` | done: D13.1–D13.6 in 7 commits (`67181c8e`…`a41b214f`), tests green, differentials show only the listed D13 changes | **after** the GPU bench parity run |
 
 Main session (2026-10-25 ~18:00): modules in flux on main are `developer_brief.py` (small),
