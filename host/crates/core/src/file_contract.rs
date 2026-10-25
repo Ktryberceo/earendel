@@ -110,12 +110,9 @@ fn py_repr_str(s: &str) -> String {
 /// `str.isprintable()` for one character, without Unicode tables for unassigned code points:
 /// control (Cc), separators other than space (Zs/Zl/Zp), common format (Cf) and private use (Co).
 fn repr_printable(c: char) -> bool {
-    let n = c as u32;
-    !(c.is_control()
-        || (c.is_whitespace() && c != ' ')
-        || matches!(n, 0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x180e | 0x200b..=0x200f | 0x202a..=0x202e
-            | 0x2060..=0x2064 | 0x2066..=0x206f | 0xfeff | 0xfff9..=0xfffb | 0xe000..=0xf8ff | 0xf0000..)
-        || is_lone_surrogate(c))
+    // Python's str.isprintable() from the 3.12 (Unicode 15.0) tables; mapped lone surrogates (D4)
+    // are never printable.
+    !is_lone_surrogate(c) && pycompat::text::is_printable(c)
 }
 
 /// Python `repr` of a JSON value (as an element of a list or dict).

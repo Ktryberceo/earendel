@@ -14,7 +14,6 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "=0.10.9"
 unicode-normalization = "=0.1.26"
-caseless = "=0.2.2"
 num-bigint = "=0.4.6"
 num-traits = "=0.2.19"
 # earendel-sandbox (S2): no-follow dir-fd file operations, explicit socket options, libc FFI.

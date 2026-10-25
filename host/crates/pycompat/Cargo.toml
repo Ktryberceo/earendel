@@ -10,6 +10,5 @@ fancy-regex.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 unicode-normalization.workspace = true
-caseless.workspace = true
 num-bigint.workspace = true
 num-traits.workspace = true

@@ -305,14 +305,8 @@ pub mod pyobj {
     }
 
     fn printable(u: u32) -> bool {
-        if u < 0x80 {
-            return (0x20..0x7f).contains(&u);
-        }
-        !matches!(u,
-            0x80..=0xa0 | 0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x1680 | 0x180e
-            | 0x2000..=0x200f | 0x2028..=0x202f | 0x205f..=0x2064 | 0x2066..=0x206f | 0x3000
-            | 0xd800..=0xf8ff | 0xfeff | 0xfff9..=0xfffb | 0x110bd | 0x1d173..=0x1d17a
-            | 0xe0001 | 0xe0020..=0xe007f | 0xf0000..)
+        // str.isprintable() from the 3.12 (Unicode 15.0) tables; surrogates never print.
+        char::from_u32(u).is_some_and(pycompat::text::is_printable)
     }
 
     fn repr_bytes(bytes: &[u8]) -> String {
