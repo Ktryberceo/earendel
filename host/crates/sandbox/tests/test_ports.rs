@@ -1,18 +1,20 @@
 //! tests/test_sandbox_test_ports.py re-implemented against the Rust lease and policy: real
 //! sockets, real `sandbox-exec`, the Python test's own programs (read from that file, unchanged).
 //!
-//! The lease, the policy text and the policy file write (`Root::atomic`) are the Rust code under
-//! test; the spawn below is a minimal stand-in for `_execute` (not ported yet): `sandbox-exec -f`,
-//! a cleared environment like `_environment`, the workspace as working directory.
+//! The lease, the policy text, `_environment` and `_execute` are the Rust code under test
+//! (`earendel_sandbox::exec`).
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::os::unix::process::ExitStatusExt;
 use std::process::{Command, Output, Stdio};
 
+use earendel_sandbox::exec::{Request, Sandbox, Sweep};
+
 use earendel_sandbox::fsops::Root;
-use earendel_sandbox::policy::{self, Host, Options, Tools, Writes};
+use earendel_sandbox::policy::{Host, Options, Tools, Writes};
 use earendel_sandbox::ports::{local_addresses, LocalAddress, Role, TestPorts};
-use earendel_sandbox::{TEST_PORTS_ENV, TEST_PORT_COUNT};
+use earendel_sandbox::TEST_PORT_COUNT;
 use socket2::{Domain, Socket, Type};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -21,8 +23,8 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// std::process::Command does not close inherited descriptors (Python's subprocess does,
 /// close_fds=True). A child spawned by another thread in that window inherits a lease socket and
 /// keeps its address bound (measured: 119 of 300 children of a spawning thread inherited a socket
-/// created concurrently). The tests are the host here, so leases and spawns are serialized; the
-/// `_execute` port must close every descriptor but pass_fds in the child instead.
+/// created concurrently). `Sandbox::execute` closes every descriptor but pass_fds in the child
+/// (tests/fd_leak.rs); the std::process::Command helpers here are still serialized with leases.
 static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn lease() -> TestPorts {
@@ -96,54 +98,27 @@ impl Project {
         self.root.atomic(relative, text.as_bytes(), false, 0o600).unwrap();
     }
 
-    /// `_execute` stand-in: write the policy like `_execute` does, hand the ports over right
-    /// before spawn, run under sandbox-exec with an `_environment`-like environment.
+    /// `_execute` (the Rust port): the policy for this run's private directory, the ports handed
+    /// over right before spawn, the leftover sweep when children are allowed (like `run`).
     fn execute(&mut self, argv: &[String], options: &Options, ports: &mut TestPorts) -> Output {
         self.run += 1;
         let private_relative = format!(".earendel-tmp/run-{}/step-0", self.run);
         self.root.mkdir(&format!(".earendel-tmp/run-{}", self.run)).unwrap();
         self.root.mkdir(&private_relative).unwrap();
         let private = self.root.path().join(&private_relative);
-        for directory in ["home", "tmp"] {
-            std::fs::create_dir(private.join(directory)).unwrap();
-        }
         let options = Options { test_ports: ports.ports.iter().map(|p| i64::from(*p)).collect(), ..options.clone() };
-        let text = policy::policy(&self.host, private.to_str().unwrap(), &options).unwrap();
-        let policy_relative = format!(".earendel/policy-{}", self.run);
-        self.root.atomic(&policy_relative, text.as_bytes(), true, 0o600).unwrap();
-        let tool_dirs: BTreeSet<String> = self
-            .host
-            .tools
-            .items()
-            .into_iter()
-            .filter_map(|(_, path)| path.map(|p| Path::new(p).parent().unwrap().to_string_lossy().into_owned()))
-            .collect();
-        let path = format!("{}:/usr/bin:/bin", tool_dirs.into_iter().collect::<Vec<_>>().join(":"));
-        let mut command = Command::new(SANDBOX_EXEC);
-        command
-            .arg("-f")
-            .arg(self.root.path().join(&policy_relative))
-            .args(argv)
-            .current_dir(self.root.path())
-            .env_clear()
-            .env("PATH", path)
-            .env("HOME", private.join("home"))
-            .env("TMPDIR", format!("{}/", private.join("tmp").display()))
-            .env("LANG", "en_US.UTF-8")
-            .env("LC_ALL", "en_US.UTF-8")
-            .env("PYTHONNOUSERSITE", "1")
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .env("CARGO_NET_OFFLINE", "true")
-            .env("OPENSSL_CONF", "/dev/null")
-            .env("CARGO_HOME", private.join("home/.cargo"))
-            .env(TEST_PORTS_ENV, ports.ports.iter().map(u16::to_string).collect::<Vec<_>>().join(","))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        ports.hand_over();
-        let output = spawn(&mut command).wait_with_output().unwrap();
+        let sandbox = Sandbox { root: self.root.clone(), host: self.host.clone(), sdk: None, arm64: cfg!(target_arch = "aarch64") };
+        let text = sandbox.policy(&private, &options).unwrap();
+        let mut request = Request::new(argv.to_vec(), text, &private, 120.0);
+        request.sweep = if options.children { Sweep::Homes } else { Sweep::No };
+        request.test_ports = Some(&mut *ports);
+        let result = sandbox.execute(request).unwrap();
         ports.close();
-        output
+        assert_eq!(result.reason, None, "{result:?}");
+        let code = result.exit_code.expect("exit code");
+        // `ExitStatus` from the wait status the return code came from.
+        let status = if code >= 0 { code << 8 } else { -code };
+        Output { status: std::process::ExitStatus::from_raw(status), stdout: result.stdout.into_bytes(), stderr: result.stderr.into_bytes() }
     }
 
     /// The python_test profile's command (`_commands`): unittest discovery of `tests/`.

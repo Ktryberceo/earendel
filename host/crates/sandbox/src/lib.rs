@@ -8,6 +8,10 @@
 //!   `_atomic`).
 //! - [`policy`]: SBPL policy text (`_policy`, `_shell_policy`, `_migration_policy`, `_quote`).
 //! - [`ports`]: the run-scoped test-port lease (`_TestPorts`, `_local_addresses`).
+//! - [`exec`]: `_execute` and `_environment` (spawn, rlimits, descriptors, drains, timeout,
+//!   cancellation, outcome mapping).
+//! - [`sweep`]: `_sweep` with `_working_directories`, `_program_path`, `_sandboxed`.
+//! - [`probe`]: `_probe` (the canary run, without the workspace's cache).
 //!
 //! `unsafe` code lives only in [`ffi`].
 #![deny(unsafe_code)]
@@ -15,10 +19,13 @@
 
 #[allow(unsafe_code)]
 pub mod ffi;
+pub mod exec;
 pub mod fsops;
 pub mod paths;
 pub mod policy;
 pub mod ports;
+pub mod probe;
+pub mod sweep;
 
 use std::fmt;
 

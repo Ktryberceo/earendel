@@ -10,7 +10,7 @@ description = "Earendel workspace security boundary: path rules, no-follow file 
 rustix.workspace = true
 socket2.workspace = true
 libc.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 sha2.workspace = true
