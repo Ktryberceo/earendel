@@ -76,6 +76,14 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 - **D7 — `context_budget` stays Python.** It runs only inside Open WebUI as a filter (no host
   module imports it); D5 applies. Its tests are marked `plugin` in the port map.
 
+- **D8 — the oracle's output is untrusted in Rust (stricter than Python).** A security review of
+  the acceptance port flagged two Python behaviours: the host runs every case the oracle reports
+  (the runner's 30-case cap and the spec's argument bounds hold only inside the oracle's sandbox,
+  where model code can rewrite `build/oracle.json`), and it reads the report through a possibly
+  symlinked `build/` or a hard link. Rust takes at most `MAX_CASES` cases within the spec's
+  argument bounds and reads the report without following links (regular file, one link, 16 MiB).
+  Same result on honest oracles; tests `d8_tests`. Reported to main in the shared notes.
+
 ## Done
 
 | Item | Commit |
@@ -98,6 +106,8 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | Job transport (chat_turn, generate_plan, thinking_supported); shim cancellation | `bab8d6d4` |
 | Concurrent bridge, Rust objects with proxy classes | `908f92f9` |
 | `earendel-host` crate | `8491ccfe` |
+| Bridge reply race fixed; stress self-test | `2f747889` |
+| review v2 functions, brief, acceptance | `acaf4753` |
 
 ## Next
 

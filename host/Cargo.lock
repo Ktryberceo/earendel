@@ -148,7 +148,9 @@ dependencies = [
  "earendel-data",
  "earendel-job",
  "earendel-sandbox",
+ "libc",
  "pycompat",
+ "rustix",
  "serde_json",
  "tokio",
 ]
@@ -158,6 +160,8 @@ name = "earendel-job"
 version = "0.1.0"
 dependencies = [
  "earendel-core",
+ "earendel-sandbox",
+ "libc",
  "pycompat",
  "serde_json",
  "tokio",

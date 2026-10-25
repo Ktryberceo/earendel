@@ -10,5 +10,7 @@ publish.workspace = true
 [dependencies]
 earendel-core = { path = "../core" }
 pycompat = { path = "../pycompat" }
+earendel-sandbox = { path = "../sandbox" }
 serde_json.workspace = true
+libc.workspace = true
 tokio = { version = "=1.54.1", features = ["rt", "time", "net", "io-util", "sync", "macros"] }

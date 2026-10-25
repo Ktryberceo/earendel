@@ -39,6 +39,9 @@ use crate::developer_review_v2::{handle, pyv, Fut, PyFail};
 pub const MAX_EXAMPLES: usize = 12;
 pub const MAX_CASES: usize = 30;
 pub const MAX_INPUT_CHARS: usize = 64 * 1024;
+/// Bound on the oracle's report (D8): 30 cases of at most 40 arguments of 4,000 characters and
+/// 64 KiB of input, plus their expected output, fit well within it.
+pub const ORACLE_REPORT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_ORACLE_CHARS: usize = 24 * 1024;
 pub const SPEC_LIMIT_S: i64 = 600;
 
@@ -138,18 +141,27 @@ async fn oracle_attempt(spec: &Value, timeout: &Value, factory: &dyn WorkspaceFa
     let options = RunOptions { cancel_event: None, timeout: timeout.clone(), stdin: None };
     let result = workspace.run_command(vec![json!("python3"), json!("runner.py")], options).await?;
     // `workspace.root` is Path(root).absolute().resolve().
-    let report = std::fs::canonicalize(&folder).map_err(os_error)?.join("build").join("oracle.json");
-    let is_file = std::fs::metadata(&report).map(|m| m.is_file()).unwrap_or(false);
-    let is_link = std::fs::symlink_metadata(&report).map(|m| m.file_type().is_symlink()).unwrap_or(false);
-    if !truthy(pyv::get_or_null(&result, "ok")?) || !is_file || is_link {
+    if !truthy(pyv::get_or_null(&result, "ok")?) {
         return Ok(Value::Null);
     }
-    let bytes = std::fs::read(&report).map_err(os_error)?;
+    // Stricter than Python (STATE.md D8): the oracle is model-written code in the same sandbox as
+    // the runner, so `build/` and the report are untrusted. Python follows a symlinked `build/`
+    // and reads a hard-linked report; this walks every component without following links and
+    // needs a regular file with one link, at most ORACLE_REPORT_BYTES.
+    let Some(bytes) = read_report(&folder) else {
+        return Ok(Value::Null);
+    };
     let text = String::from_utf8(bytes).map_err(|_| PyFail::raise("UnicodeDecodeError", "invalid utf-8"))?;
     // read_text() translates newlines.
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let value = pyobj::loads(&json!(text), &pyobj::Loads::default())?;
     Ok(if truthy(pyv::get_or_null(&value, "error")?) { Value::Null } else { value })
+}
+
+/// The oracle's `build/oracle.json` under `folder`, read without following any link (D8).
+pub fn read_report(folder: &std::path::Path) -> Option<Vec<u8>> {
+    let root = earendel_sandbox::fsops::Root::from_resolved(std::fs::canonicalize(folder).ok()?);
+    root.bytes("build/oracle.json", true, ORACLE_REPORT_BYTES).ok()
 }
 
 /// (example answers, cases) from the oracle, run in its own sandbox folder; None if it fails.
@@ -276,8 +288,17 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
     // describe). Its disagreements are then information, never a block.
     let validated = !examples.is_empty();
     let mut found: Vec<Value> = Vec::new();
-    for case in pyv::iter(pyv::idx(&answers, "cases")?)? {
+    // Stricter than Python (D8): the runner caps cases at MAX_CASES and the spec bounds arguments,
+    // but both run inside the oracle's sandbox; the host enforces them itself before running the
+    // person's program on each case.
+    for case in pyv::iter(pyv::idx(&answers, "cases")?)?.into_iter().take(MAX_CASES) {
         if truthy(pyv::get_or_null(&case, "error")?) || pyv::len(pyv::idx(&case, "stdin")?)? > MAX_INPUT_CHARS {
+            continue;
+        }
+        let bounded = pyv::idx(&case, "args")?.as_array().map(|items| {
+            items.len() <= 40 && items.iter().all(|a| a.as_str().map(|t| t.chars().count() <= 4000).unwrap_or(false))
+        });
+        if bounded == Some(false) {
             continue;
         }
         let args = pyv::idx(&case, "args")?;
@@ -452,5 +473,49 @@ mod tests {
     fn fingerprint_hashes_paths_and_texts_in_order() {
         let a = source_fingerprint(&json!({"b": "2", "a": "1"})).unwrap();
         assert_eq!(a, text::sha256_hex(b"a\x001\x00b\x002\x00"));
+    }
+}
+
+#[cfg(test)]
+mod d8_tests {
+    use super::read_report;
+    use std::os::unix::fs::symlink;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("earendel-d8-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn report_through_a_symlinked_build_is_refused() {
+        let base = scratch("build-link");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("oracle.json"), b"{\"cases\": []}").unwrap();
+        let folder = base.join("oracle");
+        std::fs::create_dir_all(&folder).unwrap();
+        symlink(&outside, folder.join("build")).unwrap();
+        assert_eq!(read_report(&folder), None);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn hard_linked_or_symlinked_report_is_refused_and_a_plain_one_is_read() {
+        let base = scratch("report-link");
+        let folder = base.join("oracle");
+        std::fs::create_dir_all(folder.join("build")).unwrap();
+        let secret = base.join("secret.json");
+        std::fs::write(&secret, b"{\"cases\": []}").unwrap();
+        std::fs::hard_link(&secret, folder.join("build/oracle.json")).unwrap();
+        assert_eq!(read_report(&folder), None);
+        std::fs::remove_file(folder.join("build/oracle.json")).unwrap();
+        symlink(&secret, folder.join("build/oracle.json")).unwrap();
+        assert_eq!(read_report(&folder), None);
+        std::fs::remove_file(folder.join("build/oracle.json")).unwrap();
+        std::fs::write(folder.join("build/oracle.json"), b"{}").unwrap();
+        assert_eq!(read_report(&folder), Some(b"{}".to_vec()));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
