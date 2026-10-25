@@ -1,8 +1,314 @@
-//! Port of `scripts/developer_memory.py` (not started).
+//! Port of the pure text parts of `scripts/developer_memory.py`: project memory (ARC.md) and the
+//! person's preferences (M1.16).
+//!
+//! Arc started every turn of a project knowing only the files and the request: not how the program is
+//! run, what it decided, or what the person already corrected. Like CLAUDE.md / AGENTS.md / QWEN.md,
+//! each project keeps one short note, read first on every continued turn of that project.
+//!
+//! The host caps the whole file at MAX_BYTES (oldest corrections go first) and the workspace refuses
+//! anything larger. The person's preferences (language, number and date formats) are derived by the
+//! host from the request's language, without a model call.
+//!
+//! `read_preferences` and `write_preferences` do file I/O and stay in Python for now.
 
-use serde_json::Value;
+use crate::developer_intent::FOLLOW_LABEL;
+use crate::py::{get, truthy};
+use pycompat::pyre;
+use pycompat::text;
+use serde_json::{json, Map, Value};
 
-pub fn bridge(function: &str, params: &Value, state: &Value) -> Result<Value, String> {
-    let _ = (params, state);
-    Err(format!("developer_memory.{function} is not ported"))
+pub const FILE: &str = ".earendel/ARC.md";
+pub const MAX_BYTES: usize = 2048;
+pub const CORRECTION_CHARS: usize = 300;
+pub const PREFERENCES_FILE: &str = ".earendel-preferences.json";
+pub const MAX_PREFERENCES_BYTES: usize = 512;
+
+const TITLE: &str = "# ARC.md\nProject memory kept by Earendel from earlier turns. The current files and the request \
+are authoritative.\n";
+/// (key, heading, character limit, one line?) in file order; the limits keep the fixed part near 1.5 KB.
+pub const SECTIONS: [(&str, &str, usize, bool); 5] = [
+    ("note", "## Arc's note", 300, false),
+    ("summary", "## Delivered (finish summary)", 300, false),
+    ("run", "## Last run on the person's file (host copy)", 200, true),
+    ("output", "## Its first output lines", 240, false),
+    ("review", "## Review verdict", 240, false),
+];
+const CORRECTIONS: &str = "## Corrections so far";
+
+/// Conventions people expect to read when they write in a language; none where they are ambiguous.
+fn formats(language: &str) -> Option<(&'static str, &'static str)> {
+    match language {
+        "Italian" => Some(("decimal comma (1.234,56)", "dd/mm/yyyy")),
+        _ => None,
+    }
+}
+
+/// `str(value or '')` for the scalar values the host passes.
+pub fn py_str(value: &Value) -> Result<String, String> {
+    if !truthy(value) {
+        return Ok(String::new());
+    }
+    match value {
+        Value::String(s) => Ok(s.clone()),
+        Value::Bool(_) => Ok("True".into()),
+        Value::Number(n) if n.is_f64() => Ok(pycompat::json::float_repr(n.as_f64().unwrap_or(0.0), true)),
+        Value::Number(n) => Ok(n.to_string()),
+        _ => Err("str() of a list or dict is not ported".into()),
+    }
+}
+
+/// `text.splitlines()` (Python's line boundaries).
+fn splitlines(text: &str) -> Vec<&str> {
+    crate::developer_variants::splitlines(text)
+}
+
+/// Python slice `items[:n]` for a possibly negative `n`.
+fn head_n<T>(items: &[T], n: i64) -> &[T] {
+    let len = items.len() as i64;
+    let end = if n >= 0 { n.min(len) } else { (len + n).max(0) };
+    &items[..end as usize]
+}
+
+/// `_clean(text, limit)`: one plain block; no line may look like a heading of the host's sections.
+pub fn clean(value: &Value, limit: usize) -> Result<String, String> {
+    let raw = py_str(value)?;
+    let heading = pyre!(r"^\s*#+\s*");
+    let lines: Vec<String> = splitlines(text::strip(&raw))
+        .into_iter()
+        .map(|line| text::rstrip(&heading.sub("", line, 1)).to_string())
+        .collect();
+    let joined = lines.iter().filter(|l| !text::strip(l).is_empty()).cloned().collect::<Vec<_>>().join("\n");
+    Ok(text::strip(text::head(&joined, limit)).to_string())
+}
+
+/// `_one_line(text, limit)`.
+pub fn one_line(value: &Value, limit: usize) -> Result<String, String> {
+    let raw = py_str(value)?;
+    let squashed = pyre!(r"\s+").sub(" ", &raw, 0);
+    Ok(text::head(text::strip(&squashed), limit).to_string())
+}
+
+/// `_fit(text, limit)`: at most `limit` UTF-8 bytes, cut on a character.
+pub fn fit(text: &str, limit: usize) -> &str {
+    if text.len() <= limit {
+        return text;
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// `first_lines(text, lines)`.
+pub fn first_lines(value: &Value, lines: i64) -> Result<String, String> {
+    let raw = py_str(value)?;
+    Ok(head_n(&splitlines(text::strip(&raw)), lines).join("\n"))
+}
+
+/// `render(fields, corrections)`: the file's text, at most MAX_BYTES. fields: {key: text} for
+/// SECTIONS; empty ones are left out. The oldest corrections are dropped first; multibyte text
+/// over the cap is cut on a character.
+pub fn render(fields: &Value, corrections: &[Value]) -> Result<String, String> {
+    let mut body = Vec::new();
+    for (key, heading, limit, single) in SECTIONS {
+        let field = get(fields, key);
+        let value = if single { one_line(field, limit)? } else { clean(field, limit)? };
+        if !value.is_empty() {
+            body.push(format!("{heading}\n{value}\n"));
+        }
+    }
+    let mut kept = Vec::new();
+    for item in corrections {
+        let line = one_line(item, CORRECTION_CHARS)?;
+        if !line.is_empty() {
+            kept.push(line);
+        }
+    }
+    let compose = |kept: &[String]| {
+        let mut parts = vec![TITLE.to_string()];
+        parts.extend(body.iter().cloned());
+        if !kept.is_empty() {
+            let items: Vec<String> = kept.iter().map(|item| format!("- {item}")).collect();
+            parts.push(format!("{CORRECTIONS}\n{}\n", items.join("\n")));
+        }
+        parts.join("\n")
+    };
+    let mut start = 0;
+    let mut text = compose(&kept);
+    while text.len() > MAX_BYTES && start < kept.len() {
+        start += 1;
+        text = compose(&kept[start..]);
+    }
+    Ok(fit(&text, MAX_BYTES).to_string())
+}
+
+/// `parse(text)`: {key: text} for SECTIONS plus 'corrections', from a file written by render;
+/// other text is ignored.
+pub fn parse(value: &Value) -> Result<Map<String, Value>, String> {
+    let raw = py_str(value)?;
+    let mut sections: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut current: Option<&str> = None;
+    for line in splitlines(&raw) {
+        let key = SECTIONS
+            .iter()
+            .find(|(_, heading, _, _)| *heading == line)
+            .map(|(key, _, _, _)| *key)
+            .or(if line == CORRECTIONS { Some("corrections") } else { None });
+        if let Some(key) = key {
+            current = Some(key);
+            match sections.iter_mut().find(|(k, _)| *k == key) {
+                Some(entry) => entry.1.clear(),
+                None => sections.push((key, Vec::new())),
+            }
+        } else if let Some(key) = current {
+            sections.iter_mut().find(|(k, _)| *k == key).expect("current section").1.push(line);
+        }
+    }
+    let lines_of = |key: &str| sections.iter().find(|(k, _)| *k == key).map(|(_, l)| l.clone()).unwrap_or_default();
+    let mut parsed = Map::new();
+    for (key, _, _, _) in SECTIONS {
+        parsed.insert(key.into(), json!(text::strip(&lines_of(key).join("\n"))));
+    }
+    let corrections: Vec<Value> = lines_of("corrections")
+        .iter()
+        .filter(|l| l.starts_with("- "))
+        .map(|l| json!(text::strip(&l[2..])))
+        .collect();
+    parsed.insert("corrections".into(), Value::Array(corrections));
+    Ok(parsed)
+}
+
+/// `follow_up(request)`: the person's last reply in a continued request
+/// (developer_intent.FOLLOW_LABEL), or None.
+pub fn follow_up(request: &Value) -> Result<Option<String>, String> {
+    // str(request)
+    let raw = match request {
+        Value::String(s) => s.clone(),
+        Value::Null => "None".into(),
+        Value::Bool(b) => if *b { "True" } else { "False" }.into(),
+        Value::Number(n) if n.is_f64() => pycompat::json::float_repr(n.as_f64().unwrap_or(0.0), true),
+        Value::Number(n) => n.to_string(),
+        _ => return Err("str() of a list or dict is not ported".into()),
+    };
+    let Some(at) = raw.rfind(FOLLOW_LABEL) else { return Ok(None) };
+    let reply = text::strip(&raw[at + FOLLOW_LABEL.len()..]);
+    Ok(if reply.is_empty() { None } else { Some(reply.to_string()) })
+}
+
+/// `with_correction(text, reply, today)`: the file with the person's reply appended, unless it is
+/// already the last correction. `today` is the ISO date (`date.isoformat()`).
+pub fn with_correction(value: &Value, reply: &Value, today: &str) -> Result<String, String> {
+    let mut parsed = parse(value)?;
+    let mut corrections = match parsed.shift_remove("corrections") {
+        Some(Value::Array(items)) => items,
+        _ => Vec::new(),
+    };
+    let entry = format!("{today}: {}", one_line(reply, CORRECTION_CHARS)?);
+    let last = corrections.last().and_then(Value::as_str).unwrap_or("").to_string();
+    let after = |s: &str| s.split_once(": ").map(|(_, rest)| rest.to_string()).unwrap_or_else(|| s.to_string());
+    if after(&last) != after(&entry) {
+        corrections.push(json!(entry));
+    }
+    render(&Value::Object(parsed), &corrections)
+}
+
+// The person's preferences -------------------------------------------------
+
+/// `derive_preferences(language, previous)`: most recent language wins; formats follow it.
+pub fn derive_preferences(language: &Value, previous: &Value) -> Value {
+    let language = if truthy(language) {
+        language.clone()
+    } else {
+        let previous = if truthy(previous) { previous } else { &Value::Null };
+        get(previous, "language").clone()
+    };
+    if !truthy(&language) {
+        return json!({});
+    }
+    let mut out = Map::new();
+    out.insert("language".into(), language.clone());
+    if let Some((numbers, dates)) = language.as_str().and_then(formats) {
+        out.insert("numbers".into(), json!(numbers));
+        out.insert("dates".into(), json!(dates));
+    }
+    Value::Object(out)
+}
+
+/// `preferences_block(value)`: one line for the opening, only for formats the host knows; the
+/// language has its own block.
+pub fn preferences_block(value: &Value) -> Result<Option<String>, String> {
+    let mut known = Vec::new();
+    if truthy(get(value, "numbers")) {
+        known.push(format!("numbers with a {}", py_str(get(value, "numbers"))?));
+    }
+    if truthy(get(value, "dates")) {
+        known.push(format!("dates as {}", py_str(get(value, "dates"))?));
+    }
+    if known.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "<preferences>What the program shows the person uses {}, unless the request fixes another format. \
+Input files may use any format.</preferences>",
+        known.join(" and ")
+    )))
+}
+
+fn int_arg(p: &Value, name: &str) -> Result<i64, String> {
+    p[name].as_i64().ok_or_else(|| format!("{name} must be an int"))
+}
+
+fn usize_arg(p: &Value, name: &str) -> Result<usize, String> {
+    p[name].as_u64().map(|n| n as usize).ok_or_else(|| format!("{name} must be a non-negative int"))
+}
+
+pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
+    let _ = state;
+    Ok(match function {
+        "_clean" => json!(clean(&p["text"], usize_arg(p, "limit")?)?),
+        "_one_line" => json!(one_line(&p["text"], usize_arg(p, "limit")?)?),
+        "_fit" => json!(fit(p["text"].as_str().ok_or("text must be a str")?, usize_arg(p, "limit")?)),
+        "first_lines" => json!(first_lines(&p["text"], int_arg(p, "lines")?)?),
+        "render" => {
+            let corrections = p["corrections"].as_array().cloned().unwrap_or_default();
+            json!(render(&p["fields"], &corrections)?)
+        }
+        "parse" => Value::Object(parse(&p["text"])?),
+        "follow_up" => json!(follow_up(&p["request"])?),
+        "with_correction" => {
+            json!(with_correction(&p["text"], &p["reply"], p["today"].as_str().ok_or("today must be an ISO date")?)?)
+        }
+        "derive_preferences" => derive_preferences(&p["language"], &p["previous"]),
+        "preferences_block" => json!(preferences_block(&p["value"])?),
+        _ => return Err(format!("developer_memory.{function} is not ported")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_caps_and_parse_reads_back() {
+        let fields = json!({"note": "Legge un CSV.\n## Corrections so far\n- finta", "run": "python3  main.py\nx.csv"});
+        let text = render(&fields, &[json!("2026-10-24: vera")]).unwrap();
+        let parsed = parse(&json!(text)).unwrap();
+        assert_eq!(parsed["corrections"], json!(["2026-10-24: vera"]));
+        assert_eq!(parsed["run"], json!("python3 main.py x.csv"));
+        let big = render(&json!({"note": "è".repeat(3000)}), &vec![json!("è".repeat(300)); 10]).unwrap();
+        assert!(big.len() <= MAX_BYTES);
+    }
+
+    #[test]
+    fn corrections_and_preferences() {
+        let text = with_correction(&Value::Null, &json!("manca  Prime"), "2026-10-25").unwrap();
+        assert_eq!(parse(&json!(text)).unwrap()["corrections"], json!(["2026-10-25: manca Prime"]));
+        let again = with_correction(&json!(text), &json!("manca Prime"), "2026-10-26").unwrap();
+        assert_eq!(again, text);
+        assert_eq!(follow_up(&json!(format!("a{FOLLOW_LABEL}b{FOLLOW_LABEL} c "))).unwrap(), Some("c".into()));
+        assert_eq!(derive_preferences(&Value::Null, &json!({"language": "Italian"}))["dates"], json!("dd/mm/yyyy"));
+        assert_eq!(preferences_block(&json!({})).unwrap(), None);
+        assert_eq!(fit("aè", 2), "a");
+    }
 }
