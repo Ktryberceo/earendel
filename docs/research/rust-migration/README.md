@@ -2,12 +2,25 @@
 
 ## Sintesi per il founder (italiano)
 
-_In compilazione: la sintesi viene scritta per ultima, quando tutte le sezioni e le misure sono
-complete._
+- **Cosa migra:** l'host è 24.287 righe Python in 55 moduli, solo libreria standard (HTTP, sandbox e
+  stream di Ollama scritti a mano). Swift resta; Open WebUI e i suoi plug-in Python restano.
+- **Stima:** 55–80 giornate-agente (confidenza medio-bassa, ±35 %), più 6–9 di preparazione in Python
+  utili comunque; ≈ 3–4 mesi con un agente alla volta e 30–40 ore di GPU per i confronti sul bench.
+- **Guadagni misurati:** per un job < 0,1 % (il tempo è nel modello). L'avvio costa 0,5 s di CPU perché
+  l'app non ha bytecode: una riga nel build lo porta a 0,07 s già in Python. Memoria 30–45 → 10–20 MiB.
+- **Python non sparisce del tutto:** i programmi Python di Arc, i controlli e le migrazioni girano
+  sull'interprete dell'host; l'app (69 MiB, 96 % Python) scende a ≈ 11–15 MiB solo se quel Python
+  passa nel pacchetto toolchain di M2.
+- **Rischio principale:** deriva di comportamento (byte di prompt e JSON, regex, caratteri contro
+  byte, codici d'errore) e i confini del sandbox. Esempio misurato: un socket Rust ha `SO_REUSEADDR`
+  attivo, Python no, e il lease delle porte di test aprirebbe la porta alla rete locale.
+- **Ordine:** prima i test (golden file, replay dei job), poi strangler: nucleo puro via PyO3, sandbox
+  come binario separato, job runner (lì il bench confronta alla pari), infine il modulo su 47321.
+- **Quando:** oggi no (95 commit in una settimana sugli script); i criteri misurabili sono in §6.2.
 
 ---
 
-Status of this document: **work in progress** (progress notes at the end). Written by a Claude
+Status of this document: **complete** for the decision it serves (progress notes at the end). Written by a Claude
 session on branch `ai/rust-migration-analysis` from `main` `50c840d7`, without changing product
 code and without running any model. Every claim about the code cites `file:line` at that commit;
 every claim about a crate cites crates.io (queried 2026-10-25).
@@ -761,3 +774,31 @@ model, ROADMAP M1.2) plus the review benchmark, about 30–40 GPU hours in all, 
 rounds need the founder at the Mac for computer-use approval (ROADMAP "Human test gate"). With one
 agent working ≈ one agent-day per calendar day the port takes ≈ 3–4 months; phases 1 and 2 can
 run in parallel sessions (no shared files), shortening it by ≈ 2–3 weeks.
+
+## Appendix A. How the numbers were produced
+
+Everything in [`tools/`](tools/) runs without a model and without touching the founder's data
+(`HOME` is a scratch folder in each measurement):
+
+| Tool | What it produces | Used in |
+|---|---|---|
+| `inventory.py <repo> <out.json>` | per-module lines, internal/stdlib/third-party imports (AST), counts of regexes, subprocess calls, `sandbox-exec`, Docker, Ollama and Open WebUI endpoints, threads, `asyncio`, `ctypes` | §1.2, §1.3 |
+| `groups.py` | lines per layer and the test files that import each module | §1.2, §2.3 |
+| `regexscan.py <repo>` | literal patterns, lookaround, backreferences, flags | §2.2 item 5 |
+| `crates.py <out.json> <crate>…` | latest stable version, license, release date, downloads from the crates.io API; results in `crates-2026-10-25.json` | §2.1 |
+| `inter.py N <exe>…` | start-to-first-reply and RSS, interleaved so all variants share the same load | §5 |
+| `phases.py <scripts>` | import, `serve()` and first-reply times inside one process | §5 |
+| `startup.py <python> <scripts> <scratch> N` | start-up, RSS and proxy overhead against a fake upstream | §5 |
+| `sandbox.py <scripts> <scratch> N` | `run_command`, sweep, libproc scan, raw `sandbox-exec` costs with a real `Workspace` | §5 |
+| `floor.rs`, `sizeprobe-Cargo.toml` + `sizeprobe-main.rs` | std-only responder and a binary with the main crates of §2.1 | §5 |
+| `reuse.rs`, `lossy.rs` | `SO_REUSEADDR` on a Rust listener; UTF-8 replacement and float formatting versus Python | §2.2 items 3, 6, 7 |
+
+## Progress notes
+
+- 2026-10-25 02:05 — start-of-session checks; a Heavy bench run (`sys-video-clips-python`) and
+  three other `check.sh` runs active, so no inference and timing under load only.
+- 02:20 — inventory, dependency graph, Open WebUI plug-in concatenation found (§1.4); committed.
+- 02:35 — crates.io facts, measurements (start-up, RSS, proxy, sandbox); `SO_REUSEADDR` and
+  bytecode findings.
+- 02:45 — baseline `check.sh`: one load-related failure, passed on rerun (§4).
+- 02:50 — `sizeprobe` built (4.4 MiB); sections 2–7, summary and appendix complete.
