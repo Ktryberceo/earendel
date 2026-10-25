@@ -450,9 +450,9 @@ the prerequisites of §7 phase 0 (plan engine removed, REA decided, test suite c
 | Developer-only scripts (`measure-local`, `check-*`, `build-brand*`) | 443 | keep in Python (not shipped) | — | — | 0 | — |
 | Open WebUI plug-ins (`write_file_tool`, `see_image_filter`) | 911 | stay Python while Open WebUI stays | — | — | 0 | — |
 
-Scaling rule for re-estimating when the decision comes: ≈ 2.8–4.1 agent-days per 1,000 shipped
-Python lines (55–80 days over ≈ 19,600 lines), plus a fixed ≈ 10 days for the harness and
-integration. The host grew by +4,575/−388 lines in the last week alone (git log
+Scaling rule for re-estimating when the decision comes: ≈ 2.3–3.4 agent-days per 1,000 shipped
+Python lines (the 46–66 days of the module rows over ≈ 19,600 lines), plus a fixed 10–14 days for
+the harness and integration. The host grew by +4,575/−388 lines in the last week alone (git log
 2026-10-18..25), so the number at decision time will be higher than today's.
 
 Calibration and why the range is wide: there is one in-repo data point of a parity port — the
