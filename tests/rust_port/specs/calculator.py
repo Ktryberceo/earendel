@@ -15,6 +15,8 @@ def _decimal_text(module, params):
 
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'functions': ['verify', 'extract', 'answer_matches', 'format_value', '_prepare', '_spans', '_compact',
                   '_contained', '_is_request'],
     'state': [],

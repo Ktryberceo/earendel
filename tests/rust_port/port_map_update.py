@@ -7,9 +7,11 @@ Status of each test, first rule that holds:
 - `plugin`: it touches an Open WebUI plug-in module (PLUGINS; D5, D7), which stays Python.
 - `shim`: it passes unchanged with every port active in every combined run given, and made at
   least one Rust request while it ran (results.tsv `rust_calls` > 0). rust_proof names the runs.
+  A test listed in known_gaps.tsv may fail in the run it names, for the environmental cause given
+  there (checked separately); rust_proof then names only the runs it passed in.
 - `rust_test`: a Rust test proves it instead: an explicit row in jobs/mapping.tsv, or a Rust test
-  of the same name (the Python method name, with or without its `test_` prefix) that `cargo test`
-  lists. rust_proof is the Rust test path.
+  of the same name (the Python method name, with or without its `test_` prefix, or with a module
+  prefix such as `jobs_test_...`) that `cargo test` lists. rust_proof is the Rust test path.
 - `python_only`: everything else (tooling that stays Python, task_loop until its port lands, and
   tests that pass with the ports but never reach Rust code).
 Rows marked `scenario` by hand are kept.
@@ -55,22 +57,34 @@ def explicit_rust_tests():
     return found
 
 
-def decide(row, runs, labels, by_name, explicit):
+def known_gaps():
+    with open(HERE / 'known_gaps.tsv', encoding='utf-8') as handle:
+        return {(row['python_test'], row['run']) for row in csv.DictReader(handle, delimiter='\t')}
+
+
+def decide(row, runs, labels, by_name, explicit, gaps=frozenset()):
     modules = set(filter(None, row['modules'].split(',')))
     tid = row['python_test']
     if row['status'] == 'scenario':
         return 'scenario', row['rust_proof']
     if modules & PLUGINS:
         return 'plugin', 'D5/D7: Open WebUI plug-in stays Python'
-    results = [run.get(tid) for run in runs]
-    if all(r is not None and r['rust'] == 'pass' and int(r['rust_calls'] or 0) > 0 for r in results):
-        return 'shim', 'run_all.py, all ports (' + ', '.join(labels) + ')'
+    passed = [label for run, label in zip(runs, labels)
+              if run.get(tid) is not None and run[tid]['rust'] == 'pass' and int(run[tid]['rust_calls'] or 0) > 0]
+    excused = [label for label in labels if label not in passed and (tid, label) in gaps]
+    if passed and len(passed) + len(excused) == len(labels):
+        gap = f'; {", ".join(excused)}: known_gaps.tsv' if excused else ''
+        return 'shim', 'run_all.py, all ports (' + ', '.join(passed) + gap + ')'
     if tid in explicit:
         return 'rust_test', explicit[tid]
     method = tid.rsplit('.', 1)[-1]
     for name in (method, method.removeprefix('test_')):
         if by_name.get(name):
             return 'rust_test', ' '.join(sorted(by_name[name]))
+    # Rust tests named after their Python module too: `jobs_test_x`, `sessions_test_x`.
+    prefixed = sorted(full for name, paths in by_name.items() if name.endswith('_' + method) for full in paths)
+    if prefixed:
+        return 'rust_test', ' '.join(prefixed)
     return 'python_only', ''
 
 
@@ -83,11 +97,11 @@ def main():
     args = parser.parse_args()
     runs = [read_results(p) for p in args.results]
     labels = args.label or [Path(p).parent.name for p in args.results]
-    by_name, explicit = rust_tests(args.rust_tests), explicit_rust_tests()
+    by_name, explicit, gaps = rust_tests(args.rust_tests), explicit_rust_tests(), known_gaps()
     rows = classify.read_map()
     counts = collections.Counter()
     for row in rows.values():
-        row['status'], row['rust_proof'] = decide(row, runs, labels, by_name, explicit)
+        row['status'], row['rust_proof'] = decide(row, runs, labels, by_name, explicit, gaps)
         counts[row['status']] += 1
     print('by status: ' + ', '.join(f'{k}={v}' for k, v in sorted(counts.items())))
     if not args.dry_run:

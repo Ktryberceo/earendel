@@ -526,6 +526,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   to the test's fake Ollama). It went unnoticed because per-module runs of those tests predate the
   concurrent bridge. Found only by the first combined run (`tests/rust_port/run_all.py`); fixed
   in `earendel_core::rpc` (`510aac53`). Run combined suites after changing shared plumbing.
+  The same run found two more hangs that only CPython 3.12's collection timing exposes: an object
+  dropped while the object table's lock was held (its `Drop` dropped an inner object through
+  that table), and proxy `__del__` methods making blocking bridge calls on the event-loop thread
+  or at exit (`642c337e`). A finalizer never waits for a lock or a reply; it queues the work.
 
 - **2026-10-25 — A wait loop must not find itself.** `while ps … | grep -q "[b]ench/run"` ran inside a
   shell whose own command line contained "bench/run", so it waited on itself from 04:27 to 08:33 and

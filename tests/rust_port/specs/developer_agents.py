@@ -31,6 +31,8 @@ def _result(value):
 
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'module': 'developer_agents',
     'functions': ['agent_command', 'sandbox_profile', 'remaining_processes'],
     'handles': True,

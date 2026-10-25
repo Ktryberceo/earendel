@@ -22,7 +22,11 @@ Conflicts between the per-module runners, and how they are resolved here:
 
 Binaries come from $EARENDEL_BUILD (default host/target/release); explicit EARENDEL_CORE_BRIDGE,
 EARENDEL_PREVIEW_HELPER, EARENDEL_SETUP or EARENDEL_MIGRATE win. The migration runner must be
-where the migration policy allows exec (inside the interpreter's home, see rust_workspace.py).
+where the migration policy allows exec (inside the interpreter's home, see rust_workspace.py):
+`<python's bin>/earendel-migrate` is used when it exists. Every run gets a scratch HOME in --out
+(`scratch_home`: links to ~/.cargo and ~/.rustup, an empty .ssh); the summary records whether the
+app's data folder in ~/Library/Application Support changed meanwhile (a running Earendel app
+writes there too).
 
 Output in --out: `<module>.<impl>.json` per run (outcomes, proxy call counts), `results.tsv`
 (one row per test: python outcome, rust outcome, Rust requests the test made, first line of
@@ -37,6 +41,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import pwd
 import subprocess
 import sys
 import threading
@@ -48,6 +53,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 TESTS = ROOT / 'tests'
 ROOT_MODULES = ('tests.test_developer_data',)  # check.sh runs this one from the repository root
+ACCOUNT_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+APP_SUPPORT = ACCOUNT_HOME / 'Library' / 'Application Support' / 'Earendel'
 sys.path.insert(0, str(HERE / 'sandbox'))
 import run_tests as sandbox_runs  # noqa: E402  (Recorder, first_line)
 
@@ -118,9 +125,11 @@ def _counting(owner, name):
 
 def count_rust_calls(setup):
     import bridge
+    import rust_preview
     import rust_workspace
     _counting(bridge.Bridge, 'call')
     _counting(rust_workspace._Helper, 'request')
+    _counting(rust_preview._PreviewHelper, 'request')  # its own request(): the helper of this run
     _counting(setup, '_rust')
 
 
@@ -163,14 +172,41 @@ def worker(impl, module, out):
     Path(out).write_text(json.dumps({'outcomes': result.outcomes, 'calls': calls}))
 
 
-def environment(build):
+def environment(build, python):
     env = dict(os.environ, EARENDEL_AGENT_OFF='1', PYTHONDONTWRITEBYTECODE='1')
+    # The migration policy lets the sandbox execute only inside the interpreter's home: use the
+    # runner placed there (a copy of the app's home with earendel-migrate in bin/), if any.
+    runner = Path(python).parent / 'earendel-migrate'
+    if runner.exists():
+        env.setdefault('EARENDEL_MIGRATE', str(runner))
     for key, name in (('EARENDEL_CORE_BRIDGE', 'earendel-core-bridge'),
                       ('EARENDEL_PREVIEW_HELPER', 'earendel-preview-helper'),
                       ('EARENDEL_SANDBOX_HELPER', 'earendel-preview-helper'),
                       ('EARENDEL_SETUP', 'earendel-setup')):
         env.setdefault(key, str(build / name))
     return env
+
+
+def app_support_state():
+    """(name, size, mtime) of every entry in the app's data folder: read only, to show it untouched."""
+    try:
+        return sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in APP_SUPPORT.iterdir())
+    except OSError:
+        return None
+
+
+def scratch_home(out_dir):
+    """The HOME of every test run: empty, apart from links to the person's Rust toolchain (tests
+    that build Rust need ~/.cargo and ~/.rustup) and an empty .ssh the sandbox must refuse to read
+    (test_developer_agents). The real HOME is never used: tests write diagnostics and project
+    state under HOME (~/Library/Application Support/Earendel)."""
+    home = out_dir / 'home'
+    home.mkdir(exist_ok=True)
+    for name in ('.cargo', '.rustup'):
+        if (ACCOUNT_HOME / name).exists() and not (home / name).is_symlink():
+            (home / name).symlink_to(ACCOUNT_HOME / name)
+    (home / '.ssh').mkdir(mode=0o700, exist_ok=True)
+    return home
 
 
 def run_one(python, impl, module, out_dir, env, timeout):
@@ -205,7 +241,10 @@ def main():
     build = Path(os.environ.get('EARENDEL_BUILD') or ROOT / 'host' / 'target' / 'release')
     out_dir = Path(args.out or ROOT / 'output' / 'rust-port-all' / time.strftime('%Y%m%d-%H%M%S'))
     (out_dir / 'logs').mkdir(parents=True, exist_ok=True)
-    env = environment(build)
+    env = dict(environment(build, args.python), HOME=str(scratch_home(out_dir)))
+    if os.environ.get('CARGO_HOME') is None and (ACCOUNT_HOME / '.cargo' / 'bin').exists():
+        env['PATH'] = f"{ACCOUNT_HOME / '.cargo' / 'bin'}:{env.get('PATH', '')}"
+    support_before = app_support_state()
     modules = args.modules or check_modules()
     impls = [args.only] if args.only else ['python', 'rust']
     report = collections.defaultdict(dict)
@@ -250,6 +289,8 @@ def main():
     python_version = subprocess.run([args.python, '-c', 'import sys; print(sys.version.split()[0])'],
                                     capture_output=True, text=True).stdout.strip()
     summary = {'python': args.python, 'version': python_version, 'modules': len(modules),
+               'home': env['HOME'],
+               'app_support_unchanged': app_support_state() == support_before,
                'seconds': round(time.monotonic() - started), 'totals': dict(totals),
                'python_pass_rust_not': regressions,
                'module_seconds': {m: {i: report[m].get(i + '_seconds') for i in impls} for m in modules}}
@@ -257,6 +298,9 @@ def main():
     print(json.dumps({k: summary[k] for k in ('version', 'modules', 'seconds', 'totals')}))
     for test in regressions:
         print(f'  DIFF {test}')
+    if not summary['app_support_unchanged']:
+        print(f'WARNING: {APP_SUPPORT} changed during the run (by this run or by another process '
+              'that writes there, such as a running Earendel app: check which before going on)')
     print(f'tests passing on Python but not with all ports: {len(regressions)}  ({out_dir})')
     return 1 if regressions else 0
 

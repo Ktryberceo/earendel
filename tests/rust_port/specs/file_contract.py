@@ -30,6 +30,8 @@ FUNCTIONS = ['_file_text', 'current_text', 'text_export', 'restrict_text_export'
              'requested_file', '_keyword_suffix', '_keyword_file', 'receipts']
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'functions': FUNCTIONS,
     'state': [],
     'hooks': {**{name: codec.encode_params for name in FUNCTIONS}, 'requested_file': _with_routes},

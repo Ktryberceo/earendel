@@ -18,6 +18,8 @@ def _index(value):
 
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'functions': ['index', 'read'],
     'state': [],
     'hooks': {'index': _skills_params, 'read': _skills_params},

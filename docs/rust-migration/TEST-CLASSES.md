@@ -17,9 +17,11 @@ from another test file are run by `unittest` too.
 - `patches`, `private`: counts per test. Fixtures are counted once for every test of the class, so
   summing the columns overstates the file totals (1,110 patches and 659 private reads summed per
   test, against 643 / 338 counted once per file in the analysis).
-- `status`: `python_only` for all 1,260 now. Later values: `shim` (passes unchanged through
-  `tests/rust_port/shim.py`), `rust_test` (equivalent Rust test, id in `rust_proof`), `scenario`
-  (black-box scenario, id in `rust_proof`). Re-running `classify.py` keeps `status` and `rust_proof`.
+- `status`: set from the combined runs by `tests/rust_port/port_map_update.py` (see
+  [PHASE1.md](PHASE1.md)): `shim` (passes unchanged with every port active and reaches Rust),
+  `rust_test` (equivalent Rust test, id in `rust_proof`), `plugin` (Open WebUI plug-in, D5/D7),
+  `scenario` (black-box scenario, id in `rust_proof`), `python_only` (tooling and the rest).
+  Re-running `classify.py` keeps `status` and `rust_proof`.
 - A spec in `tests/rust_port/specs/<module>.py` may set `'complete': True` once the module is
   fully ported; the checker then fails if any test touching it is still `python_only`.
 

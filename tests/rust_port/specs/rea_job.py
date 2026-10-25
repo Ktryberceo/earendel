@@ -25,6 +25,8 @@ FUNCTIONS = ['explanation_review_instructions', 'explanation_review_user_content
              'explanation_user_content', 'run_owned']
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'functions': FUNCTIONS,
     'state': [],
     'handles': True,
