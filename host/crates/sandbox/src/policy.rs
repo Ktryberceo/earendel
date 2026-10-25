@@ -1,0 +1,382 @@
+//! SBPL policy text: `Workspace._policy`, `_shell_policy`, `_migration_policy` and `_quote`.
+//!
+//! The text must be byte-identical to the Python implementation (goldens in
+//! `tests/rust_port/goldens/sbpl/`): any difference changes what a sandboxed program may do.
+
+use std::fmt::Write as _;
+
+use crate::WorkspaceError;
+
+/// `SHELL_COMMAND[0]`: the shell interpreter (zsh in sh emulation; macOS /bin/sh writes
+/// here-documents to /tmp, LEARNINGS 2026-10-25).
+pub const SHELL_INTERPRETER: &str = "/bin/zsh";
+
+/// `_quote(value)`: SBPL string literals share the JSON string escaping required by our paths
+/// (`json.dumps(str(value), ensure_ascii=True)`).
+pub fn quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            ' '..='~' => out.push(c),
+            _ => {
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    let _ = write!(out, "\\u{unit:04x}");
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `str(pathlib.PurePosixPath(value))`, and `/` and `.parent` on it: enough of pathlib to build
+/// the same strings Python builds from `self.root`, tool paths and `private`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PyPath {
+    /// "", "/" or "//" (POSIX keeps exactly two leading slashes, collapses three or more).
+    anchor: &'static str,
+    parts: Vec<String>,
+}
+
+impl PyPath {
+    pub fn new(value: &str) -> PyPath {
+        let anchor = if value.starts_with("//") && !value.starts_with("///") {
+            "//"
+        } else if value.starts_with('/') {
+            "/"
+        } else {
+            ""
+        };
+        PyPath { anchor, parts: Self::split(value) }
+    }
+
+    fn split(value: &str) -> Vec<String> {
+        value.split('/').filter(|piece| !piece.is_empty() && *piece != ".").map(str::to_owned).collect()
+    }
+
+    /// `self / other` for a relative `other`.
+    pub fn join(&self, other: &str) -> PyPath {
+        let mut joined = self.clone();
+        joined.parts.extend(Self::split(other));
+        joined
+    }
+
+    /// `.parent`: the logical parent; the anchor (or ".") is its own parent.
+    pub fn parent(&self) -> PyPath {
+        let mut parent = self.clone();
+        parent.parts.pop();
+        parent
+    }
+
+    pub fn as_string(&self) -> String {
+        if self.anchor.is_empty() && self.parts.is_empty() {
+            return ".".to_owned();
+        }
+        format!("{}{}", self.anchor, self.parts.join("/"))
+    }
+}
+
+/// `Workspace._tools`, in its insertion order (it decides the `process-exec` literal order).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tools {
+    pub python: String,
+    pub rustc: Option<String>,
+    pub cargo: Option<String>,
+    pub node: Option<String>,
+    pub sandbox_exec: Option<String>,
+    pub clang: Option<String>,
+    pub ffmpeg: Option<String>,
+    pub ffprobe: Option<String>,
+}
+
+impl Tools {
+    /// `self._tools.items()`, with Python truthiness (`None` and `''` are absent).
+    pub fn items(&self) -> Vec<(&'static str, Option<&str>)> {
+        fn present(value: &Option<String>) -> Option<&str> {
+            value.as_deref().filter(|path| !path.is_empty())
+        }
+        vec![
+            ("python", Some(self.python.as_str()).filter(|path| !path.is_empty())),
+            ("rustc", present(&self.rustc)),
+            ("cargo", present(&self.cargo)),
+            ("node", present(&self.node)),
+            ("sandbox-exec", present(&self.sandbox_exec)),
+            ("clang", present(&self.clang)),
+            ("ffmpeg", present(&self.ffmpeg)),
+            ("ffprobe", present(&self.ffprobe)),
+        ]
+    }
+}
+
+/// What `_policy` reads from the workspace: its root, its tools and the live loopback leases.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Host {
+    /// `str(self.root)`: resolved, absolute.
+    pub root: String,
+    pub tools: Tools,
+    /// The ports of `_lease_snapshot()`, in its (sorted) row order.
+    pub lease_ports: Vec<u16>,
+}
+
+/// `writes=`: where a sandboxed program may write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Writes {
+    /// The whole workspace (`'workspace'`, the default).
+    #[default]
+    Workspace,
+    /// Only the run's private directory (`'private'`, observe_app).
+    Private,
+    /// `build/` and the private directory (`'build'`, run_command and run_shell); Python's
+    /// final `else` branch, so any other value behaves like this one.
+    Build,
+}
+
+/// The keyword arguments of `_policy`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Options {
+    pub loopback: bool,
+    pub gui: bool,
+    pub compiler: bool,
+    pub children: bool,
+    pub writes: Writes,
+    pub screen_capture: bool,
+    /// `test_ports`; typed callers cannot pass `'40001'` or `True`: the JSON boundary must refuse
+    /// non-integers (and booleans) with `invalid_test_ports` before calling this.
+    pub test_ports: Vec<i64>,
+}
+
+const READS: &[&str] = &[
+    "/System/Library", "/usr/lib", "/usr/bin", "/usr/share", "/usr/libexec", "/Library/Developer",
+    "/Library/Fonts", "/Library/Frameworks", "/Applications/Xcode.app", "/opt/homebrew/Cellar",
+    "/opt/homebrew/opt", "/opt/homebrew/lib", "/opt/homebrew/bin", "/opt/homebrew/Frameworks", "/private/etc/ssl",
+];
+const EXTRA_EXECUTABLES: &[&str] = &["/usr/bin/clang", "/usr/bin/cc", "/usr/bin/ld", "/usr/bin/xcrun", "/usr/bin/codesign"];
+const GUI_SERVICES: &[&str] = &[
+    "com.apple.windowserver.active", "com.apple.windowserver", "com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent",
+    "com.apple.FontObjectsServer", "com.apple.fonts", "com.apple.coreservices.launchservicesd",
+    "com.apple.CARenderServer", "com.apple.windowmanager.server", "com.apple.tccd.system",
+];
+
+fn network_lines(lines: &mut Vec<String>, port: impl std::fmt::Display) {
+    let endpoint = format!("localhost:{port}");
+    lines.push(format!("(allow network-inbound (local tcp {}))", quote(&endpoint)));
+    lines.push(format!("(allow network-outbound (remote tcp {}))", quote(&endpoint)));
+}
+
+/// `Workspace._policy(private, loopback, gui, compiler, children, writes, screen_capture, test_ports)`.
+pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, WorkspaceError> {
+    if !options.test_ports.iter().all(|port| 0 < *port && *port < 65536) {
+        return Err(WorkspaceError::InvalidTestPorts);
+    }
+    let root = PyPath::new(&host.root);
+    let private = PyPath::new(private).as_string();
+    let python_home = PyPath::new(&host.tools.python).parent().parent().as_string();
+    let mut reads: Vec<String> = READS.iter().map(|path| (*path).to_owned()).collect();
+    reads.push(root.as_string());
+    reads.push(python_home.clone());
+    for (name, path) in host.tools.items() {
+        if name == "rustc" || name == "cargo" {
+            if let Some(path) = path {
+                reads.push(PyPath::new(path).parent().parent().as_string());
+            }
+        }
+    }
+    let mut executable: Vec<&str> = host
+        .tools
+        .items()
+        .into_iter()
+        .filter(|(name, _)| *name != "sandbox-exec")
+        .filter_map(|(_, path)| path)
+        .collect();
+    executable.extend_from_slice(EXTRA_EXECUTABLES);
+    let literals = |paths: &[&str]| paths.iter().map(|path| format!("(literal {})", quote(path))).collect::<Vec<_>>().join(" ");
+    let subpaths = |paths: &[String]| paths.iter().map(|path| format!("(subpath {})", quote(path))).collect::<Vec<_>>().join(" ");
+    let build = root.join("build").as_string();
+    let mut lines: Vec<String> = vec![
+        "(version 1)".into(),
+        "(deny default)".into(),
+        "(deny process-info-setcontrol)".into(),
+        format!(
+            "(allow process-exec {} (subpath {}) (subpath {}) (subpath \"/Applications/Xcode.app\"))",
+            literals(&executable),
+            quote(&build),
+            quote(&python_home)
+        ),
+        "(allow sysctl-read)".into(),
+        "(allow file-read-metadata)".into(),
+        format!(
+            "(allow file-read* {} (literal \"/\") (literal \"/dev/null\") (literal \"/dev/random\") (literal \"/dev/urandom\"))",
+            subpaths(&reads)
+        ),
+        match options.writes {
+            Writes::Workspace => format!("(allow file-write* (subpath {}) (literal \"/dev/null\"))", quote(&root.as_string())),
+            Writes::Private => format!("(allow file-write* (subpath {}) (literal \"/dev/null\"))", quote(&private)),
+            Writes::Build => format!(
+                "(allow file-write* (subpath {}) (subpath {}) (literal \"/dev/null\"))",
+                quote(&build),
+                quote(&private)
+            ),
+        },
+        format!("(deny file-write* (subpath {}))", quote(&root.join(".earendel").as_string())),
+        format!("(deny file-read* (subpath {}))", quote(&root.join(".earendel/data").as_string())),
+        format!("(deny file-read* (subpath {}))", quote(&root.join(".earendel-tmp/data-stages").as_string())),
+    ];
+    if options.compiler || options.children {
+        lines.push("(allow process-fork)".into());
+    }
+    if options.children {
+        // A test may start the real program (a server) and must be able to stop it; signals
+        // reach only the run's own children, never another process (measured 2026-10-20).
+        lines.push("(allow signal (target children))".into());
+    }
+    if options.loopback {
+        for port in &host.lease_ports {
+            network_lines(&mut lines, port);
+        }
+    }
+    for port in &options.test_ports {
+        network_lines(&mut lines, port);
+    }
+    if options.gui {
+        let mut services: Vec<&str> = GUI_SERVICES.to_vec();
+        if options.screen_capture {
+            // Only for observe_app, so the developer can try an app that watches the screen
+            // (the SDK's capture_screen). Bisected 2026-10-20 on macOS 27 as the minimum.
+            // macOS does not ask again: the sandboxed child inherits the Screen Recording
+            // grant of the responsible host app. Network stays denied and writes are limited
+            // to the run's private directory, so captured pixels can only reach the probe log.
+            services.push("com.apple.replayd");
+            lines.push("(allow iokit-open (iokit-user-client-class \"IOSurfaceRootUserClient\"))".into());
+        }
+        lines.push(format!(
+            "(allow mach-lookup {})",
+            services.iter().map(|s| format!("(global-name {})", quote(s))).collect::<Vec<_>>().join(" ")
+        ));
+        // Own AX server registration lets the host inspect this app. Cross-process
+        // AX lookups remain denied, even when host responsibility conveys TCC trust.
+        lines.push("(allow mach-register (local-name \"com.apple.axserver\"))".into());
+        lines.push("(deny appleevent-send)".into());
+    }
+    Ok(lines.join("\n"))
+}
+
+/// `Workspace._shell_policy(private, programs, test_ports)`: run_command's sandbox plus `/bin`
+/// reads and exec of the shell and exactly the PATH programs (their real paths).
+pub fn shell_policy<S: AsRef<str>>(host: &Host, private: &str, programs: &[S], test_ports: &[i64]) -> Result<String, WorkspaceError> {
+    let options = Options { children: true, writes: Writes::Build, test_ports: test_ports.to_vec(), ..Options::default() };
+    let mut allowed: Vec<&str> = programs.iter().map(AsRef::as_ref).collect();
+    allowed.push(SHELL_INTERPRETER);
+    allowed.sort_unstable();
+    allowed.dedup();
+    Ok([
+        policy(host, private, &options)?,
+        "(allow file-read* (subpath \"/bin\"))".to_owned(),
+        format!(
+            "(allow process-exec {})",
+            allowed.iter().map(|path| format!("(literal {})", quote(path))).collect::<Vec<_>>().join(" ")
+        ),
+    ]
+    .join("\n"))
+}
+
+/// `Workspace._migration_policy(migration)`: the default policy with every write rule and the
+/// stage-read denial replaced by writes to the migration directory only, the SQL file itself
+/// read-only, and no other `.earendel-tmp` read.
+pub fn migration_policy(host: &Host, directory: &str, sql: &str) -> Result<String, WorkspaceError> {
+    let root = PyPath::new(&host.root);
+    let directory = PyPath::new(directory).as_string();
+    let sql = PyPath::new(sql).as_string();
+    let base = policy(host, &directory, &Options::default())?;
+    let stage_denial = format!("(deny file-read* (subpath {}))", quote(&root.join(".earendel-tmp/data-stages").as_string()));
+    // `.splitlines()`: `quote` escapes every character Python splits lines on except "\n".
+    let mut lines: Vec<String> = base
+        .split('\n')
+        .filter(|line| !line.starts_with("(allow file-write*") && *line != stage_denial)
+        .map(str::to_owned)
+        .collect();
+    lines.push(format!("(allow file-write* (subpath {}) (literal \"/dev/null\"))", quote(&directory)));
+    lines.push(format!("(deny file-write* (literal {}))", quote(&sql)));
+    lines.push(format!(
+        "(deny file-read* (require-all (subpath {}) (require-not (subpath {}))))",
+        quote(&root.join(".earendel-tmp").as_string()),
+        quote(&directory)
+    ));
+    Ok(lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host() -> Host {
+        Host {
+            root: "/w/project".into(),
+            tools: Tools { python: "/py/bin/python3".into(), ..Tools::default() },
+            lease_ports: vec![],
+        }
+    }
+
+    /// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_policy_names_only_the_exact_leased_ports
+    #[test]
+    fn policy_names_only_the_exact_leased_ports() {
+        let private = "/w/project/.earendel-tmp/policy";
+        let text = policy(&host(), private, &Options { test_ports: vec![40001, 40002], ..Options::default() }).unwrap();
+        let network: Vec<&str> = text.lines().filter(|line| line.contains("network")).collect();
+        assert_eq!(
+            network,
+            [
+                "(allow network-inbound (local tcp \"localhost:40001\"))",
+                "(allow network-outbound (remote tcp \"localhost:40001\"))",
+                "(allow network-inbound (local tcp \"localhost:40002\"))",
+                "(allow network-outbound (remote tcp \"localhost:40002\"))",
+            ]
+        );
+        assert!(!policy(&host(), private, &Options::default()).unwrap().contains("network"));
+        for invalid in [0, 70000, -1, 65536] {
+            let options = Options { test_ports: vec![invalid], ..Options::default() };
+            assert_eq!(policy(&host(), private, &options), Err(WorkspaceError::InvalidTestPorts));
+        }
+    }
+
+    /// tests/test_developer_workspace.py::FileSafety::test_gui_services_do_not_grant_cross_app_access_or_other_profiles
+    #[test]
+    fn gui_services_do_not_grant_cross_app_access_or_other_profiles() {
+        let private = "/w/project/.earendel-tmp/test";
+        let gui = policy(&host(), private, &Options { gui: true, ..Options::default() }).unwrap();
+        let plain = policy(&host(), private, &Options::default()).unwrap();
+        let compiler = policy(&host(), private, &Options { compiler: true, ..Options::default() }).unwrap();
+        for service in ["com.apple.coreservices.launchservicesd", "com.apple.CARenderServer", "com.apple.windowmanager.server", "com.apple.tccd.system"] {
+            assert!(gui.contains(&format!("(global-name \"{service}\")")));
+            assert!(!plain.contains(service) && !compiler.contains(service));
+        }
+        assert!(gui.contains("(allow mach-register (local-name \"com.apple.axserver\"))"));
+        assert!(gui.contains("(deny appleevent-send)"));
+        for absent in ["(global-name \"com.apple.axserver\")", "com.apple.coreservices.appleevents", "com.apple.hiservices-xpcservice", "(allow process-info-setcontrol", "(allow process-fork)"] {
+            assert!(!gui.contains(absent), "{absent}");
+        }
+    }
+
+    #[test]
+    fn quote_matches_json_ensure_ascii() {
+        assert_eq!(quote("a\"b\\c\n\u{1}\u{7f}\u{e8}\u{1F600}"), "\"a\\\"b\\\\c\\n\\u0001\\u007f\\u00e8\\ud83d\\ude00\"");
+    }
+
+    #[test]
+    fn pathlib_strings() {
+        assert_eq!(PyPath::new("/a//b/./c/").as_string(), "/a/b/c");
+        assert_eq!(PyPath::new("//a").as_string(), "//a");
+        assert_eq!(PyPath::new("///a").as_string(), "/a");
+        assert_eq!(PyPath::new("/a").parent().parent().as_string(), "/");
+        assert_eq!(PyPath::new("").as_string(), ".");
+        assert_eq!(PyPath::new("/").join("build").as_string(), "/build");
+    }
+}

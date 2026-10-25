@@ -1,0 +1,445 @@
+//! tests/test_sandbox_test_ports.py re-implemented against the Rust lease and policy: real
+//! sockets, real `sandbox-exec`, the Python test's own programs (read from that file, unchanged).
+//!
+//! The lease, the policy text and the policy file write (`Root::atomic`) are the Rust code under
+//! test; the spawn below is a minimal stand-in for `_execute` (not ported yet): `sandbox-exec -f`,
+//! a cleared environment like `_environment`, the workspace as working directory.
+use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use earendel_sandbox::fsops::Root;
+use earendel_sandbox::policy::{self, Host, Options, Tools, Writes};
+use earendel_sandbox::ports::{local_addresses, LocalAddress, Role, TestPorts};
+use earendel_sandbox::{TEST_PORTS_ENV, TEST_PORT_COUNT};
+use socket2::{Domain, Socket, Type};
+
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// macOS has no SOCK_CLOEXEC: socket2 sets FD_CLOEXEC with fcntl after socket(), and
+/// std::process::Command does not close inherited descriptors (Python's subprocess does,
+/// close_fds=True). A child spawned by another thread in that window inherits a lease socket and
+/// keeps its address bound (measured: 119 of 300 children of a spawning thread inherited a socket
+/// created concurrently). The tests are the host here, so leases and spawns are serialized; the
+/// `_execute` port must close every descriptor but pass_fds in the child instead.
+static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lease() -> TestPorts {
+    let _guard = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+    TestPorts::lease().unwrap()
+}
+
+fn spawn(command: &mut Command) -> std::process::Child {
+    let _guard = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+    command.spawn().unwrap()
+}
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
+}
+
+/// A program constant of tests/test_sandbox_test_ports.py, verbatim. They hold no backslash, so
+/// the literal's source text is its value.
+fn python_constant(name: &str) -> String {
+    let source = std::fs::read_to_string(repo().join("tests/test_sandbox_test_ports.py")).unwrap();
+    for quote in ["'''", "\"\"\""] {
+        let start = format!("\n{name} = {quote}");
+        if let Some(at) = source.find(&start) {
+            let body = &source[at + start.len()..];
+            let value = &body[..body.find(quote).unwrap()];
+            assert!(!value.contains('\\'), "{name} needs Python escape processing");
+            return value.to_owned();
+        }
+    }
+    panic!("{name} not found");
+}
+
+fn which(name: &str) -> Option<String> {
+    let output = spawn(Command::new("/usr/bin/which").arg(name).env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin").stdout(Stdio::piped()))
+        .wait_with_output()
+        .ok()?;
+    let path = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && !path.is_empty()).then(|| std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned())
+}
+
+struct Project {
+    _temp: PathBuf,
+    root: Root,
+    host: Host,
+    run: u32,
+}
+
+impl Project {
+    fn new() -> Project {
+        let mut bytes = [0u8; 8];
+        std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom").unwrap(), &mut bytes).unwrap();
+        let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let temp = std::env::temp_dir().join(format!("earendel-ports-test-{name}"));
+        std::fs::create_dir(&temp).unwrap();
+        let root = Root::create(&temp.join("project")).unwrap();
+        for directory in [".earendel", ".earendel/history", ".earendel-tmp", "build"] {
+            root.mkdir(directory).unwrap();
+        }
+        let python = which("python3").expect("python3");
+        let tools = Tools {
+            python,
+            node: which("node"),
+            sandbox_exec: Some(SANDBOX_EXEC.into()),
+            ..Tools::default()
+        };
+        let host = Host { root: root.path().to_string_lossy().into_owned(), tools, lease_ports: vec![] };
+        Project { _temp: temp, root, host, run: 0 }
+    }
+
+    fn write(&self, relative: &str, text: &str) {
+        self.root.atomic(relative, text.as_bytes(), false, 0o600).unwrap();
+    }
+
+    /// `_execute` stand-in: write the policy like `_execute` does, hand the ports over right
+    /// before spawn, run under sandbox-exec with an `_environment`-like environment.
+    fn execute(&mut self, argv: &[String], options: &Options, ports: &mut TestPorts) -> Output {
+        self.run += 1;
+        let private_relative = format!(".earendel-tmp/run-{}/step-0", self.run);
+        self.root.mkdir(&format!(".earendel-tmp/run-{}", self.run)).unwrap();
+        self.root.mkdir(&private_relative).unwrap();
+        let private = self.root.path().join(&private_relative);
+        for directory in ["home", "tmp"] {
+            std::fs::create_dir(private.join(directory)).unwrap();
+        }
+        let options = Options { test_ports: ports.ports.iter().map(|p| i64::from(*p)).collect(), ..options.clone() };
+        let text = policy::policy(&self.host, private.to_str().unwrap(), &options).unwrap();
+        let policy_relative = format!(".earendel/policy-{}", self.run);
+        self.root.atomic(&policy_relative, text.as_bytes(), true, 0o600).unwrap();
+        let tool_dirs: BTreeSet<String> = self
+            .host
+            .tools
+            .items()
+            .into_iter()
+            .filter_map(|(_, path)| path.map(|p| Path::new(p).parent().unwrap().to_string_lossy().into_owned()))
+            .collect();
+        let path = format!("{}:/usr/bin:/bin", tool_dirs.into_iter().collect::<Vec<_>>().join(":"));
+        let mut command = Command::new(SANDBOX_EXEC);
+        command
+            .arg("-f")
+            .arg(self.root.path().join(&policy_relative))
+            .args(argv)
+            .current_dir(self.root.path())
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", private.join("home"))
+            .env("TMPDIR", format!("{}/", private.join("tmp").display()))
+            .env("LANG", "en_US.UTF-8")
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("PYTHONNOUSERSITE", "1")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("OPENSSL_CONF", "/dev/null")
+            .env("CARGO_HOME", private.join("home/.cargo"))
+            .env(TEST_PORTS_ENV, ports.ports.iter().map(u16::to_string).collect::<Vec<_>>().join(","))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        ports.hand_over();
+        let output = spawn(&mut command).wait_with_output().unwrap();
+        ports.close();
+        output
+    }
+
+    /// The python_test profile's command (`_commands`): unittest discovery of `tests/`.
+    fn python_test(&mut self) -> Output {
+        let code = "import sys,unittest; sys.path.insert(0,sys.argv[1]); suite=unittest.defaultTestLoader.discover(sys.argv[2]); \
+                    count=suite.countTestCases(); result=unittest.TextTestRunner(verbosity=2).run(suite); \
+                    sys.exit(0 if count and result.wasSuccessful() else 1)";
+        let root = self.root.path().to_string_lossy().into_owned();
+        let argv = [self.host.tools.python.clone(), "-I".into(), "-B".into(), "-c".into(), code.into(), root.clone(), format!("{root}/tests")];
+        let options = Options { loopback: true, children: true, ..Options::default() };
+        let mut ports = lease();
+        let leased = ports.ports.clone();
+        let output = self.execute(&argv, &options, &mut ports);
+        assert_released(&leased);
+        output
+    }
+
+    fn node_test(&mut self, file: &str) -> Option<Output> {
+        let node = self.host.tools.node.clone()?;
+        let help = spawn(Command::new(&node).arg("--help").stdout(Stdio::piped()).stderr(Stdio::null())).wait_with_output().ok()?;
+        if !String::from_utf8_lossy(&help.stdout).contains("--test-isolation") {
+            return None;
+        }
+        let argv = [node, "--test".into(), "--test-isolation=none".into(), self.root.path().join(file).to_string_lossy().into_owned()];
+        let options = Options { loopback: true, children: true, ..Options::default() };
+        let mut ports = lease();
+        let leased = ports.ports.clone();
+        let output = self.execute(&argv, &options, &mut ports);
+        assert_released(&leased);
+        Some(output)
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self._temp);
+    }
+}
+
+fn text(output: &Output) -> (String, String) {
+    (String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+fn tail(value: &str) -> &str {
+    &value[value.len().saturating_sub(2000)..]
+}
+
+/// `assert_released`: nothing of the run holds a leased port any more.
+fn assert_released(ports: &[u16]) {
+    let _exclusive = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+    assert_released_locked(ports);
+}
+
+fn assert_released_locked(ports: &[u16]) {
+    for port in ports {
+        for address in [IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)] {
+            let socket = Socket::new(Domain::for_address(SocketAddr::new(address, *port)), Type::STREAM, None).unwrap();
+            socket.set_reuse_address(true).unwrap(); // closed connections may linger
+            socket.bind(&SocketAddr::new(address, *port).into()).unwrap_or_else(|e| panic!("{address}:{port} still held: {e}"));
+        }
+    }
+}
+
+/// Every non-loopback address of this Mac (LAN, link-local, VPN) as a Python list of
+/// `(family, address-tuple-without-port)`, like the Python test's `OTHER_ADDRESSES`.
+fn other_addresses() -> (Vec<LocalAddress>, String) {
+    let others: Vec<LocalAddress> = local_addresses()
+        .unwrap()
+        .into_iter()
+        .filter(|a| *a != LocalAddress::V4(Ipv4Addr::LOCALHOST) && *a != LocalAddress::V6(Ipv6Addr::LOCALHOST, 0))
+        .collect();
+    let repr: Vec<String> = others
+        .iter()
+        .map(|a| match a {
+            LocalAddress::V4(ip) => format!("({}, ('{ip}',))", libc::AF_INET),
+            LocalAddress::V6(ip, scope) => format!("({}, ('{ip}', 0, {scope}))", libc::AF_INET6),
+        })
+        .collect();
+    (others, format!("[{}]", repr.join(", ")))
+}
+
+fn strong_bind(address: SocketAddr) -> std::io::Result<Socket> {
+    let socket = Socket::new(Domain::for_address(address), Type::STREAM, None)?;
+    if address.is_ipv6() {
+        socket.set_only_v6(true)?;
+    }
+    socket.set_reuse_address(true)?; // the strongest ordinary attempt
+    socket.bind(&address.into())?;
+    Ok(socket)
+}
+
+/// LEARNINGS 2026-10-25, measured again: a `std` listener sets SO_REUSEADDR (so the lease must not use one).
+#[test]
+fn std_listener_sets_reuseaddr_which_is_why_the_lease_uses_socket2() {
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    assert!(socket2::SockRef::from(&listener).reuse_address().unwrap());
+}
+
+/// The lease's sockets as the kernel reports them: wildcards WITHOUT SO_REUSEADDR, every other
+/// address and the 127.0.0.1 holder with it, IPv6 sockets IPv6-only, nothing listening.
+#[test]
+fn wildcard_guards_have_reuseaddr_zero_and_specific_addresses_one() {
+    let lease = lease();
+    assert_eq!(lease.ports.len(), TEST_PORT_COUNT);
+    assert_eq!(lease.ports.iter().collect::<BTreeSet<_>>().len(), TEST_PORT_COUNT);
+    let states = lease.sockets().unwrap();
+    let (others, _) = other_addresses();
+    for port in &lease.ports {
+        let on_port: Vec<_> = states.iter().filter(|s| s.local.port() == *port).collect();
+        let wildcards: Vec<_> = on_port.iter().filter(|s| s.local.ip().is_unspecified()).collect();
+        assert_eq!(wildcards.len(), 2, "0.0.0.0 and [::] on {port}");
+        for state in &wildcards {
+            assert_eq!(state.role, Role::Guard);
+            assert!(!state.reuse_address, "SO_REUSEADDR must be 0 on wildcard {}", state.local);
+        }
+        let holders: Vec<_> = on_port.iter().filter(|s| s.role == Role::Holder).collect();
+        assert_eq!(holders.len(), 1);
+        assert_eq!(holders[0].local, SocketAddr::from((Ipv4Addr::LOCALHOST, *port)));
+        for state in on_port.iter().filter(|s| !s.local.ip().is_unspecified()) {
+            assert!(state.reuse_address, "{}", state.local);
+        }
+        for state in &on_port {
+            assert_eq!(state.only_v6, state.local.is_ipv6().then_some(true));
+        }
+        // ::1 and every LAN/link-local address are guarded on the port.
+        for address in others.iter().chain([LocalAddress::V6(Ipv6Addr::LOCALHOST, 0)].iter()) {
+            let wanted = address.with_port(*port);
+            assert!(on_port.iter().any(|s| s.local.ip() == wanted.ip()), "{wanted} not guarded");
+        }
+    }
+}
+
+/// From the host itself (no sandbox), with SO_REUSEADDR set: no leased port can be bound on the
+/// LAN address, a wildcard, [::1] or 127.0.0.1 before hand_over; after hand_over only
+/// 127.0.0.1:P is free; after close everything is.
+#[test]
+fn leased_port_cannot_be_bound_on_the_lan_address_or_any_wildcard() {
+    let (others, _) = other_addresses();
+    assert!(!others.is_empty(), "this Mac needs a non-loopback address");
+    // No spawn may run while this test creates and binds sockets (see SPAWN).
+    let _exclusive = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut lease = TestPorts::lease().unwrap();
+    let ports = lease.ports.clone();
+    let mut denied = vec![SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)), SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)), SocketAddr::from((Ipv6Addr::LOCALHOST, 0))];
+    denied.extend(others.iter().map(|a| a.with_port(0)));
+    for port in &ports {
+        for template in denied.iter().chain([SocketAddr::from((Ipv4Addr::LOCALHOST, 0))].iter()) {
+            let mut address = *template;
+            address.set_port(*port);
+            let error = strong_bind(address).expect_err(&format!("{address} was bindable"));
+            assert_eq!(error.raw_os_error(), Some(libc::EADDRINUSE), "{address}");
+        }
+    }
+    lease.hand_over();
+    for port in &ports {
+        drop(strong_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, *port))).expect("127.0.0.1 handed over"));
+        for template in &denied {
+            let mut address = *template;
+            address.set_port(*port);
+            assert!(strong_bind(address).is_err(), "{address} bindable after hand_over");
+        }
+    }
+    lease.close();
+    assert_released_locked(&ports);
+}
+
+fn require_sandbox() -> bool {
+    Path::new(SANDBOX_EXEC).exists()
+}
+
+/// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_python_test_starts_a_real_server_on_a_leased_port
+/// (inside the sandbox: binding port 0, another port, the wildcards, [::1] and every LAN address
+/// on a leased port fails even with SO_REUSEADDR; a real server on 127.0.0.1 answers).
+#[test]
+fn python_test_starts_a_real_server_on_a_leased_port() {
+    if !require_sandbox() {
+        return;
+    }
+    let (others, repr) = other_addresses();
+    assert!(!others.is_empty());
+    let mut project = Project::new();
+    project.write("tests/test_server.py", &format!("OTHER_ADDRESSES = {repr}\n{}", python_constant("PYTHON_SERVER_TEST")));
+    let output = project.python_test();
+    let (_, stderr) = text(&output);
+    assert!(output.status.success(), "{}", tail(&stderr));
+    assert!(stderr.contains("Ran 2 tests"), "{}", tail(&stderr));
+}
+
+/// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_node_test_starts_a_real_server_on_a_leased_port
+#[test]
+fn node_test_starts_a_real_server_on_a_leased_port() {
+    if !require_sandbox() {
+        return;
+    }
+    let mut project = Project::new();
+    project.write("server.test.js", &python_constant("NODE_SERVER_TEST"));
+    let Some(output) = project.node_test("server.test.js") else {
+        eprintln!("skipped: node with --test-isolation required");
+        return;
+    };
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{}{}", tail(&stdout), tail(&stderr));
+    assert!(stdout.contains("\u{2139} pass 2") || stdout.contains("# pass 2"), "{}", tail(&stdout));
+}
+
+/// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_run_command_gets_leased_ports_too
+#[test]
+fn run_command_gets_leased_ports_too() {
+    if !require_sandbox() {
+        return;
+    }
+    let mut project = Project::new();
+    project.write("serve.py", &python_constant("COMMAND_SERVER"));
+    // command_argv(['python3', 'serve.py']) and run_command's policy (children, writes build).
+    let argv = [project.host.tools.python.clone(), "-I".into(), "-B".into(), "serve.py".into()];
+    let options = Options { children: true, writes: Writes::Build, ..Options::default() };
+    let mut ports = lease();
+    let leased = ports.ports.clone();
+    let output = project.execute(&argv, &options, &mut ports);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{}", tail(&stderr));
+    assert_eq!(stdout.trim(), "status 204");
+    assert_released(&leased);
+}
+
+/// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_a_test_stops_its_own_child_server_but_cannot_signal_other_processes
+#[test]
+fn a_test_stops_its_own_child_server_but_cannot_signal_other_processes() {
+    if !require_sandbox() {
+        return;
+    }
+    let mut other = spawn(Command::new("/bin/sleep").arg("60"));
+    let mut project = Project::new();
+    project.write("tests/test_child.py", &python_constant("SIGNAL_TEST").replace("OTHER_PID", &other.id().to_string()));
+    let output = project.python_test();
+    let still_running = other.try_wait().unwrap().is_none();
+    let _ = other.kill();
+    let _ = other.wait();
+    let (_, stderr) = text(&output);
+    assert!(output.status.success(), "{}", tail(&stderr));
+    assert!(still_running, "the other process was signalled");
+}
+
+/// The fenced blocks of a skill file: `## <name> (verified…)` followed by a ```js block.
+fn verified_js_blocks(markdown: &str) -> Vec<(String, String)> {
+    let mut blocks = Vec::new();
+    let mut rest = markdown;
+    while let Some(at) = rest.find("## ") {
+        rest = &rest[at + 3..];
+        let line_end = rest.find('\n').unwrap_or(rest.len());
+        let line = &rest[..line_end];
+        let name: String = line.chars().take_while(|c| !c.is_whitespace()).collect();
+        if line[name.len()..].starts_with(" (verified") && rest[line_end..].starts_with("\n```js\n") {
+            let body = &rest[line_end + 7..];
+            blocks.push((name, body[..body.find("```").unwrap()].to_owned()));
+        }
+    }
+    blocks
+}
+
+/// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_the_node_skill_snippets_pass_in_the_sandbox
+#[test]
+fn the_node_skill_snippets_pass_in_the_sandbox() {
+    if !require_sandbox() {
+        return;
+    }
+    let markdown = std::fs::read_to_string(repo().join("scripts/developer-skills/node-http-server.md")).unwrap();
+    let mut blocks = verified_js_blocks(&markdown);
+    blocks.sort();
+    assert_eq!(blocks.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["server.js", "server.test.js"]);
+    let mut project = Project::new();
+    for (name, code) in &blocks {
+        project.write(name, code);
+    }
+    let Some(output) = project.node_test("server.test.js") else {
+        eprintln!("skipped: node with --test-isolation required");
+        return;
+    };
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{}{}", tail(&stdout), tail(&stderr));
+    assert!(stdout.contains("\u{2139} pass 4") || stdout.contains("# pass 4"), "{}", tail(&stdout));
+}
+
+/// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_the_sandbox_rules_python_snippet_passes
+#[test]
+fn the_sandbox_rules_python_snippet_passes() {
+    if !require_sandbox() {
+        return;
+    }
+    let markdown = std::fs::read_to_string(repo().join("scripts/developer-skills/sandbox-rules.md")).unwrap();
+    let start = markdown.find("```python\n").unwrap() + "```python\n".len();
+    let code = &markdown[start..start + markdown[start..].find("```").unwrap()];
+    let mut project = Project::new();
+    project.write("server.py", &python_constant("PYTHON_APP"));
+    project.write("tests/test_server.py", code);
+    let output = project.python_test();
+    let (_, stderr) = text(&output);
+    assert!(output.status.success(), "{}", tail(&stderr));
+}
