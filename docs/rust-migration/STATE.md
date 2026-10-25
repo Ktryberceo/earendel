@@ -234,6 +234,19 @@ In this session: the task-loop agent (task_loop + `earendel-host`), the GPU benc
 
 ## Next
 
+Main-side work to mirror once it lands on `main` (main session, founder decisions 2026-10-26,
+direction from docs/research/hermes-agent/README.md on main), one main-sync per merge in SYNC.md:
+- session A: skills learned from host-verified jobs (new module + hook in `developer_tools.py`),
+  usage tracking, archive instead of delete, `skill_learning` setting;
+- session C: `prepare_models.py` readiness check (a short real answer, not only preload), model
+  choice by machine memory (setup crate);
+- session F: `delegate` tool (`scripts/developer_subagent.py` + hook in `developer_tools.py`) and an
+  opt-in Docker execution backend (`scripts/developer_docker.py`); the Docker backend needs a
+  sandbox review before porting (it must stay at least as strict as Python);
+- session E: new files only (Hermes ecosystem prototypes); port only what the product imports.
+GPU: A holds it ~5 h with quiet gaps; E and F wait for main's "GPU free". Our runs keep yielding
+(parity.sh wait pattern) and start only after A, B and C report their queues ended.
+
 Phase 1 remaining: Unicode 15 alignment; one combined shim run of every test module touching a
 ported module, with all ports active; all differentials under 3.12; port-map statuses; check.sh
 step for cargo test + differentials. Phase 2 continues in parallel (exec/sweep running, data running;
