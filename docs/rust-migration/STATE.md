@@ -43,7 +43,10 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | transport | S3: `chat_turn`, `thinking_supported`, `_read_http_body`, plan-engine HTTP | `job/src/ollama.rs`, `core/src/ollama_stream.rs` |
 | review | S3: review v2 functions, brief, acceptance | `job/src/developer_{review_v2,brief,acceptance}.rs` |
 | tool-loop | S3: `DeveloperJob` base → `ToolLoopJob` (+ review mixin) → plan engine; replay differential | `job/src/developer_{jobs,tools}.rs`, `tests/rust_port/jobs/` |
-| host-leaves | S4: literal_input, runtime_diagnostics, chat_context, heavy_model, resident_model, developer_settings, developer_projects | `host/crates/host/src/` |
+| host-leaves | S4 done (`9d0b1392`) | — |
+| setup | S4: pin-chat-models, prepare_models, setup-runner/diagnostics/installer_io, backups, mac-setup heredocs → crate `earendel-setup` | `host/crates/setup` |
+| verify | S4: portable_verification, verify-delivery → crate `earendel-verify` | `host/crates/verify` |
+| sessions | S4/S3: developer_sessions (host), developer_agents (job) | `host/src/developer_sessions.rs`, `job/src/developer_agents.rs` |
 | chat | S4 done (`f4d3f395`) | — |
 | lead | integration; concurrent bridge + Rust objects (`core::objects`, `tests/rust_port/objects.py`); crates job, host; recorder; check.sh | shared files |
 
@@ -115,6 +118,7 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | D8: oracle output untrusted (security review findings) | `5e70e9fb`, `8ccb4652` |
 | Whole `Workspace` (S2 slice 3) | `8937315c` |
 | chat_agent, chat_commands | `f4d3f395` |
+| Host leaves (7 modules) | `9d0b1392` |
 
 ## Next
 
@@ -135,6 +139,11 @@ Older plan (kept for reference):
 
 ## Open problems
 
+- Remaining for S4 after the running agents: `developer_runtime` and `task_loop` (wait for the
+  tool loop), the host binary, Swift launch-site changes (4 sites, analysis §3.1), bundle build.
+- TLS: `download_metadata` (heavy model) and setup downloads need HTTPS; a pinned TLS stack is
+  being chosen by the setup agent.
+
 - Job recorder (phase 0.4): `tests/rust_port/recorder/record.py` written (swaps the code of
   `chat_turn`/`thinking_supported`, so every captured default binding records; each run is also
   the Python bench baseline → `docs/rust-migration/bench/python-baseline.jsonl`; recordings in
@@ -146,6 +155,9 @@ Older plan (kept for reference):
 
 ## Measured numbers
 
+- Workspace differential (lead rerun, 3.12.14, real HOME so `~/.cargo` tools are found; with a
+  scratch HOME `rust_build` cannot find rustc): ZIP 300, plist 200, receipts 187, file ops 700,
+  runs 51, packaging 14 — 0 differences.
 - developer_data (lead rerun, 3.12.14): 6,120 cases, exact database bytes, 0 differences; 49 Rust tests.
 - Transport: 5,000 scripted fake-Ollama cases, 0 differences (3.12.14 and 3.15); 305 tests in 6 modules
   through the shim. Sandbox integration tests flake at load 470–530 in pure Python too.
