@@ -92,7 +92,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   imports (13,737 lines) plus the stdlib it needs: 0.47–0.56 s of CPU, 1.4–1.8 s wall on a loaded Mac. With a bytecode
   cache the same start costs 0.06–0.07 s of CPU (measured with `-X pycache_prefix`, 0.2.19
   interpreter). Shipping `unchecked-hash` `.pyc` files fixes it without a language change.
-  Evidence: `docs/research/rust-migration/README.md` §5.
+  Evidence: `docs/research/rust-migration/README.md` §5. **Fixed from 0.2.22** (the earlier "0.17 s"
+  in CHANGELOG/PROGRESS was wrong): a real launch of the built app's `task_loop.py` costs 0.068–0.100 s
+  of user CPU and 86–94 ms to the first reply, against 0.36–0.39 s and 389–402 ms on 0.2.19
+  (`tools/launch.py`, n = 10). Three things to know: unchecked-hash bytecode is never checked
+  against its source, so a stale `.pyc` would run old code silently (`scripts/bundle_bytecode.py`
+  refuses missing, timestamp, foreign-magic and stale `.pyc` before signing); the main script is
+  always compiled from source (12 ms for `task_loop.py`, fine); and `compileall -x` matches its
+  regex against the whole path, so a build folder under a path containing `/test/` would have
+  skipped the entire standard library without a word (the tool matches parts inside the bundle).
 - **2026-10-25 — Seven host modules also run inside Open WebUI.** `pin-chat-models.py` builds the
   context-budget filter and the file tool by concatenating `developer_intent`, `rea_intent`,
   `frontend_prototype`, `file_contract`, `calculator`, `reasoning` and `context_budget` with their

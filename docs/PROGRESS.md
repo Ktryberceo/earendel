@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-25 — R0.1: bytecode precompilato nell'app, verificato (Claude, sessione laterale)
+
+- Il passo `compileall` c'era già da 0.2.22, ma senza controllo: ora `scripts/bundle_bytecode.py` compila host e libreria standard (senza test, interfacce grafiche e pip) e ferma il build se un `.pyc` manca, è a timestamp o non corrisponde al sorgente.
+- Misura sull'app costruita (firmata, sigillo intatto dopo gli avvii): avvio vero di `task_loop.py` 0,068–0,100 s di CPU e 86–94 ms alla prima risposta, contro 0,36–0,39 s e 389–402 ms di 0.2.19. Il "0,17 s" scritto prima era sbagliato.
+- Dimensioni: app 70.208 → 83.228 KiB, ZIP 26,3 → 31,7 MB (pip escluso: −5,8 MiB rispetto a 0.2.22).
+- Prossimo: fase 0.2 del piano Rust (togliere il motore plan dopo la parità sul bench), o il task successivo di Now.
+
 ## 2026-10-25 — M1.20: una shell per Arc nei progetti (Claude, sessione laterale)
 
 - `run_command` passa ogni riga che non è un solo programma ammesso a una shell (zsh in modalità sh) nella stessa sandbox: niente rete, legge solo progetto e cartelle di sistema, scrive solo in `build/`; PATH con i programmi di sempre e 76 strumenti Unix; pbcopy, osascript, open, curl assenti.

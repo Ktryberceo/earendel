@@ -35,7 +35,9 @@
   checks word by word that the correction does not lose names or values you did not ask to change.
 - The final review checks the program against what you wrote, not against the system's own reading
   of it, which could add rules you never gave.
-- Earendel starts its background module faster: the app ships precompiled Python (0.5 s → 0.17 s of CPU).
+- Earendel starts its background module faster: the app ships precompiled Python (0.37 s → 0.07 s of CPU,
+  first reply in 90 ms instead of 400 ms). The build now refuses an app whose precompiled Python is
+  missing or out of date, and no longer ships 5.8 MiB of it for pip, which Earendel never runs.
 
 ### Arc remembers a project between messages (M1.16)
 

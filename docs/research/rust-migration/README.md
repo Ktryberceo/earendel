@@ -774,6 +774,11 @@ by phase.
 | **5 · Remove** | delete the Python host modules and their Python-only tests once `port-map.tsv` maps every test; Python kept only as a toolchain (or moved per M2) | 1 | `check.sh` green; no `python3` in any launch path of the host; bundle size measured and recorded |
 | **Total phases 1–5** | | **55–80** | |
 
+**Phase 0.1 done 2026-10-25** (`scripts/bundle_bytecode.py`, `tests/test_bundle_bytecode.py`):
+on a built and signed app a real launch of `task_loop.py` costs 0.068–0.100 s of user CPU and
+86–94 ms to the first reply (`tools/launch.py`, n = 10, load 13–43), against 0.36–0.39 s and
+389–402 ms on 0.2.19; app 70,208 → 83,228 KiB, ZIP 26.3 → 31.7 MB (pip's bytecode left out).
+
 GPU time is the serial resource: phases 3 and 4 each need a quick-tier run per model (≈ 6 h per
 model, ROADMAP M1.2) plus the review benchmark, about 30–40 GPU hours in all, and native-chat
 rounds need the founder at the Mac for computer-use approval (ROADMAP "Human test gate"). With one
@@ -793,6 +798,7 @@ Everything in [`tools/`](tools/) runs without a model and without touching the f
 | `crates.py <out.json> <crate>…` | latest stable version, license, release date, downloads from the crates.io API; results in `crates-2026-10-25.json` | §2.1 |
 | `inter.py N <exe>…` | start-to-first-reply and RSS, interleaved so all variants share the same load | §5 |
 | `phases.py <scripts>` | import, `serve()` and first-reply times inside one process | §5 |
+| `launch.py <python> <resources> N` | user CPU and first-reply time of a real `python3 -B task_loop.py` launch of a built app, on a free port | §7 phase 0.1 |
 | `startup.py <python> <scripts> <scratch> N` | start-up, RSS and proxy overhead against a fake upstream | §5 |
 | `sandbox.py <scripts> <scratch> N` | `run_command`, sweep, libproc scan, raw `sandbox-exec` costs with a real `Workspace` | §5 |
 | `floor.rs`, `sizeprobe-Cargo.toml` + `sizeprobe-main.rs` | std-only responder and a binary with the main crates of §2.1 | §5 |
