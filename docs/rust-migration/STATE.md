@@ -14,9 +14,12 @@ Phases run in parallel (one agent per task):
   green against Rust or ported by name (API/preview in-process); SBPL goldens identical to Python
   apart from the listed D10 lines; confinement canaries pass; security review: open high findings 0
   (`22c5f863`); per-command host overhead ≈4 ms vs 24 ms in Python.
-- **Phase 3 · Job (S3)** — code complete, replay differential 0, native runner proven on 6 tasks
-  against a fake Ollama (0 differences). Left: GPU bench parity (quick tier Heavy, then Medium;
-  ≈8–12 h per host on Heavy), recorded-job replays, review-benchmark verdicts.
+- **Phase 3 · Job (S3)** — code complete and in sync with main 59f8271a, replay differential 0,
+  native runner proven on 6 tasks against a fake Ollama (0 differences). GPU bench parity running
+  in a clean scratch worktree at `93f345fa` (`tests/rust_port/bench/parity.sh`: per task, Python
+  then Rust, only after 3 quiet minutes; log in `<worktree>/output/rust-migration/parity-*.log`):
+  smoke task hw-cobs-rust first, then the other 14 on Heavy, then Medium. Results:
+  `docs/rust-migration/bench/{python-baseline,rust-results}.jsonl` in that worktree (copy back).
 - **Phase 4 · Host (S4)** — leaves, chat agent/commands done; preview/API, sessions/agents, setup,
   verify, REA running; developer_runtime and task_loop next.
 
@@ -54,7 +57,7 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | rea | done (`31a3c29c`): 163 unchanged tests, differentials 0 | — |
 | runtime | done (see log): 350/350 unchanged tests, differentials 0 | — |
 | task-loop | S4: task_loop + `earendel-host` binary (drop-in for `python3 task_loop.py`) | `host/src/task_loop*`, `bin/earendel-host.rs` |
-| main-sync | mirror main's changes into Rust after each merge; `docs/rust-migration/SYNC.md` | changed modules only |
+| main-sync | done for 59f8271a (`475d0248`); re-spawn after each merge with changes in ported modules | — |
 | dataint | done (`see log`): Rust store behind the Workspace; e2e 99 cases 0 differences | — |
 | transport | S3: `chat_turn`, `thinking_supported`, `_read_http_body`, plan-engine HTTP | `job/src/ollama.rs`, `core/src/ollama_stream.rs` |
 | review | S3: review v2 functions, brief, acceptance | `job/src/developer_{review_v2,brief,acceptance}.rs` |
@@ -168,6 +171,12 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | Native job runner + bench wrapper | `62050cd6` |
 | main merged (acceptance changes) | `59f8271a` |
 | REA lane | `31a3c29c` |
+| D11 external agents hardened (+ hard links) | `c73a5fda`, `c4a02dee` |
+| developer_runtime | `7ffafe1f` |
+| session key fails closed | `de9bb311` |
+| Unicode follow-ups, caseless dropped | `a5eccb5d` |
+| Sync with main 59f8271a | `475d0248` |
+| Parity script, --marker | `93f345fa` |
 
 ## Next
 
