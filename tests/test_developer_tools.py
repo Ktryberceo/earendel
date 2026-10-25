@@ -520,6 +520,32 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Concern 2.', result['review_concerns'])
         self.assertTrue(any(r.get('phase') == 'review_overridden' for r in job.history))
 
+    async def test_a_review_model_that_breaks_down_does_not_throw_the_program_away(self):
+        # Claude inside Earendel, run 1 (2026-10-25): a program that built, passed its tests and acceptance
+        # (and later the hidden verifier) was lost because the review model aborted in Ollama ("token
+        # repeat limit reached"). It is now delivered with that fact written as a concern.
+        workspace = MemoryWorkspace()
+        calls = []
+
+        async def reviewer(model, messages, timeout):
+            calls.append(1)
+            error = ValueError('local_model_failed')
+            error.metrics = {'upstream_error': 'prediction aborted, token repeat limit reached'}
+            raise error
+        chat = Scripted([turn(call('write_file', path='main.rs', content='fn main() {}\n')),
+                         turn(call('finish', summary='Done.'))] + [turn()] * 3)
+        job = ToolLoopJob(workspace, contract(), 'fixture-model', chat=chat, reviewer=reviewer)
+        job.wait_for_engine = lambda limit: asyncio.sleep(0, result=True)
+        result = await job.run()
+        self.assertTrue(result['ok'], result.get('reason'))
+        self.assertIn('revisione', result['review_concerns'])
+        self.assertTrue(any(r.get('phase') == 'review_unavailable' for r in job.history))
+
+    def test_the_call_limit_the_host_enforces_is_the_one_it_states(self):
+        # Claude inside Earendel, run 1: the prompt said "a few" calls, the host refused the fifth.
+        from developer_tools import TOOL_INSTRUCTION, MAX_CALLS_PER_TURN
+        self.assertIn(f'at most {MAX_CALLS_PER_TURN} tool calls per turn, and none after finish', TOOL_INSTRUCTION)
+
     async def test_python_data_projects_start_with_the_data_helper(self):
         job, result, workspace, chat, _ = await self.run_job([
             turn(call('write_file', path='main.py', content='print(1)\n')),

@@ -52,6 +52,11 @@ Earendel, works only with what Arc has, and reports what was missing.
   `rust_test` (9 tests of its own) and acceptance; the static review then aborted inside Ollama
   (`prediction aborted, token repeat limit reached`, now recorded as `upstream_error`) and the host
   failed the whole job (`local_model_failed`). By the pre-registered criterion: **not a success**.
+- **Contamination, disclosed by the Rust session afterwards:** its own Heavy run (hw-cobs-rust,
+  Python host) started at 18:17:54 and overlapped this run's last 9 minutes, exactly when the review
+  aborted. A repetition abort is about generated content rather than memory, so the overlap is an
+  unlikely cause, but it cannot be excluded; this run's timings and its review failure are reported
+  as affected. Run 1b repeats the task on a quiet GPU with the review breakdown handled.
 - **Hidden verifier on the delivered source: PASS** ("7 CSV files compared with an exact RFC 4180
   report, 8 malformed inputs with the stated error"). Arc (Heavy) failed this verifier 3/3.
 - **Gaps the agent reported** (full text: `output/claude-in-earendel/run1/gaps.md`; each to be checked
