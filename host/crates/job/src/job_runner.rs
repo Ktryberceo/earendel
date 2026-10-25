@@ -423,6 +423,11 @@ impl RustWs {
         (!cancel.is_null()).then(|| self.cancel.clone())
     }
 
+    /// The sandbox workspace itself (the host's own calls on it: source export, Desktop copy).
+    pub fn shared(&self) -> Arc<Mutex<earendel_sandbox::Workspace>> {
+        self.ws.clone()
+    }
+
     /// `workspace.export_zip()` etc. need the config for a fresh workspace (acceptance oracle).
     pub fn config(&self) -> &HostConfig {
         &self.config

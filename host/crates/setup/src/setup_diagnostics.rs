@@ -415,6 +415,8 @@ impl Diagnostics {
         };
         for target in targets {
             let attempt = (|| -> PyResult<PathBuf> {
+                // Test isolation: never the founder's support folder.
+                earendel_host::resident_model::io::guard_path(&target)?;
                 std::fs::create_dir_all(&target).map_err(|e| os(&e, &target))?;
                 let archive = target.join(format!("Earendel-diagnostica-{}.zip", self.run_id));
                 let files: Vec<(PathBuf, &str)> =

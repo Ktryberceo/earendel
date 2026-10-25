@@ -21,3 +21,8 @@ tokio = { version = "=1.54.1", features = ["rt", "time", "net", "io-util", "sync
 rustix.workspace = true
 # developer_preview, developer_api: explicit socket options (no SO_REUSEADDR surprises), SO_NOSIGPIPE.
 socket2.workspace = true
+
+# task_loop::pins duplicates three readings of earendel_setup::pin_chat_models (that crate depends
+# on this one); the parity test compares them (a dev-dependency cycle is allowed).
+[dev-dependencies]
+earendel-setup = { path = "../setup" }

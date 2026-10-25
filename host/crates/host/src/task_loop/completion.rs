@@ -1,0 +1,676 @@
+//! `/api/chat/completions`: routing first, then commands, developer jobs, file actions and the
+//! ordinary chat forward with its watcher.
+
+use super::http::{reply_json, Exchanged};
+use super::recall::{created_text, declare_message, fetch_message, verify_file_message, Declare};
+use super::services::Writer;
+use super::state::{lock, turn_busy, Host, TraceRef};
+use super::turns::{pin_chat_model, single_forward};
+use super::view::{self, auth_from, dumps, dumps_utf8, ids_of, image_facts, is_dict, items, loads_bytes, loads_utf8, messages_of, py_str, step_line, Headers};
+use super::{fail_of_string, kind_static, monotonic, web, Fail, Res, COMPLETION_TIMEOUT};
+use earendel_core::developer_intent as di;
+use earendel_core::file_contract::{self as fc, FILE_FAILURE};
+use earendel_core::frontend_prototype::{frontend_prototype, FRONTEND_ID};
+use earendel_core::py::{get, truthy};
+use earendel_core::reasoning;
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+
+fn detail(text: &str) -> String {
+    String::from_utf8(dumps(&json!({"detail": text}))).unwrap_or_default()
+}
+
+async fn refuse(writer: &Writer, status: i64, text: &str) -> Res<()> {
+    writer.write(&reply_json(status, &detail(text))).await
+}
+
+/// Choose reasoning before the chat sees the request.
+pub fn prepare_completion(host: &Host, raw: &[u8]) -> Res<Vec<u8>> {
+    let Ok(mut body) = loads_utf8(raw) else { return Ok(raw.to_vec()) };
+    if !is_dict(&body) {
+        return Ok(raw.to_vec());
+    }
+    // Auxiliary generations can continue for minutes after the visible answer, occupying
+    // Ollama's single generation slot across window reopenings.
+    let background = get(&body, "background_tasks").clone();
+    let mut tasks = if is_dict(&background) { background.as_object().cloned().unwrap_or_default() } else { Map::new() };
+    tasks.insert("title_generation".into(), json!(false));
+    tasks.insert("follow_up_generation".into(), json!(false));
+    tasks.insert("tags_generation".into(), json!(false));
+    body["background_tasks"] = Value::Object(tasks);
+    let routes = host.routes();
+    reasoning::apply_request(&mut body, &routes).map_err(|e| fail_of_string(&e))?;
+    dumps_utf8(&body)
+}
+
+/// Resolve elliptical requests from the saved branch used by the native client.
+pub async fn file_context(host: &Host, raw: Vec<u8>, headers: &Headers) -> Res<Vec<u8>> {
+    let (_message_id, chat_id, body) = ids_of(&raw);
+    let Some(mut body) = body.filter(truthy) else { return Ok(raw) };
+    if chat_id.is_empty() || !is_dict(get(&body, "user_message")) {
+        return Ok(raw);
+    }
+    let direct = get(&body, "user_message").clone();
+    let content = get(&direct, "content");
+    let text = if truthy(content) { py_str(content) } else { String::new() };
+    if pycompat::pyre!(r"\b(?:salvalo|esportalo|crealo|fallo|save it|export it|create it)\b", pycompat::re::I).search(&text).is_none() {
+        return Ok(raw);
+    }
+    let ex = host.exchange("GET", &format!("/api/v1/chats/{}", web::quote(&chat_id)), headers, None, super::CHAT_TIMEOUT).await?;
+    if ex.status != 200 {
+        return Ok(raw);
+    }
+    let saved = match loads_bytes(&ex.payload) {
+        Ok(v) => messages_of(&v),
+        Err(e) if e.is("ValueError") => return Ok(raw),
+        Err(e) => return Err(e),
+    };
+    let branch = walk_branch(&saved, get(&direct, "parentId"), usize::MAX)?;
+    let mut messages = Vec::new();
+    for m in items(get(&body, "messages"))? {
+        if !is_dict(&m) {
+            return Err(Fail::new("AttributeError", format!("'{}' object has no attribute 'get'", earendel_core::developer_context::pyobj::type_name(&m))));
+        }
+        if get(&m, "role").as_str() == Some("system") {
+            messages.push(m);
+        }
+    }
+    messages.extend(branch.into_iter().rev());
+    body["messages"] = Value::Array(messages);
+    dumps_utf8(&body)
+}
+
+/// The saved ancestors of `parent`, nearest first (`while parent and parent not in visited and
+/// parent in saved`), at most `limit`.
+fn walk_branch(saved: &Value, parent: &Value, limit: usize) -> Res<Vec<Value>> {
+    let mut branch = Vec::new();
+    let mut visited: Vec<Value> = Vec::new();
+    let mut parent = parent.clone();
+    while truthy(&parent) && branch.len() < limit {
+        if matches!(parent, Value::Array(_)) || is_dict(&parent) {
+            return Err(Fail::type_error("unhashable type"));
+        }
+        if visited.contains(&parent) {
+            break;
+        }
+        let item = match saved {
+            Value::Object(map) if is_dict(saved) => match parent.as_str().and_then(|p| map.get(p)) {
+                Some(item) => item.clone(),
+                None => break,
+            },
+            Value::String(s) => {
+                let Some(p) = parent.as_str() else { return Err(Fail::type_error("'in <string>' requires string as left operand")) };
+                if s.contains(p) {
+                    return Err(Fail::type_error("string indices must be integers"));
+                }
+                break;
+            }
+            Value::Array(list) => {
+                if list.contains(&parent) {
+                    return Err(Fail::type_error("list indices must be integers or slices, not str"));
+                }
+                break;
+            }
+            _ => break,
+        };
+        visited.push(parent.clone());
+        if !is_dict(&item) {
+            return Err(Fail::new("AttributeError", "object has no attribute 'get'"));
+        }
+        let content = get(&item, "content");
+        branch.push(json!({"role": get(&item, "role"), "content": if truthy(content) { content.clone() } else { json!("") }}));
+        parent = get(&item, "parentId").clone();
+    }
+    Ok(branch)
+}
+
+/// The saved ancestors of the native current turn, for the agent's context.
+pub async fn saved_branch(host: &Host, body: &Value, headers: &Headers) -> Res<Option<Value>> {
+    let direct = get(body, "user_message");
+    let chat_id = get(body, "chat_id");
+    if !is_dict(direct) || !truthy(chat_id) || !truthy(get(direct, "parentId")) {
+        return Ok(None);
+    }
+    let attempt = async {
+        let ex = host.exchange("GET", &format!("/api/v1/chats/{}", web::quote(&py_str(chat_id))), headers, None, 3.0).await?;
+        if ex.status == 200 {
+            Ok::<_, Fail>(Some(messages_of(&loads_bytes(&ex.payload)?)))
+        } else {
+            Ok(None)
+        }
+    };
+    let saved = match attempt.await {
+        Ok(v) => v,
+        Err(e) if e.is_any(&["OSError", "ValueError", "TimeoutError"]) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let Some(saved) = saved.filter(is_dict) else { return Ok(None) };
+    let branch = walk_branch(&saved, get(direct, "parentId"), 12)?;
+    Ok(Some(Value::Array(branch.into_iter().rev().collect())))
+}
+
+/// The answer to a project's open questions continues that project (M1.8), by host receipt.
+pub fn clarification_route(host: &Host, body: &mut Value, receipt: &Value) -> Res<Value> {
+    let current = di::current(body);
+    let routes = host.routes();
+    let keyword = crate::chat_agent::keyword_opinion(body, &routes).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?;
+    let runtime = receipt.get("runtime").ok_or_else(|| Fail::new("KeyError", "'runtime'"))?.clone();
+    let request = receipt.get("request").ok_or_else(|| Fail::new("KeyError", "'request'"))?.clone();
+    let direct = get(body, "user_message");
+    let direct = if truthy(direct) { direct.clone() } else { json!({}) };
+    let route = json!({
+        "route": "develop", "runtime": runtime, "graphical": truthy(get(receipt, "graphical")),
+        "desktop": truthy(get(receipt, "desktop")), "file_format": "", "task": "", "clarifies": request,
+        "source": "clarification", "model": "", "text_sha256": crate::chat_agent::text_sha256(Some(&current)),
+        "elapsed_ms": 0, "keyword": keyword,
+        "parent_id": if is_dict(&direct) { get(&direct, "parentId").clone() } else { return Err(Fail::new("AttributeError", "object has no attribute 'get'")) },
+    });
+    // Only in this body: never in the text-keyed memo, where another message with the same
+    // words ("Sì") could pick up this person's original request (security review).
+    body[crate::chat_agent::ROUTE_KEY] = route.clone();
+    Ok(route)
+}
+
+/// Let the chosen model take its first action before anything else reads the request.
+///
+/// The action travels in the body (chat_agent.ROUTE_KEY). A route sent by the client is
+/// discarded. Exact formats (REA, frontend prototype, literal TXT) keep their own parsers.
+pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>) -> Res<Vec<u8>> {
+    let (message_id, _chat_id, body) = ids_of(raw);
+    let Some(mut body) = body else { return Ok(raw.to_vec()) };
+    if let Value::Object(m) = &mut body {
+        m.shift_remove(crate::chat_agent::ROUTE_KEY);
+    }
+    // No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
+    let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
+        || frontend_prototype(&body).is_some_and(|v| truthy(&v))
+        || fc::text_export(&body).is_some_and(|v| truthy(&v));
+    if !auth_from(headers).is_empty() && !exact {
+        let key = host.routing_key(&message_id);
+        host.routing_set(
+            key.clone(),
+            json!({"kind": "routing", "phase": "instradamento", "started_at": pycompat::json::float(monotonic()),
+                   "limit_s": crate::chat_agent::agent_timeout_s().trunc() as i64}),
+        );
+        let routed = async {
+            let pending = host.services.runtime.pending_clarification(host, &body, headers).await?;
+            if let Some(pending) = pending.filter(truthy) {
+                return clarification_route(host, &mut body, &pending).map(Some);
+            }
+            let mut history = None;
+            let has_turns = items(get(&body, "messages"))?.iter().any(|m| is_dict(m) && matches!(get(m, "role").as_str(), Some("user" | "assistant")));
+            if !has_turns {
+                history = saved_branch(host, &body, headers).await?;
+            }
+            let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?;
+            let moved = std::mem::take(&mut body);
+            let host2 = host.clone();
+            let (back, route) = tokio::task::spawn_blocking(move || {
+                let mut body = moved;
+                let route = host2.services.route_model.route_request(&host2, &mut body, project_mode, history.as_ref());
+                (body, route)
+            })
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+            body = back;
+            route
+        };
+        let route = routed.await;
+        host.routing_pop(&key);
+        let route = route?;
+        if let (Some(route), Some(trace)) = (route.filter(truthy), trace) {
+            trace.emit("route", &[("route", get(&route, "route").clone()), ("route_source", get(&route, "source").clone()), ("keyword_route", get(&route, "keyword").clone())]);
+        }
+    }
+    dumps_utf8(&body)
+}
+
+/// Read actual installed support; repository code alone never advertises readiness.
+pub async fn skill_readiness(host: &Arc<Host>, body: &Value, headers: &Headers) -> Res<bool> {
+    let pins = &host.services.pins;
+    let model = get(body, "model").clone();
+    if !model.as_str().is_some_and(|m| pins.chat_models().iter().any(|c| c == m)) || auth_from(headers).is_empty() {
+        return Ok(false);
+    }
+    let model = model.as_str().unwrap_or("").to_string();
+    let attempt = async {
+        let expected = [(String::from("/api/v1/auths/"), None), ("/api/v1/tools/id/write_file".into(), Some(pins.file_tool_source()?)), ("/api/v1/functions/id/context_budget".into(), Some(pins.budget_source()?))];
+        for (endpoint, expected) in expected {
+            let ex = host.exchange("GET", &endpoint, headers, None, 3.0).await?;
+            let data = loads_bytes(&ex.payload)?;
+            if ex.status != 200 || !is_dict(&data) || expected.is_some_and(|e| *get(&data, "content") != json!(e)) {
+                return Ok(false);
+            }
+        }
+        let ex = host.exchange("GET", &format!("/api/v1/models/model?id={}", web::quote(&model)), headers, None, 3.0).await?;
+        let data = loads_bytes(&ex.payload)?;
+        if !is_dict(&data) {
+            return Err(Fail::new("AttributeError", "object has no attribute 'get'"));
+        }
+        let meta = get(&data, "meta");
+        let meta = if truthy(meta) { meta.clone() } else { json!({}) };
+        if !is_dict(&meta) {
+            return Err(Fail::new("AttributeError", "object has no attribute 'get'"));
+        }
+        let params = data.get("params").cloned().unwrap_or(json!({}));
+        if !is_dict(&params) {
+            return Err(Fail::new("AttributeError", "object has no attribute 'get'"));
+        }
+        if ex.status != 200
+            || *get(&meta, "builtinTools") != pins.builtin_tools(&model)?
+            || truthy(get(&meta, "knowledge"))
+            || truthy(get(&meta, "skillIds"))
+            || get(&params, "function_calling").as_str() != Some("native")
+        {
+            return Ok(false);
+        }
+        let host2 = host.clone();
+        let model2 = model.clone();
+        let sample = tokio::task::spawn_blocking(move || host2.services.sampler.sample(&model2)).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        Ok(get(&sample, "service_available") == &json!(true) && get(&sample, "model_downloaded") == &json!(true))
+    };
+    match attempt.await {
+        Ok(v) => Ok(v),
+        Err(e) if e.is_any(&["OSError", "ValueError", "TypeError", "AttributeError", "TimeoutError"]) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Keep a native host rejection connected without dispatching a provider.
+///
+/// Only an existing owned chat is supported: a first-turn HTTP400 cannot teach the native
+/// client a newly provisioned chat ID. Never invent IDs or repair an unknown parent by
+/// reparenting the turn.
+pub async fn persist_skill_rejection(host: &Arc<Host>, body: &Value, headers: &Headers, detail_text: &str) -> Res<bool> {
+    let (message_id, chat_id, _) = ids_of(&dumps(body));
+    let user = get(body, "user_message").clone();
+    let auth = auth_from(headers);
+    let user_str = |k: &str| get(&user, k).as_str().map(str::to_string);
+    let valid = !chat_id.is_empty()
+        && !message_id.is_empty()
+        && auth.values().any(truthy)
+        && is_dict(&user)
+        && user_str("id").is_some_and(|i| !i.is_empty() && i != message_id)
+        && get(&user, "role").as_str() == Some("user")
+        && get(&user, "content").is_string()
+        && user_str("parentId").is_some_and(|p| !p.is_empty() && Some(&p) != user_str("id").as_ref() && p != message_id);
+    if !valid {
+        return Ok(false);
+    }
+    let user_id = user_str("id").unwrap_or_default();
+    let parent_id = user_str("parentId").unwrap_or_default();
+    let Some(model) = get(body, "model").as_str().filter(|m| !m.is_empty()).map(str::to_string) else { return Ok(false) };
+    let path = format!("/api/v1/chats/{}", web::quote(&chat_id));
+    // Share the admission lock with Developer/REA persistence; no inference or workspace work
+    // is admitted inside this short authenticated transaction.
+    let _admitted = host.admission.lock().await;
+    let attempt = async {
+        let ex = host.exchange("GET", "/api/v1/auths/", &auth, None, 3.0).await?;
+        let account = if ex.status == 200 { loads_bytes(&ex.payload)? } else { Value::Null };
+        let Some(account_id) = account.as_object().and_then(|a| a.get("id")).and_then(Value::as_str).filter(|i| !i.is_empty()).map(str::to_string) else {
+            return Ok(false);
+        };
+        let ex = host.exchange("GET", &path, &auth, None, 3.0).await?;
+        let mut saved = if ex.status == 200 { loads_bytes(&ex.payload)? } else { Value::Null };
+        if !is_dict(&saved) || *get(&saved, "user_id") != json!(account_id) {
+            return Ok(false);
+        }
+        let ok_shape = is_dict(get(&saved, "chat")) && is_dict(get(get(&saved, "chat"), "history")) && is_dict(get(get(get(&saved, "chat"), "history"), "messages"));
+        if !ok_shape {
+            return Ok(false);
+        }
+        let error = json!({"content": detail_text});
+        {
+            let messages = &saved["chat"]["history"]["messages"];
+            // An existing parent must lead all the way to a saved root. This rejects cycles
+            // and already-broken branches instead of hiding them.
+            let mut parent = json!(parent_id);
+            let mut seen: Vec<Value> = vec![json!(user_id), json!(message_id)];
+            while !parent.is_null() {
+                if matches!(parent, Value::Array(_)) || is_dict(&parent) {
+                    return Err(Fail::type_error("unhashable type"));
+                }
+                let node = match parent.as_str() {
+                    Some(p) => get(messages, p).clone(),
+                    None => Value::Null,
+                };
+                if seen.contains(&parent) || !is_dict(&node) || *get(&node, "id") != parent {
+                    return Ok(false);
+                }
+                seen.push(parent.clone());
+                if !matches!(get(&node, "role").as_str(), Some("user" | "assistant")) || !node.as_object().is_some_and(|n| n.contains_key("parentId")) {
+                    return Ok(false);
+                }
+                parent = node["parentId"].clone();
+            }
+            if get(get(messages, &parent_id), "role").as_str() != Some("assistant") {
+                return Ok(false);
+            }
+            let existing_user = messages.get(&user_id).cloned();
+            if let Some(existing) = &existing_user {
+                if !is_dict(existing) || ["id", "role", "content", "parentId"].iter().any(|k| get(existing, k) != get(&user, k)) {
+                    return Ok(false);
+                }
+            }
+            let existing_reply = messages.get(&message_id).cloned();
+            if let Some(r) = &existing_reply {
+                let bad = !is_dict(r)
+                    || *get(r, "id") != json!(message_id)
+                    || get(r, "role").as_str() != Some("assistant")
+                    || *get(r, "parentId") != json!(user_id)
+                    || truthy(get(r, "content"))
+                    || truthy(get(r, "output"))
+                    || truthy(get(r, "files"))
+                    || !(get(r, "error").is_null() || *get(r, "error") == error)
+                    || (truthy(get(r, "done")) && *get(r, "error") != error);
+                if bad {
+                    return Ok(false);
+                }
+            }
+            for node in [Some(get(messages, &parent_id).clone()), existing_user.clone(), existing_reply.clone()].into_iter().flatten() {
+                let children = node.get("childrenIds").cloned().unwrap_or(json!([]));
+                match &children {
+                    Value::Array(list) if list.iter().all(Value::is_string) => {}
+                    _ => return Ok(false),
+                }
+            }
+        }
+        let messages = &mut saved["chat"]["history"]["messages"];
+        let existing_user = messages.get(&user_id).cloned();
+        let existing_reply = messages.get(&message_id).cloned();
+        let mut user_node = existing_user.clone().unwrap_or(user.clone()).as_object().cloned().unwrap_or_default();
+        // Client-provided sibling IDs have no authority over saved history.
+        let mut user_children: Vec<Value> = match &existing_user {
+            Some(e) if truthy(e) => items(get(e, "childrenIds"))?,
+            _ => Vec::new(),
+        };
+        if !user_children.contains(&json!(message_id)) {
+            user_children.push(json!(message_id));
+        }
+        user_node.insert("childrenIds".into(), Value::Array(user_children));
+        let parent_node = &mut messages[parent_id.as_str()];
+        let mut parent_children = items(get(parent_node, "childrenIds"))?;
+        if !parent_children.contains(&json!(user_id)) {
+            parent_children.push(json!(user_id));
+        }
+        parent_node["childrenIds"] = Value::Array(parent_children);
+        let user_node = Value::Object(user_node);
+        messages[user_id.as_str()] = user_node.clone();
+        let mut reply_node = match &existing_reply {
+            Some(r) if truthy(r) => r.as_object().cloned().unwrap_or_default(),
+            _ => Map::new(),
+        };
+        let reply_children = items(reply_node.get("childrenIds").unwrap_or(&Value::Null))?;
+        for (k, v) in [
+            ("id", json!(message_id)),
+            ("role", json!("assistant")),
+            ("parentId", json!(user_id)),
+            ("childrenIds", Value::Array(reply_children)),
+            ("model", json!(model)),
+            ("content", json!("")),
+            ("error", error.clone()),
+            ("done", json!(true)),
+            ("output", json!([])),
+            ("files", json!([])),
+        ] {
+            reply_node.insert(k.into(), v);
+        }
+        let reply_node = Value::Object(reply_node);
+        messages[message_id.as_str()] = reply_node.clone();
+        // Replaying the same rejected request must not rewind a later turn.
+        if !existing_reply.as_ref().is_some_and(truthy) || !truthy(get(existing_reply.as_ref().unwrap_or(&Value::Null), "done")) {
+            saved["chat"]["history"]["currentId"] = json!(message_id);
+        }
+        let mut json_auth = auth.clone();
+        json_auth.insert("content-type".into(), json!("application/json"));
+        let ex = host.exchange("POST", &path, &json_auth, Some(&dumps(&json!({"chat": saved["chat"]}))), 3.0).await?;
+        if ex.status != 200 {
+            return Ok(false);
+        }
+        let ex = host.exchange("GET", &path, &auth, None, 3.0).await?;
+        let verified = if ex.status == 200 { loads_bytes(&ex.payload)? } else { Value::Null };
+        if !is_dict(&verified) || *get(&verified, "user_id") != json!(account_id) {
+            return Ok(false);
+        }
+        let or_empty = |v: &Value| if truthy(v) { v.clone() } else { json!({}) };
+        let chat = or_empty(get(&verified, "chat"));
+        let history = or_empty(&dget(&chat, "history")?);
+        let stored = or_empty(&dget(&history, "messages")?);
+        let parent_children = dget(&or_empty(&dget(&stored, &parent_id)?), "childrenIds")?;
+        let parent_children = if parent_children.is_null() && !or_empty(&dget(&stored, &parent_id)?).as_object().is_some_and(|m| m.contains_key("childrenIds")) { json!([]) } else { parent_children };
+        let contains = match &parent_children {
+            Value::Array(list) => list.contains(&json!(user_id)),
+            Value::String(s) => s.contains(&user_id),
+            Value::Object(m) => m.contains_key(&user_id),
+            _ => return Err(Fail::type_error("argument of type is not iterable")),
+        };
+        Ok(dget(&stored, &user_id)? == user_node && dget(&stored, &message_id)? == reply_node && contains)
+    };
+    match attempt.await {
+        Ok(v) => Ok(v),
+        Err(e) if e.is_any(&["OSError", "ValueError", "TypeError", "AttributeError", "TimeoutError"]) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn dget(v: &Value, key: &str) -> Res<Value> {
+    if is_dict(v) {
+        Ok(get(v, key).clone())
+    } else {
+        Err(Fail::new("AttributeError", "object has no attribute 'get'"))
+    }
+}
+
+/// The whole completion path once the verification runner let it through.
+pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>, trace: &TraceRef) -> Res<()> {
+    let raw = route_entry(host, &raw, headers, Some(trace)).await?;
+    let (message_id, chat_id, initial) = ids_of(&raw);
+    let route = initial.as_ref().map(|i| get(i, crate::chat_agent::ROUTE_KEY).clone()).unwrap_or(Value::Null);
+    if is_dict(&route) && get(&route, "route").as_str() == Some("command") {
+        // A tool run on the chat's files (M1.4), never a project job or a model reply.
+        host.services.commands.dispatch(host, writer, initial.as_ref().unwrap_or(&Value::Null), headers, trace, &route).await?;
+        return Ok(());
+    }
+    if let Some(initial) = &initial {
+        if host.services.runtime.dispatch(host, writer, initial, headers, trace).await? {
+            return Ok(());
+        }
+    }
+    let admission_locked = host.admission.try_lock().is_err();
+    if admission_locked || host.active_values().iter().any(|t| turn_busy(Some(t)) && t.truthy("developer_contract")) {
+        return refuse(writer, 409, "Il progetto sta lavorando. Arrestalo o attendi prima di una nuova richiesta.").await;
+    }
+    let routes = host.routes();
+    let initial_contract = fc::requested_file(initial.as_ref().unwrap_or(&json!({})), &routes);
+    let skill = initial_contract.as_ref().is_some_and(|c| truthy(get(c, "skill_id")));
+    if skill {
+        let c = initial_contract.clone().unwrap_or(Value::Null);
+        trace.set_skill(get(&c, "skill_id"), get(&c, "skill_version"));
+        let initial_value = initial.clone().unwrap_or(Value::Null);
+        let direct = get(&initial_value, "user_message");
+        let native_new_chat = is_dict(direct) && truthy(get(direct, "id"));
+        if truthy(get(&c, "skill_error")) || message_id.is_empty() || (chat_id.is_empty() && !native_new_chat) {
+            persist_skill_rejection(host, &initial_value, headers, fc::skill_input_error(&c)).await?;
+            trace.emit("error", &[("skill_reason", json!("input_invalid"))]);
+            trace.finish("failed");
+            return refuse(writer, 400, fc::skill_input_error(&c)).await;
+        }
+    }
+    let raw = if skill { raw } else { file_context(host, raw, headers).await? };
+    let raw = prepare_completion(host, &raw)?;
+    if !trace.validation_run() && !skill {
+        pin_chat_model(host, &raw);
+    }
+    let (message_id, chat_id, body) = ids_of(&raw);
+    let (images, image_bytes) = image_facts(&raw);
+    let _ = (images, image_bytes);
+    let contract = fc::requested_file(body.as_ref().unwrap_or(&json!({})), &routes);
+    if let Some(contract) = contract.filter(truthy) {
+        if !message_id.is_empty() && !chat_id.is_empty() && !turn_busy(host.active_get(&message_id).as_ref()) {
+            let saved = fetch_message(host, &chat_id, &message_id, headers).await?;
+            if let Some(saved) = saved.as_ref().filter(|s| truthy(s) && !fc::receipts(s).is_empty()) {
+                let cards = verify_file_message(host, saved, &contract, headers).await?;
+                let text = match &cards {
+                    Some(c) if !c.is_empty() => created_text(&c[0]),
+                    _ => FILE_FAILURE.to_string(),
+                };
+                let published = declare_message(
+                    host,
+                    &chat_id,
+                    &message_id,
+                    headers,
+                    &text,
+                    Declare { files: Some(cards.clone().unwrap_or_default()), file_event: skill, ..Default::default() },
+                )
+                .await?;
+                if skill && !published {
+                    trace.emit("error", &[("skill_reason", json!("publication_failed"))]);
+                    declare_message(host, &chat_id, &message_id, headers, FILE_FAILURE, Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
+                }
+                let verified = cards.as_ref().is_some_and(|c| !c.is_empty());
+                trace.emit("duplicate", &[]);
+                trace.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!(if verified { "verified" } else { "failed" }))]);
+                trace.finish(if verified && published { "replayed" } else { "failed" });
+                let answer = String::from_utf8(dumps(&json!({"status": true, "chat_id": chat_id, "task_ids": []}))).unwrap_or_default();
+                writer.write(&reply_json(200, &answer)).await?;
+                return Ok(());
+            }
+            if skill {
+                if let Some(saved) = saved.filter(truthy) {
+                    if truthy(get(&saved, "output")) || truthy(get(&saved, "content")) || truthy(get(&saved, "error")) {
+                        trace.emit("error", &[("skill_reason", json!("interrupted"))]);
+                        trace.finish("failed");
+                        return refuse(writer, 409, "Risultato precedente non verificato. Invia una nuova richiesta esplicita.").await;
+                    }
+                }
+            }
+        }
+    }
+    host.record(&step_line(0, "inoltro"));
+    let body_value = body.clone().unwrap_or(Value::Null);
+    let initial_contract_value = initial_contract.clone().unwrap_or(Value::Null);
+    let sender = || async {
+        if skill {
+            let ready = skill_readiness(host, &body_value, headers).await?;
+            let turn = host.active_get(&message_id);
+            let turn_cancelled = turn.as_ref().is_some_and(|t| t.truthy("cancelled"));
+            if !ready || turn_cancelled {
+                trace.emit("error", &[("skill_reason", json!("prerequisite_unavailable"))]);
+                return Ok(Exchanged { status: 409, headers: Headers::new(), payload: dumps(&json!({"detail": fc::skill_unavailable(&initial_contract_value)})) });
+            }
+            let now = monotonic();
+            let remaining = turn.as_ref().and_then(|t| t.deadline()).unwrap_or(now) - monotonic();
+            if remaining <= 0.0 {
+                return Ok(Exchanged { status: 408, headers: Headers::new(), payload: dumps(&json!({"detail": "Questa richiesta è scaduta."})) });
+            }
+            let mut dispatch_raw = raw.clone();
+            if chat_id.is_empty() {
+                // The native client omits chat_id on its first turn. Provision that
+                // authenticated chat through the existing API before any inference/write;
+                // single_forward already owns this message.
+                let title = if get(&initial_contract_value, "skill_id").as_str() == Some(FRONTEND_ID) { "Prototipo frontend" } else { "Esportazione TXT" };
+                let model = body_value.get("model").ok_or_else(|| Fail::new("KeyError", "'model'"))?.clone();
+                let timestamp = (crate::resident_model::io::now() * 1000.0).trunc() as i64;
+                let new_chat = dumps(&json!({"chat": {"title": title, "models": [model], "messages": [],
+                    "history": {"currentId": null, "messages": {}}, "tags": [], "timestamp": timestamp}}));
+                let ex = host.exchange("POST", "/api/v1/chats/new", headers, Some(&new_chat), remaining.min(10.0)).await?;
+                let new_id = if ex.status == 200 {
+                    match loads_bytes(&ex.payload) {
+                        Ok(v) if is_dict(&v) => get(&v, "id").clone(),
+                        _ => Value::Null,
+                    }
+                } else {
+                    Value::Null
+                };
+                let Some(new_id) = new_id.as_str().filter(|i| !i.is_empty()).map(str::to_string) else {
+                    return Ok(Exchanged { status: 409, headers: Headers::new(), payload: dumps(&json!({"detail": fc::skill_unavailable(&initial_contract_value)})) });
+                };
+                if turn_cancelled || turn.as_ref().is_some_and(|t| t.truthy("cancelled")) {
+                    return Ok(Exchanged { status: 409, headers: Headers::new(), payload: dumps(&json!({"detail": fc::skill_unavailable(&initial_contract_value)})) });
+                }
+                if let Some(t) = &turn {
+                    t.set("chat_id", json!(new_id));
+                }
+                let mut with_chat = body_value.as_object().cloned().unwrap_or_default();
+                with_chat.insert("chat_id".into(), json!(new_id));
+                dispatch_raw = dumps(&Value::Object(with_chat));
+            }
+            let deadline = match &turn {
+                Some(t) => t.deadline().ok_or_else(|| Fail::new("KeyError", "'deadline'"))?,
+                None => return Err(Fail::new("KeyError", "'deadline'")),
+            };
+            let remaining = deadline - monotonic();
+            if remaining <= 0.0 || turn.as_ref().is_some_and(|t| t.truthy("cancelled")) {
+                return Ok(Exchanged { status: 408, headers: Headers::new(), payload: dumps(&json!({"detail": "Questa richiesta è scaduta o annullata."})) });
+            }
+            if !trace.validation_run() {
+                pin_chat_model(host, &dispatch_raw);
+            }
+            return host.exchange("POST", path, headers, Some(&dispatch_raw), remaining).await;
+        }
+        host.exchange("POST", path, headers, Some(&raw), COMPLETION_TIMEOUT).await
+    };
+    let (result, _owned) = single_forward(host, &raw, sender, Some(headers), true, Some(trace.clone())).await?;
+    host.record(&step_line(0, "accettato"));
+    writer.write(&super::http::forward_response(result.status, &result.headers, &result.payload, None)?).await
+}
+
+/// `handle_completion`: fail closed before file/context tools, residency or provider dispatch.
+pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>) -> Res<()> {
+    let (_, _, requested) = ids_of(&raw);
+    if let Some(requested) = &requested {
+        if get(requested, "model").as_str() == Some(super::services::heavy_model_name()) {
+            let host2 = host.clone();
+            let installed = tokio::task::spawn_blocking(move || host2.services.heavy.installed()).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
+            if installed != json!(true) {
+                return refuse(writer, 409, "Arc Heavy non disponibile. Apri Arc Heavy nell\u{2019}area modelli per scaricarlo; Light e Medium restano utilizzabili.").await;
+            }
+        }
+    }
+    let runner = &host.services.verification;
+    if runner.unsafe_backend() && !runner.backend_stop().await {
+        return refuse(writer, 409, "Arresto della verifica non confermato. Riprova tra poco.").await;
+    }
+    if runner.busy() {
+        let mut stopped = runner.stop("user_activity").await;
+        if !runner.wait_task(12.0).await {
+            stopped = false;
+        }
+        if !stopped || runner.unsafe_backend() {
+            return refuse(writer, 409, "La verifica sta ancora arrestando il proprio lavoro. Riprova tra poco.").await;
+        }
+    }
+    let trace = host.new_trace(requested.as_ref());
+    {
+        let host2 = host.clone();
+        let trace2 = trace.clone();
+        tokio::task::spawn_local(async move {
+            let model = trace2.model();
+            let host3 = host2.clone();
+            if let Ok(mut data) = tokio::task::spawn_blocking(move || host3.services.sampler.sample(&model)).await {
+                if let Value::Object(m) = &mut data {
+                    m.shift_remove("event");
+                }
+                let fields: Vec<(&str, Value)> = data.as_object().map(|m| m.iter().map(|(k, v)| (k.as_str(), v.clone())).collect()).unwrap_or_default();
+                trace2.emit("sample", &fields);
+            }
+        });
+    }
+    match complete_traced(host, writer, path, headers, raw, &trace).await {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let timeout = error.kind == "TimeoutError";
+            trace.emit("error", &[("error", json!(if timeout { "timeout" } else { "upstream" }))]);
+            trace.finish(if timeout { "timed_out" } else { "failed" });
+            Err(error)
+        }
+    }
+}
+
+/// `lock` re-exported for the tests.
+pub fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    lock(m)
+}
+
+/// `view` re-exported for the tests.
+pub use view::visible as _visible;
