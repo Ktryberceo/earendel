@@ -91,6 +91,10 @@ impl Decimal {
         matches!(self.kind, Kind::NaN | Kind::SNaN)
     }
 
+    pub fn is_snan(&self) -> bool {
+        self.kind == Kind::SNaN
+    }
+
     pub fn is_zero(&self) -> bool {
         self.is_finite() && self.coef.is_zero()
     }
@@ -222,12 +226,6 @@ impl Decimal {
             self.exp = exp;
         }
         Ok(self)
-    }
-
-    fn copy_abs(&self) -> Decimal {
-        let mut d = self.clone();
-        d.neg = false;
-        d
     }
 
     pub fn neg(&self) -> Result<Decimal, DecError> {
@@ -402,7 +400,7 @@ impl Decimal {
         if self.coef.is_zero() {
             return Ok(Decimal::finite(neg, BigUint::zero(), 0));
         }
-        if self.coef.is_one() && self.exp <= 0 {
+        if self.exp <= 0 && !self.neg && self.coef == pow10((-self.exp) as u64) {
             // `self == 1` (1, 1.0, 1.00 …): Python builds 1 followed by -exp zeros.
             let mut exp = self.exp * n as i64;
             if exp < 1 - PREC as i64 {
