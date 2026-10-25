@@ -37,6 +37,9 @@ pub struct LeaseSockets {
     /// `self._endpoint`: `('127.0.0.1' | '::1', port)`.
     endpoint: (String, u16),
     revoked: AtomicBool,
+    /// Review M2 (D10, Rust only): the port held on the wildcards and every other local address
+    /// ([`crate::sessions::address_guards`]); closed with the listener and the guard.
+    address_guards: Mutex<Vec<Socket>>,
 }
 
 impl LeaseSockets {
@@ -52,18 +55,21 @@ impl LeaseSockets {
         guard.bind(&other_address.into())?;
         listener.listen(8)?;
         guard.listen(8)?;
+        let address_guards = crate::sessions::address_guards(port)?;
         Ok(LeaseSockets {
             token: uuid4_hex(),
             listener: Mutex::new(Some(listener)),
             guard: Mutex::new(Some(guard)),
             endpoint: (if ipv6 { "::1" } else { "127.0.0.1" }.to_owned(), port),
             revoked: AtomicBool::new(false),
+            address_guards: Mutex::new(address_guards),
         })
     }
 
     fn close_sockets(&self) {
         self.listener.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.guard.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.address_guards.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     fn fd(slot: &Mutex<Option<Socket>>) -> i32 {
@@ -258,5 +264,55 @@ impl Workspace {
     /// `self._probe_cache.clear()`
     pub fn clear_probe_cache(&self) {
         self.shared().probe_cache.clear();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// For crate::sessions (preview and owned API, S4)
+
+impl LoopbackLease {
+    /// `lease._workspace is ws`
+    pub(crate) fn belongs_to(&self, shared: &Arc<Mutex<Shared>>) -> bool {
+        std::ptr::eq(self.shared.as_ptr(), Arc::as_ptr(shared))
+    }
+
+    /// `ws._loopback_leases.get(token) is lease`
+    pub(crate) fn is_sockets(&self, sockets: &Arc<LeaseSockets>) -> bool {
+        Arc::ptr_eq(&self.inner, sockets)
+    }
+
+    /// `(st_dev, st_ino)` of the listener and the guard (`os.fstat`), while both are open.
+    pub(crate) fn descriptor_ids(&self) -> Option<[(u64, u64); 2]> {
+        let id = |slot: &Mutex<Option<Socket>>| -> Option<(u64, u64)> {
+            let held = slot.lock().unwrap_or_else(|e| e.into_inner());
+            let info = rustix::fs::fstat(held.as_ref()?).ok()?;
+            Some((info.st_dev as u64, info.st_ino))
+        };
+        Some([id(&self.inner.listener)?, id(&self.inner.guard)?])
+    }
+
+    /// `lease._revoked = True; lease.listener.close(); lease._guard.close()`
+    pub(crate) fn retire(&self) {
+        self.inner.revoked.store(true, Ordering::SeqCst);
+        self.inner.close_sockets();
+    }
+
+    /// `lease.listener.close()` alone, without revoking (Python callers may close the socket
+    /// directly; the capability must then be refused). The M2 guards go with the last socket.
+    pub fn close_listener(&self) {
+        self.inner.listener.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.drop_guards_when_closed();
+    }
+
+    /// `lease._guard.close()` alone, without revoking.
+    pub fn close_guard(&self) {
+        self.inner.guard.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.drop_guards_when_closed();
+    }
+
+    fn drop_guards_when_closed(&self) {
+        if self.fileno() < 0 && self.guard_fileno() < 0 {
+            self.inner.address_guards.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
     }
 }

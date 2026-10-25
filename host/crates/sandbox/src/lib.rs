@@ -36,6 +36,7 @@ pub mod policy;
 pub mod ports;
 pub mod probe;
 pub mod runs;
+pub mod sessions;
 pub mod staging;
 pub mod sweep;
 pub mod workspace;

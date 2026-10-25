@@ -19,3 +19,5 @@ libc.workspace = true
 tokio = { version = "=1.54.1", features = ["rt", "time", "net", "io-util", "sync", "macros", "process", "fs"] }
 # chat_commands: no-follow dir-fd reads of out/ (libc above: CPython's monotonic clock).
 rustix.workspace = true
+# developer_preview, developer_api: explicit socket options (no SO_REUSEADDR surprises), SO_NOSIGPIPE.
+socket2.workspace = true

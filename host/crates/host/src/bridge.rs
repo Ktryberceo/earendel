@@ -14,6 +14,7 @@ pub fn call(module: &str, function: &str, p: &Value, state: &Value) -> Option<Re
         "literal_input" => crate::literal_input::bridge(function, p, state),
         "resident_model" => crate::resident_model::bridge(function, p, state),
         "runtime_diagnostics" => crate::runtime_diagnostics::bridge(function, p, state),
+        "developer_preview" => crate::developer_preview::bridge(function, p, state),
         _ => return None,
     })
 }

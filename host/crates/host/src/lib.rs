@@ -4,6 +4,8 @@ pub mod bridge;
 pub mod chat_agent;
 pub mod chat_commands;
 pub mod chat_context;
+pub mod developer_api;
+pub mod developer_preview;
 pub mod developer_projects;
 pub mod developer_settings;
 pub mod heavy_model;
