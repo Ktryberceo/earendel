@@ -84,4 +84,7 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 ## Measured numbers
 
 - Tooling pitfall: the Write tool turns `\\uXXXX` text into the character; write non-ASCII literally.
+- `developer_intent`: 377 tests in 14 unchanged test modules pass against Rust (13 min);
+  differential `tests/rust_port/intent_diff.py` 28,369 texts × 10 variants = 283,690 cases, 0 differences.
+- Test map: 1,260 tests — pure 521, boundary 160, white-box 579 (`docs/rust-migration/TEST-CLASSES.md`).
 - Regex differential: 189 patterns × 28,369 texts, 0 differences, 43 s (release bridge).
