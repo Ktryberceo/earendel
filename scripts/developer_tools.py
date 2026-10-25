@@ -175,6 +175,17 @@ ACCEPTANCE_NOTE = ('The host ran your program the way the user will run it. A mi
 REAL_INPUT_REQUIRED_NOTE = ('Before finish, run the current program on at least one of the person\'s files in '
                             'build/in/ with run_command, the way they will run it (the file as an argument, or '
                             'its content as stdin), and check its output against the request.')
+# A continued turn (0.2.18 native round): the program's earlier output on the person's file, and what
+# an edit changed in it. A correction must not lose lines the person did not ask to change.
+PREVIOUS_OUTPUT_CHARS = 8000
+CHANGE_LINES = 15
+CHANGE_WORDS = 40
+OUTPUT_CHANGED_NOTE = ('Compared with what the program printed on the person\'s file before this turn: the words '
+                       'and values in "gone" no longer appear anywhere in its output, those in "new" did not '
+                       'appear before (removed/added are whole lines). A new layout may rewrite every line, '
+                       'but content the person did not ask to drop must still be shown, with the same meaning '
+                       'and under the same label. Check each gone and new value against their reply; fix the '
+                       'program, or call finish again if every one of them is what they asked for.')
 REAL_INPUT_NOTE = ('The host ran your program on the person\'s own file, as you last ran it. It must work on that '
                    'file as it is and print its result: fix how the program reads it. The file stays in '
                    'build/in/ for run_command.')
@@ -617,6 +628,9 @@ class ToolLoopJob(DeveloperJob):
         self.memory_text = None     # the project's ARC.md as this continued turn found it (M1.16)
         self._memory_note = self._finish_summary = None  # from Arc's last finish call
         self._input_output = None   # first lines the host's own run on the person's file printed
+        self._change_refusals = 0
+        self._previous_output = None  # a continued turn: what the program printed on the file before any edit
+        self._change_shown = []       # earlier lines lost at finish, already shown to the actor (at most twice)
 
     # The person's files (M1.13) -------------------------------------------
 
@@ -714,6 +728,53 @@ class ToolLoopJob(DeveloperJob):
                 'into the program.\n'
                 + '\n'.join(rows) + '\n</person_files>')
 
+    async def capture_previous_output(self):
+        """A continued turn: before any edit, the host runs the command recorded in the project's memory on
+        the person's file, so Arc sees what the program printed before and the host can show what an
+        edit changed (0.2.18 native round: a correction fixed the counts and broke two right lines)."""
+        import developer_memory
+        if not self.contract.get('continues') or not self.copied_inputs() or not self.memory_text:
+            return
+        recorded = developer_memory.parse(self.memory_text).get('run')
+        try:
+            argv = shlex.split(recorded or '')
+        except ValueError:
+            return
+        if not argv or not any(item['path'] in arg for item in self.copied_inputs() for arg in argv[1:]):
+            return
+        result = await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=min(60, self.remaining()))
+        printed = str(result.get('stdout') or '')
+        ok = bool(result.get('ok') and printed.strip())
+        self.history.append({'phase': 'previous_output', 'ok': ok, 'program': argv[0],
+                             'exit_code': result.get('exit_code')})
+        if ok:
+            self._previous_output = printed[:PREVIOUS_OUTPUT_CHARS]
+            self.note_input_run(argv, None)
+
+    def output_change(self, printed):
+        """Lines of the earlier output that are gone, and new lines, ignoring order and blank lines."""
+        if self._previous_output is None:
+            return None
+        before = [line.strip() for line in self._previous_output.splitlines() if line.strip()]
+        after = [line.strip() for line in str(printed or '').splitlines() if line.strip()]
+        removed, added = list(before), []
+        for line in after:
+            if line in removed:
+                removed.remove(line)
+            else:
+                added.append(line)
+        # Words and values, in their first order: a requested change of format rewrites every line, so
+        # lines alone cannot tell a new layout from lost content (0.2.19: the confirmed names vanished).
+        def words(text):
+            seen = {}
+            for word in re.findall(r"[^\W_]+", str(text or '')):
+                seen.setdefault(word.lower(), word)
+            return seen
+        earlier, now = words(self._previous_output), words(printed)
+        return {'removed': removed[:CHANGE_LINES], 'added': added[:CHANGE_LINES],
+                'gone': [word for key, word in earlier.items() if key not in now][:CHANGE_WORDS],
+                'new': [word for key, word in now.items() if key not in earlier][:CHANGE_WORDS]}
+
     async def run_after_edit(self):
         """After an edit the host runs the program again, as last run on the person's file (or as the
         actor last ran it), and returns the result with the edit: 15 % of turns did only this (M1.15)."""
@@ -734,6 +795,9 @@ class ToolLoopJob(DeveloperJob):
             shown['stdout'] = _excerpt(str(result['stdout']).replace(root, ''), 1536)
         if result.get('stderr'):
             shown['stderr'] = _failure_focus(str(result['stderr']).replace(root, ''))[-1200:]
+        change = self.output_change(result.get('stdout')) if result.get('ok') else None
+        if change and any(change.values()):
+            shown['compared_to_before'] = change
         return shown
 
     def note_input_run(self, argv, stdin):
@@ -787,6 +851,15 @@ class ToolLoopJob(DeveloperJob):
         if reason is None:
             from developer_memory import first_lines
             self._input_output = first_lines(result.get('stdout'))
+            change = self.output_change(result.get('stdout'))
+            if change and change['gone'] and change['gone'] != self._change_shown \
+                    and self._change_refusals < 2:
+                self._change_shown, self._change_refusals = change['gone'], self._change_refusals + 1
+                self.history.append({'step': turn, 'phase': 'output_changed', 'removed': len(change['removed']),
+                                     'added': len(change['added']), 'gone': len(change['gone']),
+                                     'new': len(change['new'])})
+                return {'ok': False, 'verified': False, 'stage': 'output_changed', **change,
+                        'note': OUTPUT_CHANGED_NOTE}
             return None
         root = str(self.workspace.root).rstrip('/') + '/'
         refusal = {'ok': False, 'verified': False, 'stage': 'real_input', 'reason': reason,
@@ -882,6 +955,10 @@ class ToolLoopJob(DeveloperJob):
                          'files, then reproduce what they report by running the program (on their file when '
                          'attached) and see it fail; then change only what causes it and run it again. Keep what '
                          'already works; do not rewrite the program from scratch.</follow_up>')
+            if self._previous_output is not None:
+                parts.append('<previous_output note="What the program printed on the person\'s file before this '
+                             'turn, run by the host. Every line the person did not ask to change must stay as it '
+                             'is.">\n' + _excerpt(self._previous_output, 1536) + '\n</previous_output>')
         if self.script_only():
             parts.append('<verification>This is a command-line program: do not write unit tests. Verify it by '
                          'running it with run_command the way the person will, on every example the request '
@@ -1631,6 +1708,7 @@ class ToolLoopJob(DeveloperJob):
             self.seed_data_helper()
             self.load_memory()
             self.load_preferences()
+            await self.capture_previous_output()
             if self.brief_first and self.brief is None:
                 stopped = await self.make_brief()
                 if stopped is not None:

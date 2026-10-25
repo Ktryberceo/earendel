@@ -179,6 +179,8 @@ palestra si è interrotta a luglio, ma il programma la dà attiva. Anche il tota
 | Lines of code (Rust, folder path named) | 0.2.17 | refused with the project help (path rule) → fixed in 0.2.18 |
 | Same, reworded | 0.2.18 | delivered in 7 min, correct (JS 2, Python 5, Rust 4) |
 | Its correction after a full restart | 0.2.18 | same project, 5 min, correct (files per language, `node_modules`/`target`/`.git` skipped) |
+| Wedding guests again (same wording) | 0.2.18 | delivered in 20 min, same output as 0.2.15 (names, no counts) |
+| Its correction (same wording) | 0.2.18 | same project, 20 min, counts and total right (4/5/5/5/2, 21); **regressed**: "non risposto" now lists people who said no, confirmed names dropped; review passed it |
 
 0.2.18: `output/dist-0.2.18/Earendel-0.2.18.zip`, SHA-256
 `5a1327089dbc1837ba2805a05b35d88ab9112f89ffc5399edf46443f8319f0d0`, notarized, copied to Downloads.

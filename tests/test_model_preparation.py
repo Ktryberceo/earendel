@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import socket
 from pathlib import Path
 import sys
 import tempfile
@@ -74,9 +75,67 @@ class PreparationTests(unittest.TestCase):
         self.assertIn(prep.MEDIUM, [c.args[0] for c in pull.call_args_list])
         warm.assert_called_once_with(prep.LIGHT)
 
-    def test_missing_light_is_a_failure(self):
-        with self.assertRaisesRegex(RuntimeError, 'non risulta pronto'):
-            self.run_preparation(True, [prep.MEDIUM])
+    def fake_ollama(self, generate, loaded):
+        """Ollama as startup meets it: /api/generate answers the preload, /api/ps is chunked."""
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+            def log_message(self, *args): pass
+            def reply(self, status, body):
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Transfer-Encoding', 'chunked')
+                self.end_headers()
+                self.wfile.write(b'%x\r\n%s\r\n0\r\n\r\n' % (len(data), data))
+            def do_GET(self):
+                self.reply(200, {'models': [{'name': name, 'size': 1} for name in loaded]})
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                self.reply(*generate(body))
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True); worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f'http://127.0.0.1:{server.server_port}'
+
+    def prepare_against(self, url):
+        output = io.StringIO()
+        with patch.object(resident, 'OLLAMA_URL', url), patch.object(prep, 'pull'), \
+             patch.object(prep, 'replace_installed_heavy'), \
+             patch.object(resident, 'dual_residency', return_value=False), \
+             contextlib.redirect_stdout(output):
+            prep.prepare()
+        return [json.loads(line.removeprefix('EARENDEL_MODEL ')) for line in output.getvalue().splitlines()]
+
+    def test_light_evicted_by_another_client_after_loading_is_ready(self):
+        # 2026-10-24 21:35:17: Light's preload answered 200, then a bench's queued Heavy request
+        # (num_ctx 65536) evicted it 50 ms before startup read /api/ps.
+        url = self.fake_ollama(lambda body: (200, {'model': body['model'], 'done': True, 'done_reason': 'load'}),
+                               [prep.HEAVY])
+        events = self.prepare_against(url)
+        self.assertEqual(events[-1]['phase'], 'ready')
+        self.assertIn('Arc Light pronto', events[-1]['message'])
+        self.assertIn('Arc Heavy', events[-1]['detail'])
+        self.assertIn('ricaricato', events[-1]['detail'])
+
+    def test_light_load_error_is_a_failure_with_ollamas_reason(self):
+        url = self.fake_ollama(lambda body: (500, {'error': 'llama runner process has terminated: exit status 2'}),
+                               [])
+        with self.assertRaisesRegex(RuntimeError, 'non si è caricato.*exit status 2'):
+            self.prepare_against(url)
+
+    def test_missing_light_model_is_a_failure(self):
+        url = self.fake_ollama(lambda body: (404, {'error': f"model '{body['model']}' not found"}), [])
+        with self.assertRaisesRegex(RuntimeError, 'non si è caricato.*not found'):
+            self.prepare_against(url)
+
+    def test_unreachable_ollama_is_a_failure(self):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            closed = f'http://127.0.0.1:{probe.getsockname()[1]}'
+        with self.assertRaisesRegex(RuntimeError, 'non si è caricato'):
+            self.prepare_against(closed)
 
     def test_heavy_download_never_preloads(self):
         with patch.object(sys, 'argv', ['prepare_models.py', 'heavy']), \

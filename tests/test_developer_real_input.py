@@ -285,6 +285,92 @@ class FollowUpKeepsThePersonsFile(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fresh.copied_inputs(), [])
 
 
+class ACorrectionKeepsWhatWasRight(unittest.IsolatedAsyncioTestCase):
+    """0.2.18 native round, 2026-10-24: the guest-list correction fixed the counts but its rewrite
+    called people who said no "non risposto" and dropped the confirmed names; the review passed it.
+    The host has the program's earlier output on the person's file: it shows what changed."""
+
+    BEFORE = 'Tavolo 1: Confermati: Giulia, Paolo\nNon risposto: Martina\nBambini: 4\n'
+    AFTER = 'Tavolo 1: 2 confermati\nNon risposto: Marco, Martina\nBambini: 4\n'
+
+    async def test_the_earlier_output_is_shown_and_lost_lines_are_flagged_once(self):
+        import developer_memory
+
+        class Project(FileWorkspace):
+            memory = developer_memory.render({'run': 'python3 main.py build/in/invitati.csv',
+                                              'output': 'Tavolo 1: Confermati: Giulia, Paolo'})
+
+            def read_memory(self):
+                return self.memory
+
+            def write_memory(self, text):
+                self.memory = text
+
+            async def run_command(self, argv, cancel_event=None, timeout=120, stdin=None, **kwargs):
+                self.ran.append((list(argv), stdin))
+                new = 'v2' in self.files.get('main.py', '')
+                return {'ok': True, 'exit_code': 0, 'stdout': owner.AFTER if new else owner.BEFORE, 'stderr': ''}
+        owner = self
+        workspace = Project()
+        workspace.files['main.py'] = 'print("v1")\n'
+        chat = Scripted([
+            turn(call('apply_edit', path='main.py', old='v1', new='v2')),
+            turn(call('finish', summary='Fatto.')),
+            turn(call('finish', summary='Fatto, le righe tolte erano volute.'))] + [turn()] * 3)
+
+        async def reviewer(model, messages, timeout):
+            return verdict(), {}
+        job = ToolLoopJob(workspace, contract(runtime='python', continues=True,
+                                              request='Voglio il numero dei confermati per tavolo.'),
+                          'm', chat=chat, reviewer=reviewer)
+        job.add_inputs([('invitati.csv', b'Nome,Tavolo,Risposta\nGiulia,1,si\n')])
+        result = await job.run()
+        # Before any change the host ran the earlier command, and Arc reads its output first.
+        self.assertEqual(workspace.ran[0][0], ['python3', 'main.py', 'build/in/invitati.csv'])
+        self.assertIn('Non risposto: Martina', chat.seen[0][1]['content'])
+        # Each edit's rerun says which earlier lines are gone and which are new.
+        change = tool_results(chat.seen[1])[-1]['program_after_edit']['compared_to_before']
+        self.assertIn('Non risposto: Martina', change['removed'])
+        self.assertIn('Non risposto: Marco, Martina', change['added'])
+        self.assertNotIn('Bambini: 4', change['removed'] + change['added'])
+        # The first finish is refused once with the lost lines; the same finish again is accepted.
+        refused = tool_results(chat.seen[2])[-1]
+        self.assertEqual(refused['stage'], 'output_changed')
+        self.assertIn('Tavolo 1: Confermati: Giulia, Paolo', refused['removed'])
+        self.assertTrue(result['ok'], result.get('reason'))
+
+    def test_a_reformat_that_loses_values_is_seen_word_by_word(self):
+        # 0.2.19 native round, 2026-10-25: the person asked for "Tavolo 1: 4 confermati" with the names
+        # below. Every earlier line changed format, so lines alone said "all removed, as asked"; Arc
+        # finished again and the confirmed names were gone, replaced by the people who said no.
+        before = ('Tavolo 1: Confermati: 4 (Giulia Bianchi, Paolo Colombo); Non risposto: 0 (-)\n'
+                  'Tavolo 5: Confermati: 2 (Sara Romano, Pietro Longo); Non risposto: 1 (Martina Costa)\n'
+                  'Bambini: 4\n')
+        after = ('Tavolo 1: 4 confermati\n  - Federico Giordano\n'
+                 'Tavolo 5: 2 confermati\n  - Andrea Bruno\n  - Martina Costa\n'
+                 'Totale confermati: 6\nBambini: 4\n')
+        job = ToolLoopJob(FileWorkspace(), contract(runtime='python', continues=True), 'm', chat=Scripted([]))
+        job._previous_output = before
+        change = job.output_change(after)
+        self.assertEqual(change['gone'][:4], ['Giulia', 'Bianchi', 'Paolo', 'Colombo'])
+        self.assertIn('risposto', change['gone'])
+        self.assertNotIn('Martina', change['gone'])              # still printed
+        self.assertNotIn('confermati', change['gone'])           # same word, other case
+        self.assertIn('Federico', change['new'])
+        self.assertIn('Totale', change['new'])
+        self.assertEqual(job.output_change(before), {'removed': [], 'added': [], 'gone': [], 'new': []})
+
+    async def test_a_new_project_has_no_earlier_output(self):
+        workspace = FileWorkspace()
+        chat = Scripted([turn(call('write_file', path='main.py', content='print(1)\n')),
+                         turn(call('run_command', command='python3 main.py build/in/incassi.csv')),
+                         turn(call('apply_edit', path='main.py', old='print(1)', new='print(2)'))] + [turn()] * 3)
+        job = ToolLoopJob(workspace, contract(runtime='python'), 'm', chat=chat, reviewer=None)
+        job.add_inputs([('incassi.csv', EXPORT.encode())])
+        await job.run()
+        self.assertNotIn('compared_to_before', tool_results(chat.seen[3])[-1]['program_after_edit'])
+
+
 class BriefDescribesFilesByMeaning(unittest.TestCase):
     def test_rule_in_the_instruction(self):
         prompt = brief_mod.BRIEF_INSTRUCTION

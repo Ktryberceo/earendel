@@ -39,6 +39,7 @@ from reasoning import (
     FAILED,
     apply_request,
     attach_decision,
+    extend,
     progress_of,
     resolution,
 )
@@ -120,6 +121,12 @@ def trace_finish(turn):
 
 
 def visible(text):
+    shown, closed = shown_text(text)
+    return re.sub(r"\s+", " ", shown).strip(), closed
+
+
+def shown_text(text):
+    """The visible part of a streamed reply with its line breaks; reasoning blocks removed."""
     if not isinstance(text, str) or not text:
         return "", False
     work = re.sub(r"<think>.*?</think>", " ", text, flags=re.I | re.S)
@@ -132,10 +139,20 @@ def visible(text):
             work = work[:index]
             lowered = work.lower()
             closed = True
-    return re.sub(r"\s+", " ", work).strip(), closed
+    return work.strip(), closed
 
 
 def prose_of(message):
+    prose, closed, _shown = _visible_of(message)
+    return prose, closed
+
+
+def shown_of(message):
+    """What the person sees of the reply, formatting kept, to publish when it must be cut."""
+    return _visible_of(message)[2]
+
+
+def _visible_of(message):
     chunks = []
     content = message.get("content")
     if isinstance(content, str):
@@ -146,15 +163,15 @@ def prose_of(message):
         for part in item.get("content") or []:
             if isinstance(part, dict) and part.get("type") in ("output_text", "text"):
                 chunks.append(part.get("text") or "")
-    best = ""
+    best = shown = ""
     closed = False
     for chunk in chunks:
         prose, inside = visible(chunk)
         if inside:
             closed = True
         if len(prose) > len(best):
-            best = prose
-    return best, closed
+            best, shown = prose, shown_text(chunk)[0]
+    return best, closed, shown
 
 
 def tool_state(message):
@@ -602,7 +619,7 @@ async def apply_decision(turn, headers, chat_id, message_id, message, decided):
             turn["cancelled"] = True
     turn["outcome"] = outcome
     turn["phase"] = outcome or turn.get("phase") or ""
-    turn["notice"] = "" if outcome == "risposta" else text
+    turn["notice"] = "" if outcome == "risposta" else decided.get("notice") or text
     turn["settled"] = True
     remember(turn)
     return outcome == decided.get("outcome")
@@ -645,13 +662,13 @@ async def file_attempt_finished(chat_id, headers, turn):
 
 async def wait_message(chat_id, message_id, headers, previous, turn):
     saw_change = previous is None
-    deadline = turn.get("deadline")
-    if deadline is None:
-        deadline = time.monotonic() + STEP_WAIT
+    fallback = time.monotonic() + STEP_WAIT
     pause = POLL_FIRST
-    while time.monotonic() < deadline:
+    while True:
         if turn.get("cancelled"):
             return None
+        # Read once more after the limit: the reply is judged on what streamed until then.
+        late = time.monotonic() >= turn.get("deadline", fallback)
         message = await fetch_message(chat_id, message_id, headers)
         if message:
             if message.get("error"):
@@ -659,6 +676,11 @@ async def wait_message(chat_id, message_id, headers, previous, turn):
                 return message
             prose, _closed = prose_of(message)
             view = note_phase(turn, message, prose)
+            turn["shown"] = shown_of(message)
+            if thought_only(message, prose):
+                turn["thought_seen"] = True
+            extend(turn, prose, time.monotonic())
+            late = late and time.monotonic() >= turn.get("deadline", fallback)
             if turn.get('file_contract') and message.get('done') is True and not view['pending']:
                 if await file_attempt_finished(chat_id, headers, turn):
                     # Fetch after the task-status observation: the earlier read
@@ -678,9 +700,10 @@ async def wait_message(chat_id, message_id, headers, previous, turn):
             if saw_change and message.get("done") is True and decided and decided.get("accept"):
                 message["_earendel"] = decided
                 return message
-        await asyncio.sleep(pause)
+        if late:
+            return None
+        await asyncio.sleep(max(0, min(pause, turn.get("deadline", fallback) - time.monotonic())))
         pause = min(POLL_MAX, pause * 1.5)
-    return None
 
 
 def step_line(chat_id, model, step, view, action, message_id="", started=None, images=0, image_bytes=0):
@@ -944,7 +967,8 @@ async def recall(body, headers, chat_id, message_id, model, turn):
             turn["outcome"] = turn.get("outcome") or "fallita"
             turn["phase"] = turn.get("phase") or "fallita"
             if not turn.get("notice"):
-                turn["notice"] = resolution(turn, "", False, time.monotonic()).get("text") or ""
+                decided = resolution(turn, "", False, time.monotonic())
+                turn["notice"] = decided.get("notice") or decided.get("text") or ""
             remember(turn)
             await stop_provider(turn)
 

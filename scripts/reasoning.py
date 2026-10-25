@@ -27,6 +27,14 @@ LIMIT_S = {
     TOOL: 90,
     DEVELOPER: DEVELOPER_LIMIT_S,
 }
+# A plain chat reply streams to the person, so its limit counts silence, not length: each
+# time the visible answer grows it gets its limit again, up to a ceiling that a long answer
+# fits at the slowest measured chat speed (Medium ≈ 8 tokens/s, LEARNINGS 2026-10-16).
+# Reasoning with nothing visible keeps the plain limit (2026-10-24: 7,458 tokens, no answer).
+STREAMING = (EXTRACTION, ANALYSIS)
+ANSWER_TOKENS = 4800
+SLOWEST_TOKENS_PER_S = 8
+CEILING_S = ANSWER_TOKENS / SLOWEST_TOKENS_PER_S
 
 THINK = {
     EXTRACTION: False,
@@ -37,6 +45,10 @@ THINK = {
 }
 
 EXPIRED = "Questa richiesta è scaduta. Non uso una risposta parziale."
+INCOMPLETE = "Risposta incompleta: il tempo è finito dopo {seconds} s, prima della fine. Il testo sopra non è completo."
+THOUGHT_EXPIRED = ("Questa richiesta è scaduta dopo {seconds} s: Arc stava ancora ragionando e non aveva scritto "
+                   "una risposta. Non uso un ragionamento interrotto come risposta. Prova con una domanda più "
+                   "circoscritta; se ti serve un programma, usa Progetto.")
 CANCELLED = "Richiesta annullata."
 UNVERIFIED = "Non ho un calcolo verificato per questa richiesta. Non invento il numero."
 FAILED = "La richiesta non è riuscita."
@@ -276,6 +288,34 @@ def model_answer_passes(user_text, answer, has_files=False):
     return answer_matches(answer, decision.verified)
 
 
+def extend(turn, prose, now):
+    """A growing visible answer is progress: give it its limit again, up to the ceiling."""
+    if turn.get("kind") not in STREAMING or turn.get("file_contract"):
+        return
+    if len(prose or "") <= turn.get("shown_chars", 0):
+        return
+    turn["shown_chars"] = len(prose)
+    started = turn.get("started_at", now)
+    turn["deadline"] = min(started + CEILING_S, max(turn.get("deadline", now), now + LIMIT_S[turn["kind"]]))
+    turn["limit_s"] = turn["deadline"] - started
+
+
+def expired(turn, prose, now):
+    """What streamed stays, declared incomplete; reasoning alone is never shown as an answer."""
+    seconds = int(now - turn.get("started_at", now))
+    shown = (turn.get("shown") or prose or "").strip() if turn.get("kind") in STREAMING else ""
+    if shown:
+        if shown.count("```") % 2:
+            shown += "\n```"
+        notice = INCOMPLETE.format(seconds=seconds)
+        return {"outcome": "scaduta", "text": f"{shown}\n\n---\n\n{notice}", "notice": notice,
+                "accept": False, "wait": False, "replaced": True}
+    if turn.get("kind") in STREAMING and turn.get("thought_seen"):
+        text = THOUGHT_EXPIRED.format(seconds=seconds)
+        return {"outcome": "scaduta", "text": text, "accept": False, "wait": False, "replaced": True}
+    return {"outcome": "scaduta", "text": EXPIRED, "accept": False, "wait": False, "replaced": True}
+
+
 def resolution(turn, prose, finished, now):
     """What may be shown. A wrong number, a timeout, and a failure stay declared."""
     if turn.get("outcome") == "annullata" or (
@@ -285,17 +325,17 @@ def resolution(turn, prose, finished, now):
 
     kind = turn.get("kind")
     deadline = turn.get("deadline")
-    expired = deadline is not None and now >= deadline
+    late = deadline is not None and now >= deadline
     verified = turn.get("verified") or ""
 
     if kind == DEVELOPER:
-        if expired or turn.get('error'):
+        if late or turn.get('error'):
             return {'outcome': 'fallita', 'text': DEVELOPER_FAILURE, 'accept': False, 'wait': False, 'replaced': True}
         # Only the host developer job can publish a verified project receipt.
         return {'outcome': '', 'text': '', 'accept': False, 'wait': True, 'replaced': False}
 
     if kind == CALCULATION:
-        if not finished and not expired:
+        if not finished and not late:
             return {"outcome": "", "text": "", "accept": False, "wait": True, "replaced": False}
         if not verified:
             return {"outcome": "fallita", "text": UNVERIFIED, "accept": False, "wait": False, "replaced": True}
@@ -306,11 +346,11 @@ def resolution(turn, prose, finished, now):
         return {"outcome": "risposta", "text": verified, "accept": False, "wait": False, "replaced": True}
 
     if turn.get('file_contract'):
-        if expired or turn.get('error'):
+        if late or turn.get('error'):
             return {'outcome': 'fallita', 'text': FILE_FAILURE, 'accept': False, 'wait': False, 'replaced': True}
         return {'outcome': '', 'text': '', 'accept': False, 'wait': True, 'replaced': False}
-    if expired:
-        return {"outcome": "scaduta", "text": EXPIRED, "accept": False, "wait": False, "replaced": True}
+    if late:
+        return expired(turn, prose, now)
     if finished and prose:
         return {"outcome": "risposta", "text": prose, "accept": True, "wait": False, "replaced": False}
     if turn.get("error"):

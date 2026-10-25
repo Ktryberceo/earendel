@@ -9,6 +9,18 @@
   in the same closed box as before: no network, nothing outside the project readable, writes only
   in the project's `build/` folder, and no access to the clipboard, notifications or other apps.
 
+### Startup and long chat answers
+
+- Startup no longer stops with "Arc Light non risulta pronto" when another program using Ollama
+  takes the memory right after Light has loaded. Light counts as ready once it has loaded; the
+  setup text says which model Ollama holds now and that Light reloads on the first reply. A load
+  error, a missing model or an unreachable Ollama still stop startup, now with Ollama's own reason.
+- A chat answer that is still being written is no longer cut at a fixed 45 or 120 seconds: each
+  time the visible text grows it gets more time, up to 10 minutes.
+- When an answer does run out of time, the text written so far stays in the chat, followed by
+  "Risposta incompleta", instead of being replaced by "Questa richiesta è scaduta". When Arc was
+  still reasoning and had written nothing, the message says so and for how long.
+
 ### A correction reaches the program it is about (0.2.14)
 
 - When you correct a program Arc just delivered ("works, but the months are in English"), the

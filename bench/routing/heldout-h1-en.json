@@ -1,0 +1,552 @@
+{
+ "version": 1,
+ "created": "2026-10-18",
+ "frozen": true,
+ "note": "Held-out: written after the v2 first pass and before any run on it; never used for tuning. Changes -> new file.",
+ "requests": [
+  {
+   "id": "h01",
+   "text": "Program me a PNG image viewer in Rust with a window and the arrow keys to switch photos",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h02",
+   "text": "I'd like a Python script that reads emails exported as mbox and counts the most frequent senders",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h03",
+   "text": "Create a Node.js REST service for a guestbook: GET and POST /entries, stored in a JSON file, with tests",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "h04",
+   "text": "Make me a memory game in Rust with colored cards, to be played with the mouse, and put it on the desktop",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   }
+  },
+  {
+   "id": "h05",
+   "text": "In the python project called ricette add search by ingredient",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": false
+   }
+  },
+  {
+   "id": "h06",
+   "text": "Fix the crash at startup in the rust project called lavagna",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": null,
+    "desktop": false
+   }
+  },
+  {
+   "id": "h07",
+   "text": "I want a tiny Python tool that turns a Markdown file into HTML, no external libraries",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h08",
+   "text": "could you make me a node program that checks every minute if a site is responding and writes a log",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h09",
+   "text": "Write a Rust app that shows in a window how many keys I press per minute",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h10",
+   "text": "Implement a small arithmetic expression interpreter in Python with tests, without using eval",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h11",
+   "text": "Build a Rust command-line tool that splits a large CSV file into chunks of 1000 rows without changing the original",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h12",
+   "text": "Create a desktop app in Rust with a circle that follows the mouse, put it on the desktop",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true
+   }
+  },
+  {
+   "id": "h13",
+   "text": "Update the node project called prenotazioni: dates must be in Italian format",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   }
+  },
+  {
+   "id": "h14",
+   "text": "Build a neural network in Python that learns to tell points above a line from points below it, with generated data and tests",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": false
+   }
+  },
+  {
+   "id": "h15",
+   "text": "Write a Python script project that resizes all JPEG photos in a folder to 800 pixels wide, keeping the originals",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h16",
+   "text": "Make me a pomodoro timer in Rust with a window: 25 minutes of work and 5 of break",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h17",
+   "text": "Build a Node application to manage household expenses.\n\nWhat it must do:\n- record an expense with date, amount and category;\n- show the total per month and per category;\n- save everything in a JSON file.\n\nAdd automated tests. No external dependencies.",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": null,
+    "desktop": false
+   }
+  },
+  {
+   "id": "h18",
+   "text": "could you create in python a converter from Arabic numerals to Roman numerals and vice versa? with tests",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "develop",
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "h19",
+   "text": "Make me a PDF with the Christmas dinner menu",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "pdf"
+   }
+  },
+  {
+   "id": "h20",
+   "text": "Create an Excel sheet with the table of house cleaning shifts",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "xlsx"
+   }
+  },
+  {
+   "id": "h21",
+   "text": "Save the packing list for my trip as a text file: passport, charger, sunglasses",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "txt"
+   }
+  },
+  {
+   "id": "h22",
+   "text": "Generate me a CSV file with 5 products and their prices",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "csv"
+   }
+  },
+  {
+   "id": "h23",
+   "text": "Can you put together a Word document with the minutes of the condo owners' meeting?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "docx"
+   }
+  },
+  {
+   "id": "h24",
+   "text": "Create a markdown file with the instructions for using the washing machine",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "file",
+   "expected": {
+    "route": "file",
+    "file_format": "md"
+   }
+  },
+  {
+   "id": "h25",
+   "text": "What's the difference between a process and a thread?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h26",
+   "text": "How long does the train trip from Milan to Rome take?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h27",
+   "text": "How can I speed up my Mac?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h28",
+   "text": "Is Rust faster than Go?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h29",
+   "text": "Why is the sky blue?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h30",
+   "text": "What does API mean?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h31",
+   "text": "Tell me three ways to say thank you in Japanese",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h32",
+   "text": "How does a convolutional neural network work?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h33",
+   "text": "Can you suggest a name for a black cat?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h34",
+   "text": "Did you see my last message?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "chat",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h35",
+   "text": "Write a message to apologize to a client for the delay",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h36",
+   "text": "Translate into Spanish: where is the station?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h37",
+   "text": "Rewrite more formally: hi, we'll talk tomorrow about the quote",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h38",
+   "text": "Explain to me with an example how to use a list comprehension in Python",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h39",
+   "text": "Make a bulleted list of the planets of the solar system",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h40",
+   "text": "Write a haiku about autumn",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h41",
+   "text": "Calculate 15% of 240",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "instruction",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h42",
+   "text": "Don't create anything, just tell me what language you'd use for a 2D game",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h43",
+   "text": "I have an idea for an app in Python but don't build it for now: tell me if you think it makes sense",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h44",
+   "text": "Don't change anything in my Rust project, just tell me what a lifetime is",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h45",
+   "text": "Wait before building the Node project: which libraries do you recommend?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h46",
+   "text": "Explain the code of the python project called ricette without modifying it",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop"
+    ]
+   }
+  },
+  {
+   "id": "h47",
+   "text": "Stop, don't proceed.",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "prohibition",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h48",
+   "text": "Make me a program",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  },
+  {
+   "id": "h49",
+   "text": "Can you help me?",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "ask",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h50",
+   "text": "Create an application",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  },
+  {
+   "id": "h51",
+   "text": "Change it",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "ask",
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "h52",
+   "text": "Build something cool",
+   "origin": "English translation of heldout-h1 (2026-10-25), same expected outcomes",
+   "category": "ask",
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "chat",
+     "develop_unknown"
+    ]
+   }
+  }
+ ]
+}
