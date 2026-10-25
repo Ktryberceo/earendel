@@ -40,7 +40,7 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | hardening | D10: fix H1, M1, M2, L2, L4, L5 with real-sandbox regression tests | sandbox, data staging, acceptance L4, chat L2 |
 | preview | S4: developer_preview, developer_api on the in-process Rust Workspace | `host/src/developer_{preview,api}.rs` |
 | rea | REA lane: rea_contract (core), rea_adapter (host), rea_job (job) | `rea_*.rs` |
-| dataint | earendel-data implements the sandbox DataStore trait; earendel-migrate replaces host Python | `host/crates/data` |
+| dataint | done (`see log`): Rust store behind the Workspace; e2e 99 cases 0 differences | — |
 | transport | S3: `chat_turn`, `thinking_supported`, `_read_http_body`, plan-engine HTTP | `job/src/ollama.rs`, `core/src/ollama_stream.rs` |
 | review | S3: review v2 functions, brief, acceptance | `job/src/developer_{review_v2,brief,acceptance}.rs` |
 | tool-loop | S3: `DeveloperJob` base → `ToolLoopJob` (+ review mixin) → plan engine; replay differential | `job/src/developer_{jobs,tools}.rs`, `tests/rust_port/jobs/` |
@@ -150,6 +150,13 @@ Older plan (kept for reference):
    `developer_review`, `developer_variants`, `developer_skills`, `developer_memory`.
 
 ## Open problems
+
+- S4: the migration policy must allow exec/read of the exact `earendel-migrate` path next to the
+  host binary (measured: execvp EPERM today); parity runs used a copy of the app's Python home
+  with the runner in `bin/`.
+- `earendel-data` `test_trailing_sql_comments_preserve_complete_migration_and_reject_unfinished_statements`
+  failed once in a full run (load ≈ 180), passed alone and in 2 further full runs: suspected
+  timing-bound; investigate before it can arbitrate.
 
 - Remaining for S4 after the running agents: `developer_runtime` and `task_loop` (wait for the
   tool loop), the host binary, Swift launch-site changes (4 sites, analysis §3.1), bundle build.
