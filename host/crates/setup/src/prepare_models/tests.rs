@@ -1,0 +1,522 @@
+//! Same-named equivalents of `tests/test_model_preparation.py` and the `prepare_models` parts of
+//! `tests/test_heavy_discovery.py`: each Python `patch.object` becomes an override of the
+//! [`Prepare`] method it replaces; the fake Ollama servers are loopback servers.
+
+use super::*;
+use crate::testing::{respond, respond_chunked, respond_stream_head, FakeServer, TempDir};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::io::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+type Report = (String, String, String, Val);
+type PullFn = Box<dyn Fn(&str) -> PyResult<()>>;
+
+/// The module with its functions replaceable, as `patch.object` does.
+#[derive(Default)]
+struct Fake {
+    url: String,
+    config: Option<Config>,
+    installed: RefCell<VecDeque<PyResult<Models>>>,
+    installed_fixed: Option<Models>,
+    disk: Option<i128>,
+    pull_calls: RefCell<Vec<String>>,
+    pull_override: Option<PullFn>,
+    warm_calls: RefCell<Vec<String>>,
+    warm_errors: RefCell<VecDeque<Option<PyExc>>>,
+    warm_native: bool,
+    loaded: Option<Vec<Val>>,
+    dual: Option<bool>,
+    reports: RefCell<Vec<Report>>,
+    states: RefCell<Vec<(String, String)>>,
+    metadata: Option<Val>,
+    metadata_calls: RefCell<usize>,
+    lock: Arc<Mutex<bool>>,
+    sys: SetupSystem,
+    over: Overrides,
+}
+
+struct Held(Arc<Mutex<bool>>);
+impl Drop for Held {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap() = false;
+    }
+}
+
+fn models(pairs: &[(&str, &str)]) -> Models {
+    pairs.iter().map(|(k, v)| (Val::Str(k.to_string()), Val::Str(v.to_string()))).collect()
+}
+
+impl Fake {
+    fn new(url: &str) -> Fake {
+        let mut fake = Fake { url: url.into(), ..Default::default() };
+        fake.config = Some(fake.cfg());
+        fake
+    }
+
+    fn cfg(&self) -> Config {
+        let mut c = Config::from_env().unwrap();
+        c.ollama_url = self.url.clone();
+        c
+    }
+}
+
+impl Prepare for Fake {
+    fn config(&self) -> &Config {
+        self.config.as_ref().unwrap()
+    }
+
+    fn resident(&self) -> Resident<'_> {
+        Resident { cfg: self.cfg(), sys: &self.sys, over: &self.over }
+    }
+
+    fn report(&self, phase: &str, message: &str, detail: &str, percent: Val) {
+        self.reports.borrow_mut().push((phase.into(), message.into(), detail.into(), percent));
+    }
+
+    fn installed(&self) -> PyResult<Models> {
+        if let Some(m) = &self.installed_fixed {
+            return Ok(m.clone());
+        }
+        if let Some(next) = self.installed.borrow_mut().pop_front() {
+            return next;
+        }
+        Native { config: self.cfg(), sys: SetupSystem, over: Overrides::none() }.installed()
+    }
+
+    fn disk_free(&self, location: &std::path::Path) -> PyResult<i128> {
+        match self.disk {
+            Some(d) => Ok(d),
+            None => earendel_host::resident_model::io::disk_free(location).map(i128::from),
+        }
+    }
+
+    fn pull(&self, model: &str) -> PyResult<()> {
+        self.pull_calls.borrow_mut().push(model.into());
+        match &self.pull_override {
+            Some(f) => f(model),
+            None => default_pull(self, model),
+        }
+    }
+
+    fn warm(&self, model: &str) -> PyResult<()> {
+        self.warm_calls.borrow_mut().push(model.into());
+        if self.warm_native {
+            return self.resident().warm(model);
+        }
+        match self.warm_errors.borrow_mut().pop_front() {
+            Some(Some(e)) => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    fn loaded_names(&self) -> PyResult<Vec<Val>> {
+        match &self.loaded {
+            Some(l) => Ok(l.clone()),
+            None => Ok(self.resident().loaded_names()?.iter().map(earendel_host::resident_model::io::value_to_val).collect()),
+        }
+    }
+
+    fn dual_residency(&self) -> PyResult<bool> {
+        Ok(self.dual.unwrap_or(false))
+    }
+
+    fn ownership(&self) -> PyResult<Box<dyn std::any::Any>> {
+        let mut held = self.lock.lock().unwrap();
+        if *held {
+            return Err(PyExc::new("RuntimeError", heavy_model::BUSY));
+        }
+        *held = true;
+        Ok(Box::new(Held(self.lock.clone())))
+    }
+
+    fn write_state(&self, phase: &str, detail: &str, _percent: Val) -> PyResult<()> {
+        self.states.borrow_mut().push((phase.into(), detail.into()));
+        Ok(())
+    }
+
+    fn download_metadata(&self) -> PyResult<Val> {
+        *self.metadata_calls.borrow_mut() += 1;
+        self.metadata.clone().ok_or_else(|| PyExc::new("OSError", "no network in tests"))
+    }
+}
+
+/// A URL nothing listens on: any request through it fails (the tests' `urlopen` mock that must
+/// not be called).
+fn closed_url() -> String {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+    format!("http://127.0.0.1:{port}")
+}
+
+fn run_preparation(dual: bool, loaded: &[&str], warm_errors: Vec<Option<PyExc>>, installed: Models) -> Fake {
+    let mut fake = Fake::new(&closed_url());
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    fake.installed_fixed = Some(installed);
+    fake.dual = Some(dual);
+    fake.loaded = Some(loaded.iter().map(|m| Val::Str(m.to_string())).collect());
+    *fake.warm_errors.borrow_mut() = warm_errors.into();
+    fake.prepare().unwrap();
+    fake
+}
+
+#[test]
+fn test_installed_models_are_not_pulled_again() {
+    let mut fake = Fake::new(&closed_url());
+    fake.installed_fixed = Some(REQUIRED.iter().map(|m| (Val::Str(m.to_string()), Val::Str("gguf".into()))).collect());
+    fake.pull(MEDIUM).unwrap();
+    assert_eq!(fake.reports.borrow()[0].1, "Download già completato: Arc Medium.");
+}
+
+#[test]
+fn test_download_does_not_start_without_disk_space() {
+    let mut fake = Fake::new(&closed_url());
+    fake.installed_fixed = Some(vec![]);
+    fake.disk = Some(1);
+    let error = fake.pull(MEDIUM).unwrap_err();
+    assert!(error.message.contains("Spazio insufficiente"), "{}", error.message);
+}
+
+#[test]
+fn test_dual_readiness_is_verified_and_light_is_loaded_last() {
+    let fake = run_preparation(true, &[LIGHT, MEDIUM], vec![], vec![]);
+    assert_eq!(*fake.pull_calls.borrow(), REQUIRED.to_vec());
+    assert_eq!(*fake.warm_calls.borrow(), vec![MEDIUM, LIGHT]);
+    assert_eq!(fake.reports.borrow().last().unwrap().1, "Arc Light e Arc Medium pronti.");
+}
+
+#[test]
+fn test_evicted_medium_is_never_reported_as_ready() {
+    let fake = run_preparation(true, &[LIGHT], vec![], vec![]);
+    assert_eq!(fake.reports.borrow().last().unwrap().1, "Arc Light pronto. Arc Medium scaricato.");
+}
+
+#[test]
+fn test_failed_medium_still_allows_light() {
+    let fake = run_preparation(true, &[LIGHT], vec![Some(PyExc::new("TimeoutError", "")), None], vec![]);
+    let last = fake.reports.borrow().last().unwrap().clone();
+    assert_eq!(last.0, "ready");
+    assert!(last.1.contains("Medium scaricato"));
+}
+
+#[test]
+fn test_small_memory_downloads_both_but_only_warms_light() {
+    let fake = run_preparation(false, &[LIGHT], vec![], vec![]);
+    assert!(fake.pull_calls.borrow().iter().any(|m| m == MEDIUM));
+    assert_eq!(*fake.warm_calls.borrow(), vec![LIGHT]);
+}
+
+/// Ollama as startup meets it: /api/generate answers the preload, /api/ps is chunked.
+fn fake_ollama(generate: impl Fn(&serde_json::Value) -> (u16, serde_json::Value) + Send + Sync + 'static, loaded: Vec<&'static str>) -> FakeServer {
+    FakeServer::start(move |seen, stream| {
+        if seen.method == "GET" {
+            let models: Vec<_> = loaded.iter().map(|n| serde_json::json!({"name": n, "size": 1})).collect();
+            respond_chunked(stream, 200, serde_json::json!({"models": models}).to_string().as_bytes());
+        } else {
+            let (status, body) = generate(&seen.json());
+            respond_chunked(stream, status, body.to_string().as_bytes());
+        }
+    })
+}
+
+fn prepare_against(url: &str) -> PyResult<Vec<Report>> {
+    let mut fake = Fake::new(url);
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    fake.installed_fixed = Some(vec![]);
+    fake.dual = Some(false);
+    fake.warm_native = true;
+    fake.prepare()?;
+    Ok(fake.reports.into_inner())
+}
+
+#[test]
+fn test_light_evicted_by_another_client_after_loading_is_ready() {
+    // 2026-10-24 21:35:17: Light's preload answered 200, then a bench's queued Heavy request
+    // (num_ctx 65536) evicted it 50 ms before startup read /api/ps.
+    let server = fake_ollama(|body| (200, serde_json::json!({"model": body["model"], "done": true, "done_reason": "load"})), vec![HEAVY]);
+    let events = prepare_against(&server.url).unwrap();
+    let last = events.last().unwrap();
+    assert_eq!(last.0, "ready");
+    assert!(last.1.contains("Arc Light pronto"));
+    assert!(last.2.contains("Arc Heavy") && last.2.contains("ricaricato"));
+}
+
+#[test]
+fn test_light_load_error_is_a_failure_with_ollamas_reason() {
+    let server = fake_ollama(|_| (500, serde_json::json!({"error": "llama runner process has terminated: exit status 2"})), vec![]);
+    let error = prepare_against(&server.url).unwrap_err();
+    assert!(error.message.contains("non si è caricato") && error.message.contains("exit status 2"), "{}", error.message);
+}
+
+#[test]
+fn test_missing_light_model_is_a_failure() {
+    let server = fake_ollama(|body| (404, serde_json::json!({"error": format!("model '{}' not found", body["model"].as_str().unwrap_or(""))})), vec![]);
+    let error = prepare_against(&server.url).unwrap_err();
+    assert!(error.message.contains("non si è caricato") && error.message.contains("not found"), "{}", error.message);
+}
+
+#[test]
+fn test_unreachable_ollama_is_a_failure() {
+    let error = prepare_against(&closed_url()).unwrap_err();
+    assert!(error.message.contains("non si è caricato"), "{}", error.message);
+}
+
+#[test]
+fn test_heavy_download_never_preloads() {
+    let mut fake = Fake::new(&closed_url());
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    assert_eq!(fake.main(&["heavy".to_string()]), 0);
+    assert_eq!(*fake.pull_calls.borrow(), vec![HEAVY]);
+    assert!(fake.warm_calls.borrow().is_empty());
+}
+
+#[test]
+fn test_stream_failure_then_retry_checks_installed_state() {
+    let installed = Arc::new(Mutex::new(false));
+    let attempt = Arc::new(AtomicUsize::new(0));
+    let (i2, a2) = (installed.clone(), attempt.clone());
+    let server = FakeServer::start(move |seen, stream| match seen.method.as_str() {
+        "GET" => {
+            let body = if *i2.lock().unwrap() { serde_json::json!({"models": [{"name": MEDIUM, "details": {"format": "gguf"}}]}) } else { serde_json::json!({"models": []}) };
+            respond_stream_head(stream, 200);
+            let _ = stream.write_all(body.to_string().as_bytes());
+        }
+        "DELETE" => respond_stream_head(stream, 200),
+        _ => {
+            respond_stream_head(stream, 200);
+            if seen.path == "/api/copy" {
+                return;
+            }
+            let n = a2.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = stream.write_all(b"{\"status\":\"pulling\",\"total\":100,\"completed\":45}\n");
+            if n == 1 {
+                let _ = stream.write_all(b"{\"error\":\"connection lost\"}\n");
+            } else {
+                *i2.lock().unwrap() = true;
+                let _ = stream.write_all(b"{\"status\":\"success\"}\n");
+            }
+        }
+    });
+    let mut fake = Fake::new(&server.url);
+    fake.disk = Some(100_000_000_000);
+    let error = fake.pull(MEDIUM).unwrap_err();
+    assert!(error.message.contains("connection lost"));
+    fake.pull(MEDIUM).unwrap();
+    fake.pull(MEDIUM).unwrap();
+    assert_eq!(attempt.load(Ordering::SeqCst), 2);
+    let requests = server.requests();
+    let pulled: Vec<_> = requests.iter().filter(|r| r.path == "/api/pull").map(|r| r.json()["model"].clone()).collect();
+    assert_eq!(pulled, vec![serde_json::json!(source(MEDIUM).unwrap()); 2]);
+    let copies: Vec<_> = requests.iter().filter(|r| r.path == "/api/copy").map(|r| r.json()).collect();
+    assert_eq!(copies, vec![serde_json::json!({"source": source(MEDIUM).unwrap(), "destination": MEDIUM})]);
+    let deleted: Vec<_> = requests.iter().filter(|r| r.method == "DELETE").map(|r| r.json()).collect();
+    assert_eq!(deleted, vec![serde_json::json!({"model": source(MEDIUM).unwrap()})]);
+    let reports = fake.reports.borrow();
+    assert!(reports.iter().any(|r| matches!(&r.3, Val::Float(f) if *f == 45.0)));
+    assert_eq!(reports.last().unwrap().0, "downloaded");
+}
+
+#[test]
+fn test_mlx_weights_under_pinned_name_are_replaced_by_gguf() {
+    let server = FakeServer::start(|seen, stream| {
+        if seen.path == "/api/pull" {
+            respond(stream, 200, b"{\"status\":\"success\"}\n");
+        } else {
+            respond(stream, 200, b"");
+        }
+    });
+    let mut fake = Fake::new(&server.url);
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(MEDIUM, "safetensors")])), Ok(models(&[(MEDIUM, "gguf")]))].into();
+    fake.disk = Some(100_000_000_000);
+    fake.pull(MEDIUM).unwrap();
+    let src = source(MEDIUM).unwrap();
+    let calls: Vec<_> = server.requests().iter().map(|r| (r.method.clone(), r.path.rsplit('/').next().unwrap().to_string(), r.json())).collect();
+    assert_eq!(
+        calls,
+        vec![
+            ("DELETE".into(), "delete".into(), serde_json::json!({"model": MEDIUM})),
+            ("POST".into(), "pull".into(), serde_json::json!({"model": src, "stream": true})),
+            ("POST".into(), "copy".into(), serde_json::json!({"source": src, "destination": MEDIUM})),
+            ("DELETE".into(), "delete".into(), serde_json::json!({"model": src})),
+        ]
+    );
+}
+
+#[test]
+fn test_startup_replaces_installed_mlx_heavy_but_never_installs_it() {
+    let fake = run_preparation(true, &[LIGHT, MEDIUM], vec![], models(&[(HEAVY, "safetensors")]));
+    let mut expected: Vec<&str> = REQUIRED.to_vec();
+    expected.push(HEAVY);
+    assert_eq!(*fake.pull_calls.borrow(), expected);
+    for installed in [vec![], models(&[(HEAVY, "gguf")])] {
+        let fake = run_preparation(true, &[LIGHT, MEDIUM], vec![], installed);
+        assert!(!fake.pull_calls.borrow().iter().any(|m| m == HEAVY));
+    }
+    assert_eq!(source(HEAVY), Some("qwen3.6:35b-a3b-coding-mtp-q4_K_M"));
+}
+
+#[test]
+fn test_failed_heavy_replacement_does_not_block_startup() {
+    let mut fake = Fake::new(&closed_url());
+    fake.pull_override = Some(Box::new(|model| {
+        if model == HEAVY {
+            Err(PyExc::new("RuntimeError", "Download di Arc Heavy non riuscito: connection lost"))
+        } else {
+            Ok(())
+        }
+    }));
+    fake.installed_fixed = Some(models(&[(HEAVY, "safetensors")]));
+    fake.dual = Some(false);
+    fake.loaded = Some(vec![Val::Str(LIGHT.into())]);
+    fake.prepare().unwrap();
+    let reports = fake.reports.borrow();
+    assert!(!reports.iter().any(|r| r.0 == "error"));
+    assert_eq!(reports.last().unwrap().0, "ready");
+    assert!(reports.iter().any(|r| r.1.contains("Arc Heavy non aggiornato")));
+}
+
+#[test]
+fn test_gguf_under_pinned_name_and_unmapped_models_are_current() {
+    assert!(current(MEDIUM, &models(&[(MEDIUM, "gguf")])));
+    assert!(!current(MEDIUM, &models(&[(MEDIUM, "safetensors")])));
+    assert!(current(HEAVY, &models(&[(HEAVY, "gguf")])));
+    assert!(!current(HEAVY, &models(&[(HEAVY, "safetensors")])));
+    assert!(!current(LIGHT, &vec![]));
+}
+
+// ------------------------------------------------------------- test_heavy_discovery (prepare)
+
+#[test]
+fn test_installed_path_is_offline_and_never_pulls_or_warms() {
+    let mut fake = Fake::new(&closed_url());
+    fake.installed_fixed = Some(models(&[(HEAVY, "gguf")]));
+    fake.pull(HEAVY).unwrap();
+    assert_eq!(*fake.metadata_calls.borrow(), 0);
+    assert!(fake.warm_calls.borrow().is_empty());
+    assert_eq!(fake.states.borrow().last().unwrap().0, "installed");
+}
+
+#[test]
+fn test_duplicate_and_low_space_never_start_pull() {
+    let mut fake = Fake::new(&closed_url());
+    fake.installed_fixed = Some(vec![]);
+    fake.metadata = Some(crate::py::dict(vec![("required_free_bytes", Val::int(100)), ("download_bytes", Val::int(95))]));
+    let held = fake.ownership().unwrap();
+    let error = fake.pull(HEAVY).unwrap_err();
+    assert!(error.message.contains("già in corso"));
+    drop(held);
+    fake.disk = Some(99);
+    let error = fake.pull(HEAVY).unwrap_err();
+    assert!(error.message.contains("Spazio insufficiente"));
+}
+
+#[test]
+fn test_success_event_without_inventory_is_failure() {
+    let server = FakeServer::start(|_, stream| respond(stream, 200, b"{\"status\":\"success\"}\n"));
+    let mut fake = Fake::new(&server.url);
+    fake.installed_fixed = Some(vec![]);
+    fake.disk = Some(1 << 60);
+    fake.metadata = Some(crate::py::dict(vec![("required_free_bytes", Val::int(100)), ("download_bytes", Val::int(95))]));
+    let error = fake.pull(HEAVY).unwrap_err();
+    assert!(error.message.contains("incompleto"));
+    assert_eq!(fake.states.borrow().last().unwrap().0, "error");
+}
+
+/// `test_process_interruption_releases_lock_and_retry_reuses_partial`: two real
+/// `earendel-setup prepare-models heavy` processes against a loopback Ollama and a local
+/// manifest; the first is killed mid-stream, the duplicate is refused, the retry completes.
+#[test]
+fn test_process_interruption_releases_lock_and_retry_reuses_partial() {
+    let Some(binary) = option_env!("CARGO_BIN_EXE_earendel-setup").map(str::to_string).or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        let candidate = exe.parent()?.parent()?.join("earendel-setup");
+        candidate.is_file().then(|| candidate.to_string_lossy().into_owned())
+    }) else {
+        eprintln!("earendel-setup binary not built; run `cargo build -p earendel-setup` first");
+        return;
+    };
+    let state = Arc::new(Mutex::new((false, 0usize, 0u32, false)));
+    let st = state.clone();
+    let server = FakeServer::start(move |seen, stream| {
+        if seen.path == "/manifest" {
+            respond(stream, 200, b"{\"config\": {\"size\": 5}, \"layers\": [{\"size\": 90}]}");
+            return;
+        }
+        match seen.method.as_str() {
+            "GET" => {
+                let installed = st.lock().unwrap().0;
+                let body = if installed { serde_json::json!({"models": [{"name": HEAVY, "details": {"format": "gguf"}}]}) } else { serde_json::json!({"models": []}) };
+                respond_stream_head(stream, 200);
+                let _ = stream.write_all(body.to_string().as_bytes());
+            }
+            "DELETE" => respond_stream_head(stream, 200),
+            _ => {
+                respond_stream_head(stream, 200);
+                if seen.path.ends_with("/api/copy") {
+                    st.lock().unwrap().0 = true;
+                    return;
+                }
+                let pulls = {
+                    let mut s = st.lock().unwrap();
+                    s.1 += 1;
+                    s.1
+                };
+                if pulls == 1 {
+                    loop {
+                        let partial = {
+                            let mut s = st.lock().unwrap();
+                            s.2 = (s.2 + 1).min(90);
+                            s.2
+                        };
+                        if stream.write_all(format!("{{\"total\": 100, \"completed\": {partial}}}\n").as_bytes()).is_err() {
+                            st.lock().unwrap().3 = true;
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                } else {
+                    let partial = st.lock().unwrap().2;
+                    let _ = stream.write_all(format!("{{\"total\": 100, \"completed\": {partial}}}\n{{\"status\":\"success\"}}\n").as_bytes());
+                }
+            }
+        }
+    });
+    let home = TempDir::new("heavy-home");
+    let run = || {
+        let mut c = std::process::Command::new(&binary);
+        c.args(["prepare-models", "heavy"])
+            .env("HOME", home.path())
+            .env("OLLAMA_URL", &server.url)
+            .env("OLLAMA_MODELS", home.path())
+            .env("EARENDEL_HEAVY_MANIFEST_URL", format!("{}/manifest", server.url))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        c
+    };
+    let mut first = run().spawn().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while state.lock().unwrap().2 == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(state.lock().unwrap().2 > 0);
+    let duplicate = run().output().unwrap();
+    assert_ne!(duplicate.status.code(), Some(0));
+    assert_eq!(state.lock().unwrap().1, 1);
+    // SAFETY: plain kill(2) of our own child.
+    unsafe { libc::kill(first.id() as i32, libc::SIGTERM) };
+    let _ = first.wait();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !state.lock().unwrap().3 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(state.lock().unwrap().3);
+    let retry = run().output().unwrap();
+    assert_eq!(retry.status.code(), Some(0), "{}", String::from_utf8_lossy(&retry.stderr));
+    assert_eq!(state.lock().unwrap().1, 2);
+    assert!(state.lock().unwrap().0);
+    let again = run().output().unwrap();
+    assert_eq!(again.status.code(), Some(0));
+    assert_eq!(state.lock().unwrap().1, 2);
+}

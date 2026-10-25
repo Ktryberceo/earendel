@@ -1,0 +1,71 @@
+//! Same-named equivalents of the runner tests in `tests/test_installer_diagnostics.py` and
+//! `tests/test_first_launch.py`, run against the real `earendel-setup setup-runner` binary
+//! (its stdout is the protocol). Service snapshots are off: no real service is asked.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+fn scratch(tag: &str) -> PathBuf {
+    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    base
+}
+
+fn runner(dir: &Path, script: &Path) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_earendel-setup"));
+    c.arg("setup-runner")
+        .arg(script)
+        .env("EARENDEL_DIAGNOSTIC_ROOT", dir.join("logs"))
+        .env("EARENDEL_DIAGNOSTIC_EXPORT_DIR", dir.join("export"))
+        .env("EARENDEL_DIAGNOSTIC_SERVICES_OFF", "1")
+        .env("HOME", dir);
+    c
+}
+
+#[test]
+fn test_runner_failure_exports_and_streams_heartbeat() {
+    let dir = scratch("runner-failure");
+    let script = dir.join("fail.sh");
+    std::fs::write(&script, "printf \"EARENDEL_STAGE\\tollama\\tPreparo il motore.\\n\"\necho WEBUI_ADMIN_PASSWORD=PRIVATE-TEST\nsleep 1.2\nexit 7\n").unwrap();
+    let out = runner(&dir, &script).output().unwrap();
+    assert_eq!(out.status.code(), Some(7));
+    let value = String::from_utf8(out.stdout).unwrap();
+    assert!(!value.contains("PRIVATE-TEST"));
+    assert!(value.contains("EARENDEL_HEARTBEAT"));
+    let line = value.lines().find(|l| l.starts_with("EARENDEL_DIAGNOSTIC ")).unwrap();
+    let result: serde_json::Value = serde_json::from_str(line.split_once(' ').unwrap().1).unwrap();
+    assert!(Path::new(result["path"].as_str().unwrap()).is_file());
+    assert_eq!(result["stage"], "ollama");
+}
+
+#[test]
+fn test_cancel_setup_stops_its_child_processes() {
+    let dir = scratch("runner-cancel");
+    let script = dir.join("setup.sh");
+    let pidfile = dir.join("pid");
+    std::fs::write(&script, format!("sleep 60 &\necho $! > \"{}\"\nwait\n", pidfile.display())).unwrap();
+    let mut child = runner(&dir, &script).stdout(Stdio::null()).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::fs::read_to_string(&pidfile).map(|t| t.trim().is_empty()).unwrap_or(true) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+    // SAFETY: SIGTERM to our own child process.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(130));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut gone = false;
+    while Instant::now() < deadline {
+        let ps = Command::new("ps").args(["-p", &pid.to_string(), "-o", "stat="]).output().unwrap();
+        let stat = String::from_utf8_lossy(&ps.stdout).trim().to_string();
+        if stat.is_empty() || stat.starts_with('Z') {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(gone, "background child {pid} survived the runner");
+}
