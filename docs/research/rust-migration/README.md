@@ -807,3 +807,7 @@ Everything in [`tools/`](tools/) runs without a model and without touching the f
   bytecode findings.
 - 02:45 — baseline `check.sh`: one load-related failure, passed on rerun (§4).
 - 02:50 — `sizeprobe` built (4.4 MiB); sections 2–7, summary and appendix complete.
+- 03:05 — an independent check of citations and counts found 18 problems; corrected: `patch` calls
+  were undercounted (643 in 41 files, not 150), strictly pure tests are 8 % not 17 %, the start-up
+  compiles 13,737 lines (25 modules) not ≈ 24,000, phase totals and the scaling rule made
+  consistent, launch-site and line references fixed. Line references stay those of `50c840d7`.
