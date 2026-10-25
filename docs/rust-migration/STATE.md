@@ -218,6 +218,15 @@ Older plan (kept for reference):
 
 ## Open problems
 
+- **Incident 2026-10-25 (task-loop agent):** one harness run of scenario `developer-job-model-fails`
+  let the *Python* developer job reach the live Ollama: `developer_tools.chat_turn` and
+  `thinking_supported` hard-code 127.0.0.1:11434 and the launcher redirected only urllib. One
+  qwen3.5:9b brief request stayed open ≤ 40 s until the harness killed the process; nothing else
+  touched. Now blocked three ways: `tests/rust_port/task_loop/run_python.py` redirects
+  `asyncio.open_connection`/`socket.create_connection` from 11434 to the fake (refuses with no fake),
+  `resident_model::io::refuse_live_ollama()` in Rust under test isolation, `EARENDEL_TEST_ISOLATION=1`
+  in the harness. Lesson (AGENT-BRIEF): redirect at the socket level, never per client library.
+
 - Test isolation: Rust `ProjectSessions` (like Python's) defaults to the real
   `~/Library/Application Support/Earendel/native-project-access`; a runtime test run with the real
   HOME tried to open it (refused, file unchanged, dated Oct 16). Add a bridge-mode guard refusing
