@@ -72,3 +72,26 @@ Earendel, works only with what Arc has, and reports what was missing.
   5. The brief contradicts the request on record numbering, has a typo in the output header, and its
      acceptance commands use `cargo run` although there is no Cargo here.
 
+
+### Run 1b — `sw-csv-group-report-rust` again (2026-10-25, 19:19–19:43, quiet GPU)
+
+Repeated after run 1's host failure and overlap, with the review breakdown handled (`b91da971`); a
+fresh agent with no memory of run 1.
+
+- **Audit: valid.** 12 shell commands, all the bridge's or in its own folder.
+- **Job: delivered** (ok, no concerns), 9 turns, 4 finishes, 23.3 min.
+- **Hidden verifier: PASS.** By the pre-registered criterion: **success**, on a task Arc (Heavy)
+  failed 3/3.
+- **Gaps reported again in both runs** (each still to be checked against the code):
+  1. The first acceptance run reports every case as "printed '' with exit code None" with no cause;
+     the unchanged source passes the next time (runs 1 and 1b). A local model would likely break
+     correct code chasing it.
+  2. Host rules contradict each other: the system prompt and `try_input_variants` ask for column
+     names matched regardless of case and spacing and call other separators "a defect"; the static
+     review rejected exactly that as unrequested (runs 1 and 1b).
+  3. The brief contradicts the request on exact output rules and its checks use `cargo run` though
+     there is no Cargo (runs 1 and 1b).
+- **New in 1b:** `run_command` says `/bin/sh` but runs zsh and `sh` is missing; `try_input_variants`
+  takes only project files, so a sample file ended up in the delivered zip with no tool to remove
+  it; `rust_test` does not rebuild `build/app`, so a check ran an old binary; the final build was not
+  observed by the host after the last edit (review says `execution_observed: False`).
