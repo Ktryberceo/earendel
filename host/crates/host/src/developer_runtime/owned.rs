@@ -1,0 +1,1135 @@
+//! The owned developer turn: `run_owned` (the job, its publication and every terminal path) and
+//! the request side, `dispatch` → `_dispatch` → `_admit` (claim, saved branch, admission lock,
+//! owner directories, job records and replays, the saved chat, the workspace and the job).
+
+use super::py;
+use super::{failure_text, finally, kw, s, uuid4, uuid4_hex, window_ok, Mode, Rt, RtErr, R};
+use crate::chat_agent::support::monotonic;
+use earendel_core::developer_context::pyobj;
+use earendel_core::developer_intent as di;
+use earendel_job::jobs_py as jp;
+use pycompat::json::Dumps;
+use serde_json::{json, Map, Value};
+
+const RUNTIMES: [(&str, &[&str]); 3] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"])];
+const BUSY: &str = "Una richiesta è già in corso. Arrestala o attendi il risultato.";
+const NEEDS_WINDOW: &str = "Accesso e finestra Earendel richiesti per lavorare sul progetto.";
+
+fn brief_error(fail: earendel_job::developer_review_v2::PyFail) -> RtErr {
+    use earendel_job::developer_review_v2::PyFail;
+    match fail {
+        PyFail::Raise { kind, message } => RtErr::raise(&kind, message),
+        PyFail::Callback { kinds, message, id } => RtErr::Exc(super::Exc { kinds, message, id }),
+    }
+}
+
+/// How `run_owned`'s try block ended without an exception.
+enum Ended {
+    Done,
+}
+
+impl<'e> Rt<'e> {
+    /// The `notify` coroutine `run_owned` gives the job (`_notify` closure in the bridge).
+    pub fn notify(&self, lp: &Value, turn: &Value, record: &Value, identity: &Value, cell: &Value, text: &Value) -> R<()> {
+        let job = self.get(cell, "job")?;
+        let support = self.support_receipt(&self.attr_or_none(&job, "support")?)?;
+        if py::truthy(&support) {
+            self.set(turn, "developer_host_support", support)?;
+            let receipt = self.job_receipt(turn, identity, "running", vec![])?;
+            self.private_write(record, &receipt)?;
+        }
+        self.event(lp, turn, text)
+    }
+
+    /// The `observe_progress` callback `run_owned` gives the job.
+    pub fn observe_progress(&self, turn: &Value, value: &Value) -> R<()> {
+        let trace = self.trace(turn)?;
+        let safe = super::clean_progress(value);
+        if let (Some(trace), Some(map)) = (trace, jp::plain_dict(&safe).filter(|m| !m.is_empty())) {
+            let mut fields = map.clone();
+            let phase = fields.shift_remove("phase").unwrap_or(Value::Null);
+            let mut kwargs = Map::new();
+            kwargs.insert("job_phase".into(), phase);
+            kwargs.extend(fields);
+            self.sync_kw(&trace, Some("emit"), vec![s("step")], kwargs)?;
+        }
+        Ok(())
+    }
+
+    fn cancelled_check(&self, turn: &Value) -> R<()> {
+        if py::truthy(&self.get(turn, "cancelled")?) {
+            return Err(RtErr::Cancelled);
+        }
+        Ok(())
+    }
+
+    fn contains_key(&self, obj: &Value, key: &str) -> R<bool> {
+        if py::is_ref(obj) {
+            return Ok(py::truthy(&self.sync(obj, Some("__contains__"), vec![s(key)])?));
+        }
+        py::contains(obj, &s(key))
+    }
+
+    fn dict_get_default(&self, obj: &Value, key: &str, default: Value) -> R<Value> {
+        if py::is_ref(obj) {
+            return self.sync(obj, Some("get"), vec![s(key), default]);
+        }
+        if !py::is_dict(obj) {
+            return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'get'", py::type_name(obj))));
+        }
+        Ok(if py::dhas(obj, key) { py::ditem(obj, key)? } else { default })
+    }
+
+    fn deadline_of(&self, turn: &Value) -> R<()> {
+        if self.contains_key(turn, "deadline")? {
+            return Ok(());
+        }
+        let started = self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?;
+        let contract = self.item(turn, "developer_contract")?;
+        let limit = json!(di::DEVELOPER_LIMIT_S);
+        let requested = self.dict_get_default(&contract, "limit_s", limit.clone())?;
+        let limit = py::py_min(&requested, &limit)?;
+        self.set(turn, "deadline", py::py_add(&started, &limit)?)
+    }
+
+    fn concat_cancelled(&self, lp: &Value, notice: &str) -> R<Value> {
+        let cancelled = self.attr(lp, "CANCELLED")?;
+        match cancelled.as_str() {
+            Some(text) => Ok(s(&format!("{text}{notice}"))),
+            None => Err(RtErr::raise("TypeError", format!("unsupported operand type(s) for +: '{}' and 'str'", py::type_name(&cancelled)))),
+        }
+    }
+
+    /// `run_owned(loop, body, turn, workspace, record, identity)`.
+    pub fn run_owned(&self, lp: &Value, body: &Value, turn: &Value, workspace: &Value, record: &Value, identity: &Value) -> R<()> {
+        if let Some(f) = self.global("run_owned") {
+            let args = vec![lp.clone(), body.clone(), turn.clone(), workspace.clone(), record.clone(), identity.clone()];
+            return self.awaited(&f, None, args, Map::new()).map(|_| ());
+        }
+        self.set(turn, "developer_started", json!(true))?;
+        self.deadline_of(turn)?;
+        let job = std::cell::RefCell::new(Value::Null);
+        let cell = self.env.new_dict()?;
+        let outcome = self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell);
+        let job = job.into_inner();
+        let handled: R<()> = match outcome {
+            Ok(Ended::Done) => Ok(()),
+            Err(RtErr::Cancelled) => (|| {
+                if py::truthy(&job) {
+                    self.event_set(&self.attr(&job, "cancel")?)?;
+                }
+                let receipt = self.job_receipt(turn, identity, "cancelled", vec![])?;
+                self.record_failure(record, &receipt)?;
+                let text = self.concat_cancelled(lp, &self.migration_notice(turn)?)?;
+                self.terminal_message(lp, turn, &text)?;
+                self.update(turn, vec![("outcome", s("annullata")), ("phase", s("annullata")), ("notice", text), ("settled", json!(true))])?;
+                Err(RtErr::Cancelled)
+            })(),
+            // a turn must never stay "in corso" forever
+            Err(error @ RtErr::Exc(_)) => (|| {
+                self.set(turn, "developer_published", json!(false))?;
+                if !error.caught() {
+                    self.set(turn, "developer_failure_reason", s(&format!("internal_error:{}", error.type_name())))?;
+                }
+                let reason = self.dict_get_default(turn, "developer_failure_reason", s("job_or_publication_failed"))?;
+                let receipt = self.job_receipt(turn, identity, "failed", vec![("reason", reason)])?;
+                self.record_failure(record, &receipt)?;
+                let text = format!(
+                    "Il progetto non è stato completato o salvato correttamente. Non dichiaro un eseguibile disponibile.{}",
+                    self.migration_notice(turn)?
+                );
+                self.terminal_message(lp, turn, &s(&text))?;
+                self.update(turn, vec![("outcome", s("fallita")), ("phase", s("fallita")), ("notice", s(&text)), ("settled", json!(true))])
+            })(),
+            Err(other) => Err(other),
+        };
+        let cleanup = (|| -> R<()> {
+            self.set(turn, "developer_cleanup", json!(true))?;
+            if py::truthy(&job) {
+                self.event_set(&self.attr(&job, "cancel")?)?;
+            }
+            let mut clean = true;
+            if py::truthy(&job) && self.has_attr(&job, "close_migration")? {
+                match self.sync(&job, Some("close_migration"), vec![]) {
+                    Ok(_) => {}
+                    Err(e) if e.caught() => clean = false,
+                    Err(e) => return Err(e),
+                }
+            }
+            let upload_id = self.get(turn, "developer_upload_id")?;
+            if py::truthy(&upload_id) && !py::truthy(&self.get(turn, "developer_published")?) {
+                let attempt = (|| -> R<Value> {
+                    let path = format!("/api/v1/files/{}", py::quote(&upload_id)?);
+                    let (status, _) = self.exchange(lp, "DELETE", &path, &self.item(turn, "auth")?, None, Some(3.0))?;
+                    Ok(status)
+                })();
+                match attempt {
+                    Ok(status) => clean = clean && py::contains(&json!([200, 204, 404]), &status)?,
+                    Err(e) if e.caught() => clean = false,
+                    Err(e) => return Err(e),
+                }
+            }
+            self.finish_lifecycle(lp, turn, clean)
+        })();
+        finally(handled, cleanup)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_owned_body(
+        &self,
+        lp: &Value,
+        body: &Value,
+        turn: &Value,
+        workspace: &Value,
+        record: &Value,
+        identity: &Value,
+        job_slot: &std::cell::RefCell<Value>,
+        cell: &Value,
+    ) -> R<Ended> {
+        let class = self.get(turn, "developer_job_class")?;
+        let class = if py::truthy(&class) { class } else { self.module_value("DeveloperJob") };
+        let notify = self.env.closure(
+            "_notify",
+            kw(vec![("loop", lp.clone()), ("turn", turn.clone()), ("record", record.clone()), ("identity", identity.clone()), ("cell", cell.clone())]),
+            true,
+        )?;
+        let mut kwargs = kw(vec![("notify", notify), ("prepared_support", self.get(turn, "developer_host_support")?)]);
+        let selected = self.get(turn, "developer_selected_data")?;
+        if !selected.is_null() {
+            kwargs.insert("migration_binding".into(), self.item(turn, "developer_selected_data")?);
+        }
+        let args = vec![workspace.clone(), self.item(turn, "developer_contract")?, py::ditem(body, "model")?];
+        let job = self.sync_kw(&class, None, args, kwargs)?;
+        *job_slot.borrow_mut() = job.clone();
+        self.set(cell, "job", job.clone())?;
+        if self.has_attr(&job, "deadline")? {
+            let current = self.attr(&job, "deadline")?;
+            self.set_attr(&job, "deadline", py::py_min(&current, &self.item(turn, "deadline")?)?)?;
+        }
+        if self.has_attr(&job, "live_sink")? {
+            let class = self.module_value("LiveView");
+            let view = self.sync(&class, None, vec![lp.clone(), turn.clone()])?;
+            self.set(turn, "developer_live", view)?;
+            let view = self.item(turn, "developer_live")?;
+            self.set_attr(&job, "live_sink", self.attr(&view, "sink")?)?;
+        }
+        self.set(turn, "developer_job", job.clone())?;
+        let observer = self.env.closure("_observe_progress", kw(vec![("turn", turn.clone())]), false)?;
+        self.set_attr(&job, "progress_observer", observer)?;
+        self.publication_remaining(turn)?;
+        self.event(lp, turn, &s("Verifico gli strumenti e lo spazio del progetto."))?;
+        let admission = self.awaited(workspace, Some("admission"), vec![], Map::new())?;
+        if !py::truthy(&self.get(&admission, "ok")?) {
+            return Err(RtErr::value("project_confinement_unavailable"));
+        }
+        let tools = self.item(&self.item(&admission, "prerequisites")?, "tools")?;
+        let runtime = self.item(&self.item(turn, "developer_contract")?, "runtime")?;
+        let Some((_, required)) = RUNTIMES.iter().find(|(name, _)| runtime.as_str() == Some(name)) else {
+            py::hashable(&runtime)?;
+            return Err(RtErr::raise("KeyError", pyobj::repr(&runtime)));
+        };
+        for name in required.iter() {
+            if !py::truthy(&self.get(&tools, name)?) {
+                return Err(RtErr::value("project_prerequisite_missing"));
+            }
+        }
+        self.cancelled_check(turn)?;
+        self.add_attachments(lp, turn, body, &job)?;
+        self.publication_remaining(turn)?;
+        let ran = self.awaited_keep(&job, Some("run"));
+        let closed = (|| -> R<()> {
+            let live = self.get(turn, "developer_live")?;
+            if !live.is_null() {
+                self.sync(&live, Some("close"), vec![])?;
+            }
+            Ok(())
+        })();
+        let (mut result, handle) = finally(ran, closed)?;
+        self.cancelled_check(turn)?;
+        let history = if py::is_dict(&result) {
+            let had = py::dhas(&result, "history");
+            let popped = self.sync(&handle, Some("pop"), vec![s("history"), json!([])])?;
+            if had {
+                if let Some(map) = result.as_object_mut() {
+                    map.shift_remove("history");
+                }
+            }
+            popped
+        } else {
+            self.sync(&handle, Some("pop"), vec![s("history"), json!([])])?
+        };
+        let result_ref = if py::is_dict(&result) { result.clone() } else { handle.clone() };
+        let record_path = py::path_of(record, "with_name")?;
+        let evidence = py::with_name(&record_path, &format!("{}-evidence.json", py::stem(&record_path)))?;
+        self.private_write(&py::path_value(&evidence), &json!({"identity": identity, "history": history}))?;
+        let rows = py::items(&history).unwrap_or_default();
+        let reason = self.get(&result_ref, "reason")?;
+        if reason == json!("needs_clarification") && py::truthy(&self.get(&result_ref, "brief")?) {
+            // Spec first (M1.8): an open question changes the result, so ask before any code.
+            // The receipt keeps the original request: the answer continues from it.
+            let contract = self.item(turn, "developer_contract")?;
+            let brief = self.item(&result_ref, "brief")?;
+            let text = earendel_job::developer_brief::questions_text(&brief).map_err(brief_error)?;
+            let receipt = self.job_receipt(
+                turn,
+                identity,
+                "needs_clarification",
+                vec![
+                    ("request", self.item(&contract, "request")?),
+                    ("runtime", self.item(&contract, "runtime")?),
+                    ("graphical", json!(py::truthy(&self.get(&contract, "needs_launch")?))),
+                    ("desktop", json!(py::truthy(&self.get(&contract, "export_desktop")?))),
+                    ("brief", brief),
+                ],
+            )?;
+            self.private_write(record, &receipt)?;
+            let remaining = self.publication_remaining(turn)?;
+            let ok = self.with_timeout(remaining, || {
+                let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&text)];
+                self.declare(lp, args, vec![("files", json!([])), ("guard", turn.clone()), ("file_event", json!(true))])
+            })?;
+            self.set(turn, "developer_terminal_ack", json!(py::truthy(&ok)))?;
+            self.update(turn, vec![("outcome", s("risposta")), ("phase", s("risposta")), ("notice", s("")), ("settled", json!(true))])?;
+            return Ok(Ended::Done);
+        }
+        if !py::truthy(&self.get(&result_ref, "ok")?) {
+            let reason = self.dict_get_default(&result_ref, "reason", s("developer_failed"))?;
+            self.set(turn, "developer_failure_reason", reason.clone())?;
+            let receipt = self.job_receipt(turn, identity, "failed", vec![("reason", reason.clone())])?;
+            self.private_write(record, &receipt)?;
+            let Some(reason_text) = reason.as_str() else {
+                return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'startswith'", py::type_name(&reason))));
+            };
+            let mut text = failure_text(reason_text, &result_ref, &rows)?;
+            let published = self.publish_incomplete_sources(lp, turn, workspace, record, identity, reason_text, &text)?;
+            if published {
+                text = self.incomplete_text(&text)?;
+            } else {
+                self.terminal_message(lp, turn, &s(&text))?;
+            }
+            self.update(turn, vec![("outcome", s("fallita")), ("phase", s("fallita")), ("notice", s(&text)), ("settled", json!(true))])?;
+            return Ok(Ended::Done);
+        }
+        let remaining = self.publication_remaining(turn)?;
+        let card = self.with_timeout(remaining, || {
+            self.event(lp, turn, &s("Salvo e verifico il progetto."))?;
+            self.publication_remaining(turn)?;
+            self.upload(lp, turn, &result_ref)
+        })?;
+        self.cancelled_check(turn)?;
+        if !self.get(turn, "developer_selected_data")?.is_null() {
+            self.publication_remaining(turn)?;
+            // Promotion happens only after actual checks, current static review and
+            // authenticated upload/retrieval of the exact source archive.
+            let migration = self.sync(&job, Some("commit_migration"), vec![])?;
+            self.set(turn, "developer_migration_result", migration)?;
+            let receipt = self.job_receipt(turn, identity, "running", vec![])?;
+            self.private_write(record, &receipt)?;
+        }
+        let mut built = false;
+        for row in &rows {
+            if py::dget(row, "phase")? == json!("check")
+                && py::dget(row, "ok")? == json!(true)
+                && py::contains(&json!(["rust_build", "cargo_build"]), &py::dget(row, "profile")?)?
+            {
+                built = true;
+                break;
+            }
+        }
+        let verification = if built { "build e test superati" } else { "controlli sui sorgenti e test superati" };
+        let desktop = self.desktop_copy(turn, workspace)?;
+        let headline = self.delivery_headline(verification, &self.get(&result_ref, "review_concerns")?)?;
+        let mut text = if py::truthy(&desktop) {
+            let name = if pyobj::kind(&desktop) == Some("path") { py::name(&py::str_of(&desktop)) } else { self.str(&self.attr(&desktop, "name")?)? };
+            format!("{headline} App salvata sulla Scrivania: {name}. Aprila con doppio clic; i sorgenti sono anche in Scarica.")
+        } else {
+            format!("{headline} Usa Scarica per salvarlo sul Mac. L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.")
+        };
+        text.push_str(&self.migration_notice(turn)?);
+        let brief = self.attr_or_none(&job, "brief")?;
+        if py::truthy(&brief) {
+            let understood = earendel_job::developer_brief::understood(&brief, 10).map_err(brief_error)?;
+            text = format!("{understood}\n\n{text}");
+        }
+        if py::truthy(&self.review_receipt(&job)?) {
+            text.push_str(" La review statica del modello è completata; non certifica l’accettazione comportamentale o nativa.");
+        }
+        let remaining = self.publication_remaining(turn)?;
+        let ok = self.with_timeout(remaining, || {
+            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&text)];
+            self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])
+        })?;
+        self.cancelled_check(turn)?;
+        self.publication_remaining(turn)?;
+        if !py::truthy(&ok) {
+            return Err(RtErr::value("artifact_publication_failed"));
+        }
+        self.set(turn, "developer_terminal_ack", json!(true))?;
+        self.set(turn, "developer_published", json!(true))?;
+        let receipt = self.job_receipt(
+            turn,
+            identity,
+            "verified_build",
+            vec![
+                ("file", card.clone()),
+                ("sha256", self.item(&result_ref, "sha256")?),
+                ("launch_observed", json!(false)),
+                ("desktop_saved", json!(!desktop.is_null())),
+            ],
+        )?;
+        self.private_write(record, &receipt)?;
+        self.publication_remaining(turn)?;
+        self.update(turn, vec![("outcome", s("risposta")), ("phase", s("risposta")), ("notice", s("")), ("settled", json!(true))])?;
+        if let Some(trace) = self.trace(turn)? {
+            self.sync_kw(&trace, Some("emit"), vec![s("artifact")], kw(vec![("tool", s("project_runner")), ("tool_outcome", s("verified"))]))?;
+        }
+        Ok(Ended::Done)
+    }
+
+    fn message_id_of(&self, body: &Value) -> R<Value> {
+        let assistant = py::dget(body, "assistant_message_id")?;
+        Ok(if py::truthy(&assistant) { assistant } else { py::dget(body, "id")? })
+    }
+
+    fn window_of(&self, lp: &Value, headers: &Value) -> R<Value> {
+        let header = self.attr(lp, "WINDOW_HEADER")?;
+        let Some(name) = header.as_str() else { return py::dget_any(headers, &header).map(|v| if v.is_null() { s("") } else { v }) };
+        if py::is_dict(headers) {
+            return Ok(if py::dhas(headers, name) { py::ditem(headers, name)? } else { s("") });
+        }
+        Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'get'", py::type_name(headers))))
+    }
+
+    fn window_matches(&self, window: &Value) -> R<bool> {
+        if !window.is_string() {
+            return Err(RtErr::raise("TypeError", "expected string or bytes-like object"));
+        }
+        Ok(window_ok(window))
+    }
+
+    /// The `finally` of `dispatch` and `_dispatch`.
+    fn release_claim(&self, lp: &Value, turn: &Value, message_id: &Value) -> R<()> {
+        if !self.env.same(&self.get(turn, "task")?, &self.env.current_task()) || py::truthy(&self.get(turn, "developer_lifecycle_finished")?) {
+            return Ok(());
+        }
+        if py::truthy(&self.get(turn, "cancelled")?) {
+            let cancelled = self.attr(lp, "CANCELLED")?;
+            self.update(turn, vec![("outcome", s("annullata")), ("phase", s("annullata")), ("notice", cancelled), ("settled", json!(true))])?;
+            self.sync(lp, Some("remember"), vec![turn.clone()])?;
+            let cancelled = self.attr(lp, "CANCELLED")?;
+            self.terminal_message(lp, turn, &cancelled)?;
+        }
+        self.finish_lifecycle(lp, turn, true)?;
+        let active = self.attr_ref(lp, "ACTIVE")?;
+        if self.env.same(&self.env.get(&active, message_id, true)?, turn) {
+            self.sync(&active, Some("pop"), vec![message_id.clone(), Value::Null])?;
+        }
+        Ok(())
+    }
+
+    /// `dispatch(loop, writer, body, headers, trace)`: `None` is "not a project request"
+    /// (False), `Some(true)` the request was answered.
+    pub fn dispatch(&self, lp: &Value, writer: &Value, body: &Value, headers: &Value, trace: &Value) -> R<bool> {
+        if let Some(g) = self.global("dispatch") {
+            let args = vec![lp.clone(), writer.clone(), body.clone(), headers.clone(), trace.clone()];
+            return Ok(py::truthy(&self.awaited(&g, None, args, Map::new())?));
+        }
+        let initial = self.project_request(body)?;
+        let direct = py::dget(body, "user_message")?;
+        let followup = py::is_dict(&direct)
+            && py::truthy(&py::dget(body, "chat_id")?)
+            && py::truthy(&py::dget(&direct, "parentId")?)
+            && {
+                let content = py::dget(&direct, "content")?;
+                let text = if py::truthy(&content) { self.str(&content)? } else { String::new() };
+                self.project_continuation(&s(&text))?
+            };
+        if initial.is_null() && !followup {
+            return Ok(false);
+        }
+        let auth = self.sync(lp, Some("auth_from"), vec![headers.clone()])?;
+        let window = self.window_of(lp, headers)?;
+        let message_id = self.message_id_of(body)?;
+        if !py::truthy(&auth) || !self.window_matches(&window)? || !py::is_str(&message_id) || !py::truthy(&message_id) {
+            return self.respond(lp, writer, 403, &json!({"detail": NEEDS_WINDOW}));
+        }
+        let active = self.attr_ref(lp, "ACTIVE")?;
+        let current = self.env.get(&active, &message_id, true)?;
+        let borrowed = py::truthy(&self.sync(lp, Some("turn_busy"), vec![current.clone()])?)
+            && py::eq(&self.get(&current, "auth")?, &auth)
+            && py::eq(&self.get(&current, "window_id")?, &window);
+        let turn = if borrowed {
+            // A retry already has a cancellable owner. Never replace its job/task.
+            current
+        } else {
+            let chat_id = py::dget(body, "chat_id")?;
+            let chat_id = if py::truthy(&chat_id) { chat_id } else { s("") };
+            let begun = self.env.call_refs(lp, "begin_turn", vec![message_id.clone(), chat_id, headers.clone()])?;
+            let (owned, turn) = unpack_turn(&begun)?;
+            if !py::truthy(&owned) {
+                return self.respond(lp, writer, 409, &json!({"detail": BUSY}));
+            }
+            // The branch lookup and lock wait must be visible to Stop too. The nonempty marker
+            // is ownership, never a validated project contract.
+            let contract = if py::truthy(&initial) { initial.clone() } else { json!({"pending_context": true}) };
+            self.update(
+                &turn,
+                vec![("developer_contract", contract), ("diagnostics", trace.clone()), ("pending_forward", json!(false)), ("task", self.env.current_task())],
+            )?;
+            let binding = self.activity_identity(&turn)?;
+            self.set(&turn, "developer_activity_binding", binding)?;
+            turn
+        };
+        let body_outcome = (|| -> R<bool> {
+            let body = match self.active_context(lp, body, headers)? {
+                Some(resolved) => resolved,
+                None => body.clone(),
+            };
+            self.cancelled_check(&turn)?;
+            if self.project_request(&body)?.is_null() {
+                return Ok(false);
+            }
+            let lock = self.module_value("ADMISSION");
+            self.env.acquire(&lock)?;
+            let inside = (|| -> R<bool> {
+                self.cancelled_check(&turn)?;
+                let claimed = if borrowed { Value::Null } else { turn.clone() };
+                self.dispatch_inner(lp, writer, &body, headers, trace, &claimed)
+            })();
+            finally(inside, self.env.release(&lock))
+        })();
+        let cleanup = if borrowed { Ok(()) } else { self.release_claim(lp, &turn, &message_id) };
+        finally(body_outcome, cleanup)
+    }
+
+    /// `_dispatch(loop, writer, body, headers, trace, claimed)`: False for ordinary chat; fail
+    /// closed before developer host effects.
+    pub fn dispatch_inner(&self, lp: &Value, writer: &Value, body: &Value, headers: &Value, trace: &Value, claimed: &Value) -> R<bool> {
+        if let Some(g) = self.global("_dispatch") {
+            let args = vec![lp.clone(), writer.clone(), body.clone(), headers.clone(), trace.clone()];
+            return Ok(py::truthy(&self.awaited(&g, None, args, kw(vec![("claimed", claimed.clone())]))?));
+        }
+        let contract = self.project_request(body)?;
+        if contract.is_null() {
+            return Ok(false);
+        }
+        let skill_error = self.get(&contract, "skill_error")?;
+        if py::truthy(&skill_error) {
+            let detail = if self.is_rea(&contract)? {
+                let help = self.get(&contract, "help")?;
+                if py::truthy(&help) { help } else { s("Seleziona il progetto in Progetti locali e indica la caratteristica dopo i due punti.") }
+            } else {
+                s(di::DEVELOPER_INPUT_HELP)
+            };
+            return self.respond(lp, writer, 400, &json!({"reason": self.item(&contract, "skill_error")?, "detail": detail}));
+        }
+        let auth = self.sync(lp, Some("auth_from"), vec![headers.clone()])?;
+        let window = self.window_of(lp, headers)?;
+        let message_id = self.message_id_of(body)?;
+        let direct = py::dget(body, "user_message")?;
+        if !py::truthy(&auth) || !self.window_matches(&window)? || !py::is_str(&message_id) || !py::truthy(&message_id) {
+            return self.respond(lp, writer, 403, &json!({"detail": NEEDS_WINDOW}));
+        }
+        let active = self.attr_ref(lp, "ACTIVE")?;
+        for other in self.env.values(&active)? {
+            if self.env.same(&other, claimed) {
+                continue;
+            }
+            if py::truthy(&self.sync(lp, Some("turn_busy"), vec![other.clone()])?) {
+                let chat = py::dget(body, "chat_id")?;
+                let same = py::eq(&self.get(&other, "message_id")?, &message_id)
+                    && py::eq(&self.get(&other, "auth")?, &auth)
+                    && py::eq(&self.get(&other, "window_id")?, &window)
+                    && (!py::truthy(&chat) || py::eq(&py::ditem(body, "chat_id")?, &self.get(&other, "chat_id")?));
+                if same && py::eq(&self.get(&other, "developer_contract")?, &contract) {
+                    let response = self.item(&other, "developer_response")?;
+                    let text = py::dumps(&response, &Dumps::default())?;
+                    let reply = self.sync(lp, Some("reply"), vec![json!(200), json!(text)])?;
+                    self.sync(writer, Some("write"), vec![reply])?;
+                } else {
+                    let text = py::dumps(&json!({"detail": BUSY}), &Dumps::default())?;
+                    let reply = self.sync(lp, Some("reply"), vec![json!(409), json!(text)])?;
+                    self.sync(writer, Some("write"), vec![reply])?;
+                }
+                self.awaited(writer, Some("drain"), vec![], Map::new())?;
+                return Ok(true);
+            }
+        }
+        let turn = if claimed.is_null() {
+            let chat_id = py::dget(body, "chat_id")?;
+            let chat_id = if py::truthy(&chat_id) { chat_id } else { s("") };
+            let begun = self.env.call_refs(lp, "begin_turn", vec![message_id.clone(), chat_id, headers.clone()])?;
+            let (owned, turn) = unpack_turn(&begun)?;
+            if !py::truthy(&owned) {
+                return Err(RtErr::value("project_claim_failed"));
+            }
+            turn
+        } else {
+            claimed.clone()
+        };
+        self.cancelled_check(&turn)?;
+        self.sync(lp, Some("attach_decision"), vec![turn.clone(), body.clone(), pycompat::json::float(monotonic())])?;
+        self.update(
+            &turn,
+            vec![("developer_contract", contract.clone()), ("diagnostics", trace.clone()), ("pending_forward", json!(false)), ("task", self.env.current_task())],
+        )?;
+        let binding = self.activity_identity(&turn)?;
+        self.set(&turn, "developer_activity_binding", binding)?;
+        let outcome = self.admit(lp, writer, body, headers, trace, &contract, &auth, &window, &message_id, &direct, &turn);
+        let cleanup = self.release_claim(lp, &turn, &message_id);
+        finally(outcome, cleanup)
+    }
+
+    fn chat_models(&self, lp: &Value) -> R<Value> {
+        let verification = self.attr(lp, "verification")?;
+        self.attr(&verification, "CHAT_MODELS")
+    }
+
+    fn deadline_check(&self, deadline: f64) -> R<()> {
+        if monotonic() >= deadline {
+            return Err(RtErr::timeout("source_finalization_timeout"));
+        }
+        Ok(())
+    }
+
+    /// `_admit(...)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit(
+        &self,
+        lp: &Value,
+        writer: &Value,
+        body: &Value,
+        headers: &Value,
+        trace: &Value,
+        contract: &Value,
+        auth: &Value,
+        window: &Value,
+        message_id: &Value,
+        direct: &Value,
+        turn: &Value,
+    ) -> R<bool> {
+        if let Some(g) = self.global("_admit") {
+            let args = vec![
+                lp.clone(),
+                writer.clone(),
+                body.clone(),
+                headers.clone(),
+                trace.clone(),
+                contract.clone(),
+                auth.clone(),
+                window.clone(),
+                message_id.clone(),
+                direct.clone(),
+                turn.clone(),
+            ];
+            return Ok(py::truthy(&self.awaited(&g, None, args, Map::new())?));
+        }
+        let (status, raw) = self.exchange(lp, "GET", "/api/v1/auths/", auth, None, Some(3.0))?;
+        let user_id = if py::eq(&status, &json!(200)) {
+            match py::loads(&raw) {
+                Ok(v) => py::dget(&v, "id")?,
+                Err(e) if e.is("ValueError") => Value::Null,
+                Err(e) => return Err(e),
+            }
+        } else {
+            Value::Null
+        };
+        if !py::is_str(&user_id) || !py::contains(&self.chat_models(lp)?, &py::dget(body, "model")?)? {
+            return self.respond(lp, writer, 403, &json!({"detail": "Utente o modello locale non disponibile."}));
+        }
+        let (status, tasks) = self.exchange(lp, "GET", "/api/tasks", auth, None, Some(3.0))?;
+        if !py::eq(&status, &json!(200)) || !py::eq(&py::dget(&py::loads(&tasks)?, "tasks")?, &json!([])) {
+            return self.respond(lp, writer, 409, &json!({"detail": "Il modello sta già lavorando. Attendi il risultato prima del progetto."}));
+        }
+        let base = self.projects_base()?;
+        if py::with_parents(&base).iter().any(|p| py::is_symlink(p)) {
+            return Err(RtErr::value("unsafe_project_directory"));
+        }
+        py::mkdir(&base, 0o700, true)?;
+        let owner = py::join(&base, &py::sha_text(&user_id)?[..24]);
+        if py::is_symlink(&owner) {
+            return Err(RtErr::value("unsafe_project_directory"));
+        }
+        py::mkdir(&owner, 0o700, false)?;
+        let records = py::join(&owner, ".earendel-jobs");
+        if py::is_symlink(&records) {
+            return Err(RtErr::value("unsafe_job_directory"));
+        }
+        py::mkdir(&records, 0o700, false)?;
+        let rea = self.is_rea(contract)?;
+        if rea {
+            // A failed ownership cleanup survives backend restart. Never admit a new analysis
+            // merely because its former coroutine/CLI disappeared.
+            for stale in py::glob_json(&records)? {
+                if py::is_symlink(&stale) {
+                    return Err(RtErr::value("unsafe_job_record"));
+                }
+                if py::size(&stale)? > 1024 * 1024 {
+                    continue;
+                }
+                let value = py::loads_file(&py::read_bytes(&stale)?)?;
+                if py::dget(&value, "capability")? == json!("rea.static.feature") && py::dget(&value, "cleanup_unconfirmed")? == json!(true) {
+                    return self.respond(
+                        lp,
+                        writer,
+                        409,
+                        &json!({"reason": "cleanup_unconfirmed", "detail":
+                            "La chiusura di una precedente analisi non è confermata. Usa Stop se il lavoro è ancora visibile; dopo un riavvio serve una verifica delle risorse registrate prima di riprendere."}),
+                    );
+                }
+            }
+        }
+        let record = py::join(&records, &format!("{}.json", py::sha_text(message_id)?));
+        if py::is_symlink(&record) {
+            return Err(RtErr::value("unsafe_job_record"));
+        }
+        let identity = json!({"request_sha256": py::ditem(contract, "request_sha256")?, "model": py::ditem(body, "model")?, "window": window});
+        if py::exists(&record) {
+            return self.replay(lp, writer, body, &record, &identity, auth, message_id, direct, turn);
+        }
+        let chat_id = py::dget(body, "chat_id")?;
+        let mut chat_id = if py::truthy(&chat_id) { chat_id } else { s("") };
+        let user = if py::is_dict(direct) {
+            direct.clone()
+        } else {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            json!({"id": uuid4(), "role": "user", "content": py::ditem(contract, "request")?, "parentId": null, "timestamp": now})
+        };
+        let user_id_value = py::dget(&user, "id")?;
+        if !py::is_str(&user_id_value)
+            || !py::truthy(&py::ditem(&user, "id")?)
+            || py::dget(&user, "role")? != json!("user")
+            || !py::is_str(&py::dget(&user, "content")?)
+        {
+            return Err(RtErr::value("developer_user_invalid"));
+        }
+        let user_key = user_id_value.as_str().unwrap_or("").to_string();
+        let json_headers = self.headers_with(auth, &[("content-type", "application/json")])?;
+        if !py::truthy(&chat_id) {
+            let mut messages = Map::new();
+            messages.insert(user_key.clone(), user.clone());
+            let chat = json!({"title": "Progetto locale", "models": [py::ditem(body, "model")?], "messages": [],
+                              "history": {"currentId": user_key, "messages": messages}, "tags": []});
+            let request = py::dumps(&json!({"chat": chat}), &Dumps::default())?.into_bytes();
+            let (status, raw) = self.exchange(lp, "POST", "/api/v1/chats/new", &json_headers, Some(request), None)?;
+            chat_id = if py::eq(&status, &json!(200)) { py::dget(&py::loads(&raw)?, "id")? } else { Value::Null };
+            if !py::truthy(&chat_id) {
+                return Err(RtErr::value("project_chat_unavailable"));
+            }
+            self.set(turn, "chat_id", chat_id.clone())?;
+        }
+        let path = format!("/api/v1/chats/{}", py::quote(&chat_id)?);
+        let (status, raw) = self.exchange(lp, "GET", &path, auth, None, None)?;
+        if !py::eq(&status, &json!(200)) {
+            return Err(RtErr::value("project_chat_unavailable"));
+        }
+        let mut saved = py::ditem(&py::loads(&raw)?, "chat")?;
+        // saved.setdefault('history', {}).setdefault('messages', {})
+        let no_setdefault = |v: &Value| RtErr::raise("AttributeError", format!("'{}' object has no attribute 'setdefault'", py::type_name(v)));
+        if !py::is_dict(&saved) || pyobj::kind(&saved).is_some() {
+            return Err(no_setdefault(&saved));
+        }
+        {
+            let map = saved.as_object_mut().unwrap();
+            let history = map.entry("history").or_insert(json!({}));
+            if !py::is_dict(history) || pyobj::kind(history).is_some() {
+                return Err(no_setdefault(history));
+            }
+            let messages = history.as_object_mut().unwrap().entry("messages").or_insert(json!({}));
+            if !py::is_dict(messages) || pyobj::kind(messages).is_some() {
+                return Err(no_setdefault(messages));
+            }
+        }
+        let history = saved["history"]["messages"].clone();
+        let existing_user = py::dget(&history, &user_key)?;
+        if !existing_user.is_null() {
+            let mismatch = !py::is_dict(&existing_user) || {
+                let mut differs = false;
+                for key in ["role", "content", "parentId"] {
+                    if !py::eq(&py::dget(&existing_user, key)?, &py::dget(&user, key)?) {
+                        differs = true;
+                        break;
+                    }
+                }
+                differs
+            };
+            if mismatch {
+                return Err(RtErr::value("developer_turn_mismatch"));
+            }
+        }
+        let existing_reply = py::dget_any(&history, message_id)?;
+        if !existing_reply.is_null()
+            && (!py::is_dict(&existing_reply)
+                || py::dget(&existing_reply, "role")? != json!("assistant")
+                || !py::eq(&py::dget(&existing_reply, "parentId")?, &py::ditem(&user, "id")?))
+        {
+            return Err(RtErr::value("developer_turn_mismatch"));
+        }
+        let user_parent = py::dget(&user, "parentId")?;
+        if !user_parent.is_null()
+            && (!py::is_str(&user_parent) || !py::contains(&history, &user_parent)? || py::eq(&user_parent, &py::ditem(&user, "id")?))
+        {
+            return Err(RtErr::value("developer_parent_unavailable"));
+        }
+        // An explicit current name selects an owned project. Otherwise only a host receipt on
+        // this saved branch can select a previous workspace.
+        let content = py::ditem(&user, "content")?;
+        let current = self.project_request(&json!({"user_message": content}))?;
+        let current = if py::truthy(&current) { current } else { json!({}) };
+        let previous = if !rea
+            && (self.project_continuation(&content)?
+                || py::truthy(&self.get(&current, "project_slug")?)
+                || py::truthy(&self.get(contract, "continues")?))
+        {
+            self.ancestor_project(&py::path_value(&records), &chat_id, &history, &user)?
+        } else {
+            Value::Null
+        };
+        let previous_or = if py::truthy(&previous) { previous.clone() } else { json!({}) };
+        let mut slug = self.get(&current, "project_slug")?;
+        if !py::truthy(&slug) {
+            slug = self.get(&previous_or, "workspace_slug")?;
+        }
+        if !py::truthy(&slug) {
+            slug = self.get(contract, "project_slug")?;
+        }
+        if !py::truthy(&slug) {
+            slug = s(&format!("progetto-{}", &py::sha_text(message_id)?[..12]));
+        }
+        self.set(turn, "chat_id", chat_id.clone())?;
+        let receipt_binding = json!({"workspace_slug": slug, "user_message_id": py::ditem(&user, "id")?, "assistant_message_id": message_id,
+                                     "user_message_sha256": py::sha_text(&content)?, "user_parent_id": py::dget(&user, "parentId")?});
+        self.set(turn, "developer_receipt", receipt_binding)?;
+        let support = if py::truthy(&previous) && py::eq(&py::ditem(&previous, "workspace_slug")?, &slug) {
+            self.get(&previous_or, "host_support")?
+        } else {
+            Value::Null
+        };
+        self.set(turn, "developer_host_support", support)?;
+        // A live preview cannot race the next admitted source write/check. The host stops only
+        // previews of this authenticated account's controlled copy.
+        let slug_text = match slug.as_str() {
+            Some(text) => text.to_string(),
+            None => return Err(RtErr::raise("TypeError", format!("unsupported operand type(s) for /: 'PosixPath' and '{}'", py::type_name(&slug)))),
+        };
+        let root = py::join(&owner, &slug_text);
+        let mut workspace = Value::Null;
+        if !rea {
+            self.env.sessions_stop_project(&root)?;
+            workspace = self.env.workspace(&root)?;
+        }
+        if self.get(contract, "needs_migration")? == json!(true) {
+            let selected = match self.env.sessions_migration_binding(&user_id, &slug) {
+                Ok(v) if v.is_null() => Err(RtErr::value("copied_data_selection_required")),
+                other => other,
+            };
+            let selected = match selected {
+                Ok(v) => v,
+                Err(e) if e.caught() => {
+                    return self.respond(lp, writer, 400, &json!({"detail":
+                        "Seleziona una copia SQLite chiusa in Progetti locali → Copia database prima di chiedere la migrazione."}));
+                }
+                Err(e) => return Err(e),
+            };
+            self.set(turn, "developer_selected_data", selected)?;
+        }
+        if rea {
+            // An analysis can only bind an imported, owner-authenticated project. _project checks
+            // the receipt. It never creates a target from a model slug.
+            let bound = (|| -> R<Value> {
+                let pair = self.env.sessions_project(&user_id, &slug)?;
+                let (ws, imported) = unpack_pair(&pair)?;
+                workspace = ws;
+                self.set(turn, "rea_import_receipt", self.item(&imported, "import_receipt")?)?;
+                Ok(Value::Null)
+            })();
+            match bound {
+                Ok(_) => {}
+                Err(e) if e.caught() => {
+                    return self.respond(lp, writer, 403, &json!({"reason": "project_owner_mismatch", "detail":
+                        "Progetto importato non disponibile per questa finestra. Selezionalo in Progetti locali."}));
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            // Tool identity is checked before constructing the complete source context.
+            let job_class = self.developer_job_class(contract)?;
+            self.set(turn, "developer_job_class", job_class.clone())?;
+            let built = (|| -> R<Value> {
+                let mut kwargs = kw(vec![("prepared_support", self.item(turn, "developer_host_support")?)]);
+                if !self.get(turn, "developer_selected_data")?.is_null() {
+                    kwargs.insert("migration_binding".into(), self.item(turn, "developer_selected_data")?);
+                }
+                let job = self.sync_kw(&job_class, None, vec![workspace.clone(), contract.clone(), py::ditem(body, "model")?], kwargs)?;
+                if self.has_attr(&job, "preferences_path")? {
+                    // The person's language and formats, per account next to their projects (M1.16).
+                    self.set_attr(&job, "preferences_path", py::path_value(&py::join(&owner, super::PREFERENCES_FILE)))?;
+                }
+                if self.env.same(&job_class, &self.module_value("DeveloperJob")) {
+                    // The tool loop reads files on demand and elides its own context, so only
+                    // the current engine needs the complete context up front.
+                    self.sync(&job, Some("context"), vec![])?;
+                }
+                Ok(job)
+            })();
+            let job = match built {
+                Ok(job) => job,
+                Err(e) if e.is("ValueError") => {
+                    let reason = e.message();
+                    let detail = match reason.as_str() {
+                        "source_verification_sources_required" => "Per verificare senza modifiche seleziona un progetto con sorgenti esistenti. Nessun sorgente viene creato o riscritto.",
+                        "source_verification_sql_required" => "La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo turno.",
+                        "project_context_too_large" => "Il contesto del progetto è troppo grande per questa richiesta. I sorgenti restano invariati; seleziona una copia con i file necessari e riprova.",
+                        _ => return Err(e),
+                    };
+                    return self.respond(lp, writer, 400, &json!({"reason": reason, "detail": detail}));
+                }
+                Err(e) => return Err(e),
+            };
+            let identified = self.support_receipt(&self.attr_or_none(&job, "support")?)?;
+            if !identified.is_null() {
+                // Bind the admitted tool bytes into the initial receipt and worker. A later SDK
+                // change must fail the existing receipt check, not be reclassified as ordinary
+                // application source by a second constructor.
+                self.set(turn, "developer_host_support", identified)?;
+            }
+        }
+        let existing = if py::truthy(&existing_user) { existing_user.clone() } else { json!({}) };
+        let children_value = py::dget(&existing, "childrenIds")?;
+        let mut children: Vec<Value> = match &children_value {
+            v if !py::truthy(v) => Vec::new(),
+            Value::Array(items) => items.iter().filter(|c| c.is_string()).cloned().collect(),
+            other => py::items(other).unwrap_or_default().into_iter().filter(|c| c.is_string()).collect(),
+        };
+        children.push(message_id.clone());
+        let mut unique: Vec<Value> = Vec::new();
+        for child in children {
+            if !unique.iter().any(|u| py::eq(u, &child)) {
+                unique.push(child);
+            }
+        }
+        let mut merged = jp::plain_dict(&existing).cloned().unwrap_or_default();
+        for (k, v) in jp::plain_dict(&user).cloned().unwrap_or_default() {
+            merged.insert(k, v);
+        }
+        merged.insert("childrenIds".into(), Value::Array(unique));
+        let message_key = message_id.as_str().unwrap_or("").to_string();
+        {
+            let messages = saved["history"]["messages"].as_object_mut().unwrap();
+            messages.insert(user_key.clone(), Value::Object(merged));
+            messages.insert(
+                message_key.clone(),
+                json!({"id": message_id, "parentId": user_key, "childrenIds": [], "role": "assistant",
+                       "model": py::ditem(body, "model")?, "content": "Preparo il progetto locale.", "done": false}),
+            );
+            saved["history"].as_object_mut().unwrap().insert("currentId".into(), message_id.clone());
+        }
+        let request = py::dumps(&json!({"chat": saved}), &Dumps::default())?.into_bytes();
+        let (status, _) = self.exchange(lp, "POST", &path, &json_headers, Some(request), None)?;
+        if !py::eq(&status, &json!(200)) {
+            return Err(RtErr::value("project_chat_unavailable"));
+        }
+        self.set(turn, "chat_id", chat_id.clone())?;
+        let binding = self.activity_identity(turn)?;
+        self.set(turn, "developer_activity_binding", binding)?;
+        self.set_attr(trace, "skill", json!({"skill_id": py::ditem(contract, "skill_id")?, "skill_version": py::ditem(contract, "skill_version")?}))?;
+        let task_id = format!("earendel-project-{}", uuid4_hex());
+        let response = json!({"status": true, "chat_id": chat_id, "task_ids": [task_id]});
+        self.set(turn, "developer_response", response.clone())?;
+        self.set(turn, "developer_activity_required", json!(true))?;
+        self.set(turn, "provider_tasks", json!({"\u{0}py": "set", "items": [task_id]}))?;
+        let receipt = self.job_receipt(turn, &identity, "running", vec![])?;
+        let record_value = py::path_value(&record);
+        self.private_write(&record_value, &receipt)?;
+        let (runner, runner_kwargs) = if rea {
+            let mut runner_kwargs = kw(vec![("presence_penalty", json!(0))]);
+            let models = self.chat_models(lp)?;
+            let first = py::items(&models)
+                .and_then(|items| items.into_iter().next())
+                .ok_or_else(|| RtErr::raise("IndexError", "list index out of range"))?;
+            if py::eq(&py::ditem(body, "model")?, &first) {
+                runner_kwargs.insert("thinking".into(), json!(false));
+                runner_kwargs.insert("explanation_mode".into(), self.env.rea_aggregate_mode()?);
+            }
+            (self.env.rea_runner()?, runner_kwargs)
+        } else {
+            (self.module_value("run_owned"), Map::new())
+        };
+        let args = vec![lp.clone(), body.clone(), turn.clone(), workspace.clone(), record_value.clone(), identity.clone()];
+        let task = self.env.create_task(&runner, args, runner_kwargs)?;
+        self.set(turn, "task", task.clone())?;
+        self.env.on_done_finish_owned(&task, vec![lp.clone(), turn.clone(), record_value, identity, chat_id, message_id.clone()])?;
+        self.respond(lp, writer, 200, &response)
+    }
+
+    /// `_admit`'s `if record.exists():` branch: an identical request replays its verified
+    /// artifact or its incomplete-source archive; anything else is refused.
+    #[allow(clippy::too_many_arguments)]
+    fn replay(
+        &self,
+        lp: &Value,
+        writer: &Value,
+        body: &Value,
+        record: &str,
+        identity: &Value,
+        auth: &Value,
+        message_id: &Value,
+        direct: &Value,
+        turn: &Value,
+    ) -> R<bool> {
+        let previous = py::loads_file(&py::read_bytes(record)?)?;
+        let p = |k: &str| py::dget(&previous, k);
+        let changed_user = py::truthy(&p("user_message_id")?) && py::is_dict(direct) && {
+            let content = py::dget(direct, "content")?;
+            py::dget(direct, "role")? != json!("user")
+                || !py::eq(&py::dget(direct, "id")?, &py::ditem(&previous, "user_message_id")?)
+                || !py::is_str(&content)
+                || !py::eq(&json!(py::sha_text(&py::ditem(direct, "content")?)?), &p("user_message_sha256")?)
+                || !py::eq(&py::dget(direct, "parentId")?, &p("user_parent_id")?)
+                || !py::eq(&p("assistant_message_id")?, message_id)
+        };
+        let chat = py::dget(body, "chat_id")?;
+        let (code, text) = if changed_user
+            || !py::eq(&p("identity")?, identity)
+            || (py::truthy(&chat) && !py::eq(&py::ditem(body, "chat_id")?, &p("chat_id")?))
+        {
+            (409, "La richiesta precedente ha dati diversi. Invia un nuovo turno esplicito.")
+        } else if py::contains(&json!(["verified_build", "verified_analysis"]), &p("state")?)? {
+            let card = py::ditem(&previous, "file")?;
+            let seconds = self.source_finalization_seconds()?;
+            let replay_deadline = monotonic() + py::number(&seconds)?;
+            let attempt = self.with_timeout(py::number(&seconds)?, || -> R<bool> {
+                let path = format!("/api/v1/files/{}/content", py::quote(&py::ditem(&card, "id")?)?);
+                let (status, actual) = self.exchange(lp, "GET", &path, auth, None, None)?;
+                self.deadline_check(replay_deadline)?;
+                self.cancelled_check(turn)?;
+                let Some(bytes) = py::bytes_like(&actual) else {
+                    if py::eq(&status, &json!(200)) {
+                        return Err(RtErr::raise("TypeError", "object supporting the buffer API required"));
+                    }
+                    return Ok(false);
+                };
+                if py::eq(&status, &json!(200)) && py::eq(&json!(pycompat::text::sha256_hex(&bytes)), &py::ditem(&previous, "sha256")?) {
+                    let mut text = if p("state")? == json!("verified_analysis") {
+                        "Analisi statica già verificata. Usa Scarica per salvare il rapporto.".to_string()
+                    } else {
+                        "Progetto già verificato. Usa Scarica per salvarlo.".to_string()
+                    };
+                    if py::truthy(&p("sqlite_migration")?) {
+                        text.push_str(
+                            " Questa richiesta ha già eseguito la migrazione della copia SQLite; \
+                             non la rieseguo. Verifica la versione attuale con Stato dati in Progetti locali.",
+                        );
+                    }
+                    let args = vec![py::ditem(&previous, "chat_id")?, message_id.clone(), auth.clone(), s(&text)];
+                    let published = self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])?;
+                    self.deadline_check(replay_deadline)?;
+                    self.cancelled_check(turn)?;
+                    let published = py::truthy(&published);
+                    self.set(turn, "developer_activity_required", json!(true))?;
+                    self.set(turn, "developer_terminal_ack", json!(published))?;
+                    let response = json!({"status": published, "chat_id": py::ditem(&previous, "chat_id")?, "task_ids": []});
+                    self.respond(lp, writer, if published { 200 } else { 409 }, &response)?;
+                    return Ok(true);
+                }
+                Ok(false)
+            });
+            match attempt {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(e) if e.caught() => {}
+                Err(e) => return Err(e),
+            }
+            (409, "L’artefatto precedente non è più verificabile. Il progetto resta conservato.")
+        } else if p("state")? == json!("failed") && py::is_dict(&p("partial_export")?) {
+            let partial = py::ditem(&previous, "partial_export")?;
+            let card = py::dget(&partial, "file")?;
+            let c = |k: &str| if py::is_dict(&card) { py::dget(&card, k) } else { Ok(Value::Null) };
+            let malformed = py::dget(&partial, "kind")? != json!("source_snapshot")
+                || py::dget(&partial, "incomplete")? != json!(true)
+                || !py::is_dict(&card)
+                || c("type")? != json!("file")
+                || !py::is_str(&c("id")?)
+                || !py::truthy(&py::ditem(&card, "id")?)
+                || c("name")? != json!("sorgenti-incompleti.zip")
+                || c("content_type")? != json!("application/zip")
+                || !py::is_int(&c("size")?)
+                || pyobj::int_i128(&py::ditem(&card, "size")?).is_none_or(|n| n <= 0)
+                || !py::is_str(&py::dget(&partial, "sha256")?)
+                || !py::hex64(&py::ditem(&partial, "sha256")?);
+            if malformed {
+                (409, "L’archivio incompleto precedente non è verificabile. Il progetto resta conservato.")
+            } else {
+                let seconds = self.source_finalization_seconds()?;
+                let finalization_deadline = monotonic() + py::number(&seconds)?;
+                let attempt = self.with_timeout(py::number(&seconds)?, || -> R<bool> {
+                    let path = format!("/api/v1/files/{}/content", py::quote(&py::ditem(&card, "id")?)?);
+                    let (status, actual) = self.exchange(lp, "GET", &path, auth, None, None)?;
+                    self.deadline_check(finalization_deadline)?;
+                    let size = pyobj::int_i128(&py::ditem(&card, "size")?).unwrap_or(-1);
+                    let matches = py::eq(&status, &json!(200)) && {
+                        let Some(bytes) = py::bytes_like(&actual) else {
+                            return Err(RtErr::raise("TypeError", format!("object of type '{}' has no len()", py::type_name(&actual))));
+                        };
+                        bytes.len() as i128 == size && py::eq(&json!(pycompat::text::sha256_hex(&bytes)), &py::ditem(&partial, "sha256")?)
+                    };
+                    if matches {
+                        self.cancelled_check(turn)?;
+                        let text = self.incomplete_text("Il lavoro precedente resta incompleto; il fallimento è conservato.")?;
+                        let args = vec![py::ditem(&previous, "chat_id")?, message_id.clone(), auth.clone(), s(&text)];
+                        let published = self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])?;
+                        self.deadline_check(finalization_deadline)?;
+                        self.cancelled_check(turn)?;
+                        let published = py::truthy(&published);
+                        self.update(
+                            turn,
+                            vec![
+                                ("outcome", s("fallita")),
+                                ("phase", s("fallita")),
+                                ("notice", s(&text)),
+                                ("settled", json!(true)),
+                                ("developer_activity_required", json!(true)),
+                                ("developer_terminal_ack", json!(published)),
+                            ],
+                        )?;
+                        let response = json!({"status": published, "chat_id": py::ditem(&previous, "chat_id")?, "task_ids": [],
+                                              "outcome": "fallita", "incomplete": true});
+                        self.respond(lp, writer, if published { 200 } else { 409 }, &response)?;
+                        return Ok(true);
+                    }
+                    Ok(false)
+                });
+                match attempt {
+                    Ok(true) => return Ok(true),
+                    Ok(false) => {}
+                    Err(e) if e.caught() => {}
+                    Err(e) => return Err(e),
+                }
+                (409, "L’archivio incompleto precedente non è più verificabile. Il progetto resta conservato.")
+            }
+        } else {
+            (409, "Il precedente lavoro è interrotto o fallito. Invia un nuovo turno per riprenderlo.")
+        };
+        self.respond(lp, writer, code, &json!({"detail": text}))
+    }
+
+}
+
+/// `owned, turn = loop.begin_turn(...)`.
+fn unpack_turn(value: &Value) -> R<(Value, Value)> {
+    unpack_pair(value)
+}
+
+fn unpack_pair(value: &Value) -> R<(Value, Value)> {
+    let Some(items) = py::items(value) else {
+        return Err(RtErr::raise("TypeError", format!("cannot unpack non-iterable {} object", py::type_name(value))));
+    };
+    match items.len() {
+        2 => Ok((items[0].clone(), items[1].clone())),
+        n if n > 2 => Err(RtErr::value("too many values to unpack (expected 2)")),
+        n => Err(RtErr::value(format!("not enough values to unpack (expected 2, got {n})"))),
+    }
+}
+
+#[allow(dead_code)]
+fn unused(_: Mode) {}

@@ -1,0 +1,458 @@
+//! Rust tests of developer_runtime: the pure parts, the files, the timeout scopes, the Open
+//! WebUI client and the engine choice. (Every unchanged Python test also runs against this
+//! code through tests/rust_port/runtime/run_tests.py.)
+
+use super::*;
+use std::io::{Read, Write as _};
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+
+const PROMPT: &str = "costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop";
+
+fn scratch(name: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("earendel-runtime-{name}-{}", uuid4_hex()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.to_string_lossy().into_owned()
+}
+
+// ---------------------------------------------------------------------------------------------
+// A host whose awaited calls answer from a script
+
+struct ScriptedEnv {
+    expire_below: f64,
+}
+
+impl Env for ScriptedEnv {
+    fn call(&self, _: &Value, _: Option<&str>, _: Vec<Value>, _: Map<String, Value>, mode: Mode, timeout: Option<f64>) -> R<Value> {
+        match (mode, timeout) {
+            (Mode::Await, Some(t)) if t < self.expire_below => Err(RtErr::Expired(0)),
+            _ => Ok(json!(true)),
+        }
+    }
+    fn call_keep(&self, _: &Value, _: Option<&str>, _: Option<f64>) -> R<(Value, Value)> {
+        unimplemented!()
+    }
+    fn call_refs(&self, _: &Value, _: &str, _: Vec<Value>) -> R<Value> {
+        unimplemented!()
+    }
+    fn get(&self, _: &Value, _: &Value, _: bool) -> R<Value> {
+        Ok(Value::Null)
+    }
+    fn item(&self, _: &Value, key: &str, _: bool) -> R<Value> {
+        Err(RtErr::key(key))
+    }
+    fn set_item(&self, _: &Value, _: &str, _: Value) -> R<()> {
+        Ok(())
+    }
+    fn update(&self, _: &Value, _: Map<String, Value>) -> R<()> {
+        Ok(())
+    }
+    fn pop(&self, _: &Value, _: &str) -> R<Value> {
+        Ok(Value::Null)
+    }
+    fn values(&self, _: &Value) -> R<Vec<Value>> {
+        Ok(vec![])
+    }
+    fn attr(&self, _: &Value, _: &str, default: Option<Value>, _: bool) -> R<Value> {
+        Ok(default.unwrap_or(Value::Null))
+    }
+    fn set_attr(&self, _: &Value, _: &str, _: Value) -> R<()> {
+        Ok(())
+    }
+    fn has_attr(&self, _: &Value, _: &str) -> R<bool> {
+        Ok(false)
+    }
+    fn callable(&self, _: &Value) -> R<bool> {
+        Ok(false)
+    }
+    fn str(&self, v: &Value) -> R<String> {
+        Ok(py::str_of(v))
+    }
+    fn same(&self, a: &Value, b: &Value) -> bool {
+        a == b
+    }
+    fn global(&self, _: &str) -> Global {
+        Global { value: Value::Null, native: true }
+    }
+    fn current_task(&self) -> Value {
+        Value::Null
+    }
+    fn create_task(&self, _: &Value, _: Vec<Value>, _: Map<String, Value>) -> R<Value> {
+        unimplemented!()
+    }
+    fn closure(&self, _: &str, _: Map<String, Value>, _: bool) -> R<Value> {
+        unimplemented!()
+    }
+    fn new_dict(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn on_done_finish_owned(&self, _: &Value, _: Vec<Value>) -> R<()> {
+        unimplemented!()
+    }
+    fn wait_task(&self, _: &Value, _: f64) -> R<()> {
+        unimplemented!()
+    }
+    fn sleep(&self, _: &Value) -> R<()> {
+        Ok(())
+    }
+    fn acquire(&self, _: &Value) -> R<()> {
+        Ok(())
+    }
+    fn release(&self, _: &Value) -> R<()> {
+        Ok(())
+    }
+    fn environ(&self, _: &str) -> R<Option<String>> {
+        Ok(None)
+    }
+    fn home(&self) -> R<String> {
+        Ok("/nonexistent-home".into())
+    }
+    fn routes(&self) -> R<di::Routes> {
+        Ok(di::Routes::new())
+    }
+    fn engine(&self) -> R<Value> {
+        Ok(json!("tools"))
+    }
+    fn heavy_model(&self) -> R<Value> {
+        Ok(json!("qwen3.6:35b-coding"))
+    }
+    fn heavy_inventory(&self) -> R<Value> {
+        Err(RtErr::new(&["OSError", "Exception", "BaseException"], "ollama unavailable"))
+    }
+    fn job_class(&self, choice: &JobChoice) -> R<Value> {
+        Ok(choice.to_value())
+    }
+    fn workspace(&self, _: &str) -> R<Value> {
+        unimplemented!()
+    }
+    fn sessions_stop_project(&self, _: &str) -> R<()> {
+        unimplemented!()
+    }
+    fn sessions_migration_binding(&self, _: &Value, _: &Value) -> R<Value> {
+        unimplemented!()
+    }
+    fn sessions_project(&self, _: &Value, _: &Value) -> R<Value> {
+        unimplemented!()
+    }
+    fn rea_runner(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn rea_aggregate_mode(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn exchange(&self, _: &Value, _: &str, _: &str, _: &Value, _: Option<Vec<u8>>, _: Option<f64>, _: Option<f64>) -> R<(Value, Value)> {
+        unimplemented!()
+    }
+}
+
+#[test]
+fn an_inner_timeout_catches_its_own_expiry() {
+    let env = ScriptedEnv { expire_below: 5.0 };
+    let rt = Rt::new(&env);
+    let inner = rt.with_timeout(10.0, || {
+        let r = rt.with_timeout(3.0, || rt.awaited(&Value::Null, None, vec![], Map::new()));
+        assert!(r.as_ref().is_err_and(|e| e.is("TimeoutError") && e.caught()), "{r:?}");
+        Ok(())
+    });
+    assert!(inner.is_ok());
+}
+
+#[test]
+fn an_outer_deadline_passes_an_inner_except_and_becomes_timeout_at_its_own_scope() {
+    // stop_owned's timeout(10) around finish_lifecycle → release_activity's timeout(3): an outer
+    // expiry is a cancellation inside, not release_activity's TimeoutError.
+    let env = ScriptedEnv { expire_below: 2.0 };
+    let rt = Rt::new(&env);
+    let outer = rt.with_timeout(1.0, || {
+        let inner = rt.with_timeout(3.0, || rt.awaited(&Value::Null, None, vec![], Map::new()));
+        assert!(matches!(inner, Err(RtErr::Expired(_))), "{inner:?}");
+        assert!(!inner.as_ref().unwrap_err().caught());
+        inner
+    });
+    assert!(outer.is_err_and(|e| e.is("TimeoutError")));
+}
+
+#[test]
+fn review_model_is_none_when_the_inventory_fails() {
+    let env = ScriptedEnv { expire_below: 0.0 };
+    let rt = Rt::new(&env);
+    assert_eq!(rt.review_model().unwrap(), Value::Null);
+    let choice = rt.job_choice(&json!({"runtime": "python"})).unwrap();
+    assert_eq!(choice, JobChoice::ToolLoop { review_model: Value::Null });
+    assert_eq!(rt.job_choice(&json!({"needs_migration": true})).unwrap(), JobChoice::Plan);
+    assert_eq!(rt.job_choice(&json!({"source_readonly": true})).unwrap(), JobChoice::Plan);
+    // `is True`: a truthy non-True flag keeps the tool loop.
+    assert!(matches!(rt.job_choice(&json!({"needs_migration": 1})).unwrap(), JobChoice::ToolLoop { .. }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pure functions
+
+fn support() -> Value {
+    json!({"path": "earendel_macos.rs", "source_sha256": "a".repeat(64), "workspace_sha256": "b".repeat(64)})
+}
+
+#[test]
+fn support_receipt_keeps_only_host_tool_identities() {
+    let mut extended = support();
+    extended["api"] = json!("host documentation");
+    extended["root"] = json!("/tmp/forged");
+    assert_eq!(support_receipt(&extended), support());
+    assert_eq!(support_receipt(&json!({"path": "caller-library.rs"})), Value::Null);
+    assert_eq!(support_receipt(&json!({"path": "earendel_macos.rs", "source_sha256": "A".repeat(64), "workspace_sha256": "b".repeat(64)})), Value::Null);
+    assert_eq!(support_receipt(&json!(null)), Value::Null);
+}
+
+#[test]
+fn review_receipt_requires_the_current_completed_review() {
+    let mut report = json!({"state": "model_review_completed", "finish": true, "model": "m", "review_fingerprint": "c".repeat(64),
+                            "source_fingerprint": "d".repeat(64), "request_sha256": "e".repeat(64), "summary_sha256": "f".repeat(64),
+                            "acceptance_verified": false, "execution_observed": false, "summary": "not persisted"});
+    let kept = review_receipt_of(&report);
+    assert_eq!(kept.as_object().unwrap().keys().collect::<Vec<_>>(),
+               ["state", "finish", "model", "review_fingerprint", "source_fingerprint", "request_sha256", "summary_sha256",
+                "acceptance_verified", "execution_observed"]);
+    report["finish"] = json!(1);
+    assert_eq!(review_receipt_of(&report), Value::Null);
+    report["finish"] = json!(false);
+    report["model"] = json!("m".repeat(129));
+    assert_eq!(review_receipt_of(&report), Value::Null);
+}
+
+#[test]
+fn continuation_openers_continue_and_creations_start_new_work() {
+    for text in ["ok vai", "Sì, procedi", "per favore continua", "Modifica il progetto Rust aggiungendo controlli.", "ok vai e poi metti l eseguibile su desktop"] {
+        assert!(project_continuation(&json!(text)), "{text}");
+    }
+    for text in ["Crea un nuovo gioco Rust giocabile.", "Ok, crea un nuovo gioco Rust giocabile.", "Ciao come stai", PROMPT] {
+        assert!(!project_continuation(&json!(text)), "{text}");
+    }
+}
+
+#[test]
+fn test_a_delivery_with_review_concerns_never_says_verified() {
+    let text = delivery_headline(&json!("controlli sui sorgenti e test superati"), &json!("Not delivered. Verified problems:\n- totals")).unwrap();
+    assert!(text.contains("Consegnato con riserve"));
+    assert!(text.contains("totals"));
+    assert!(text.contains("scrivimelo qui"));
+    assert!(!text.contains("verificato"));
+    assert_eq!(delivery_headline(&json!("build e test superati"), &Value::Null).unwrap(), "Progetto verificato: build e test superati.");
+}
+
+#[test]
+fn failure_texts_are_distinct_and_truthful() {
+    let none: Vec<Value> = vec![];
+    let concern = json!({"review_status": "concern"});
+    let empty = json!({});
+    let texts: Vec<String> = ["local_model_timeout", "developer_deadline", "project_context_too_large", "fixture_build_failed"]
+        .iter()
+        .map(|r| failure_text(r, if *r == "fixture_build_failed" { &empty } else { &concern }, &none).unwrap())
+        .collect();
+    assert_eq!(texts.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
+    let source = vec![json!({"phase": "source", "ok": false, "reason": "source_creation_required"})];
+    assert!(failure_text("correction_limit", &json!({}), &source).unwrap().contains("Build e test non sono stati avviati"));
+    let checks = vec![json!({"phase": "check", "ok": true}), json!({"phase": "check", "ok": true})];
+    assert!(failure_text("correction_limit", &json!({"review_status": "not_started"}), &checks).unwrap().contains("limite dei tentativi"));
+    assert!(failure_text("review_no_progress", &concern, &none).unwrap().contains("non ha aggiunto modifiche"));
+    assert!(failure_text("local_model_timeout", &json!({"review_status": "pending"}), &none).unwrap().ends_with("non è stata completata."));
+    assert!(failure_text("x", &json!([]), &none).is_err(), "result.get on a list raises");
+    let text = incomplete_text("nessun artefatto pubblicato.");
+    assert!(text.starts_with("nessun eseguibile verificato. Allego un archivio incompleto"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files
+
+#[test]
+fn private_write_is_atomic_private_and_refuses_links() {
+    let dir = scratch("write");
+    let path = format!("{dir}/receipt.json");
+    private_write(&py::path_value(&path), &json!({"state": "è", "n": [1, 2.5]})).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\n  \"state\": \"è\",\n  \"n\": [\n    1,\n    2.5\n  ]\n}");
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary left behind");
+    let link = format!("{dir}/link.json");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    assert!(private_write(&py::path_value(&link), &json!({})).is_err_and(|e| e.message() == "unsafe_job_record"));
+    assert!(private_write(&json!("not a path"), &json!({})).is_err_and(|e| e.is("AttributeError")));
+    assert!(private_write(&py::path_value(&path), &py::bytes_value(b"x")).is_err_and(|e| e.is("TypeError")));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+fn saved_messages() -> Value {
+    json!({"first-user": {"id": "first-user", "role": "user", "content": PROMPT, "parentId": null},
+           "first-reply": {"id": "first-reply", "role": "assistant", "content": "prose is not authority", "parentId": "first-user"},
+           "sibling-user": {"id": "sibling-user", "role": "user", "content": "Ciao", "parentId": "first-reply"},
+           "sibling-reply": {"id": "sibling-reply", "role": "assistant", "content": "other branch", "parentId": "sibling-user"}})
+}
+
+fn receipt(changed: Value) -> Value {
+    let sha = pycompat::text::sha256_hex(PROMPT.as_bytes());
+    let mut value = json!({"identity": {"request_sha256": sha, "model": "fixture", "window": "00000000-0000-0000-0000-000000000000"},
+                           "chat_id": "fixture-chat", "state": "verified_build", "workspace_slug": "owned-snake",
+                           "user_message_id": "first-user", "assistant_message_id": "first-reply", "user_message_sha256": sha,
+                           "user_parent_id": null, "host_support": support()});
+    for (k, v) in changed.as_object().unwrap() {
+        value[k] = v.clone();
+    }
+    value
+}
+
+fn ancestor(records: &str, messages: &Value, user: Value) -> R<Value> {
+    ancestor_project(&py::path_value(records), &json!("fixture-chat"), messages, &user, &di::Routes::new(), &|v| Ok(support_receipt(v)))
+}
+
+#[test]
+fn test_receipt_forgery_changed_saved_user_or_cross_chat_is_rejected() {
+    let changes = [
+        json!({"chat_id": "another-chat"}),
+        json!({"workspace_slug": "../../escape"}),
+        json!({"user_message_id": "sibling-user"}),
+        json!({"user_message_sha256": "0".repeat(64)}),
+        json!({"user_parent_id": "foreign"}),
+        json!({"host_support": {"path": "earendel_macos.rs"}}),
+        json!({"state": "invented"}),
+    ];
+    for changed in changes {
+        let dir = scratch("forgery");
+        let path = format!("{dir}/{}.json", pycompat::text::sha256_hex(b"first-reply"));
+        private_write(&py::path_value(&path), &receipt(changed.clone())).unwrap();
+        let found = ancestor(&dir, &saved_messages(), json!({"id": "next-user", "parentId": "first-reply"}));
+        assert!(found.as_ref().is_err_and(|e| e.message() == "developer_receipt_invalid"), "{changed}: {found:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+    let dir = scratch("valid");
+    let path = format!("{dir}/{}.json", pycompat::text::sha256_hex(b"first-reply"));
+    private_write(&py::path_value(&path), &receipt(json!({}))).unwrap();
+    let found = ancestor(&dir, &saved_messages(), json!({"id": "next-user", "parentId": "first-reply"})).unwrap();
+    assert_eq!(found, json!({"workspace_slug": "owned-snake", "user_message_id": "first-user", "assistant_message_id": "first-reply", "host_support": support()}));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn test_intervening_unrelated_or_cancelled_user_ends_project_reuse() {
+    for text in ["Ciao come stai", "Non modificare il progetto Rust"] {
+        let dir = scratch("intervening");
+        let mut messages = saved_messages();
+        messages["sibling-user"]["content"] = json!(text);
+        let path = format!("{dir}/{}.json", pycompat::text::sha256_hex(b"first-reply"));
+        private_write(&py::path_value(&path), &receipt(json!({}))).unwrap();
+        assert_eq!(ancestor(&dir, &messages, json!({"id": "next-user", "parentId": "sibling-reply"})).unwrap(), Value::Null, "{text}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[test]
+fn a_parent_cycle_or_missing_parent_is_unavailable() {
+    let dir = scratch("cycle");
+    let messages = json!({"a": {"id": "a", "role": "assistant", "parentId": "b"}, "b": {"id": "b", "role": "assistant", "parentId": "a"}});
+    assert!(ancestor(&dir, &messages, json!({"id": "x", "parentId": "a"})).is_err_and(|e| e.message() == "developer_parent_unavailable"));
+    assert!(ancestor(&dir, &messages, json!({"id": "x", "parentId": "missing"})).is_err_and(|e| e.message() == "developer_parent_unavailable"));
+    assert!(ancestor(&dir, &messages, json!({"parentId": "a"})).is_err_and(|e| e.is("KeyError")));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Open WebUI client
+
+#[test]
+fn requests_are_encoded_as_the_task_loop_encodes_them() {
+    let mut headers = Map::new();
+    headers.insert("authorization".into(), json!("Bearer x"));
+    headers.insert("connection".into(), json!("keep-alive"));
+    headers.insert("content-type".into(), json!("application/json"));
+    headers.insert("content-length".into(), json!("999"));
+    let raw = webui::encode_request("POST", "/api/v1/chats/c%2F1", &headers, Some(b"{}"), "127.0.0.1:47322").unwrap();
+    assert_eq!(
+        raw,
+        b"POST /api/v1/chats/c%2F1 HTTP/1.1\r\nauthorization: Bearer x\r\ncontent-type: application/json\r\nHost: 127.0.0.1:47322\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}"
+    );
+    let raw = webui::encode_request("GET", "/api/tasks", &Map::new(), None, "h").unwrap();
+    assert_eq!(raw, b"GET /api/tasks HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n");
+    assert_eq!(webui::header_map("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-A:  b \r\nbad line"), vec![("content-length".into(), "2".into()), ("x-a".into(), "b".into())]);
+    assert!(webui::OpenWebUi::from_url("http://example.com:47322").is_err());
+    assert_eq!(webui::OpenWebUi::from_url("http://localhost").unwrap(), webui::OpenWebUi { host: "localhost".into(), port: 47322 });
+}
+
+fn serve(reply: &'static [u8]) -> (u16, std::thread::JoinHandle<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut data = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while !data.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = stream.read(&mut chunk).unwrap();
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&chunk[..n]);
+        }
+        stream.write_all(reply).unwrap();
+        data
+    });
+    (port, handle)
+}
+
+#[test]
+fn replies_are_read_sized_chunked_or_until_close() {
+    let cases: [(&'static [u8], &[u8]); 3] = [
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ntrueEXTRA", b"true"),
+        (b"HTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=1\r\nde\r\n0\r\n\r\n", b"abcde"),
+        (b"HTTP/1.1 404 Not Found\r\n\r\nuntil close", b"until close"),
+    ];
+    for (reply, body) in cases {
+        let (port, server) = serve(reply);
+        let client = webui::OpenWebUi { host: "127.0.0.1".into(), port };
+        let got = client.exchange("GET", "/api/tasks", &Map::new(), None, 5.0).unwrap();
+        assert_eq!(got.body, body);
+        assert!(server.join().unwrap().starts_with(b"GET /api/tasks HTTP/1.1\r\nHost: 127.0.0.1:"));
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let client = webui::OpenWebUi { host: "127.0.0.1".into(), port };
+    assert_eq!(client.exchange("GET", "/", &Map::new(), None, 1.0).unwrap().status, 504, "refused connect");
+    let (port, server) = serve(b"");
+    let client = webui::OpenWebUi { host: "127.0.0.1".into(), port };
+    assert_eq!(client.exchange("GET", "/", &Map::new(), None, 1.0).unwrap().status, 502, "closed before a head");
+    server.join().unwrap();
+    let (port, server) = serve(b"HTTP/1.1 abc\r\n\r\n");
+    let client = webui::OpenWebUi { host: "127.0.0.1".into(), port };
+    assert!(client.exchange("GET", "/", &Map::new(), None, 1.0).is_err_and(|e| e.is("ValueError")), "int(status) raises");
+    server.join().unwrap();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Engine choice and live view
+
+#[test]
+fn the_engine_choice_builds_the_classes_python_builds() {
+    let plan = JobChoice::Plan.class();
+    assert_eq!(plan.name, "DeveloperJob");
+    assert!(!plan.kind.tool_loop && !plan.kind.review_v2 && !plan.attrs.brief_first && !plan.attrs.acceptance_first);
+    let tools = JobChoice::ToolLoop { review_model: json!("qwen3.6:35b-coding") }.class();
+    assert_eq!(tools.name, "ToolLoopJobReviewV2");
+    assert!(tools.kind.tool_loop && tools.kind.review_v2 && tools.attrs.brief_first && tools.attrs.acceptance_first && tools.attrs.shell);
+    assert_eq!(tools.attrs.review_v2_model, json!("qwen3.6:35b-coding"));
+    assert_eq!(tools.attrs.review_v2_thinking, json!(true));
+    let job = JobChoice::Plan.construct(Default::default(), json!({"runtime": "rust"}), json!("m"), Value::Null);
+    assert_eq!(job.contract(), json!({"runtime": "rust"}));
+}
+
+#[test]
+fn the_live_view_quotes_reasoning_and_lists_the_last_steps() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("turn"), &json!("1")).unwrap();
+    state.take(&json!("thinking"), &json!("Devo leggere la cartella <foto>.\n\nPoi rinomino.")).unwrap();
+    let text = state.render(&json!("Progetto: genero le modifiche.")).unwrap();
+    assert!(text.starts_with("<details type=\"reasoning\" done=\"false\">\n<summary>Sta ragionando…</summary>\n> Devo leggere la cartella ‹foto›.\n>\n> Poi rinomino.\n</details>"));
+    assert!(text.ends_with("\n\n*Progetto: genero le modifiche.*"));
+    for i in 0..12 {
+        state.take(&json!("step"), &json!(format!("✓ passo {i}"))).unwrap();
+    }
+    assert_eq!(state.steps.len(), 10);
+    let text = state.render(&Value::Null).unwrap();
+    assert!(text.contains("done=\"true\" duration=\"1\"") && text.ends_with("- ✓ passo 11") && !text.contains("passo 1\n"));
+    assert!(state.take(&json!("thinking"), &json!(3)).is_err_and(|e| e.is("TypeError")));
+}

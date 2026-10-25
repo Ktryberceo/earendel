@@ -7,6 +7,7 @@ pub mod chat_context;
 pub mod developer_api;
 pub mod developer_preview;
 pub mod developer_projects;
+pub mod developer_runtime;
 pub mod developer_sessions;
 pub mod developer_settings;
 pub mod heavy_model;
