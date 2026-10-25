@@ -25,6 +25,7 @@ BRIEF_SCHEMA = {
     'type': 'object',
     'properties': {
         'goal': {'type': 'string', 'maxLength': 400},
+        'summary': {'type': 'string', 'maxLength': 600},
         'requirements': {'type': 'array', 'items': {'type': 'string', 'maxLength': 400},
                          'minItems': 1, 'maxItems': MAX_ITEMS},
         'interfaces': _LIST,
@@ -37,7 +38,7 @@ BRIEF_SCHEMA = {
                            'default': {'type': 'string', 'maxLength': 300}},
             'required': ['question', 'changes_result', 'default']}},
     },
-    'required': ['goal', 'requirements', 'interfaces', 'constraints', 'acceptance', 'open_questions'],
+    'required': ['goal', 'summary', 'requirements', 'interfaces', 'constraints', 'acceptance', 'open_questions'],
 }
 
 BRIEF_INSTRUCTION = '''<role>
@@ -79,7 +80,9 @@ from, without losing anything the user asked for.
   that says what the program must really do, and add an acceptance check that a simpler
   shortcut would fail. For a program that learns: it fits its parameters on part of the data,
   measures the error on data it did not see, and compares it with a naive guess.
-- Write the brief in the language of the request.
+- summary: two or three sentences for the person: what will be built, in plain words. It is shown
+  after "Ho capito così:", so do not start with "I understood" or repeat it. The environment says
+  which language each field is written in.
 </rules>
 
 <output>Return only the JSON object required by the schema.</output>'''
@@ -116,11 +119,17 @@ def brief_messages(request, runtime, files=None):
     # Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
     environment = ENVIRONMENT.get(runtime, '')
     language = request_language(request)
-    # The bench may ask for the brief in another language than the request's (A/B, 2026-10-25); the app never does.
-    written = os.environ.get('EARENDEL_BRIEF_LANGUAGE') or language
-    if language or written:
-        environment += (f' The person writes in {language or "their language"}: write every field of the brief '
-                        f'in {written}.')
+    # The brief guides the work in English, whatever the person's language: on Italian requests it passed
+    # 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
+    # Italian one did (2026-10-25). What the person reads (summary, questions) stays in their language.
+    # EARENDEL_BRIEF_LANGUAGE lets the bench compare another language.
+    written = os.environ.get('EARENDEL_BRIEF_LANGUAGE') or 'English'
+    if language and written == language:
+        environment += f' The person writes in {language}: write every field of the brief in {language}.'
+    else:
+        environment += (f' The person writes in {language or "the language of the request"}: write the brief in '
+                        f'{written}, except the summary and the open questions (question and default) in '
+                        f'{language or "the language of the request"}: those are shown to the person.')
     attached = ''
     if files:
         attached = ('\n<attached_files note="The user\'s real files; the program reads them.">\n'
@@ -138,6 +147,8 @@ def validate(value):
     if not isinstance(value, dict):
         raise ValueError('invalid_brief')
     brief = {'goal': text(value.get('goal'), 400)}
+    if text(value.get('summary'), 600):
+        brief['summary'] = text(value.get('summary'), 600)
     for key, limit in (('requirements', MAX_ITEMS), ('interfaces', 12), ('constraints', 12), ('acceptance', 12)):
         items = value.get(key)
         if not isinstance(items, list):
@@ -174,10 +185,13 @@ def blocking_questions(brief):
 
 def understood(brief, limit=10):
     """The chat line: "Ho capito così: …" with the goal and the numbered requirements."""
-    lines = ['Ho capito così: ' + brief['goal']]
-    lines += [f'{i}. {item}' for i, item in enumerate(brief['requirements'][:limit], 1)]
-    if len(brief['requirements']) > limit:
-        lines.append(f'… e altri {len(brief["requirements"]) - limit} requisiti.')
+    if brief.get('summary'):
+        lines = ['Ho capito così: ' + brief['summary']]
+    else:
+        lines = ['Ho capito così: ' + brief['goal']]
+        lines += [f'{i}. {item}' for i, item in enumerate(brief['requirements'][:limit], 1)]
+        if len(brief['requirements']) > limit:
+            lines.append(f'… e altri {len(brief["requirements"]) - limit} requisiti.')
     assumed = [q for q in brief.get('open_questions', []) if not q.get('changes_result') and q.get('default')]
     if assumed:
         lines.append('Dove non l’hai detto, scelgo: ' + '; '.join(q['default'] for q in assumed) + '.')

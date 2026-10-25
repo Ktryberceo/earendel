@@ -238,23 +238,37 @@ class Clarification(unittest.IsolatedAsyncioTestCase):
 
 
 class RequestLanguageTests(unittest.TestCase):
-    def test_italian_is_named_and_reaches_brief_and_actor(self):
+    def test_the_brief_works_in_english_and_speaks_to_the_person_in_their_language(self):
+        # 2026-10-25 bench, Italian requests, same code: English brief 2 passes of 3 comparable pairs, Italian 0;
+        # an Italian brief also invented a rule ("any other value is non risposto") the English one did not.
         import developer_brief
         text = 'Mi fai uno script Python che prende una cartella di foto e le rinomina con la data?'
         self.assertEqual(developer_brief.request_language(text), 'Italian')
-        self.assertIn('write every field of the brief in Italian', developer_brief.brief_messages(text, 'python')[1]['content'])
+        content = developer_brief.brief_messages(text, 'python')[1]['content']
+        self.assertIn('The person writes in Italian', content)
+        self.assertIn('in English', content)
+        self.assertIn('the summary and the open questions (question and default) in Italian', content)
         self.assertIsNone(developer_brief.request_language('ok'))
 
-    def test_the_bench_can_ask_for_an_english_brief(self):
-        # 2026-10-25: on one real request the Italian brief invented a rule and the English one did not;
-        # EARENDEL_BRIEF_LANGUAGE lets the bench compare both. The app never sets it.
+    def test_the_bench_can_ask_for_a_brief_in_the_persons_language(self):
         import developer_brief
         text = 'Mi fai uno script Python che prende una cartella di foto e le rinomina con la data?'
-        with patch.dict(os.environ, {'EARENDEL_BRIEF_LANGUAGE': 'English'}):
-            self.assertIn('write every field of the brief in English', developer_brief.brief_messages(text, 'python')[1]['content'])
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop('EARENDEL_BRIEF_LANGUAGE', None)
-            self.assertIn('in Italian', developer_brief.brief_messages(text, 'python')[1]['content'])
+        with patch.dict(os.environ, {'EARENDEL_BRIEF_LANGUAGE': 'Italian'}):
+            self.assertIn('write every field of the brief in Italian',
+                          developer_brief.brief_messages(text, 'python')[1]['content'])
+
+    def test_the_chat_shows_the_summary_in_the_persons_language(self):
+        import developer_brief
+        brief = developer_brief.validate({'goal': 'Rename photos by date.', 'summary': 'Rinomino le foto con la data.',
+                                          'requirements': ['Read EXIF dates.'], 'interfaces': [], 'constraints': [],
+                                          'acceptance': [], 'open_questions': []})
+        shown = developer_brief.understood(brief)
+        self.assertIn('Rinomino le foto con la data.', shown)
+        self.assertNotIn('Read EXIF dates.', shown)
+        without = developer_brief.validate({'goal': 'G', 'requirements': ['R'], 'interfaces': [], 'constraints': [],
+                                            'acceptance': [], 'open_questions': []})
+        self.assertIn('1. R', developer_brief.understood(without))   # older briefs keep the list
+
 
 class QuestionsAreAboutWhatNotHow(unittest.TestCase):
     def test_technical_choices_are_never_asked(self):

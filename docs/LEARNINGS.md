@@ -388,6 +388,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   note was faster on corrections (11 s) but made Light deliberate past the cap on "how do I
   launch it" (28–31 s, truncated); the neutral wording does not. Still open: the chat fallback
   itself timed out (77 s) because Light's load had evicted Heavy (7 GB system memory free).
+- **2026-10-25 — The brief works better in English.** Same 4 Italian quick tasks, Heavy, same code per
+  pair: English brief passed sensor frames and word frequency, the Italian brief passed neither
+  (k-means failed both; the CSV pair mixed two code versions and is excluded). One run per arm: an
+  indication, consistent with the Italian brief inventing a rule the English one did not. The brief
+  is now written in English; its `summary` and open questions stay in the person's language and are
+  what the chat shows ("Ho capito così: …").
 - **2026-10-25 — The acceptance step refused correct programs until they ran out of turns.** The
   brief-language bench (4 Italian quick tasks × Italian/English brief, Heavy) failed 8/8 at the
   80-turn limit, 6 of them with code the hidden verifier passed. Every run's finish was refused by
