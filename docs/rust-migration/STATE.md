@@ -51,7 +51,10 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | secreview | done (`3979c232`): high 1, medium 2, low 5 → phase 2 not met until fixed | — |
 | hardening | D10: fix H1, M1, M2, L2, L4, L5 with real-sandbox regression tests | sandbox, data staging, acceptance L4, chat L2 |
 | preview | S4: developer_preview, developer_api on the in-process Rust Workspace | `host/src/developer_{preview,api}.rs` |
-| rea | REA lane: rea_contract (core), rea_adapter (host), rea_job (job) | `rea_*.rs` |
+| rea | done (`31a3c29c`): 163 unchanged tests, differentials 0 | — |
+| runtime | S4: developer_runtime | `host/src/developer_runtime*` |
+| task-loop | S4: task_loop + `earendel-host` binary (drop-in for `python3 task_loop.py`) | `host/src/task_loop*`, `bin/earendel-host.rs` |
+| main-sync | mirror main's changes into Rust after each merge; `docs/rust-migration/SYNC.md` | changed modules only |
 | dataint | done (`see log`): Rust store behind the Workspace; e2e 99 cases 0 differences | — |
 | transport | S3: `chat_turn`, `thinking_supported`, `_read_http_body`, plan-engine HTTP | `job/src/ollama.rs`, `core/src/ollama_stream.rs` |
 | review | S3: review v2 functions, brief, acceptance | `job/src/developer_{review_v2,brief,acceptance}.rs` |
@@ -163,6 +166,8 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | developer_sessions, developer_agents | `331522a8` |
 | D10 security fixes; review: open high findings 0 | `22c5f863` |
 | Native job runner + bench wrapper | `62050cd6` |
+| main merged (acceptance changes) | `59f8271a` |
+| REA lane | `31a3c29c` |
 
 ## Next
 
