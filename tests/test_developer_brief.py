@@ -38,7 +38,7 @@ class BriefModule(unittest.TestCase):
 
     def test_chat_texts_show_the_understanding_and_ask_only_blocking_questions(self):
         text = brief_mod.understood(BRIEF)
-        self.assertTrue(text.startswith('Ho capito così: Uno strumento che conta i colori.'))
+        self.assertTrue(text.startswith('Ecco cosa preparo: Uno strumento che conta i colori.'))
         self.assertIn('1. Legge lo schermo', text)
         self.assertIn('tema scuro', text)
         self.assertEqual(brief_mod.blocking_questions(BRIEF), [])
@@ -100,7 +100,7 @@ class ToolLoopWithBrief(unittest.IsolatedAsyncioTestCase):
         self.assertLess(opening.index('<request>'), opening.index('<brief'))
         self.assertIn('Legge lo schermo due volte al secondo.', opening)
         self.assertIn('request is authoritative', opening)
-        self.assertTrue(any(n.startswith('Ho capito così:') for n in notes))
+        self.assertTrue(any(n.startswith('Ecco cosa preparo:') for n in notes))
         self.assertEqual(job.history[0]['phase'], 'brief')
         self.assertTrue(result['ok'])
 

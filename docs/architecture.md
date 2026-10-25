@@ -30,7 +30,7 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
    of the result card, Desktop copy (`desktop_copy`), receipts.
 3. **Brief** (M1.8) — `developer_brief.py`: before any code the tool loop asks the job model for a
    structured brief (goal, requirements, interfaces, constraints, acceptance, open questions);
-   the chat shows "Ho capito così: …". A question that changes the result stops the job and is
+   the chat shows "Ecco cosa preparo: …". A question that changes the result stops the job and is
    asked; the answer continues from the original request by host receipt. The original request
    stays authoritative next to the brief for the developer and reviewer v2.
 4. **Job** — by default (M1.3) `developer_tools.py` `ToolLoopJob` with reviewer v2

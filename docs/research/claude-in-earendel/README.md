@@ -124,7 +124,7 @@ fresh agent with no memory of run 1.
 |---|---|---|---|
 | 1 | CSV report (Rust, L2) | verifier FAIL 3/3 | verifier PASS; job lost by the host's review breakdown (overlap disclosed) |
 | 1b | same | | **PASS**, delivered in 9 turns, 23 min |
-| 2 | Kohonen window app (Rust, L4) | failed since 2026-10-18 | delivered in 6 turns; verifier FAIL on grey swatch borders, colours learned |
+| 2 | Kohonen window app (Rust, L4) | failed since 2026-10-18 | delivered in 6 turns; verifier FAIL on grey swatch borders; **PASS** after the founder ruled borders are not swatches |
 
 **Model or environment?** Both, and now separable. The environment let a capable model build the
 CSV task Heavy never solved, in 9 turns, and build and visually debug the founder's hardest task in
@@ -141,3 +141,8 @@ gaps hit a weaker model harder:
 4. **Missing feedback**: no compiler output from `rust_build`, no screenshot behind `observe_app`'s
    colour reading, finish errors without the measured value.
 5. **Missing tools**: no way to delete a file or to run a test against the previous source.
+
+**Verifier rule changed after the result, by the founder (2026-10-25):** a swatch's decorative border
+is not a swatch. The rule now ignores a rectangle with a smaller one drawn over it covering most of it.
+Checked after the change: reference `good` PASS, reference `broken` FAIL, run 2 PASS (27 frames). Both
+verdicts are kept here, in this order, because the change came after seeing the result.
