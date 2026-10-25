@@ -39,8 +39,8 @@ Counted with `git ls-files` at `50c840d7` (comments and blank lines included):
 | Part | Files | Lines | Runs in |
 |---|---:|---:|---|
 | Python host, `scripts/*.py` (excluding `developer-support/`) | 55 | 24,287 | bundled CPython 3.12 (`Earendel.app/Contents/Resources/python`) and, for 9 of them, Open WebUI's own Python (§1.4) |
-| Shell scripts, `scripts/*.sh` | 13 | 1,933 | `/bin/bash`, calling `python3` heredocs (e.g. `scripts/mac-setup.sh:131-139`) |
-| Swift app, `packaging/*.swift` | 6 | 2,587 | `Earendel.app/Contents/MacOS/Earendel` |
+| Shell scripts, `scripts/*.sh` | 15 | 1,933 | `/bin/bash`, calling `python3` heredocs (e.g. `scripts/mac-setup.sh:131-139`) |
+| Swift app, `packaging/*.swift` | 7 | 2,587 | `Earendel.app/Contents/MacOS/Earendel` |
 | JavaScript injected into Open WebUI, `packaging/loader.js`, `heavy-discovery.js` | 2 | 566 | the chat page (WKWebView) |
 | Helpers given to Arc's programs, `scripts/developer-support/` | 4 | 1,292 | Arc's programs (Rust SDK 615, `leggi_dati.py` 207, `leggi_dati.js` 412, `screen_pattern.swift` 58) |
 | Skills given to Arc, `scripts/developer-skills/*.md` | 11 | 1,197 | the model's context |
@@ -79,7 +79,7 @@ Lines are physical lines. "Ext." lists what the module touches outside its own p
 |---|---:|---|---|---|
 | `chat_agent.py` | 348 | First action by Ollama tool calling (`start_project`, `create_file`, `run_command`, `reply`); route memo saved to `Projects/.earendel-routes.json` | O, F | `test_chat_agent` (23) |
 | `chat_commands.py` | 426 | One allowlisted program on the chat's attachments in a per-chat Workspace; results uploaded as multipart (`:237-241`) | S, W, F | `test_chat_commands` |
-| `developer_intent.py` | 468 | Pure intent and contract (runtime, graphical, Desktop): 59 regular expressions (`:19-61`) | — | `test_developer_intent` (31) |
+| `developer_intent.py` | 468 | Pure intent and contract (runtime, graphical, Desktop): 54 literal regular expressions, the main ones at `:19-61` | — | `test_developer_intent` (31) |
 | `reasoning.py` | 442 | Reasoning effort from the kind of request; progress lines | — | `test_reasoning` |
 | `calculator.py` | 312 | Exact arithmetic: parses with Python's `ast`, evaluates with `Decimal` (`:9-130`) | — | `test_reasoning` |
 | `file_contract.py` | 241 | File-action intent and verifiable receipts | — | `test_file_actions`, `test_text_export` |
@@ -91,7 +91,7 @@ Lines are physical lines. "Ext." lists what the module touches outside its own p
 
 | Module | Lines | Responsibility | Ext. | Main tests |
 |---|---:|---|---|---|
-| `developer_runtime.py` | 1,240 | Owns a developer turn: workspace, progress events, saved-branch context, result card, Desktop copy, receipts | W, F | `test_developer_runtime` (79, 27 `patch`) |
+| `developer_runtime.py` | 1,240 | Owns a developer turn: workspace, progress events, saved-branch context, result card, Desktop copy, receipts | W, F | `test_developer_runtime` (79, 129 `patch` calls) |
 | `developer_sessions.py` | 379 | Native-authorized project copies, preview lifecycle, `/earendel/projects` controller | F | `test_developer_sessions`, `test_developer_data_sessions` |
 | `developer_projects.py` | 338 | Bounded UTF-8 project snapshots, NFC/casefold collision checks | F, C | `test_developer_projects` |
 | `developer_preview.py` | 362 | Host-only static preview server (threads) | S | `test_developer_preview` |
@@ -127,7 +127,7 @@ Lines are physical lines. "Ext." lists what the module touches outside its own p
 
 | Module | Lines | Responsibility | Ext. | Main tests |
 |---|---:|---|---|---|
-| `rea_job.py` | 1,073 | Bounded static REA jobs on the project lifecycle | O, W | `test_rea_job` (48, 32 `patch`), `test_rea_runtime` |
+| `rea_job.py` | 1,073 | Bounded static REA jobs on the project lifecycle | O, W | `test_rea_job` (48, 50 `patch` calls), `test_rea_runtime` |
 | `rea_contract.py` | 842 | Schemas, source references, inert report export | — | `test_rea_contract` (51) |
 | `rea_adapter.py` | 630 | Pinned offline REA CLI (Node) under `sandbox-exec` | S, C | `test_rea_adapter` |
 | `prepare-rea-tools.py` | 174 | Explicit, networked preparation of the REA tool (gpgv, npm) | P | — |
@@ -143,10 +143,10 @@ Lines are physical lines. "Ext." lists what the module touches outside its own p
 
 | Module | Lines | Responsibility | Shipped in the app? |
 |---|---:|---|---|
-| `pin-chat-models.py` | 599 | Open WebUI admin configuration: model list, installs the filters and tools of §1.4 (`:196-305`) | yes |
+| `pin-chat-models.py` | 599 | Open WebUI admin configuration: model list, installs the filters and tools of §1.4 (`:181-306`) | yes |
 | `prepare_models.py` | 187 | First-launch model pulls with machine-readable progress | yes |
 | `setup-runner.py`, `setup_diagnostics.py`, `installer_io.py` | 336 | Setup orchestration, diagnostics, resumable downloads, DMG plists | yes |
-| `backup-extract.py`, `backup-state.py`, `check-backup.py` | 404 | Backup and restore helpers | installed by `mac-setup.sh:587` |
+| `backup-extract.py`, `backup-state.py`, `check-backup.py` | 404 | Backup and restore helpers | the first two installed by `mac-setup.sh:587`; `check-backup.py` run by `check-backup.sh:136` |
 | `check-model-library.py`, `measure-local.py`, `build-brand*.py` | 443 | Developer tools | no |
 
 **I. Open WebUI plug-ins (911 lines)**: `write_file_tool.py` (532, an Open WebUI *Tool*,
@@ -228,8 +228,8 @@ replacement possible (§4.3).
 
 | Kind | How many | Examples |
 |---|---|---|
-| Pure tests: files with no mock, no private attribute, no real process or server | 212 of 1,238 test definitions (17 %) | `test_chat_agent` (23), `test_frontend_integration` (20), `test_file_actions`, `test_developer_context_codec`, `test_reasoning`; many more are pure except for a few private-attribute reads, e.g. `test_developer_intent` (2) |
-| White-box tests with `unittest.mock.patch` | 150 `patch` calls in 23 files | `test_rea_job` (32), `test_developer_runtime` (27), `test_rea_runtime` (12) |
+| Pure tests: files with no mock, no private attribute, no real process or server | 104 of 1,238 test definitions (8 %) in 12 files | `test_developer_context_codec` (14), `test_reasoning` (13), `test_developer_python_diagnostics` (13), `test_frontend_prototype` (11), `test_rea_intent` (10); many single tests elsewhere are pure too, but their files import mocks |
+| White-box tests with `unittest.mock.patch` | 643 `patch` calls (513 `patch.object`, 102 `patch`, 28 `patch.dict`) in 41 files | `test_developer_runtime` (129), `test_text_export` (72), `test_rea_generation_options` (65), `test_rea_job` (50) |
 | Tests that read private attributes (`obj._name`) | 338 uses | `test_developer_workspace` (111), `test_developer_check_identity` (35), `test_developer_api` (30) |
 | Real `sandbox-exec` and real processes | 25 files build a real `Workspace` | `test_sandbox_test_ports`, `test_developer_real_input` |
 | Fake HTTP servers (Ollama, Open WebUI) | 11 files | `test_developer_transport`, `test_developer_tools` |
@@ -348,7 +348,7 @@ files and link counts ≠ 1 (`_bytes` `:489-502`), and writes atomically with
 in `out/`): port it with its tests first and have it security-reviewed on its own.
 
 **5. Regular expressions.** 218 literal patterns in 28 modules (`re.compile`/`search`/`match`/
-`sub`/…), 54 in `developer_intent.py` alone, plus 32 built at run time. 11 use lookaround and 2
+`sub`/…), 54 in `developer_intent.py` alone, plus 14 `bytes` patterns and 18 built at run time. 11 use lookaround and 2
 use backreferences (`developer_intent.py` 6, `calculator.py` 2, `frontend_prototype.py`,
 `rea_intent.py`, `setup_diagnostics.py`, `context_budget.py`), which the `regex` crate does not
 support: they need `fancy-regex` or a rewrite. Python details that change meaning silently:
@@ -359,7 +359,7 @@ runs the Python and the Rust pattern on every request in `bench/routing/` and ev
 
 **6. JSON that must be byte-identical.** 185 `json.dumps` calls; 32 with `sort_keys=True`, 51 with
 `ensure_ascii=False`. Python's defaults differ from `serde_json`: separators `", "`/`": "`,
-non-ASCII escaped as `è` and astral characters as surrogate pairs (`"😀"`), floats
+non-ASCII escaped as `\u00e8` and astral characters as surrogate pairs (`"\ud83d\ude00"`), floats
 as `1e+16` and `1e-05` (measured; `serde_json`/Rust print `1e16`, `1e-5`), and insertion order
 preserved. Where it matters: review fingerprints (`developer_review_v2.py:212-217` hashes
 `json.dumps(..., sort_keys=True, separators=(',', ':'))`), byte budgets measured on
@@ -375,7 +375,7 @@ Limits are written both ways in the host (`MAX_FILE_BYTES` in bytes, but `len(re
 `developer_workspace.py:466`, `MAX_COMMAND_ARG_CHARS = 4096` `:58`, the 300-character memory note
 of M1.16 in characters), and so are slices (`str(response['error'])[:300]`,
 `developer_tools.py:451`). Each needs the right unit in Rust (`chars().count()`, `char_indices`).
-`unicodedata.normalize('NFC', path).casefold()` decides path collisions in four modules
+`unicodedata.normalize('NFC', path).casefold()` decides path collisions in five modules
 (`developer_context.py:65`, `developer_jobs.py:305`, `developer_projects.py:185`,
 `developer_review.py:88`, `rea_adapter.py:252`); `casefold` is *full* case folding (`ß` → `ss`),
 which `str::to_lowercase` is not: use `caseless` and check its Unicode version against
@@ -420,7 +420,7 @@ true; going multi-threaded is a later, separate change.
 **10. Coupling to Open WebUI internals.** The task module patches the minified chunk
 `/_app/immutable/chunks/BCYN5LlE.js` of Open WebUI 0.11.4 after checking its SHA-256
 (`literal_input.py:9-61`), rewrites `<title>`, and installs plug-ins through the admin API
-(`pin-chat-models.py:196-305`). 30 Open WebUI endpoints are called (`/api/v1/chats/*`,
+(`pin-chat-models.py:181-306`). About 30–40 distinct Open WebUI endpoints are called (the count depends on how templated paths are grouped) (`/api/v1/chats/*`,
 `/api/v1/files/*`, `/api/tasks/*`, `/api/v1/auths/*`, …). None of this gets harder in Rust, but
 none gets easier: the coupling is the same.
 
@@ -434,26 +434,26 @@ the prerequisites of §7 phase 0 (plan engine removed, REA decided, test suite c
 | Group / module | Python lines | Rust shape | Maps directly | Hard | Agent-days | Conf. |
 |---|---:|---|---|---|---:|---|
 | **Test harness** (golden capture, differential runner, `cargo` workspace in `check.sh`, PyO3 build, signing of the extension) | — | `tools/`, `host/` workspace | `cargo test`, `insta` | capturing Python outputs for ≈ 1,000 cases without freezing bugs | 4–6 | M |
-| **B** pure intent and routing: `developer_intent`, `reasoning`, `calculator`, `file_contract`, `frontend_prototype`, `rea_intent`, `context_budget` | 2,195 | `earendel-core` library | data tables, contracts | 59 + 13 non-`regex` patterns, Python `Decimal`, the Open WebUI copies (§3.2) | 5–8 | M |
-| **D** pure parts: `developer_context`, `developer_python_diagnostics`, `developer_review` contract, `developer_variants`, `developer_skills`, `developer_memory` text | 1,245 | `earendel-core` | framing, validation | `csv.Sniffer`, `difflib`, byte budgets | 3–4 | M |
+| **B** pure intent and routing: `developer_intent`, `reasoning`, `calculator`, `file_contract`, `frontend_prototype`, `rea_intent`, `context_budget` | 2,195 | `earendel-core` library | data tables, contracts | 54 + 11 non-`regex` patterns (lookaround, backreferences), Python `Decimal`, the Open WebUI copies (§3.2) | 5–8 | M |
+| **D** pure parts: `developer_context`, `developer_python_diagnostics`, `developer_review` contract, `developer_variants`, `developer_skills`, `developer_memory` text | 1,160 | `earendel-core` | framing, validation | `csv.Sniffer`, `difflib`, byte budgets | 3–4 | M |
 | **E** `developer_workspace` + `developer_data` | 2,648 | `earendel-sandbox` crate + helper binary | profiles, limits, ZIP export | no-follow I/O, SBPL text, rlimits/`setsid`/fds, sweep, port leases, SQLite migrations; security review | 8–11 | M |
 | Ollama and Open WebUI transport; `chat_agent`, `chat_commands` | ≈ 1,100 | `earendel-ollama`, `earendel-webui` | request bodies | error-code mapping, NDJSON caps, multipart, route memo file | 3–4 | M |
 | **D** job: `developer_tools` (1,815), `DeveloperJob` base after plan-engine removal (≈ 1,100 of 2,105), `developer_review_v2` (601), `developer_acceptance` (224), `developer_brief` (196), `developer_agents` (448, or drop) | ≈ 4,400 | `earendel-job` | the tool table, the loop | prompt bytes, repeat breaker, gates, review pipeline, byte-pinned compaction | 9–13 | L |
-| **C** project runtime: `developer_runtime`, `developer_sessions`, `developer_projects`, `developer_preview`, `developer_api`, `developer_settings` | 2,655 | `earendel-host` modules | controllers | 27 `patch`-based runtime tests to rewrite; preview/API threads; Desktop copy | 5–7 | M |
+| **C** project runtime: `developer_runtime`, `developer_sessions`, `developer_projects`, `developer_preview`, `developer_api`, `developer_settings` | 2,655 | `earendel-host` modules | controllers | 129 `patch` calls in the runtime tests to rewrite; preview/API threads; Desktop copy | 5–7 | M |
 | **A** edge: `task_loop`, `literal_input`, `runtime_diagnostics`, `chat_context`, `heavy_model`, `resident_model` | 3,026 | `earendel-host` binary | routes, health | turn lifecycle (`ACTIVE`, `ROUTING`, duplicate waits, cancellation), HTML/JS rewriting, chat polling | 6–8 | M |
 | **G** verification runner | 841 | `earendel-verify` | case table | WebSocket + Engine.IO frames | 2–3 | M |
 | **H** shipped setup code (`pin-chat-models`, `prepare_models`, `setup-runner`, `setup_diagnostics`, `installer_io`, backup helpers) + `python3` heredocs in `mac-setup.sh` | ≈ 1,530 + shell | `earendel-setup` binary | HTTP calls, progress lines | resumable downloads, DMG plists, the Open WebUI plug-in installation | 4–6 | M |
 | Swift launch changes, build and notarization scripts, bundle tests | — | — | — | `tests/test_bundle_modules.py` equivalent for the binary | 1–2 | H |
 | Integration: bench parity per phase, native-chat rounds, fixes they find | — | — | — | drift found only end to end | 5–8 | L |
 | **Total without REA** | ≈ 19,600 shipped | | | | **55–80** | **M–L** |
-| **F** REA lane, if kept | 2,719 | `earendel-rea` | contracts | 32-`patch` tests, the Node tool adapter | 5–7 | M |
+| **F** REA lane, if kept | 2,719 | `earendel-rea` | contracts | 50 + 24 `patch` calls in its job and runtime tests, the Node tool adapter | 5–7 | M |
 | Developer-only scripts (`measure-local`, `check-*`, `build-brand*`) | 443 | keep in Python (not shipped) | — | — | 0 | — |
 | Open WebUI plug-ins (`write_file_tool`, `see_image_filter`) | 911 | stay Python while Open WebUI stays | — | — | 0 | — |
 
 Scaling rule for re-estimating when the decision comes: ≈ 2.3–3.4 agent-days per 1,000 shipped
 Python lines (the 46–66 days of the module rows over ≈ 19,600 lines), plus a fixed 10–14 days for
-the harness and integration. The host grew by +4,575/−388 lines in the last week alone (git log
-2026-10-18..25), so the number at decision time will be higher than today's.
+the harness and integration. The host grew by +4,517/−124 lines in the last week alone (`git diff --shortstat` on
+`scripts/*.py`, last commit before 2026-10-18 → `50c840d7`), so the number at decision time will be higher than today's.
 
 Calibration and why the range is wide: there is one in-repo data point of a parity port — the
 JavaScript `leggi_dati` (207 Python lines, 412 JavaScript lines, parity test and fuzzing) was done
@@ -468,8 +468,8 @@ change during the port; every behavioural change during the port is done twice.
 
 `packaging/*.swift` (2,587 lines) is a thin native shell: the `WKWebView` window and its policy
 (`ChatPolicy.swift`), the native file picker (LEARNINGS 2026-10-23), setup views, the developer
-and verification windows, and process launches of the bundled Python (`EarendelWindow.swift:332`,
-`:1149`, `:1193`, `:1259`; `VerificationWindow.swift:179`). It talks to the host only over HTTP
+and verification windows, and process launches of the bundled Python (`EarendelWindow.swift:333`, `:1260`;
+`VerificationWindow.swift:180`; `SetupPreview.swift:32`). It talks to the host only over HTTP
 on `127.0.0.1:47321` and by launching processes, so a Rust host changes four launch sites (the
 executable path and arguments) and nothing else.
 
@@ -490,7 +490,7 @@ a product decision (a chat UI, accounts, files, RAG, search) far larger than thi
 is not proposed here.
 
 What the migration must handle is the code that runs **inside** it (§1.4): the context-budget
-filter and the file tool are built from seven host modules (3,106 distinct lines). Three options:
+filter and the file tool are built from eight modules (2,727 distinct lines; with `see_image_filter`, 3,106). Three options:
 
 1. **Keep a Python copy for the plug-ins, held equal by a parity test** (as `leggi_dati.py`/`.js`).
    Cost: every change to intent or file-contract code is made twice, for as long as Open WebUI
@@ -558,11 +558,16 @@ they can arbitrate a port (§6).
 
 Of 1,238 test definitions (`def test` in `tests/test_*.py`):
 
-| Kind | Share (estimate from the §1.6 counts) | Treatment |
+| Kind | Share (counted by file, `tests/test_*.py`) | Treatment |
 |---|---|---|
-| **Data in, data out**: pure functions, no process, no mock (intent, reasoning, file contract, calculator, context codec, Python diagnostics, variants, REA intent, frontend categories) | ≈ 35 % | Turn into **golden tables**: one JSON file per module of `{input, expected}` cases, generated once by running the Python implementation and reviewed (a captured bug is still a bug). Both implementations read the same table: `unittest` for Python, a `cargo test` that iterates the table for Rust. The Python test files keep their names and docstrings as the index of behaviours. |
-| **Behaviour at a real boundary**: fake Ollama / Open WebUI servers, real `sandbox-exec`, real processes and files | ≈ 30 % | Keep as **black-box scenarios** that drive a process from outside: HTTP on the task-module port, or a JSON-in/JSON-out CLI of the sandbox helper. The driver stays Python `unittest` (test tooling may stay Python; only the shipped host changes language), and the same scenario runs against the Python and the Rust implementation until the Python one is removed. |
-| **White-box orchestration**: `unittest.mock.patch` (150 calls), private attributes (338 uses), `ToolLoopJob` built on fakes | ≈ 35 % | **Rewrite** as Rust unit tests, one or more per Python test, with the same name. A traceability file (`tests/port-map.tsv`: Python test id → Rust test ids) is checked by a test: a module marked ported fails `check.sh` if any of its Python tests has no mapped Rust test. |
+| **Data in, data out**: pure functions, no process, no mock (intent, reasoning, file contract, calculator, context codec, Python diagnostics, variants, REA intent, frontend categories) | 138 tests (11 %) sit in files with no mock and ≤ 3 private reads | Turn into **golden tables**: one JSON file per module of `{input, expected}` cases, generated once by running the Python implementation and reviewed (a captured bug is still a bug). Both implementations read the same table: `unittest` for Python, a `cargo test` that iterates the table for Rust. The Python test files keep their names and docstrings as the index of behaviours. |
+| **Behaviour at a real boundary**: fake Ollama / Open WebUI servers, real `sandbox-exec`, real processes and files | 83 tests (7 %) sit in files with real processes or servers and no mock | Keep as **black-box scenarios** that drive a process from outside: HTTP on the task-module port, or a JSON-in/JSON-out CLI of the sandbox helper. The driver stays Python `unittest` (test tooling may stay Python; only the shipped host changes language), and the same scenario runs against the Python and the Rust implementation until the Python one is removed. |
+| **White-box orchestration**: `unittest.mock.patch` (643 calls), private attributes (338 uses), `ToolLoopJob` built on fakes | 1,017 tests (82 %) sit in files that use mocks or more than 3 private reads; many individual tests in them are pure, so this is an upper bound | **Rewrite** as Rust unit tests, one or more per Python test, with the same name. A traceability file (`tests/port-map.tsv`: Python test id → Rust test ids) is checked by a test: a module marked ported fails `check.sh` if any of its Python tests has no mapped Rust test. |
+
+Counted by file the white-box share is large: most test files mix pure tests with a few patched
+ones, so the real per-test split is known only after phase 0.5 classifies each test. If more than
+half of the tests turn out to need rewriting, plan for the upper end of the §2.3 ranges: rewriting
+tests, not porting code, then dominates the effort.
 
 Pinned bytes (the 112 SHA-256 literals, prompt texts, `CONTEXT_BYTES` margins, schemas sent to
 Ollama) become `insta` snapshots generated from the Python output, so a byte that changes is a
@@ -653,7 +658,7 @@ read or written.
 | CPU time per task-module start (load-independent) | 0.47–0.56 s user | 0.06–0.07 s user | < 0.02 s (estimate from the probes) | `tools/phases.py` with `/usr/bin/time` |
 | `import task_loop` alone | 0.33 s best (0.5–1.7 s under load) | 0.033–0.036 s | — | `tools/phases.py`, `-X importtime` |
 | Resident memory of the task module | 43.9–45.1 MiB after start; the live 0.2.19 instance of another session: 31.6 MiB after 4 h 35 min (`ps`, read only); `resident_model.py hold`: 6.0 MiB | 34.5 MiB after start | std-only 1.8 MiB; `sizeprobe` 6.3 MiB; full host estimated 10–20 MiB | `ps -o rss` |
-| Proxy overhead per request through the task module (fake upstream) | small JSON: +0.8 ms min (0.78 → 1.55 ms); 1 MiB body: +2.4 ms min (1.14 → 3.53 ms); medians under load +4 / +8 ms | same | estimated +0.1–0.3 ms; streaming instead of buffering (`exchange` reads whole responses up to 32 MiB, `task_loop.py:352-381`) | `tools/startup.py`, 100 requests each |
+| Proxy overhead per request through the task module (fake upstream) | small JSON: +0.8 ms min (0.78 → 1.55 ms); 1 MiB body: +2.4 ms min (1.14 → 3.53 ms); medians under load +4 / +8 ms | same | estimated +0.1–0.3 ms; streaming instead of buffering (`exchange` reads whole responses, `task_loop.py:352-399`; only chunked bodies are capped, at 32 MiB, `:421`) | `tools/startup.py`, 100 requests each |
 | One sandboxed command, `run_command(['python3', 'main.py'])` | 95 ms min, 124 ms median (n = 20) | same | estimated 65–75 ms: the sandboxed interpreter stays, host overhead drops | `tools/sandbox.py` |
 | of which: sandboxed Python itself (`sandbox-exec -f policy python -I -c pass`) | 57 ms min, 77 median | | same (language-independent) | |
 | of which: `sandbox-exec` alone (`(allow default)`, `/usr/bin/true`: 30.3 vs 6.4 ms) | +24 ms | | same | |
@@ -672,7 +677,7 @@ read or written.
 - **Start-up is the visible gain, and most of it is available in Python today.** The shipped app
   has no bytecode at all (`python-build-standalone` "install_only_stripped" has no `__pycache__`,
   and every launch path sets `PYTHONDONTWRITEBYTECODE=1` or `-B`: `EarendelWindow.swift:334-340`,
-  `mac-setup.sh:9`), so every start of the task module compiles ≈ 24,000 lines of the host plus the
+  `mac-setup.sh:9`), so every start of the task module compiles the 25 host modules it imports at start (13,737 lines) plus the
   standard-library modules it imports: ≈ 0.5 s of CPU, 1.4–1.8 s of wall time on a loaded Mac.
   The same start with a bytecode cache costs 0.06–0.07 s of CPU. The same applies to the other
   Python processes of a launch (`setup-runner.py`, `prepare_models.py`, `pin-chat-models.py`,
@@ -716,7 +721,7 @@ the sandbox.
    tests (`test_real_confinement_canaries_read_write_fork_network` and the port-lease tests) run
    against it, and an independent security review before S2 reaches `main`.
 3. **Iteration speed while the loop still changes.** In the week 2026-10-18..25, 95 commits
-   touched `scripts/*.py` (+4,575/−388 lines), 54 of them `developer_tools.py`. During a port every
+   touched `scripts/*.py` (net +4,517/−124 lines; `git log`, merges included), 54 of them `developer_tools.py`. During a port every
    behavioural change is made twice (or queued), and Rust's edit-compile cycle and stricter types
    slow the kind of quick experiment that found most LEARNINGS entries. Starting early would tax
    exactly the work that improves the bench. Mitigation: the criteria of §6.2, and a "port window"
@@ -766,7 +771,7 @@ by phase.
 | **2 · Sandbox (S2)** | `earendel-sandbox` helper: file operations, SBPL, `_execute`, sweep, port leases, packaging, export, data migrations | 9–12 | every workspace, sandbox, real-input, port-lease and data test green against the helper; SBPL goldens identical; confinement canaries pass; security review in `docs/research/` with no open high finding; per-command overhead measured ≤ Python's |
 | **3 · Job (S3)** | `earendel-job`: Ollama client, tool loop, brief, acceptance, variants, memory, review v2 | 13–19 | 20 job replays give identical host actions; bench quick tier on Medium and Heavy not lower than the last Python run, 0 false PASS; review benchmark verdicts within the repeat variance of the Python reviewer; 5 native-chat project requests delivered and used by hand |
 | **4 · Host (S4)** | `earendel-host` on 47321: edge proxy, routing, chat agent and commands, runtime, sessions, preview, API, verification runner, setup and `mac-setup.sh` heredocs; Swift launches the binary | 20–30 | HTTP scenarios green against the Rust host; no Python process started by the app except Arc's programs (checked with `ps`); fresh install on a clean account works offline after setup; human-test-gate checks re-run at their thresholds; notarized release |
-| **5 · Remove** | delete the Python host modules and their Python-only tests once `port-map.tsv` maps every test; Python kept only as a toolchain (or moved per M2) | included above | `check.sh` green; no `python3` in any launch path of the host; bundle size measured and recorded |
+| **5 · Remove** | delete the Python host modules and their Python-only tests once `port-map.tsv` maps every test; Python kept only as a toolchain (or moved per M2) | 1 | `check.sh` green; no `python3` in any launch path of the host; bundle size measured and recorded |
 | **Total phases 1–5** | | **55–80** | |
 
 GPU time is the serial resource: phases 3 and 4 each need a quick-tier run per model (≈ 6 h per

@@ -76,8 +76,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   (`tests/test_reasoning.py`). Not yet seen in the native app.
 - **2026-10-25 — The shipped app has no bytecode, so every Python start compiles the host.**
   python-build-standalone "install_only_stripped" ships no `__pycache__`, and every launch path sets
-  `-B` or `PYTHONDONTWRITEBYTECODE=1`, so each start of `task_loop.py` compiles ≈ 24,000 host lines
-  plus the stdlib it imports: 0.47–0.56 s of CPU, 1.4–1.8 s wall on a loaded Mac. With a bytecode
+  `-B` or `PYTHONDONTWRITEBYTECODE=1`, so each start of `task_loop.py` compiles the 25 host modules it
+  imports (13,737 lines) plus the stdlib it needs: 0.47–0.56 s of CPU, 1.4–1.8 s wall on a loaded Mac. With a bytecode
   cache the same start costs 0.06–0.07 s of CPU (measured with `-X pycache_prefix`, 0.2.19
   interpreter). Shipping `unchecked-hash` `.pyc` files fixes it without a language change.
   Evidence: `docs/research/rust-migration/README.md` §5.
