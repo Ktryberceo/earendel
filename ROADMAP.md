@@ -159,6 +159,11 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 
 ## Founder decisions (newest first)
 
+- **2026-10-25** — The Rust migration starts now, as a separate team: one dedicated session works
+  without interruption on branch `rust/migration`, never merges into `main`, and brings `main` into
+  its branch regularly. The Python host keeps improving on `main` meanwhile. The switch happens only
+  when the Rust host passes the same test suite and the bench does not score lower. Supersedes the
+  2026-10-24 "only when stable" timing; the analysis is `docs/research/rust-migration/README.md`.
 - **2026-10-24** — Rust migration later, not now: when Earendel is completely stable (the host loop
   no longer changes from week to week), the whole host (today Python, about 24,500 lines) moves to
   Rust. Until then it stays in Python: the host is 1–4 % of a job's time, and fast iteration on the
