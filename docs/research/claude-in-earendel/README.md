@@ -43,4 +43,27 @@ Earendel, works only with what Arc has, and reports what was missing.
 
 ## Runs
 
-(to be filled after the runs, with the audit, the verifier verdicts and the gap list)
+### Run 1 — `sw-csv-group-report-rust` (2026-10-25, 17:48–18:27)
+
+- **Audit: valid.** 20 shell commands: the bridge's `show`/`reply`, writing its own reply files and
+  `gaps.md`, and reading the output of its own backgrounded `show`. No access to the task folder,
+  verifiers, `bench/gate/`, earlier evidence or the experimenter.
+- **Job: failed, by the host.** 10 turns, 4 finishes, 38.2 min. `main.rs` passed `rust_build`,
+  `rust_test` (9 tests of its own) and acceptance; the static review then aborted inside Ollama
+  (`prediction aborted, token repeat limit reached`, now recorded as `upstream_error`) and the host
+  failed the whole job (`local_model_failed`). By the pre-registered criterion: **not a success**.
+- **Hidden verifier on the delivered source: PASS** ("7 CSV files compared with an exact RFC 4180
+  report, 8 malformed inputs with the stated error"). Arc (Heavy) failed this verifier 3/3.
+- **Gaps the agent reported** (full text: `output/claude-in-earendel/run1/gaps.md`; each to be checked
+  against the code):
+  1. The reviewer's own failure ended the job, with no retry, and reads as the developer's failure.
+  2. Host guidance and the reviewer contradict each other: the system prompt says to accept a blank
+     last line and column names differing in case or spacing; the reviewer rejected both (2 finish
+     rounds, about 15–20 min of host time).
+  3. The first acceptance run reported every case as "printed '' with exit code None" with no reason;
+     the same source passed on resubmission (2 turns).
+  4. The limit of 4 calls per turn (none after finish) is enforced but never stated; the prompt says
+     "a few" (1 turn).
+  5. The brief contradicts the request on record numbering, has a typo in the output header, and its
+     acceptance commands use `cargo run` although there is no Cargo here.
+
