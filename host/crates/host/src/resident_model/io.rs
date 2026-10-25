@@ -497,12 +497,17 @@ pub fn native_urlopen(request: &HttpRequest) -> PyResult<Vec<u8>> {
     }
     let mut reader = std::io::BufReader::new(stream);
     let (status, reason, headers) = read_head(&mut reader)?;
-    let mut body = read_body(&mut reader, &headers, &method, status)?;
+    let limit = if !(200..300).contains(&status) {
+        Limit::Soft(MAX_ERROR_BODY_BYTES)
+    } else {
+        match request.read_limit {
+            Some(n) => Limit::Soft(n),
+            None => Limit::Hard(MAX_BODY_BYTES),
+        }
+    };
+    let body = read_body(&mut reader, &headers, &method, status, limit)?;
     if !(200..300).contains(&status) {
         return Err(PyExc::http_error(&request.url, status, &reason, body));
-    }
-    if let Some(n) = request.read_limit {
-        body.truncate(n);
     }
     Ok(body)
 }
@@ -552,11 +557,69 @@ fn header<'a>(headers: &'a Headers, name: &str) -> Option<&'a str> {
     headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
-fn read_body(reader: &mut impl std::io::BufRead, headers: &Headers, method: &str, status: u16) -> PyResult<Vec<u8>> {
+/// The most a response body may hold when the caller set no `read_limit` (D9: Python's
+/// `json.load(response)` reads without bound; a local server must not make the host allocate
+/// whatever it announces).
+pub const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
+/// The most an error response's body may hold (`HTTPError` keeps it for the caller).
+pub const MAX_ERROR_BODY_BYTES: usize = 1024 * 1024;
+const STEP: usize = 64 * 1024;
+
+/// How much of the body to read: `Soft(n)` stops after n bytes like `response.read(n)`,
+/// `Hard(n)` fails beyond n.
+#[derive(Clone, Copy)]
+enum Limit {
+    Soft(usize),
+    Hard(usize),
+}
+
+impl Limit {
+    fn bytes(self) -> usize {
+        match self {
+            Limit::Soft(n) | Limit::Hard(n) => n,
+        }
+    }
+}
+
+fn too_large() -> PyExc {
+    PyExc::new("ValueError", "response body too large")
+}
+
+/// Read up to `want` more bytes into `body` in bounded steps; `Ok(false)` at end of stream.
+fn read_some(reader: &mut impl std::io::BufRead, body: &mut Vec<u8>, want: usize) -> PyResult<usize> {
+    let mut got = 0;
+    let mut step = [0u8; STEP];
+    while got < want {
+        let n = (want - got).min(STEP);
+        match reader.read(&mut step[..n]) {
+            Ok(0) => break,
+            Ok(k) => {
+                body.extend_from_slice(&step[..k]);
+                got += k;
+            }
+            Err(e) => return Err(PyExc::from_io(&e, None)),
+        }
+    }
+    Ok(got)
+}
+
+fn read_body(reader: &mut impl std::io::BufRead, headers: &Headers, method: &str, status: u16, limit: Limit) -> PyResult<Vec<u8>> {
     let mut body = Vec::new();
     if method == "HEAD" || status == 204 || status == 304 || (100..200).contains(&status) {
         return Ok(body);
     }
+    let cap = limit.bytes();
+    // Room left before the limit; `None` means stop reading (soft limit reached).
+    let room = |body: &Vec<u8>, wanted: usize| -> PyResult<Option<usize>> {
+        let left = cap - body.len();
+        if wanted <= left {
+            return Ok(Some(wanted));
+        }
+        match limit {
+            Limit::Soft(_) => Ok(if left == 0 { None } else { Some(left) }),
+            Limit::Hard(_) => Err(too_large()),
+        }
+    };
     if header(headers, "transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) {
         loop {
             let line = read_line(reader)?;
@@ -573,26 +636,31 @@ fn read_body(reader: &mut impl std::io::BufRead, headers: &Headers, method: &str
                 }
                 return Ok(body);
             }
-            let start = body.len();
-            body.resize(start + size, 0);
-            reader.read_exact(&mut body[start..]).map_err(|e| PyExc::from_io(&e, None))?;
+            let Some(want) = room(&body, size)? else { return Ok(body) };
+            let got = read_some(reader, &mut body, want)?;
+            if got < want {
+                return Err(PyExc::new("IncompleteRead", format!("IncompleteRead({} bytes read)", body.len())));
+            }
+            if want < size {
+                return Ok(body); // soft limit reached inside the chunk
+            }
             read_line(reader)?;
         }
     }
     if let Some(n) = header(headers, "content-length").and_then(|v| v.parse::<usize>().ok()) {
-        body.resize(n, 0);
-        let mut got = 0;
-        while got < n {
-            match reader.read(&mut body[got..]) {
-                Ok(0) => return Err(PyExc::new("IncompleteRead", format!("IncompleteRead({got} bytes read, {} more expected)", n - got))),
-                Ok(k) => got += k,
-                Err(e) => return Err(PyExc::from_io(&e, None)),
-            }
+        let Some(want) = room(&body, n)? else { return Ok(body) };
+        let got = read_some(reader, &mut body, want)?;
+        if got < want {
+            return Err(PyExc::new("IncompleteRead", format!("IncompleteRead({got} bytes read, {} more expected)", n - got)));
         }
         return Ok(body);
     }
-    reader.read_to_end(&mut body).map_err(|e| PyExc::from_io(&e, None))?;
-    Ok(body)
+    loop {
+        let Some(want) = room(&body, STEP.min(cap - body.len()).max(1))? else { return Ok(body) };
+        if read_some(reader, &mut body, want)? == 0 {
+            return Ok(body);
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------- processes
@@ -605,98 +673,152 @@ pub struct Completed {
     pub stderr: Vec<u8>,
 }
 
-/// `subprocess.run(argv, input=…, capture_output=capture, timeout=…)`.
-pub fn native_run(argv: &[&str], input: Option<&[u8]>, capture: bool, timeout: Option<f64>) -> PyResult<Completed> {
-    use std::process::{Command, Stdio};
-    if bridge_mode() && argv.first().is_some_and(|a| *a == "docker" || a.ends_with("/docker")) {
-        return Err(PyExc::new("RuntimeError", "the test bridge never runs docker"));
+/// `shutil.which`-like lookup subprocess does for a bare program name (execvp over PATH).
+fn resolve_program(name: &str) -> Option<std::path::PathBuf> {
+    if name.contains('/') {
+        return Some(std::path::PathBuf::from(name));
     }
-    let mut command = Command::new(argv[0]);
-    command.args(&argv[1..]);
-    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::inherit() });
-    if capture {
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    }
-    let mut child = command.spawn().map_err(|e| PyExc::from_io(&e, Some(Path::new(argv[0]))))?;
-    if let (Some(data), Some(mut stdin)) = (input, child.stdin.take()) {
-        let data = data.to_vec();
+    let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|candidate| {
+        use std::os::unix::fs::PermissionsExt;
+        candidate.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    })
+}
+
+fn not_found(name: &str) -> PyExc {
+    PyExc::from_io(&std::io::Error::from_raw_os_error(libc::ENOENT), Some(Path::new(name)))
+}
+
+/// (finished exit code or None on timeout, exit code, stdout, stderr).
+type ChildOutput = (Option<i32>, i32, Vec<u8>, Vec<u8>);
+
+/// One child through `earendel_sandbox::ffi::spawn` (POSIX_SPAWN_CLOEXEC_DEFAULT): every host
+/// descriptor except the three standard ones is closed in the child, as Python's
+/// `close_fds=True` does. `std::process::Command` leaks descriptors other threads create
+/// concurrently (measured by the sandbox agent; security review L1).
+fn spawn_child(
+    argv: &[&str],
+    input: Option<&[u8]>,
+    capture_out: bool,
+    capture_err: bool,
+    timeout: Option<f64>,
+) -> PyResult<ChildOutput> {
+    use earendel_sandbox::ffi;
+    use std::ffi::CString;
+    use std::os::fd::{AsFd, BorrowedFd};
+    let program = resolve_program(argv[0]).ok_or_else(|| not_found(argv[0]))?;
+    let path = CString::new(program.as_os_str().as_encoded_bytes()).map_err(|_| not_found(argv[0]))?;
+    let args: Vec<CString> = argv.iter().map(|a| CString::new(*a)).collect::<Result<_, _>>()
+        .map_err(|_| PyExc::new("ValueError", "embedded null byte"))?;
+    let envp: Vec<CString> = std::env::vars_os()
+        .filter_map(|(k, v)| {
+            let mut entry = k.as_encoded_bytes().to_vec();
+            entry.push(b'=');
+            entry.extend_from_slice(v.as_encoded_bytes());
+            CString::new(entry).ok()
+        })
+        .collect();
+    let pipe = || -> PyResult<(rustix::fd::OwnedFd, rustix::fd::OwnedFd)> {
+        let (r, w) = rustix::pipe::pipe().map_err(|e| PyExc::from_io(&e.into(), None))?;
+        for fd in [&r, &w] {
+            rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC).map_err(|e| PyExc::from_io(&e.into(), None))?;
+        }
+        Ok((r, w))
+    };
+    let stdin_pipe = if input.is_some() { Some(pipe()?) } else { None };
+    let out_pipe = if capture_out { Some(pipe()?) } else { None };
+    let err_pipe = if capture_err { Some(pipe()?) } else { None };
+    // SAFETY-free borrows of the host's own standard descriptors for inherited streams.
+    let host_in = std::io::stdin();
+    let host_out = std::io::stdout();
+    let host_err = std::io::stderr();
+    let stdin = match &stdin_pipe {
+        Some((r, _)) => ffi::Stdin::Fd(r.as_fd()),
+        None => ffi::Stdin::Fd(host_in.as_fd()),
+    };
+    let stdout: BorrowedFd<'_> = out_pipe.as_ref().map(|(_, w)| w.as_fd()).unwrap_or_else(|| host_out.as_fd());
+    let stderr: BorrowedFd<'_> = err_pipe.as_ref().map(|(_, w)| w.as_fd()).unwrap_or_else(|| host_err.as_fd());
+    let pid = ffi::spawn(&ffi::Spawn {
+        path: &path, argv: &args, envp: &envp, cwd: None, stdin, stdout, stderr,
+        inherit: &[], new_session: false, limits: None,
+    })
+    .map_err(|e| PyExc::from_io(&e, Some(Path::new(argv[0]))))?;
+    // Close the child's ends here; read and write ours on threads.
+    let writer = stdin_pipe.map(|(r, w)| {
+        drop(r);
+        let data = input.unwrap_or_default().to_vec();
         std::thread::spawn(move || {
-            let _ = stdin.write_all(&data);
-        });
-    }
-    let out = child.stdout.take().map(|mut s| {
-        std::thread::spawn(move || {
-            let mut v = Vec::new();
-            let _ = s.read_to_end(&mut v);
-            v
+            let mut file = std::fs::File::from(w);
+            let _ = file.write_all(&data);
         })
     });
-    let err = child.stderr.take().map(|mut s| {
-        std::thread::spawn(move || {
-            let mut v = Vec::new();
-            let _ = s.read_to_end(&mut v);
-            v
+    let reader = |p: Option<(rustix::fd::OwnedFd, rustix::fd::OwnedFd)>| {
+        p.map(|(r, w)| {
+            drop(w);
+            std::thread::spawn(move || {
+                let mut v = Vec::new();
+                let _ = std::fs::File::from(r).read_to_end(&mut v);
+                v
+            })
         })
-    });
+    };
+    let out = reader(out_pipe);
+    let err = reader(err_pipe);
+    let child = rustix::process::Pid::from_raw(pid).expect("spawned pid");
     let deadline = timeout.map(|t| std::time::Instant::now() + Duration::from_secs_f64(t.max(0.0)));
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(e) => return Err(PyExc::from_io(&e, None)),
+        match rustix::process::waitpid(Some(child), rustix::process::WaitOptions::NOHANG) {
+            Ok(Some((_, status))) => break Some(status),
+            Ok(None) | Err(rustix::io::Errno::INTR) => {}
+            Err(e) => return Err(PyExc::from_io(&e.into(), None)),
         }
         if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let mut e = PyExc::new("TimeoutExpired", format!("Command '{argv:?}' timed out after {} seconds", timeout.unwrap_or(0.0)));
-            e.args = vec![json!(argv), json!(timeout)];
-            return Err(e);
+            let _ = rustix::process::kill_process(child, rustix::process::Signal::KILL);
+            while let Err(rustix::io::Errno::INTR) = rustix::process::waitpid(Some(child), rustix::process::WaitOptions::empty()) {}
+            break None;
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    use std::os::unix::process::ExitStatusExt;
-    let returncode = status.code().map(i64::from).unwrap_or_else(|| -i64::from(status.signal().unwrap_or(0)));
-    Ok(Completed {
-        returncode,
-        stdout: out.and_then(|h| h.join().ok()).unwrap_or_default(),
-        stderr: err.and_then(|h| h.join().ok()).unwrap_or_default(),
-    })
+    if let Some(w) = writer {
+        let _ = w.join();
+    }
+    let stdout = out.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stderr = err.and_then(|h| h.join().ok()).unwrap_or_default();
+    let Some(status) = status else {
+        return Ok((None, 0, stdout, stderr));
+    };
+    let code = if let Some(code) = status.exit_status() {
+        code
+    } else {
+        -status.terminating_signal().unwrap_or(0)
+    };
+    Ok((Some(code), code, stdout, stderr))
+}
+
+/// `subprocess.run(argv, input=…, capture_output=capture, timeout=…)`.
+pub fn native_run(argv: &[&str], input: Option<&[u8]>, capture: bool, timeout: Option<f64>) -> PyResult<Completed> {
+    if bridge_mode() && argv.first().is_some_and(|a| *a == "docker" || a.ends_with("/docker")) {
+        return Err(PyExc::new("RuntimeError", "the test bridge never runs docker"));
+    }
+    let (finished, code, stdout, stderr) = spawn_child(argv, input, capture, capture, timeout)?;
+    if finished.is_none() {
+        let mut e = PyExc::new("TimeoutExpired", format!("Command '{argv:?}' timed out after {} seconds", timeout.unwrap_or(0.0)));
+        e.args = vec![json!(argv), json!(timeout)];
+        return Err(e);
+    }
+    Ok(Completed { returncode: i64::from(code), stdout, stderr })
 }
 
 /// `subprocess.check_output(argv, timeout=…)` (stdout only; stderr inherited).
 pub fn native_check_output(argv: &[&str], timeout: Option<f64>) -> PyResult<Vec<u8>> {
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(argv[0])
-        .args(&argv[1..])
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|e| PyExc::from_io(&e, Some(Path::new(argv[0]))))?;
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let reader = std::thread::spawn(move || {
-        let mut v = Vec::new();
-        let _ = stdout.read_to_end(&mut v);
-        v
-    });
-    let deadline = timeout.map(|t| std::time::Instant::now() + Duration::from_secs_f64(t.max(0.0)));
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(e) => return Err(PyExc::from_io(&e, None)),
-        }
-        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(PyExc::new("TimeoutExpired", format!("Command '{argv:?}' timed out after {} seconds", timeout.unwrap_or(0.0))));
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let output = reader.join().unwrap_or_default();
-    if !status.success() {
-        let code = status.code().unwrap_or(-1);
+    let (finished, code, stdout, _) = spawn_child(argv, None, true, false, timeout)?;
+    if finished.is_none() {
+        return Err(PyExc::new("TimeoutExpired", format!("Command '{argv:?}' timed out after {} seconds", timeout.unwrap_or(0.0))));
+    }
+    if code != 0 {
         return Err(PyExc::new("CalledProcessError", format!("Command '{argv:?}' returned non-zero exit status {code}.")));
     }
-    Ok(output)
+    Ok(stdout)
 }
 
 // ----------------------------------------------------------------------------- files, clocks
