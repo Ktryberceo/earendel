@@ -262,10 +262,11 @@ def numbered(requirements):
     return '\n'.join(f'{i}. {r["requirement"]} | expected: {r["expected"]}' for i, r in enumerate(requirements, 1))
 
 
-def extract_messages(request, runtime, brief=None):
+def extract_messages(request, runtime):
+    """Requirements come from the request alone. The brief is a model's reading and can add rules the person
+    never wrote (0.2.20: "any other value is 'non risposto'"), which the review then enforced."""
     return [{'role': 'system', 'content': EXTRACT_INSTRUCTION},
-            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'
-                                        + ('\n' + brief_block(brief) if brief else '')}]
+            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>'}]
 
 
 def trace_messages(context, requirements):
@@ -358,7 +359,7 @@ async def run_review_v2(generate, request, runtime, role, source, host_support, 
     metrics = {}
     # Extraction reads only the request; thinking there tends to run into its cap and
     # then fall back to this same no-thinking answer, so it is skipped.
-    extracted, metrics['extract'] = await generate(extract_messages(request, runtime, brief), EXTRACT_SCHEMA,
+    extracted, metrics['extract'] = await generate(extract_messages(request, runtime), EXTRACT_SCHEMA,
                                                    validator_for(EXTRACT_SCHEMA), timeout, False, 'extract')
     # The host's test copy of the person's file is never a requirement (2026-10-24 repair run: "must
     # read build/in/estratto.csv" rejected a correct program six times).

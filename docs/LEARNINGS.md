@@ -368,6 +368,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   note was faster on corrections (11 s) but made Light deliberate past the cap on "how do I
   launch it" (28–31 s, truncated); the neutral wording does not. Still open: the chat fallback
   itself timed out (77 s) because Light's load had evicted Heavy (7 GB system memory free).
+- **2026-10-25 — Lines cannot tell a new layout from lost content; words can.** 0.2.19's check compared
+  whole lines: the guest-list correction asked for a new layout, every line changed, Arc called
+  finish again ("all removed as asked") and the confirmed names were gone. 0.2.20 compares words
+  and values too (`gone`/`new`): on the real outputs every confirmed name was "gone" and every
+  person who said no "new". With it the correction kept the names (0.2.20 run, 30 min).
+- **2026-10-25 — The brief invented a rule and the review enforced it.** 0.2.20's correction then put
+  the people who said no under "Non risposto": the brief (Italian) added "Qualsiasi altro valore è
+  considerato 'non risposto'", the reviewer's extraction copied it from the brief, and the review
+  rejected Arc's correct `rifiutato` twice until it complied. Replayed on the exact request: brief
+  in Italian 2/2 adds the rule, an explicit rule against it makes it worse, the brief in English
+  0/1; extraction with the brief 1/1, without 0/1. Requirements now come from the request alone
+  (`extract_messages`); the brief stays a reading aid for trace and judge. English briefs are the
+  next measurement (one case is not evidence).
+- **2026-10-25 — Replays need the exact text the person sent.** macOS turned typed quotes into “ ”;
+  a replay with straight quotes did not reproduce the brief's invented rule, the exact text did.
+  Rebuild requests from Open WebUI's saved chat (`chat.history`) and match `request_sha256`.
 - **2026-10-24 — A repair can break what was right, and the review does not see it.** Guest-list
   correction on 0.2.18 continued the right project (read files, `apply_edit`, 11 turns) and fixed
   the counts, but the rewritten output now called people who said no "non risposto" and dropped

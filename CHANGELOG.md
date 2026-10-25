@@ -24,6 +24,10 @@
 - A correction in your own words ("the numbers are right, but…") continues the same project, also
   after Earendel or the Mac restarts.
 - Mentioning the folder you will use the program on no longer stops the request.
+- When you correct a program, Arc first sees what it printed on your file before, and Earendel
+  checks word by word that the correction does not lose names or values you did not ask to change.
+- The final review checks the program against what you wrote, not against the system's own reading
+  of it, which could add rules you never gave.
 
 ### Arc remembers a project between messages (M1.16)
 
