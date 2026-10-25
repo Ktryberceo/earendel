@@ -2,7 +2,7 @@
 reviewer, every benchmark item, against one scripted fake Ollama (fake_review_ollama.py), compared.
 
     HOME=<scratch>/home EARENDEL_CORE_BRIDGE=<target>/release/earendel-core-bridge \\
-      /Applications/Earendel.app/Contents/Resources/python/bin/python3 -B \\
+      <earendel>/output/dist-0.2.23/Earendel.app/Contents/Resources/python/bin/python3 -B \\
       tests/rust_port/review_bench/compare_review.py --scratch <dir> [--repeats 3] [--reviewers v2,v2-nothink]
 
 For each reviewer, each host runs `--repeats` repeats of all 22 items in its own process (the
@@ -52,7 +52,10 @@ def run_host(server, host, reviewer, repeats, out, log, allow_dirty):
                    '--repeat', str(repeat), '--ollama-url', f'http://127.0.0.1:{server.server_address[1]}']
         if allow_dirty:
             command.append('--allow-dirty')
-        done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        # A repeat takes seconds on the fake; past the watchdog the harness dumps its stacks and exits.
+        env = {**os.environ, 'REVIEW_BENCH_WATCHDOG_S': '900'}
+        env.pop('EARENDEL_BRIDGE_ALLOW_OLLAMA', None)
+        done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env=env)
         (out.parent / f'{host}-r{repeat}.log').write_text(done.stdout + done.stderr)
         if done.returncode != 0:
             raise SystemExit(f'{host} {reviewer} repeat {repeat} failed (exit {done.returncode}):\n{done.stderr[-3000:]}')

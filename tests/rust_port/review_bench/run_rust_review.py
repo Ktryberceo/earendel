@@ -63,8 +63,14 @@ def endpoint_port(url):
     return int(port)
 
 
-def guard_real_engine():
-    """A run on a fake endpoint must never reach 127.0.0.1:11434 from this process."""
+def guard_real_engine(host):
+    """A run on a fake endpoint must never reach 127.0.0.1:11434 from this process.
+
+    On the Rust host only `socket.create_connection` is guarded: replacing `asyncio.open_connection`
+    makes specs/ollama_tools.py route every Rust chat_turn through its test relay (it takes the
+    replacement for a test's in-memory transport), which put Python asyncio between Rust and the
+    server and deadlocked intermittently (2026-10-25, 4.5 h hang). The Rust transport is guarded by
+    the bridge itself: it sends 11434 to port 1 unless EARENDEL_BRIDGE_ALLOW_OLLAMA=1."""
     original_open, original_create = asyncio.open_connection, socket.create_connection
 
     async def open_connection(host=None, port=None, *args, **kwargs):
@@ -77,7 +83,20 @@ def guard_real_engine():
             raise ConnectionRefusedError('run_rust_review.py: the real Ollama port is off limits on a fake run')
         return original_create(address, *args, **kwargs)
 
-    asyncio.open_connection, socket.create_connection = open_connection, create_connection
+    socket.create_connection = create_connection
+    if host == 'python':
+        asyncio.open_connection = open_connection
+    elif os.environ.get('EARENDEL_BRIDGE_ALLOW_OLLAMA') == '1':
+        raise SystemExit('EARENDEL_BRIDGE_ALLOW_OLLAMA=1 on a fake run would let the Rust transport reach 11434')
+
+
+def watchdog():
+    """REVIEW_BENCH_WATCHDOG_S (set by compare_review.py): past it, dump every thread's stack and exit,
+    so a hang reports where it is instead of waiting for hours."""
+    seconds = float(os.environ.get('REVIEW_BENCH_WATCHDOG_S') or 0)
+    if seconds > 0:
+        import faulthandler
+        faulthandler.dump_traceback_later(seconds, exit=True)
 
 
 def git_state(root=ROOT):
@@ -196,7 +215,8 @@ def main(argv=None):
         # The bridge sends its default port nowhere unless told this is a deliberate engine run.
         os.environ['EARENDEL_BRIDGE_ALLOW_OLLAMA'] = '1'
     else:
-        guard_real_engine()
+        guard_real_engine(args.host)
+    watchdog()
     if args.host == 'rust' and not os.environ.get('EARENDEL_CORE_BRIDGE'):
         build_bridge()
     import review_evaluation as evaluation
