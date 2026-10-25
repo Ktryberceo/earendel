@@ -7,3 +7,4 @@ pub mod json;
 pub mod re;
 pub mod shlex;
 pub mod text;
+pub mod unicode15;

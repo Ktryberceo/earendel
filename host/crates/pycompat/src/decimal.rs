@@ -49,30 +49,17 @@ fn ndigits(c: &BigUint) -> usize {
     }
 }
 
-/// Decimal digit value of a Unicode `Nd` character (Python's `unicodedata.decimal`).
+/// Decimal digit value of a Unicode `Nd` character (Python's `unicodedata.decimal`), from the
+/// Unicode 15.0 runs of CPython 3.12 (`unicode15::DECIMAL_ZEROS`).
 pub fn digit_value(c: char) -> Option<u32> {
     if c.is_ascii_digit() {
         return Some(c as u32 - '0' as u32);
     }
     let code = c as u32;
-    for &zero in ND_ZEROS {
-        if code >= zero && code < zero + 10 {
-            return Some(code - zero);
-        }
-    }
-    None
+    let zeros = crate::unicode15::DECIMAL_ZEROS;
+    let i = zeros.partition_point(|&z| z <= code);
+    (i > 0 && code < zeros[i - 1] + 10).then(|| code - zeros[i - 1])
 }
-
-/// First code point (value 0) of every run of ten decimal digits in Unicode 15.1 (Python 3.12),
-/// from `unicodedata.decimal`.
-static ND_ZEROS: &[u32] = &[
-    0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xDE6, 0xE50, 0xED0,
-    0xF20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50,
-    0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10, 0x104A0, 0x10D30, 0x11066, 0x110F0,
-    0x11136, 0x111D0, 0x112F0, 0x11450, 0x114D0, 0x11650, 0x116C0, 0x11730, 0x118E0, 0x11950, 0x11C50,
-    0x11D50, 0x11DA0, 0x11F50, 0x16A60, 0x16AC0, 0x16B50, 0x1D7CE, 0x1D7D8, 0x1D7E2, 0x1D7EC, 0x1D7F6,
-    0x1E140, 0x1E2F0, 0x1E4F0, 0x1E950, 0x1FBF0,
-];
 
 impl Decimal {
     pub fn finite(neg: bool, coef: BigUint, exp: i64) -> Self {

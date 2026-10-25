@@ -3,9 +3,13 @@
 //! The host's routing and intent decisions are written as Python regular expressions. Rust's
 //! dialect differs in ways that change meaning silently (rust-migration README §2.2 item 5), so
 //! every pattern is translated, not copied:
-//! - `\w`, `\b`, `\B` use Python's word set (`str.isalnum()` plus `_`): letters and numbers, but
-//!   not combining marks, which Rust's `\w` includes;
-//! - `\s` adds U+001C..U+001F, which Python's `str.isspace()` counts as whitespace;
+//! - `\w`, `\b`, `\B`, `\s`, `\d` are explicit sets from `unicode15` (CPython 3.12 = Unicode
+//!   15.0): Python's word set is `str.isalnum()` plus `_` (no combining marks, unlike Rust's
+//!   `\w`), `\s` is `str.isspace()` (with U+001C..U+001F), `\d` is `str.isdecimal()`;
+//! - every class is computed as Python's exact set and emitted as explicit ranges;
+//! - `re.IGNORECASE` is not passed to Rust: a cased literal or class becomes the set of `ch` with
+//!   `lower(ch)` in sre's lowercased pattern set (plus `re._casefix` extra cases), as sre does;
+//!   backreferences under IGNORECASE stay case-sensitive (none in the host);
 //! - `$` without MULTILINE also matches before a final `\n`; `\Z` is Rust's `\z`;
 //! - `\uXXXX` and `\UXXXXXXXX` escapes become `\x{…}`;
 //! - `re.ASCII` restricts `\w`, `\d`, `\s` and `\b` to ASCII.
@@ -13,6 +17,7 @@
 //! Offsets are byte offsets into the searched `&str`. Python code that turns an offset into a
 //! length (`' ' * (m.end() - m.start())`) must count characters at the call site.
 
+use crate::{text, unicode15};
 use fancy_regex::{Captures, Regex};
 
 pub const I: u32 = 1;
@@ -20,10 +25,6 @@ pub const M: u32 = 2;
 pub const S: u32 = 4;
 pub const A: u32 = 8;
 
-const WORD: &str = r"\p{L}\p{N}_";
-const WORD_ASCII: &str = "A-Za-z0-9_";
-const SPACE_EXTRA: &str = r"\x{1c}-\x{1f}";
-const SPACE_ASCII: &str = r" \t\n\r\x{0b}\x{0c}";
 
 #[derive(Debug)]
 pub struct Re {
@@ -89,12 +90,12 @@ impl Found {
 }
 
 fn flags_prefix(flags: u32) -> String {
+    // IGNORECASE is never passed to Rust: its case folding follows a newer Unicode and a
+    // different rule (simple case folding orbits) than sre's `lower(ch) == lower(p)`. Cased
+    // literals and classes are expanded to explicit sets instead (`Translator::literal`).
     let mut out = String::new();
-    if flags & (I | M | S) != 0 {
+    if flags & (M | S) != 0 {
         out.push_str("(?");
-        if flags & I != 0 {
-            out.push('i');
-        }
         if flags & M != 0 {
             out.push('m');
         }
@@ -133,180 +134,580 @@ fn leading_inline_flags(pattern: &str) -> u32 {
     flags
 }
 
-/// Translate Python regex syntax into the `fancy-regex` dialect with Python's meaning.
-pub fn translate(pattern: &str, flags: u32) -> String {
-    let flags = flags | leading_inline_flags(pattern);
-    let ascii = flags & A != 0;
-    let word = if ascii { WORD_ASCII } else { WORD };
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut out = String::with_capacity(pattern.len() * 2);
-    let mut i = 0;
-    let mut in_class = false;
-    let mut class_start = false;
-    // Drop a Python-only `a`/`L`/`u` flag from leading inline groups.
-    while i < chars.len() {
-        let c = chars[i];
-        if in_class {
-            if c == ']' && !class_start {
-                in_class = false;
-                out.push(']');
-                i += 1;
-                continue;
-            }
-            class_start = false;
-            if c == '[' {
-                // A literal `[` inside a Python class; Rust would read a nested class.
-                out.push_str(r"\[");
-                i += 1;
-                continue;
-            }
-            if c == '&' || c == '~' || (c == '-' && chars.get(i + 1) == Some(&'-')) {
-                // Rust class-set operators; literal in Python.
-                out.push('\\');
-                out.push(c);
-                i += 1;
-                continue;
-            }
-            if c == '\\' && i + 1 < chars.len() {
-                let n = chars[i + 1];
-                match n {
-                    'w' => out.push_str(word),
-                    'W' => {
-                        out.push_str("[^");
-                        out.push_str(word);
-                        out.push(']');
-                    }
-                    's' => {
-                        if ascii {
-                            out.push_str(SPACE_ASCII)
-                        } else {
-                            out.push_str(r"\s");
-                            out.push_str(SPACE_EXTRA);
-                        }
-                    }
-                    'd' => out.push_str(if ascii { "0-9" } else { r"\d" }),
-                    'u' | 'U' => {
-                        let width = if n == 'u' { 4 } else { 8 };
-                        let hex: String = chars[i + 2..i + 2 + width].iter().collect();
-                        out.push_str(&format!(r"\x{{{hex}}}"));
-                        i += 2 + width;
-                        continue;
-                    }
-                    _ => push_escaped(&mut out, n),
-                }
-                i += 2;
-                continue;
-            }
-            out.push(c);
-            i += 1;
-            continue;
+/// A set of code points as sorted, disjoint, non-adjacent inclusive ranges.
+pub type Set = Vec<(u32, u32)>;
+
+fn normalize_set(mut ranges: Vec<(u32, u32)>) -> Set {
+    ranges.sort_unstable();
+    let mut out: Set = Vec::with_capacity(ranges.len());
+    for (a, b) in ranges {
+        match out.last_mut() {
+            Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
         }
-        match c {
-            '[' => {
-                in_class = true;
-                out.push('[');
-                i += 1;
-                if chars.get(i) == Some(&'^') {
-                    out.push('^');
-                    i += 1;
-                }
-                class_start = true;
+    }
+    out
+}
+
+fn complement(set: &Set) -> Set {
+    let mut out = Vec::new();
+    let mut next = 0u32;
+    for &(a, b) in set {
+        if a > next {
+            out.push((next, a - 1));
+        }
+        next = b + 1;
+    }
+    if next <= 0x10FFFF {
+        out.push((next, 0x10FFFF));
+    }
+    out
+}
+
+fn contains(set: &Set, c: u32) -> bool {
+    text::in_ranges(set, c)
+}
+
+fn decimal_set() -> Set {
+    normalize_set(unicode15::DECIMAL_ZEROS.iter().map(|&z| (z, z + 9)).collect())
+}
+
+/// One sre category (`\w`, `\s`, `\d` and their negations) with the pattern's ASCII flag.
+fn category(c: char, ascii: bool) -> Set {
+    let base: Set = match (c.to_ascii_lowercase(), ascii) {
+        ('w', false) => unicode15::WORD.to_vec(),
+        ('w', true) => normalize_set(vec![(0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)]),
+        ('s', false) => unicode15::SPACE.to_vec(),
+        ('s', true) => normalize_set(vec![(0x9, 0xD), (0x20, 0x20)]),
+        ('d', false) => decimal_set(),
+        _ => vec![(0x30, 0x39)],
+    };
+    if c.is_ascii_uppercase() {
+        complement(&base)
+    } else {
+        base
+    }
+}
+
+/// A Rust class matching exactly `set` (surrogates, which `char` cannot hold, are left out).
+fn class(set: &Set) -> String {
+    let mut out = String::from("[");
+    for &(a, b) in set {
+        let parts: &[(u32, u32)] = &[(a, b.min(0xD7FF)), (a.max(0xE000), b)];
+        for &(x, y) in parts {
+            if x > y {
+                continue;
             }
-            '$' => {
-                if flags & M != 0 {
-                    out.push('$');
-                } else {
-                    out.push_str(r"(?:(?=\n\z)|\z)");
-                }
-                i += 1;
-            }
-            '(' if chars.get(i + 1) == Some(&'?') => {
-                // Python `(?P=name)` backreference → `\k<name>`; leading flag groups lose `a`, `L`, `u`.
-                if chars.get(i + 2) == Some(&'P') && chars.get(i + 3) == Some(&'=') {
-                    let close = chars[i..].iter().position(|&x| x == ')').unwrap() + i;
-                    let name: String = chars[i + 4..close].iter().collect();
-                    out.push_str(&format!(r"\k<{name}>"));
-                    i = close + 1;
-                    continue;
-                }
-                let close = chars[i..].iter().position(|&x| x == ')' || x == ':').map(|p| p + i);
-                if let Some(close) = close {
-                    let body: String = chars[i + 2..close].iter().collect();
-                    if !body.is_empty() && body.chars().all(|x| "aiLmsux-".contains(x)) {
-                        let kept: String = body.chars().filter(|x| !"aLu".contains(*x)).collect();
-                        if kept.is_empty() || kept == "-" {
-                            if chars[close] == ')' {
-                                i = close + 1;
-                            } else {
-                                out.push_str("(?:");
-                                i = close + 1;
-                            }
-                        } else {
-                            out.push_str("(?");
-                            out.push_str(&kept);
-                            out.push(chars[close]);
-                            i = close + 1;
-                        }
-                        continue;
-                    }
-                }
-                out.push('(');
-                i += 1;
-            }
-            '\\' if i + 1 < chars.len() => {
-                let n = chars[i + 1];
-                match n {
-                    'w' => {
-                        out.push('[');
-                        out.push_str(word);
-                        out.push(']');
-                    }
-                    'W' => {
-                        out.push_str("[^");
-                        out.push_str(word);
-                        out.push(']');
-                    }
-                    'b' => out.push_str(&format!(
-                        "(?:(?<=[{word}])(?![{word}])|(?<![{word}])(?=[{word}]))"
-                    )),
-                    'B' => out.push_str(&format!(
-                        "(?:(?<=[{word}])(?=[{word}])|(?<![{word}])(?![{word}]))"
-                    )),
-                    's' => {
-                        if ascii {
-                            out.push_str(&format!("[{SPACE_ASCII}]"));
-                        } else {
-                            out.push_str(&format!(r"[\s{SPACE_EXTRA}]"));
-                        }
-                    }
-                    'S' => {
-                        if ascii {
-                            out.push_str(&format!("[^{SPACE_ASCII}]"));
-                        } else {
-                            out.push_str(&format!(r"[^\s{SPACE_EXTRA}]"));
-                        }
-                    }
-                    'd' => out.push_str(if ascii { "[0-9]" } else { r"\d" }),
-                    'D' => out.push_str(if ascii { "[^0-9]" } else { r"\D" }),
-                    'Z' => out.push_str(r"\z"),
-                    'u' | 'U' => {
-                        let width = if n == 'u' { 4 } else { 8 };
-                        let hex: String = chars[i + 2..i + 2 + width].iter().collect();
-                        out.push_str(&format!(r"\x{{{hex}}}"));
-                        i += 2 + width;
-                        continue;
-                    }
-                    _ => push_escaped(&mut out, n),
-                }
-                i += 2;
-            }
-            _ => {
-                out.push(c);
-                i += 1;
+            if x == y {
+                out.push_str(&format!(r"\x{{{x:X}}}"));
+            } else {
+                out.push_str(&format!(r"\x{{{x:X}}}-\x{{{y:X}}}"));
             }
         }
     }
-    flags_prefix(flags & !(M | S) | (flags & (M | S))) + &out
+    if out.len() == 1 {
+        // Nothing matches (e.g. a negated class of everything).
+        return r"[^\x{0}-\x{10FFFF}]".to_string();
+    }
+    out.push(']');
+    out
+}
+
+/// Code points whose simple lowercase differs from themselves, with that lowercase.
+fn lowered_points() -> &'static [(u32, u32)] {
+    static POINTS: std::sync::LazyLock<Vec<(u32, u32)>> = std::sync::LazyLock::new(|| {
+        let mut out = Vec::new();
+        for &(first, last, step, delta) in unicode15::SIMPLE_LOWER {
+            let mut c = first;
+            while c <= last {
+                out.push((c, (c as i64 + delta as i64) as u32));
+                c += step;
+            }
+        }
+        out
+    });
+    &POINTS
+}
+
+/// Code points whose simple uppercase differs from themselves, with that uppercase.
+fn uppered_points() -> &'static [(u32, u32)] {
+    static POINTS: std::sync::LazyLock<Vec<(u32, u32)>> = std::sync::LazyLock::new(|| {
+        let mut out = Vec::new();
+        for &(first, last, step, delta) in unicode15::SIMPLE_UPPER {
+            let mut c = first;
+            while c <= last {
+                out.push((c, (c as i64 + delta as i64) as u32));
+                c += step;
+            }
+        }
+        out
+    });
+    &POINTS
+}
+
+fn extra_cases(lo: u32) -> &'static [u32] {
+    let table = unicode15::EXTRA_CASES;
+    table.binary_search_by(|e| e.0.cmp(&lo)).map(|i| table[i].1).unwrap_or(&[])
+}
+
+/// sre's IGNORECASE helpers for the pattern's mode (Unicode, or ASCII with `re.A`).
+#[derive(Clone, Copy)]
+struct Case {
+    ascii: bool,
+}
+
+impl Case {
+    fn lower(self, c: u32) -> u32 {
+        if self.ascii {
+            if (0x41..=0x5A).contains(&c) {
+                c + 32
+            } else {
+                c
+            }
+        } else {
+            text::simple_lower(c)
+        }
+    }
+
+    /// `_sre.unicode_iscased` / `_sre.ascii_iscased`.
+    fn iscased(self, c: u32) -> bool {
+        if self.ascii {
+            c < 128 && (c as u8).is_ascii_alphabetic()
+        } else {
+            c != text::simple_lower(c) || c != text::simple_upper(c)
+        }
+    }
+
+    fn fixes(self, lo: u32) -> &'static [u32] {
+        if self.ascii {
+            &[]
+        } else {
+            extra_cases(lo)
+        }
+    }
+
+    /// Every `ch` with `lower(ch) ∈ set`: what sre's `*_IGNORE` opcodes accept, since they test
+    /// the lowercase of the subject character against a set of lowercased pattern characters.
+    fn matched_by_lower(self, set: &Set) -> Set {
+        let ascii_points: Vec<(u32, u32)>;
+        let points: &[(u32, u32)] = if self.ascii {
+            ascii_points = (0x41..=0x5A).map(|c| (c, c + 32)).collect();
+            &ascii_points
+        } else {
+            lowered_points()
+        };
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        for &(ch, lo) in points {
+            match (contains(set, ch), contains(set, lo)) {
+                (true, false) => removed.push((ch, ch)),
+                (false, true) => added.push((ch, ch)),
+                _ => {}
+            }
+        }
+        let removed = normalize_set(removed);
+        let mut out: Vec<(u32, u32)> = intersect(set, &complement(&removed));
+        out.extend(added);
+        normalize_set(out)
+    }
+}
+
+fn intersect(a: &Set, b: &Set) -> Set {
+    let (mut i, mut j) = (0, 0);
+    let mut out = Vec::new();
+    while i < a.len() && j < b.len() {
+        let lo = a[i].0.max(b[j].0);
+        let hi = a[i].1.min(b[j].1);
+        if lo <= hi {
+            out.push((lo, hi));
+        }
+        if a[i].1 < b[j].1 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+/// One item of a Python character class after `_parser` (`_class_escape`).
+#[derive(Clone, Debug, PartialEq)]
+enum Item {
+    Lit(u32),
+    Range(u32, u32),
+    Cat(char),
+}
+
+/// What a Python escape outside a class stands for.
+enum Escape {
+    Lit(u32),
+    Cat(char),
+    /// Already in Rust syntax (`\A`, `\z`, boundaries, backreferences).
+    Raw(String),
+}
+
+struct Translator<'p> {
+    chars: Vec<char>,
+    i: usize,
+    out: String,
+    flags: u32,
+    ascii: bool,
+    icase: bool,
+    stack: Vec<bool>,
+    pattern: &'p str,
+}
+
+impl<'p> Translator<'p> {
+    fn peek(&self, k: usize) -> Option<char> {
+        self.chars.get(self.i + k).copied()
+    }
+
+    /// The body (without brackets) of the word class, built once per mode.
+    fn word(&self) -> &'static str {
+        static WORDS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
+            [false, true].map(|ascii| {
+                let body = class(&category('w', ascii));
+                body[1..body.len() - 1].to_string()
+            })
+        });
+        &WORDS[self.ascii as usize]
+    }
+
+    fn hex(&mut self, width: usize) -> u32 {
+        let hex: String = self.chars[self.i..self.i + width].iter().collect();
+        self.i += width;
+        u32::from_str_radix(&hex, 16).unwrap_or_else(|_| panic!("bad escape in {:?}", self.pattern))
+    }
+
+    fn octal(&mut self, first: char, max_more: usize) -> u32 {
+        let mut digits = first.to_string();
+        while digits.len() < 1 + max_more && self.peek(0).is_some_and(|c| ('0'..='7').contains(&c)) {
+            digits.push(self.chars[self.i]);
+            self.i += 1;
+        }
+        u32::from_str_radix(&digits, 8).unwrap()
+    }
+
+    /// `_class_escape`: `self.i` is just after the backslash.
+    fn class_escape(&mut self) -> Item {
+        let c = self.chars[self.i];
+        self.i += 1;
+        match c {
+            'w' | 'W' | 's' | 'S' | 'd' | 'D' => Item::Cat(c),
+            'x' => Item::Lit(self.hex(2)),
+            'u' => Item::Lit(self.hex(4)),
+            'U' => Item::Lit(self.hex(8)),
+            'a' => Item::Lit(7),
+            'b' => Item::Lit(8),
+            'f' => Item::Lit(0xC),
+            'n' => Item::Lit(0xA),
+            'r' => Item::Lit(0xD),
+            't' => Item::Lit(9),
+            'v' => Item::Lit(0xB),
+            '0'..='7' => Item::Lit(self.octal(c, 2)),
+            c if c.is_ascii_alphanumeric() => panic!("bad escape \\{c} in {:?}", self.pattern),
+            c => Item::Lit(c as u32),
+        }
+    }
+
+    /// `_escape` outside a class: `self.i` is just after the backslash.
+    fn escape(&mut self) -> Escape {
+        let c = self.chars[self.i];
+        self.i += 1;
+        match c {
+            'w' | 'W' | 's' | 'S' | 'd' | 'D' => Escape::Cat(c),
+            'b' => {
+                let word = self.word();
+                Escape::Raw(format!("(?:(?<=[{word}])(?![{word}])|(?<![{word}])(?=[{word}]))"))
+            }
+            'B' => {
+                let word = self.word();
+                Escape::Raw(format!("(?:(?<=[{word}])(?=[{word}])|(?<![{word}])(?![{word}]))"))
+            }
+            'A' => Escape::Raw(r"\A".into()),
+            'Z' => Escape::Raw(r"\z".into()),
+            'x' => Escape::Lit(self.hex(2)),
+            'u' => Escape::Lit(self.hex(4)),
+            'U' => Escape::Lit(self.hex(8)),
+            'a' => Escape::Lit(7),
+            'f' => Escape::Lit(0xC),
+            'n' => Escape::Lit(0xA),
+            'r' => Escape::Lit(0xD),
+            't' => Escape::Lit(9),
+            'v' => Escape::Lit(0xB),
+            '0' => Escape::Lit(self.octal('0', 2)),
+            '1'..='9' => {
+                // An octal escape only with three octal digits; otherwise a group reference.
+                let (d1, d2) = (self.peek(0), self.peek(1));
+                if c <= '7'
+                    && d1.is_some_and(|d| ('0'..='7').contains(&d))
+                    && d2.is_some_and(|d| ('0'..='7').contains(&d))
+                {
+                    self.i += 2;
+                    let digits: String = [c, d1.unwrap(), d2.unwrap()].iter().collect();
+                    return Escape::Lit(u32::from_str_radix(&digits, 8).unwrap());
+                }
+                let mut digits = c.to_string();
+                if d1.is_some_and(|d| d.is_ascii_digit()) {
+                    digits.push(d1.unwrap());
+                    self.i += 1;
+                }
+                Escape::Raw(format!(r"\{digits}"))
+            }
+            c if c.is_ascii_alphanumeric() => {
+                let mut out = String::new();
+                push_escaped(&mut out, c);
+                Escape::Raw(out)
+            }
+            c => Escape::Lit(c as u32),
+        }
+    }
+
+    fn case(&self) -> Case {
+        Case { ascii: self.ascii }
+    }
+
+    /// A literal outside a class (`NOT_LITERAL` when `negate`), as sre compiles it.
+    fn literal_set(&self, c: u32, negate: bool) -> Option<Set> {
+        let case = self.case();
+        if !self.icase || !case.iscased(c) {
+            return negate.then(|| complement(&vec![(c, c)]));
+        }
+        let lo = case.lower(c);
+        let mut wanted = vec![(lo, lo)];
+        wanted.extend(case.fixes(lo).iter().map(|&k| (k, k)));
+        let set = case.matched_by_lower(&normalize_set(wanted));
+        Some(if negate { complement(&set) } else { set })
+    }
+
+    fn push_literal(&mut self, c: u32, from_escape: bool) {
+        match self.literal_set(c, false) {
+            Some(set) => self.out.push_str(&class(&set)),
+            None if from_escape => self.out.push_str(&format!(r"\x{{{c:X}}}")),
+            None => self.out.push(char::from_u32(c).unwrap()),
+        }
+    }
+
+    /// `[...]`: `self.i` is just after `[`. Emits one Rust class with Python's exact set.
+    fn class(&mut self) {
+        let negate = self.peek(0) == Some('^');
+        if negate {
+            self.i += 1;
+        }
+        let mut items: Vec<Item> = Vec::new();
+        loop {
+            let this = self.peek(0).unwrap_or_else(|| panic!("unterminated class in {:?}", self.pattern));
+            self.i += 1;
+            if this == ']' && !items.is_empty() {
+                break;
+            }
+            let code1 = if this == '\\' { self.class_escape() } else { Item::Lit(this as u32) };
+            if self.peek(0) == Some('-') {
+                self.i += 1;
+                let that = self.peek(0).unwrap_or_else(|| panic!("unterminated class in {:?}", self.pattern));
+                self.i += 1;
+                if that == ']' {
+                    items.push(code1);
+                    items.push(Item::Lit('-' as u32));
+                    break;
+                }
+                let code2 = if that == '\\' { self.class_escape() } else { Item::Lit(that as u32) };
+                match (code1, code2) {
+                    (Item::Lit(lo), Item::Lit(hi)) if lo <= hi => items.push(Item::Range(lo, hi)),
+                    _ => panic!("bad character range in {:?}", self.pattern),
+                }
+            } else {
+                items.push(code1);
+            }
+        }
+        let mut unique: Vec<Item> = Vec::new();
+        for item in items {
+            if !unique.contains(&item) {
+                unique.push(item);
+            }
+        }
+        let set = match unique.as_slice() {
+            [Item::Lit(c)] => self.literal_set(*c, negate).unwrap_or_else(|| vec![(*c, *c)]),
+            _ => self.charset(&unique, negate),
+        };
+        self.out.push_str(&class(&set));
+    }
+
+    /// `_optimize_charset` + the `IN`/`IN_UNI_IGNORE` opcodes for a class of several items.
+    fn charset(&self, items: &[Item], negate: bool) -> Set {
+        let case = self.case();
+        let mut tested: Vec<(u32, u32)> = Vec::new();
+        let mut hascased = false;
+        for item in items {
+            match *item {
+                Item::Cat(c) => tested.extend(category(c, self.ascii)),
+                Item::Lit(c) if !self.icase => tested.push((c, c)),
+                Item::Range(a, b) if !self.icase => tested.push((a, b)),
+                Item::Lit(c) => {
+                    let lo = case.lower(c);
+                    tested.push((lo, lo));
+                    if lo <= 0xFFFF {
+                        tested.extend(case.fixes(lo).iter().map(|&k| (k, k)));
+                    }
+                    hascased |= case.iscased(lo);
+                }
+                Item::Range(a, b) => {
+                    for c in a..=b.min(0xFFFF) {
+                        let lo = case.lower(c);
+                        tested.push((lo, lo));
+                        tested.extend(case.fixes(lo).iter().map(|&k| (k, k)));
+                    }
+                    if b > 0xFFFF {
+                        // Non-BMP part: RANGE_UNI_IGNORE (or a plain RANGE with re.A) on the
+                        // original bounds, also accepting a lowercase whose uppercase is inside.
+                        hascased = true;
+                        tested.push((a, b));
+                        if !self.ascii {
+                            for &(x, up) in uppered_points() {
+                                if (a..=b).contains(&up) {
+                                    tested.push((x, x));
+                                }
+                            }
+                        }
+                    } else {
+                        hascased |= (a..=b).any(|c| case.iscased(c));
+                    }
+                }
+            }
+        }
+        let tested = normalize_set(tested);
+        let set = if self.icase && hascased { case.matched_by_lower(&tested) } else { tested };
+        if negate {
+            complement(&set)
+        } else {
+            set
+        }
+    }
+
+    /// `(?` at `self.i`: group headers, scoped flags, comments and named references.
+    fn group(&mut self) {
+        let rest: String = self.chars[self.i..].iter().collect();
+        if rest.starts_with("(?P=") {
+            let close = rest.find(')').unwrap();
+            self.out.push_str(&format!(r"\k<{}>", &rest[4..close]));
+            self.i += rest[..=close].chars().count();
+            return;
+        }
+        if rest.starts_with("(?#") {
+            let close = rest.find(')').unwrap();
+            self.i += rest[..=close].chars().count();
+            return;
+        }
+        if rest.starts_with("(?P<") {
+            let close = rest.find('>').unwrap();
+            self.out.push_str(&rest[..=close]);
+            self.i += rest[..=close].chars().count();
+            self.stack.push(self.icase);
+            return;
+        }
+        let end = rest[2..].find([')', ':']).map(|e| e + 2);
+        if let Some(end) = end {
+            let body = &rest[2..end];
+            if !body.is_empty() && body.chars().all(|x| "aiLmsux-".contains(x)) {
+                let (on, off) = body.split_once('-').unwrap_or((body, ""));
+                let keep = |s: &str| s.chars().filter(|x| "ms".contains(*x)).collect::<String>();
+                let (on_kept, off_kept) = (keep(on), keep(off));
+                self.i += rest[..=end].chars().count();
+                if rest.as_bytes()[end] == b')' {
+                    // Global flags: already folded into the prefix (they must lead the pattern).
+                    return;
+                }
+                self.stack.push(self.icase);
+                if on.contains('i') {
+                    self.icase = true;
+                }
+                if off.contains('i') {
+                    self.icase = false;
+                }
+                self.out.push_str("(?");
+                self.out.push_str(&on_kept);
+                if !off_kept.is_empty() {
+                    self.out.push('-');
+                    self.out.push_str(&off_kept);
+                }
+                self.out.push(':');
+                return;
+            }
+        }
+        // (?: (?= (?! (?<= (?<! (?>: the marker characters are uncased and copied as they are.
+        self.out.push('(');
+        self.i += 1;
+        self.stack.push(self.icase);
+    }
+
+    fn run(mut self) -> String {
+        while self.i < self.chars.len() {
+            let c = self.chars[self.i];
+            match c {
+                '[' => {
+                    self.i += 1;
+                    self.class();
+                }
+                '(' if self.peek(1) == Some('?') => self.group(),
+                '(' => {
+                    self.stack.push(self.icase);
+                    self.out.push('(');
+                    self.i += 1;
+                }
+                ')' => {
+                    if let Some(icase) = self.stack.pop() {
+                        self.icase = icase;
+                    }
+                    self.out.push(')');
+                    self.i += 1;
+                }
+                '$' => {
+                    if self.flags & M != 0 {
+                        self.out.push('$');
+                    } else {
+                        self.out.push_str(r"(?:(?=\n\z)|\z)");
+                    }
+                    self.i += 1;
+                }
+                '\\' if self.i + 1 < self.chars.len() => {
+                    self.i += 1;
+                    match self.escape() {
+                        Escape::Lit(c) => self.push_literal(c, true),
+                        Escape::Cat(c) => {
+                            let set = category(c, self.ascii);
+                            self.out.push_str(&class(&set));
+                        }
+                        Escape::Raw(s) => self.out.push_str(&s),
+                    }
+                }
+                '.' | '^' | '|' | '*' | '+' | '?' | '{' | '}' => {
+                    self.out.push(c);
+                    self.i += 1;
+                }
+                c => {
+                    self.i += 1;
+                    self.push_literal(c as u32, false);
+                }
+            }
+        }
+        flags_prefix(self.flags) + &self.out
+    }
+}
+
+/// Translate Python regex syntax into the `fancy-regex` dialect with Python's meaning.
+pub fn translate(pattern: &str, flags: u32) -> String {
+    let flags = flags | leading_inline_flags(pattern);
+    Translator {
+        chars: pattern.chars().collect(),
+        i: 0,
+        out: String::with_capacity(pattern.len() * 2),
+        flags,
+        ascii: flags & A != 0,
+        icase: flags & I != 0,
+        stack: Vec::new(),
+        pattern,
+    }
+    .run()
 }
 
 impl Re {
@@ -340,7 +741,7 @@ impl Re {
     }
 
     pub fn is_search(&self, text: &str) -> bool {
-        self.search(text).is_some()
+        self.search.is_match(text).expect("regex backtrack limit")
     }
 
     /// `re.match`: anchored at the start.
@@ -350,7 +751,7 @@ impl Re {
     }
 
     pub fn is_match(&self, text: &str) -> bool {
-        self.match_(text).is_some()
+        self.anchored.is_match(text).expect("regex backtrack limit")
     }
 
     pub fn fullmatch<'t>(&self, text: &'t str) -> Option<Match<'t>> {
@@ -359,7 +760,7 @@ impl Re {
     }
 
     pub fn is_fullmatch(&self, text: &str) -> bool {
-        self.fullmatch(text).is_some()
+        self.full.is_match(text).expect("regex backtrack limit")
     }
 
     /// `finditer` with Python 3.7+ empty-match rules: an empty match may follow a non-empty
@@ -624,5 +1025,29 @@ mod tests {
         assert!(Re::compile(r"(?m)^\s*>.*$", 0).is_search("a\n> quoted\nb"));
         assert!(Re::compile(r"progetto-[a-f0-9]{12}\Z", A).is_fullmatch("progetto-0123456789ab"));
         assert!(Re::compile(r"’", 0).is_search("l’uso"));
+    }
+
+    #[test]
+    fn ignorecase_follows_sre_lowercase_rule() {
+        // sre compares simple lowercases: U+0130 lowers to `i`, U+212A (Kelvin) to `k`.
+        let i = Re::compile("i", I);
+        assert!(i.is_fullmatch("I") && i.is_fullmatch("\u{130}") && i.is_fullmatch("\u{131}"));
+        assert!(Re::compile("[a-z]+", I).is_fullmatch("\u{130}STANBUL\u{212a}"));
+        assert!(!Re::compile("(?i:[a-z])x", 0).is_fullmatch("AX"));
+        assert!(Re::compile("x(?-i:k)", I).is_fullmatch("Xk") && !Re::compile("x(?-i:k)", I).is_fullmatch("XK"));
+        // U+A7CB is Unicode 16 (unassigned in 3.12): no case partner.
+        assert!(!Re::compile("\u{a7cb}", I).is_fullmatch("\u{264}"));
+        assert!(Re::compile(r"\w", 0).is_fullmatch("\u{b2}") && !Re::compile(r"\w", 0).is_fullmatch("\u{a7cb}"));
+        assert!(Re::compile("[^a]", I).is_fullmatch("b") && !Re::compile("[^a]", I).is_fullmatch("A"));
+    }
+
+    #[test]
+    fn simple_lower_is_idempotent_and_keeps_planes() {
+        // _optimize_charset may lower a pattern character twice and relies on BMP staying BMP.
+        for c in (0..=0x10FFFFu32).filter(|c| char::from_u32(*c).is_some()) {
+            let lo = text::simple_lower(c);
+            assert_eq!(text::simple_lower(lo), lo, "U+{c:04X}");
+            assert_eq!(c <= 0xFFFF, lo <= 0xFFFF, "U+{c:04X}");
+        }
     }
 }

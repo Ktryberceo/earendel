@@ -1,0 +1,170 @@
+"""Generate host/crates/pycompat/src/unicode15.rs from the interpreter the app ships (D6).
+
+CPython 3.12 uses Unicode 15.0; Rust std, regex and the normalization/caseless crates use newer
+versions. Every pycompat function whose result depends on Unicode data reads these tables, so
+the Rust host answers exactly like the bundled interpreter. Run it with that interpreter:
+
+    HOME=<scratch>/home PYTHONDONTWRITEBYTECODE=1 \\
+      .../Earendel.app/Contents/Resources/python/bin/python3 -B tests/rust_port/unicode/gen_tables.py
+
+Writes the file and exits 1 if the interpreter is not 3.12 / Unicode 15.0.0.
+"""
+import ctypes
+from pathlib import Path
+import re
+from re import _casefix
+import sys
+import unicodedata
+
+ROOT = Path(__file__).resolve().parents[3]
+OUT = ROOT / 'host' / 'crates' / 'pycompat' / 'src' / 'unicode15.rs'
+MAX = 0x10FFFF
+API = ctypes.pythonapi
+for name in ('_PyUnicode_ToLowercase', '_PyUnicode_ToUppercase'):
+    getattr(API, name).restype = ctypes.c_uint32
+    getattr(API, name).argtypes = [ctypes.c_uint32]
+for name in ('_PyUnicode_IsCased', '_PyUnicode_IsCaseIgnorable'):
+    getattr(API, name).restype = ctypes.c_int
+    getattr(API, name).argtypes = [ctypes.c_uint32]
+
+
+def points():
+    """Every code point Rust can hold in a `char` (no surrogates)."""
+    return (c for c in range(MAX + 1) if not 0xD800 <= c <= 0xDFFF)
+
+
+def ranges(pred):
+    out = []
+    for c in points():
+        if pred(c):
+            if out and out[-1][1] == c - 1:
+                out[-1][1] = c
+            else:
+                out.append([c, c])
+    return out
+
+
+def runs(mapping):
+    """{cp: cp2} → [(start, end, step, delta)] where every `start + k*step <= end` maps by delta."""
+    items = sorted(mapping.items())
+    out = []
+    i = 0
+    while i < len(items):
+        start, target = items[i]
+        delta = target - start
+        best = (start, 1, 1)
+        if i + 1 < len(items):
+            step = items[i + 1][0] - start
+            if items[i + 1][1] - items[i + 1][0] == delta and step in (1, 2):
+                j = i + 1
+                while (j + 1 < len(items) and items[j + 1][0] - items[j][0] == step
+                       and items[j + 1][1] - items[j + 1][0] == delta):
+                    j += 1
+                best = (items[j][0], step, j - i + 1)
+        out.append((start, best[0], best[1], delta))
+        i += best[2]
+    # Lookups binary-search the run that starts at or before a code point: runs must not overlap.
+    assert all(a[1] < b[0] for a, b in zip(out, out[1:]))
+    return out
+
+
+def full_map(fn):
+    """A str → str mapping of single code points: runs for 1:1 results, specials otherwise."""
+    single, special = {}, []
+    for c in points():
+        result = fn(chr(c))
+        if result == chr(c):
+            continue
+        if len(result) == 1:
+            single[c] = ord(result)
+        else:
+            special.append((c, result))
+    return runs(single), special
+
+
+def rs_ranges(name, doc, items):
+    body = ', '.join(f'(0x{a:X}, 0x{b:X})' for a, b in items)
+    return f'/// {doc}\npub static {name}: &[(u32, u32)] = &[{body}];\n'
+
+
+def rs_runs(name, doc, items):
+    body = ', '.join(f'(0x{a:X}, 0x{b:X}, {s}, {d})' for a, b, s, d in items)
+    return f'/// {doc}\npub static {name}: &[(u32, u32, u32, i32)] = &[{body}];\n'
+
+
+def rs_special(name, doc, items):
+    def lit(s):
+        return ''.join(f'\\u{{{ord(ch):x}}}' for ch in s)
+    body = ', '.join(f'(0x{c:X}, "{lit(s)}")' for c, s in items)
+    return f'/// {doc}\npub static {name}: &[(u32, &str)] = &[{body}];\n'
+
+
+def wrap(text):
+    """Break long table lines after commas at about 110 columns."""
+    out = []
+    for line in text.splitlines():
+        while len(line) > 110:
+            cut = line.rfind('), ', 0, 110)
+            if cut < 0:
+                break
+            out.append(line[:cut + 2].rstrip())
+            line = '    ' + line[cut + 3:]
+        out.append(line)
+    return '\n'.join(out) + '\n'
+
+
+def main():
+    if sys.version_info[:2] != (3, 12) or unicodedata.unidata_version != '15.0.0':
+        print(f'need CPython 3.12 with Unicode 15.0.0, got {sys.version} / {unicodedata.unidata_version}')
+        return 1
+    zeros = []
+    for c in points():
+        if chr(c).isdecimal():
+            value = unicodedata.decimal(chr(c))
+            if value == 0:
+                zeros.append(c)
+            assert any(z <= c < z + 10 and c - z == value for z in zeros), hex(c)
+    assert all(chr(z + k).isdecimal() for z in zeros for k in range(10))
+    lower_simple = {c: API._PyUnicode_ToLowercase(c) for c in points() if API._PyUnicode_ToLowercase(c) != c}
+    upper_simple = {c: API._PyUnicode_ToUppercase(c) for c in points() if API._PyUnicode_ToUppercase(c) != c}
+    parts = [
+        '//! Unicode 15.0 tables of CPython 3.12.14, the interpreter the app ships (decision D6).\n'
+        '//! Generated by `tests/rust_port/unicode/gen_tables.py`; do not edit by hand.\n'
+        '//! Ranges are inclusive `(first, last)`; runs `(first, last, step, delta)` map every\n'
+        '//! `first + k*step <= last` to `cp + delta`; specials map one code point to several.\n',
+        rs_ranges('SPACE', '`str.isspace()` (regex `\\s`, `str.split()`, `str.strip()`).',
+                  ranges(lambda c: chr(c).isspace())),
+        rs_ranges('WORD', '`str.isalnum()` plus `_` (regex `\\w` and `\\b`).',
+                  ranges(lambda c: chr(c).isalnum() or c == 0x5F)),
+        rs_ranges('DIGIT', '`str.isdigit()`.', ranges(lambda c: chr(c).isdigit())),
+        rs_ranges('PRINTABLE', '`str.isprintable()` (what `repr` leaves unescaped).',
+                  ranges(lambda c: chr(c).isprintable())),
+        rs_ranges('CASED', '`_PyUnicode_IsCased` (`str.title()`, final sigma).',
+                  ranges(lambda c: API._PyUnicode_IsCased(c))),
+        rs_ranges('CASE_IGNORABLE', '`_PyUnicode_IsCaseIgnorable` (final sigma).',
+                  ranges(lambda c: API._PyUnicode_IsCaseIgnorable(c))),
+        rs_ranges('UNASSIGNED', '`unicodedata.category(c) == "Cn"`: no normalization data in 3.12.',
+                  ranges(lambda c: unicodedata.category(chr(c)) == 'Cn')),
+        '/// First code point (value 0) of every run of ten decimal digits (`unicodedata.decimal`, regex `\\d`).\n'
+        'pub static DECIMAL_ZEROS: &[u32] = &[' + ', '.join(f'0x{z:X}' for z in zeros) + '];\n',
+        rs_runs('SIMPLE_LOWER', '`_PyUnicode_ToLowercase` (regex IGNORECASE).', runs(lower_simple)),
+        rs_runs('SIMPLE_UPPER', '`_PyUnicode_ToUppercase` (regex IGNORECASE, non-BMP ranges).', runs(upper_simple)),
+        '/// `re._casefix._EXTRA_CASES`: lowercase → other lowercase letters with the same uppercase.\n'
+        'pub static EXTRA_CASES: &[(u32, &[u32])] = &['
+        + ', '.join(f'(0x{k:X}, &[{", ".join(f"0x{v:X}" for v in vs)}])' for k, vs in sorted(_casefix._EXTRA_CASES.items()))
+        + '];\n',
+    ]
+    for name, fn, doc in (('LOWER', str.lower, '`str.lower()` of one code point (no final sigma).'),
+                          ('UPPER', str.upper, '`str.upper()` of one code point.'),
+                          ('TITLE', str.title, '`str.title()` of one code point (titlecase mapping).'),
+                          ('CASEFOLD', str.casefold, '`str.casefold()` of one code point.')):
+        single, special = full_map(fn)
+        parts.append(rs_runs(name, doc + ' One-to-one part.', single))
+        parts.append(rs_special(f'{name}_SPECIAL', doc + ' One-to-many part.', special))
+    OUT.write_text(wrap('\n'.join(parts)), encoding='utf-8')
+    print(f'wrote {OUT} ({OUT.stat().st_size} bytes)')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
