@@ -1,5 +1,6 @@
 //! Python `csv` semantics: `reader` (the `_csv.c` state machine), `writer`, and `Sniffer`
-//! (`sniff`, `has_header`), ported from the installed CPython 3.15 (`Lib/csv.py`, `Modules/_csv.c`).
+//! (`sniff`, `has_header`), ported from CPython 3.12 (`Lib/csv.py`, `Modules/_csv.c`), the interpreter
+//! the app ships (decision D6); where 3.12 and 3.13+ differ, 3.12 wins (noted at each place).
 //!
 //! The reader is fed the lines `io.StringIO(text)` yields (split after each `\n` only), like
 //! `csv.reader(io.StringIO(text))` in the host. A bare `\r` therefore ends a record in the middle of
@@ -58,6 +59,8 @@ pub enum CsvError {
     Value(String),
     /// `StopIteration` (no first row in `has_header`).
     StopIteration,
+    /// `TypeError` (dialect without a quotechar but with quoting).
+    Type(String),
 }
 
 impl std::fmt::Display for CsvError {
@@ -66,6 +69,7 @@ impl std::fmt::Display for CsvError {
             CsvError::Error(m) => write!(f, "Error: {m}"),
             CsvError::Value(m) => write!(f, "ValueError: {m}"),
             CsvError::StopIteration => write!(f, "StopIteration"),
+            CsvError::Type(m) => write!(f, "TypeError: {m}"),
         }
     }
 }
@@ -75,31 +79,14 @@ impl Dialect {
         Dialect { delimiter, ..Dialect::default() }
     }
 
-    /// `_csv.c` dialect validation (3.13+): `dialect_check_char` / `dialect_check_chars`.
+    /// `_csv.c` dialect validation as in CPython 3.12 (the interpreter the app ships, D6): only
+    /// "quotechar must be set if quoting enabled". 3.13+ also rejects a delimiter equal to the
+    /// quotechar or escapechar and `\r`/`\n`/lineterminator characters; 3.12 accepts them and the
+    /// state machine's check order decides (quote, then escape, then delimiter).
     pub fn validate(&self) -> Result<(), CsvError> {
-        let check = |name: &str, c: Option<char>, allowspace: bool| -> Result<(), CsvError> {
-            let Some(c) = c else { return Ok(()) };
-            if c == '\r' || c == '\n' || (c == ' ' && !allowspace) {
-                return Err(CsvError::Value(format!("bad {name} value")));
-            }
-            if self.lineterminator.contains(c) {
-                return Err(CsvError::Value(format!("bad {name} or lineterminator value")));
-            }
-            Ok(())
-        };
-        let pair = |n1: &str, n2: &str, c1: Option<char>, c2: Option<char>| -> Result<(), CsvError> {
-            if c1.is_some() && c1 == c2 {
-                return Err(CsvError::Value(format!("bad {n1} or {n2} value")));
-            }
-            Ok(())
-        };
-        let quotechar = if self.quoting == Quoting::None { None } else { self.quotechar };
-        check("delimiter", Some(self.delimiter), true)?;
-        check("escapechar", self.escapechar, !self.skipinitialspace)?;
-        check("quotechar", quotechar, !self.skipinitialspace)?;
-        pair("delimiter", "escapechar", Some(self.delimiter), self.escapechar)?;
-        pair("delimiter", "quotechar", Some(self.delimiter), quotechar)?;
-        pair("escapechar", "quotechar", self.escapechar, quotechar)?;
+        if self.quotechar.is_none() && self.quoting != Quoting::None {
+            return Err(CsvError::Type("quotechar must be set if quoting enabled".into()));
+        }
         Ok(())
     }
 }
@@ -682,9 +669,9 @@ fn guess_delimiter(data: &str, delimiters: Option<&str>) -> (Option<char>, bool)
     let data: Vec<&str> = data.split('\n').filter(|l| !l.is_empty()).collect();
     let chunk_length = data.len().min(10);
     let mut iteration = 0usize;
-    let mut num_lines = 0i64;
-    // char -> [(count, lines)] in insertion order
-    let mut char_frequency: Vec<(char, Vec<(i64, i64)>)> = Vec::new();
+    // 3.12: `ascii = [chr(c) for c in range(127)]`; char -> [(count per line, lines)] in insertion
+    // order, zero counts included (3.13+ counts only the characters a line contains).
+    let mut char_frequency: Vec<(char, Vec<(i64, i64)>)> = (0u8..127).map(|b| (b as char, Vec::new())).collect();
     let mut modes: Vec<(char, (i64, i64))> = Vec::new();
     let mut delims: Vec<(char, (i64, i64))> = Vec::new();
     let (mut start, mut end) = (0usize, chunk_length);
@@ -692,27 +679,14 @@ fn guess_delimiter(data: &str, delimiters: Option<&str>) -> (Option<char>, bool)
     while start < data.len() {
         iteration += 1;
         for line in &data[start.min(data.len())..end.min(data.len())] {
-            num_lines += 1;
-            let mut counter: Vec<(char, i64)> = Vec::new();
+            let mut per_char = [0i64; 127];
             for c in line.chars() {
-                if let Some(e) = counter.iter_mut().find(|(k, _)| *k == c) {
-                    e.1 += 1;
-                } else {
-                    counter.push((c, 1));
+                if (c as u32) < 127 {
+                    per_char[c as usize] += 1;
                 }
             }
-            for (c, n) in counter {
-                if !c.is_ascii() {
-                    continue;
-                }
-                let idx = match char_frequency.iter().position(|(k, _)| *k == c) {
-                    Some(i) => i,
-                    None => {
-                        char_frequency.push((c, Vec::new()));
-                        char_frequency.len() - 1
-                    }
-                };
-                let counts = &mut char_frequency[idx].1;
+            for (c, counts) in char_frequency.iter_mut() {
+                let n = per_char[*c as usize];
                 if let Some(e) = counts.iter_mut().find(|(k, _)| *k == n) {
                     e.1 += 1;
                 } else {
@@ -722,10 +696,6 @@ fn guess_delimiter(data: &str, delimiters: Option<&str>) -> (Option<char>, bool)
         }
         for (c, counts) in &char_frequency {
             let mut items = counts.clone();
-            let missed = num_lines - counts.iter().map(|x| x.1).sum::<i64>();
-            if missed != 0 {
-                items.push((0, missed));
-            }
             if items.len() == 1 && items[0].0 == 0 {
                 continue;
             }
@@ -899,6 +869,7 @@ mod tests {
         assert_eq!(sniff("", None).unwrap_err(), CsvError::Error("Could not determine delimiter".into()));
         assert!(has_header("'a';'b'\n").unwrap());
         assert!(!has_header("a:b\nc:d").unwrap());
-        assert_eq!(has_header("a\"b\nc\"d\n").unwrap_err(), CsvError::Value("bad delimiter or quotechar value".into()));
+        // 3.12 accepts delimiter == quotechar (3.13+ raises "bad delimiter or quotechar value")
+        assert!(has_header("\"q\"\n").unwrap());
     }
 }
