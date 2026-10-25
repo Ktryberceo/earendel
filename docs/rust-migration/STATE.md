@@ -7,9 +7,12 @@ The switch to the Rust host is the founder's decision.
 ## Current phase
 
 Phases run in parallel (one agent per task):
-- **Phase 1 · Core (S1)** — every pure module ported and differentially proven under 3.12.14,
-  Unicode 15 aligned. Left: one combined shim run of all test modules with all ports active,
-  port-map statuses, check.sh step.
+- **Phase 1 · Core (S1)** — **exit criteria met** (merged `0001c9b8`, see `PHASE1.md`): one run of
+  all 1,270 unchanged tests with every port active under 3.15.1 and 3.12.14; every test that passes
+  on Python and not with the ports is a white-box test with a same-named Rust test (43) or the
+  migration-runner location (19, 3.15 only, S4) or a named timing test; port map 990 shim /
+  124 rust_test / 5 scenario / 24 plugin / 127 python_only, `port_map_check.py` OK; Rust step in
+  `check.sh`; bench/routing decisions identical (283,690 cases); native-chat requests moved to S4.
 - **Phase 2 · Sandbox (S2)** — exit criteria met: workspace/sandbox/real-input/port-lease/data tests
   green against Rust or ported by name (API/preview in-process); SBPL goldens identical to Python
   apart from the listed D10 lines; confinement canaries pass; security review: open high findings 0
@@ -82,7 +85,7 @@ merges their branches (never into `main`).
 | Session | Branch | Task | Merge when |
 |---|---|---|---|
 | rust-sync-brief (`local_edb411f4…`) | `rust-sync-brief` | done, merged `d3f36d08` | — |
-| rust-phase1-closure (`local_52094ed8…`) | `rust-phase1-closure` | `run_all.py` with every port at once, port-map statuses, check.sh Rust step | its proofs pass |
+| rust-phase1-closure (`local_52094ed8…`) | `rust-phase1-closure` | done, merged (fast-forward to `0001c9b8`) | — |
 | rust-review-bench (`local_ca4b3b85…`) | `rust-review-bench` | Rust review benchmark harness + plan (GPU run scheduled by the lead) | its proofs pass |
 | rust-bugfixes (`local_664620d8…`) | `rust-bugfixes` | done: D13.1–D13.6 in 7 commits (`67181c8e`…`a41b214f`), tests green, differentials show only the listed D13 changes | **after** the GPU bench parity run |
 
@@ -210,6 +213,8 @@ In this session: the task-loop agent (task_loop + `earendel-host`), the GPU benc
 | Sync with main 59f8271a | `475d0248` |
 | Parity script, --marker | `93f345fa` |
 | task_loop + earendel-host, test-isolation guards | `6a2d13dd` |
+| Brief sync (main 93bab159) | `d3f36d08` |
+| Phase 1 closure: run_all.py, port map statuses, check.sh Rust step, 3 bridge fixes | `0001c9b8` |
 
 ## Next
 
