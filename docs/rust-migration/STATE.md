@@ -35,7 +35,10 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | sandbox | S2 slice 1 done (`d2696006`); slice 2 running: `_execute`, sweep, probe | `host/crates/sandbox`, workspace `Cargo.toml` |
 | unicode | Unicode 15.0 tables for every pycompat function, full-range differential | `pycompat/{text,re,decimal,unicode15}.rs` |
 | data | `developer_data` → crate `earendel-data`, migration runner binary | `host/crates/data` |
-| lead | `reasoning` (done), integration, Workspace skeleton for the next S2 agents, check.sh | shared files |
+| workspace | S2: the whole `Workspace` class (files, leases, runs, artifacts, observe, staging), helper binary + `RustWorkspace` proxy | `host/crates/sandbox` |
+| transport | S3: `chat_turn`, `thinking_supported`, `_read_http_body`, plan-engine HTTP | `job/src/ollama.rs`, `core/src/ollama_stream.rs` |
+| review | S3: review v2 functions, brief, acceptance | `job/src/developer_{review_v2,brief,acceptance}.rs` |
+| lead | integration, callback bridge (`core::rpc`, done), job crate, recorder, check.sh | shared files |
 
 ## Decisions (adaptations of the plan, with the reason)
 
@@ -85,6 +88,9 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | 3.12 alignment: csv | `3f60be50` |
 | 3.12 alignment: json.loads, pathlib | `daa6c9ff` |
 | `reasoning` | `f3000cb0` |
+| Sandbox slice 2 (execute, sweep, probe) | `16321153` |
+| Callback bridge (Rust calls Python fakes) | `6abd1c40` |
+| `earendel-job` crate | `36491623` |
 
 ## Next
 
@@ -105,7 +111,12 @@ Older plan (kept for reference):
 
 ## Open problems
 
-- Job recorder (phase 0.4) needs model runs: deferred until the GPU is free and phase 3 is near.
+- Job recorder (phase 0.4): `tests/rust_port/recorder/record.py` written (swaps the code of
+  `chat_turn`/`thinking_supported`, so every captured default binding records; each run is also
+  the Python bench baseline → `docs/rust-migration/bench/python-baseline.jsonl`; recordings in
+  `output/rust-migration/recordings/`, not versioned). Not run yet: bench runs belong at the end of
+  a phase, and the main session runs long benches. Run it when S3's tool loop is ported, in a GPU
+  gap (check `pgrep -fl "^/opt/homebrew.*bench/run.py"` and `/api/ps`), quick tier on Heavy, then Medium.
 - Phase 1 exit criterion "5 unseen requests in the native chat" cannot be met while the app does
   not use the core (D1): moved to S4, where the app launches the Rust host.
 
