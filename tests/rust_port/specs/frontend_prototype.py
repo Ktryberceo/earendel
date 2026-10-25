@@ -61,8 +61,6 @@ FUNCTIONS = ['_fp_text', '_fp_current_text', '_fp_valid_text', 'frontend_prototy
              '_fp_requested_title', '_fp_declared_categories', 'render_prototype', 'verify_prototype']
 
 SPEC = {
-    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
-    'complete': True,
     'functions': FUNCTIONS,
     'state': [],
     'hooks': {name: encode_params for name in FUNCTIONS},

@@ -59,7 +59,8 @@ fi
 # Rust host (branch rust/migration): the workspace's tests, then the fast differentials under the
 # interpreter the app ships (D6), when a built app is found. EARENDEL_APP_PYTHON overrides it.
 if [ -f host/Cargo.toml ] && command -v cargo >/dev/null 2>&1; then
-  run rust-host host cargo test --release --workspace
+  # Failures of the parallel run are retried alone and named (tests/rust_port/cargo_tests.py).
+  run rust-host . "$PYTHON" -B tests/rust_port/cargo_tests.py
   APP_PYTHON="${EARENDEL_APP_PYTHON:-}"
   if [ -z "$APP_PYTHON" ]; then
     MAIN_CHECKOUT="$(cd "$(git rev-parse --git-common-dir 2>/dev/null || echo .git)/.." && pwd)"

@@ -4,20 +4,19 @@
  "modules": 72,
  "home": "<scratch>/home (links to ~/.cargo, ~/.rustup)",
  "app_support_unchanged": false,
- "seconds": 210,
+ "seconds": 825,
  "totals": {
-  "python_pass": 1264,
-  "rust_pass": 1219,
+  "python_pass": 1263,
+  "rust_pass": 1221,
   "python_skip": 6,
   "rust_skip": 6,
-  "rust_fail": 28,
-  "rust_error": 17
+  "rust_fail": 26,
+  "rust_error": 17,
+  "python_fail": 1
  },
  "python_pass_rust_not": [
   "test_developer_api.APITests.test_allocation_failure_cleanup_and_first_recovery",
   "test_developer_api.APITests.test_spawn_callback_failure_kills_and_reaps_actual_noisy_process",
-  "test_developer_brief.RequestLanguageTests.test_the_brief_works_in_english_and_speaks_to_the_person_in_their_language",
-  "test_developer_brief.RequestLanguageTests.test_the_chat_shows_the_summary_in_the_persons_language",
   "test_developer_context_feedback.ContextFeedbackTests.test_frozen_terminal_minimal_prerequisites_overflow_then_fit",
   "test_developer_context_feedback.ContextFeedbackTests.test_frozen_terminal_real_workspace_prerequisites_overflow_then_fit",
   "test_developer_context_feedback.ContextFeedbackTests.test_last_fallback_is_independent_of_external_executable_path_lengths",

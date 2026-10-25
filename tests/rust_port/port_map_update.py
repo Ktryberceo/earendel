@@ -15,6 +15,12 @@ Status of each test, first rule that holds:
 - `python_only`: everything else (tooling that stays Python, task_loop until its port lands, and
   tests that pass with the ports but never reach Rust code).
 Rows marked `scenario` by hand are kept.
+
+Tests listed in task_loop/mapping.tsv are decided by their task_loop proof first: the Python
+task module never runs in Rust inside a test process, so a pass with the ports proves only the
+other modules. `rust` → `rust_test`; `differential` → `scenario` (task_loop/http_diff.py, the
+black-box run of the unchanged Python module against `earendel-host`); `partial-differential`
+and `unproven` → `python_only`, with the reason in rust_proof.
 """
 import argparse
 import collections
@@ -57,15 +63,34 @@ def explicit_rust_tests():
     return found
 
 
+TASK_LOOP_DIFF = 'task_loop/http_diff.py: 84 scenarios, 0 differences (3.12.14)'
+
+
+def task_loop_proofs():
+    found = {}
+    with open(HERE / 'task_loop' / 'mapping.tsv', encoding='utf-8') as handle:
+        for row in csv.DictReader(handle, delimiter='\t'):
+            if row['python_test'].count('.') == 2:  # not the "(other tests)" summary rows
+                found[row['python_test']] = (row['proof'], row['detail'])
+    return found
+
+
 def known_gaps():
     with open(HERE / 'known_gaps.tsv', encoding='utf-8') as handle:
         return {(row['python_test'], row['run']) for row in csv.DictReader(handle, delimiter='\t')}
 
 
-def decide(row, runs, labels, by_name, explicit, gaps=frozenset()):
+def decide(row, runs, labels, by_name, explicit, gaps=frozenset(), task_loop=None):
     modules = set(filter(None, row['modules'].split(',')))
     tid = row['python_test']
-    if row['status'] == 'scenario':
+    if task_loop and tid in task_loop:
+        proof, detail = task_loop[tid]
+        if proof == 'rust':
+            return 'rust_test', detail
+        if proof == 'differential':
+            return 'scenario', f'{TASK_LOOP_DIFF}; {detail}'
+        return 'python_only', f'task_loop {proof}: {detail}'
+    if row['status'] == 'scenario' and not row['rust_proof'].startswith('task_loop/'):
         return 'scenario', row['rust_proof']
     if modules & PLUGINS:
         return 'plugin', 'D5/D7: Open WebUI plug-in stays Python'
@@ -98,10 +123,11 @@ def main():
     runs = [read_results(p) for p in args.results]
     labels = args.label or [Path(p).parent.name for p in args.results]
     by_name, explicit, gaps = rust_tests(args.rust_tests), explicit_rust_tests(), known_gaps()
+    task_loop = task_loop_proofs()
     rows = classify.read_map()
     counts = collections.Counter()
     for row in rows.values():
-        row['status'], row['rust_proof'] = decide(row, runs, labels, by_name, explicit, gaps)
+        row['status'], row['rust_proof'] = decide(row, runs, labels, by_name, explicit, gaps, task_loop)
         counts[row['status']] += 1
     print('by status: ' + ', '.join(f'{k}={v}' for k, v in sorted(counts.items())))
     if not args.dry_run:

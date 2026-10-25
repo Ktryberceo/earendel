@@ -53,6 +53,8 @@ def _path_result(value):
 
 
 SPEC = {
+    # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
+    'complete': True,
     'module': 'heavy_model',
     'functions': FUNCTIONS,
     'state': ['MODEL', 'MANIFEST_URL', 'RESERVE_BYTES'],

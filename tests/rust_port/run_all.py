@@ -110,6 +110,35 @@ def install_all():
     return replaced, counters
 
 
+LIVE_PORTS = (11434, 47321, 47322)  # the person's Ollama, task module and Open WebUI
+LOOPBACK = ('127.0.0.1', 'localhost', '::1', '0.0.0.0', '::', '')
+
+
+def block_live_ports():
+    """No test of either run may reach the live Ollama (11434), task module (47321) or Open
+    WebUI (47322): `chat_turn` and `thinking_supported` hard-code 11434, and a harness that only
+    redirected urllib once let a real request reach the GPU (AGENT-BRIEF). Every Python connect
+    goes through `socket.socket.connect`/`connect_ex` (asyncio, urllib, http.client included);
+    a connect to a live port is refused as if nothing listened there."""
+    import socket
+
+    def refused(address):
+        return (isinstance(address, tuple) and len(address) >= 2 and address[1] in LIVE_PORTS
+                and str(address[0]).lower() in LOOPBACK)
+    connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+    def guarded_connect(self, address):
+        if refused(address):
+            raise ConnectionRefusedError(61, f'test isolation: {address[0]}:{address[1]} is a live service')
+        return connect(self, address)
+
+    def guarded_connect_ex(self, address):
+        if refused(address):
+            return 61  # ECONNREFUSED
+        return connect_ex(self, address)
+    socket.socket.connect, socket.socket.connect_ex = guarded_connect, guarded_connect_ex
+
+
 RUST_CALLS = [0]  # requests sent to a Rust process (bridge, workspace helper, earendel-setup)
 
 
@@ -151,6 +180,7 @@ def worker(impl, module, out):
     sys.path.insert(0, os.getcwd())
     sys.path.insert(0, str(ROOT / 'scripts'))
     counters = {}
+    block_live_ports()
     if os.environ.get('RUST_PORT_WATCHDOG'):
         import faulthandler
         faulthandler.dump_traceback_later(float(os.environ['RUST_PORT_WATCHDOG']), exit=True)
@@ -173,7 +203,8 @@ def worker(impl, module, out):
 
 
 def environment(build, python):
-    env = dict(os.environ, EARENDEL_AGENT_OFF='1', PYTHONDONTWRITEBYTECODE='1')
+    # EARENDEL_TEST_ISOLATION: Rust code refuses the live Ollama and the person's data folders.
+    env = dict(os.environ, EARENDEL_AGENT_OFF='1', PYTHONDONTWRITEBYTECODE='1', EARENDEL_TEST_ISOLATION='1')
     # The migration policy lets the sandbox execute only inside the interpreter's home: use the
     # runner placed there (a copy of the app's home with earendel-migrate in bin/), if any.
     runner = Path(python).parent / 'earendel-migrate'

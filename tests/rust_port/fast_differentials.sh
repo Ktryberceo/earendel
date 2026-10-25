@@ -3,9 +3,9 @@
 # Usage: tests/rust_port/fast_differentials.sh <python 3.12 of the app> <earendel-core-bridge>
 # Each must report 0 differences (D6: under the app's interpreter). developer_context_diff is
 # left out: its ~10,000-level JSON nesting cases differ run to run in CPython itself (D12);
-# developer_brief_diff until the Rust brief follows main 93bab159 (English brief; sync running);
-# developer_acceptance_diff and developer_review_v2_diff (50 s and 100 s even at small sizes: they
-# build in a real Workspace) run with the full differentials, not here.
+# developer_brief_diff (0 differences since the 93bab159 sync, but ~70 s: a fixed 28k-text
+# corpus), developer_acceptance_diff and developer_review_v2_diff (50 s and 100 s even at small
+# sizes: they build in a real Workspace) run with the full differentials, not here.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 PY="$1"

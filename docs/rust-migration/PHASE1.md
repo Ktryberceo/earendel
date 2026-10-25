@@ -2,7 +2,8 @@
 
 Phase 1's last exit items: one combined run of the whole unchanged suite with every port active,
 the port map's statuses, and a Rust step in `scripts/check.sh`. Branch `rust-phase1-closure`
-(from `rust/migration` at `d2390a05`, main 59f8271a merged).
+(from `rust/migration` at `d2390a05`; `rust/migration` merged again at `49ea1d1f` for task_loop,
+`earendel-host` and the brief sync with main 93bab159).
 
 ## The combined run
 
@@ -12,7 +13,11 @@ plain Python, then with every port installed: all 32 shim specs plus `portable_v
 the job classes, `ProjectSessions` and the external agents, `ReaJob`/`ReaAdapter`,
 `developer_runtime` with `LiveView`, `Workspace`/`FrontendPreview`/`OwnedAPI` with the Rust data
 store, and pin-chat-models' plug-in builders. It uses the runners' own install hooks; it only
-orders them. Per test it records the outcome and how many requests reached a Rust process
+orders them. In both runs every Python connect to 127.0.0.1:11434 (Ollama), :47321 (task module)
+and :47322 (Open WebUI) is refused at `socket.socket.connect` (`selftest/live_ports_blocked.py`),
+and Rust code runs with `EARENDEL_TEST_ISOLATION=1`. task_loop runs in Rust only as a binary, so
+its proof is the black-box `task_loop/http_diff.py` (84 scenarios, 0 differences under 3.12.14,
+`--slow` included) and its Rust tests, recorded per test in `task_loop/mapping.tsv`. Per test it records the outcome and how many requests reached a Rust process
 (`rust_calls`), so a test that passes without touching Rust is not counted as proof.
 
     python3 -B tests/rust_port/run_all.py --python <interpreter> --jobs 5 --out <dir>
@@ -22,10 +27,15 @@ Results (committed): [phase1/results-3.15.1.tsv](phase1/results-3.15.1.tsv),
 
 | | Homebrew 3.15.1 | app's 3.12.14 (D6) |
 |---|---|---|
-| plain Python | 1,264 pass, 6 skip, 0 fail | 1,264 pass, 6 skip, 0 fail |
-| all ports | 1,199 pass, 6 skip, 65 fail/error | 1,219 pass, 6 skip, 45 fail/error |
-| … of which pass and reached Rust | 1,053 | 1,073 |
-| wall time (5 modules at a time) | 229 s | 210 s |
+| plain Python | 1,264 pass, 6 skip, 0 fail | 1,263 pass, 6 skip, 1 fail (below) |
+| all ports | 1,202 pass, 6 skip, 62 fail/error | 1,221 pass, 6 skip, 43 fail/error |
+| … of which pass and reached Rust | 1,056 | 1,075 |
+| wall time (5 modules at a time) | 874 s | 825 s |
+
+Wall time is up from ≈ 220 s once the live ports are blocked: `test_developer_tools` takes ≈ 550 s
+on both sides (see "Live Ollama" below). The one plain-Python failure under 3.12
+(`test_developer_tools…test_shell_commands_through_the_tool_loop`) passed with the ports in the
+same run and in every other run: load.
 
 The 6 skips are the same in both: a live-model check (`EARENDEL_LIVE_AGENT`) and 5 REA adapter
 tests that need the private REA tool prefix.
@@ -34,9 +44,10 @@ Every test that passes on Python and not with the ports is accounted for:
 
 | Cause | 3.15.1 | 3.12.14 |
 |---|---|---|
-| White-box test (patches or reads Python internals the Rust code does not have: `_policy`, `_sweep`, `_probe`, `developer_data._publish`, …); a Rust test of the same name proves it (`rust_test`) | 44 | 43 |
+| White-box test (patches or reads Python internals the Rust code does not have: `_policy`, `_sweep`, `_probe`, `developer_data._publish`, …); a Rust test proves it (`rust_test`) | 43 | 43 |
 | Migration runner outside the interpreter's home (S4 open problem, below) | 19 | 0 |
-| Rust brief not yet synced with main `93bab159` (English brief) | 2 | 2 |
+
+The two brief tests that failed before the merge pass with the ports since the brief sync.
 
 ## Interactions and bugs found, fixed with regression tests
 
@@ -80,6 +91,16 @@ Every test that passes on Python and not with the ports is accounted for:
 - **Rust request counter.** The preview helper has its own `request()`; counting only the base
   class's missed every Workspace request (fixed before the final runs).
 
+## Live Ollama
+
+`DeveloperJob.wait_for_engine` (scripts/developer_jobs.py:1486) probes the live Ollama directly
+with `GET /api/version` on 127.0.0.1:11434; `test_developer_tools…test_a_model_that_refuses_every_turn_stops_the_job_quickly`
+reaches it. Every `check.sh` run on main sends these probes to the running Ollama, and so did
+this session's runs before the block (the first combined runs and one full `check.sh`): version
+probes only, no model request, no inference. With the port blocked each probe waits out its
+180 s limit, and the test still passes. The test (main's) should give the job a fake engine
+probe; not changed here (tests stay unchanged).
+
 ## Timing-bound tests (not parity)
 
 Load during the session was 100–500 (another session's GPU bench). Each of these passes in plain
@@ -108,27 +129,44 @@ unittest discovery) gets its statuses from the two runs and the Rust test list
 
 | Status | Tests | Meaning |
 |---|---|---|
-| `shim` | 1,008 | passes unchanged with every port active and reached Rust, in both runs (19 migration tests: 3.12.14 only, listed in `tests/rust_port/known_gaps.tsv`) |
-| `rust_test` | 99 | a passing Rust test of the same name, or a row in `jobs/mapping.tsv`; all 99 proofs passed in `cargo test --release --workspace` |
-| `plugin` | 70 | touches an Open WebUI plug-in (`context_budget`, `write_file_tool`, `see_image_filter`; D5, D7) |
-| `python_only` | 93 | 59 tooling tests touching no host module, 13 task_loop tests (port in progress), 13 prompt/constant checks that read Python text and never reach Rust, 6 skipped in both runs, 2 brief tests (sync pending) |
+| `shim` | 990 | passes unchanged with every port active and reached Rust, in both runs (19 migration tests: 3.12.14 only, listed in `tests/rust_port/known_gaps.tsv`) |
+| `rust_test` | 124 | a passing Rust test of the same name (or with a module prefix), or a row in `jobs/mapping.tsv` or `task_loop/mapping.tsv`; every proof passed in `cargo test --release --workspace` (461 tests) |
+| `scenario` | 5 | task_loop tests proven by `task_loop/http_diff.py` scenarios |
+| `plugin` | 24 | touches an Open WebUI plug-in (`context_budget`, `write_file_tool`, `see_image_filter`; D5, D7) and is not a task_loop test |
+| `python_only` | 127 | 34 task_loop tests marked unproven and 10 partially proven in `task_loop/mapping.tsv` (mostly the skill flows over the Python plug-in fixtures), 59 tooling tests touching no host module, 5 bundle-bytecode tooling tests, 13 prompt/constant checks that read Python text and never reach Rust, 6 skipped in both runs |
+
+Tests in `task_loop/mapping.tsv` are decided by their task_loop proof first: in a test process
+task_loop is Python, so passing with the ports proves only the other modules.
 
 `port_map_check.py` passes. Specs marked `'complete': True` (every touching test proven, every
 public function or class ported): calculator, developer_acceptance, developer_agents,
-developer_skills, developer_variants, file_contract, frontend_prototype, literal_input,
-rea_contract, rea_intent, rea_job, resident_model. Not complete: runtime_diagnostics (its `main`
-export CLI is not ported), developer_brief (sync), and modules with prompt checks or skipped
-tests still `python_only`.
+developer_skills, developer_variants, heavy_model, literal_input, rea_contract, rea_intent,
+rea_job, resident_model. Not complete: file_contract and frontend_prototype (their skill-flow
+tests are unproven for task_loop), runtime_diagnostics (its `main` export CLI is not ported), and
+modules with prompt checks or skipped tests still `python_only`.
 
 ## check.sh
 
-New step after the existing ones (unchanged): `cargo test --release --workspace`, then
+New step after the existing ones (unchanged): `tests/rust_port/cargo_tests.py`, then
 `tests/rust_port/fast_differentials.sh` under the app's 3.12 interpreter when a built app is found
 (`output/dist-*` here or in the main checkout; `EARENDEL_APP_PYTHON` overrides), else `SKIP`.
-Measured at load ≈ 100 with everything built: cargo test 104 s (429 tests, 0 failed), fast
-differentials 35 s (12 differentials, 0 differences): about 140 s added. Left out of the fast
-set: developer_context (D12), developer_brief (sync), developer_acceptance and developer_review_v2
-(50 s and 100 s even at small sizes).
+
+`cargo_tests.py` runs `cargo test --release --workspace --no-fail-fast` in parallel as before; a
+test that fails there runs again alone (its test binary, `--exact`, one thread, from its package
+directory) and must pass, and every retried test is printed. Tests that spawn sandboxed processes
+or hold sockets miss their bounds in the full parallel run at load 400–600 (lead: host
+`test_a_stalled_answer_is_shown…`, `d10_m2_sandboxed_api_cannot_bind…`,
+`test_allocation_failure_cleanup…`; data `test_stop_during_sql_execution…`). Nothing is skipped
+or relaxed; a test that also fails alone fails the step. Measured after the merge, load ≈ 60:
+461 tests, 459 passed in parallel, 2 retried and passed alone (data
+`test_trailing_sql_comments_preserve_complete_migration_and_reject_unfinished_statements`, the
+one STATE already lists as suspected timing-bound; job `rea_job::tests::model_identity_requires_a_listed_digest`), 83 s.
+
+Fast differentials: 35 s (12 differentials, 0 differences), so the step adds about 2 minutes on a
+built tree. Left out: developer_context (D12), developer_brief (0 differences since the sync, but
+≈ 70 s for its fixed 28k-text corpus), developer_acceptance and developer_review_v2 (50 s and
+100 s even at small sizes). The whole `check.sh` was green with the step (685 s, before the
+retry wrapper; the wrapper itself was run on its own afterwards).
 
 ## Still open
 
@@ -137,8 +175,8 @@ set: developer_context (D12), developer_brief (sync), developer_acceptance and d
   store (`EARENDEL_DATA_STORE=python`, 8/8 migration jobs, 79/79 jobs) and on 3.12 with the
   runner in its home. Fix at S4: the policy allows the exact runner path, or the app ships the
   runner in its Python home.
-- **developer_brief.** Rust follows the brief before main `93bab159`; 2 unchanged tests and the
-  differential (15,782 differences) fail until the sync lands (another session owns the file).
+- **task_loop.** 34 tests unproven and 10 partially proven (`task_loop/mapping.tsv`), mostly the
+  file and frontend skill flows that run over the Python plug-in fixtures.
 - **Diagnostics under the real HOME.** `check.sh` runs the suite with the person's HOME, and the
   suite writes runtime diagnostics under HOME: one scratch-HOME run left 383 events in
   `<scratch home>/Library/Application Support/Earendel/RuntimeDiagnostics/events.jsonl`. The
