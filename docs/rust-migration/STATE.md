@@ -35,12 +35,16 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | sandbox | S2 slice 1 done (`d2696006`); slice 2 running: `_execute`, sweep, probe | `host/crates/sandbox`, workspace `Cargo.toml` |
 | unicode | Unicode 15.0 tables for every pycompat function, full-range differential | `pycompat/{text,re,decimal,unicode15}.rs` |
 | data | `developer_data` → crate `earendel-data`, migration runner binary | `host/crates/data` |
-| workspace | S2: the whole `Workspace` class (files, leases, runs, artifacts, observe, staging), helper binary + `RustWorkspace` proxy | `host/crates/sandbox` |
+| workspace | S2 done (`8937315c`): whole `Workspace`, helper + `RustWorkspace`; 51 tests left (27 ported as Rust, 24 API/preview → preview agent) | — |
+| secreview | Phase-2 exit: independent security review → `docs/research/rust-migration-security-review/` | read-only |
+| preview | S4: developer_preview, developer_api on the in-process Rust Workspace | `host/src/developer_{preview,api}.rs` |
+| rea | REA lane: rea_contract (core), rea_adapter (host), rea_job (job) | `rea_*.rs` |
+| dataint | earendel-data implements the sandbox DataStore trait; earendel-migrate replaces host Python | `host/crates/data` |
 | transport | S3: `chat_turn`, `thinking_supported`, `_read_http_body`, plan-engine HTTP | `job/src/ollama.rs`, `core/src/ollama_stream.rs` |
 | review | S3: review v2 functions, brief, acceptance | `job/src/developer_{review_v2,brief,acceptance}.rs` |
 | tool-loop | S3: `DeveloperJob` base → `ToolLoopJob` (+ review mixin) → plan engine; replay differential | `job/src/developer_{jobs,tools}.rs`, `tests/rust_port/jobs/` |
 | host-leaves | S4: literal_input, runtime_diagnostics, chat_context, heavy_model, resident_model, developer_settings, developer_projects | `host/crates/host/src/` |
-| chat | S4: chat_agent, chat_commands | `host/src/chat_{agent,commands}.rs` |
+| chat | S4 done (`f4d3f395`) | — |
 | lead | integration; concurrent bridge + Rust objects (`core::objects`, `tests/rust_port/objects.py`); crates job, host; recorder; check.sh | shared files |
 
 ## Decisions (adaptations of the plan, with the reason)
@@ -108,6 +112,9 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | `earendel-host` crate | `8491ccfe` |
 | Bridge reply race fixed; stress self-test | `2f747889` |
 | review v2 functions, brief, acceptance | `acaf4753` |
+| D8: oracle output untrusted (security review findings) | `5e70e9fb`, `8ccb4652` |
+| Whole `Workspace` (S2 slice 3) | `8937315c` |
+| chat_agent, chat_commands | `f4d3f395` |
 
 ## Next
 
