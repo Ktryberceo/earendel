@@ -114,6 +114,20 @@ class FileSafety(unittest.TestCase):
         self.assertEqual(outside.read_text(), 'unchanged')
         self.assertTrue((self.root / 'build/out.txt').exists())
 
+    def test_build_outputs_are_read_without_following_links(self):
+        # try_input_variants reads a sample a run wrote under build/; a run can leave links there.
+        (self.root / 'build/v').mkdir(parents=True)
+        (self.root / 'build/v/sample.csv').write_text('a,b\n1,2\n')
+        self.assertEqual(self.workspace.read_output('build/v/sample.csv'), 'a,b\n1,2\n')
+        outside = Path(self.temp.name) / 'outside'
+        outside.mkdir()
+        (outside / 'secret.csv').write_text('secret')
+        (self.root / 'build/link').symlink_to(outside, target_is_directory=True)
+        (self.root / 'build/file-link.csv').symlink_to(outside / 'secret.csv')
+        for path in ('build/link/secret.csv', 'build/file-link.csv', 'main.rs', 'build/../x'):
+            with self.subTest(path=path), self.assertRaises(WorkspaceError):
+                self.workspace.read_output(path)
+
     def test_incomplete_source_zip_is_deterministic_metadata_only_and_nonexecutable(self):
         source = {'src/app.py': 'print("unfinished")\n', 'earendel_macos.rs': '// prepared SDK\n',
                   'earendel-report.json': '{"user_source":true}\n'}

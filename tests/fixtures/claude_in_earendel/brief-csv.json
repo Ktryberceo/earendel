@@ -1,0 +1,54 @@
+{
+ "source": "output/claude-in-earendel/run1b/history.json (brief by qwen3.6:35b-coding)",
+ "runtime": "rust",
+ "request": "Crea un programma Rust da riga di comando (file principale main.rs, nessun crate esterno) che legge un file CSV dallo standard input e stampa un riepilogo raggruppato. Mi serve per riassumere esportazioni contabili che arrivano da fogli di calcolo, quindi il CSV va letto per intero secondo la RFC 4180.\n\nUso: app <colonna_gruppo> <colonna_valore>\n\nIl CSV:\n- i campi sono separati da virgole; le righe terminano con \\n oppure \\r\\n e l'ultima può non avere il terminatore;\n- un campo può essere racchiuso tra virgolette doppie; dentro le virgolette può contenere virgole e a capo, e una virgoletta si scrive raddoppiata (\"\");\n- la prima riga è sempre l'intestazione con i nomi delle colonne; le due colonne del comando si scelgono per nome.\n\nPer ogni valore distinto della colonna gruppo calcola il numero di record, la somma e la media della colonna valore (numeri decimali con il punto, eventualmente negativi: 12, -3.5, 0.25). Stampa su stdout una riga di intestazione e poi una riga per gruppo, con i campi separati da un carattere di tabulazione: nome del gruppo, conteggio, somma, media; somma e media con esattamente 2 decimali. Ordina i gruppi per somma decrescente e, a parità di somma, per nome crescente (ordine dei caratteri Unicode).\n\nEsempio: con `app regione importo` e questo input\nregione,importo,nota\nnord,10.5,\"prima, consegna\"\nsud,-4,ok\nnord,20,\"riga \"\"speciale\"\"\"\nnord,30,\nsud,0,\"due\nrighe\"\n\nl'uscita è (campi separati da tab):\ngruppo\tconteggio\tsomma\tmedia\nnord\t3\t60.50\t20.17\nsud\t2\t-4.00\t-2.00\n\nCon la sola intestazione stampa solo la riga di intestazione del riepilogo.\n\nErrori: se l'input non è valido il programma non stampa nulla su stdout, scrive su stderr una riga che inizia con \"errore: \" ed esce con codice 2. Sono errori: input vuoto (manca l'intestazione); una colonna richiesta che non esiste; un record con un numero di campi diverso dall'intestazione; un valore che non è un numero (anche vuoto); un campo tra virgolette non chiuso; una virgoletta dentro un campo non racchiuso tra virgolette, o un carattere dopo la virgoletta di chiusura. Quando l'errore riguarda un record, la riga è \"errore: record N: <descrizione>\", dove N conta i record a partire dall'intestazione (record 1), qualunque sia il numero di righe che ciascuno occupa.\n\nDeve elaborare file di decine di migliaia di record in meno di un secondo.\n",
+ "brief": {
+  "goal": "Create a Rust command-line tool to parse CSV data from stdin and output a grouped summary (count, sum, average) of a specified numeric column, grouped by a specified text column, for accounting export processing.",
+  "summary": "Verrà creato un file main.rs che legge un CSV dallo standard input, valida il formato RFC 4180 e calcola statistiche raggruppate. Il programma gestisce errori specifici, ordina i risultati e formatta l'output con tabulazioni e due decimali.",
+  "requirements": [
+   "The program must be a single file main.rs compiled with rustc, using only the Rust standard library (no external crates).",
+   "The program must read the entire CSV input from stdin.",
+   "The program must parse the CSV according to RFC 4180 rules: fields separated by commas, lines terminated by \\n or \\r\\n (last line may lack terminator), fields enclosed in double quotes can contain commas and newlines, and double quotes inside quoted fields are escaped by doubling them (\"\").",
+   "The first line of the input is always the header row containing column names.",
+   "The program accepts two command-line arguments: <colonna_gruppo> and <colonna_valore>, which specify the names of the grouping column and the numeric column respectively.",
+   "For each distinct value in the grouping column, calculate: count of records, sum of the numeric column, and average of the numeric column.",
+   "Numeric values are decimal numbers with a dot separator, potentially negative (e.g., 12, -3.5, 0.25).",
+   "Output to stdout must start with a header line: 'gruppo\\tconteggio\\t somma\\tmedia'.",
+   "Subsequent lines must contain one row per group, separated by tabs: group name, count, sum (2 decimal places), average (2 decimal places).",
+   "Groups must be sorted by sum in descending order; ties broken by group name in ascending Unicode order.",
+   "If the input contains only the header (no data records), output only the summary header line.",
+   "If an error occurs, the program must print nothing to stdout, print a single line to stderr starting with 'errore: ', and exit with code 2.",
+   "Errors include: empty input (no header), requested column not found in header, record field count mismatch with header, non-numeric value in the value column (including empty values), unclosed quoted field, or quote character inside an unquoted field or after a closing quote.",
+   "Error messages for record-level issues must follow the format: 'errore: record N: <descrizione>', where N is the 1-based record index (header is not record 1, the first data row is record 1).",
+   "The program must process tens of thousands of records in under one second."
+  ],
+  "interfaces": [
+   "Input: Command line arguments <colonna_gruppo> <colonna_valore>.",
+   "Input: CSV data provided via stdin.",
+   "Output: Summary table to stdout, tab-separated, with specific header and formatting.",
+   "Output: Error message to stderr starting with 'errore: ' on failure.",
+   "Exit code: 0 on success, 2 on error."
+  ],
+  "constraints": [
+   "Language: Rust.",
+   "Runtime: Standard library only, no external dependencies.",
+   "Environment: Offline Mac, no network access.",
+   "CSV Parsing: Must handle RFC 4180 compliant CSVs including quoted fields with embedded newlines and commas."
+  ],
+  "acceptance": [
+   "Run `echo 'a,b\\n1,2' | cargo run -- a b` and verify output is 'gruppo\\tconteggio\\tsomma\\tmedia\\n1\\t1\\t2.00\\t2.00'.",
+   "Run `echo 'a,b\\n1,2' | cargo run -- a c` and verify stderr contains 'errore: ' and exit code is 2.",
+   "Run `echo '' | cargo run -- a b` and verify stderr contains 'errore: ' and exit code is 2.",
+   "Run `echo 'a,b\\n1,2' | cargo run -- a b` and verify exit code is 0.",
+   "Test with a CSV containing quoted fields with newlines and commas to ensure correct parsing.",
+   "Test with a large CSV (e.g., 50,000 rows) to verify execution time is under 1 second."
+  ],
+  "open_questions": [
+   {
+    "question": "Come deve essere gestito il caso in cui il valore della colonna 'gruppo' sia vuoto o non valido?",
+    "changes_result": false,
+    "default": "Trattare il valore vuoto come una stringa vuota \"\" per il raggruppamento, a meno che non sia specificato diversamente. Se la colonna 'gruppo' contiene valori non stringa, convertirli in stringa per il raggruppamento."
+   }
+  ]
+ }
+}

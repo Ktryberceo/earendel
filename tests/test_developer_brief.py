@@ -59,7 +59,8 @@ class BriefModule(unittest.TestCase):
         seen = {}
 
         async def chat(model, messages, tools, timeout, format_schema=None, num_predict=None):
-            seen.update(model=model, messages=messages, format=format_schema, tokens=num_predict)
+            if not seen:  # the brief itself; a second call checks it against the request
+                seen.update(model=model, messages=messages, format=format_schema, tokens=num_predict)
             return {'content': json.dumps(BRIEF)}, {'eval_count': 1}
         value, _ = asyncio.run(brief_mod.make_brief('m', 'Conta i colori', 'rust', chat=chat))
         self.assertEqual(value['goal'], BRIEF['goal'])

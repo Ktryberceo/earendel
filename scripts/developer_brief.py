@@ -9,6 +9,12 @@ gets a stated default.
 
 One local-model call with structured output, on the job's model. If it fails or times out the
 job continues from the request alone: the brief helps, it never blocks.
+
+The brief contradicted the request in all three runs of Claude inside Earendel (2026-10-25): a
+reworded record numbering, a typo in an exact header, defaults the request ruled out, a constraint
+cut at the schema's length limit, cargo commands where there is no Cargo. So the host then drops
+what it can prove wrong (sanitize) and asks the model once to point at items that contradict the
+request (check_brief); every dropped item is recorded. The request is shown first anyway.
 """
 import json
 import os
@@ -19,14 +25,18 @@ import re
 BRIEF_LIMIT_S = 240
 BRIEF_TOKENS = 3000
 MAX_ITEMS = 30
+# An item the model wrote up to this length was cut by the schema mid-word (run 2: "forbids 'e").
+ITEM_CHARS = 600
+CHECK_LIMIT_S = 150
+CHECK_TOKENS = 1500
 
-_LIST = {'type': 'array', 'items': {'type': 'string', 'maxLength': 400}, 'maxItems': 12}
+_LIST = {'type': 'array', 'items': {'type': 'string', 'maxLength': ITEM_CHARS}, 'maxItems': 12}
 BRIEF_SCHEMA = {
     'type': 'object',
     'properties': {
         'goal': {'type': 'string', 'maxLength': 400},
         'summary': {'type': 'string', 'maxLength': 600},
-        'requirements': {'type': 'array', 'items': {'type': 'string', 'maxLength': 400},
+        'requirements': {'type': 'array', 'items': {'type': 'string', 'maxLength': ITEM_CHARS},
                          'minItems': 1, 'maxItems': MAX_ITEMS},
         'interfaces': _LIST,
         'constraints': _LIST,
@@ -57,6 +67,9 @@ from, without losing anything the user asked for.
 - requirements: every capability, rule, number, name, file, format, behaviour and test the
   request states, one per item, keeping exact values. Never drop or soften a requirement,
   and add none the request does not ask for.
+- Exact rules (a numbering, an output text or header, a message, a count, an order): copy the
+  request's own words into the item, an exact text inside quotes. Never restate such a rule in
+  other words or explain it: a reworded rule is where a brief contradicts its request.
 - interfaces: what the user will touch: files, commands and arguments, inputs and outputs
   with their formats, windows, keys, endpoints.
 - Files the program reads: describe their content by meaning, in the user's own words (for
@@ -68,13 +81,15 @@ from, without losing anything the user asked for.
   beyond the standard library); where the result goes when the user says so (for example
   the Desktop); anything the user forbids.
 - acceptance: concrete checks a person could do to see that it works, with the expected
-  observable result.
+  observable result, using only the commands the environment says exist.
 - open_questions: only gaps that would change what gets built. Set changes_result to true
   only when the answer changes the result substantially and no reasonable default exists;
   otherwise false, with the default you will use. Prefer defaults: asking costs the user
   a round trip. Ask only about what the person wants (what it does, shows or reads), never
   about how to build it: languages, libraries, frameworks and APIs are yours to choose within
-  the environment, so such a question always has changes_result false.
+  the environment, so such a question always has changes_result false. A default must agree
+  with every requirement: never one the request rules out (a count, a structure or an initial
+  state the request already fixes).
 - When the request names a technique or a behaviour (it learns from data, a neural network, it
   predicts, it watches the screen, it keeps data across restarts), keep it as its own requirement
   that says what the program must really do, and add an acceptance check that a simpler
@@ -90,10 +105,14 @@ from, without losing anything the user asked for.
 
 ENVIRONMENT = {
     'rust': 'Rust: one main.rs compiled directly by rustc, standard library only, no crates (no egui, '
-            'eframe, iced, tokio, serde, clap). A window app on the Mac uses the host\'s built-in macOS '
+            'eframe, iced, tokio, serde, clap). There is no Cargo (no cargo run, cargo test or Cargo.toml): '
+            'the host compiles main.rs into build/app, which is how the user runs it (build/app ARGS), and '
+            'runs its unit tests with rustc --test. A window app on the Mac uses the host\'s built-in macOS '
             'module (window, drawing, keys and the features it documents), never a GUI crate.',
-    'python': 'Python 3 standard library only (no numpy, pandas, requests, flask).',
-    'node': 'Node.js built-in modules only (no express or other npm packages).',
+    'python': 'Python 3 standard library only (no numpy, pandas, requests, flask; no pip). The user runs it '
+              'as python3 main.py ARGS.',
+    'node': 'Node.js built-in modules only (no express or other npm packages; no npm install). The user '
+            'runs it as node main.js ARGS.',
 }
 
 
@@ -153,7 +172,7 @@ def validate(value):
         items = value.get(key)
         if not isinstance(items, list):
             raise ValueError('invalid_brief')
-        brief[key] = [t for t in (text(item, 400) for item in items[:limit]) if t]
+        brief[key] = [t for t in (text(item, ITEM_CHARS) for item in items[:limit]) if t]
     questions = value.get('open_questions')
     if not isinstance(questions, list):
         raise ValueError('invalid_brief')
@@ -166,8 +185,137 @@ def validate(value):
     return brief
 
 
-async def make_brief(model, request, runtime, timeout=BRIEF_LIMIT_S, chat=None, files=None):
-    """(brief, metrics); raises ValueError('invalid_brief') or the transport's error."""
+# Programs that do not exist in the environment of each runtime (the brief wrote `cargo run` in runs 1, 1b, 2).
+_UNAVAILABLE = re.compile(r'\b(cargo|Cargo\.toml|npm|npx|yarn|pip3?|pipenv|poetry|brew|apt(-get)?|docker)\b')
+_QUOTED = re.compile(r"'([^'\n]{4,})'|\"([^\"\n]{4,})\"|`([^`\n]{4,})`|“([^”\n]{4,})”")
+_FIELDS = (('requirements', 'R'), ('interfaces', 'I'), ('constraints', 'C'), ('acceptance', 'A'))
+
+
+def _compact(text):
+    return re.sub(r'\s+', '', text.replace('\\t', '\t').replace('\\n', '\n'))
+
+
+def _repair_literals(item, request):
+    """Quoted exact texts that differ from the request only in white space get the request's own text
+    (runs 1 and 1b: the header 'gruppo\\tconteggio\\t somma\\tmedia' had an extra space)."""
+    kept = [(char, index) for index, char in enumerate(request) if not char.isspace()]
+    flat = ''.join(char for char, _ in kept)
+    repaired = item
+    for match in _QUOTED.finditer(item):
+        quoted = next(group for group in match.groups() if group is not None)
+        plain = quoted.replace('\\t', '\t').replace('\\n', '\n')
+        wanted = _compact(quoted)
+        if plain in request or len(wanted) < 6 or flat.count(wanted) != 1:
+            continue
+        at = flat.index(wanted)
+        original = request[kept[at][1]:kept[at + len(wanted) - 1][1] + 1]
+        if original == plain:
+            continue
+        if '\\t' in quoted or '\\n' in quoted:
+            original = original.replace('\t', '\\t').replace('\n', '\\n')
+        repaired = repaired.replace(quoted, original, 1)
+    return repaired
+
+
+def sanitize(brief, request, runtime):
+    """(brief, dropped): items the host can prove wrong are removed or repaired, each one recorded."""
+    brief, dropped = json.loads(json.dumps(brief)), []
+    asked = {match.group(1).lower() for match in _UNAVAILABLE.finditer(request)}
+
+    def clean(field, item):
+        if len(item) >= ITEM_CHARS:
+            dropped.append({'field': field, 'item': item, 'why': 'cut_at_limit'})
+            return None
+        found = [m.group(1) for m in _UNAVAILABLE.finditer(item) if m.group(1).lower() not in asked]
+        if found:
+            dropped.append({'field': field, 'item': item, 'why': 'unavailable_tool', 'tools': sorted(set(found))})
+            return None
+        repaired = _repair_literals(item, request)
+        if repaired != item:
+            dropped.append({'field': field, 'item': item, 'why': 'literal_repaired', 'now': repaired})
+        return repaired
+    for field, _ in _FIELDS:
+        brief[field] = [text for text in (clean(field, item) for item in brief.get(field, [])) if text]
+    for question in brief.get('open_questions', []):
+        if question.get('default'):
+            question['default'] = clean('default', question['default']) or ''
+    return brief, dropped
+
+
+def numbered_items(brief):
+    """{'R1': text, ..., 'D1': default} as the contradiction check reads them."""
+    numbered = {f'{prefix}{index}': text for field, prefix in _FIELDS
+                for index, text in enumerate(brief.get(field, []), 1)}
+    numbered.update({f'D{index}': q['default'] for index, q in
+                     enumerate([q for q in brief.get('open_questions', []) if q.get('default')], 1)})
+    return numbered
+
+
+CHECK_SCHEMA = {
+    'type': 'object',
+    'properties': {'contradictions': {'type': 'array', 'maxItems': 12, 'items': {
+        'type': 'object',
+        'properties': {'item': {'type': 'string', 'maxLength': 8},
+                       'request_says': {'type': 'string', 'maxLength': 300}},
+        'required': ['item', 'request_says']}}},
+    'required': ['contradictions'],
+}
+
+CHECK_INSTRUCTION = '''<role>
+You check a brief written from a user's request before a developer builds from both. The request
+is the authority; a brief item that says something else misleads the developer.
+</role>
+
+<task>
+Compare every numbered item of the brief with the request. List each item that contradicts the
+request: it states a different number, numbering, exact text, format, count, order, structure or
+rule than the request does, or it is a default (D) that the request rules out. Quote the request's
+own words that the item contradicts. An item that restates the request in other words, or adds a
+detail the request leaves open, is not a contradiction. When no item contradicts the request,
+return an empty list.
+</task>
+
+<output>Return only the JSON object required by the schema.</output>'''
+
+
+def check_messages(request, brief):
+    rows = '\n'.join(f'{key}. {text}' for key, text in numbered_items(brief).items())
+    return [{'role': 'system', 'content': CHECK_INSTRUCTION},
+            {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<brief_items>\n{rows}\n</brief_items>'}]
+
+
+async def check_brief(model, request, brief, chat=None, timeout=CHECK_LIMIT_S):
+    """(brief, dropped): one structured call names the items that contradict the request; they are removed."""
+    if chat is None:
+        from developer_tools import chat_turn as chat
+    reply, _ = await chat(model, check_messages(request, brief), [], timeout,
+                          format_schema=CHECK_SCHEMA, num_predict=CHECK_TOKENS)
+    try:
+        found = json.loads(reply.get('content') or '').get('contradictions')
+    except (ValueError, AttributeError):
+        raise ValueError('invalid_brief_check') from None
+    numbered = numbered_items(brief)
+    wrong = {row['item'].strip().rstrip('.'): row.get('request_says', '') for row in found or []
+             if isinstance(row, dict) and isinstance(row.get('item'), str) and row['item'].strip().rstrip('.') in numbered}
+    if not wrong:
+        return brief, []
+    checked = json.loads(json.dumps(brief))
+    for field, prefix in _FIELDS:
+        checked[field] = [text for index, text in enumerate(brief.get(field, []), 1) if f'{prefix}{index}' not in wrong]
+    defaults = [q for q in checked.get('open_questions', []) if q.get('default')]
+    for index, question in enumerate(defaults, 1):
+        if f'D{index}' in wrong:
+            question['default'] = ''
+    if not checked['requirements']:
+        return brief, []  # never leave the developer a brief without requirements: the request is shown anyway
+    return checked, [{'item': key, 'text': numbered[key], 'why': 'contradicts_request', 'request_says': says[:300]}
+                     for key, says in wrong.items()]
+
+
+async def make_brief(model, request, runtime, timeout=BRIEF_LIMIT_S, chat=None, files=None, check=True):
+    """(brief, metrics); raises ValueError('invalid_brief') or the transport's error. The brief comes back
+    sanitized and, when check is on, without the items a second call found contradicting the request; a
+    failed check keeps the sanitized brief."""
     if chat is None:
         from developer_tools import chat_turn as chat
     reply, metrics = await chat(model, brief_messages(request, runtime, files), [], timeout,
@@ -176,7 +324,18 @@ async def make_brief(model, request, runtime, timeout=BRIEF_LIMIT_S, chat=None, 
         value = json.loads(reply.get('content') or '')
     except ValueError:
         raise ValueError('invalid_brief') from None
-    return validate(value), metrics
+    brief, dropped = sanitize(validate(value), request, runtime)
+    metrics = dict(metrics or {})
+    if check:
+        try:
+            brief, contradicted = await check_brief(model, request, brief, chat=chat, timeout=min(timeout, CHECK_LIMIT_S))
+            dropped += contradicted
+            metrics['check'] = f'dropped {len(contradicted)}'
+        except (ValueError, OSError, TimeoutError) as error:
+            metrics['check'] = f'failed: {error or type(error).__name__}'
+    if dropped:
+        brief['dropped'] = dropped
+    return brief, metrics
 
 
 def blocking_questions(brief):
@@ -209,6 +368,8 @@ def questions_text(brief):
 
 def render_for_model(brief):
     """The brief as the developer and the reviewer read it, after the original request."""
+    # Each default says which question it answers (run 2: defaults appeared alone, in another language).
     return json.dumps({key: brief[key] for key in ('goal', 'requirements', 'interfaces', 'constraints', 'acceptance')}
-                      | {'assumed_defaults': [q['default'] for q in brief.get('open_questions', []) if q.get('default')]},
+                      | {'assumed_defaults': [f'{q["question"]} -> {q["default"]}' for q in brief.get('open_questions', [])
+                                              if q.get('default')]},
                       ensure_ascii=False, indent=1)

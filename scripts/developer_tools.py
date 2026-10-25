@@ -1592,23 +1592,12 @@ class ToolLoopJob(DeveloperJob):
         return feedback
 
     def _build_text(self, path):
-        """A text file a run wrote under build/ (never through a link), or None."""
-        root = getattr(self.workspace, 'root', None)
+        """A text file a run wrote under build/ (Workspace.read_output never follows a link), or None."""
+        read = getattr(self.workspace, 'read_output', None)
         try:
-            self.workspace._output_path(path)
-            fd = os.open(Path(root) / path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except (AttributeError, OSError, ValueError, TypeError):
+            return read(path, self.MAX_INPUT_BYTES) if read else None
+        except (OSError, ValueError, UnicodeError):
             return None
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_size > self.MAX_INPUT_BYTES:
-                return None
-            with os.fdopen(fd, 'rb', closefd=False) as handle:
-                return handle.read().decode('utf-8')
-        except (OSError, UnicodeError):
-            return None
-        finally:
-            os.close(fd)
 
     async def acceptance(self, turn):
         """Run the delivered program as its user would (developer_acceptance); blocking failures."""

@@ -1912,6 +1912,13 @@ class Workspace:
                 raise WorkspaceError('workspace_busy')
             self._atomic(relative, payload, internal=True)
 
+    def read_output(self, relative, limit=1024 * 1024):
+        """A text file a run wrote under build/, opened component by component without following
+        any link (a program can leave links in build/), regular files with one link only."""
+        self._output_path(relative)
+        with self._lock:
+            return self._bytes(relative, internal=True, limit=limit).decode('utf-8')
+
     def read_memory(self):
         """The project's ARC.md (M1.16), or None when missing, a link, or not a plain file."""
         from developer_memory import FILE, MAX_BYTES

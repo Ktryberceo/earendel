@@ -245,5 +245,110 @@ class OneVoice(unittest.TestCase):
         self.assertIn('build/', descriptions()['try_input_variants']['parameters']['properties']['input']['description'])
 
 
+FIXTURES = Path(__file__).resolve().parent / 'fixtures' / 'claude_in_earendel'
+
+
+def fixture(name):
+    return json.loads((FIXTURES / f'brief-{name}.json').read_text())
+
+
+def items(brief):
+    rendered = json.loads(__import__('developer_brief').render_for_model(brief))
+    return [text for key, values in rendered.items() if isinstance(values, list) for text in values] + [rendered['goal']]
+
+
+class BriefFaithful(unittest.IsolatedAsyncioTestCase):
+    """The brief contradicted the request in all three runs; a weaker model follows the brief."""
+
+    def test_the_environment_says_there_is_no_cargo(self):
+        import developer_brief
+        rust = developer_brief.ENVIRONMENT['rust']
+        self.assertIn('no Cargo', rust)
+        self.assertIn('build/app', rust)
+        self.assertIn('copy', ' '.join(developer_brief.BRIEF_INSTRUCTION.split()).lower())
+
+    def test_tools_that_do_not_exist_never_reach_the_developer(self):
+        import developer_brief
+        for name in ('csv', 'kohonen'):
+            case = fixture(name)
+            brief, dropped = developer_brief.sanitize(case['brief'], case['request'], case['runtime'])
+            with self.subTest(case=name):
+                self.assertFalse([text for text in items(brief) if 'cargo' in text.lower()])
+                self.assertTrue(any(row['why'] == 'unavailable_tool' for row in dropped))
+        # A request that asks for Cargo keeps it.
+        brief, _ = developer_brief.sanitize({**fixture('csv')['brief'], 'acceptance': ['Run cargo test.']},
+                                            'Write a Cargo project with cargo test.', 'rust')
+        self.assertEqual(brief['acceptance'], ['Run cargo test.'])
+
+    def test_an_item_cut_at_the_length_limit_is_dropped(self):
+        import developer_brief
+        case = fixture('kohonen')
+        cut = case['brief']['constraints'][2]  # 400 characters, the old schema limit, ending "forbids 'e"
+        self.assertEqual(len(cut), 400)
+        case['brief']['constraints'][2] = (cut.replace('cargo', 'build') * 2)[:developer_brief.ITEM_CHARS]
+        brief, dropped = developer_brief.sanitize(case['brief'], case['request'], 'rust')
+        self.assertEqual(len(brief['constraints']), 2)
+        self.assertIn('cut_at_limit', [row['why'] for row in dropped])
+        self.assertGreaterEqual(developer_brief.BRIEF_SCHEMA['properties']['constraints']['items']['maxLength'], 600)
+
+    def test_an_exact_text_is_copied_back_from_the_request(self):
+        # Runs 1 and 1b: the brief's header had an extra space ("\\t somma").
+        import developer_brief
+        case = fixture('csv')
+        brief, dropped = developer_brief.sanitize(case['brief'], case['request'], 'rust')
+        header = [text for text in brief['requirements'] if 'header line' in text][0]
+        self.assertIn("'gruppo\\tconteggio\\tsomma\\tmedia'", header)
+        self.assertIn('literal_repaired', [row['why'] for row in dropped])
+
+    async def test_items_that_contradict_the_request_are_dropped_by_a_check(self):
+        # Run 1: "header is not record 1" against "N conta i record a partire dall'intestazione (record 1)";
+        # run 2: a 4x4 grid against "il suo peso e quello dei due vicini".
+        import developer_brief
+        case = fixture('csv')
+        brief, _ = developer_brief.sanitize(case['brief'], case['request'], 'rust')
+        numbered = developer_brief.numbered_items(brief)
+        wrong = next(key for key, text in numbered.items() if 'header is not record 1' in text)
+        seen = []
+
+        async def chat(model, messages, tools, timeout, **options):
+            seen.append((messages, options))
+            return {'content': json.dumps({'contradictions': [
+                {'item': wrong, 'request_says': "N conta i record a partire dall'intestazione (record 1)"},
+                {'item': 'Z9', 'request_says': 'unknown ids are ignored'}]})}, {}
+        checked, dropped = await developer_brief.check_brief('m', case['request'], brief, chat=chat)
+        self.assertFalse([text for text in items(checked) if 'header is not record 1' in text])
+        self.assertEqual([row['item'] for row in dropped], [wrong])
+        self.assertIn(case['request'], seen[0][0][1]['content'])
+        self.assertEqual(seen[0][1]['format_schema'], developer_brief.CHECK_SCHEMA)
+
+    async def test_a_failed_check_keeps_the_sanitized_brief(self):
+        import developer_brief
+        case = fixture('kohonen')
+
+        async def chat(model, messages, tools, timeout, **options):
+            raise TimeoutError('local_model_timeout')
+        brief, metrics = await developer_brief.make_brief(
+            'm', case['request'], 'rust', chat=self.replying(case['brief'], then=chat))
+        self.assertFalse([text for text in items(brief) if 'cargo' in text.lower()])
+        self.assertEqual(metrics['check'], 'failed: local_model_timeout')
+
+    def replying(self, brief, then):
+        calls = []
+
+        async def chat(model, messages, tools, timeout, **options):
+            calls.append(options)
+            if len(calls) == 1:
+                return {'content': json.dumps(brief)}, {'eval_count': 1}
+            return await then(model, messages, tools, timeout, **options)
+        return chat
+
+    def test_assumed_defaults_say_which_question_they_answer(self):
+        # Run 2: defaults appeared alone, in Italian, without saying what they fill.
+        import developer_brief
+        rendered = json.loads(developer_brief.render_for_model(fixture('kohonen')['brief']))
+        self.assertTrue(any(text.startswith("Come devono essere definiti i 'due vicini'") and ' -> ' in text
+                            for text in rendered['assumed_defaults']))
+
+
 if __name__ == '__main__':
     unittest.main()
