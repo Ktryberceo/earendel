@@ -36,7 +36,8 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | unicode | Unicode 15.0 tables for every pycompat function, full-range differential | `pycompat/{text,re,decimal,unicode15}.rs` |
 | data | `developer_data` → crate `earendel-data`, migration runner binary | `host/crates/data` |
 | workspace | S2 done (`8937315c`): whole `Workspace`, helper + `RustWorkspace`; 51 tests left (27 ported as Rust, 24 API/preview → preview agent) | — |
-| secreview | Phase-2 exit: independent security review → `docs/research/rust-migration-security-review/` | read-only |
+| secreview | done (`3979c232`): high 1, medium 2, low 5 → phase 2 not met until fixed | — |
+| hardening | D10: fix H1, M1, M2, L2, L4, L5 with real-sandbox regression tests | sandbox, data staging, acceptance L4, chat L2 |
 | preview | S4: developer_preview, developer_api on the in-process Rust Workspace | `host/src/developer_{preview,api}.rs` |
 | rea | REA lane: rea_contract (core), rea_adapter (host), rea_job (job) | `rea_*.rs` |
 | dataint | earendel-data implements the sandbox DataStore trait; earendel-migrate replaces host Python | `host/crates/data` |
@@ -91,6 +92,15 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
   argument bounds and reads the report without following links (regular file, one link, 16 MiB).
   Same result on honest oracles; tests `d8_tests`. Reported to main in the shared notes.
 
+- **D9 — host HTTP bodies are bounded while reading** (64 KiB steps; `read_limit` like
+  `response.read(n)`, else 64 MiB, 1 MiB for error bodies). Python's `json.load(response)` reads
+  without bound. Every host child spawns through `earendel_sandbox::ffi::spawn`, never
+  `std::process::Command` (fd leaks, review L1).
+- **D10 — security review fixes stricter than Python** (H1 stages readable after a rename, M1 sweep
+  evasion, M2 preview/API leases unguarded on the LAN, L2, L4, L5): hardening agent running; each
+  change listed in the review's "Fixes (D10)" section. The Python host on main has H1/M1/M2 too
+  (shared notes).
+
 ## Done
 
 | Item | Commit |
@@ -119,6 +129,8 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | Whole `Workspace` (S2 slice 3) | `8937315c` |
 | chat_agent, chat_commands | `f4d3f395` |
 | Host leaves (7 modules) | `9d0b1392` |
+| D9: bounded HTTP bodies, fd-safe spawn in the host crate | `5c017bda` |
+| Security review document | `3979c232` |
 
 ## Next
 
