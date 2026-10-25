@@ -70,6 +70,21 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | chat | S4 done (`f4d3f395`) | — |
 | lead | integration; concurrent bridge + Rust objects (`core::objects`, `tests/rust_port/objects.py`); crates job, host; recorder; check.sh | shared files |
 
+## Sessions (founder request 2026-10-25: start the sessions needed to continue)
+
+Separate Claude sessions, each on its own branch cut from `rust/migration`; the lead reviews and
+merges their branches (never into `main`).
+
+| Session | Branch | Task | Merge when |
+|---|---|---|---|
+| rust-sync-brief (`local_edb411f4…`) | `rust-sync-brief` | mirror main `93bab159` (brief in English) | its proofs pass |
+| rust-phase1-closure (`local_52094ed8…`) | `rust-phase1-closure` | `run_all.py` with every port at once, port-map statuses, check.sh Rust step | its proofs pass |
+| rust-review-bench (`local_ca4b3b85…`) | `rust-review-bench` | Rust review benchmark harness + plan (GPU run scheduled by the lead) | its proofs pass |
+| rust-bugfixes (`local_664620d8…`) | `rust-bugfixes` | product bugs found in the port fixed in Rust as D13.n | **after** the GPU bench parity run |
+
+In this session: the task-loop agent (task_loop + `earendel-host`), the GPU bench parity run
+(scratch worktree at `93f345fa`), and integration. Main merged up to `93bab159` (`d2390a05`).
+
 ## Decisions (adaptations of the plan, with the reason)
 
 - **D1 — no PyO3 in S1.** The analysis used PyO3 so Rust code would ship in the Python app early.
