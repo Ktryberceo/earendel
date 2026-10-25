@@ -10,11 +10,13 @@ Phases run in parallel (one agent per task):
 - **Phase 1 · Core (S1)** — every pure module ported and differentially proven under 3.12.14,
   Unicode 15 aligned. Left: one combined shim run of all test modules with all ports active,
   port-map statuses, check.sh step.
-- **Phase 2 · Sandbox (S2)** — whole Workspace, data store, migrations ported; the security review
-  has 1 high finding → D10 fixes running. Exit when the review shows no open high finding.
-- **Phase 3 · Job (S3)** — DeveloperJob, ToolLoopJob, review v2, brief, acceptance, plan engine
-  ported; replay differential 0. Left: native job runner + bench wrapper (agent), then GPU bench
-  parity (quick tier Heavy, Medium) and recorded-job replays.
+- **Phase 2 · Sandbox (S2)** — exit criteria met: workspace/sandbox/real-input/port-lease/data tests
+  green against Rust or ported by name (API/preview in-process); SBPL goldens identical to Python
+  apart from the listed D10 lines; confinement canaries pass; security review: open high findings 0
+  (`22c5f863`); per-command host overhead ≈4 ms vs 24 ms in Python.
+- **Phase 3 · Job (S3)** — code complete, replay differential 0, native runner proven on 6 tasks
+  against a fake Ollama (0 differences). Left: GPU bench parity (quick tier Heavy, then Medium;
+  ≈8–12 h per host on Heavy), recorded-job replays, review-benchmark verdicts.
 - **Phase 4 · Host (S4)** — leaves, chat agent/commands done; preview/API, sessions/agents, setup,
   verify, REA running; developer_runtime and task_loop next.
 
@@ -112,6 +114,15 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
   change listed in the review's "Fixes (D10)" section. The Python host on main has H1/M1/M2 too
   (shared notes).
 
+- **D11 — external agents (opt-in prototype) hardened beyond Python**: the automated review of
+  `331522a8` found symlink/TOCTOU reads and writes, an agent-writable SBPL profile, log re-reads by
+  path and an ambiguous model pin in `developer_agents`; the sessions agent is fixing them with
+  regression tests (section "Fixes (D11)" of the review).
+- **D12 — JSON nesting near CPython's moving limit is not reproduced.** CPython 3.12's json
+  scanner refuses deep nesting at a depth that depends on the call site (≈9,990–9,997); Rust
+  refuses above a fixed 9,997. The `developer_context` differential's 9 cases at ~10,000 levels
+  differ run to run in Python itself; no real context nests that deep.
+
 ## Done
 
 | Item | Commit |
@@ -145,6 +156,13 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | Data store behind the Rust Workspace | `80ca95fa` |
 | Unicode 15.0 tables | `1a5eff2f` |
 | DeveloperJob, ToolLoopJob, plan engine | `6235a87d` |
+| verify crate | `0cbbae61` |
+| preview + API, LAN-guarded leases (M2) | `05353508` |
+| setup crate (TLS: rustls) | `2857d880` |
+| regex without backtracking limit | `eb52ca54` |
+| developer_sessions, developer_agents | `331522a8` |
+| D10 security fixes; review: open high findings 0 | `22c5f863` |
+| Native job runner + bench wrapper | `62050cd6` |
 
 ## Next
 
