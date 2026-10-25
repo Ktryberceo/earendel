@@ -10,7 +10,8 @@
 //! ([`WorkspaceLimits`], a faithful mirror of `_parts` to be replaced by the
 //! `developer_workspace` port). [`pyobj`] carries the Python values JSON cannot
 //! (bytes, tuples, lone surrogates, non-finite floats, non-`str` keys) and
-//! implements `json.loads` byte for byte, error positions included.
+//! implements CPython 3.12's `json.loads` (the interpreter the app ships, D6) byte for byte,
+//! error messages and positions included.
 
 use pycompat::json::Dumps;
 use pycompat::text;
@@ -37,9 +38,12 @@ pub mod pyobj {
 
     pub const PY: &str = "\u{0}py";
     pub const RAISE: &str = "\u{0}raise";
-    /// Nesting accepted by [`loads`]; deeper input raises RecursionError. CPython's own limit
-    /// is its C stack: 100,000 levels decode on this Mac, 200,000 raise RecursionError.
-    pub const MAX_DEPTH: usize = 100_000;
+    /// Nesting accepted by [`loads`]; one more level raises RecursionError, as CPython 3.12's C
+    /// scanner does (10,000-level C recursion budget; 9,997 levels decode from a top-level call).
+    /// 3.12's limit moves down by the C frames its caller already holds and its error path
+    /// costs up to four levels, so between about 9,990 and 9,997 levels the outcome depends on
+    /// the call site; below that Rust and 3.12 agree.
+    pub const MAX_DEPTH: usize = 9_997;
     /// Deepest result handed back to the bridge, whose serialiser recurses on an ordinary stack.
     pub const MAX_REPLY_DEPTH: usize = 10_000;
     const STACK_BYTES: usize = 1 << 30;
@@ -522,7 +526,13 @@ pub mod pyobj {
             Ok((number_value(&text, float)?, i))
         }
 
+        /// Four hex digits at `i`. CPython 3.12's C scanner also requires one more character
+        /// after them (`next + 4 >= len` is an invalid escape; 3.13+ reports the unterminated
+        /// string instead).
         fn hex4(&self, i: usize) -> Option<u32> {
+            if i + 4 >= self.s.len() {
+                return None;
+            }
             let mut out = 0u32;
             for k in 0..4 {
                 let d = char::from_u32(self.at(i + k)?)?.to_digit(16)?;
@@ -615,11 +625,9 @@ pub mod pyobj {
                     if !self.is(i, ',') {
                         return Err(PyErr::json("Expecting ',' delimiter", i).into());
                     }
-                    let comma = i;
+                    // CPython 3.12 has no trailing-comma message (3.13 added one): the next
+                    // member is simply expected.
                     i = self.ws(i + 1);
-                    if self.is(i, '}') {
-                        return Err(PyErr::json("Illegal trailing comma before end of object", comma).into());
-                    }
                 }
             } else {
                 if !self.is(i, '}') {
@@ -672,11 +680,9 @@ pub mod pyobj {
                     if !self.is(i, ',') {
                         return Err(PyErr::json("Expecting ',' delimiter", i).into());
                     }
-                    let comma = i;
+                    // CPython 3.12 has no trailing-comma message (3.13 added one): the next
+                    // member is simply expected.
                     i = self.ws(i + 1);
-                    if self.is(i, ']') {
-                        return Err(PyErr::json("Illegal trailing comma before end of array", comma).into());
-                    }
                 }
             } else {
                 if !self.is(i, ']') {
@@ -914,10 +920,12 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-/// `os.path.splitext` of one path component (`PurePath.stem`, `PurePath.suffix`).
+/// `PurePath.stem` / `PurePath.suffix` of one path component, CPython 3.12 rule: the last dot
+/// starts a suffix only if it is neither first nor last (`'foo.'` has none, `'..x'` has `'.x'`;
+/// 3.14+ changed both).
 fn splitext(name: &str) -> (&str, &str) {
     if let Some(dot) = name.rfind('.') {
-        if name[..dot].chars().any(|c| c != '.') {
+        if dot > 0 && dot < name.len() - 1 {
             return (&name[..dot], &name[dot..]);
         }
     }
@@ -1275,8 +1283,10 @@ mod tests {
 
     #[test]
     fn loads_reports_python_messages_and_positions() {
-        assert_eq!(err("[1,]"), ("Illegal trailing comma before end of array".into(), 2));
-        assert_eq!(err("{\"a\":1,}"), ("Illegal trailing comma before end of object".into(), 6));
+        // CPython 3.12.14, the interpreter the app ships (D6).
+        assert_eq!(err("[1,]"), ("Expecting value".into(), 3));
+        assert_eq!(err("{\"a\":1,}"), ("Expecting property name enclosed in double quotes".into(), 7));
+        assert_eq!(err("\"\\u0041"), ("Invalid \\uXXXX escape".into(), 2));
         assert_eq!(err("\"\\u12g4\""), ("Invalid \\uXXXX escape".into(), 2));
         assert_eq!(err("  "), ("Expecting value".into(), 2));
         assert_eq!(err("{\"a\":1,\"b\""), ("Expecting ':' delimiter".into(), 10));
@@ -1314,21 +1324,21 @@ mod tests {
     }
 
     #[test]
-    fn deep_nesting_decodes_like_cpython_without_overflowing() {
+    fn deep_nesting_follows_cpython_3_12_without_overflowing() {
         pyobj::with_big_stack(|| {
-            let open = "[".repeat(10_000);
-            assert_eq!(err(&open), ("Expecting value".into(), 10_000));
-            let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+            assert_eq!(err(&"[".repeat(9_000)), ("Expecting value".into(), 9_000));
+            let deep = format!("{}{}", "[".repeat(9_997), "]".repeat(9_997));
             assert!(pyobj::loads_units(&units(&deep), &pyobj::Loads::default()).is_ok());
-            let too_deep = pyobj::loads_units(&units(&"[".repeat(200_000)), &pyobj::Loads::default());
-            assert_eq!(too_deep.unwrap_err().kind, "RecursionError");
+            let too_deep = pyobj::loads_units(&units(&"[".repeat(10_000)), &pyobj::Loads::default()).unwrap_err();
+            assert_eq!(too_deep.kind, "RecursionError");
+            assert_eq!(too_deep.msg, "maximum recursion depth exceeded while decoding a JSON array from a unicode string");
         });
     }
 
     #[test]
-    fn splitext_follows_python_3_15() {
-        assert_eq!(splitext("foo."), ("foo", "."));
-        assert_eq!(splitext("..x"), ("..x", ""));
+    fn splitext_follows_python() {
+        assert_eq!(splitext("foo."), ("foo.", ""));
+        assert_eq!(splitext("..x"), (".", ".x"));
         assert_eq!(splitext("a..b"), ("a.", ".b"));
     }
 

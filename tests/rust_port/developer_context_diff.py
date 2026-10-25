@@ -80,7 +80,8 @@ def as_bytes(text):
 
 PATHS = ['a.py', 'src/café.py', 'café.py', 'A.py', 'a.py/b.py', 'tests/test_a.py', '../a.py', '/a.py', 'a\\b.py',
          'a:b.py', '.env', 'secrets.txt', 'build/a.py', 'x' * 241, 'foo.', 'id_rsa.pub', 'k.PEM', 'İ.py', 'ß.py',
-         'SS.py', 'dir/sub/file.rs', 'node_modules/x.js', 'src//a.py', './a.py', 'a.key.txt']
+         'SS.py', 'dir/sub/file.rs', 'node_modules/x.js', 'src//a.py', './a.py', 'a.key.txt',
+         'secrets.', 'k.pem.', 'id_rsa.', 'x..pem']
 
 
 def random_context(rng):
