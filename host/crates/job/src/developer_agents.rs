@@ -561,7 +561,10 @@ impl ExternalAgentJob {
                     }
                 };
                 let info = fs::fstat(file.as_raw_fd()).map_err(|e| fs::os_error(&e, None))?;
-                if fs::kind(&info) != libc::S_IFREG {
+                // A hard link names a file that lives elsewhere too (possibly a host file the
+                // agent could link but not read): only a regular file with one link is imported,
+                // as the workspace's own reads require (automated review of c73a5fda).
+                if fs::kind(&info) != libc::S_IFREG || info.st_nlink != 1 {
                     skipped.push(relative);
                     continue;
                 }

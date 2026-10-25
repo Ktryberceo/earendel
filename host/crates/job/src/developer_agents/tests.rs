@@ -461,3 +461,14 @@ fn d11_case_variant_and_folded_keys_are_refused() {
     assert!(response.starts_with(b"HTTP/1.1 200"));
     proxy.close();
 }
+
+#[test]
+fn d11_hard_linked_files_are_never_imported() {
+    let dir = scratch("d11-hardlink");
+    let (job, work, _) = prepared(&dir);
+    let secret = [&dir[..], b"/secret.txt"].concat();
+    std::fs::write(p(&secret), "TOP SECRET HOST FILE").unwrap();
+    std::fs::hard_link(p(&secret), p(&[&work[..], b"/linked.txt"].concat())).unwrap();
+    let (found, _) = job.collect_sources().unwrap();
+    assert!(found.iter().all(|(_, text)| !text.contains("SECRET")), "a hard-linked host file was imported");
+}
