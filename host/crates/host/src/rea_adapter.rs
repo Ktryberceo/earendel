@@ -348,6 +348,7 @@ impl ReaAdapter {
             .join("Library/Application Support/Earendel/Tools/rea")
             .join(format!("6.5.0-{}", &REA_SHA256[..16]));
         let tool_root = absolute(tools_dir.map(PathBuf::from).unwrap_or(default_tools));
+        crate::resident_model::io::guard_support(&tool_root);
         Ok(ReaAdapter {
             active: Mutex::new(None),
             st: Mutex::new(State {

@@ -288,18 +288,105 @@ fn account_home() -> Option<PathBuf> {
     }
 }
 
-/// In the bridge, refuse the founder's real Earendel state: tests must point every path at a
-/// scratch directory (run them with `HOME=<scratch>/home`).
-pub fn guard_path(path: &Path) -> PyResult<()> {
-    if !bridge_mode() || std::env::var("EARENDEL_BRIDGE_ALLOW_HOME").as_deref() == Ok("1") {
-        return Ok(());
+/// Test isolation: this process is test tooling (the bridge, a Rust unit test of this crate, or
+/// a harness that set `EARENDEL_TEST_ISOLATION=1`). Then no path may resolve into the founder's
+/// real `~/Library/Application Support/Earendel` (the account's home from the password
+/// database, whatever `$HOME` says), whether it came from a default or from an environment
+/// variable. `EARENDEL_BRIDGE_ALLOW_HOME=1` lifts it (never set by the app or the harnesses).
+pub fn test_isolation() -> bool {
+    if std::env::var("EARENDEL_BRIDGE_ALLOW_HOME").as_deref() == Ok("1") {
+        return false;
     }
-    if let Some(home) = account_home() {
-        if path.starts_with(home.join("Library/Application Support/Earendel")) {
-            return Err(PyExc::os(libc::EPERM as i64, Some(path)));
+    bridge_mode() || cfg!(test) || std::env::var("EARENDEL_TEST_ISOLATION").as_deref() == Ok("1")
+}
+
+/// `path` lexically normalised (`.`/`..` removed, relative to the current directory), with its
+/// longest existing prefix resolved through symlinks, compared without case (APFS).
+fn comparable(path: &Path) -> String {
+    let absolute = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            std::path::Component::Normal(p) => parts.push(p.to_os_string()),
+            _ => {}
         }
     }
+    let mut existing = PathBuf::from("/");
+    let mut rest = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let next = existing.join(part);
+        if std::fs::symlink_metadata(&next).is_err() {
+            rest = parts[i..].to_vec();
+            break;
+        }
+        existing = next;
+    }
+    let mut resolved = existing.canonicalize().unwrap_or(existing);
+    for part in rest {
+        resolved.push(part);
+    }
+    resolved.to_string_lossy().to_lowercase()
+}
+
+/// Whether `path` is the real Earendel support folder or inside it.
+pub fn in_real_support(path: &Path) -> bool {
+    let Some(home) = account_home() else { return false };
+    let inside = |support: &str, candidate: &str| candidate == support || candidate.starts_with(&format!("{support}/"));
+    // Lexically first: a path inside the real folder is refused without looking at it.
+    let lexical = |p: &Path| {
+        let absolute = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
+        let mut out = PathBuf::from("/");
+        for component in absolute.components() {
+            match component {
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                std::path::Component::Normal(c) => out.push(c),
+                _ => {}
+            }
+        }
+        out.to_string_lossy().to_lowercase()
+    };
+    let real = home.join("Library/Application Support/Earendel");
+    if inside(&lexical(&real), &lexical(path)) {
+        return true;
+    }
+    // Then through links: a scratch path that resolves into it is refused too.
+    inside(&comparable(&real), &comparable(path))
+}
+
+/// Under test isolation the live Ollama port is never opened (other sessions' model jobs use it),
+/// unless `EARENDEL_BRIDGE_ALLOW_OLLAMA=1`.
+pub fn refuse_live_ollama(port: u16) -> bool {
+    port == OLLAMA_PORT && test_isolation() && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1")
+}
+
+/// Whether `path` is the account's real Desktop or inside it (lexically, without case).
+pub fn in_real_desktop(path: &Path) -> bool {
+    let Some(home) = account_home() else { return false };
+    let desktop = home.join("Desktop").to_string_lossy().to_lowercase();
+    let candidate = comparable(path);
+    candidate == desktop || candidate.starts_with(&format!("{desktop}/"))
+}
+
+/// Under test isolation, refuse the founder's real Earendel state: tests must point every path
+/// at a scratch directory (run them with `HOME=<scratch>/home`).
+pub fn guard_path(path: &Path) -> PyResult<()> {
+    if test_isolation() && in_real_support(path) {
+        return Err(PyExc::os(libc::EPERM as i64, Some(path)));
+    }
     Ok(())
+}
+
+/// The same for resolvers that cannot fail (constructors, path getters): a test that would
+/// reach the real support folder stops here instead of touching it.
+pub fn guard_support(path: &Path) {
+    if test_isolation() && in_real_support(path) {
+        panic!("test isolation: refusing the real Earendel support folder ({}); set HOME and the EARENDEL_* paths to a scratch directory", path.display());
+    }
 }
 
 /// `Path.home()`: `$HOME`, else the password database.

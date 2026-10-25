@@ -20,8 +20,12 @@ Phases run in parallel (one agent per task):
   then Rust, only after 3 quiet minutes; log in `<worktree>/output/rust-migration/parity-*.log`):
   smoke task hw-cobs-rust first, then the other 14 on Heavy, then Medium. Results:
   `docs/rust-migration/bench/{python-baseline,rust-results}.jsonl` in that worktree (copy back).
-- **Phase 4 · Host (S4)** — leaves, chat agent/commands done; preview/API, sessions/agents, setup,
-  verify, REA running; developer_runtime and task_loop next.
+- **Phase 4 · Host (S4)** — every module ported; `earendel-host` replaces `python3 task_loop.py`
+  (`6a2d13dd`: 91 black-box scenarios 0 differences; start 28–107 ms vs 200–2,484 ms; RSS 9–11 vs
+  44–46 MiB). Left: app integration (Swift launch sites, mac-setup heredocs, bundle build/sign,
+  migrate exec in policy, probe retarget), native REA Env, 34 unproven task_loop tests (plug-in
+  fixtures, verification backend) — proposed session `rust-app-integration` (card task_c27b928f) —
+  then native-chat rounds and the human test gate with the founder.
 
 ## Layout
 
@@ -69,6 +73,34 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | sessions | S4/S3: developer_sessions (host), developer_agents (job) | `host/src/developer_sessions.rs`, `job/src/developer_agents.rs` |
 | chat | S4 done (`f4d3f395`) | — |
 | lead | integration; concurrent bridge + Rust objects (`core::objects`, `tests/rust_port/objects.py`); crates job, host; recorder; check.sh | shared files |
+
+## Sessions (founder request 2026-10-25: start the sessions needed to continue)
+
+Separate Claude sessions, each on its own branch cut from `rust/migration`; the lead reviews and
+merges their branches (never into `main`).
+
+| Session | Branch | Task | Merge when |
+|---|---|---|---|
+| rust-sync-brief (`local_edb411f4…`) | `rust-sync-brief` | done, merged `d3f36d08` | — |
+| rust-phase1-closure (`local_52094ed8…`) | `rust-phase1-closure` | `run_all.py` with every port at once, port-map statuses, check.sh Rust step | its proofs pass |
+| rust-review-bench (`local_ca4b3b85…`) | `rust-review-bench` | Rust review benchmark harness + plan (GPU run scheduled by the lead) | its proofs pass |
+| rust-bugfixes (`local_664620d8…`) | `rust-bugfixes` | done: D13.1–D13.6 in 7 commits (`67181c8e`…`a41b214f`), tests green, differentials show only the listed D13 changes | **after** the GPU bench parity run |
+
+Main session (2026-10-25 ~18:00): modules in flux on main are `developer_brief.py` (small),
+then `developer_tools.py` and `developer_acceptance.py` after its current experiment — keep their
+Rust syncs last. Its GPU job `bench/tools/earendel_bridge.py serve` (not bench/run.py) runs 3–6 h:
+every wait pattern of ours includes it (`9913633e`). The hw-cobs-rust smoke (Python host) ran
+18:17–19:18 (fail at the 60-min deadline; overlapped main's run 1 for 9 min, so timing invalid; the
+recording and baseline path work). Its Rust half was stopped before starting; main runs run 1b and
+run 2 from 19:18, done ≈ 20:xx. **Quick-tier parity on Heavy started** at commit `66dbcf5e`
+(Python = main 93bab159) in the scratch worktree, 15 tasks × (Python, Rust), ≈ 16–24 h; main
+informed and asked to message if it needs the GPU. The overlapped smoke result is kept apart as
+`python-baseline-smoke-overlap-93f345fa.jsonl`. Main's b91da971 (review model breakdown → deliver
+with a concern; 4 calls per turn) and its coming developer_acceptance.py fix are synced after
+the parity run.
+
+In this session: the task-loop agent (task_loop + `earendel-host`), the GPU bench parity run
+(scratch worktree at `93f345fa`), and integration. Main merged up to `93bab159` (`d2390a05`).
 
 ## Decisions (adaptations of the plan, with the reason)
 
@@ -177,6 +209,7 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | Unicode follow-ups, caseless dropped | `a5eccb5d` |
 | Sync with main 59f8271a | `475d0248` |
 | Parity script, --marker | `93f345fa` |
+| task_loop + earendel-host, test-isolation guards | `6a2d13dd` |
 
 ## Next
 
@@ -197,6 +230,19 @@ Older plan (kept for reference):
 
 ## Open problems
 
+- **GPU overlap 2026-10-25 18:17–18:27:** the hw-cobs-rust smoke (Python host, Heavy) started
+  while main's `earendel_bridge.py` run 1 (17:48–18:27) was still running; the wait pattern did not
+  know that process yet (fixed `9913633e`). Both runs' timings in that window are invalid; the
+  smoke is a path check only and is rerun in a quiet window before it counts. Main informed.
+- **Incident 2026-10-25 (task-loop agent):** one harness run of scenario `developer-job-model-fails`
+  let the *Python* developer job reach the live Ollama: `developer_tools.chat_turn` and
+  `thinking_supported` hard-code 127.0.0.1:11434 and the launcher redirected only urllib. One
+  qwen3.5:9b brief request stayed open ≤ 40 s until the harness killed the process; nothing else
+  touched. Now blocked three ways: `tests/rust_port/task_loop/run_python.py` redirects
+  `asyncio.open_connection`/`socket.create_connection` from 11434 to the fake (refuses with no fake),
+  `resident_model::io::refuse_live_ollama()` in Rust under test isolation, `EARENDEL_TEST_ISOLATION=1`
+  in the harness. Lesson (AGENT-BRIEF): redirect at the socket level, never per client library.
+
 - Test isolation: Rust `ProjectSessions` (like Python's) defaults to the real
   `~/Library/Application Support/Earendel/native-project-access`; a runtime test run with the real
   HOME tried to open it (refused, file unchanged, dated Oct 16). Add a bridge-mode guard refusing
@@ -205,6 +251,10 @@ Older plan (kept for reference):
 - S4: the migration policy must allow exec/read of the exact `earendel-migrate` path next to the
   host binary (measured: execvp EPERM today); parity runs used a copy of the app's Python home
   with the runner in `bin/`.
+- Load-bound Rust tests (fail only in the full parallel `cargo test --workspace` at load ≈ 400–600,
+  pass alone 2/2): host `test_a_stalled_answer_is_shown…`, `d10_m2_sandboxed_api_cannot_bind…`,
+  `test_allocation_failure_cleanup…`; data `test_stop_during_sql_execution…`. Need deadlines that
+  do not race the work, or serial execution for sandbox-spawning tests.
 - `earendel-data` `test_trailing_sql_comments_preserve_complete_migration_and_reject_unfinished_statements`
   failed once in a full run (load ≈ 180), passed alone and in 2 further full runs: suspected
   timing-bound; investigate before it can arbitrate.

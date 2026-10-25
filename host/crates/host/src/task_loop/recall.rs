@@ -1,0 +1,753 @@
+//! Waiting for the saved reply, judging it, and writing the outcome into it: `fetch_message`,
+//! `declare_message`, `apply_decision`, `wait_message`, `verify_file_message`, `finish_file`,
+//! `recall`.
+
+use super::http::within;
+use super::state::{lock, Ended, Host, Task, TurnRef};
+use super::turns::stop_provider;
+use super::view::{self, assess, continuation_body, dumps, dumps_utf8, empty_view, is_dict, items, loads_bytes, loads_utf8, messages_of, prose_of, shown_of, snapshot, thought_only, Headers};
+use super::{monotonic, web, Fail, Res, CHAT_TIMEOUT, COMPLETION_TIMEOUT, STEP_WAIT};
+use earendel_core::file_contract::{self as fc, FILE_FAILURE};
+use earendel_core::frontend_prototype::FRONTEND_ID;
+use earendel_core::py::{get, truthy};
+use earendel_core::reasoning::{self, CANCELLED, FAILED};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::sync::Arc;
+
+fn attr_error(v: &Value, name: &str) -> Fail {
+    Fail::new("AttributeError", format!("'{}' object has no attribute '{name}'", earendel_core::developer_context::pyobj::type_name(v)))
+}
+
+/// `value.get(key)` that raises AttributeError on a non-dict (Python calls `.get` on it).
+fn dget(v: &Value, key: &str) -> Res<Value> {
+    if is_dict(v) {
+        Ok(get(v, key).clone())
+    } else {
+        Err(attr_error(v, "get"))
+    }
+}
+
+pub async fn fetch_message(host: &Host, chat_id: &str, message_id: &str, headers: &Headers) -> Res<Option<Value>> {
+    let ex = host.exchange("GET", &format!("/api/v1/chats/{chat_id}"), headers, None, CHAT_TIMEOUT).await?;
+    if ex.status != 200 {
+        return Ok(None);
+    }
+    let parsed = match loads_utf8(&ex.payload) {
+        Ok(v) => v,
+        Err(e) if e.is_any(&["UnicodeDecodeError", "JSONDecodeError"]) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let message = view::messages_get(&messages_of(&parsed), message_id)?;
+    Ok(if is_dict(&message) { Some(message) } else { None })
+}
+
+/// Options of `declare_message`.
+#[derive(Default, Clone)]
+pub struct Declare<'a> {
+    pub files: Option<Vec<Value>>,
+    pub preserve_output: bool,
+    pub guard: Option<&'a TurnRef>,
+    pub file_event: bool,
+}
+
+fn quoted_event_path(chat_id: &str, message_id: &str) -> String {
+    format!("/api/v1/chats/{}/messages/{}/event", web::quote(chat_id), web::quote(message_id))
+}
+
+fn cancelled(guard: Option<&TurnRef>) -> bool {
+    guard.is_some_and(|t| t.truthy("cancelled"))
+}
+
+/// Write the outcome into the saved reply. A wrong or partial text does not stay.
+pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, headers: &Headers, text: &str, opts: Declare<'_>) -> Res<bool> {
+    if chat_id.is_empty() || message_id.is_empty() || text.is_empty() {
+        return Ok(false);
+    }
+    let path = format!("/api/v1/chats/{}", web::quote(chat_id));
+    let ex = host.exchange("GET", &path, headers, None, CHAT_TIMEOUT).await?;
+    if ex.status != 200 || ex.payload.is_empty() {
+        return Ok(false);
+    }
+    let mut parsed = match loads_utf8(&ex.payload) {
+        Ok(v) => v,
+        Err(e) if e.is_any(&["UnicodeDecodeError", "JSONDecodeError"]) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let chat_ok = is_dict(&parsed) && is_dict(get(&parsed, "chat"));
+    if !chat_ok {
+        return Ok(false);
+    }
+    let chat = &mut parsed["chat"];
+    let history = get(chat, "history").clone();
+    let history = if truthy(&history) { history } else { json!({}) };
+    let messages = dget(&history, "messages")?;
+    let messages = if truthy(&messages) { messages } else { json!({}) };
+    let message = dget(&messages, message_id)?;
+    if !is_dict(&message) {
+        return Ok(false);
+    }
+    // `message` is the dict inside `chat`: edit it in place.
+    let target = &mut chat["history"]["messages"][message_id];
+    target["content"] = json!(text);
+    target["done"] = json!(true);
+    target["error"] = Value::Null;
+    let mut output = vec![json!({"id": message_id, "type": "message", "role": "assistant",
+                                 "status": "completed", "content": [{"type": "output_text", "text": text}]})];
+    if opts.preserve_output && truthy(get(target, "output")) {
+        // Open WebUI 0.11.4 in WKWebView can retain an empty streamed block even after its
+        // final text arrives. A distinct, deterministic final identity remounts that block.
+        // Keep reasoning, tool IDs/receipts and every content part intact.
+        output = Vec::new();
+        for (index, item) in items(get(target, "output"))?.into_iter().enumerate() {
+            if dget(&item, "type")?.as_str() == Some("message") {
+                let mut copy = item.as_object().cloned().unwrap_or_default();
+                copy.insert("id".into(), json!(format!("{message_id}:final:{index}")));
+                output.push(Value::Object(copy));
+            } else {
+                output.push(item);
+            }
+        }
+    }
+    if let Some(files) = &opts.files {
+        // Keep proof in history. Replacing a conclusion must not erase tool receipts.
+        let mut kept = Vec::new();
+        for item in items(get(target, "output"))? {
+            if matches!(dget(&item, "type")?.as_str(), Some("function_call" | "function_call_output")) {
+                kept.push(item);
+            }
+        }
+        kept.extend(output);
+        output = kept;
+        target["files"] = Value::Array(files.clone());
+    }
+    target["output"] = Value::Array(output.clone());
+    let body = dumps_utf8(&json!({"chat": parsed["chat"]}))?;
+    if cancelled(opts.guard) {
+        return Ok(false);
+    }
+    let mut json_headers = headers.clone();
+    json_headers.insert("content-type".into(), json!("application/json"));
+    let ex = host.exchange("POST", &path, &json_headers, Some(&body), CHAT_TIMEOUT).await?;
+    if ex.status != 200 {
+        return Ok(false);
+    }
+    if opts.file_event {
+        if let Some(files) = &opts.files {
+            if cancelled(opts.guard) {
+                return Ok(false);
+            }
+            let event = dumps(&json!({"type": "chat:message:files", "data": {"files": files}}));
+            let ex = host.exchange("POST", &quoted_event_path(chat_id, message_id), &json_headers, Some(&event), CHAT_TIMEOUT).await?;
+            if ex.status != 200 || strip_ascii(&ex.payload) != b"true" {
+                return Ok(false);
+            }
+        }
+    }
+    // A database update alone never reaches the open WKWebView. Publish the authoritative
+    // result through Open WebUI's authenticated event endpoint.
+    let mut data = serde_json::Map::new();
+    data.insert("content".into(), json!(text));
+    data.insert("output".into(), Value::Array(output));
+    data.insert("done".into(), json!(true));
+    if let Some(files) = &opts.files {
+        data.insert("files".into(), Value::Array(files.clone()));
+    }
+    let event = json!({"type": "chat:completion", "data": Value::Object(data)});
+    if cancelled(opts.guard) {
+        return Ok(false);
+    }
+    let ex = host.exchange("POST", &quoted_event_path(chat_id, message_id), &json_headers, Some(&dumps_utf8(&event)?), CHAT_TIMEOUT).await?;
+    Ok(ex.status == 200 && strip_ascii(&ex.payload) == b"true")
+}
+
+/// `bytes.strip()`
+pub fn strip_ascii(data: &[u8]) -> &[u8] {
+    let ws = |b: &u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c');
+    let start = data.iter().position(|b| !ws(b)).unwrap_or(data.len());
+    let end = data.iter().rposition(|b| !ws(b)).map(|i| i + 1).unwrap_or(start);
+    &data[start..end.max(start)]
+}
+
+/// Settle the turn with `decided`; replace the saved text when it must not stay.
+pub async fn apply_decision(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, chat_id: &str, message_id: &str, message: Option<&Value>, decided: &Value) -> Res<bool> {
+    let mut prose = String::new();
+    if let Some(m) = message.filter(|m| truthy(m)) {
+        prose = prose_of(m)?.0;
+    }
+    let mut text = if truthy(get(decided, "text")) { view::py_str(get(decided, "text")) } else { String::new() };
+    let mut outcome = if truthy(get(decided, "outcome")) { view::py_str(get(decided, "outcome")) } else { String::new() };
+    let calculation = turn.get("kind").as_str() == Some("calculation");
+    let mut replace = calculation || truthy(get(decided, "replaced")) || matches!(outcome.as_str(), "scaduta" | "fallita" | "annullata");
+    let accepted = !calculation && outcome == "risposta" && truthy(get(decided, "accept")) && prose == text;
+    if accepted {
+        replace = true;
+    }
+    if replace || (!text.is_empty() && prose != text && !truthy(get(decided, "accept"))) {
+        let stopped = stop_provider(host, turn).await?;
+        if turn.truthy("cancelled") && outcome == "risposta" {
+            return Ok(false);
+        }
+        let skill_failure = turn.skill() && outcome != "risposta";
+        let published = stopped
+            && declare_message(
+                host,
+                chat_id,
+                message_id,
+                headers,
+                &text,
+                Declare {
+                    preserve_output: accepted,
+                    files: if skill_failure { Some(Vec::new()) } else { None },
+                    file_event: skill_failure,
+                    guard: None,
+                },
+            )
+            .await?;
+        if !published {
+            outcome = "fallita".into();
+            text = "Non sono riuscito ad aggiornare la risposta. Riprova in una nuova chat.".into();
+        }
+        if outcome != "risposta" {
+            turn.set("cancelled", json!(true));
+        }
+    }
+    turn.set("outcome", json!(outcome));
+    let phase = if !outcome.is_empty() { json!(outcome) } else if turn.truthy("phase") { turn.get("phase") } else { json!("") };
+    turn.set("phase", phase);
+    let notice = if outcome == "risposta" {
+        String::new()
+    } else if truthy(get(decided, "notice")) {
+        view::py_str(get(decided, "notice"))
+    } else {
+        text.clone()
+    };
+    turn.set("notice", json!(notice));
+    turn.set("settled", json!(true));
+    host.remember(turn);
+    let decided_outcome = get(decided, "outcome");
+    Ok(match decided_outcome {
+        Value::String(s) => *s == outcome,
+        _ => false,
+    })
+}
+
+pub fn note_phase(turn: &TurnRef, message: Option<&Value>, prose: &str) -> Res<Value> {
+    let view = match message.filter(|m| truthy(m)) {
+        Some(m) => assess(m)?,
+        None => empty_view(),
+    };
+    if truthy(get(&view, "pending")) {
+        turn.set("phase", json!("strumento"));
+    } else if message.is_some_and(truthy) && prose.is_empty() && thought_only(message.unwrap_or(&Value::Null), prose)? {
+        turn.set("phase", json!("pensiero"));
+    } else if turn.get("kind").as_str() == Some("calculation") {
+        turn.set("phase", json!("calcolo"));
+    } else if !matches!(turn.get("phase").as_str(), Some("scaduta" | "annullata" | "fallita" | "risposta")) {
+        turn.set("phase", json!("attesa"));
+    }
+    if let Some(trace) = turn.trace() {
+        trace.observe(&turn.str("phase"), message.unwrap_or(&json!({})), prose);
+    }
+    Ok(view)
+}
+
+/// A persisted reply is terminal only after this attempt's tasks finish.
+pub async fn file_attempt_finished(host: &Host, chat_id: &str, headers: &Headers, turn: &TurnRef) -> Res<bool> {
+    let tasks = lock(&turn.file_attempt_tasks).clone();
+    let now = monotonic();
+    let remaining = turn.deadline().unwrap_or(now) - monotonic();
+    let Some(tasks) = tasks.filter(|t| !t.is_empty()) else { return Ok(false) };
+    if remaining <= 0.0 {
+        return Ok(false);
+    }
+    let attempt = async {
+        let ex = host.exchange("GET", &format!("/api/tasks/chat/{}", web::quote(chat_id)), headers, None, remaining.min(3.0)).await?;
+        let value = loads_bytes(&ex.payload)?;
+        let active = if is_dict(&value) { get(&value, "task_ids").clone() } else { Value::Null };
+        let Value::Array(active) = active else { return Ok::<_, Fail>(false) };
+        if ex.status != 200 || active.iter().any(|t| !t.as_str().is_some_and(|s| !s.is_empty())) {
+            return Ok(false);
+        }
+        Ok(tasks.iter().all(|t| !active.iter().any(|a| a.as_str() == Some(t))))
+    };
+    match attempt.await {
+        Ok(v) => Ok(v),
+        Err(e) if e.is_any(&["OSError", "ValueError", "TypeError", "TimeoutError"]) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+async fn sleep_for(seconds: f64) {
+    if seconds <= 0.0 {
+        tokio::task::yield_now().await;
+    } else {
+        tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
+    }
+}
+
+/// Poll the saved reply until it is settled, the limit passes, or the turn is cancelled.
+pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers: &Headers, previous: Option<&str>, turn: &TurnRef) -> Res<Option<Value>> {
+    let mut saw_change = previous.is_none();
+    let fallback = monotonic() + STEP_WAIT;
+    let deadline = || turn.deadline().unwrap_or(fallback);
+    let (poll_first, poll_max) = *lock(&host.polls);
+    let mut pause = poll_first;
+    loop {
+        if turn.truthy("cancelled") {
+            return Ok(None);
+        }
+        // Read once more after the limit: the reply is judged on what streamed until then.
+        let mut late = monotonic() >= deadline();
+        let message = fetch_message(host, chat_id, message_id, headers).await?;
+        if let Some(mut message) = message.filter(truthy) {
+            if truthy(get(&message, "error")) {
+                turn.set("error", json!(true));
+                return Ok(Some(message));
+            }
+            let (prose, _closed) = prose_of(&message)?;
+            let view = note_phase(turn, Some(&message), &prose)?;
+            turn.set("shown", json!(shown_of(&message)?));
+            if thought_only(&message, &prose)? {
+                turn.set("thought_seen", json!(true));
+            }
+            reasoning::extend(&mut lock(&turn.data), &prose, monotonic());
+            late = late && monotonic() >= deadline();
+            #[allow(clippy::collapsible_if)] // the await stays a separate step, as in Python
+            if turn.truthy("file_contract") && get(&message, "done") == &json!(true) && !truthy(get(&view, "pending")) {
+                if file_attempt_finished(host, chat_id, headers, turn).await? {
+                    // Fetch after the task-status observation: the earlier read may predate
+                    // this attempt's final persisted output.
+                    let fin = fetch_message(host, chat_id, message_id, headers).await?;
+                    if let Some(fin) = fin.filter(truthy) {
+                        if get(&fin, "done") == &json!(true) && !truthy(get(&assess(&fin)?, "pending")) {
+                            return Ok(Some(fin));
+                        }
+                    }
+                }
+            }
+            let ready = truthy(get(&view, "finished")) && get(&message, "done") == &json!(true);
+            let decided = reasoning::resolution(&lock(&turn.data), &prose, ready, monotonic());
+            if truthy(&decided) && !truthy(get(&decided, "wait")) {
+                message["_earendel"] = decided;
+                return Ok(Some(message));
+            }
+            let current = snapshot(&message)?;
+            if let Some(previous) = previous {
+                if current != previous {
+                    saw_change = true;
+                    pause = poll_first;
+                }
+            }
+            if saw_change && get(&message, "done") == &json!(true) && truthy(&decided) && truthy(get(&decided, "accept")) {
+                message["_earendel"] = decided;
+                return Ok(Some(message));
+            }
+        }
+        if late {
+            return Ok(None);
+        }
+        sleep_for(pause.min(deadline() - monotonic()).max(0.0)).await;
+        pause = poll_max.min(pause * 1.5);
+    }
+}
+
+/// Receipt + authorized bytes + metadata. Old attachments and prose are not proof.
+pub async fn verify_file_message(host: &Host, message: &Value, contract: &Value, headers: &Headers) -> Res<Option<Vec<Value>>> {
+    let proofs = fc::receipts(message);
+    if proofs.is_empty() {
+        return Ok(None);
+    }
+    let mut cards = Vec::new();
+    for proof in &proofs {
+        let card = get(proof, "file").clone();
+        let name = if truthy(get(&card, "name")) { view::py_str(get(&card, "name")) } else { String::new() };
+        if truthy(get(contract, "skill_id")) {
+            let expected_type = if get(contract, "skill_id").as_str() == Some(FRONTEND_ID) { "text/html" } else { "text/plain" };
+            let contract_name = contract.get("name").ok_or_else(|| Fail::new("KeyError", "'name'"))?;
+            if truthy(get(contract, "skill_error"))
+                || json!(name) != *contract_name
+                || get(proof, "skill_id") != get(contract, "skill_id")
+                || get(proof, "skill_version") != get(contract, "skill_version")
+                || get(&card, "content_type").as_str() != Some(expected_type)
+            {
+                return Ok(None);
+            }
+        }
+        let suffix = contract.get("suffix").ok_or_else(|| Fail::new("KeyError", "'suffix'"))?;
+        let suffix = view::py_str(suffix);
+        if !pycompat::text::lower(&name).ends_with(&suffix) {
+            return Ok(None);
+        }
+        let file_id = web::quote(&view::py_str(get(&card, "id")));
+        let ex = host.exchange("GET", &format!("/api/v1/files/{file_id}"), headers, None, CHAT_TIMEOUT).await?;
+        if ex.status != 200 {
+            return Ok(None);
+        }
+        let metadata = match loads_bytes(&ex.payload) {
+            Ok(v) => v,
+            Err(e) if e.is("ValueError") => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let meta = dget(&metadata, "meta")?;
+        let meta = if truthy(&meta) { meta } else { json!({}) };
+        if dget(&metadata, "filename")? != json!(name) || !crate::resident_model::py_eq(&dget(&meta, "size")?, get(&card, "size")) {
+            return Ok(None);
+        }
+        if dget(&meta, "content_type")? != *get(&card, "content_type") {
+            return Ok(None);
+        }
+        let ex = host.exchange("GET", &format!("/api/v1/files/{file_id}/content"), headers, None, CHAT_TIMEOUT).await?;
+        if ex.status != 200
+            || !crate::resident_model::py_eq(&json!(ex.payload.len()), get(&card, "size"))
+            || json!(pycompat::text::sha256_hex(&ex.payload)) != *proof.get("sha256").unwrap_or(&Value::Null)
+        {
+            return Ok(None);
+        }
+        let payload = &ex.payload;
+        if suffix == ".pdf" && !(payload.starts_with(b"%PDF-") && rstrip_ascii(payload).ends_with(b"%%EOF")) {
+            return Ok(None);
+        }
+        if truthy(get(contract, "skill_id")) {
+            match fc::skill_payload_matches(Some(payload), contract) {
+                Ok(true) => {}
+                Ok(false) => return Ok(None),
+                Err(e) => return Err(Fail::new(if e.starts_with("KeyError") { "KeyError" } else { "ValueError" }, e)),
+            }
+        }
+        cards.push(card);
+    }
+    // This action contract is one artifact; a retry may not add another.
+    Ok(if cards.len() == 1 { Some(cards) } else { None })
+}
+
+fn rstrip_ascii(data: &[u8]) -> &[u8] {
+    let end = data.iter().rposition(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c')).map(|i| i + 1).unwrap_or(0);
+    &data[..end]
+}
+
+pub fn created_text(card: &Value) -> String {
+    format!("Creato nella chat: {}. Usa Scarica per scegliere dove salvarlo sul Mac.", view::py_str(get(card, "name")))
+}
+
+pub async fn finish_file(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, chat_id: &str, message_id: &str, message: &Value) -> Res<bool> {
+    let contract = turn.get("file_contract");
+    let skill = truthy(get(&contract, "skill_id"));
+    let cards = if skill {
+        let remaining = turn.deadline().unwrap_or(0.0) - monotonic();
+        if remaining <= 0.0 {
+            return Ok(false);
+        }
+        match within(remaining, verify_file_message(host, message, &contract, headers)).await {
+            Ok(c) => c,
+            Err(e) if e.kind == "TimeoutError" => return Ok(false),
+            Err(e) => return Err(e),
+        }
+    } else {
+        verify_file_message(host, message, &contract, headers).await?
+    };
+    if let Some(trace) = turn.trace() {
+        trace.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!(if cards.is_some() { "verified" } else { "failed" }))]);
+    }
+    let Some(cards) = cards else { return Ok(false) };
+    if turn.truthy("cancelled") {
+        return Ok(true);
+    }
+    let text = created_text(&cards[0]);
+    let stopped = stop_provider(host, turn).await?;
+    if turn.truthy("cancelled") {
+        return Ok(true);
+    }
+    if skill && monotonic() >= turn.deadline().unwrap_or(f64::INFINITY) {
+        return Ok(false);
+    }
+    let published = stopped
+        && declare_message(
+            host,
+            chat_id,
+            message_id,
+            headers,
+            &text,
+            Declare { files: Some(cards.clone()), guard: if skill { Some(turn) } else { None }, file_event: skill, preserve_output: false },
+        )
+        .await?;
+    if turn.truthy("cancelled") {
+        return Ok(true);
+    }
+    if skill && !published {
+        if let Some(trace) = turn.trace() {
+            trace.emit("error", &[("skill_reason", json!("publication_failed"))]);
+        }
+        // Persist the truthful failure too, even if a disconnected client cannot receive
+        // events. Keep the proof for a later same-ID revalidation.
+        declare_message(host, chat_id, message_id, headers, FILE_FAILURE, Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
+    }
+    turn.update(&[
+        ("outcome", json!(if published { "risposta" } else { "fallita" })),
+        ("settled", json!(true)),
+        ("phase", json!(if published { "risposta" } else { "fallita" })),
+        ("notice", json!(if published { "" } else { FILE_FAILURE })),
+    ]);
+    host.remember(turn);
+    Ok(true)
+}
+
+fn fallita() -> Value {
+    json!({"outcome": "fallita", "text": FAILED, "accept": false, "wait": false, "replaced": true})
+}
+
+fn decide(turn: &TurnRef, prose: &str, finished: bool, now: f64) -> Value {
+    reasoning::resolution(&lock(&turn.data), prose, finished, now)
+}
+
+/// `json.loads(raw)` of a completion answer: a dict's `task_ids`, all non-empty strings.
+fn task_set(parsed: &Value) -> Vec<String> {
+    let ids = if is_dict(parsed) { get(parsed, "task_ids").clone() } else { Value::Null };
+    match ids {
+        Value::Array(list) if list.iter().all(|t| t.as_str().is_some_and(|s| !s.is_empty())) => {
+            let mut out: Vec<String> = Vec::new();
+            for t in list {
+                let t = t.as_str().unwrap_or("").to_string();
+                if !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The watcher of one turn: wait, judge, continue up to `STEP_CEILING` times, settle.
+/// Returns `Ok(true)` when the task ended cancelled (CancelledError re-raised).
+#[allow(clippy::too_many_arguments)]
+pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: String, message_id: String, turn: TurnRef, task: Arc<Task>) -> Res<bool> {
+    let auth: Headers = headers
+        .iter()
+        .filter(|(k, _)| matches!(k.as_str(), "authorization" | "cookie" | "content-type"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let chat = RefCell::new(chat_id);
+    let started = monotonic();
+    if turn.truthy("file_contract") {
+        *lock(&turn.file_attempt_tasks) = Some(turn.provider_tasks());
+    }
+    let line = |step: i64| {
+        if let Some(trace) = turn.trace() {
+            trace.emit("step", &[("step", json!(step))]);
+        }
+    };
+    let body_run = async {
+        let mut previous: Option<String> = None;
+        for step in 1..=host.step_ceiling {
+            let chat_id = chat.borrow().clone();
+            if turn.truthy("cancelled") {
+                line(step);
+                return Ok(());
+            }
+            let now = monotonic();
+            let deadline = turn.deadline().unwrap_or(started + host.recall_budget as f64);
+            if now >= deadline || now - started > host.recall_budget as f64 {
+                let decided = decide(&turn, "", false, now.max(turn.deadline().unwrap_or(now)));
+                apply_decision(&host, &turn, &auth, &chat_id, &message_id, None, &decided).await?;
+                line(step);
+                return Ok(());
+            }
+            let message = wait_message(&host, &chat_id, &message_id, &auth, previous.as_deref(), &turn).await?;
+            if turn.truthy("cancelled") {
+                line(step);
+                return Ok(());
+            }
+            let Some(mut message) = message.filter(truthy) else {
+                let decided = decide(&turn, "", false, monotonic());
+                if !truthy(get(&decided, "wait")) {
+                    apply_decision(&host, &turn, &auth, &chat_id, &message_id, None, &decided).await?;
+                }
+                line(step);
+                return Ok(());
+            };
+            if truthy(get(&message, "error")) {
+                turn.set("error", json!(true));
+                let (prose, _) = prose_of(&message)?;
+                let mut decided = decide(&turn, &prose, false, monotonic());
+                if truthy(get(&decided, "wait")) {
+                    decided = fallita();
+                }
+                apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
+                line(step);
+                return Ok(());
+            }
+            if turn.truthy("file_contract") {
+                if finish_file(&host, &turn, &auth, &chat_id, &message_id, &message).await? {
+                    line(step);
+                    return Ok(());
+                }
+                // A successful write with a broken attachment must never be written again.
+                let skill = turn.skill();
+                if skill && monotonic() >= turn.deadline().unwrap_or(f64::INFINITY) {
+                    let decided = decide(&turn, "", false, monotonic());
+                    apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
+                    return Ok(());
+                }
+                let reason = if skill { fc::skill_tool_error(&message) } else { None };
+                let mut tool_result = false;
+                for item in items(get(&message, "output"))? {
+                    if is_dict(&item) && get(&item, "type").as_str() == Some("function_call_output") {
+                        tool_result = true;
+                    }
+                }
+                let has_receipts = !fc::receipts(&message).is_empty();
+                if has_receipts || step >= 2 || (skill && tool_result) {
+                    if skill {
+                        if let Some(trace) = turn.trace() {
+                            let why = reason.clone().unwrap_or_else(|| if has_receipts { "verification_failed".into() } else { "missing_artifact".into() });
+                            trace.emit("error", &[("skill_reason", json!(why))]);
+                        }
+                    }
+                    let decided = json!({"outcome": "fallita", "text": FILE_FAILURE, "accept": false, "wait": false, "replaced": true});
+                    apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
+                    line(step);
+                    return Ok(());
+                }
+                // One recovery in the same user turn, with the same message ID/idempotency key.
+                previous = Some(snapshot(&message)?);
+                let mut follow = continuation_body(&body, &chat_id, &message_id);
+                let mut messages = items(get(&follow, "messages"))?;
+                let instruction = fc::file_instruction(&turn.get("file_contract")).map_err(|e| Fail::new("KeyError", e))?;
+                messages.push(json!({"role": "system", "content": instruction}));
+                follow["messages"] = Value::Array(messages);
+                let mut json_auth = auth.clone();
+                json_auth.insert("content-type".into(), json!("application/json"));
+                let remaining = (turn.deadline().unwrap_or(0.0) - monotonic()).trunc().max(1.0);
+                let ex = host.exchange("POST", "/api/chat/completions", &json_auth, Some(&dumps(&follow)), remaining).await?;
+                if ex.status >= 400 {
+                    turn.set("error", json!(true));
+                    let decided = decide(&turn, "", false, monotonic());
+                    apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
+                    return Ok(());
+                }
+                let parsed = loads_bytes(&ex.payload)?;
+                let correction = task_set(&parsed);
+                *lock(&turn.file_attempt_tasks) = Some(correction.clone());
+                turn.add_provider_tasks(correction);
+                line(step);
+                continue;
+            }
+            let decided = message.as_object_mut().and_then(|m| m.shift_remove("_earendel"));
+            let view = assess(&message)?;
+            if let Some(decided) = decided.filter(|d| !truthy(get(d, "wait"))) {
+                apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
+                line(step);
+                return Ok(());
+            }
+            if truthy(get(&view, "finished")) {
+                turn.update(&[("settled", json!(true)), ("outcome", json!("risposta")), ("phase", json!("risposta")), ("notice", json!(""))]);
+                host.remember(&turn);
+                line(step);
+                return Ok(());
+            }
+            if step == host.step_ceiling {
+                let (prose, _) = prose_of(&message)?;
+                let when = turn.deadline().unwrap_or_else(monotonic);
+                let decided = decide(&turn, &prose, false, when);
+                apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
+                line(step);
+                return Ok(());
+            }
+            line(step);
+            previous = Some(snapshot(&message)?);
+            let payload = dumps_utf8(&continuation_body(&body, &chat_id, &message_id))?;
+            let mut json_auth = auth.clone();
+            json_auth.insert("content-type".into(), json!("application/json"));
+            let left = turn.deadline().unwrap_or(monotonic() + COMPLETION_TIMEOUT) - monotonic();
+            let timeout = COMPLETION_TIMEOUT.min(left.trunc().max(1.0));
+            let ex = host.exchange("POST", "/api/chat/completions", &json_auth, Some(&payload), timeout).await?;
+            if ex.status >= 400 {
+                turn.set("error", json!(true));
+                let (prose, _) = prose_of(&message)?;
+                let mut decided = decide(&turn, &prose, false, monotonic());
+                if truthy(get(&decided, "wait")) {
+                    decided = fallita();
+                }
+                apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
+                line(step);
+                return Ok(());
+            }
+            let parsed = if ex.payload.is_empty() {
+                json!({})
+            } else {
+                match loads_utf8(&ex.payload) {
+                    Ok(v) => v,
+                    Err(e) if e.is_any(&["UnicodeDecodeError", "JSONDecodeError"]) => json!({}),
+                    Err(e) => return Err(e),
+                }
+            };
+            if is_dict(&parsed) && truthy(get(&parsed, "chat_id")) {
+                let new_chat = get(&parsed, "chat_id").clone();
+                *chat.borrow_mut() = view::py_str(&new_chat);
+                turn.set("chat_id", new_chat);
+            }
+            if is_dict(&parsed) {
+                for task_id in items(get(&parsed, "task_ids"))? {
+                    if let Some(t) = task_id.as_str() {
+                        turn.add_provider_tasks([t.to_string()]);
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    let ended = task.race(body_run).await;
+    let mut result: Res<bool> = Ok(false);
+    match ended {
+        Ended::Done(r) => result = r.map(|_: ()| false),
+        Ended::Cancelled => {
+            if turn.get("outcome").as_str() != Some("risposta") {
+                turn.update(&[("outcome", json!("annullata")), ("phase", json!("annullata")), ("notice", json!(CANCELLED))]);
+                host.remember(&turn);
+            }
+            turn.set("settled", json!(true));
+            line(0);
+            if turn.skill() {
+                let chat_id = chat.borrow().clone();
+                let cleanup = async {
+                    stop_provider(&host, &turn).await?;
+                    declare_message(&host, &chat_id, &message_id, &auth, CANCELLED, Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await
+                };
+                if let Err(e) = cleanup.await {
+                    result = Err(e);
+                }
+            }
+            if result.is_ok() {
+                result = Ok(true);
+            }
+        }
+    }
+    // finally:
+    if !turn.truthy("settled") && !turn.truthy("cancelled") {
+        // A watcher timeout must stop the provider and say so.
+        turn.set("cancelled", json!(true));
+        if !turn.truthy("outcome") {
+            turn.set("outcome", json!("fallita"));
+        }
+        if !turn.truthy("phase") {
+            turn.set("phase", json!("fallita"));
+        }
+        if !turn.truthy("notice") {
+            let decided = decide(&turn, "", false, monotonic());
+            let notice = if truthy(get(&decided, "notice")) {
+                get(&decided, "notice").clone()
+            } else if truthy(get(&decided, "text")) {
+                get(&decided, "text").clone()
+            } else {
+                json!("")
+            };
+            turn.set("notice", notice);
+        }
+        host.remember(&turn);
+        if let Err(e) = stop_provider(&host, &turn).await {
+            result = Err(e);
+        }
+    }
+    result
+}

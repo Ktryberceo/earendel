@@ -143,6 +143,7 @@ dependencies = [
  "earendel-data",
  "earendel-job",
  "earendel-sandbox",
+ "earendel-setup",
  "libc",
  "pycompat",
  "rustix",

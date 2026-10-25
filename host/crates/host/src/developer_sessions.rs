@@ -447,6 +447,9 @@ fn project_re() -> &'static pycompat::re::Re {
 
 impl ProjectSessions {
     pub fn new(base: &Path, key_path: &Path, host: HostConfig, runner: PathBuf) -> ProjectSessions {
+        // Test isolation: never the founder's Projects/ or native-project-access.
+        crate::resident_model::io::guard_support(base);
+        crate::resident_model::io::guard_support(key_path);
         ProjectSessions {
             base: paths::absolute(base),
             key_path: paths::absolute(key_path),

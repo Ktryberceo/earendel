@@ -66,7 +66,10 @@ pub fn list_of(v: &Val) -> Vec<Val> {
 
 /// `Path.home() / 'Library/Application Support/Earendel/Verification'`.
 pub fn directory() -> PathBuf {
-    io::home().join("Library/Application Support/Earendel/Verification")
+    let dir = io::home().join("Library/Application Support/Earendel/Verification");
+    // Test isolation: never the founder's verification reports.
+    io::guard_support(&dir);
+    dir
 }
 
 fn mkstemp_name(dir: &Path, prefix: &str) -> PathBuf {

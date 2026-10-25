@@ -70,8 +70,7 @@ pub fn request_language(text: &Value) -> Option<&'static str> {
 }
 
 /// `brief_messages(request, runtime, files)`, reading `EARENDEL_BRIEF_LANGUAGE` from the
-/// environment. The bench may ask for the brief in another language than the request's
-/// (A/B, 2026-10-25); the app never does.
+/// environment, which lets the bench compare another language than English.
 pub fn brief_messages(request: &Value, runtime: &Value, files: &Value) -> Result<Value, PyFail> {
     let written = std::env::var("EARENDEL_BRIEF_LANGUAGE").ok();
     brief_messages_with(request, runtime, files, written.as_deref())
@@ -86,13 +85,22 @@ pub fn brief_messages_with(request: &Value, runtime: &Value, files: &Value, writ
         None => String::new(),
     };
     let language = request_language(request);
-    let written = written.filter(|w| !w.is_empty()).or(language);
-    if language.is_some() || written.is_some() {
-        environment += &format!(
-            " The person writes in {}: write every field of the brief in {}.",
-            language.unwrap_or("their language"),
-            written.unwrap_or("None")
-        );
+    // The brief guides the work in English, whatever the person's language: on Italian requests it passed
+    // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
+    // Italian one did (2026-10-25). What the person reads (summary, questions) stays in their language.
+    // EARENDEL_BRIEF_LANGUAGE lets the bench compare another language.
+    let written = written.filter(|w| !w.is_empty()).unwrap_or("English");
+    match language {
+        Some(language) if written == language => {
+            environment += &format!(" The person writes in {language}: write every field of the brief in {language}.");
+        }
+        _ => {
+            let language = language.unwrap_or("the language of the request");
+            environment += &format!(
+                " The person writes in {language}: write the brief in {written}, except the summary and the open \
+                 questions (question and default) in {language}: those are shown to the person."
+            );
+        }
     }
     let mut attached = String::new();
     if truthy(files) {
@@ -155,6 +163,10 @@ pub fn validate(value: &Value) -> Result<Value, PyFail> {
     let get = |key: &str| -> Value { pyv::get_or_null(value, key).cloned().unwrap_or(Value::Null) };
     let mut brief = Map::new();
     brief.insert("goal".into(), clean(&get("goal"), 400));
+    let summary = clean(&get("summary"), 600);
+    if truthy(&summary) {
+        brief.insert("summary".into(), summary);
+    }
     for (key, limit) in [("requirements", MAX_ITEMS), ("interfaces", 12), ("constraints", 12), ("acceptance", 12)] {
         let Value::Array(items) = get(key) else { return Err(invalid()) };
         let kept: Vec<Value> = items.iter().take(limit).map(|item| clean(item, 400)).filter(truthy).collect();
@@ -234,14 +246,19 @@ fn concat(prefix: &str, value: &Value) -> Result<String, PyFail> {
 
 /// The chat line: "Ho capito così: …" with the goal and the numbered requirements.
 pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
-    let mut lines = vec![concat("Ho capito così: ", pyv::idx(brief, "goal")?)?];
-    let requirements = pyv::idx(brief, "requirements")?;
-    for (i, item) in pyv::head_items(requirements, limit)?.iter().enumerate() {
-        lines.push(format!("{}. {}", i + 1, pyv::fstr(item)));
-    }
-    let total = pyv::len(requirements)? as i128;
-    if total > limit {
-        lines.push(format!("… e altri {} requisiti.", total - limit));
+    let mut lines;
+    if truthy(pyv::get_or_null(brief, "summary")?) {
+        lines = vec![concat("Ho capito così: ", pyv::idx(brief, "summary")?)?];
+    } else {
+        lines = vec![concat("Ho capito così: ", pyv::idx(brief, "goal")?)?];
+        let requirements = pyv::idx(brief, "requirements")?;
+        for (i, item) in pyv::head_items(requirements, limit)?.iter().enumerate() {
+            lines.push(format!("{}. {}", i + 1, pyv::fstr(item)));
+        }
+        let total = pyv::len(requirements)? as i128;
+        if total > limit {
+            lines.push(format!("… e altri {} requisiti.", total - limit));
+        }
     }
     let mut assumed = Vec::new();
     for q in questions(brief)? {
@@ -373,8 +390,27 @@ mod tests {
         let text = json!("Mi fai uno script Python che prende una cartella di foto e le rinomina con la data?");
         assert_eq!(request_language(&text), Some("Italian"));
         assert_eq!(request_language(&json!("ok")), None);
-        let messages = brief_messages_with(&text, &json!("python"), &Value::Null, Some("English")).unwrap();
-        assert!(messages[1]["content"].as_str().unwrap().contains("write every field of the brief in English"));
+        let messages = brief_messages_with(&text, &json!("python"), &Value::Null, None).unwrap();
+        let content = messages[1]["content"].as_str().unwrap();
+        assert!(content.contains("The person writes in Italian"));
+        assert!(content.contains("write the brief in English"));
+        assert!(content.contains("the summary and the open questions (question and default) in Italian"));
+        let messages = brief_messages_with(&text, &json!("python"), &Value::Null, Some("Italian")).unwrap();
+        assert!(messages[1]["content"].as_str().unwrap().contains("write every field of the brief in Italian"));
+    }
+
+    #[test]
+    fn test_the_chat_shows_the_summary_in_the_persons_language() {
+        let brief = validate(&json!({"goal": "Rename photos by date.", "summary": "Rinomino le foto con la data.",
+            "requirements": ["Read EXIF dates."], "interfaces": [], "constraints": [], "acceptance": [], "open_questions": []}))
+        .unwrap();
+        let shown = understood(&brief, 10).unwrap();
+        assert!(shown.contains("Rinomino le foto con la data."));
+        assert!(!shown.contains("Read EXIF dates."));
+        let without = validate(&json!({"goal": "G", "requirements": ["R"], "interfaces": [], "constraints": [],
+            "acceptance": [], "open_questions": []}))
+        .unwrap();
+        assert!(understood(&without, 10).unwrap().contains("1. R"));
     }
 
     #[test]
