@@ -2,7 +2,7 @@
 with every model call recorded, so the Rust host can later be driven by the same model answers
 without a GPU and compared action by action.
 
-    python3 tests/rust_port/recorder/record.py --task quick --model qwen3.6:35b-coding [--loop tool]
+    python3 tests/rust_port/recorder/record.py --marker bench/run.py --task quick --model qwen3.6:35b-coding
 
 Every call of `developer_tools.chat_turn` and `thinking_supported` (the job's only model entry
 points; the brief, acceptance and reviewer reach the model through them) is written as one JSON
@@ -87,6 +87,9 @@ def main():
     parser.add_argument('--task', required=True)
     parser.add_argument('--model', required=True)
     parser.add_argument('--loop', default='tool')
+    # Always launch with `--marker bench/run.py`: other sessions' bench/run.py look for that text in
+    # process command lines (ACTIVE_PATTERN) and must see this as a running inference job.
+    parser.add_argument('--marker', default='')
     args = parser.parse_args()
     spec = importlib.util.spec_from_file_location('bench_run', ROOT / 'bench' / 'run.py')
     bench = importlib.util.module_from_spec(spec)

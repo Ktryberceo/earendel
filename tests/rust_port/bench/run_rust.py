@@ -160,8 +160,23 @@ def install(bench, binary, results=RESULTS, out_root=None, options=None):
     return run_task
 
 
+def strip_marker(argv):
+    """`--marker bench/run.py` only puts that text in this process's command line, so other
+    sessions' bench/run.py (ACTIVE_PATTERN) see this run as an inference run and wait."""
+    out, skip = [], False
+    for item in argv:
+        if skip:
+            skip = False
+        elif item == '--marker':
+            skip = True
+        elif not item.startswith('--marker='):
+            out.append(item)
+    return out
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    argv = strip_marker(argv)
     binary = Path(os.environ.get('EARENDEL_JOB_RUNNER') or DEFAULT_BINARY)
     if '--allow-dirty' not in argv and dirty_rust():
         raise SystemExit('uncommitted changes in host/ or tests/rust_port/bench/ (a benchmark must run committed '
