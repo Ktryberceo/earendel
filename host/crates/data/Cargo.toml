@@ -21,10 +21,16 @@ serde_json.workspace = true
 num-bigint.workspace = true
 num-traits.workspace = true
 pycompat = { path = "../pycompat" }
+# The workspace's `staging::DataStore` trait (`workspace_store.rs`).
+earendel-sandbox = { path = "../sandbox" }
 
 [[bin]]
 name = "earendel-migrate"
 path = "src/bin/earendel-migrate.rs"
+
+[[bin]]
+name = "earendel-workspace-helper"
+path = "src/bin/earendel-workspace-helper.rs"
 
 [[bin]]
 name = "earendel-data-bridge"

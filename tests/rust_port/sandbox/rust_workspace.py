@@ -22,6 +22,14 @@ Rust workspace reaches it through its `DataStore` trait, which the helper implem
 back into this proxy.
 
 Helper path: $EARENDEL_SANDBOX_HELPER.
+
+Rust store: with the data crate's `earendel-workspace-helper` as the helper, the store is the
+Rust `earendel_data::DataStore` (default) and migrations run the `earendel-migrate` binary named
+by $EARENDEL_MIGRATE (default: next to the helper; it must be where the migration policy allows
+`process-exec`, e.g. inside the interpreter's home). `data_store()` then returns
+`_RustDataStore` and stages carry `_RustMigration` objects. $EARENDEL_DATA_STORE=python keeps the
+Python store behind the callback. `_execute` and `_migration_policy` exist for the Python tests
+that call them directly (not for tests that patch them: the Rust workspace never calls back).
 """
 import asyncio
 import itertools
@@ -219,6 +227,85 @@ class _Helper:
         raise DataError('unknown_callback')
 
 
+def _store_options():
+    """The `new` request fields that pick the copied-data store and the migration runner."""
+    options = {}
+    if os.environ.get('EARENDEL_DATA_STORE'):
+        options['store'] = os.environ['EARENDEL_DATA_STORE']
+    if os.environ.get('EARENDEL_MIGRATE'):
+        options['migrate'] = os.environ['EARENDEL_MIGRATE']
+    return options
+
+
+class _RustMigration:
+    """`developer_data.Migration` held by the Rust store: the fields, by token."""
+
+    def __init__(self, owner, fields):
+        self._owner = owner
+        self.token = fields['token']
+        self.directory = Path(fields['directory'])
+        self.database = Path(fields['database'])
+        self.sql = Path(fields['sql'])
+        self.data_id = fields['data_id']
+        self.base_version = fields['base_version']
+        self.input_sha256 = fields['input_sha256']
+        self.sql_sha256 = fields['sql_sha256']
+
+    def argv(self, python):
+        return self._owner._data._op('argv', {'token': self.token, 'python': str(python)})
+
+
+class _RustDataStore:
+    """`developer_data.DataStore` API over the Rust store (`{"op": "store"}`). A migration is
+    accepted only when it is the very `_RustMigration` object this workspace handed out
+    (Python: `stage['capability'] is migration`)."""
+
+    def __init__(self, owner):
+        self._owner = owner
+
+    def _op(self, method, args, cancel_event=None):
+        encoded = {key: _encode(value) for key, value in args.items()}
+        if cancel_event is not None:
+            encoded['cancel_event'] = {'$event': self._owner._new_event(cancel_event)}
+        return self._owner._helper.request('store', handle=self._owner._handle, method=method, args=encoded)
+
+    def _token(self, migration):
+        token = getattr(migration, 'token', None)
+        return token if isinstance(token, str) and self._owner._migrations.get(token) is migration else ''
+
+    def _held(self, fields):
+        return self._owner._migrations.setdefault(fields['token'], _RustMigration(self._owner, fields))
+
+    @property
+    def root(self):
+        return self._op('root', {})
+
+    def inspect(self, data_id):
+        return self._op('inspect', {'data_id': data_id})
+
+    def import_selected(self, source, *, closed_confirmed=False, cancel_event=None):
+        return self._op('import_selected', {'source': source, 'closed_confirmed': closed_confirmed}, cancel_event)
+
+    def rollback(self, data_id, *, cancel_event=None):
+        return self._op('rollback', {'data_id': data_id}, cancel_event)
+
+    def prepare_migration(self, data_id, sql, private_dir, *, expected_version, cancel_event=None):
+        return self._held(self._op('prepare_migration', {'data_id': data_id, 'sql': sql, 'private_dir': private_dir,
+                                                         'expected_version': expected_version}, cancel_event))
+
+    def verify_stage(self, migration, execution, *, cancel_event=None):
+        return self._op('verify_stage', {'token': self._token(migration), 'execution': execution}, cancel_event)
+
+    def promote(self, migration, execution, *, cancel_event=None):
+        return self._op('promote', {'token': self._token(migration), 'execution': execution}, cancel_event)
+
+    def recover_promotion(self, migration):
+        return self._op('recover_promotion', {'token': self._token(migration)})
+
+    def discard(self, migration):
+        return self._op('discard', {'token': self._token(migration)})
+
+
 class _Workspaces:
     by_handle = {}
 
@@ -305,7 +392,8 @@ class RustWorkspace:
         self._migrations = {}
         self._stages = {}
         handle = self._helper.request('new', root=_encode(root) if isinstance(root, (str, os.PathLike)) else None,
-                                      python=str(Path(sys.executable).resolve()), support_dir=str(SUPPORT_DIR))
+                                      python=str(Path(sys.executable).resolve()), support_dir=str(SUPPORT_DIR),
+                                      **_store_options())
         self._handle = handle
         _Workspaces.by_handle[handle] = self
         state = self._state()
@@ -545,6 +633,8 @@ class RustWorkspace:
     # ------------------------------------------------------------------ copied data and migrations
     def data_store(self):
         self._call('data_store', {})
+        if self._data is None:  # the Rust store (the Python one is set by the 'new' callback)
+            self._data = _RustDataStore(self)
         return self._data
 
     def import_copied_data(self, source, *, closed_confirmed=False, cancel_event=None):
@@ -560,6 +650,8 @@ class RustWorkspace:
         if 'failed' in answer:
             return answer['failed']
         staged = answer['staged']
+        if staged['migration']['token'] not in self._migrations:  # the Rust store
+            self.data_store()._held(staged['migration'])
         stage = {'ok': True, 'migration': self._migrations[staged['migration']['token']],
                  'execution': staged['execution'], 'proof': staged['proof']}
         self._stages[id(stage)] = (stage, staged['nonce'])
@@ -582,6 +674,21 @@ class RustWorkspace:
 
     def discard_migration(self, stage):
         return self._call('discard_migration', self._stage_ref(stage))
+
+    # ------------------------------------------------------------------ internals Python tests call
+    async def _execute(self, argv, policy, private, timeout, cancel_event=None, **kwargs):
+        if kwargs:
+            raise TypeError('RustWorkspace._execute: unsupported options ' + ', '.join(sorted(kwargs)))
+        return await self._async('_execute', {'argv': list(argv), 'policy': policy, 'private': str(private),
+                                              'timeout': timeout}, cancel_event)
+
+    # developer_sessions reads `.earendel/selected-data.json` through `_parent`: it yields directory
+    # descriptors of the caller's own process, so it runs here (Python's code, path validation by
+    # the Rust `_parts`). The Rust host has the same walk in `earendel_sandbox::fsops`.
+    _parent = developer_workspace.Workspace._parent
+
+    def _migration_policy(self, migration):
+        return self._call('_migration_policy', {'directory': str(migration.directory), 'sql': str(migration.sql)})
 
     # ------------------------------------------------------------------ members sibling modules use
     def _parts(self, relative, internal=False):

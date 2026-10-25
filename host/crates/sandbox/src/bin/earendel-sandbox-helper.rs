@@ -15,6 +15,15 @@
 //! the copied-data store (`developer_data.DataStore`, still Python) is reached, through the
 //! [`DataStore`] trait the Rust workspace defines.
 //!
+//! The Rust store (`earendel-data`): this file is also built, as a module, into the data crate's
+//! `earendel-workspace-helper`, which installs [`main_with_rust_store`]. That binary uses the Rust
+//! store by default; `"store": "python"` in `new` keeps the Python callback above (parity runs),
+//! and `"migrate"` names the `earendel-migrate` runner (default: next to the helper). Then
+//! `{"op": "store", "handle", "method", "args"}` calls the store's own methods (`root`,
+//! `inspect`, `prepare_migration`, `discard`, ... by migration token). Built here, in the sandbox
+//! crate (which cannot depend on the data crate), only the Python store exists.
+//! `_execute` and `_migration_policy` are callable too (the Python tests that call them directly).
+//!
 //! Calls run on their own threads; a workspace is behind a mutex (one owner at a time, like the
 //! job that owns it), its cross-thread state (`StateHandle`, leases, events) is not.
 //!
@@ -28,6 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::sync::{LazyLock, OnceLock};
 
 use earendel_sandbox::exec::Event;
 use earendel_sandbox::leases::LoopbackLease;
@@ -40,14 +50,14 @@ use serde_json::{json, Map, Value};
 // ---------------------------------------------------------------------------------------------
 // Link: output lines and callbacks
 
-struct Link {
-    out: Mutex<std::io::Stdout>,
-    next_callback: AtomicU64,
-    waiting: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
+pub(crate) struct Link {
+    pub(crate) out: Mutex<std::io::Stdout>,
+    pub(crate) next_callback: AtomicU64,
+    pub(crate) waiting: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
 }
 
 impl Link {
-    fn send(&self, value: &Value) {
+    pub(crate) fn send(&self, value: &Value) {
         let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
         let _ = writeln!(out, "{value}");
         let _ = out.flush();
@@ -143,41 +153,80 @@ impl DataStore for CallbackStore {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The Rust store behind the trait (only when built into earendel-workspace-helper)
+
+/// The store's own methods the proxy calls directly (`data_store().inspect(...)`, `.root`).
+pub(crate) trait StoreOps: Send + Sync {
+    fn op(&self, method: &str, args: &Value, cancel: Option<&Event>) -> Result<Value, DataError>;
+}
+
+/// A workspace's store and its direct-call handle.
+pub(crate) type RustStore = (Box<dyn DataStore>, Arc<dyn StoreOps>);
+
+/// `(workspace root, runner path)` → [`RustStore`].
+pub(crate) type RustStoreFactory = fn(&Path, Option<&Path>) -> Result<RustStore, DataError>;
+
+static RUST_STORE: OnceLock<RustStoreFactory> = OnceLock::new();
+static RUST_STORES: LazyLock<Mutex<HashMap<u64, Arc<dyn StoreOps>>>> = LazyLock::new(Mutex::default);
+
+/// The entry point of a binary that links a Rust store.
+#[allow(dead_code, clippy::main_recursion)]
+pub(crate) fn main_with_rust_store(factory: RustStoreFactory) {
+    let _ = RUST_STORE.set(factory);
+    main();
+}
+
+/// The Rust store's factory for `new`, unless the request asks for the Python store.
+fn rust_store(request: &Value, handle: u64) -> Option<earendel_sandbox::staging::DataStoreFactory> {
+    let factory = *RUST_STORE.get()?;
+    if request["store"].as_str() == Some("python") {
+        return None;
+    }
+    let migrate = request["migrate"].as_str().map(PathBuf::from);
+    Some(Box::new(move |root| {
+        let (store, ops) = factory(root, migrate.as_deref())?;
+        RUST_STORES.lock().unwrap_or_else(|e| e.into_inner()).insert(handle, ops);
+        Ok(store)
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
 // Handles
 
-struct Held {
-    workspace: Mutex<Workspace>,
-    state: StateHandle,
-    call: Arc<AtomicU64>,
-    leases: Mutex<HashMap<String, LoopbackLease>>,
+pub(crate) struct Held {
+    /// Shared so host sessions (earendel-preview-helper) can hold the workspace with its lock.
+    pub(crate) workspace: Arc<Mutex<Workspace>>,
+    pub(crate) state: StateHandle,
+    pub(crate) call: Arc<AtomicU64>,
+    pub(crate) leases: Mutex<HashMap<String, LoopbackLease>>,
 }
 
 #[derive(Default)]
-struct Registry {
-    workspaces: Mutex<HashMap<u64, Arc<Held>>>,
-    events: Mutex<HashMap<u64, Event>>,
-    next: AtomicU64,
+pub(crate) struct Registry {
+    pub(crate) workspaces: Mutex<HashMap<u64, Arc<Held>>>,
+    pub(crate) events: Mutex<HashMap<u64, Event>>,
+    pub(crate) next: AtomicU64,
 }
 
 impl Registry {
-    fn id(&self) -> u64 {
+    pub(crate) fn id(&self) -> u64 {
         self.next.fetch_add(1, Ordering::SeqCst) + 1
     }
-    fn held(&self, handle: &Value) -> Result<Arc<Held>, Value> {
+    pub(crate) fn held(&self, handle: &Value) -> Result<Arc<Held>, Value> {
         let handle = handle.as_u64().unwrap_or(0);
         self.workspaces.lock().unwrap_or_else(|e| e.into_inner()).get(&handle).cloned().ok_or_else(|| failure("ValueError", "unknown handle"))
     }
-    fn event(&self, value: &Value) -> Option<Event> {
+    pub(crate) fn event(&self, value: &Value) -> Option<Event> {
         let id = value.get("$event")?.as_u64()?;
         self.events.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned()
     }
 }
 
-fn failure(kind: &str, message: &str) -> Value {
+pub(crate) fn failure(kind: &str, message: &str) -> Value {
     json!({"type": kind, "message": message})
 }
 
-fn error_json(error: &Error) -> Value {
+pub(crate) fn error_json(error: &Error) -> Value {
     match error {
         Error::Workspace(error) => failure("WorkspaceError", error.code()),
         Error::Os(errno) => json!({"type": "OSError", "errno": errno}),
@@ -345,6 +394,20 @@ fn call(registry: &Registry, held: &Held, method: &str, args: &Value) -> Result<
             ws.data_store().map_err(e)?;
             Value::Null
         }
+        "_migration_policy" => {
+            let host = earendel_sandbox::policy::Host { root: ws.root().to_string_lossy().into_owned(), tools: ws.tools.clone(), lease_ports: vec![] };
+            json!(earendel_sandbox::policy::migration_policy(&host, &text("directory"), &text("sql")).map_err(|error| e(error.into()))?)
+        }
+        "_execute" => {
+            let host = earendel_sandbox::policy::Host { root: ws.root().to_string_lossy().into_owned(), tools: ws.tools.clone(), lease_ports: vec![] };
+            let root = earendel_sandbox::fsops::Root::create(ws.root()).map_err(|error| e(error.into()))?;
+            let sandbox = earendel_sandbox::exec::Sandbox { root, host, sdk: ws.sdk.clone(), arm64: cfg!(target_arch = "aarch64") };
+            let Argv::Strings(argv) = argv_arg(&args["argv"]) else { return Err(failure("TypeError", "argv")) };
+            let mut request = earendel_sandbox::exec::Request::new(argv, args["policy"].as_str().unwrap_or("").to_owned(), PathBuf::from(text("private")), number(&args["timeout"]));
+            request.cancel = cancel.cloned().into_iter().collect();
+            let outcome = sandbox.execute(request).map_err(|_| failure("ValueError", "execute"))?;
+            earendel_sandbox::runs::Report::from_outcome(&outcome).to_json()
+        }
         "import_copied_data" => ws.import_copied_data(Path::new(&text("source")), args["closed_confirmed"].as_bool().unwrap_or(false), cancel).map_err(e)?,
         "rollback_copied_data" => ws.rollback_copied_data(&text("data_id"), cancel).map_err(e)?,
         "stage_migration" => {
@@ -473,7 +536,7 @@ fn set(held: &Held, field: &str, value: &Value) -> Result<Value, Value> {
     Ok(Value::Null)
 }
 
-fn handle(registry: &Arc<Registry>, link: &Arc<Link>, request: Value) {
+pub(crate) fn handle(registry: &Arc<Registry>, link: &Arc<Link>, request: Value) {
     let id = request["id"].as_u64().unwrap_or(0);
     let answer = move |result: Result<Value, Value>| match result {
         Ok(value) => json!({"id": id, "ok": value}),
@@ -495,7 +558,10 @@ fn handle(registry: &Arc<Registry>, link: &Arc<Link>, request: Value) {
                     store.ask("new", json!({}))?;
                     Ok(Box::new(store) as Box<dyn DataStore>)
                 }));
-                let held = Held { state: ws.state(), workspace: Mutex::new(ws), call, leases: Mutex::new(HashMap::new()) };
+                if let Some(factory) = rust_store(&request, handle) {
+                    ws.set_data_store_factory(factory);
+                }
+                let held = Held { state: ws.state(), workspace: Arc::new(Mutex::new(ws)), call, leases: Mutex::new(HashMap::new()) };
                 registry.workspaces.lock().unwrap_or_else(|e| e.into_inner()).insert(handle, Arc::new(held));
                 json!(handle)
             });
@@ -589,7 +655,24 @@ fn handle(registry: &Arc<Registry>, link: &Arc<Link>, request: Value) {
             let valid = earendel_sandbox::workspace::validate_seal_receipt(&payload, request["root"].as_str().unwrap_or("")).is_some();
             link.send(&answer(Ok(json!(valid))));
         }
+        "store" => {
+            let registry = registry.clone();
+            let link = link.clone();
+            std::thread::spawn(move || {
+                let ops = RUST_STORES.lock().unwrap_or_else(|e| e.into_inner()).get(&request["handle"].as_u64().unwrap_or(0)).cloned();
+                let result = match ops {
+                    Some(ops) => {
+                        let args = &request["args"];
+                        let cancel = registry.event(&args["cancel_event"]);
+                        ops.op(request["method"].as_str().unwrap_or(""), args, cancel.as_ref()).map_err(|DataError(code)| failure("DataError", &code))
+                    }
+                    None => Err(failure("ValueError", "no Rust store for this handle")),
+                };
+                link.send(&answer(result));
+            });
+        }
         "drop" => {
+            RUST_STORES.lock().unwrap_or_else(|e| e.into_inner()).remove(&request["handle"].as_u64().unwrap_or(0));
             registry.workspaces.lock().unwrap_or_else(|e| e.into_inner()).remove(&request["handle"].as_u64().unwrap_or(0));
             link.send(&answer(Ok(Value::Null)));
         }

@@ -32,6 +32,7 @@ pub mod pypath;
 pub mod runner;
 pub mod sqlite_build;
 pub mod store;
+pub mod workspace_store;
 
 #[cfg(test)]
 mod tests;
@@ -40,6 +41,7 @@ pub use inspect::inspect_database;
 pub use pyjson::Val;
 pub use runner::{run, sqlite_diagnostic};
 pub use store::{run_stage_for_test, DataStore, Migration};
+pub use workspace_store::WorkspaceStore;
 
 pub const MAX_DB_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_SQL_BYTES: u64 = 128 * 1024;
