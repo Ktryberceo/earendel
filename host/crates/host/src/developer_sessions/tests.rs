@@ -1,0 +1,293 @@
+//! Rust tests for the Python tests that patch internals the bridge cannot reach
+//! (`patch.object(Workspace, 'import_copied_data' | '_atomic', ...)`), with the same names, plus
+//! the controller paths they rely on.
+
+use super::*;
+use earendel_data::pyjson::Val;
+use std::cell::RefCell;
+use std::sync::Arc;
+
+const WINDOW: &str = "11111111-1111-4111-8111-111111111111";
+const OTHER_WINDOW: &str = "22222222-2222-4222-8222-222222222222";
+const SQL: &str = "ALTER TABLE contacts ADD COLUMN canonical_email TEXT; UPDATE contacts SET canonical_email=lower(trim(email));";
+
+struct Fixture {
+    base: PathBuf,
+    controller: ProjectSessions,
+    project_id: Value,
+    database: PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+fn s(v: &str) -> Value {
+    Value::String(v.into())
+}
+
+fn create_database(path: &Path, version: i64) {
+    let script = format!(
+        "PRAGMA user_version={version}; CREATE TABLE contacts(id INTEGER PRIMARY KEY,name TEXT,email TEXT); \
+         INSERT INTO contacts VALUES(1,'Synthetic Ada',' ADA@example.invalid ');"
+    );
+    let status = std::process::Command::new("/usr/bin/sqlite3").arg(path).arg(script).status().expect("sqlite3");
+    assert!(status.success());
+}
+
+fn fixture() -> Fixture {
+    let base = std::env::temp_dir().join(format!("earendel-sessions-test-{}", crate::resident_model::io::uuid4_hex()));
+    std::fs::create_dir_all(&base).unwrap();
+    let base = base.canonicalize().unwrap();
+    let original = base.join("original-project");
+    std::fs::create_dir(&original).unwrap();
+    std::fs::write(original.join("index.html"), "<title>Selected project</title>").unwrap();
+    std::fs::write(original.join("app.mjs"), "export const original = true;").unwrap();
+    let database = base.join("closed.sqlite");
+    create_database(&database, 1);
+    let host = HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host, PathBuf::from("earendel-migrate"));
+    controller.prepare().unwrap();
+    let project = controller.import_selected(&s("account"), &s(WINDOW), &s(&original.to_string_lossy())).unwrap();
+    let project_id = project["project_id"].clone();
+    Fixture { base, controller, project_id, database }
+}
+
+/// Records every `stop` by resource id.
+#[derive(Default)]
+struct Recorder {
+    stops: Mutex<Vec<Value>>,
+}
+
+impl Resources for Recorder {
+    fn open(&self, _: &Path) -> Res<ResourceId> {
+        Ok(s("workspace"))
+    }
+    fn new_api(&self, _: &ResourceId) -> Res<ResourceId> {
+        Ok(s("api"))
+    }
+    fn start_api(&self, _: &ResourceId) -> Res<ResourceId> {
+        Ok(s("lease"))
+    }
+    fn new_preview(&self, _: &ResourceId, _: Option<&ResourceId>) -> Res<ResourceId> {
+        Ok(s("preview"))
+    }
+    fn start_preview(&self, _: &ResourceId) -> Res<Map<String, Value>> {
+        Ok(Map::new())
+    }
+    fn stop(&self, resource: &ResourceId) -> Res<()> {
+        self.stops.lock().unwrap().push(resource.clone());
+        Ok(())
+    }
+}
+
+impl Recorder {
+    fn count(&self, id: &str) -> usize {
+        self.stops.lock().unwrap().iter().filter(|v| v.as_str() == Some(id)).count()
+    }
+}
+
+fn selected(f: &Fixture, resources: &dyn Resources, path: &Path) -> Res<Value> {
+    f.controller
+        .import_selected_data(resources, &s("account"), &s(WINDOW), &f.project_id, &s(&path.to_string_lossy()), &Value::Bool(true))
+        .map(|v| v["selected_data"].clone())
+}
+
+fn binding(f: &Fixture) -> Option<Value> {
+    f.controller.migration_binding(&s("account"), &f.project_id).unwrap()
+}
+
+fn workspace_root(f: &Fixture) -> PathBuf {
+    let (workspace, _) = f.controller.project(&s("account"), &f.project_id).unwrap();
+    workspace.root().to_path_buf()
+}
+
+fn promote(f: &Fixture, binding: &Value) {
+    let root = workspace_root(f);
+    let store = earendel_data::DataStore::new(&root).unwrap();
+    let private = f.base.join("owned-stage");
+    let _ = std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&private);
+    let version = binding["current"]["user_version"].as_i64().unwrap();
+    let migration = store.prepare_migration(binding["data_id"].as_str().unwrap(), Some(SQL), &private, version, None).unwrap();
+    let actual = earendel_data::run_stage_for_test(&migration, None, 30.0);
+    assert!(actual.get("ok").is_some_and(Val::truthy));
+    let execution = Val::dict(vec![
+        ("ok", actual.get("ok").unwrap().clone()),
+        ("exit_code", Val::int(0)),
+        ("cancelled", Val::Bool(false)),
+        ("timed_out", Val::Bool(false)),
+        ("stdout", Val::str(earendel_data::pyjson::dumps(&actual, false))),
+        ("stderr", Val::str("")),
+    ]);
+    store.promote(&migration, &execution, None).unwrap();
+}
+
+#[test]
+fn test_stops_only_project_owned_resources_before_import_and_rollback() {
+    let f = fixture();
+    let resources = Arc::new(Recorder::default());
+    let root = workspace_root(&f).to_string_lossy().into_owned();
+    let owned = |name: &str| Owned { root: root.clone(), preview: Some(s(&format!("{name}-preview"))), api: Some(s(&format!("{name}-api"))) };
+    let other = Owned {
+        root: f.base.join("other-project").to_string_lossy().into_owned(),
+        preview: Some(s("other-preview")),
+        api: Some(s("other-api")),
+    };
+    {
+        let mut state = f.controller.lock();
+        state.set(("account".into(), WINDOW.into()), owned("selected"));
+        state.set(("account".into(), OTHER_WINDOW.into()), other);
+    }
+    // `after_stop`: the project's own resources are stopped before the copy, the others never.
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    {
+        let seen = seen.clone();
+        let recorder = resources.clone();
+        f.controller.hooks.lock().unwrap().before_import = Some(Box::new(move || {
+            seen.lock().unwrap().push((
+                recorder.count("selected-preview"),
+                recorder.count("selected-api"),
+                recorder.count("other-preview"),
+                recorder.count("other-api"),
+            ));
+        }));
+    }
+    let first = selected(&f, &*resources, &f.database).unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![(1, 1, 0, 0)]);
+    promote(&f, &first);
+    f.controller.lock().set(("account".into(), WINDOW.into()), owned("selected"));
+    f.controller.rollback_selected_data(&*resources, &s("account"), &s(WINDOW), &f.project_id).unwrap();
+    assert_eq!(resources.count("selected-preview"), 2);
+    assert_eq!(resources.count("selected-api"), 2);
+    assert_eq!(resources.count("other-preview"), 0);
+    assert_eq!(resources.count("other-api"), 0);
+    let state = f.controller.lock();
+    assert_eq!(state.previews.len(), 1);
+    assert_eq!(state.previews[0].0 .1, OTHER_WINDOW);
+}
+
+#[test]
+fn test_failed_import_and_reference_publication_preserve_selection_first_retry() {
+    let f = fixture();
+    let first = selected(&f, &NoResources, &f.database).unwrap();
+    let broken = f.base.join("broken.sqlite");
+    std::fs::write(&broken, b"not a database").unwrap();
+    let error = selected(&f, &NoResources, &broken).unwrap_err();
+    assert!(error.is("DataError"), "{error:?}");
+    assert_eq!(binding(&f), Some(first.clone()));
+    // `patch.object(Workspace, '_atomic', side_effect=OSError('injected disk failure'))`
+    f.controller.hooks.lock().unwrap().atomic_fails = true;
+    let error = selected(&f, &NoResources, &f.database).unwrap_err();
+    assert!(error.is("OSError"), "{error:?}");
+    f.controller.hooks.lock().unwrap().atomic_fails = false;
+    assert_eq!(binding(&f), Some(first.clone()));
+    let data = workspace_root(&f).join(".earendel/data");
+    let directories: Vec<PathBuf> = std::fs::read_dir(&data).unwrap().map(|e| e.unwrap().path()).collect();
+    let retry = selected(&f, &NoResources, &f.database).unwrap();
+    assert_ne!(retry["data_id"], first["data_id"]);
+    assert_eq!(binding(&f), Some(retry));
+    assert!(directories.iter().all(|path| path.exists()));
+}
+
+#[test]
+fn native_authority_rejects_account_window_and_key_mismatch() {
+    let f = fixture();
+    let key = Value::String(std::fs::read_to_string(&f.controller.key_path).unwrap());
+    f.controller.authorize(&s("account"), &s(WINDOW), &key).unwrap();
+    for (user, window, k) in [
+        (s("account"), s(WINDOW), s("")),
+        (s("account"), s(WINDOW), s(&"0".repeat(64))),
+        (s("account"), s("other-window"), key.clone()),
+        (s(""), s(WINDOW), key.clone()),
+        (Value::Null, s(WINDOW), key.clone()),
+        (s(&"u".repeat(129)), s(WINDOW), key.clone()),
+    ] {
+        let error = f.controller.authorize(&user, &window, &k).unwrap_err();
+        assert_eq!(error.message, "native_selection_required");
+    }
+    std::fs::set_permissions(&f.controller.key_path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let again = ProjectSessions::new(&f.controller.base, &f.controller.key_path, f.controller.host.clone(), PathBuf::new());
+    assert_eq!(again.prepare().unwrap_err().message, "unsafe_native_access");
+}
+
+#[test]
+fn start_failure_retains_cleanup_authority_until_stop_succeeds() {
+    struct Failing {
+        stops: RefCell<usize>,
+    }
+    impl Resources for Failing {
+        fn open(&self, _: &Path) -> Res<ResourceId> {
+            Ok(s("ws"))
+        }
+        fn new_api(&self, _: &ResourceId) -> Res<ResourceId> {
+            Ok(s("api"))
+        }
+        fn start_api(&self, _: &ResourceId) -> Res<ResourceId> {
+            Ok(s("lease"))
+        }
+        fn new_preview(&self, _: &ResourceId, _: Option<&ResourceId>) -> Res<ResourceId> {
+            Ok(s("preview"))
+        }
+        fn start_preview(&self, _: &ResourceId) -> Res<Map<String, Value>> {
+            Err(SessError::new("PreviewError", "preview_index_missing"))
+        }
+        fn stop(&self, _: &ResourceId) -> Res<()> {
+            *self.stops.borrow_mut() += 1;
+            if *self.stops.borrow() == 1 {
+                return Err(SessError::new("PreviewError", "preview_stop_pending"));
+            }
+            Ok(())
+        }
+    }
+    let f = fixture();
+    let failing = Failing { stops: RefCell::new(0) };
+    let error = f.controller.start_preview(&failing, &s("account"), &s(WINDOW), &f.project_id).unwrap_err();
+    // The cleanup error replaces the start error, and the entry stays for an explicit Stop.
+    assert_eq!(error.message, "preview_stop_pending");
+    assert_eq!(f.controller.lock().previews.len(), 1);
+    f.controller.stop_window(&failing, &s(WINDOW), Some(&s("account"))).unwrap();
+    assert!(f.controller.lock().previews.is_empty());
+}
+
+#[test]
+fn paths_follow_pure_posix_path() {
+    for (text, expected) in [("", "."), ("a//b/", "a/b"), ("//x", "//x"), ("///x", "/x"), ("/a/./b/../c", "/a/b/../c"), (".", ".")] {
+        assert_eq!(paths::normalize(text), expected, "{text:?}");
+    }
+    assert_eq!(paths::name("/"), "");
+    assert_eq!(paths::name("/a/.."), "..");
+}
+
+/// test_real_preview_revoked_before_edit_and_first_preview_recovery on the Rust preview port.
+#[test]
+fn real_preview_on_native_resources_is_revoked_by_project_stop() {
+    use std::io::{Read, Write};
+    let f = fixture();
+    let native = NativeResources::new(f.controller.host.clone(), PathBuf::from("earendel-migrate"));
+    let first = f.controller.start_preview(&native, &s("account"), &s(WINDOW), &f.project_id).unwrap();
+    assert_eq!(first["api_connected"], Value::Bool(false));
+    let url = first["url"].as_str().unwrap().to_string();
+    let address = url.trim_start_matches("http://").trim_end_matches('/').to_string();
+    let get = || -> std::io::Result<String> {
+        let mut stream = std::net::TcpStream::connect(&address)?;
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+        stream.write_all(format!("GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes())?;
+        let mut out = String::new();
+        stream.read_to_string(&mut out)?;
+        Ok(out)
+    };
+    let body = get().unwrap();
+    assert!(body.contains("<title>Selected project</title>"), "{body}");
+    let root = workspace_root(&f);
+    f.controller.stop_project(&native, &root.to_string_lossy()).unwrap();
+    assert!(f.controller.lock().previews.is_empty());
+    assert!(get().is_err() || get().unwrap().is_empty());
+    let (mut workspace, _) = f.controller.project(&s("account"), &f.project_id).unwrap();
+    workspace.write_file("index.html", "<html><title>Edited copy</title></html>").unwrap();
+    let next = f.controller.start_preview(&native, &s("account"), &s(WINDOW), &f.project_id).unwrap();
+    assert_ne!(first["source_fingerprint"], next["source_fingerprint"]);
+    f.controller.stop_window(&native, &s(WINDOW), Some(&s("account"))).unwrap();
+    assert!(f.controller.lock().previews.is_empty());
+}

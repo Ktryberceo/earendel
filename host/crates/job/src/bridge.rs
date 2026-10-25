@@ -12,6 +12,7 @@ pub fn call(module: &str, function: &str, p: &Value, state: &Value) -> Option<Re
         "developer_review_v2" => Some(crate::developer_review_v2::bridge(function, p, state)),
         "developer_brief" => Some(crate::developer_brief::bridge(function, p, state)),
         "developer_acceptance" => Some(crate::developer_acceptance::bridge(function, p, state)),
+        "developer_agents" => Some(crate::developer_agents::bridge::bridge(function, p, state)),
         _ => None,
     }
 }
@@ -20,6 +21,7 @@ pub fn call(module: &str, function: &str, p: &Value, state: &Value) -> Option<Re
 pub fn register() {
     earendel_core::objects::register_builtin();
     crate::jobs_bridge::register();
+    crate::developer_agents::bridge::register();
 }
 
 /// Run an async entry point to completion on a fresh current-thread runtime.

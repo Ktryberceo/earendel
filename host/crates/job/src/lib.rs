@@ -6,6 +6,7 @@
 
 pub mod bridge;
 pub mod developer_acceptance;
+pub mod developer_agents;
 pub mod developer_brief;
 pub mod developer_job;
 pub mod developer_jobs;
