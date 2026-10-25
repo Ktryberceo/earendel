@@ -388,6 +388,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   note was faster on corrections (11 s) but made Light deliberate past the cap on "how do I
   launch it" (28–31 s, truncated); the neutral wording does not. Still open: the chat fallback
   itself timed out (77 s) because Light's load had evicted Heavy (7 GB system memory free).
+- **2026-10-25 — The acceptance step refused correct programs until they ran out of turns.** The
+  brief-language bench (4 Italian quick tasks × Italian/English brief, Heavy) failed 8/8 at the
+  80-turn limit, 6 of them with code the hidden verifier passed. Every run's finish was refused by
+  acceptance-by-execution, never by the program: an example naming a data file ran with the data on
+  stdin and no file (k-means, 20 refusals); the usage name "app" or "wordfreq" was taken as the
+  command (command_not_allowed, 42 refusals); a folder became the placeholder `<cartella>`; binary
+  input became hex text. Now the named file is written under build/ with the data, a lone usage
+  name is the built program, an example the host cannot run or that holds a placeholder is
+  information only, and the spec leaves out folder and binary examples. The language comparison
+  told nothing (both arms hit the same wall); it is rerun on the fixed host.
+  The rerun showed two more: Arc's own `points.csv` in the project stood in for the example's data
+  (now the example's data always wins), and a literal example cannot judge a random algorithm
+  (cluster numbers 1,1,0,0 for 0,0,1,1; the verifier, comparing groupings, passed it). Acceptance
+  now refuses at most three finishes per job, like the review, then delivery carries its concern.
+  Principle: no single host gate may spend the whole turn budget.
 - **2026-10-25 — The router does not need English.** Held-out set h1 translated to English
   (`bench/routing/heldout-h1-en.json`): Light 52/52 in Italian and 52/52 in English, same median time
   (7.2 s). The brief is a different question: on one real request the Italian brief invented a rule

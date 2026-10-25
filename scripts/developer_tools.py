@@ -39,6 +39,9 @@ ACTOR_THINK = True
 ACTOR_OUTPUT_TOKENS = 16384
 ACTOR_NUM_CTX = 65536
 REVIEW_BLOCKS_PER_JOB = 2  # then deliver with the concerns written in the message
+# Acceptance by execution likewise: a stated example can be unreliable (cluster numbers in another order,
+# a file the spec could not describe) and once took all 80 turns of a correct program (2026-10-25 bench).
+ACCEPTANCE_BLOCKS_PER_JOB = 3
 ACTOR_THINK_BUDGET_BYTES = 16 * 1024  # ~4k tokens; p99 of real turns is 14 KB, runaways went to 60 KB (M1.15)
 KEEP_ALIVE = '30m'  # the model and its prompt cache outlive a person trying the program (M1.15)
 STREAM_LIMIT_BYTES = 48 * 1024 * 1024
@@ -1464,6 +1467,14 @@ class ToolLoopJob(DeveloperJob):
                              'oracle': report['oracle'], 'example_failures': report['examples'],
                              'disagreements': report['disagreements'], 'waived': waived,
                              'unvalidated_disagreements': report.get('unvalidated', [])})
+        if failures:
+            self._acceptance_blocks = getattr(self, '_acceptance_blocks', 0) + 1
+            if self._acceptance_blocks > ACCEPTANCE_BLOCKS_PER_JOB:
+                concern = 'Prova sugli esempi della richiesta non superata: ' + '; '.join(failures)[:900]
+                self.review_concerns = concern
+                self.history.append({'step': turn, 'phase': 'acceptance_overridden',
+                                     'blocks': self._acceptance_blocks, 'concern': concern[:500]})
+                return []
         return failures
 
     async def finish(self, summary, turn):
