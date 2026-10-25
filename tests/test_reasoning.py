@@ -96,11 +96,62 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(decided["accept"])
 
     def test_expired_analysis_is_declared(self):
-        turn = {"kind": "analysis", "verified": "", "deadline": time.monotonic() - 1}
+        # What streamed stays visible, but it is declared incomplete, never accepted.
+        turn = {"kind": "analysis", "verified": "", "deadline": time.monotonic() - 1,
+                "started_at": time.monotonic() - 130}
         decided = resolution(turn, "bozza", False, time.monotonic())
         self.assertEqual(decided["outcome"], "scaduta")
-        self.assertEqual(decided["text"], EXPIRED)
+        self.assertTrue(decided["text"].startswith("bozza"))
+        self.assertIn("Risposta incompleta", decided["text"])
+        self.assertIn("130 s", decided["text"])
         self.assertFalse(decided["accept"])
+
+    def test_expired_turn_without_a_streamed_answer_shows_nothing_partial(self):
+        for kind in ("tool", "analysis"):
+            with self.subTest(kind=kind):
+                turn = {"kind": kind, "verified": "", "deadline": time.monotonic() - 1}
+                decided = resolution(turn, "" if kind == "analysis" else "bozza", False, time.monotonic())
+                self.assertEqual(decided["text"], EXPIRED)
+                self.assertFalse(decided["accept"])
+
+    def test_reasoning_without_an_answer_says_so(self):
+        # 2026-10-24 17:01: Heavy reasoned 7,458 tokens for 120 s and never wrote visible text.
+        turn = {"kind": "analysis", "verified": "", "deadline": time.monotonic() - 1,
+                "started_at": time.monotonic() - 121, "thought_seen": True}
+        decided = resolution(turn, "", False, time.monotonic())
+        self.assertEqual(decided["outcome"], "scaduta")
+        self.assertIn("ragionando", decided["text"])
+        self.assertIn("121 s", decided["text"])
+        self.assertFalse(decided["accept"])
+
+    def test_partial_inside_a_code_block_closes_it_before_the_notice(self):
+        turn = {"kind": "analysis", "deadline": time.monotonic() - 1, "started_at": time.monotonic() - 50,
+                "shown": "Ecco:\n\n```python\nprint(1)\n"}
+        text = resolution(turn, "Ecco: ```python print(1)", False, time.monotonic())["text"]
+        self.assertTrue(text.startswith("Ecco:\n\n```python\nprint(1)\n```"))
+        self.assertEqual(text.count("```") % 2, 0)
+        self.assertTrue(text.rstrip().endswith("non è completo."))
+
+    def test_a_growing_answer_gets_its_limit_again_up_to_the_ceiling(self):
+        now = 1000.0
+        turn = {"kind": "extraction", "started_at": now - 40, "deadline": now + 5, "limit_s": 45}
+        reasoning.extend(turn, "Il codice è", now)
+        self.assertEqual(turn["deadline"], now + reasoning.LIMIT_S["extraction"])
+        reasoning.extend(turn, "Il codice è", now + 30)
+        self.assertEqual(turn["deadline"], now + reasoning.LIMIT_S["extraction"])  # no growth, no time
+        reasoning.extend(turn, "Il codice è A-17", now + 2000)
+        self.assertEqual(turn["deadline"], turn["started_at"] + reasoning.CEILING_S)
+        self.assertEqual(turn["limit_s"], reasoning.CEILING_S)
+        # The ceiling is a long answer at the slowest measured chat speed, inside the recall budget.
+        self.assertEqual(reasoning.CEILING_S, reasoning.ANSWER_TOKENS / reasoning.SLOWEST_TOKENS_PER_S)
+        self.assertLess(reasoning.CEILING_S, loop.RECALL_BUDGET)
+        for kind in ("tool", "calculation", "developer"):
+            other = {"kind": kind, "started_at": now, "deadline": now + 1}
+            reasoning.extend(other, "testo", now)
+            self.assertEqual(other["deadline"], now + 1)
+        filed = {"kind": "extraction", "file_contract": {"name": "a.txt"}, "started_at": now, "deadline": now + 1}
+        reasoning.extend(filed, "testo", now)
+        self.assertEqual(filed["deadline"], now + 1)
 
     def test_filter_bundle_chooses_without_a_sibling_import(self):
         source = pin_chat_models.budget_source()
@@ -215,6 +266,74 @@ class OutcomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(turn["notice"], EXPIRED)
         self.assertEqual(self.saved(), EXPIRED)
         self.assertTrue(any(path.endswith("/stop") for _method, path, _body in self.calls))
+
+    def chat_turn(self, kind, limit):
+        now = time.monotonic()
+        return {"cancelled": False, "provider_tasks": set(), "pending_forward": False,
+                "chat_id": "chat", "message_id": "asst", "auth": {"authorization": "Bearer test"},
+                "kind": kind, "verified": "", "deadline": now + limit, "started_at": now,
+                "limit_s": limit, "phase": "attesa", "outcome": "", "notice": "", "settled": False,
+                "stopped_event": asyncio.Event(), "window_id": ""}
+
+    async def streamed(self, frames):
+        """Open WebUI's saved reply as the poller sees it, one frame per fetch; the last repeats."""
+        state = {"fetch": 0}
+        async def exchange(method, path, headers, body, timeout=20):
+            self.calls.append((method, path, body))
+            if method == "GET" and "/api/v1/chats/" in path:
+                content, done = frames[min(state["fetch"], len(frames) - 1)]
+                state["fetch"] += 1
+                return 200, {}, json.dumps(self.chat(content, done)).encode()
+            if str(path).endswith("/event"):
+                return 200, {}, b'true'
+            return 200, {}, b'{"status": true}'
+        loop.exchange = exchange
+
+    def fast_polls(self):
+        from unittest.mock import patch
+        stack = __import__("contextlib").ExitStack()
+        stack.enter_context(patch.object(loop, "POLL_FIRST", 0.02))
+        stack.enter_context(patch.object(loop, "POLL_MAX", 0.02))
+        stack.enter_context(patch.dict(reasoning.LIMIT_S, {"extraction": 0.3, "analysis": 0.3}))
+        self.addCleanup(stack.close)
+
+    async def test_an_answer_still_streaming_is_not_cut_at_the_first_limit(self):
+        # 2026-10-24 16:02 (db97388294c1): text streamed from 51 s and was replaced at 77 s.
+        self.fast_polls()
+        words = ["Il", "Il codice", "Il codice riportato", "Il codice riportato nel", "Il codice riportato nel documento",
+                 "Il codice riportato nel documento è", "Il codice riportato nel documento è A-17",
+                 "Il codice riportato nel documento è A-17, nella", "Il codice riportato nel documento è A-17, nella prima"]
+        frames = [(text, False) for text in words for _ in range(3)] + [(words[-1] + " pagina.", True)]
+        await self.streamed(frames)
+        turn = self.chat_turn("extraction", 0.3)
+        started = time.monotonic()
+        await loop.recall({"id": "asst"}, {"authorization": "Bearer test"}, "chat", "asst", "qwen3.6:35b-coding", turn)
+        self.assertGreater(time.monotonic() - started, 0.3)
+        self.assertEqual(turn["outcome"], "risposta")
+        self.assertNotIn(EXPIRED, self.saved() or "")
+
+    async def test_a_stalled_answer_is_shown_as_it_was_and_declared_incomplete(self):
+        self.fast_polls()
+        await self.streamed([("Ecco lo script:\n\n```python\nimport csv\n", False)])
+        turn = self.chat_turn("analysis", 0.3)
+        await loop.recall({"id": "asst"}, {"authorization": "Bearer test"}, "chat", "asst", "qwen3.6:35b-coding", turn)
+        self.assertEqual(turn["outcome"], "scaduta")
+        saved = self.saved()
+        self.assertTrue(saved.startswith("Ecco lo script:\n\n```python\nimport csv\n```"))
+        self.assertIn("Risposta incompleta", saved)
+        self.assertTrue(any(path.endswith("/stop") for _method, path, _body in self.calls))
+        self.assertNotIn("Ecco lo script", turn["notice"])
+
+    async def test_reasoning_that_never_answers_expires_with_what_happened(self):
+        # 2026-10-24 17:01 (a4d767af4bec): thinking only, from 34 s to the 120 s limit.
+        self.fast_polls()
+        await self.streamed([('<details type="reasoning" done="false">\n<summary>Thinking…</summary>\n'
+                              '&gt; Devo scrivere il programma...\n</details>', False)])
+        turn = self.chat_turn("analysis", 0.3)
+        await loop.recall({"id": "asst"}, {"authorization": "Bearer test"}, "chat", "asst", "qwen3.6:35b-coding", turn)
+        self.assertEqual(turn["outcome"], "scaduta")
+        self.assertIn("ragionando", self.saved())
+        self.assertNotIn("Devo scrivere", self.saved())
 
     async def test_cancel_stops_the_wait(self):
         started = time.monotonic()
