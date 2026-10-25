@@ -15,6 +15,7 @@ pub mod developer_review_v2;
 pub mod jobs_bridge;
 pub mod jobs_host;
 pub mod jobs_py;
+pub mod job_runner;
 pub mod ollama;
 pub mod plan_context;
 pub mod plan_engine;

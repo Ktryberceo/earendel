@@ -1,0 +1,58 @@
+# Bench parity: Python host vs Rust host
+
+The S3 exit criterion: Arc Bench on the Rust job scores no lower than on the Python job, same
+tasks, same models, same hidden verifiers. Two result files, one line per run, same schema as
+`bench/results.jsonl` (see `bench/README.md`):
+
+| File | Written by | What it is |
+|---|---|---|
+| `python-baseline.jsonl` | `tests/rust_port/recorder/record.py` | The committed Python host (bench/run.py's own `run_job`), every model call recorded for replay. Evidence and recordings in `output/rust-migration/` |
+| `rust-results.jsonl` | `tests/rust_port/bench/run_rust.py` | The same bench/run.py, with the developer job run by `earendel-job-runner` (Rust Workspace, data store, tool loop, brief, acceptance, review v2, Ollama transport). Each line has `"host": "rust"`. Evidence in `output/rust-migration/bench-rust/` of the primary checkout |
+
+Both wrappers run `bench/run.py`'s `main` unchanged, so its refusals hold: no concurrent inference
+run, one bench at a time (lock on `output/bench/`), committed code only (`--allow-dirty` records
+`<sha>-dirty`). `run_rust.py` also refuses uncommitted `host/` or `tests/rust_port/bench/` and
+builds the runner (`cargo build --release`, `host/target/`) before the first task. Chat-kind
+tasks are skipped by the Rust wrapper (they are the chat path, not a developer job).
+
+Never write these runs to `bench/results.jsonl`: that file is main's measurement of the Python app.
+
+## The runner
+
+`host/crates/job/src/bin/earendel-job-runner.rs` reads one JSON spec on stdin (request, task route
+fields, model, loop, project, python, scripts dir, endpoint, flags) and writes JSON lines
+(`log`, `notify`, `progress`, then `result` / `harness_error` / `exception`). The logic is in
+`host/crates/job/src/job_runner.rs`. Ported there from `developer_runtime` (not ported yet) and
+`bench/run.py`: `routed_body` + `developer_request` (Rust `developer_intent`), `job_class_for` /
+`developer_job_class`, `review_model` (Heavy when `/api/tags` lists it), the admission and
+prerequisite check, `HEAVY_MODEL` and `REQUIRED_TOOLS`. The endpoint comes from `OLLAMA_URL`
+(default `http://127.0.0.1:11434`), loopback only. Not supported: migration and read-only
+verification contracts (the plan engine's copied-data path), attached files (bench passes none).
+
+## Parity without the GPU
+
+`tests/rust_port/bench/compare.py` runs bench tasks on both hosts against a scripted fake Ollama
+(`fake_ollama.py`: the task's reference solution written by the "actor", deterministic brief,
+acceptance and review answers) and compares every `/api/chat` request byte for byte, every
+workspace call with its result, `job.json`, `history.json`, `transcript.json` (timing fields
+out), the project files and the verifier verdict. Both processes refuse 127.0.0.1:11434.
+
+    python3 -B tests/rust_port/bench/compare.py --scratch <dir> --binary host/target/release/earendel-job-runner
+
+## Real runs (the lead, in a GPU gap)
+
+Check first: `pgrep -fl "bench/run.py|developer_evaluation|review_evaluation"` empty and
+`curl -s localhost:11434/api/ps` idle. Quick tier is 15 tasks; per task the tool loop has a
+60-minute deadline. From `bench/results.jsonl` (tool loop, all tasks): Heavy
+`qwen3.6:35b-coding` median 34 min, p90 47, max 60 per task (≈ 8-12 h per host for the quick
+tier); Medium `qwen3.8:27b-q4_K_M` median 26 min, p90 32 (≈ 6-8 h per host).
+
+    # Heavy: Python baseline, then Rust
+    /opt/homebrew/bin/python3 tests/rust_port/recorder/record.py --task quick --model qwen3.6:35b-coding --loop tool
+    /opt/homebrew/bin/python3 tests/rust_port/bench/run_rust.py --task quick --model qwen3.6:35b-coding --loop tool --offline
+    # Medium: the same two
+    /opt/homebrew/bin/python3 tests/rust_port/recorder/record.py --task quick --model qwen3.8:27b-q4_K_M --loop tool
+    /opt/homebrew/bin/python3 tests/rust_port/bench/run_rust.py --task quick --model qwen3.8:27b-q4_K_M --loop tool --offline
+
+Use the Medium tag `/api/tags` lists. Compare per task and model: outcome counts, verifier
+verdicts, rounds and minutes between the two files.

@@ -11,6 +11,8 @@ publish.workspace = true
 earendel-core = { path = "../core" }
 pycompat = { path = "../pycompat" }
 earendel-sandbox = { path = "../sandbox" }
+# earendel-job-runner: the Rust copied-data store behind the Rust Workspace (job_runner.rs).
+earendel-data = { path = "../data" }
 serde_json.workspace = true
 libc.workspace = true
 tokio = { version = "=1.54.1", features = ["rt", "time", "net", "io-util", "sync", "macros"] }
