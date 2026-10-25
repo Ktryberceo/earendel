@@ -11,6 +11,5 @@ rustix.workspace = true
 socket2.workspace = true
 libc.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
 sha2.workspace = true
+pycompat = { path = "../pycompat" }

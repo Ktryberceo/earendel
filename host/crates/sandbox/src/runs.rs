@@ -1,0 +1,743 @@
+//! Runs: `check_identity`, `_commands`, `_input`, `_probe` with its cache, `run`, `command_argv`,
+//! `run_command`, `run_shell` and `admission`.
+//!
+//! Every child goes through [`Sandbox::execute`] (`ffi::spawn`). Python's coroutines become
+//! blocking calls: where Python awaited `_probe`/`_execute`, these block the calling thread.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use serde_json::{json, Value};
+
+use crate::exec::{uuid4_hex, Event, ExecError, Outcome, Request, Sweep};
+use crate::paths::parts;
+use crate::policy::{self, Options, Writes};
+use crate::ports::TestPorts;
+use crate::probe;
+use crate::sweep::py_realpath;
+use crate::workspace::{
+    digest, Error, Prerequisites, Result, Row, Workspace, CHILD_PROFILES, COMMAND_TOOLS, LOOPBACK_PROFILES, MAX_COMMAND_ARGS,
+    MAX_COMMAND_ARG_CHARS, MAX_SHELL_CHARS, PROFILES, SHELL_COMMAND,
+};
+use crate::{WorkspaceError, MAX_ARCHIVE_BYTES};
+
+/// The dict a run returns: `{'ok', 'exit_code', 'stdout', 'stderr', 'timed_out', 'cancelled'}`
+/// plus, depending on the path, `'artifacts'`, `'reason'`, `'prerequisites'`, `'commands'`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Report {
+    pub ok: bool,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    pub artifacts: Option<Vec<Row>>,
+    pub reason: Option<String>,
+    pub prerequisites: Option<Prerequisites>,
+    /// `commands()['commands']` (a name → installed map) or, for run_shell, the sorted names.
+    pub commands: Option<Value>,
+}
+
+impl Report {
+    /// `base`: nothing ran; `artifacts: []` when the method's base has it.
+    pub fn base(artifacts: bool) -> Report {
+        Report { artifacts: artifacts.then(Vec::new), ..Report::default() }
+    }
+
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Report {
+        self.reason = Some(reason.into());
+        self
+    }
+
+    pub fn from_outcome(outcome: &Outcome) -> Report {
+        Report {
+            ok: outcome.ok,
+            exit_code: outcome.exit_code,
+            stdout: outcome.stdout.clone(),
+            stderr: outcome.stderr.clone(),
+            timed_out: outcome.timed_out,
+            cancelled: outcome.cancelled,
+            reason: outcome.reason.map(str::to_owned),
+            ..Report::default()
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut map = serde_json::Map::new();
+        map.insert("ok".into(), json!(self.ok));
+        map.insert("exit_code".into(), json!(self.exit_code));
+        map.insert("stdout".into(), json!(self.stdout));
+        map.insert("stderr".into(), json!(self.stderr));
+        map.insert("timed_out".into(), json!(self.timed_out));
+        map.insert("cancelled".into(), json!(self.cancelled));
+        if let Some(artifacts) = &self.artifacts {
+            map.insert("artifacts".into(), Value::Array(artifacts.iter().map(Row::to_json).collect()));
+        }
+        if let Some(reason) = &self.reason {
+            map.insert("reason".into(), json!(reason));
+        }
+        if let Some(prerequisites) = &self.prerequisites {
+            map.insert("prerequisites".into(), prerequisites.to_json());
+        }
+        if let Some(commands) = &self.commands {
+            map.insert("commands".into(), commands.clone());
+        }
+        Value::Object(map)
+    }
+}
+
+/// `check_identity`'s answer: the raw `(profile, path)` or the identity of equivalent checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Identity {
+    /// `(profile, path)` unchanged.
+    Raw,
+    /// `(profile, tuple(tuple(argv) for argv in commands))`
+    Rust(String, Vec<Vec<String>>),
+    /// `(profile, path or 'tests')`
+    Python(String, String),
+    /// `(profile, tuple(files))`
+    Node(String, Vec<String>),
+}
+
+/// A command line as the caller sent it: a list of strings, or anything else (the JSON boundary
+/// for Python's `isinstance(argv, (list, tuple))` / `isinstance(a, str)` checks).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Argv {
+    Strings(Vec<String>),
+    Invalid,
+}
+
+/// `stdin=`: `None`, bytes, or a value of another type (refused with `invalid_command_input`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Input {
+    #[default]
+    None,
+    Bytes(Vec<u8>),
+    Invalid,
+}
+
+/// `isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and 0 < timeout <= 600`;
+/// the JSON boundary passes NaN for a non-number or a bool.
+fn valid_timeout(timeout: f64) -> bool {
+    timeout > 0.0 && timeout <= 600.0
+}
+
+/// An owned temporary directory (`tempfile.TemporaryDirectory(prefix=...)`), removed on drop.
+struct TemporaryDirectory(PathBuf);
+
+impl TemporaryDirectory {
+    fn new(prefix: &str) -> std::io::Result<TemporaryDirectory> {
+        use std::os::unix::fs::DirBuilderExt;
+        let base = crate::policy::PyPath::new(&std::env::temp_dir().to_string_lossy()).as_string();
+        loop {
+            let path = PathBuf::from(format!("{base}/{prefix}{}", &uuid4_hex()[..8]));
+            match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => return Ok(TemporaryDirectory(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `Path.mkdir()` (mode 0o777 under the umask; fails when it exists).
+pub(crate) fn mkdir(path: &Path) -> Result<()> {
+    std::fs::create_dir(path).map_err(Error::from)
+}
+
+impl Workspace {
+    /// The `_execute` stop events: `cancel_event` and `self._lease_cancel`, whichever exist.
+    pub(crate) fn stop_events(&self, cancel: Option<&Event>) -> Vec<Event> {
+        let mut events: Vec<Event> = cancel.cloned().into_iter().collect();
+        if let Some(lease_cancel) = self.shared().lease_cancel.clone() {
+            events.push(lease_cancel);
+        }
+        events
+    }
+
+    /// `await self._execute(...)`, with `ExecError` mapped to what Python lets escape.
+    pub(crate) fn execute(&self, mut request: Request<'_>) -> Result<Outcome> {
+        #[cfg(test)]
+        {
+            let mut hooks = self.hooks.lock().unwrap_or_else(|e| e.into_inner());
+            hooks.execute_calls += 1;
+            if let Some(hook) = hooks.execute.as_mut() {
+                return Ok(hook(&request.argv));
+            }
+        }
+        let task_abort = request.abort.is_none() && self.abort.is_some();
+        if task_abort {
+            request.abort = self.abort.clone();
+        }
+        self.sandbox().execute(request).map_err(|error| match error {
+            ExecError::Policy(error) => Error::from(error),
+            ExecError::Value => Error::Value,
+            // The task was cancelled, or an enclosing `asyncio.timeout` fired (stage_migration:
+            // Python's TimeoutError).
+            ExecError::Aborted if task_abort => Error::Aborted,
+            ExecError::Aborted => Error::Timeout,
+            // Not used by the workspace (no spawn callbacks).
+            ExecError::Callback(_) => Error::Value,
+        })
+    }
+
+    /// `self._policy(private, **options)`
+    pub(crate) fn policy_text(&self, private: &Path, options: &Options) -> Result<String> {
+        Ok(self.sandbox().policy(private, options)?)
+    }
+
+    /// `await self._probe(private, loopback, gui, compiler, children)`: prove the profile's sandbox
+    /// on this Mac with owned canaries (cached per flags and live leases).
+    pub(crate) fn probe(&self, private: &Path, loopback: bool, gui: bool, compiler: bool, children: bool) -> Result<bool> {
+        self.probe_with(private, loopback, gui, compiler, children, None)
+    }
+
+    /// `_probe` with the run interrupted when `abort` is set (an enclosing `asyncio.timeout`).
+    pub(crate) fn probe_with(&self, private: &Path, loopback: bool, gui: bool, compiler: bool, children: bool, abort: Option<&Event>) -> Result<bool> {
+        #[cfg(test)]
+        if let Some(verdict) = self.hooks.lock().unwrap_or_else(|e| e.into_inner()).probe {
+            return Ok(verdict);
+        }
+        let key = (loopback, gui, compiler, children, if loopback { self.lease_snapshot() } else { Vec::new() });
+        if self.shared().probe_cache.contains(&key) {
+            return Ok(true);
+        }
+        // Owned canaries only; never inspect personal files to demonstrate denial.
+        let outer = TemporaryDirectory::new("earendel-sandbox-canary-")?;
+        let outside = outer.0.join("private.txt");
+        std::fs::write(&outside, "controlled canary")?;
+        let target = outer.0.join("forbidden.txt");
+        let code = probe::probe_code(&outside.to_string_lossy(), &target.to_string_lossy(), compiler);
+        let probe_private = private.join(format!("probe-{}", uuid4_hex()));
+        mkdir(&probe_private)?;
+        let policy = self.policy_text(&probe_private, &Options { loopback, gui, compiler, children, ..Options::default() })?;
+        let argv = vec![self.tools.python.clone(), "-I".into(), "-B".into(), "-c".into(), code];
+        let mut request = Request::new(argv, policy, &probe_private, 10.0);
+        request.cancel = self.stop_events(None);
+        request.abort = abort.cloned();
+        let result = self.execute(request)?;
+        let verified = probe::verified(result.ok, &result.stdout, compiler, children, &outside, &target);
+        if verified {
+            self.shared().probe_cache.insert(key);
+        }
+        Ok(verified)
+    }
+
+    /// `_input(path, default)`: a source symlink or absent entrypoint never reaches a subprocess.
+    fn input(&self, path: &str, default: &str) -> Result<String> {
+        let selected = if path.is_empty() { default } else { path };
+        parts(selected, false)?;
+        self.root.read(selected, false)?;
+        Ok(self.path_of(selected))
+    }
+
+    /// `check_identity(profile, path)`: read-only identity of equivalent checks, never an
+    /// execution permit.
+    ///
+    /// Node test identities retain the exact ordered file arguments produced by _commands, so a
+    /// multi-file suite never aliases one of its members. Rust identities retain every argv in
+    /// the full command sequence, so the default entrypoint aliases main.rs without conflating
+    /// build and test. Invalid inputs keep their raw identity and still reach run's original
+    /// rejection; this method neither executes nor changes check authority.
+    pub fn check_identity(&self, profile: &str, path: &str) -> Identity {
+        if !["node_test", "python_test", "rust_build", "rust_test"].contains(&profile) {
+            return Identity::Raw;
+        }
+        let identity = || -> Result<Identity> {
+            // run admits the whole source tree before resolving commands.
+            // Preserve that rejection for foreign/symlink/binary entries.
+            self.sources()?;
+            let (commands, _) = self.commands_for(profile, path)?;
+            if profile == "rust_build" || profile == "rust_test" {
+                return Ok(Identity::Rust(profile.to_owned(), commands));
+            }
+            if profile == "python_test" {
+                return Ok(Identity::Python(profile.to_owned(), if path.is_empty() { "tests".into() } else { path.into() }));
+            }
+            let prefix = format!("{}/", self.root_text);
+            let files = commands[0][3..].iter().map(|value| value.strip_prefix(&prefix).map(str::to_owned).ok_or(Error::Value)).collect::<Result<Vec<_>>>()?;
+            Ok(Identity::Node(profile.to_owned(), files))
+        };
+        identity().unwrap_or(Identity::Raw)
+    }
+
+    /// `_commands(profile, path)`: the fixed command sequence of a profile and the artifacts it
+    /// produces.
+    pub fn commands_for(&self, profile: &str, path: &str) -> Result<(Vec<Vec<String>>, Vec<&'static str>)> {
+        let build = self.path_of("build");
+        let tool = |name: &str| self.tool_path(name);
+        match profile {
+            "rust_build" | "rust_test" => {
+                let rustc = tool("rustc").ok_or(WorkspaceError::MissingRustc)?;
+                let clang = match (tool("clang"), self.sdk.as_deref().filter(|s| !s.is_empty())) {
+                    (Some(clang), Some(_)) => clang,
+                    _ => return Err(WorkspaceError::MissingMacosSdk.into()),
+                };
+                let source = self.input(path, "main.rs")?;
+                let binary = format!("{build}/{}", if profile == "rust_test" { "tests" } else { "app" });
+                let command = vec![rustc, "--edition=2021".into(), source, "-o".into(), binary.clone(), "-C".into(), format!("linker={clang}")];
+                if profile == "rust_test" {
+                    let mut test = command;
+                    test.push("--test".into());
+                    return Ok((vec![test, vec![binary]], vec![]));
+                }
+                Ok((vec![command], vec!["build/app"]))
+            }
+            // Cargo build.rs/procedural macros execute arbitrary source at build time.
+            // Process groups cannot contain setsid children on macOS; fail closed.
+            "cargo_build" | "cargo_test" => Err(WorkspaceError::CargoDisabledUntrustedBuildScripts.into()),
+            "python_check" => {
+                let sources = if path.is_empty() {
+                    self.sources()?.into_iter().filter(|row| row.path.ends_with(".py")).map(|row| self.path_of(&row.path)).collect()
+                } else {
+                    vec![self.input(path, path)?]
+                };
+                if sources.is_empty() {
+                    return Err(WorkspaceError::MissingPythonSource.into());
+                }
+                let code = "import pathlib,sys; [compile(pathlib.Path(p).read_text(encoding=\"utf-8\"),p,\"exec\") for p in sys.argv[1:]]";
+                let mut command = vec![self.tools.python.clone(), "-I".into(), "-B".into(), "-c".into(), code.into()];
+                command.extend(sources);
+                Ok((vec![command], vec![]))
+            }
+            "python_test" => {
+                let directory = if path.is_empty() { "tests" } else { path };
+                parts(directory, false)?;
+                let full = self.root.path().join(directory);
+                if !full.is_dir() || crate::files::is_symlink(&full) {
+                    return Err(WorkspaceError::MissingTests.into());
+                }
+                let code = "import sys,unittest; sys.path.insert(0,sys.argv[1]); suite=unittest.defaultTestLoader.discover(sys.argv[2]); \
+count=suite.countTestCases(); result=unittest.TextTestRunner(verbosity=2).run(suite); \
+sys.exit(0 if count and result.wasSuccessful() else 1)";
+                Ok((
+                    vec![vec![self.tools.python.clone(), "-I".into(), "-B".into(), "-c".into(), code.into(), self.root_text.clone(), self.path_of(directory)]],
+                    vec![],
+                ))
+            }
+            "node_check" | "node_test" => {
+                let node = tool("node").ok_or(WorkspaceError::MissingNode)?;
+                if profile == "node_check" {
+                    return Ok((vec![vec![node, "--check".into(), self.input(path, "main.js")?]], vec![]));
+                }
+                if !self.node_isolation_supported {
+                    return Err(WorkspaceError::NodeTestRequiresIsolationNone.into());
+                }
+                if !path.is_empty() {
+                    return Ok((vec![vec![node, "--test".into(), "--test-isolation=none".into(), self.input(path, path)?]], vec![]));
+                }
+                let tests: Vec<String> = self
+                    .sources()?
+                    .into_iter()
+                    .filter(|row| [".test.js", ".test.cjs", ".test.mjs"].iter().any(|s| row.path.ends_with(s)))
+                    .map(|row| self.path_of(&row.path))
+                    .collect();
+                if tests.is_empty() {
+                    return Err(WorkspaceError::MissingTests.into());
+                }
+                let mut command = vec![node, "--test".into(), "--test-isolation=none".into()];
+                command.extend(tests);
+                Ok((vec![command], vec![]))
+            }
+            "launch_gui" | "launch_cli" => {
+                if !path.is_empty() {
+                    return Err(WorkspaceError::ProfilePathForbidden.into());
+                }
+                if profile == "launch_gui" {
+                    if let Some(packaged) = self.packaged_app.clone() {
+                        self.check_app(&packaged.path, false)?;
+                        if digest(&self.check_artifact("build/app", false)?) != packaged.build_sha256 {
+                            return Err(WorkspaceError::StaleAppBundle.into());
+                        }
+                        return Ok((vec![vec![self.path_of(&packaged.executable)]], vec![]));
+                    }
+                }
+                self.check_artifact("build/app", false)?;
+                Ok((vec![vec![format!("{build}/app")]], vec![]))
+            }
+            _ => Err(WorkspaceError::UnknownProfile.into()),
+        }
+    }
+
+    /// Mark the workspace running with a fresh lease-cancel event (`self._running = True;
+    /// self._lease_cancel = asyncio.Event()`), or `None` when busy.
+    pub(crate) fn begin(&self, lease_cancel: bool) -> Option<()> {
+        let mut state = self.shared();
+        if state.running || !state.api_sessions.is_empty() {
+            return None;
+        }
+        state.running = true;
+        if lease_cancel {
+            state.lease_cancel = Some(Event::new());
+        }
+        Some(())
+    }
+
+    /// The `finally` of the lease-cancelling runs: release leases, forget the event, not running.
+    pub(crate) fn end(&self) {
+        self.release_loopback_leases();
+        let mut state = self.shared();
+        state.lease_cancel = None;
+        state.running = false;
+    }
+
+    fn lease_cancelled(&self) -> bool {
+        self.shared().lease_cancel.as_ref().is_some_and(Event::is_set)
+    }
+
+    fn sandbox_ready(&self) -> bool {
+        self.tool_path("sandbox-exec").is_some()
+    }
+
+    /// `async run(profile, path, cancel_event, timeout)`: one fixed check profile in its sandbox.
+    /// `timeout` NaN stands for a non-number argument.
+    pub fn run(&mut self, profile: &str, path: &str, cancel: Option<&Event>, timeout: f64) -> Result<Report> {
+        let base = Report::base(true);
+        if !PROFILES.contains(&profile) || !valid_timeout(timeout) {
+            return Ok(base.with_reason("invalid_profile_or_timeout"));
+        }
+        if !self.sandbox_ready() {
+            return Ok(Report { prerequisites: Some(self.prerequisites()), ..base.with_reason("sandbox_unavailable") });
+        }
+        if self.begin(true).is_none() {
+            return Ok(base.with_reason("workspace_busy"));
+        }
+        let private = PathBuf::from(self.path_of(&format!(".earendel-tmp/{}", uuid4_hex())));
+        let mut ports: Option<TestPorts> = None;
+        let result = self.run_steps(profile, path, cancel, timeout, &private, &mut ports);
+        if let Some(ports) = ports.as_mut() {
+            ports.close();
+        }
+        let _ = std::fs::remove_dir_all(&private);
+        self.end();
+        match result {
+            Ok(report) => Ok(report),
+            Err(Error::Workspace(error)) => Ok(Report { prerequisites: Some(self.prerequisites()), ..base.with_reason(error.code()) }),
+            Err(Error::Os(_)) => Ok(Report { prerequisites: Some(self.prerequisites()), ..base.with_reason("workspace_io_error") }),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn run_steps(&mut self, profile: &str, path: &str, cancel: Option<&Event>, timeout: f64, private: &Path, ports: &mut Option<TestPorts>) -> Result<Report> {
+        let base = Report::base(true);
+        self.root.mkdir(&format!(".earendel-tmp/{}", private.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))?;
+        if cancel.is_some_and(Event::is_set) {
+            return Ok(Report { cancelled: true, ..base.with_reason("cancelled") });
+        }
+        let before = self.source_hashes()?;
+        let (commands, produced) = self.commands_for(profile, path)?;
+        let (loopback, gui) = (LOOPBACK_PROFILES.contains(&profile), profile == "launch_gui");
+        let children = CHILD_PROFILES.contains(&profile);
+        if !self.probe(private, loopback, gui, false, children)? {
+            if self.lease_cancelled() || cancel.is_some_and(Event::is_set) {
+                return Ok(Report { cancelled: true, ..base.with_reason("cancelled") });
+            }
+            return Ok(base.with_reason("sandbox_probe_failed"));
+        }
+        let rust = profile == "rust_build" || profile == "rust_test";
+        if rust && !self.probe(private, false, false, true, false)? {
+            return Ok(base.with_reason("sandbox_probe_failed"));
+        }
+        let mut result = base.clone();
+        if loopback {
+            let lease = TestPorts::lease()?;
+            self.last_test_ports = lease.ports.clone();
+            *ports = Some(lease);
+        }
+        let start = Instant::now();
+        for (index, command) in commands.into_iter().enumerate() {
+            let remaining = timeout - start.elapsed().as_secs_f64();
+            if remaining <= 0.0 {
+                return Ok(Report { timed_out: true, ..base.with_reason("timeout") });
+            }
+            let step_private = private.join(format!("step-{index}"));
+            mkdir(&step_private)?;
+            let compiler = rust && index == 0;
+            let test_ports: Vec<i64> = ports.as_ref().map(|p| p.ports.iter().map(|&port| i64::from(port)).collect()).unwrap_or_default();
+            let policy = self.policy_text(&step_private, &Options { loopback, gui, compiler, children, test_ports, ..Options::default() })?;
+            let mut request = Request::new(command, policy, &step_private, remaining);
+            request.cancel = self.stop_events(cancel);
+            request.sweep = if children { Sweep::Homes } else { Sweep::No };
+            request.test_ports = ports.as_mut();
+            let outcome = self.execute(request)?;
+            result = Report { artifacts: Some(Vec::new()), ..Report::from_outcome(&outcome) };
+            if !outcome.ok {
+                break;
+            }
+        }
+        if self.source_hashes()? != before {
+            self.invalidate_artifacts();
+            return Ok(Report { ok: false, artifacts: Some(Vec::new()), ..result.with_reason("sources_changed") });
+        }
+        if result.ok {
+            for relative in produced {
+                self.record_artifact(relative)?;
+            }
+        }
+        for relative in self.verified.keys().cloned().collect::<Vec<_>>() {
+            self.check_artifact(&relative, false)?;
+        }
+        Ok(Report { artifacts: Some(self.artifacts()?), ..result })
+    }
+
+    /// `command_argv(argv)`: validate one allowlisted program invocation; arguments are data,
+    /// never a shell line.
+    pub fn command_argv(&self, argv: &Argv) -> Result<Vec<String>> {
+        let Argv::Strings(argv) = argv else { return Err(WorkspaceError::InvalidCommand.into()) };
+        if argv.is_empty()
+            || argv.len() > MAX_COMMAND_ARGS + 1
+            || !argv.iter().all(|a| !a.is_empty() && a.chars().count() <= MAX_COMMAND_ARG_CHARS && !a.contains('\0'))
+        {
+            return Err(WorkspaceError::InvalidCommand.into());
+        }
+        let (name, args) = (argv[0].as_str(), &argv[1..]);
+        let tool = if name == "build/app" {
+            // The project's own built program (after rust_build), run like any allowlisted tool.
+            let app = self.root.path().join("build").join("app");
+            if crate::files::is_symlink(&app) || !app.is_file() {
+                return Err(WorkspaceError::MissingBuiltProgram.into());
+            }
+            self.path_of("build/app")
+        } else {
+            let Some((_, kind)) = COMMAND_TOOLS.iter().find(|(n, _)| *n == name) else {
+                return Err(WorkspaceError::CommandNotAllowed.into());
+            };
+            match self.tool_path(kind) {
+                Some(tool) => tool,
+                None => {
+                    return Err(match *kind {
+                        "python" => WorkspaceError::MissingPython,
+                        "node" => WorkspaceError::MissingNode,
+                        "rustc" => WorkspaceError::MissingRustc,
+                        "ffmpeg" => WorkspaceError::MissingFfmpeg,
+                        _ => WorkspaceError::MissingFfprobe,
+                    }
+                    .into())
+                }
+            }
+        };
+        for arg in args {
+            let pieces = pycompat::pyre!(r"[=,:]").split_str(arg, 0);
+            if arg.contains("://")
+                || arg.starts_with('~')
+                || pieces.iter().any(|piece| piece.starts_with('/'))
+                || pieces.iter().any(|piece| piece.split('/').any(|part| part == ".."))
+            {
+                return Err(WorkspaceError::CommandPathOutsideProject.into());
+            }
+        }
+        let python = COMMAND_TOOLS.iter().any(|(n, kind)| *n == name && *kind == "python");
+        let mut command = vec![tool];
+        if python {
+            command.extend(["-I".to_owned(), "-B".to_owned()]);
+        }
+        command.extend(args.iter().cloned());
+        Ok(command)
+    }
+
+    /// `async run_command(argv, cancel_event, timeout, cwd, file_limit, stdin)`: run one
+    /// allowlisted program in the project sandbox: no network, reads the project, writes only in
+    /// build/ (sources change only through the guarded writer). `cwd` is a directory inside the
+    /// workspace (the chat sandbox runs in build/); argument paths are relative to it and still
+    /// may not leave the workspace. `file_limit` `None` is a non-integer argument.
+    pub fn run_command(&mut self, argv: &Argv, cancel: Option<&Event>, timeout: f64, cwd: &str, file_limit: Option<i128>, stdin: &Input) -> Result<Report> {
+        self.run_command_as(argv, cancel, timeout, cwd, file_limit, stdin, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_command_as(&mut self, argv: &Argv, cancel: Option<&Event>, timeout: f64, cwd: &str, file_limit: Option<i128>, stdin: &Input, shell: bool) -> Result<Report> {
+        let base = Report::base(true);
+        if !valid_timeout(timeout) {
+            return Ok(base.with_reason("invalid_timeout"));
+        }
+        let validated = (|| -> Result<(Vec<String>, u64, Option<Vec<u8>>)> {
+            let command = match (shell, argv) {
+                (true, Argv::Strings(argv)) => argv.clone(),
+                _ => self.command_argv(argv)?,
+            };
+            if !cwd.is_empty() {
+                let pieces = parts(cwd, true)?;
+                let full = self.root.path().join(cwd);
+                if pieces[0] != "build" || !full.is_dir() || crate::files::is_symlink(&full) {
+                    return Err(WorkspaceError::InvalidCommandDirectory.into());
+                }
+            }
+            let limit = match file_limit {
+                Some(limit) if 0 < limit && limit <= 1024 * 1024 * 1024 => limit as u64,
+                _ => return Err(WorkspaceError::InvalidFileLimit.into()),
+            };
+            let input = match stdin {
+                Input::None => None,
+                Input::Bytes(bytes) if bytes.len() <= 1024 * 1024 => Some(bytes.clone()),
+                _ => return Err(WorkspaceError::InvalidCommandInput.into()),
+            };
+            Ok((command, limit, input))
+        })();
+        let (command, file_limit, stdin) = match validated {
+            Ok(values) => values,
+            Err(Error::Workspace(error)) => {
+                let commands = self.commands()["commands"].clone();
+                return Ok(Report { commands: Some(commands), ..base.with_reason(error.code()) });
+            }
+            Err(error) => return Err(error),
+        };
+        if !self.sandbox_ready() {
+            return Ok(Report { prerequisites: Some(self.prerequisites()), ..base.with_reason("sandbox_unavailable") });
+        }
+        if self.begin(false).is_none() {
+            return Ok(base.with_reason("workspace_busy"));
+        }
+        let private_name = uuid4_hex();
+        let private = PathBuf::from(self.path_of(&format!(".earendel-tmp/{private_name}")));
+        // The shell's PATH: links to the allowed programs, in host-owned .earendel/ (never
+        // writable by the sandbox), so a run cannot add a program to it.
+        let shell_bin = shell.then(|| PathBuf::from(self.path_of(&format!(".earendel/bin-{}", uuid4_hex()))));
+        let mut ports: Option<TestPorts> = None;
+        let rustc = matches!(argv, Argv::Strings(a) if a.first().is_some_and(|n| COMMAND_TOOLS.iter().any(|(name, kind)| name == n && *kind == "rustc")));
+        let result = self.command_steps(&command, cancel, timeout, cwd, file_limit, stdin, &private_name, &private, shell_bin.as_deref(), rustc, &mut ports);
+        if let Some(ports) = ports.as_mut() {
+            ports.close();
+        }
+        let _ = std::fs::remove_dir_all(&private);
+        if let Some(shell_bin) = &shell_bin {
+            let _ = std::fs::remove_dir_all(shell_bin);
+        }
+        self.set_running(false);
+        match result {
+            Ok(report) => Ok(report),
+            Err(Error::Workspace(error)) => Ok(Report { prerequisites: Some(self.prerequisites()), ..base.with_reason(error.code()) }),
+            Err(Error::Os(_)) => Ok(Report { prerequisites: Some(self.prerequisites()), ..base.with_reason("workspace_io_error") }),
+            Err(error) => Err(error),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn command_steps(
+        &mut self,
+        command: &[String],
+        cancel: Option<&Event>,
+        timeout: f64,
+        cwd: &str,
+        file_limit: u64,
+        stdin: Option<Vec<u8>>,
+        private_name: &str,
+        private: &Path,
+        shell_bin: Option<&Path>,
+        rustc: bool,
+        ports: &mut Option<TestPorts>,
+    ) -> Result<Report> {
+        let base = Report::base(true);
+        self.root.mkdir(&format!(".earendel-tmp/{private_name}"))?;
+        let before = self.source_hashes()?;
+        if !self.probe(private, false, false, false, true)? {
+            return Ok(base.with_reason("sandbox_probe_failed"));
+        }
+        let step = private.join("command");
+        mkdir(&step)?;
+        let lease = TestPorts::lease()?;
+        self.last_test_ports = lease.ports.clone();
+        let test_ports: Vec<i64> = lease.ports.iter().map(|&p| i64::from(p)).collect();
+        *ports = Some(lease);
+        let (sweep, policy) = match shell_bin {
+            Some(shell_bin) => {
+                let programs = self.shell_programs();
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    std::fs::DirBuilder::new().mode(0o700).create(shell_bin)?;
+                }
+                for (name, path) in &programs {
+                    std::os::unix::fs::symlink(path, shell_bin.join(name))?;
+                }
+                let real: BTreeSet<String> = programs.values().map(|path| py_realpath(path)).collect();
+                let host = self.sandbox().host;
+                let listed: Vec<&String> = real.iter().collect();
+                let policy = policy::shell_policy(&host, &crate::policy::PyPath::new(&step.to_string_lossy()).as_string(), &listed, &test_ports)?;
+                (Sweep::Programs(real), policy)
+            }
+            None => {
+                let options = Options { children: true, writes: Writes::Build, compiler: rustc, test_ports, ..Options::default() };
+                (Sweep::Homes, self.policy_text(&step, &options)?)
+            }
+        };
+        let mut request = Request::new(command.to_vec(), policy, &step, timeout);
+        request.cancel = self.stop_events(cancel);
+        request.sweep = sweep;
+        request.cwd = (!cwd.is_empty()).then(|| self.root.path().join(cwd));
+        request.file_limit = file_limit;
+        request.stdin = stdin;
+        request.test_ports = ports.as_mut();
+        request.path = shell_bin.map(|p| p.to_string_lossy().into_owned());
+        let outcome = self.execute(request)?;
+        let result = Report { artifacts: Some(Vec::new()), ..Report::from_outcome(&outcome) };
+        if self.source_hashes()? != before {
+            self.invalidate_artifacts();
+            return Ok(Report { ok: false, artifacts: Some(Vec::new()), ..result.with_reason("sources_changed") });
+        }
+        Ok(Report { artifacts: Some(self.artifacts()?), ..result })
+    }
+
+    /// `async run_shell(script, cancel_event, timeout, stdin)`: one command line through sh
+    /// (SHELL_COMMAND) in run_command's sandbox: pipes, redirects, here-documents, VAR=value and
+    /// && work. Programs come only from shell_programs() (a private PATH; exec is allowed by
+    /// path), it reads the project and writes only in build/, and has no network. `script`
+    /// `None` is a non-`str` argument.
+    pub fn run_shell(&mut self, script: Option<&str>, cancel: Option<&Event>, timeout: f64, stdin: &Input) -> Result<Report> {
+        let Some(script) = script.filter(|s| (1..=MAX_SHELL_CHARS).contains(&s.chars().count()) && !s.contains('\0')) else {
+            return Ok(Report::base(true).with_reason("invalid_command"));
+        };
+        let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
+        argv.push(script.to_owned());
+        let result = self.run_command_as(&Argv::Strings(argv), cancel, timeout, "", Some(MAX_ARCHIVE_BYTES as i128), stdin, true)?;
+        // The shell's own report of a program it could not find (127) or was not allowed to start (126).
+        let refused = !pycompat::pyre!(r"^zsh:\d+: (?:command not found|operation not permitted): (.+)$", pycompat::re::M)
+            .finditer(&result.stderr)
+            .is_empty();
+        if refused && matches!(result.exit_code, Some(126) | Some(127)) {
+            let names: Vec<Value> = self.shell_programs().into_keys().map(Value::String).collect();
+            return Ok(Report { commands: Some(Value::Array(names)), ..result.with_reason("command_not_allowed") });
+        }
+        Ok(result)
+    }
+
+    /// `async admission()`: prove deny-read/write/external policies before admitting model
+    /// execution.
+    pub fn admission(&mut self) -> Result<Value> {
+        if !self.sandbox_ready() {
+            return Ok(json!({"ok": false, "reason": "sandbox_unavailable", "prerequisites": self.prerequisites().to_json()}));
+        }
+        if self.begin(true).is_none() {
+            return Ok(json!({"ok": false, "reason": "workspace_busy"}));
+        }
+        let name = uuid4_hex();
+        let private = PathBuf::from(self.path_of(&format!(".earendel-tmp/{name}")));
+        let result = (|| -> Result<bool> {
+            self.root.mkdir(&format!(".earendel-tmp/{name}"))?;
+            self.sources()?;
+            for (index, (loopback, gui, compiler)) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true)].into_iter().enumerate() {
+                let probe_private = private.join(index.to_string());
+                mkdir(&probe_private)?;
+                if !self.probe(&probe_private, loopback, gui, compiler, false)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })();
+        let _ = std::fs::remove_dir_all(&private);
+        self.end();
+        let prerequisites = self.prerequisites().to_json();
+        match result {
+            Ok(true) => Ok(json!({"ok": true, "prerequisites": prerequisites,
+                "probes": ["outside_read_denied", "outside_write_denied", "external_network_denied", "runtime_fork_denied"],
+                "gui_verified": false})),
+            Ok(false) | Err(Error::Workspace(_)) | Err(Error::Os(_)) => Ok(json!({"ok": false, "reason": "sandbox_probe_failed", "prerequisites": prerequisites})),
+            Err(error) => Err(error),
+        }
+    }
+}

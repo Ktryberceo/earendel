@@ -12,31 +12,23 @@ pub const SECRET_NAMES: &[&str] = &[
 /// `_SECRET_SUFFIXES`
 pub const SECRET_SUFFIXES: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".keychain", ".keychain-db"];
 
-/// Python `str.lstrip('.')`.
-fn lstrip_dots(name: &str) -> &str {
-    name.trim_start_matches('.')
-}
-
-/// `pathlib.PurePath(name).suffix` for one component (no `/`), Python 3.15:
-/// `name.lstrip('.')`, then everything from its last `.`.
+/// `pathlib.PurePath(name).suffix` for one component (no `/`), CPython 3.12 (D6): from the last
+/// `.` when it is neither the first nor the last character (`'foo.'` has none, `'..x'` has `'.x'`).
+/// Python 3.13+ changed this rule; the app ships 3.12.
 pub fn py_suffix(name: &str) -> &str {
-    let stripped = lstrip_dots(name);
-    match stripped.rfind('.') {
-        Some(i) => &stripped[i..],
-        None => "",
+    match name.rfind('.') {
+        Some(i) if 0 < i && i + 1 < name.len() => &name[i..],
+        _ => "",
     }
 }
 
-/// `pathlib.PurePath(name).stem` for one component (no `/`), Python 3.15: the name minus its last
-/// suffix, when the stem keeps at least one non-dot character.
+/// `pathlib.PurePath(name).stem` for one component (no `/`), CPython 3.12: the name before
+/// [`py_suffix`], or the whole name when it has no suffix.
 pub fn py_stem(name: &str) -> &str {
-    if let Some(i) = name.rfind('.') {
-        let stem = &name[..i];
-        if !lstrip_dots(stem).is_empty() {
-            return stem;
-        }
+    match name.rfind('.') {
+        Some(i) if 0 < i && i + 1 < name.len() => &name[..i],
+        _ => name,
     }
-    name
 }
 
 /// True when one path piece is refused outside internal (host) use: hidden files, host-owned
@@ -105,9 +97,10 @@ mod tests {
     #[test]
     fn pathlib_suffix_and_stem() {
         for (name, stem, suffix) in [
-            ("a.", "a", "."), ("a..", "a.", "."), ("...", "...", ""), ("a...pem", "a..", ".pem"),
-            (".pem", ".pem", ""), ("a.keychain-db", "a", ".keychain-db"), ("id_rsa.pub", "id_rsa", ".pub"),
-            ("a.b c", "a", ".b c"), ("ab", "ab", ""),
+            ("a.", "a.", ""), ("a..", "a..", ""), ("...", "...", ""), ("a...pem", "a..", ".pem"),
+            (".pem", ".pem", ""), ("..x", ".", ".x"), ("foo.", "foo.", ""), (".a.b", ".a", ".b"),
+            ("a.keychain-db", "a", ".keychain-db"), ("id_rsa.pub", "id_rsa", ".pub"), ("a.b c", "a", ".b c"),
+            ("ab", "ab", ""), ("..", "..", ""),
         ] {
             assert_eq!((py_stem(name), py_suffix(name)), (stem, suffix), "{name}");
         }

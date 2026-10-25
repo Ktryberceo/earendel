@@ -13,19 +13,36 @@
 //! - [`sweep`]: `_sweep` with `_working_directories`, `_program_path`, `_sandboxed`.
 //! - [`probe`]: `_probe` (the canary run, without the workspace's cache).
 //!
+//! - [`workspace::Workspace`] (slice 3): the rest of `developer_workspace.py` — tool discovery,
+//!   seal receipts, [`files`], [`leases`], [`runs`], [`artifacts`] (with byte-exact `zipfile`
+//!   and `plistlib` output), [`observe`] and [`staging`] (against the [`staging::DataStore`]
+//!   trait). Host helper processes go through [`host`].
+//!
 //! `unsafe` code lives only in [`ffi`].
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 #[allow(unsafe_code)]
 pub mod ffi;
+pub mod artifacts;
 pub mod exec;
+pub mod files;
 pub mod fsops;
+pub mod host;
+pub mod leases;
+pub mod observe;
 pub mod paths;
 pub mod policy;
 pub mod ports;
 pub mod probe;
+pub mod runs;
+pub mod staging;
 pub mod sweep;
+pub mod workspace;
+#[cfg(test)]
+mod workspace_tests;
+
+pub use workspace::{HostConfig, Workspace};
 
 use std::fmt;
 
@@ -42,25 +59,181 @@ pub const TEST_PORTS_ENV: &str = "EARENDEL_TEST_PORTS";
 /// (`class WorkspaceError(ValueError)`). [`WorkspaceError::code`] is the Python message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkspaceError {
-    UnsafePath,
-    RestrictedFile,
+    AppCopyFailed,
+    AppNameUnavailable,
+    AppNotPackaged,
+    AppReceiptChanged,
+    AppSigningFailed,
+    ArchiveLimit,
+    ArtifactChanged,
+    BinarySource,
+    CargoDisabledUntrustedBuildScripts,
+    CommandNotAllowed,
+    CommandPathOutsideProject,
     FileNotFound,
     FileTooLarge,
+    InvalidAppName,
+    InvalidAppReceipt,
+    InvalidCommand,
+    InvalidCommandDirectory,
+    InvalidCommandInput,
+    InvalidExecutable,
+    InvalidExportReason,
+    InvalidFileLimit,
+    InvalidLoopbackLease,
+    InvalidMigrationStage,
     InvalidTestPorts,
+    InvalidText,
+    LoopbackLeaseUnavailable,
+    MemoryTooLarge,
+    MissingBuiltProgram,
+    MissingCodesign,
+    MissingFfmpeg,
+    MissingFfprobe,
+    MissingMacosSdk,
+    MissingNode,
+    MissingPython,
+    MissingPythonSource,
+    MissingRustc,
+    MissingTests,
+    NoPreviousVersion,
+    NodeTestRequiresIsolationNone,
+    ProfilePathForbidden,
+    RestrictedFile,
+    ScreenPatternUnavailable,
+    SourceCreationRequired,
+    SourceLimit,
+    SourcesChanged,
+    StaleAppBundle,
     TestPortsUnavailable,
+    UnknownProfile,
+    UnsafePath,
+    UnsafeRoot,
+    UnverifiedAppContent,
+    UnverifiedArtifact,
+    WorkspaceBusy,
 }
 
 impl WorkspaceError {
+    /// Every reason, for the JSON boundary (`WorkspaceError::from_code`).
+    pub const ALL: &'static [WorkspaceError] = &[
+        WorkspaceError::AppCopyFailed,
+        WorkspaceError::AppNameUnavailable,
+        WorkspaceError::AppNotPackaged,
+        WorkspaceError::AppReceiptChanged,
+        WorkspaceError::AppSigningFailed,
+        WorkspaceError::ArchiveLimit,
+        WorkspaceError::ArtifactChanged,
+        WorkspaceError::BinarySource,
+        WorkspaceError::CargoDisabledUntrustedBuildScripts,
+        WorkspaceError::CommandNotAllowed,
+        WorkspaceError::CommandPathOutsideProject,
+        WorkspaceError::FileNotFound,
+        WorkspaceError::FileTooLarge,
+        WorkspaceError::InvalidAppName,
+        WorkspaceError::InvalidAppReceipt,
+        WorkspaceError::InvalidCommand,
+        WorkspaceError::InvalidCommandDirectory,
+        WorkspaceError::InvalidCommandInput,
+        WorkspaceError::InvalidExecutable,
+        WorkspaceError::InvalidExportReason,
+        WorkspaceError::InvalidFileLimit,
+        WorkspaceError::InvalidLoopbackLease,
+        WorkspaceError::InvalidMigrationStage,
+        WorkspaceError::InvalidTestPorts,
+        WorkspaceError::InvalidText,
+        WorkspaceError::LoopbackLeaseUnavailable,
+        WorkspaceError::MemoryTooLarge,
+        WorkspaceError::MissingBuiltProgram,
+        WorkspaceError::MissingCodesign,
+        WorkspaceError::MissingFfmpeg,
+        WorkspaceError::MissingFfprobe,
+        WorkspaceError::MissingMacosSdk,
+        WorkspaceError::MissingNode,
+        WorkspaceError::MissingPython,
+        WorkspaceError::MissingPythonSource,
+        WorkspaceError::MissingRustc,
+        WorkspaceError::MissingTests,
+        WorkspaceError::NoPreviousVersion,
+        WorkspaceError::NodeTestRequiresIsolationNone,
+        WorkspaceError::ProfilePathForbidden,
+        WorkspaceError::RestrictedFile,
+        WorkspaceError::ScreenPatternUnavailable,
+        WorkspaceError::SourceCreationRequired,
+        WorkspaceError::SourceLimit,
+        WorkspaceError::SourcesChanged,
+        WorkspaceError::StaleAppBundle,
+        WorkspaceError::TestPortsUnavailable,
+        WorkspaceError::UnknownProfile,
+        WorkspaceError::UnsafePath,
+        WorkspaceError::UnsafeRoot,
+        WorkspaceError::UnverifiedAppContent,
+        WorkspaceError::UnverifiedArtifact,
+        WorkspaceError::WorkspaceBusy,
+    ];
+
     /// The exact `str(WorkspaceError)` of the Python implementation.
     pub fn code(self) -> &'static str {
         match self {
-            WorkspaceError::UnsafePath => "unsafe_path",
-            WorkspaceError::RestrictedFile => "restricted_file",
+            WorkspaceError::AppCopyFailed => "app_copy_failed",
+            WorkspaceError::AppNameUnavailable => "app_name_unavailable",
+            WorkspaceError::AppNotPackaged => "app_not_packaged",
+            WorkspaceError::AppReceiptChanged => "app_receipt_changed",
+            WorkspaceError::AppSigningFailed => "app_signing_failed",
+            WorkspaceError::ArchiveLimit => "archive_limit",
+            WorkspaceError::ArtifactChanged => "artifact_changed",
+            WorkspaceError::BinarySource => "binary_source",
+            WorkspaceError::CargoDisabledUntrustedBuildScripts => "cargo_disabled_untrusted_build_scripts",
+            WorkspaceError::CommandNotAllowed => "command_not_allowed",
+            WorkspaceError::CommandPathOutsideProject => "command_path_outside_project",
             WorkspaceError::FileNotFound => "file_not_found",
             WorkspaceError::FileTooLarge => "file_too_large",
+            WorkspaceError::InvalidAppName => "invalid_app_name",
+            WorkspaceError::InvalidAppReceipt => "invalid_app_receipt",
+            WorkspaceError::InvalidCommand => "invalid_command",
+            WorkspaceError::InvalidCommandDirectory => "invalid_command_directory",
+            WorkspaceError::InvalidCommandInput => "invalid_command_input",
+            WorkspaceError::InvalidExecutable => "invalid_executable",
+            WorkspaceError::InvalidExportReason => "invalid_export_reason",
+            WorkspaceError::InvalidFileLimit => "invalid_file_limit",
+            WorkspaceError::InvalidLoopbackLease => "invalid_loopback_lease",
+            WorkspaceError::InvalidMigrationStage => "invalid_migration_stage",
             WorkspaceError::InvalidTestPorts => "invalid_test_ports",
+            WorkspaceError::InvalidText => "invalid_text",
+            WorkspaceError::LoopbackLeaseUnavailable => "loopback_lease_unavailable",
+            WorkspaceError::MemoryTooLarge => "memory_too_large",
+            WorkspaceError::MissingBuiltProgram => "missing_built_program",
+            WorkspaceError::MissingCodesign => "missing_codesign",
+            WorkspaceError::MissingFfmpeg => "missing_ffmpeg",
+            WorkspaceError::MissingFfprobe => "missing_ffprobe",
+            WorkspaceError::MissingMacosSdk => "missing_macos_sdk",
+            WorkspaceError::MissingNode => "missing_node",
+            WorkspaceError::MissingPython => "missing_python",
+            WorkspaceError::MissingPythonSource => "missing_python_source",
+            WorkspaceError::MissingRustc => "missing_rustc",
+            WorkspaceError::MissingTests => "missing_tests",
+            WorkspaceError::NoPreviousVersion => "no_previous_version",
+            WorkspaceError::NodeTestRequiresIsolationNone => "node_test_requires_isolation_none",
+            WorkspaceError::ProfilePathForbidden => "profile_path_forbidden",
+            WorkspaceError::RestrictedFile => "restricted_file",
+            WorkspaceError::ScreenPatternUnavailable => "screen_pattern_unavailable",
+            WorkspaceError::SourceCreationRequired => "source_creation_required",
+            WorkspaceError::SourceLimit => "source_limit",
+            WorkspaceError::SourcesChanged => "sources_changed",
+            WorkspaceError::StaleAppBundle => "stale_app_bundle",
             WorkspaceError::TestPortsUnavailable => "test_ports_unavailable",
+            WorkspaceError::UnknownProfile => "unknown_profile",
+            WorkspaceError::UnsafePath => "unsafe_path",
+            WorkspaceError::UnsafeRoot => "unsafe_root",
+            WorkspaceError::UnverifiedAppContent => "unverified_app_content",
+            WorkspaceError::UnverifiedArtifact => "unverified_artifact",
+            WorkspaceError::WorkspaceBusy => "workspace_busy",
         }
+    }
+
+    /// The reason whose Python message is `code`.
+    pub fn from_code(code: &str) -> Option<WorkspaceError> {
+        Self::ALL.iter().copied().find(|error| error.code() == code)
     }
 }
 

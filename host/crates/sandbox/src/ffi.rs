@@ -343,3 +343,115 @@ pub fn no_sigpipe(fd: BorrowedFd<'_>) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// The home directory of the password entry of this user (`pwd.getpwuid(os.getuid()).pw_dir`),
+/// Python's `expanduser` fallback when `HOME` is unset.
+pub fn password_home() -> Option<String> {
+    let mut entry: libc::passwd = unsafe_zeroed_passwd();
+    let mut buffer = vec![0 as c_char; 16 * 1024];
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: entry, buffer and found are valid for the call; buffer outlives the read of pw_dir.
+    let code = unsafe { libc::getpwuid_r(libc::getuid(), &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found) };
+    if code != 0 || found.is_null() || entry.pw_dir.is_null() {
+        return None;
+    }
+    // SAFETY: pw_dir points into `buffer`, NUL-terminated by getpwuid_r.
+    Some(unsafe { CStr::from_ptr(entry.pw_dir) }.to_string_lossy().into_owned())
+}
+
+fn unsafe_zeroed_passwd() -> libc::passwd {
+    // SAFETY: `passwd` is a plain C struct of pointers and integers; all-zero is a valid value.
+    unsafe { std::mem::zeroed() }
+}
+
+// ---------------------------------------------------------------------------------------------
+// zlib (the system /usr/lib/libz.1.dylib, 1.2.12: the library both CPython 3.12.14 in the app
+// and Homebrew's 3.15 link, so `zipfile`'s deflate bytes are reproduced exactly)
+
+#[repr(C)]
+struct ZStream {
+    next_in: *const u8,
+    avail_in: u32,
+    total_in: libc::c_ulong,
+    next_out: *mut u8,
+    avail_out: u32,
+    total_out: libc::c_ulong,
+    msg: *const c_char,
+    state: *mut c_void,
+    zalloc: *const c_void,
+    zfree: *const c_void,
+    opaque: *mut c_void,
+    data_type: c_int,
+    adler: libc::c_ulong,
+    reserved: libc::c_ulong,
+}
+
+#[link(name = "z")]
+extern "C" {
+    fn zlibVersion() -> *const c_char;
+    fn deflateInit2_(strm: *mut ZStream, level: c_int, method: c_int, window_bits: c_int, mem_level: c_int, strategy: c_int, version: *const c_char, stream_size: c_int) -> c_int;
+    fn deflate(strm: *mut ZStream, flush: c_int) -> c_int;
+    fn deflateEnd(strm: *mut ZStream) -> c_int;
+}
+
+const Z_NO_FLUSH: c_int = 0;
+const Z_FINISH: c_int = 4;
+const Z_OK: c_int = 0;
+const Z_STREAM_END: c_int = 1;
+const Z_BUF_ERROR: c_int = -5;
+
+/// `zlib.compressobj(zlib.Z_DEFAULT_COMPRESSION, zlib.DEFLATED, -15)` then `.compress(data)` and
+/// `.flush()`: what `zipfile` writes for a `ZIP_DEFLATED` member (memLevel 8, default strategy).
+pub fn raw_deflate(data: &[u8]) -> io::Result<Vec<u8>> {
+    let mut stream = ZStream {
+        next_in: std::ptr::null(),
+        avail_in: 0,
+        total_in: 0,
+        next_out: std::ptr::null_mut(),
+        avail_out: 0,
+        total_out: 0,
+        msg: std::ptr::null(),
+        state: std::ptr::null_mut(),
+        zalloc: std::ptr::null(),
+        zfree: std::ptr::null(),
+        opaque: std::ptr::null_mut(),
+        data_type: 0,
+        adler: 0,
+        reserved: 0,
+    };
+    // SAFETY: stream is a zeroed z_stream (default allocators); the version string is libz's own.
+    let code = unsafe { deflateInit2_(&mut stream, -1, 8, -15, 8, 0, zlibVersion(), std::mem::size_of::<ZStream>() as c_int) };
+    if code != Z_OK {
+        return Err(io::Error::other("deflateInit2"));
+    }
+    let mut output: Vec<u8> = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut run = |stream: &mut ZStream, input: &[u8], flush: c_int| -> io::Result<()> {
+        // Python feeds at most UINT_MAX bytes per call; members here are below 64 MiB.
+        stream.next_in = input.as_ptr();
+        stream.avail_in = u32::try_from(input.len()).map_err(|_| io::Error::other("input too large"))?;
+        loop {
+            stream.next_out = chunk.as_mut_ptr();
+            stream.avail_out = chunk.len() as u32;
+            // SAFETY: next_in/avail_in describe `input`, next_out/avail_out describe `chunk`;
+            // both outlive the call. The stream was initialised by deflateInit2_.
+            let code = unsafe { deflate(stream, flush) };
+            let produced = chunk.len() - stream.avail_out as usize;
+            output.extend_from_slice(&chunk[..produced]);
+            match code {
+                Z_STREAM_END => return Ok(()),
+                Z_OK | Z_BUF_ERROR if stream.avail_out != 0 && flush == Z_NO_FLUSH => return Ok(()),
+                Z_OK | Z_BUF_ERROR => {
+                    if stream.avail_out != 0 && code == Z_BUF_ERROR {
+                        return Err(io::Error::other("deflate"));
+                    }
+                }
+                _ => return Err(io::Error::other("deflate")),
+            }
+        }
+    };
+    let result = run(&mut stream, data, Z_NO_FLUSH).and_then(|()| run(&mut stream, &[], Z_FINISH));
+    // SAFETY: the stream was initialised by deflateInit2_ and is ended exactly once.
+    unsafe { deflateEnd(&mut stream) };
+    result.map(|()| output)
+}

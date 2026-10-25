@@ -75,7 +75,8 @@ def python_answer(call):
 
 # ---------------------------------------------------------------- _parts
 
-PIECES = ['a', 'src', 'main.rs', 'tests', 'x.py', '..', '.', '', 'a\\b', 'a:b', 'nul\0', 'ok-name',
+# pathlib suffix/stem edges where CPython 3.12 (the app) and 3.13+ differ (D6).
+PIECES = ['secrets.', 'id_rsa.', '..pem', 'a.pem.', 'credentials..', '..key', 'keychain.', 'a', 'src', 'main.rs', 'tests', 'x.py', '..', '.', '', 'a\\b', 'a:b', 'nul\0', 'ok-name',
           '.env', '.env.local', '.envrc', '.git', '.hidden', 'build', 'BUILD', 'Build', 'target', 'node_modules',
           '__pycache__', '.earendel', '.earendel-tmp', 'credentials', 'Credentials.json', 'secrets', 'SECRETS.txt',
           'id_rsa', 'id_rsa.pub', 'ID_ED25519', 'id_dsa', 'authorized_keys', 'known_hosts', 'keychain',
