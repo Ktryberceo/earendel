@@ -32,7 +32,7 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 | job-core | `developer_context`, `developer_python_diagnostics`, `developer_review`, `developer_skills` | their `core/*.rs`, specs |
 | variants | `pycompat` csv/difflib/shlex; `developer_variants`, `developer_memory` text | `pycompat/{csv,difflib,shlex}.rs`, their `core/*.rs` |
 | test-map | phase 0.5: classify every test, `tests/port-map.tsv` + checker | `tests/rust_port/classify.py`, `port_map_check.py` |
-| sandbox | S2 first slice: path validation, no-follow I/O, SBPL goldens, port leases | `host/crates/sandbox`, workspace `Cargo.toml` |
+| sandbox | S2 slice 1 done (`d2696006`); slice 2 running: `_execute`, sweep, probe | `host/crates/sandbox`, workspace `Cargo.toml` |
 | lead | `reasoning`, `context_budget` (depend on the above), integration, check.sh | shared files |
 
 ## Decisions (adaptations of the plan, with the reason)
@@ -86,5 +86,8 @@ The lead session integrates, reviews, commits and owns shared files (`bridge.rs`
 - Tooling pitfall: the Write tool turns `\\uXXXX` text into the character; write non-ASCII literally.
 - `developer_intent`: 377 tests in 14 unchanged test modules pass against Rust (13 min);
   differential `tests/rust_port/intent_diff.py` 28,369 texts × 10 variants = 283,690 cases, 0 differences.
+- Sandbox slice 1 (lead rerun): 40,000 `_parts`, 6,000 policies, 3,929 file ops, 33 local addresses, 0 differences;
+  84 SBPL goldens identical; 29 Rust tests. Findings: fds leak into children without CLOEXEC-default
+  spawn (119/300), non-ASCII paths fail closed in SBPL (also on main; note in shared notes).
 - Test map: 1,260 tests — pure 521, boundary 160, white-box 579 (`docs/rust-migration/TEST-CLASSES.md`).
 - Regex differential: 189 patterns × 28,369 texts, 0 differences, 43 s (release bridge).
