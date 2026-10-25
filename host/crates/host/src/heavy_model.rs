@@ -1,0 +1,8 @@
+//! Port of `scripts/heavy_model.py` (not started).
+
+use serde_json::Value;
+
+pub fn bridge(function: &str, params: &Value, state: &Value) -> Result<Value, String> {
+    let _ = (params, state);
+    Err(format!("heavy_model.{function} is not ported"))
+}

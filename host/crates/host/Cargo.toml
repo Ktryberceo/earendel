@@ -1,0 +1,17 @@
+[package]
+name = "earendel-host"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The task module on 127.0.0.1:47321 and everything around it (seam S4): edge proxy, chat agent
+# and commands, project runtime, sessions, preview, API, diagnostics, verification, setup.
+[dependencies]
+earendel-core = { path = "../core" }
+earendel-job = { path = "../job" }
+earendel-sandbox = { path = "../sandbox" }
+earendel-data = { path = "../data" }
+pycompat = { path = "../pycompat" }
+serde_json.workspace = true
+tokio = { version = "=1.54.1", features = ["rt", "time", "net", "io-util", "sync", "macros", "process", "fs"] }

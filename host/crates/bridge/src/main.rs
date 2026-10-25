@@ -35,6 +35,9 @@ fn dispatch(name: &str, params: &Value, state: &Value) -> Result<Value, String> 
         if let Some(result) = earendel_job::bridge::call(module, function, params, state) {
             return result;
         }
+        if let Some(result) = earendel_host::bridge::call(module, function, params, state) {
+            return result;
+        }
     }
     earendel_core::bridge::call(name, params, state)
 }
@@ -67,6 +70,7 @@ fn with_id(mut reply: Value, id: Option<u64>) -> Value {
 fn main() {
     std::panic::set_hook(Box::new(|_| {}));
     earendel_job::bridge::register();
+    earendel_host::bridge::register();
     let waiters: Waiters = Arc::new(Mutex::new(HashMap::new()));
     // Replies to callbacks of requests without an id (the old in-line protocol) arrive here.
     let (inline_tx, inline_rx) = channel::<Value>();
