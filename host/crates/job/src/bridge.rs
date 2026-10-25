@@ -19,6 +19,7 @@ pub fn call(module: &str, function: &str, p: &Value, state: &Value) -> Option<Re
 /// Register the job classes the Python proxies construct (called once by the bridge binary).
 pub fn register() {
     earendel_core::objects::register_builtin();
+    crate::jobs_bridge::register();
 }
 
 /// Run an async entry point to completion on a fresh current-thread runtime.

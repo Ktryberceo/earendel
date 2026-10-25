@@ -7,5 +7,17 @@
 pub mod bridge;
 pub mod developer_acceptance;
 pub mod developer_brief;
+pub mod developer_job;
+pub mod developer_jobs;
+pub mod developer_tools;
 pub mod developer_review_v2;
+pub mod jobs_bridge;
+pub mod jobs_host;
+pub mod jobs_py;
 pub mod ollama;
+pub mod plan_context;
+pub mod plan_engine;
+pub mod review_v2_job;
+pub mod tool_loop;
+#[cfg(test)]
+mod job_tests;

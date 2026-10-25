@@ -1,0 +1,1 @@
+The host ran your program the way the user will run it. A mismatch with an example the request states is a defect: fix the code. A mismatch with the independent reading of the request may be a defect in your code or in that reading: check the request; fix the code, or call finish again on the same source and a reviewer will weigh it.

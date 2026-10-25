@@ -1,0 +1,521 @@
+//! Rust tests of the developer job on in-memory host objects. Most behaviour is proven by the
+//! unchanged Python tests through the bridge (tests/rust_port/jobs/run_tests.py) and the replay
+//! differential; the tests here cover what those cannot drive: Python tests that patch module
+//! internals or set private attributes (tests/rust_port/jobs/mapping.tsv), and the Rust-only
+//! paths (the tokio deadline around a Rust generator).
+
+use crate::developer_job::{ClassAttrs, Host, Job, Kind, Transport};
+use crate::developer_jobs::{self as dj, JobsConfig};
+use crate::developer_review_v2::Fut;
+use crate::jobs_host::{monotonic, Callable, Cancel, JobError, Scope, Workspace, JR};
+use crate::jobs_py::{self as py, get, s};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+const PASSING: &str = "running 1 test\ntest t ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored";
+
+#[derive(Default)]
+struct MemWs {
+    files: Mutex<BTreeMap<String, String>>,
+    runs: Mutex<Vec<(String, String)>>,
+    exports: Mutex<usize>,
+    results: Mutex<HashMap<String, Value>>,
+    prerequisites: Mutex<Value>,
+}
+
+impl MemWs {
+    fn with(files: &[(&str, &str)]) -> MemWs {
+        let ws = MemWs::default();
+        for (p, t) in files {
+            ws.files.lock().unwrap().insert(p.to_string(), t.to_string());
+        }
+        *ws.prerequisites.lock().unwrap() = json!({"tools": {}, "scope": "unit fixture"});
+        ws
+    }
+}
+
+fn not_here<T>(name: &str) -> JR<T> {
+    Err(JobError::raise("AttributeError", format!("'MemWs' object has no attribute '{name}'")))
+}
+
+impl Workspace for MemWs {
+    fn has(&self, _name: &str) -> bool {
+        false
+    }
+    fn root(&self) -> JR<Option<String>> {
+        Ok(Some("/owned-fixture/project".into()))
+    }
+    fn list_files(&self) -> JR<Value> {
+        let files = self.files.lock().unwrap();
+        Ok(Value::Array(
+            files
+                .iter()
+                .map(|(p, t)| json!({"path": p, "bytes": t.len(), "sha256": py::sha256_hex(t.as_bytes())}))
+                .collect(),
+        ))
+    }
+    fn read_file(&self, path: &Value) -> JR<Value> {
+        let files = self.files.lock().unwrap();
+        files.get(&py::str_of(path)).map(|t| s(t)).ok_or_else(|| JobError::raise("KeyError", py::repr(path)))
+    }
+    fn write_file(&self, path: &Value, text: &Value) -> JR<()> {
+        self.files.lock().unwrap().insert(py::str_of(path), py::str_of(text));
+        Ok(())
+    }
+    fn rollback_file(&self, path: &Value) -> JR<()> {
+        self.files.lock().unwrap().remove(&py::str_of(path));
+        Ok(())
+    }
+    fn parts(&self, path: &Value) -> JR<()> {
+        JobsConfig::default().ws.parts(&py::str_of(path)).map(|_| ()).map_err(|e| JobError::raise("WorkspaceError", e))
+    }
+    fn lock(&self) -> JR<()> {
+        Ok(())
+    }
+    fn unlock(&self) -> JR<()> {
+        Ok(())
+    }
+    fn running(&self) -> JR<bool> {
+        Ok(false)
+    }
+    fn prerequisites(&self) -> JR<Value> {
+        Ok(self.prerequisites.lock().unwrap().clone())
+    }
+    fn commands(&self) -> JR<Value> {
+        not_here("commands")
+    }
+    fn check_identity(&self, _profile: &Value, _path: &Value) -> JR<Value> {
+        not_here("check_identity")
+    }
+    fn run<'a>(&'a self, profile: Value, path: Value, _cancel: Value, _timeout: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            self.runs.lock().unwrap().push((py::str_of(&profile), py::str_of(&path)));
+            let fixed = self.results.lock().unwrap().get(&py::str_of(&profile)).cloned();
+            Ok(fixed.unwrap_or_else(|| json!({"ok": true, "exit_code": 0, "stdout": PASSING, "stderr": ""})))
+        })
+    }
+    fn run_command<'a>(&'a self, _argv: Value, _c: Option<Value>, _t: Value, _s: Option<Value>) -> Fut<'a, JR<Value>> {
+        Box::pin(async move { not_here("run_command") })
+    }
+    fn run_shell<'a>(&'a self, _l: Value, _c: Value, _t: Value, _s: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move { not_here("run_shell") })
+    }
+    fn observe_app<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move { not_here("observe_app") })
+    }
+    fn remove_output(&self, _path: &str) -> JR<()> {
+        Ok(())
+    }
+    fn write_output(&self, _path: &str, _data: &Value) -> JR<()> {
+        Ok(())
+    }
+    fn remove_stray_outputs(&self) -> JR<Value> {
+        Ok(json!([]))
+    }
+    fn install_package(&self, _n: &Value, _e: &Value) -> JR<Value> {
+        Ok(json!({"ok": false, "reason": "package_mirror_unavailable"}))
+    }
+    fn package_app(&self) -> JR<()> {
+        Ok(())
+    }
+    fn export_zip(&self) -> JR<Value> {
+        *self.exports.lock().unwrap() += 1;
+        Ok(py::bytes_value(py::dumps_default(&json!(*self.files.lock().unwrap())).unwrap().as_bytes()))
+    }
+    fn read_memory(&self) -> JR<Value> {
+        not_here("read_memory")
+    }
+    fn write_memory(&self, _text: &str) -> JR<()> {
+        not_here("write_memory")
+    }
+    fn data_inspect(&self, _id: &Value) -> JR<Value> {
+        not_here("data_store")
+    }
+    fn discard_migration(&self, _s: &Value) -> JR<()> {
+        Ok(())
+    }
+    fn promote_migration(&self, _s: &Value, _c: Value) -> JR<Value> {
+        not_here("promote_migration")
+    }
+    fn recover_migration_promotion(&self, _s: &Value) -> JR<Value> {
+        not_here("recover_migration_promotion")
+    }
+    fn stage_migration<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move { not_here("stage_migration") })
+    }
+    fn open_fresh<'a>(&'a self, _root: &'a Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> {
+        Box::pin(async move { not_here("open_fresh") })
+    }
+}
+
+#[derive(Default)]
+struct Flag(AtomicBool);
+
+impl Cancel for Flag {
+    fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+    fn set(&self) {
+        self.0.store(true, Ordering::SeqCst)
+    }
+    fn as_value(&self) -> Value {
+        Value::Null
+    }
+}
+
+/// Scripted replies (`turns`), recording each request's messages.
+struct Script {
+    replies: Mutex<VecDeque<Value>>,
+    seen: Mutex<Vec<Value>>,
+    delay: Option<f64>,
+    dropped: Arc<AtomicBool>,
+}
+
+impl Script {
+    fn new(replies: Vec<Value>) -> Script {
+        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), delay: None, dropped: Arc::default() }
+    }
+}
+
+struct SetOnDrop(Arc<AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Callable for Script {
+    fn identity(&self) -> u64 {
+        self as *const Script as u64
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let _guard = SetOnDrop(self.dropped.clone());
+            self.seen.lock().unwrap().push(args.get(1).cloned().unwrap_or(Value::Null));
+            if let Some(seconds) = self.delay {
+                tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
+            }
+            let reply = self.replies.lock().unwrap().pop_front().unwrap_or_else(|| turn(vec![]));
+            Ok(py::tuple(vec![reply, json!({"eval_count": 1})]))
+        })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(Value::Null)
+    }
+}
+
+struct NoTransport;
+
+impl Transport for NoTransport {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+fn host<'a>(ws: &'a MemWs, cancel: &'a Flag, chat: Option<&'a dyn Callable>, reviewer: Option<&'a dyn Callable>, generator: Option<&'a dyn Callable>) -> Host<'a> {
+    Host {
+        workspace: ws,
+        cancel,
+        generator,
+        reviewer,
+        chat,
+        notify: None,
+        briefer: None,
+        progress_observer: None,
+        live_sink: None,
+        acceptance_generate: None,
+        review_v2_generate: None,
+        overrides: HashMap::new(),
+        engine_probe: None,
+        thinking_supported: None,
+        chat_turn_module: None,
+        chat_turn_default: None,
+        transport: &NoTransport,
+    }
+}
+
+fn cfg() -> JobsConfig {
+    JobsConfig { scripts_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts"), ..JobsConfig::default() }
+}
+
+fn contract(runtime: &str) -> Value {
+    json!({"request": "Implement a local counter with coherent ordered event history.", "runtime": runtime,
+           "role": "development", "needs_launch": false, "limit_s": 3600})
+}
+
+fn call(name: &str, arguments: Value) -> Value {
+    json!({"function": {"name": name, "arguments": arguments}})
+}
+
+fn turn(calls: Vec<Value>) -> Value {
+    json!({"content": "", "tool_calls": calls, "done_reason": "stop"})
+}
+
+fn verdict(finish: bool, summary: &str) -> Value {
+    json!({"files": [], "checks": [], "finish": finish, "summary": summary})
+}
+
+fn tool_job(contract: Value) -> Job {
+    Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), cfg(), contract, s("fixture-model"), Value::Null)
+}
+
+fn plan_job(contract: Value) -> Job {
+    Job::new(Kind::default(), ClassAttrs::default(), cfg(), contract, s("fixture"), Value::Null)
+}
+
+fn block<F: std::future::Future>(f: F) -> F::Output {
+    crate::bridge::block_on(f)
+}
+
+fn tool_results(messages: &Value) -> Vec<Value> {
+    py::list(messages)
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| serde_json::from_str(m["content"].as_str().unwrap()).unwrap())
+        .collect()
+}
+
+#[test]
+fn write_check_finish_reaches_review_and_export() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let source = "fn main() {}\n#[cfg(test)] mod tests { #[test] fn t() {} }";
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": source}))]),
+        turn(vec![call("run_check", json!({"profile": "rust_build", "path": "main.rs"}))]),
+        turn(vec![call("finish", json!({"summary": "Counter with ordered history and tests."}))]),
+    ]);
+    let reviewer = Script::new(vec![verdict(true, "Traced two ordered sequences.")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(ws.files.lock().unwrap()["main.rs"], source);
+    assert_eq!(*ws.exports.lock().unwrap(), 1);
+    let runs: Vec<String> = ws.runs.lock().unwrap().iter().map(|r| r.0.clone()).collect();
+    assert_eq!(runs, ["rust_build", "rust_build", "rust_test"]);
+    assert_eq!((result["turns"].clone(), result["finish_attempts"].clone()), (json!(3), json!(1)));
+    let seen = chat.seen.lock().unwrap();
+    assert_eq!(tool_results(&seen[1])[0]["changed"], json!(true));
+}
+
+#[test]
+fn repeated_call_on_unchanged_source_is_not_run() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("run_check", json!({"profile": "rust_build", "path": "main.rs"}))]),
+        turn(vec![call("run_check", json!({"profile": "rust_build", "path": "main.rs"}))]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    assert_eq!(tool_results(&seen[3]).last().unwrap()["reason"], json!("repeated_call"));
+}
+
+/// test_developer_review_flow.test_outer_owner_deadline_cancels_reviewer_ignoring_inner_timeout:
+/// the owner's deadline cancels a reviewer that ignores its own timeout (Rust generator: the
+/// tokio deadline drops it).
+#[test]
+fn outer_owner_deadline_cancels_reviewer_ignoring_inner_timeout() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![json!({"files": [{"path": "main.rs", "content": "fn main() {}"}], "checks": [], "finish": true, "summary": "Done."})]);
+    let mut reviewer = Script::new(vec![verdict(true, "fine")]);
+    reviewer.delay = Some(3.0);
+    let closed = reviewer.dropped.clone();
+    let h = host(&ws, &cancel, None, Some(&reviewer), Some(&actor));
+    let job = plan_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    // Python gives the job 1.02 s; a debug build needs more than 20 ms to reach the review.
+    job.st().deadline = monotonic() + 1.5;
+    let result = block(job.run_plan(&h)).unwrap();
+    assert_eq!(result["reason"], json!("developer_deadline"), "{result}");
+    assert_eq!(result["review_status"], json!("incomplete"));
+    assert!(closed.load(Ordering::SeqCst), "{:?}", job.history());
+    assert_eq!(*ws.exports.lock().unwrap(), 0);
+}
+
+/// test_developer_large_context.test_large_passed_python_context_retains_completed_reconsideration_repair
+/// (sets _review_attempt and the reconsideration sets): a completed reconsideration of the same
+/// unchanged concern requires repair, and the context says so.
+#[test]
+fn completed_reconsideration_requires_repair_in_context() {
+    let ws = MemWs::with(&[("main.py", "print('total')\n")]);
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, None, Some(&reviewer), None);
+    let job = plan_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.st().feedback = vec![json!({"profile": "python_check", "path": "", "ok": true, "exit_code": 0, "stdout": "", "stderr": ""})];
+    let messages = job.review_messages(&h).unwrap();
+    let identity = job.review_identity(&messages).unwrap();
+    let fingerprint = earendel_core::developer_context::decode_context(&messages[1]["content"], &cfg().ws).unwrap();
+    let report = json!({"state": "model_review_completed", "finish": false, "summary": "The total ignores refunds.",
+                        "acceptance_verified": false, "execution_observed": false, "model": "fixture",
+                        "review_fingerprint": fingerprint["review_fingerprint"], "source_fingerprint": fingerprint["source_fingerprint"],
+                        "request_sha256": fingerprint["request_sha256"], "summary_sha256": "x"});
+    let checks = job.check_identity(&h).unwrap();
+    {
+        let mut st = job.st();
+        st.review_report = report.clone();
+        st.report_gen += 1;
+        st.review_status = "concern".into();
+        st.review_attempt = Some(crate::developer_job::ReviewAttempt {
+            identity: identity.clone(),
+            checks,
+            report_gen: st.report_gen,
+            report,
+            reviewer: Some(reviewer.identity()),
+            actor_summary_sha256: String::new(),
+        });
+        st.review_reconsidered.insert(identity.clone());
+        st.review_reconsideration_completed.insert(identity);
+    }
+    assert!(job.review_repair_required(&h).unwrap());
+    let context: Value = serde_json::from_str(job.context(&h).unwrap()[1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(context["review_repair_required"], json!(true));
+    assert_eq!(context["task_phase"], json!("repair"));
+    assert!(context["current_task"].as_str().unwrap().contains("Independent reconsideration completed"));
+    assert_eq!(context["model_review"]["finish"], json!(false));
+}
+
+/// A source of `n` bytes that JSON escapes into about twice as many.
+fn escaped_source(n: usize) -> String {
+    let line = "print(\"a\\\"b\")  # \"quoted\" \\ text\n";
+    line.repeat(n / line.len() + 1)[..n].to_string()
+}
+
+/// test_developer_context_feedback frozen-terminal tests (they patch actor_instruction to the
+/// Rust instruction): the established representations overflow, and only the Node/Python
+/// framed fallback fits, keeping every source byte. Here the runtime selects the instruction.
+#[test]
+fn established_context_overflows_and_only_the_framed_fallback_fits() {
+    let source = escaped_source(20000);
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    for (runtime, path, fits) in [("rust", "main.rs", false), ("node", "main.js", true), ("python", "main.py", true)] {
+        let ws = MemWs::with(&[(path, &source)]);
+        let h = host(&ws, &cancel, None, Some(&reviewer), None);
+        let job = plan_job(contract(runtime));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.st().feedback = vec![json!({"profile": "node_check", "path": path, "ok": false, "exit_code": 1, "stdout": "", "stderr": "boom"})];
+        match job.context(&h) {
+            Ok(messages) => {
+                assert!(fits, "{runtime} should overflow");
+                let content = messages[1]["content"].as_str().unwrap();
+                assert!(content.starts_with(earendel_core::developer_context::FRAME_PREFIX));
+                let decoded = earendel_core::developer_context::decode_context(&messages[1]["content"], &cfg().ws).unwrap();
+                assert_eq!(decoded["source"][path], json!(source));
+                assert!(earendel_core::developer_context::context_size(&messages).unwrap() <= dj::CONTEXT_BYTES);
+                assert!(job.st().host_context_prerequisites.is_some());
+            }
+            Err(error) => {
+                assert!(!fits, "{runtime}: {error:?}");
+                assert_eq!(error.message(), "project_context_too_large");
+            }
+        }
+    }
+}
+
+/// test_developer_context_feedback.test_last_fallback_is_independent_of_external_executable_path_lengths
+/// (patches compact_actor_prerequisites): the fallback shows tool availability, never the host's
+/// executable paths, so their length cannot change whether the context fits; the exact
+/// prerequisites stay in provenance.
+#[test]
+fn last_fallback_is_independent_of_executable_path_lengths() {
+    let source = escaped_source(20000);
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let mut contexts = Vec::new();
+    for path_length in [10, 4000] {
+        let ws = MemWs::with(&[("main.js", &source)]);
+        let tool = format!("/{}", "x".repeat(path_length));
+        *ws.prerequisites.lock().unwrap() = json!({"tools": {"node": tool, "python3": null, "empty_host_tool": ""}});
+        let h = host(&ws, &cancel, None, Some(&reviewer), None);
+        let job = plan_job(contract("node"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.st().feedback = vec![json!({"profile": "node_check", "path": "main.js", "ok": false, "stderr": "boom"})];
+        let messages = job.context(&h).unwrap();
+        let decoded = earendel_core::developer_context::decode_context(&messages[1]["content"], &cfg().ws).unwrap();
+        assert_eq!(decoded["prerequisites"]["tools_available"], json!({"node": true, "python3": false, "empty_host_tool": false}));
+        assert!(get(&decoded["prerequisites"], "tools").is_null());
+        assert_eq!(job.st().host_context_prerequisites.clone().unwrap()["tools"]["node"], json!(tool));
+        contexts.push(messages[1]["content"].clone());
+    }
+    assert_eq!(contexts[0], contexts[1]);
+}
+
+/// test_developer_large_context.test_actual_passed_python_tests_and_static_concern_fit_without_promoting_or_discarding_source
+/// (patches compact_migration_feedback): a successful python_test report has a lossless
+/// projection, unknown or failing reports keep their excerpts.
+#[test]
+fn compact_migration_feedback_projects_only_complete_successful_reports() {
+    let binding = json!({"data_id": "d", "generation": 1, "original_sha256": "o", "current": {"user_version": 1, "sha256": "o"}});
+    let ok = "test_a (tests.test_x.T.test_a) ... ok\ntest_b (tests.test_x.T.test_b) ... ok\n\n".to_string() + &"-".repeat(70) + "\nRan 2 tests in 0.001s\n\nOK\n";
+    let item = json!({"profile": "python_test", "path": "", "ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "", "stderr": ok});
+    let bounded = json!({"profile": "python_test", "path": "", "ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "", "stderr": ok, "stderr_sha256": "h"});
+    let (view, compacted) = dj::compact_migration_feedback(&item, &bounded, &binding, &Map::new());
+    assert!(compacted);
+    assert_eq!(view, json!({"profile": "python_test", "path": "", "stderr_counts": {"tests": 2, "pass": 2, "skipped": 0},
+                            "stderr_raw_bytes": ok.len(), "stderr_sha256": py::sha256_hex(ok.as_bytes())}));
+    for broken in [ok.replace("Ran 2", "Ran 3"), ok.replace("... ok\n\n", "... skipped 'x'\n\n"), "FAILED".to_string()] {
+        let item = json!({"profile": "python_test", "path": "", "ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "", "stderr": broken});
+        let (view, compacted) = dj::compact_migration_feedback(&item, &bounded, &binding, &Map::new());
+        assert!(!compacted);
+        assert_eq!(view, bounded);
+    }
+    let (view, compacted) = dj::compact_migration_feedback(&item, &bounded, &Value::Null, &Map::new());
+    assert!(!compacted);
+    assert_eq!(view, bounded);
+}
+
+#[test]
+fn guard_test_result_requires_the_runner_summary() {
+    let pass = json!({"ok": true, "stdout": "test result: ok. 2 passed; 0 failed", "stderr": ""});
+    assert_eq!(dj::guard_test_result(&s("rust_test"), &pass), pass);
+    let none = dj::guard_test_result(&s("rust_test"), &json!({"ok": true, "stdout": "", "stderr": ""}));
+    assert_eq!(none["reason"], json!("no_test_summary"));
+    let zero = dj::guard_test_result(&s("python_test"), &json!({"ok": true, "stdout": "Ran 0 tests in 0.0s\n\nOK"}));
+    assert_eq!(zero["reason"], json!("no_tests_executed"));
+    let failed = dj::guard_test_result(&s("node_test"), &json!({"ok": true, "stdout": "\u{2139} tests 3\n\u{2139} fail 1"}));
+    assert_eq!(failed["reason"], json!("tests_failed_despite_exit_0"));
+    assert_eq!(dj::guard_test_result(&s("rust_build"), &json!({"ok": true})), json!({"ok": true}));
+}
+
+#[test]
+fn validate_plan_reports_bounded_field_errors() {
+    let bad = |v: Value| dj::validate_plan(&v, false, dj::MAX_PLAN_BYTES).unwrap_err();
+    let e = bad(json!({"files": [], "checks": []}));
+    assert_eq!(e.attr("plan_error").unwrap(), &json!({"field": "finish", "reason": "missing_field"}));
+    let e = bad(json!({"files": [], "checks": [{"profile": "sqlite_migrate", "path": ""}], "finish": true, "summary": ""}));
+    assert_eq!(e.attr("plan_error").unwrap()["reason"], json!("unsupported_value"));
+    assert!(dj::validate_plan(&json!({"files": [], "checks": [{"profile": "sqlite_migrate", "path": ""}], "finish": true, "summary": ""}), true, dj::MAX_PLAN_BYTES).is_ok());
+    let e = bad(json!({"files": [{"path": "a", "content": ""}, {"path": "A", "content": ""}], "checks": [], "finish": true, "summary": ""}));
+    assert_eq!(e.attr("plan_error").unwrap(), &json!({"field": "files[1].path", "reason": "duplicate_path"}));
+}
+
+#[test]
+fn turn_limit_follows_the_measured_speed() {
+    let cfg = crate::developer_tools::ToolsConfig::default();
+    use crate::developer_tools::{turn_limit_for, ACTOR_TURN_FLOOR_S, ACTOR_TURN_LIMIT_S};
+    assert_eq!(turn_limit_for(None, &cfg), ACTOR_TURN_LIMIT_S);
+    assert!(turn_limit_for(Some(40.0), &cfg) < 700);
+    assert_eq!(turn_limit_for(Some(8.0), &cfg), ACTOR_TURN_LIMIT_S);
+    assert_eq!(turn_limit_for(Some(1000.0), &cfg), ACTOR_TURN_FLOOR_S);
+    assert_eq!(turn_limit_for(Some(f64::NAN), &cfg), ACTOR_TURN_LIMIT_S);
+}

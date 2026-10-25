@@ -1,0 +1,1 @@
+Return files:[], edits:[]. Preserve every source byte. Run existing checks/SQL. Report failures or static disagreement; finish:true requests host verification.

@@ -1,0 +1,235 @@
+//! What the developer job receives from its host, as traits, and the exception type the job
+//! code raises and catches.
+//!
+//! Python's `DeveloperJob` duck-types its collaborators: a workspace (files, sandboxed checks,
+//! commands, packaging, copied data), awaitable callables (the plan generator, the reviewer, the
+//! tool-loop chat, the briefer, the notifier), plain callables (the progress observer, the live
+//! sink) and an `asyncio.Event` for cancellation. Each becomes a trait here. The production host
+//! implements them in Rust (S4); the bridge implements them with the Python objects the unchanged
+//! tests pass (`jobs_bridge`). Values cross as `serde_json::Value` with the `pyobj` tags for what
+//! JSON cannot carry (bytes, tuples, lone surrogates), so Python's dict order, ints and floats
+//! survive unchanged.
+
+use crate::developer_review_v2::{Fut, PyFail};
+use earendel_core::developer_context::pyobj;
+use serde_json::{json, Map, Value};
+
+/// A Python exception the job raises or catches: the exception itself and the attributes the job
+/// code reads (`metrics`, `plan_error`, `__cause__.metrics` as `cause_metrics`, `response_value`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobError {
+    pub fail: PyFail,
+    /// Boxed: a `JR<T>` stays small.
+    pub attrs: Box<Map<String, Value>>,
+}
+
+pub type JR<T> = Result<T, JobError>;
+
+/// Base classes (most derived first, without `object`) of the exceptions this code raises.
+fn mro(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "ValueError" => &["ValueError", "Exception", "BaseException"],
+        "DataError" => &["DataError", "ValueError", "Exception", "BaseException"],
+        "WorkspaceError" => &["WorkspaceError", "ValueError", "Exception", "BaseException"],
+        "OutputLimit" => &["OutputLimit", "ValueError", "Exception", "BaseException"],
+        "TimeoutError" => &["TimeoutError", "OSError", "Exception", "BaseException"],
+        "OSError" => &["OSError", "Exception", "BaseException"],
+        "KeyError" => &["KeyError", "LookupError", "Exception", "BaseException"],
+        "IndexError" => &["IndexError", "LookupError", "Exception", "BaseException"],
+        "TypeError" => &["TypeError", "Exception", "BaseException"],
+        "AttributeError" => &["AttributeError", "Exception", "BaseException"],
+        "RuntimeError" => &["RuntimeError", "Exception", "BaseException"],
+        "RecursionError" => &["RecursionError", "RuntimeError", "Exception", "BaseException"],
+        "CancelledError" => &["CancelledError", "BaseException"],
+        _ => &["Exception", "BaseException"],
+    }
+}
+
+impl JobError {
+    pub fn raise(kind: &str, message: impl Into<String>) -> JobError {
+        JobError { fail: PyFail::raise(kind, message), attrs: Box::default() }
+    }
+    pub fn value(message: impl Into<String>) -> JobError {
+        JobError::raise("ValueError", message)
+    }
+    pub fn timeout(message: impl Into<String>) -> JobError {
+        JobError::raise("TimeoutError", message)
+    }
+    pub fn cancelled() -> JobError {
+        JobError::raise("CancelledError", "")
+    }
+    pub fn with(mut self, key: &str, value: Value) -> JobError {
+        self.attrs.insert(key.to_string(), value);
+        self
+    }
+    /// The class names, most derived first.
+    pub fn kinds(&self) -> Vec<String> {
+        match &self.fail {
+            PyFail::Callback { kinds, .. } => kinds.clone(),
+            PyFail::Raise { kind, .. } => {
+                let own = mro(kind);
+                if own[0] == kind {
+                    own.iter().map(|k| k.to_string()).collect()
+                } else {
+                    std::iter::once(kind.clone()).chain(own.iter().map(|k| k.to_string())).collect()
+                }
+            }
+        }
+    }
+    /// `type(error).__name__`.
+    pub fn type_name(&self) -> String {
+        self.kinds().into_iter().next().unwrap_or_else(|| "Exception".into())
+    }
+    /// `isinstance(error, kind)`.
+    pub fn is(&self, kind: &str) -> bool {
+        self.kinds().iter().any(|k| k == kind)
+    }
+    /// `isinstance(error, asyncio.CancelledError)` (a BaseException: `except Exception` misses it).
+    pub fn is_cancelled(&self) -> bool {
+        self.is("CancelledError")
+    }
+    /// `except Exception` catches it.
+    pub fn is_exception(&self) -> bool {
+        self.is("Exception")
+    }
+    /// `str(error)`.
+    pub fn message(&self) -> &str {
+        self.fail.message()
+    }
+    pub fn attr(&self, name: &str) -> Option<&Value> {
+        self.attrs.get(name)
+    }
+    pub fn has(&self, name: &str) -> bool {
+        self.attrs.contains_key(name)
+    }
+    /// `getattr(error, 'metrics', getattr(error.__cause__, 'metrics', {}))`.
+    pub fn metrics_or_cause(&self) -> Value {
+        self.attrs
+            .get("metrics")
+            .or_else(|| self.attrs.get("cause_metrics"))
+            .cloned()
+            .unwrap_or_else(|| json!({}))
+    }
+    /// `getattr(error, 'metrics', {})`.
+    pub fn metrics(&self) -> Value {
+        self.attrs.get("metrics").cloned().unwrap_or_else(|| json!({}))
+    }
+}
+
+impl From<PyFail> for JobError {
+    fn from(fail: PyFail) -> JobError {
+        crate::jobs_bridge::attach_attrs(fail)
+    }
+}
+
+impl From<earendel_core::rpc::PyErr> for JobError {
+    fn from(error: earendel_core::rpc::PyErr) -> JobError {
+        JobError::from(PyFail::from(error))
+    }
+}
+
+impl From<pyobj::PyErr> for JobError {
+    fn from(error: pyobj::PyErr) -> JobError {
+        JobError::raise(error.kind, error.msg)
+    }
+}
+
+impl JobError {
+    /// For code ported by other agents that takes [`PyFail`]: the attributes travel with an id
+    /// (`jobs_bridge::stash`) and come back on the way out.
+    pub fn into_fail(self) -> PyFail {
+        crate::jobs_bridge::stash(self)
+    }
+}
+
+/// How an awaitable callable is awaited: inside `asyncio.timeout(deadline - now)` when the job
+/// set one, with the job's stream observer (`_STREAM_PROGRESS`) and the live view (`LIVE`) set
+/// as the Python job sets those context variables around a generation.
+#[derive(Debug, Clone, Default)]
+pub struct Scope {
+    /// Absolute `time.monotonic()` deadline.
+    pub deadline: Option<f64>,
+    pub stream: bool,
+    pub live: bool,
+}
+
+/// A host callable: `await f(*args, **kwargs)` (or `f(*args, **kwargs)` for a plain one).
+pub trait Callable {
+    /// `id(f)`: the job compares reviewers with `is`.
+    fn identity(&self) -> u64;
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>>;
+    /// A plain (synchronous) call.
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value>;
+}
+
+/// The workspace the job works in (Python `developer_workspace.Workspace` or a test fake).
+/// Methods mirror the Python calls the job makes, argument for argument; `cancel` is the job's
+/// cancellation event as the workspace receives it (`cancel_event=`).
+pub trait Workspace {
+    /// `hasattr(workspace, name)` (and, for `check_identity`, `callable(getattr(...))`).
+    fn has(&self, name: &str) -> bool;
+    /// `str(workspace.root)`, or None when the workspace has no `root`.
+    fn root(&self) -> JR<Option<String>>;
+    fn list_files(&self) -> JR<Value>;
+    fn read_file(&self, path: &Value) -> JR<Value>;
+    fn write_file(&self, path: &Value, text: &Value) -> JR<()>;
+    fn rollback_file(&self, path: &Value) -> JR<()>;
+    /// `workspace._parts(path)`.
+    fn parts(&self, path: &Value) -> JR<()>;
+    /// `with workspace._lock:` enter / exit, and `workspace._running`.
+    fn lock(&self) -> JR<()>;
+    fn unlock(&self) -> JR<()>;
+    fn running(&self) -> JR<bool>;
+    fn prerequisites(&self) -> JR<Value>;
+    fn commands(&self) -> JR<Value>;
+    fn check_identity(&self, profile: &Value, path: &Value) -> JR<Value>;
+    fn run<'a>(&'a self, profile: Value, path: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>>;
+    /// `run_command(argv, [cancel_event=...,] timeout=..., [stdin=...])`: the keywords present
+    /// as the caller passes them.
+    fn run_command<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>) -> Fut<'a, JR<Value>>;
+    fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>>;
+    fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>>;
+    fn remove_output(&self, path: &str) -> JR<()>;
+    fn write_output(&self, path: &str, data: &Value) -> JR<()>;
+    fn remove_stray_outputs(&self) -> JR<Value>;
+    fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value>;
+    fn package_app(&self) -> JR<()>;
+    fn export_zip(&self) -> JR<Value>;
+    fn read_memory(&self) -> JR<Value>;
+    fn write_memory(&self, text: &str) -> JR<()>;
+    /// `workspace.data_store().inspect(data_id)`.
+    fn data_inspect(&self, data_id: &Value) -> JR<Value>;
+    fn discard_migration(&self, stage: &Value) -> JR<()>;
+    fn promote_migration(&self, stage: &Value, cancel: Value) -> JR<Value>;
+    fn recover_migration_promotion(&self, stage: &Value) -> JR<Value>;
+    fn stage_migration<'a>(&'a self, data_id: Value, version: Value, path: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>>;
+    /// A fresh `Workspace(root)` for the acceptance oracle.
+    fn open_fresh<'a>(&'a self, root: &'a std::path::Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>>;
+}
+
+/// The job's `asyncio.Event`.
+pub trait Cancel {
+    fn is_set(&self) -> bool;
+    fn set(&self);
+    /// The event as the workspace receives it (`cancel_event=`).
+    fn as_value(&self) -> Value;
+}
+
+/// `time.monotonic()`: the same clock as CPython on macOS (mach_absolute_time, which is
+/// CLOCK_UPTIME_RAW), so deadlines set from Python compare correctly.
+pub fn monotonic() -> f64 {
+    #[cfg(target_os = "macos")]
+    {
+        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: clock_gettime writes into the timespec we own.
+        unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut ts) };
+        ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: clock_gettime writes into the timespec we own.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+    }
+}
