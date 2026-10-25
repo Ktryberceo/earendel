@@ -81,7 +81,7 @@ merges their branches (never into `main`).
 
 | Session | Branch | Task | Merge when |
 |---|---|---|---|
-| rust-sync-brief (`local_edb411f4…`) | `rust-sync-brief` | mirror main `93bab159` (brief in English) | its proofs pass |
+| rust-sync-brief (`local_edb411f4…`) | `rust-sync-brief` | done, merged `d3f36d08` | — |
 | rust-phase1-closure (`local_52094ed8…`) | `rust-phase1-closure` | `run_all.py` with every port at once, port-map statuses, check.sh Rust step | its proofs pass |
 | rust-review-bench (`local_ca4b3b85…`) | `rust-review-bench` | Rust review benchmark harness + plan (GPU run scheduled by the lead) | its proofs pass |
 | rust-bugfixes (`local_664620d8…`) | `rust-bugfixes` | product bugs found in the port fixed in Rust as D13.n | **after** the GPU bench parity run |
@@ -89,8 +89,10 @@ merges their branches (never into `main`).
 Main session (2026-10-25 ~18:00): modules in flux on main are `developer_brief.py` (small),
 then `developer_tools.py` and `developer_acceptance.py` after its current experiment — keep their
 Rust syncs last. Its GPU job `bench/tools/earendel_bridge.py serve` (not bench/run.py) runs 3–6 h:
-every wait pattern of ours includes it (`9913633e`); no GPU run of ours starts after the
-hw-cobs-rust smoke until those runs end.
+every wait pattern of ours includes it (`9913633e`). The hw-cobs-rust smoke (Python host) ran
+18:17–19:18 (fail at the 60-min deadline; overlapped main's run 1 for 9 min, so timing invalid; the
+recording and baseline path work). Its Rust half was stopped before starting; main runs run 1b and
+run 2 from 19:18 and messages when done — no GPU run of ours until then.
 
 In this session: the task-loop agent (task_loop + `earendel-host`), the GPU bench parity run
 (scratch worktree at `93f345fa`), and integration. Main merged up to `93bab159` (`d2390a05`).
