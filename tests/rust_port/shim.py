@@ -34,7 +34,7 @@ def _proxy(module, name, original, spec):
     signature = inspect.signature(original)
     hooks = spec.get('hooks', {}).get(name)
     convert = spec.get('results', {}).get(name)
-    rust_name = f'{module.__name__}.{name}'
+    rust_name = f"{spec.get('rust', module.__name__)}.{name}"
 
     def proxy(*args, **kwargs):
         bound = signature.bind(*args, **kwargs)
@@ -81,7 +81,7 @@ def install(names):
     replaced = {}
     for module_name in names:
         spec = PORTED[module_name]
-        module = importlib.import_module(module_name)
+        module = importlib.import_module(spec.get('module', module_name))
         for name in spec['functions']:
             original = getattr(module, name)
             if hasattr(original, '__wrapped_python__'):
@@ -120,7 +120,8 @@ def main():
     rebind(replaced)
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     if args.count:
-        for name in sorted({f'{m}.{f}' for m in args.port for f in PORTED[m]['functions']}):
+        for name in sorted({f"{PORTED[m].get('rust', PORTED[m].get('module', m))}.{f}"
+                            for m in args.port for f in PORTED[m]['functions']}):
             print(f'{CALLS[name]:7d}  {name}')
     return 0 if result.wasSuccessful() else 1
 
