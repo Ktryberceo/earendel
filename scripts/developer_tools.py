@@ -1025,7 +1025,7 @@ class ToolLoopJob(DeveloperJob):
     # Tools --------------------------------------------------------------
 
     def tool_arguments(self, name, arguments):
-        if name not in TOOL_ARGUMENTS:
+        if name not in TOOL_ARGUMENTS or name == 'delegate' and not self.delegate:
             raise ValueError('unknown_tool')
         if isinstance(arguments, str):
             try:
@@ -1886,10 +1886,11 @@ class ToolLoopJob(DeveloperJob):
                         try:
                             arguments = self.tool_arguments(name, function.get('arguments', {}))
                         except ValueError as error:
-                            result = {'ok': False, 'reason': str(error), 'tools': list(TOOL_ARGUMENTS),
+                            offered = [n for n in TOOL_ARGUMENTS if n != 'delegate' or self.delegate]
+                            result = {'ok': False, 'reason': str(error), 'tools': offered,
                                       **({'expected': {'required': list(TOOL_ARGUMENTS[name][0]),
                                                        'optional': list(TOOL_ARGUMENTS[name][1])}}
-                                         if name in TOOL_ARGUMENTS else {})}
+                                         if name in offered else {})}
                         else:
                             result, final = await self.guarded_call(name, arguments, turn)
                     self.history.append({'step': turn, 'phase': 'tool', 'tool': name, 'ok': result.get('ok'),
