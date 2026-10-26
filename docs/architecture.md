@@ -50,6 +50,20 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
    with a private PATH of those programs plus `SHELL_TOOLS` (ls, cat, grep, sed, …; never pbcopy,
    osascript, open) and exec allowed only for them. Test profiles may start children, and
    sandboxed leftovers are swept after each run.
+   **Docker backend** (2026-10-26, off by default) — `developer_docker.py`: when
+   `developer-settings.json` has `"docker": {"enabled": true}` (or bench `--docker`) and the job's
+   runtime is listed (default python, node) or the contract sets `needs_linux`, `run_command`/`run_shell`
+   lines run in a fresh Linux container from the local `earendel-toolchain:1` image, pinned by image ID,
+   `--pull never`, `--network none`, sources read-only at `/work`, only `build/` writable, no
+   capabilities, CPU/memory/process limits; same result shape plus `backend: docker`. `build/app`
+   (a macOS binary from the host's `rust_build`) and `run_check` stay in the sandbox. One-time setup:
+   `scripts/setup-docker-toolchain.sh` (Debian 13: Python 3.13, Node 20, GCC 14, make, binutils).
+   **Subagents** (2026-10-26, off by default) — `developer_subagent.py`: with `delegate` on (bench
+   `--delegate`) Arc may call `delegate(task, kind)`; a subagent on the same model gets a fresh short
+   context (its own instruction, the task, the file list), a restricted tool set (explore: read only;
+   diagnose: plus checks and commands; experiment: plus writes, every changed source restored
+   afterwards), at most 10 turns, a 64 KB context and 15 minutes, and returns at most 2000 characters.
+   It cannot finish, ask or delegate; at most 6 delegations per job.
 6. **Review** — `developer_review.py`: a separate model call reads the full source against the
    request; a missing explicit requirement is a defect. The host, not the model, decides PASS.
 7. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,

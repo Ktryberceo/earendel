@@ -24,6 +24,8 @@ from developer_jobs import (DeveloperJob, PROFILES, MAX_PLAN_BYTES, MACOS_API_EX
                             apply_plan_changes, rust_error_summary, generate_review,
                             guard_test_result, TEST_EVIDENCE_NOTE)
 from developer_workspace import COMMAND_TOOLS
+import developer_docker
+import developer_subagent
 
 # Live view (2026-10-20, founder): the chat shows the actor's reasoning while it streams and
 # every action it takes. The sink is set per generation by the job; chat_turn feeds it.
@@ -192,6 +194,7 @@ TOOL_ARGUMENTS = {
     'update_plan': (('steps',), ()),
     'read_skill': (('name',), ()),
     'finish': (('summary',), ('memory',)),
+    'delegate': developer_subagent.ARGUMENTS,
 }
 
 ACCEPTANCE_NOTE = ('The host ran your program the way the user will run it. A mismatch with an example the '
@@ -639,6 +642,10 @@ class ToolLoopJob(DeveloperJob):
     brief_first = False
     # run_command through /bin/sh (2026-10-24); bench/run.py --no-shell turns it off to compare.
     shell = True
+    # delegate (2026-10-26): Arc may hand a focused question to a fresh-context subagent; off until measured.
+    delegate = False
+    # Docker backend (2026-10-26): chosen on the first command by developer_docker.backend_for; off by default.
+    docker = None
     # Acceptance by execution before the review (false accepts 2026-10-19); tests inject the spec.
     acceptance_first = False
     acceptance_generate = None
@@ -1066,7 +1073,7 @@ class ToolLoopJob(DeveloperJob):
     # Tools --------------------------------------------------------------
 
     def tool_arguments(self, name, arguments):
-        if name not in TOOL_ARGUMENTS:
+        if name not in TOOL_ARGUMENTS or name == 'delegate' and not self.delegate:
             raise ValueError('unknown_tool')
         if isinstance(arguments, str):
             try:
@@ -1329,6 +1336,8 @@ class ToolLoopJob(DeveloperJob):
                 return {'ok': False, 'reason': 'unknown_skill', 'skills': [n for n, _ in _skills()]}, None
         if name == 'install_package':
             return self.workspace.install_package(arguments['name'], arguments.get('ecosystem', '')), None
+        if name == 'delegate':
+            return await developer_subagent.delegate(self, arguments, turn), None
         self._memory_note, self._finish_summary = arguments.get('memory'), arguments['summary']
         return await self.finish(arguments['summary'], turn)
 
@@ -1454,6 +1463,10 @@ class ToolLoopJob(DeveloperJob):
 
     async def run_argv(self, argv, timeout, stdin=None):
         """A recorded run: ['/bin/sh', '-c', line] goes through the shell, anything else is one program."""
+        if self.docker is None:
+            self.docker = developer_docker.backend_for(self.contract) or False
+        if self.docker and self.docker.takes(argv):
+            return await self.docker.run(self.workspace, argv, cancel_event=self.cancel, timeout=timeout, stdin=stdin)
         if argv[:2] == SHELL_ARGV and len(argv) == 3:
             return await self.workspace.run_shell(argv[2], cancel_event=self.cancel, timeout=timeout, stdin=stdin)
         return await self.workspace.run_command(argv, cancel_event=self.cancel, timeout=timeout, stdin=stdin)
@@ -1941,7 +1954,8 @@ class ToolLoopJob(DeveloperJob):
             self.messages = self.opening()
             thinks = await thinking_supported(self.model)
             generator = lambda model, messages, timeout: self.chat(
-                model, messages, TOOLS if self.shell else NO_SHELL_TOOLS, timeout=timeout,
+                model, messages, (TOOLS if self.shell else NO_SHELL_TOOLS)
+                + ([developer_subagent.TOOL] if self.delegate else []), timeout=timeout,
                 think=ACTOR_THINK and not self._act_now and thinks,
                 num_predict=ACTOR_OUTPUT_TOKENS, num_ctx=ACTOR_NUM_CTX, model_sampling=True,
                 think_budget=ACTOR_THINK_BUDGET_BYTES)
@@ -2054,10 +2068,11 @@ class ToolLoopJob(DeveloperJob):
                         try:
                             arguments = self.tool_arguments(name, function.get('arguments', {}))
                         except ValueError as error:
-                            result = {'ok': False, 'reason': str(error), 'tools': list(TOOL_ARGUMENTS),
+                            offered = [n for n in TOOL_ARGUMENTS if n != 'delegate' or self.delegate]
+                            result = {'ok': False, 'reason': str(error), 'tools': offered,
                                       **({'expected': {'required': list(TOOL_ARGUMENTS[name][0]),
                                                        'optional': list(TOOL_ARGUMENTS[name][1])}}
-                                         if name in TOOL_ARGUMENTS else {})}
+                                         if name in offered else {})}
                         else:
                             result, final = await self.guarded_call(name, arguments, turn)
                     self.history.append({'step': turn, 'phase': 'tool', 'tool': name, 'ok': result.get('ok'),

@@ -3,7 +3,7 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
-## 2026-10-26 — M1.21: le lacune dell'ambiente trovate da Claude dentro Earendel (Claude, sessione laterale A)
+## 2026-10-26 — M1.23: le lacune dell'ambiente trovate da Claude dentro Earendel (Claude, sessione laterale A)
 
 - Corrette con test (`tests/test_environment_gaps.py`): brief che contraddiceva la richiesta (cargo inesistente, voci tagliate a 400 caratteri, testi esatti, controllo che toglie solo voci con citazione letterale della richiesta, al massimo 3); prompt e review ora concordi sui formati fissati dalla richiesta; shell senza glob (`-f` dopo `--emulate sh` è noglob) e senza `sh`; `rust_build` dice "nessun avviso"; `observe_app` riporta finestra e ciò che la cattura dell'app ha visto; `delete_file`, `on=previous`, ricompilazione di `build/app` prima dell'uso; lunghezza misurata nel rifiuto del riepilogo.
 - Non reale: "build finale mai eseguita" in 1b (l'accettazione è girata).
