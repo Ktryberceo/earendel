@@ -38,7 +38,7 @@ from, without losing anything the user asked for.
   shortcut would fail. For a program that learns: it fits its parameters on part of the data,
   measures the error on data it did not see, and compares it with a naive guess.
 - summary: two or three sentences for the person: what will be built, in plain words. It is shown
-  after "Ho capito così:", so do not start with "I understood" or repeat it. The environment says
+  after "Ecco cosa preparo:", so do not start with "I understood" or repeat it. The environment says
   which language each field is written in.
 </rules>
 

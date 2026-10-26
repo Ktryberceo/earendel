@@ -3,7 +3,7 @@
 //! The first step of a project job turns the person's request into a brief: goal, numbered
 //! requirements, interfaces, constraints, acceptance checks and open questions. The original
 //! request is never replaced: the developer and the reviewer read both, and the request stays
-//! authoritative. The chat shows "Ho capito così: …". When an open question would change what
+//! authoritative. The chat shows "Ecco cosa preparo: …". When an open question would change what
 //! gets built and has no reasonable default, the job asks before writing code; every other gap
 //! gets a stated default.
 //!
@@ -244,13 +244,13 @@ fn concat(prefix: &str, value: &Value) -> Result<String, PyFail> {
     Ok(format!("{prefix}{s}"))
 }
 
-/// The chat line: "Ho capito così: …" with the goal and the numbered requirements.
+/// The chat line: "Ecco cosa preparo: …" with the goal and the numbered requirements.
 pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
     let mut lines;
     if truthy(pyv::get_or_null(brief, "summary")?) {
-        lines = vec![concat("Ho capito così: ", pyv::idx(brief, "summary")?)?];
+        lines = vec![concat("Ecco cosa preparo: ", pyv::idx(brief, "summary")?)?];
     } else {
-        lines = vec![concat("Ho capito così: ", pyv::idx(brief, "goal")?)?];
+        lines = vec![concat("Ecco cosa preparo: ", pyv::idx(brief, "goal")?)?];
         let requirements = pyv::idx(brief, "requirements")?;
         for (i, item) in pyv::head_items(requirements, limit)?.iter().enumerate() {
             lines.push(format!("{}. {}", i + 1, pyv::fstr(item)));
@@ -380,7 +380,7 @@ mod tests {
     #[test]
     fn test_chat_texts_show_the_understanding_and_ask_only_blocking_questions() {
         let text = understood(&brief(), 10).unwrap();
-        assert!(text.starts_with("Ho capito così: Uno strumento che conta i colori."));
+        assert!(text.starts_with("Ecco cosa preparo: Uno strumento che conta i colori."));
         assert!(text.contains("tema scuro"));
         assert!(blocking_questions(&brief()).unwrap().is_empty());
     }
