@@ -56,13 +56,24 @@ def _clean(text, limit):
 # Hermes Agent (agent/prompt_builder.py:224-228, MIT, notice in scripts/licenses/hermes-agent-MIT.txt): memory
 # entries are declarative facts, not instructions, because a later turn re-reads them as a directive. A line of
 # Arc's note that opens with a directive word is dropped; facts, including "Run: <command>", stay.
-_DIRECTIVE = re.compile(r'^\s*(?:[-*•]\s*)?(?:always|never|must|you (?:must|should)|should|do not|don\'t|ignore|'
+_DIRECTIVE = re.compile(r'^(?:always|never|must|you (?:must|should)|should|do not|don\'t|ignore|'
                         r'make sure|remember|from now on|sempre|mai\b|devi|bisogna|non (?:usare|fare|cambiare|'
                         r'toccare)|ricorda|ignora|d\'ora in poi)\b', re.I)
 
 
+# Leading markup a line can hide behind (heading, quote, bullet, number, emphasis), matched after invisible
+# format characters (zero-width, byte order mark) are removed: security review of the Rust port, 2026-10-26.
+_MARKUP = re.compile(r'^(?:[\s#>*_`~•\-+]|\d+[.)])+')
+
+
+def _bare(line):
+    import unicodedata
+    visible = ''.join(char for char in line if unicodedata.category(char) != 'Cf')
+    return _MARKUP.sub('', visible)
+
+
 def declarative(text):
-    return '\n'.join(line for line in str(text or '').splitlines() if not _DIRECTIVE.match(line))
+    return '\n'.join(line for line in str(text or '').splitlines() if not _DIRECTIVE.match(_bare(line)))
 
 
 def _one_line(text, limit):
