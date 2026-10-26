@@ -16,6 +16,16 @@ import resident_model as resident
 
 
 class PreparationTests(unittest.TestCase):
+    def setUp(self):
+        # No test may reach the live Ollama (it would load a real model, maybe during another
+        # session's GPU run): an unpatched call meets a closed port. Fakes patch the URL again.
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            closed = f'http://127.0.0.1:{probe.getsockname()[1]}'
+        patcher = patch.object(resident, 'OLLAMA_URL', closed)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_memory_policy_accounts_for_other_applications(self):
         stats = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages inactive: 1000.\nPages speculative: 1000.\n'
         with patch('subprocess.check_output', side_effect=[str(64 * 1024 ** 3).encode(), stats]), \
@@ -296,6 +306,7 @@ class PreparationTests(unittest.TestCase):
              patch.object(prep, 'installed', return_value={prep.HEAVY: 'safetensors'}), \
              patch.object(resident, 'dual_residency', return_value=False), \
              patch.object(resident, 'warm'), \
+             patch.object(resident, 'touch'), \
              patch.object(resident, 'loaded_names', return_value=[prep.LIGHT]), \
              patch.object(prep, 'report') as report:
             prep.prepare()
