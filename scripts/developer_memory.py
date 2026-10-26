@@ -53,6 +53,18 @@ def _clean(text, limit):
     return '\n'.join(line for line in lines if line.strip())[:limit].strip()
 
 
+# Hermes Agent (agent/prompt_builder.py:224-228, MIT, notice in scripts/licenses/hermes-agent-MIT.txt): memory
+# entries are declarative facts, not instructions, because a later turn re-reads them as a directive. A line of
+# Arc's note that opens with a directive word is dropped; facts, including "Run: <command>", stay.
+_DIRECTIVE = re.compile(r'^\s*(?:[-*•]\s*)?(?:always|never|must|you (?:must|should)|should|do not|don\'t|ignore|'
+                        r'make sure|remember|from now on|sempre|mai\b|devi|bisogna|non (?:usare|fare|cambiare|'
+                        r'toccare)|ricorda|ignora|d\'ora in poi)\b', re.I)
+
+
+def declarative(text):
+    return '\n'.join(line for line in str(text or '').splitlines() if not _DIRECTIVE.match(line))
+
+
 def _one_line(text, limit):
     return re.sub(r'\s+', ' ', str(text or '')).strip()[:limit]
 
@@ -71,7 +83,8 @@ def render(fields, corrections=()):
     The oldest corrections are dropped first; multibyte text over the cap is cut on a character."""
     body = []
     for key, heading, limit, single in SECTIONS:
-        value = (_one_line if single else _clean)(fields.get(key), limit)
+        raw = declarative(fields.get(key)) if key == 'note' else fields.get(key)
+        value = (_one_line if single else _clean)(raw, limit)
         if value:
             body.append(f'{heading}\n{value}\n')
     corrections = [c for c in (_one_line(item, CORRECTION_CHARS) for item in corrections) if c]
