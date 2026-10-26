@@ -120,7 +120,8 @@ class DockerBackend:
         lock = getattr(workspace, '_lock', None)
         if lock is not None:
             with lock:
-                if getattr(workspace, '_running', False):
+                # The sandbox's own gate (Workspace.run_command): no other run and no live API session.
+                if getattr(workspace, '_running', False) or getattr(workspace, '_api_sessions', None):
                     return {**base, 'reason': 'workspace_busy'}
                 workspace._running = True
         try:
@@ -130,9 +131,14 @@ class DockerBackend:
             if lock is not None:
                 with lock:
                     workspace._running = False
-        if {row['path']: row['sha256'] for row in workspace.list_files()} != before:
-            return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
-        artifacts = workspace.artifacts() if hasattr(workspace, 'artifacts') else []
+        try:
+            if {row['path']: row['sha256'] for row in workspace.list_files()} != before:
+                if hasattr(workspace, '_invalidate_artifacts'):
+                    workspace._invalidate_artifacts()
+                return {**result, 'ok': False, 'reason': 'sources_changed', 'artifacts': []}
+            artifacts = workspace.artifacts() if hasattr(workspace, 'artifacts') else []
+        except ValueError as error:  # WorkspaceError: e.g. a link the program left in build/
+            return {**result, 'ok': False, 'reason': str(error) or 'workspace_error', 'artifacts': []}
         return {**result, 'artifacts': artifacts}
 
     async def _run(self, root, argv, base, cancel_event, timeout, stdin):

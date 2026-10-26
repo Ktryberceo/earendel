@@ -140,6 +140,14 @@ class FakeCliTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.backend.takes(['/bin/sh', '-c', 'python3 main.py | head']))
         self.assertTrue(self.backend.takes(['node', 'server.js']))
 
+    async def test_busy_workspace_is_refused_like_the_sandbox(self):
+        import threading
+        self.workspace._lock, self.workspace._running, self.workspace._api_sessions = threading.RLock(), False, {'s': 1}
+        self.assertEqual((await self.go(['/bin/sh', '-c', 'ls']))['reason'], 'workspace_busy')
+        self.workspace._api_sessions = {}
+        self.assertTrue((await self.go(['/bin/sh', '-c', 'ls']))['ok'])
+        self.assertFalse(self.workspace._running)
+
     async def test_a_symlinked_build_directory_is_refused(self):
         (self.project / 'build').symlink_to(self.tmp)
         result = await self.go(['/bin/sh', '-c', 'ls'])
