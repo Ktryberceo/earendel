@@ -18,6 +18,8 @@ pub fn bridge(module: &str, function: &str, p: &Value, state: &Value) -> Result<
         "developer_skills" => crate::developer_skills::bridge(function, p, state),
         "developer_variants" => crate::developer_variants::bridge(function, p, state),
         "developer_memory" => crate::developer_memory::bridge(function, p, state),
+        "skill_candidates" => crate::skill_candidates::bridge(function, p, state),
+        "skill_usage" => crate::skill_usage::bridge(function, p, state),
         "unicode_probe" => crate::unicode_probe::bridge(function, p, state),
         _ => Err(format!("unknown module {module}")),
     }

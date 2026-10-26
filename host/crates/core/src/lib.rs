@@ -9,6 +9,8 @@ pub mod frontend_prototype;
 pub mod rea_intent;
 pub mod rea_contract;
 pub mod reasoning;
+pub mod skill_candidates;
+pub mod skill_usage;
 pub mod rpc;
 pub mod developer_context;
 pub mod developer_python_diagnostics;
