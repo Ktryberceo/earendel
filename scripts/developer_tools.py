@@ -66,6 +66,12 @@ ACTOR_TURN_LIMIT_S = ACTOR_OUTPUT_TOKENS // 8 + 120
 # After the first turn the limit follows the speed this model actually shows here, so a fast
 # model cannot spend 15 minutes in one runaway turn (2026-10-20, Heavy at 18-40 tokens/s).
 ACTOR_TURN_FLOOR_S = 300
+# The job deadline was one fixed hour for every model. Medium at 8-9 tokens/s lost two of four bench tasks to
+# it on 2026-10-26, one with a program the hidden verifier passes, where Heavy (33-55 tokens/s) needed 15-55
+# minutes (session C). A model that writes below this speed in its first measured turns gets the deadline once
+# stretched by DEADLINE_STRETCH; developer_runtime gives the chat turn room for it.
+SLOW_ACTOR_TOKENS_PER_S = 15
+DEADLINE_STRETCH = 1.5
 
 
 def turn_limit_for(tokens_per_second):
@@ -691,6 +697,8 @@ class ToolLoopJob(DeveloperJob):
         self._previous_output = None  # a continued turn: what the program printed on the file before any edit
         self._previous_sources = None  # the source files before the last change, for on=previous
         self._app_state = None         # source state build/app was last built from
+        self._phase_seconds = {}       # where the job's time went, reported with its result
+        self._stretched = False
         self._change_shown = []       # earlier lines lost at finish, already shown to the actor (at most twice)
 
     # The person's files (M1.13) -------------------------------------------
@@ -1144,7 +1152,11 @@ class ToolLoopJob(DeveloperJob):
         return None
 
     async def run_one_check(self, check, turn, origin):
-        result = guard_test_result(check['profile'], await self.check(check, self.remaining()))
+        checking = time.monotonic()
+        try:
+            result = guard_test_result(check['profile'], await self.check(check, self.remaining()))
+        finally:
+            self.spent('checks', checking)
         note = self.stray_note()
         if note:
             result = {**result, 'host_note': note}
@@ -1414,9 +1426,11 @@ class ToolLoopJob(DeveloperJob):
         if failure:
             return failure
         state = self.source_state()
+        observing = time.monotonic()
         result = await self.workspace.observe_app(seconds, keys.replace(' ', ''), cancel_event=self.cancel,
                                                   screen=screen.replace(' ', '').replace('#', ''),
                                                   screen_after=screen_after.replace(' ', '').replace('#', ''))
+        self.spent('observe', observing)
         frames = result.get('frames') or []
         self.history.append({'phase': 'observe', 'ok': result.get('ok'), 'frames': len(frames),
                              'reason': result.get('reason')})
@@ -1720,7 +1734,11 @@ class ToolLoopJob(DeveloperJob):
         if refusal:
             return refusal, None
         if self.acceptance_first:
-            failures = await self.acceptance(turn)
+            accepting = time.monotonic()
+            try:
+                failures = await self.acceptance(turn)
+            finally:
+                self.spent('acceptance', accepting)
             if failures:
                 return {'ok': False, 'verified': False, 'stage': 'acceptance', 'failures': failures,
                         'note': ACCEPTANCE_NOTE}, None
@@ -1735,9 +1753,11 @@ class ToolLoopJob(DeveloperJob):
                         'concern': self.review_report['summary'],
                         'next': 'The source is unchanged since this concern was confirmed. Change the source '
                                 'to resolve it; finishing again on the same source cannot pass.'}, None
+        reviewing = time.monotonic()
         try:
             passed = await self.review(turn, actor_summary=summary, reconsideration=reconsideration)
         except ValueError as error:
+            self.spent('review', reviewing)
             if str(error) not in REVIEW_BREAKDOWNS:
                 raise
             # The review model broke down (Ollama: "token repeat limit reached"), not the program, which
@@ -1749,6 +1769,7 @@ class ToolLoopJob(DeveloperJob):
             self.history.append({'step': turn, 'phase': 'review_unavailable', 'reason': str(error), 'detail': detail[:300]})
             self._review_unavailable = self.source_state()
             return await self.deliver(turn)
+        self.spent('review', reviewing)
         if not passed:
             self._review_blocks = getattr(self, '_review_blocks', 0) + 1
             if self._review_blocks > REVIEW_BLOCKS_PER_JOB:
@@ -1824,7 +1845,22 @@ class ToolLoopJob(DeveloperJob):
 
     def summary_fields(self):
         return {'actor': 'tool_loop', 'turns': sum(1 for row in self.history if row.get('phase') == 'turn'),
-                'finish_attempts': self.finish_attempts, 'tool_counts': dict(self.tool_counts)}
+                'finish_attempts': self.finish_attempts, 'tool_counts': dict(self.tool_counts),
+                'phase_seconds': {key: round(value, 1) for key, value in sorted(self._phase_seconds.items())}}
+
+    def spent(self, phase, since):
+        self._phase_seconds[phase] = self._phase_seconds.get(phase, 0.0) + time.monotonic() - since
+
+    def stretch_deadline(self):
+        """Once, when every measured turn so far was slower than SLOW_ACTOR_TOKENS_PER_S."""
+        speeds = getattr(self, '_speeds', [])
+        if self._stretched or len(speeds) < 2 or max(speeds) >= SLOW_ACTOR_TOKENS_PER_S:
+            return
+        self._stretched = True
+        before = self.deadline - self.started
+        self.deadline = self.started + before * DEADLINE_STRETCH
+        self.history.append({'phase': 'deadline_stretched', 'tokens_per_s': round(max(speeds), 1),
+                             'limit_s': round(self.deadline - self.started)})
 
     @staticmethod
     def elided_call(call):
@@ -1856,6 +1892,7 @@ class ToolLoopJob(DeveloperJob):
         briefer = self.briefer or developer_brief.make_brief
         self.progress_event('preparing')
         await self.phase('Progetto: preparo il brief della richiesta.')
+        briefing = time.monotonic()
         try:
             self.brief, metrics = await self.generation(
                 lambda model, messages, timeout: briefer(model, self.contract['request'], self.contract['runtime'],
@@ -1868,7 +1905,9 @@ class ToolLoopJob(DeveloperJob):
                 raise
             self.history.append({'phase': 'brief', 'ok': False, 'reason': str(error) or type(error).__name__})
             self.brief = None
+            self.spent('brief', briefing)
             return None
+        self.spent('brief', briefing)
         self.history.append({'phase': 'brief', 'ok': True, 'brief': self.brief, 'metrics': metrics})
         if developer_brief.blocking_questions(self.brief) and not self.contract.get('clarified'):
             return {'ok': False, 'reason': 'needs_clarification', 'brief': self.brief, 'history': self.history,
@@ -1979,6 +2018,7 @@ class ToolLoopJob(DeveloperJob):
                                    'important remaining problem, then call finish.')
                     view = self.view()
                 live_token = LIVE.set(self.live_sink) if self.live_sink else None
+                generating = time.monotonic()
                 try:
                     reply, metrics = await self.generation(generator, view)
                 except TimeoutError as error:
@@ -2014,6 +2054,7 @@ class ToolLoopJob(DeveloperJob):
                                    'keep each write_file under about 400 lines and prefer apply_edit.')
                     continue
                 finally:
+                    self.spent('actor', generating)
                     if live_token is not None:
                         LIVE.reset(live_token)
                 self._act_now = False
@@ -2021,6 +2062,7 @@ class ToolLoopJob(DeveloperJob):
                     speed = metrics['eval_count'] / (metrics['eval_duration'] / 1e9)
                     self._speeds = (getattr(self, '_speeds', []) + [speed])[-5:]
                     self.generation_limit_s = turn_limit_for(min(self._speeds))
+                    self.stretch_deadline()
                 calls = reply['tool_calls']
                 truncated = reply.get('done_reason') == 'length'
                 self.history.append({'step': turn, 'phase': 'turn', 'ok': not truncated, 'metrics': metrics,

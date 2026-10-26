@@ -657,7 +657,9 @@ async def add_attachments(loop, turn, body, job):
 async def run_owned(loop, body, turn, workspace, record, identity):
     turn['developer_started'] = True
     if 'deadline' not in turn:
-        turn['deadline'] = turn.get('started_at', time.monotonic()) + min(turn['developer_contract'].get('limit_s', DEVELOPER_LIMIT_S), DEVELOPER_LIMIT_S)
+        # Room for a slow model's stretched job deadline (developer_tools.DEADLINE_STRETCH); the job keeps its own.
+        from developer_tools import DEADLINE_STRETCH
+        turn['deadline'] = turn.get('started_at', time.monotonic()) + min(turn['developer_contract'].get('limit_s', DEVELOPER_LIMIT_S), DEVELOPER_LIMIT_S) * DEADLINE_STRETCH
     job = None
     async def notify(text):
         support = support_receipt(getattr(job, 'support', None))
