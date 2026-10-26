@@ -239,7 +239,7 @@ the main session, which tracks it in ROADMAP.
 
 | Item | Measure | 2026-10-26 |
 |---|---|---|
-| S1 tests | Tests passing with Rust reached (`run_all.py` under 3.12.14, plus native tests and scenarios mapped in port-map), out of main's suite minus the 24 plug-in tests (D5); target 90 % | 2026-10-26 02:50, main 1c506d1d: 1,198 of 1,324 mapped (90.5 %; target 1,192): 3 verification tests are now native (`24716120`); 41 frontend_integration and text_export Boundaries tests are proven by `task_loop/skill_flow_diff.py`, 97 scenarios with 0 differences, the plug-ins running for real (`189037c6`). **Combined run 2026-10-26 03:50** (main 1c506d1d + 02e71d1e, `run_all.py`, 3.12.14, 856 s):
+| S1 tests | Tests passing with Rust reached (`run_all.py`, 3.12.14), or rust_test/scenario rows whose named Rust proofs exist (`rust_proofs_check.py`) and pass (`cargo_tests.py`), out of main's suite minus the plug-in tests (D5); target 90 % | **Met, 2026-10-26 07:50 on `5f2d109b` (main 853d545d): 1,248 / 1,384 = 90.2 %** (target 1,246, margin 2). Python 1,401 pass; with all ports 1,356 pass. Strict count (green with Rust reached in this run only): 1,137 = 82.2 %; the gap is white-box and fault-injection tests proven natively. No `shim` row fails with ports. cargo_tests: 551 tests, 1 failing only because TMPDIR was 166 characters (gpg socket path limit; passes with the default TMPDIR). The real Application Support changed during the run: it was the installed app (pid 93463, Python 3.15.0, header app 0.2.22), not this run |
 - Python passes 1,342; with all ports 1,098 pass and reach Rust.
 - S1 rule (green with Rust reached, or a rust_test/scenario row not failing): **1,145 / 1,324 = 86.5 %**, 47 short of the target.
 - Plus the 9 MCP tests proven by `mcp/run_tests.py`, which run_all does not route.
@@ -397,6 +397,10 @@ Older plan (kept for reference):
   no model load. Rule break recorded. The test is also why that module takes 546 s when 11434 is
   refused, against 3 s with Ollama up: wait_for_engine waits out its limit on every refused turn.
   Reported to main for a test-side fix.
+
+- **Harness pitfall: TMPDIR length.** cargo_tests with TMPDIR under the scratchpad (166 characters)
+  fails `backup::tests::self_check_passes`: gpg cannot create its socket past the 104-character limit.
+  Use the default TMPDIR for cargo_tests and a short, symlink-free one for the task_loop harnesses.
 
 ## Measured numbers
 
