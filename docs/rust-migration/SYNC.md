@@ -194,3 +194,6 @@ test input.
   argv and the stderr tail; brief limits 435 s and 247 s). Being mirrored by agents envjob (job crate)
   and envws (sandbox, shell). The sandbox API for the job (`delete_file`, `read_output`,
   `probe_lines`) is in `2c5d4729`.
+- Announced by A, not yet on main: `fa8607c4`. It adds `summary_fields.phase_seconds`, a
+  `deadline_stretched` history row, a deadline stretch ×1.5 once when two or more measured turns are
+  all below 15 tokens/s, and `developer_runtime` turn deadline × DEADLINE_STRETCH. Mirror after it lands.
