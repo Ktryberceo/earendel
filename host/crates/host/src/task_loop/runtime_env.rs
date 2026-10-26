@@ -670,6 +670,7 @@ impl NativeEnv {
             }
             "live_sink" if tool => lock(&job.live_sink).clone(),
             "brief" if tool => st.tl.brief.clone(),
+            "review_v2_model" if tool => job.job.a().review_v2_model.clone(),
             "preferences_path" if tool => st.tl.preferences_path.clone(),
             "MAX_INPUT_FILES" if tool => json!(job.job.a().max_input_files),
             "add_inputs" if tool => {
@@ -1243,6 +1244,34 @@ impl Env for NativeEnv {
 
     fn rea_aggregate_mode(&self) -> R<Value> {
         Ok(json!(earendel_job::rea_job::AGGREGATE_EXPLANATION_MODE))
+    }
+
+    fn learning_after_job(&self, args: Vec<Value>, brief: Value) -> R<()> {
+        crate::developer_runtime::learn::native::after_job(&self.0.host.scripts, &args, &brief)
+            .map(|_| ())
+            .map_err(|e| RtErr::raise("RuntimeError", e))
+    }
+
+    fn learning_drain(&self, _lp: &Value) -> R<()> {
+        use crate::developer_runtime::learn::native;
+        use earendel_core::developer_skill_learning::{IDLE_POLL_S, IDLE_WAIT_S};
+        let host = self.0.host.clone();
+        // idle(): not ADMISSION.locked() and no loop.turn_busy(t) for t in loop.ACTIVE.values()
+        let idle = Box::new(move || host.admission.try_lock().is_ok() && !host.active_values().iter().any(|t| turn_busy(Some(t))));
+        let setup = native::Setup {
+            scripts: self.0.host.scripts.clone(),
+            port: self.0.port,
+            idle,
+            lease: Some(self.0.host.admission.clone()),
+            wait_s: IDLE_WAIT_S,
+            poll_s: IDLE_POLL_S,
+        };
+        let _ = native::start_drain(setup);
+        Ok(())
+    }
+
+    fn learning_yield(&self) -> R<i64> {
+        Ok(crate::developer_runtime::learn::native::yield_learning())
     }
 
     fn exchange(&self, _lp: &Value, method: &str, path: &str, headers: &Value, body: Option<Vec<u8>>, timeout: Option<f64>, scope: Option<f64>) -> R<(Value, Value)> {

@@ -26,6 +26,7 @@
 
 mod bridge_impl;
 pub mod jobs;
+pub mod learn;
 pub mod live;
 pub mod py;
 pub mod webui;
@@ -248,6 +249,23 @@ pub trait Env {
     #[allow(clippy::too_many_arguments)]
     fn exchange(&self, lp: &Value, method: &str, path: &str, headers: &Value, body: Option<Vec<u8>>, timeout: Option<f64>, scope: Option<f64>)
         -> R<(Value, Value)>;
+
+    /// `developer_skill_learning.after_job(job_id, result, history, request, runtime, model,
+    /// brief=brief)` (M1.24; [`learn`]). A host without skill learning does nothing.
+    fn learning_after_job(&self, args: Vec<Value>, brief: Value) -> R<()> {
+        let _ = (args, brief);
+        Ok(())
+    }
+    /// The rest of `learn_after_job`: unless `loop` is None or a drain still runs, start
+    /// `drain(idle, lease=ADMISSION)` and keep it in `_LEARNING`.
+    fn learning_drain(&self, lp: &Value) -> R<()> {
+        let _ = lp;
+        Ok(())
+    }
+    /// `yield_learning()`: cancel every running drain; how many.
+    fn learning_yield(&self) -> R<i64> {
+        Ok(0)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

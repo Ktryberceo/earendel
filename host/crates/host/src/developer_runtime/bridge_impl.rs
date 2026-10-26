@@ -254,6 +254,18 @@ impl Env for PyEnv {
         self.op("rea_mode", vec![])
     }
 
+    fn learning_after_job(&self, args: Vec<Value>, brief: Value) -> R<()> {
+        self.op("learning_after_job", vec![Value::Array(args), brief]).map(|_| ())
+    }
+
+    fn learning_drain(&self, lp: &Value) -> R<()> {
+        self.op("learning_drain", vec![lp.clone()]).map(|_| ())
+    }
+
+    fn learning_yield(&self) -> R<i64> {
+        self.op("learning_yield", vec![]).map(|v| v.as_i64().unwrap_or(0))
+    }
+
     fn exchange(&self, lp: &Value, method: &str, path: &str, headers: &Value, body: Option<Vec<u8>>, timeout: Option<f64>, scope: Option<f64>) -> R<(Value, Value)> {
         if let Some(http) = &self.http {
             // Rust's own client, awaited by the caller's task (the loop keeps serving meanwhile).
@@ -298,6 +310,9 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
     }
     if function == "_native_counts" {
         return Ok(super::native_counts());
+    }
+    if let Some(result) = learn_entry(function, p) {
+        return result;
     }
     let env = PyEnv::from_params(p)?;
     let rt = Rt::new(&env);
@@ -344,6 +359,10 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
         "review_model" => rt.review_model(),
         "developer_job_class" => rt.developer_job_class(&a("contract")),
         "add_attachments" => rt.add_attachments(&a("loop"), &a("turn"), &a("body"), &a("job")).map(|_| Value::Null),
+        "learn_after_job" => rt
+            .learn_after_job(&a("job"), &a("result"), &a("history"), &a("turn"), &a("body"), &a("job_id"), &a("loop"))
+            .map(|_| Value::Null),
+        "yield_learning" => rt.yield_learning().map(|n| json!(n)),
         "run_owned" => rt.run_owned(&a("loop"), &a("body"), &a("turn"), &a("workspace"), &a("record"), &a("identity")).map(|_| Value::Null),
         "dispatch" => rt.dispatch(&a("loop"), &a("writer"), &a("body"), &a("headers"), &a("trace")).map(|b| json!(b)),
         "_dispatch" => rt.dispatch_inner(&a("loop"), &a("writer"), &a("body"), &a("headers"), &a("trace"), &a("claimed")).map(|b| json!(b)),
@@ -377,6 +396,37 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
         other => return Err(format!("developer_runtime.{other} is not ported")),
     };
     Ok(reply(result))
+}
+
+/// The Rust host's skill learning (`learn::native`) for the fake-Ollama scenario
+/// (tests/rust_port/skills/learning_ollama_scenario.py): queue a job, run one drain to its end
+/// (idle, a lease of its own, the given Ollama port), yield the running drains. The learned folder
+/// is the bridge process's EARENDEL_LEARNED_SKILLS_DIR, as in the host.
+fn learn_entry(function: &str, p: &Value) -> Option<Result<Value, String>> {
+    use super::learn::native;
+    let scripts = || std::path::PathBuf::from(p["scripts"].as_str().unwrap_or("scripts"));
+    Some(match function {
+        "_learn_queue" => {
+            let args = p["args"].as_array().cloned().unwrap_or_default();
+            native::after_job(&scripts(), &args, &p["brief"])
+        }
+        "_learn_drain" => {
+            let setup = native::Setup {
+                scripts: scripts(),
+                port: p["port"].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(1),
+                idle: Box::new(|| true),
+                lease: Some(Arc::new(tokio::sync::Mutex::new(()))),
+                wait_s: earendel_core::developer_skill_learning::IDLE_WAIT_S,
+                poll_s: earendel_core::developer_skill_learning::IDLE_POLL_S,
+            };
+            match native::start_drain(setup) {
+                Some(thread) => thread.join().unwrap_or_else(|_| Err("drain panicked".into())).map(Value::Array),
+                None => Ok(json!("already_running")),
+            }
+        }
+        "_learn_yield" => Ok(json!(native::yield_learning())),
+        _ => return None,
+    })
 }
 
 /// `_http`: one Open WebUI exchange with Rust's client (the glue awaits it in a worker thread).
