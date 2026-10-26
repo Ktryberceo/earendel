@@ -476,6 +476,40 @@ fn host_recovers_after_receipt_replace_without_reexecuting_or_advancing_twice() 
     assert_eq!(fixture.current()["generation"], json!(2));
 }
 
+/// test_developer_migration_jobs::test_failed_recovery_records_observed_pointer_without_claiming_durability,
+/// the workspace and store part: `_publish` fails after the pointer replace (same hook as
+/// above) and recovery is not reached (the Python test makes it fail too). The observed pointer
+/// is what the job records as `publication_pending` (generation + 1, the stage's candidate
+/// sha256: the job's own half is `job_tests::test_failed_recovery_records_observed_pointer_without_claiming_durability`);
+/// `close_migration` discards the stage, and the host rollback restores the import's current.
+#[test]
+fn migration_jobs_failed_recovery_records_observed_pointer_without_claiming_durability() {
+    if !sandbox_available() {
+        return;
+    }
+    let mut fixture = Fixture::new();
+    let stage = staged(fixture.stage(None));
+    let (token, nonce) = (stage.migration.token.clone(), stage.nonce.clone());
+    {
+        let _reset = crate::hooks::install(|h| h.publish = Some(Box::new(|| Some(crate::DataError("receipt_publication_failed")))));
+        match fixture.ws().promote_migration(&token, &nonce, None) {
+            Err(Error::Data(code)) => assert_eq!(code, "receipt_publication_failed"),
+            other => panic!("{other:?}"),
+        }
+    }
+    let observed = fixture.current();
+    assert_eq!(observed["current"]["user_version"], json!(2));
+    assert_eq!(observed["generation"], json!(fixture.info["generation"].as_i64().unwrap() + 1));
+    assert_eq!(observed["current"]["sha256"], stage.proof["candidate"]["sha256"]);
+    assert_real_v2(&fixture.active_path());
+    fixture.ws().discard_migration(&token, &nonce).unwrap();
+    let data_id = fixture.data_id();
+    let restored = fixture.ws().rollback_copied_data(&data_id, None).unwrap();
+    assert_eq!(restored["current"], fixture.info["current"]);
+    assert_eq!(fixture.current()["current"], fixture.info["current"]);
+    assert!(!fixture.ws().running());
+}
+
 /// test_developer_data_workspace::test_cancel_before_final_promotion_keeps_current_and_first_retry_commits
 #[test]
 fn cancel_before_final_promotion_keeps_current_and_first_retry_commits() {

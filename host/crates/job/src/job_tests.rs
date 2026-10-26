@@ -24,6 +24,9 @@ struct MemWs {
     exports: Mutex<usize>,
     results: Mutex<HashMap<String, Value>>,
     prerequisites: Mutex<Value>,
+    /// The copied data's receipt, for the migration tests (None: no data store).
+    data: Mutex<Option<Value>>,
+    discarded: Mutex<Vec<Value>>,
 }
 
 impl MemWs {
@@ -132,16 +135,29 @@ impl Workspace for MemWs {
         not_here("write_memory")
     }
     fn data_inspect(&self, _id: &Value) -> JR<Value> {
-        not_here("data_store")
+        self.data.lock().unwrap().clone().map_or_else(|| not_here("data_store"), Ok)
     }
-    fn discard_migration(&self, _s: &Value) -> JR<()> {
+    fn discard_migration(&self, s: &Value) -> JR<()> {
+        self.discarded.lock().unwrap().push(s.clone());
         Ok(())
     }
-    fn promote_migration(&self, _s: &Value, _c: Value) -> JR<Value> {
-        not_here("promote_migration")
+    /// With copied data: the store's pointer replace happens, then `_publish` fails
+    /// (`failure_after_replace` of test_developer_migration_jobs).
+    fn promote_migration(&self, s: &Value, _c: Value) -> JR<Value> {
+        let mut data = self.data.lock().unwrap();
+        let Some(receipt) = data.as_mut() else { return not_here("promote_migration") };
+        let generation = receipt["generation"].as_i64().unwrap();
+        receipt["previous"] = receipt["current"].clone();
+        receipt["current"] = s["proof"]["candidate"].clone();
+        receipt["generation"] = json!(generation + 1);
+        Err(JobError::raise("DataError", "receipt_publication_failed"))
     }
+    /// With copied data: `patch.object(workspace, 'recover_migration_promotion', side_effect=DataError(...))`.
     fn recover_migration_promotion(&self, _s: &Value) -> JR<Value> {
-        not_here("recover_migration_promotion")
+        if self.data.lock().unwrap().is_none() {
+            return not_here("recover_migration_promotion");
+        }
+        Err(JobError::raise("DataError", "receipt_publication_failed"))
     }
     fn stage_migration<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move { not_here("stage_migration") })
@@ -518,4 +534,47 @@ fn turn_limit_follows_the_measured_speed() {
     assert_eq!(turn_limit_for(Some(8.0), &cfg), ACTOR_TURN_LIMIT_S);
     assert_eq!(turn_limit_for(Some(1000.0), &cfg), ACTOR_TURN_FLOOR_S);
     assert_eq!(turn_limit_for(Some(f64::NAN), &cfg), ACTOR_TURN_LIMIT_S);
+}
+
+/// test_developer_migration_jobs.MigrationJobs.test_failed_recovery_records_observed_pointer_without_claiming_durability,
+/// the job's part: `_publish` fails after the pointer replace and recovery fails too. The job
+/// re-raises the DataError, records the observed pointer as `publication_pending` (never as a
+/// durable result), and `close_migration` discards the stage. The store's part (the real
+/// pointer on disk, then the host rollback) is earendel-data's
+/// `workspace_store::tests::migration_jobs_failed_recovery_records_observed_pointer_without_claiming_durability`.
+#[test]
+fn test_failed_recovery_records_observed_pointer_without_claiming_durability() {
+    let ws = MemWs::with(&[("main.rs", "fn main() {}\n"), ("migration.sql", "ALTER TABLE contacts ADD COLUMN note TEXT;\n")]);
+    let v1 = json!({"file": "v1.sqlite", "sha256": "1".repeat(64), "user_version": 1});
+    let binding = json!({"data_id": "d".repeat(32), "generation": 1, "original_sha256": "0".repeat(64), "current": v1});
+    let mut receipt = binding.clone();
+    receipt["previous"] = Value::Null;
+    *ws.data.lock().unwrap() = Some(receipt);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut terms = contract("rust");
+    terms["needs_migration"] = json!(true);
+    let job = tool_job(terms);
+    block(job.init(&h, binding.clone())).unwrap();
+    let candidate = json!({"file": "v2.sqlite", "sha256": "2".repeat(64), "user_version": 2});
+    let stage = json!({"token": "stage-token", "proof": {"candidate": candidate}});
+    let messages = job.review_messages(&h).unwrap();
+    let current = earendel_core::developer_context::decode_context(&messages[1]["content"], &job.cfg().ws).unwrap();
+    {
+        let mut st = job.st();
+        st.migration_ready = true;
+        st.migration_stage = stage.clone();
+        st.review_report = json!({"review_fingerprint": current["review_fingerprint"].clone()});
+    }
+    let error = block(job.commit_migration(&h)).unwrap_err();
+    assert!(error.is("DataError") && error.message() == "receipt_publication_failed", "{error:?}");
+    let observed = ws.data_inspect(&binding["data_id"]).unwrap();
+    assert_eq!(observed["current"]["user_version"], json!(2));
+    let result = job.st().migration_result.clone();
+    assert_eq!(result["publication_pending"], json!(true));
+    assert_eq!(result["generation"], json!(2));
+    assert_eq!(result["current"], candidate);
+    job.close_migration(&h).unwrap();
+    assert_eq!(*ws.discarded.lock().unwrap(), [stage]);
+    assert!(!job.st().migration_ready);
 }
