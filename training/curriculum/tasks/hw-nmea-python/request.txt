@@ -1,0 +1,35 @@
+Ho un ricevitore GPS che registra su file le frasi NMEA 0183, una per riga. Mi serve uno script Python da riga di comando, gps.py, solo libreria standard, che le decodifichi:
+
+    python gps.py <file>
+
+Mi interessano solo due frasi: $GPGGA e $GPRMC. Per ogni riga (le righe vuote si saltano e non contano; eventuali \r a fine riga vanno tolti):
+
+1. Checksum. Una frase ha la forma $<corpo>*hh, dove hh sono due cifre esadecimali (maiuscole o minuscole) uguali allo XOR di tutti i caratteri del corpo, cioè tra '$' e '*' esclusi. Una riga che non ha questa forma (per esempio troncata) o il cui checksum non torna conta come "checksum errato" e si scarta.
+2. Tipo. Se il checksum è giusto ma la frase non è GPGGA o GPRMC (per esempio $GPGSV, $GPVTG, oppure GGA/RMC di altri talker come $GNGGA o $GLRMC) la frase conta come "ignorata".
+3. Fix non valido. Una GGA con qualità del fix 0 (settimo campo, contando il tipo come primo) o una RMC con stato V (terzo campo) non hanno una posizione valida: contano come "ignorate" e non si stampano.
+
+Per ogni frase valida stampa una riga:
+- GGA: `GGA hh:mm:ss lat lon sat N alt A`
+- RMC: `RMC hh:mm:ss lat lon vel V`
+
+dove l'ora è quella della frase senza le frazioni di secondo; lat e lon sono in gradi decimali con segno (negativi per S e W) con 6 decimali, convertiti da ddmm.mmmm (latitudine) e dddmm.mmmm (longitudine): gradi + minuti/60; N è il numero di satelliti come intero (08 → 8); A è l'altitudine in metri con 1 decimale; V è la velocità in km/h, convertita dai nodi della frase (1 nodo = 1,852 km/h), con 2 decimali.
+
+Alla fine una riga di riepilogo: `validi N, checksum errati M, ignorati K`.
+
+Esempio, file con:
+
+    $GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47
+    $GPGSV,3,1,11,03,03,111,00,04,15,270,00,06,01,010,00,13,06,292,00*74
+    $GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A
+    $GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*48
+    $GPRMC,123520,V,4807.040,N,01131.010,E,000.0,000.0,230394,003.1,W*75
+
+stampa
+
+    GGA 12:35:19 48.117300 11.516667 sat 8 alt 545.4
+    RMC 12:35:19 48.117300 11.516667 vel 41.48
+    validi 2, checksum errati 1, ignorati 2
+
+Se il file non esiste o manca l'argomento: messaggio breve su stderr e codice di uscita 2. Un file vuoto stampa solo `validi 0, checksum errati 0, ignorati 0`.
+
+Aggiungi dei test unitari (unittest, nella cartella tests/) almeno per il checksum e per la conversione delle coordinate.

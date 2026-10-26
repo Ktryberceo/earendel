@@ -1,0 +1,29 @@
+I need a command-line program in Rust, a single file main.rs, that simulates an LRU (least recently used) cache. I want to replay access traces from our services to choose a cache size, and a trace can contain millions of commands, so every operation must be O(1): a hash map plus a doubly linked list (or an equivalent structure), not a scan of a list or a vector on each access, otherwise a big trace takes hours instead of seconds.
+
+Usage: `main <capacity>`, where capacity is a positive integer (the maximum number of keys). If the argument is missing, zero, negative or not a number, print an error on stderr and exit with code 2.
+
+Commands come from stdin, one per line; keys and values are single words without spaces:
+- `SET key value`: stores the value. If the key already exists, its value is replaced. If the key is new and the cache is full, first remove the least recently used key and print `EVICT key`. Otherwise SET prints nothing.
+- `GET key`: prints the value, or `MISS` if the key is not in the cache.
+- `DEL key`: removes the key and prints `OK`, or prints `MISS` if it was not there.
+- `STATS`: prints `size S hits H misses M evictions E` (current number of keys, GET hits, GET misses, evictions so far).
+
+Both GET (on a hit) and SET make the key the most recently used one; DEL and STATS do not change the order of the others. Empty lines are ignored. Any other line (unknown command, wrong number of words) prints `ERR <line number>` (lines counted from 1, empty lines included) and the program continues with the next line. Exit code 0 at the end of the input.
+
+Example with `main 2` and input:
+SET a 1
+SET b 2
+GET a
+SET c 3
+GET b
+STATS
+PUT x
+
+the output is:
+1
+EVICT b
+MISS
+size 2 hits 1 misses 1 evictions 1
+ERR 7
+
+Write the output through a buffered writer so it stays fast. Please add unit tests in main.rs (#[cfg(test)]) for eviction order, recency on GET and SET, and DEL.

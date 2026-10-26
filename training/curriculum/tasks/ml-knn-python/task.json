@@ -1,0 +1,4 @@
+{"id": "ml-knn-python", "domain": "ml", "language": "python", "kind": "real", "difficulty": 3, "split": "train",
+ "requirements": ["knn.py train.csv test.csv k: one predicted label per test row", "Euclidean distance on raw features, majority vote among the k nearest", "equal distances broken by training-row order; vote ties by the label of the nearest tied neighbour", "accuracy <x> with 4 decimals only when the test file has labels; header-only test prints nothing", "k not an integer, <= 0 or > training rows, or unreadable file: stderr message, exit 2", "unit tests for the tie rules"],
+ "added": "2026-10-26", "verifier": "verify.py", "level": "L3",
+ "notes": "Datasets generated with fixed seeds inside the verifier (tie-heavy integer grids, 2-decimal negative features with float-tie rows removed, 2000x400); truth is the verifier's own k-NN in exact integer arithmetic."}
