@@ -149,6 +149,24 @@ def desktop_copy(turn, workspace, desktop=None):
         return None
 
 
+_LEARNING = set()  # background learning tasks, kept referenced until they finish
+
+
+def learn_after_job(job, result, history, turn, body, job_id):
+    """M1.24: a native tool-loop job records its skill reads and verdict, and a job the host verified may leave
+    a skill candidate (developer_skill_learning). Runs in the background and never touches the turn."""
+    if result.get('reason') == 'needs_clarification' or not hasattr(job, 'brief'):
+        return
+    import developer_skill_learning
+    contract = turn.get('developer_contract') or {}
+    model = getattr(job, 'review_v2_model', None) or body.get('model')
+    task = asyncio.create_task(developer_skill_learning.after_job(
+        job_id, dict(result), list(history), contract.get('request', ''), contract.get('runtime', ''), model,
+        brief=getattr(job, 'brief', None)))
+    _LEARNING.add(task)
+    task.add_done_callback(_LEARNING.discard)
+
+
 def support_receipt(value):
     """Persist host tool identities only, never model instructions or caller roots."""
     if (not isinstance(value, dict) or value.get('path') != 'earendel_macos.rs'
@@ -709,6 +727,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             raise asyncio.CancelledError()
         history = result.pop('history', [])
         private_write(record.with_name(record.stem + '-evidence.json'), {'identity': identity, 'history': history})
+        learn_after_job(job, result, history, turn, body, record.stem)
         if result.get('reason') == 'needs_clarification' and result.get('brief'):
             # Spec first (M1.8): an open question changes the result, so ask before any code.
             # The receipt keeps the original request: the answer continues from it.

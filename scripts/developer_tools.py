@@ -1343,7 +1343,10 @@ class ToolLoopJob(DeveloperJob):
         if name == 'read_skill':
             try:
                 import developer_skills
-                return {'ok': True, 'name': arguments['name'], 'content': developer_skills.read(arguments['name'])}, None
+                content = developer_skills.read(arguments['name'])
+                # Which skills a job read, for its outcome per skill (M1.24, skill_usage).
+                self.history.append({'step': turn, 'phase': 'skill_read', 'name': arguments['name']})
+                return {'ok': True, 'name': arguments['name'], 'content': content}, None
             except (ImportError, ValueError, OSError):
                 return {'ok': False, 'reason': 'unknown_skill', 'skills': [n for n, _ in _skills()]}, None
         if name == 'install_package':
