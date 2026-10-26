@@ -22,6 +22,7 @@ The texts in LESSON_RULES and DO_NOT_CAPTURE are shortened from Hermes Agent v0.
 (agent/background_review.py, _LESSON_LAYER_BLOCK and _DO_NOT_CAPTURE_BLOCK, commit bf0203a7),
 Copyright (c) 2025 Nous Research, MIT License: the full notice is scripts/licenses/hermes-agent-MIT.txt.
 """
+import asyncio
 import datetime
 import json
 import os
@@ -321,6 +322,9 @@ async def after_job(job_id, result, history, request, runtime, model, brief=None
                 _write(_folder('candidates') / f'{skill["name"]}.json', json.dumps(
                     {'created': _today(), 'action': skill['action'], 'why': skill['why'], 'model': model,
                      'skills_read': skills_read(history), 'status': 'candidate'}, indent=1))
+    except asyncio.CancelledError:
+        # A new request arrived (developer_runtime.yield_learning): the GPU is theirs; this draft is skipped.
+        record.update(outcome='yielded', reason='new_request')
     except Exception as error:  # noqa: BLE001 - learning never breaks a delivered job
         record.update(outcome='error', reason=type(error).__name__ + ': ' + str(error)[:200])
     try:

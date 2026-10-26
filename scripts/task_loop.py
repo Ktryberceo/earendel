@@ -1388,6 +1388,8 @@ async def file_context(raw, headers):
 
 
 async def handle_completion(writer, path, headers, raw):
+    # A skill being drafted after the last job yields to any new request: one model job at a time (M1.24).
+    developer_runtime.yield_learning()
     # Fail closed before file/context tools, residency or provider dispatch.
     _, _, requested = ids_of(raw)
     if isinstance(requested, dict) and requested.get('model') == heavy_model.MODEL:

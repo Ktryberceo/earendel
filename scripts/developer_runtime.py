@@ -167,6 +167,15 @@ def learn_after_job(job, result, history, turn, body, job_id):
     task.add_done_callback(_LEARNING.discard)
 
 
+def yield_learning():
+    """Cancel any skill drafting still running (developer_skill_learning.after_job logs it as 'yielded'), so a
+    new request never shares the GPU with it. Returns how many were cancelled."""
+    running = [task for task in _LEARNING if not task.done()]
+    for task in running:
+        task.cancel()
+    return len(running)
+
+
 def support_receipt(value):
     """Persist host tool identities only, never model instructions or caller roots."""
     if (not isinstance(value, dict) or value.get('path') != 'earendel_macos.rs'
