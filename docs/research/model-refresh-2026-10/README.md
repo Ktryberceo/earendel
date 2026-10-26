@@ -55,6 +55,33 @@ unpinned: `scripts/mac-setup.sh` downloads Docker Desktop and Ollama from their 
 checksum (proposal: versioned URLs plus SHA-256, and `spctl`/`codesign` checks before install; it
 changes the installer, so it needs a native install test).
 
+## Medium's own failure clusters (sent to session A, 2026-10-26)
+
+Evidence: session A's four Medium runs (`output/bench/2026-10-26/*-qwen3.8_27b-tool`, commit
+`43eb3289`), next to Heavy's on the same tasks; `bench/tools/run_profile.py` plus per-turn metrics.
+
+| Task | Outcome | Turns | Actor generation | Cause |
+|---|---|---:|---:|---|
+| hw-sensor-frames-python | **pass** | 17 | 26 min of 46 | — |
+| ml-kmeans-python | fail, 60-min deadline; retained source **passes** the verifier | 40 | 42 min of 60 | 3 acceptance refusals with no cause shown |
+| sw-csv-group-report-rust | fail, deadline | 12 | 36 min of 60 | brief timed out at 240 s; program wrong at the end |
+| ml-kohonen-screen-colors-v2 | fail, delivered wrong | 18 | 23 min of 55 | model: 2 colours for 7–8; review accepted |
+
+1. **Speed is Medium's binding limit.** 8.2–8.9 tok/s generation (Heavy 33–55 on the same tasks),
+   with about as many tokens per job (11.7k–22.4k). Every host limit is fixed in seconds and was set
+   at Heavy's speed: the brief's 240 s fits Medium's 7.5–10.3 KB briefs (≈ 250–320 s) only by luck;
+   the 3,600 s deadline ends Medium after 12–40 turns where Heavy uses up to 80. AGENTS.md §6 asks
+   for limits derived from measured speed. **Environment** (developer_brief/runtime, session A).
+2. **Acceptance shows no cause.** kmeans: three refusals "printed '' with exit code 2". The program's
+   own error went to stderr, which the failure text omits, and the text shows the example's
+   arguments, not the host's rewritten argv (`build/acceptance-in/points.csv`). Medium answered with
+   path-guessing code. None of the 10 saved source states fails when re-run through the host's own
+   `run_program` today; the spec is not saved in history, so the exact cause stays open.
+   **Environment** (developer_acceptance, session A): show argv and stderr, save the spec.
+3. **Time outside the actor:** 14–30 min per job (brief, acceptance, observe_app, Heavy's review,
+   model reloads); not yet broken down per phase. **Measure first.**
+4. **Model-only:** the Kohonen app (wrong colour count) and the CSV parser's edge cases.
+
 ## Bench comparison and roles
 
 Pending GPU (queued behind session A): quick tier (15 tasks) on frozen main `8b64ba53` for Medium,
