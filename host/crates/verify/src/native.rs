@@ -563,8 +563,23 @@ async fn off_loop<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     rx.await.ok()
 }
 
-fn truthy(v: &Res<Val>) -> bool {
-    matches!(v, Ok(v) if val::truthy_of(v))
+/// A runner coroutine's outcome as the handler sees it: its truth, or the exception Python lets
+/// reach the connection handler (answered 502 there).
+fn outcome(v: Option<Res<Val>>) -> tl::Res<bool> {
+    match v {
+        Some(Ok(v)) => Ok(val::truthy_of(&v)),
+        Some(Err(raise)) => {
+            let (kind, msg) = match raise {
+                Raise::Exc(e) => (e.kind().to_string(), e.message.clone()),
+                Raise::Case(o, _) => ("CaseResult".to_string(), o),
+                Raise::Timeout => ("TimeoutError".to_string(), String::new()),
+                Raise::Cancelled => ("CancelledError".to_string(), String::new()),
+            };
+            // `type(error).__name__` for the diagnostics line; errors here are rare.
+            Err(Fail::new(Box::leak(kind.into_boxed_str()), msg))
+        }
+        None => Err(Fail::new("RuntimeError", "verification call lost")),
+    }
 }
 
 impl Verification for LoopVerification {
@@ -575,21 +590,25 @@ impl Verification for LoopVerification {
         self.runner.backend().and_then(|b| b.unsafe_value()).map(|v| val::truthy_of(&v)).unwrap_or(false)
     }
     fn backend_stop<'a>(&'a self) -> LocalFuture<'a, bool> {
+        Box::pin(async move { self.try_backend_stop().await.unwrap_or(false) })
+    }
+    fn try_backend_stop<'a>(&'a self) -> LocalFuture<'a, tl::Res<bool>> {
         self.port.ensure_pump();
         let runner = self.runner.clone();
         Box::pin(async move {
-            off_loop(move || truthy(&runner.backend().map_err(Raise::from).and_then(|b| b.stop(&mut Turn::enter(Cancel::none())))))
-                .await
-                .unwrap_or(false)
+            outcome(off_loop(move || runner.backend().map_err(Raise::from).and_then(|b| b.stop(&mut Turn::enter(Cancel::none())))).await)
         })
     }
     fn busy(&self) -> bool {
         self.runner.is_busy()
     }
     fn stop<'a>(&'a self, reason: &'a str) -> LocalFuture<'a, bool> {
+        Box::pin(async move { self.try_stop(reason).await.unwrap_or(false) })
+    }
+    fn try_stop<'a>(&'a self, reason: &'a str) -> LocalFuture<'a, tl::Res<bool>> {
         self.port.ensure_pump();
         let (runner, reason) = (self.runner.clone(), reason.to_string());
-        Box::pin(async move { off_loop(move || truthy(&runner.stop(&reason))).await.unwrap_or(false) })
+        Box::pin(async move { outcome(off_loop(move || runner.stop(&reason)).await) })
     }
     fn wait_task<'a>(&'a self, seconds: f64) -> LocalFuture<'a, bool> {
         Box::pin(async move {

@@ -94,10 +94,18 @@ pub trait Verification: Send + Sync {
     fn unsafe_backend(&self) -> bool;
     /// `await runner.backend.stop()`
     fn backend_stop<'a>(&'a self) -> LocalFuture<'a, bool>;
+    /// The same, with the exception Python lets reach the handler (then answered 502).
+    fn try_backend_stop<'a>(&'a self) -> LocalFuture<'a, Res<bool>> {
+        Box::pin(async move { Ok(self.backend_stop().await) })
+    }
     /// `runner.busy`
     fn busy(&self) -> bool;
     /// `await runner.stop(reason)`
     fn stop<'a>(&'a self, reason: &'a str) -> LocalFuture<'a, bool>;
+    /// The same, with the exception Python lets reach the handler (then answered 502).
+    fn try_stop<'a>(&'a self, reason: &'a str) -> LocalFuture<'a, Res<bool>> {
+        Box::pin(async move { Ok(self.stop(reason).await) })
+    }
     /// `await asyncio.wait_for(asyncio.shield(runner.task), seconds)` when there is a task:
     /// `false` when it timed out.
     fn wait_task<'a>(&'a self, seconds: f64) -> LocalFuture<'a, bool>;

@@ -284,3 +284,83 @@ fn the_service_starts_a_run_on_the_native_loop() {
     let calls = calls.lock().unwrap();
     assert!(calls.iter().all(|c| c.path == "/api/tasks"), "{calls:?}");
 }
+
+/// A backend whose cleanup is pending and whose `stop()` raises (an exception Python's
+/// `Backend.stop` does not catch).
+struct Raising;
+
+impl Backend for Raising {
+    fn busy(&self) -> PyResult<bool> {
+        Ok(false)
+    }
+    fn unsafe_value(&self) -> PyResult<Val> {
+        Ok(Val::Bool(true))
+    }
+    fn set_defer_lease(&self, _on: bool) -> PyResult<()> {
+        Ok(())
+    }
+    fn available(&self, _auth: &Val, _t: &mut Turn) -> Res<Val> {
+        Ok(Val::Bool(true))
+    }
+    fn comparison(&self, _t: &mut Turn) -> Res<Option<Val>> {
+        Ok(None)
+    }
+    fn open(&self, _auth: &Val, _run_id: &str, _t: &mut Turn) -> Res<()> {
+        Ok(())
+    }
+    fn execute(&self, _case: &Val, _runner: &dyn RunnerRef, _timeout: &Val, _t: &mut Turn) -> Res<Val> {
+        Ok(Val::Dict(vec![]))
+    }
+    fn stop(&self, _t: &mut Turn) -> Res<Val> {
+        Err(PyExc::new("RuntimeError", "backend").into())
+    }
+    fn release_resources(&self, _t: &mut Turn) -> Res<Val> {
+        Ok(Val::Bool(true))
+    }
+    fn close(&self, _t: &mut Turn) -> Res<Val> {
+        Ok(Val::Bool(true))
+    }
+}
+
+/// One raw request through the task module's connection handler: the raw answer.
+fn exchange_raw(host: &Arc<Host>, request: Vec<u8>) -> Vec<u8> {
+    testing::run(host, async {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let h = host.clone();
+        tokio::task::spawn_local(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            tl::handle::connection(h, stream).await;
+        });
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        client.write_all(&request).await.unwrap();
+        let mut out = Vec::new();
+        client.read_to_end(&mut out).await.unwrap();
+        out
+    })
+}
+
+/// Python: an exception from `runner.stop()` / `runner.backend.stop()` leaves the handler, whose
+/// connection answers 502 "Il modulo non ha raggiunto la chat." — on the stop route and before a
+/// completion is dispatched. A refusal (503 stopped false, 409) would claim a clean answer.
+#[test]
+fn a_raising_stop_answers_502_as_python() {
+    isolate();
+    let dir = testing::scratch("verify-raising-stop");
+    let service = LoopVerification::with(Some(dir.join("verification")), None, allowed());
+    service.runner.set_backend(Arc::new(Raising));
+    let mut services = testing::quiet_services();
+    services.verification = Box::new(service);
+    let (host, _calls) = testing::host_with(&dir, services, Box::new(|_| testing::ok(200, b"{}")));
+    host.services.verification.attach(&host);
+    let detail = "{\"detail\": \"Il modulo non ha raggiunto la chat.\"}";
+    let stop = b"POST /earendel/verification/stop HTTP/1.1\r\nAuthorization: Bearer fixture\r\nX-Earendel-Window: 0f0e0d0c-0b0a-4908-8706-050403020100\r\nContent-Length: 0\r\n\r\n".to_vec();
+    let answer = String::from_utf8_lossy(&exchange_raw(&host, stop)).into_owned();
+    assert!(answer.starts_with("HTTP/1.1 502") && answer.ends_with(detail), "{answer}");
+    let body = br#"{"model": "qwen3.5:9b", "messages": [{"role": "user", "content": "ciao"}], "stream": true}"#;
+    let mut completion = format!("POST /api/chat/completions HTTP/1.1\r\nAuthorization: Bearer fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
+    completion.extend_from_slice(body);
+    let answer = String::from_utf8_lossy(&exchange_raw(&host, completion)).into_owned();
+    assert!(answer.starts_with("HTTP/1.1 502") && answer.ends_with(detail), "{answer}");
+}

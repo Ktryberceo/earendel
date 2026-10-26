@@ -630,11 +630,11 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
         }
     }
     let runner = &host.services.verification;
-    if runner.unsafe_backend() && !runner.backend_stop().await {
+    if runner.unsafe_backend() && !runner.try_backend_stop().await? {
         return refuse(writer, 409, "Arresto della verifica non confermato. Riprova tra poco.").await;
     }
     if runner.busy() {
-        let mut stopped = runner.stop("user_activity").await;
+        let mut stopped = runner.try_stop("user_activity").await?;
         if !runner.wait_task(12.0).await {
             stopped = false;
         }

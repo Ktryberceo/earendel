@@ -186,7 +186,7 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             } else if method == "POST" && (route == "/earendel/verification/stop" || route == "/earendel/verification/activity") {
                 let permitted = route.ends_with("/activity") || json!(window) == runner.owner() || !runner.busy();
                 if permitted {
-                    let ok = runner.stop(if route.ends_with("/activity") { "user_activity" } else { "stop" }).await;
+                    let ok = runner.try_stop(if route.ends_with("/activity") { "user_activity" } else { "stop" }).await?;
                     writer.write(&reply_json(if ok { 200 } else { 503 }, &text(&json!({"stopped": ok})))).await?;
                 } else {
                     writer.write(&reply_json(403, &text(&json!({"reason": "other_window"})))).await?;
@@ -204,7 +204,7 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         } else {
             let runner = &host.services.verification;
             if runner.busy() && runner.owner() == json!(window_id) {
-                runner.stop("window_closed").await;
+                runner.try_stop("window_closed").await?;
             }
             let result = stop_window(host, &window_id).await?;
             let ok = truthy(get(&result, "stopped"));
