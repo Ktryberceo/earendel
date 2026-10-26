@@ -10,19 +10,28 @@ test_a_stalled_answer_is_shown…, d10_m2_sandboxed_api_cannot_bind…,
 test_allocation_failure_cleanup…; data test_stop_during_sql_execution…). Nothing is skipped or
 relaxed: a test that also fails alone fails the step, and every retried test is printed, so a
 test that starts needing retries is visible in every check.sh output.
+
+A hang fails the step instead of blocking it: the whole run has EARENDEL_CARGO_TESTS_TIMEOUT seconds
+(default 2700), each alone-retry 600. On a timeout the step prints the test binary that was running
+and the tests libtest reported as "running for over 60 seconds" (2026-10-26: a regression test that
+waited on a lock blocked check.sh for 90 minutes without a word).
 """
 import argparse
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import threading
+import types
 
 HOST = Path(__file__).resolve().parents[2] / 'host'
 RUNNING = re.compile(r'^\s*Running (?:unittests )?(\S+) \((.+)\)$')
 FAILED = re.compile(r'^test (\S+) \.\.\. FAILED$')
 RESULT = re.compile(r'^test result: \w+\. (\d+) passed; (\d+) failed')
+SLOW = re.compile(r'^test (\S+) has been running for over \d+ seconds$')
 
 
 def targets():
@@ -41,9 +50,30 @@ def main():
     parser.add_argument('--log')
     args = parser.parse_args()
     # One stream: cargo's "Running <binary>" lines go to stderr, test results to stdout.
-    run = subprocess.run(['cargo', 'test', '--release', '--workspace', '--no-fail-fast'], cwd=HOST,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    output = run.stdout
+    limit = int(os.environ.get('EARENDEL_CARGO_TESTS_TIMEOUT', '2700'))
+    process = subprocess.Popen(['cargo', 'test', '--release', '--workspace', '--no-fail-fast'], cwd=HOST,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    lines = []
+    reader = threading.Thread(target=lambda: lines.extend(process.stdout), daemon=True)
+    reader.start()
+    try:
+        process.wait(timeout=limit)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        reader.join(5)
+        output = ''.join(lines)
+        if args.log:
+            Path(args.log).write_text(output)
+        current = [m.group(2) for m in map(RUNNING.match, output.splitlines()) if m]
+        slow = sorted({m.group(1) for m in map(SLOW.match, output.splitlines()) if m})
+        print(f'cargo test did not finish in {limit} s (EARENDEL_CARGO_TESTS_TIMEOUT); killed.')
+        print(f'last test binary: {current[-1] if current else "none started"}')
+        print('tests running for over 60 seconds: ' + (', '.join(slow) or 'none reported'))
+        return 1
+    reader.join()
+    output = ''.join(lines)
+    run = process
     if args.log:
         Path(args.log).write_text(output)
     failures, binary = [], None
@@ -69,9 +99,14 @@ def main():
         stem = Path(binary).name.rsplit('-', 1)[0]
         directory = packages.get(stem, str(HOST))
         path = binary if os.path.isabs(binary) else str(HOST / binary)
-        alone = subprocess.run([path, '--exact', name, '--test-threads=1'], cwd=directory,
-                               env=dict(os.environ, CARGO_MANIFEST_DIR=directory), capture_output=True, text=True)
-        ok = alone.returncode == 0 and ' 1 passed' in alone.stdout
+        try:
+            alone = subprocess.run([path, '--exact', name, '--test-threads=1'], cwd=directory, timeout=600,
+                                   env=dict(os.environ, CARGO_MANIFEST_DIR=directory), capture_output=True, text=True)
+            ok = alone.returncode == 0 and ' 1 passed' in alone.stdout
+        except subprocess.TimeoutExpired as hung:
+            alone = types.SimpleNamespace(stdout=(hung.stdout or b'').decode(errors='replace') + '\n(timed out after 600 s)',
+                                          stderr=(hung.stderr or b'').decode(errors='replace'))
+            ok = False
         print(f"{'RETRIED, passed alone' if ok else 'FAILED alone too'}: {stem} {name}")
         if not ok:
             still.append(name)
