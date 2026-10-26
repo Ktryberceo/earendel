@@ -232,6 +232,23 @@ In this session: the task-loop agent (task_loop + `earendel-host`), the GPU benc
 | Brief sync (main 93bab159) | `d3f36d08` |
 | Phase 1 closure: run_all.py, port map statuses, check.sh Rust step, 3 bridge fixes | `0001c9b8` |
 
+## Switch at 90 % (founder decision 2026-10-26, ROADMAP "Founder decisions" on main)
+
+The switch happens when: S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %. The checklist was sent to
+the main session, which tracks it in ROADMAP.
+
+| Item | Measure | 2026-10-26 |
+|---|---|---|
+| S1 tests | Tests passing with Rust reached (`run_all.py` under 3.12.14, plus native tests and scenarios mapped in port-map), out of main's suite minus the 24 plug-in tests (D5); target ≥ 1,161 / 1,290 | 1,119 mapped (86.7 %); ≥ 1,075 proven green (83.3 %, run of 10-25); 44 new tests being ported |
+| S2 Heavy bench | 15 developer tasks, Python then Rust on the same commit; Rust PASS count ≥ Python's; harness-error pairs re-run; replay differential 0 | 2/15 run, 0 comparable |
+| S3 review bench | 21 scored items; Rust agreement with the labels not lower than Python's, beyond Python's own repeat disagreement | fake proof 0 differences; GPU 0 % |
+| S4 app flows | Signed build, earendel-host on 47321: chat, new project, attachment (file and image), correction, restart, each by 5 unseen chat requests | 0/5 (91 scenarios 0 differences; bundle integration and REA lane missing) |
+| S5 safety | Sandbox at least as strict, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %; rollback 0 % |
+| S6 Medium | 5 tasks, same rule as S2; after the switch | 0 % |
+
+GPU plan from main: after A, then E's 4 h, then our Heavy pairs in blocks of 4 pairs (~8 h)
+alternating with the others; then review, then Medium. Each block starts on main's "GPU yours".
+
 ## Next
 
 Main-side work to mirror once it lands on `main` (main session, founder decisions 2026-10-26,
