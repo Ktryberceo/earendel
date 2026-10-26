@@ -197,3 +197,30 @@ test input.
 - Announced by A, not yet on main: `fa8607c4`. It adds `summary_fields.phase_seconds`, a
   `deadline_stretched` history row, a deadline stretch ×1.5 once when two or more measured turns are
   all below 15 tokens/s, and `developer_runtime` turn deadline × DEADLINE_STRETCH. Mirror after it lands.
+
+### Workspace and shell side of `613fd807` (agent envws, `2c5d4729`, `d13cbd10`)
+
+Shell: SHELL_COMMAND is now zsh `--emulate sh --no-rcs -c`, and `sh` points to /bin/zsh.
+New Workspace functions: `delete_file`, `read_output`, `probe_lines`; observe_app returns `captures`.
+
+| Run | Result |
+|---|---|
+| SBPL goldens | identical |
+| differential.py | 0 differences |
+| exec_differential.py | 220 cases, 0 differences |
+| workspace_differential | 0 differences: files 1,742 + 5,124, probe_lines 3,003, runs 62 |
+| test_environment_gaps | 32/32 on Rust |
+
+Strictness review: no weakening.
+- /bin/zsh was already on the exec allowlist, so `sh` adds no program.
+- Globs expand only in folders the policy already allows; outside ones stay unexpanded.
+- Writes through `sh -c` get EPERM.
+- bareglobqual is off in sh mode.
+- Leftover zsh processes are now swept, which is stricter.
+
+Known differences:
+- probe_lines drops lines that serde rejects (NaN, lone surrogates, huge ints, deep nesting), where
+  Python keeps them; only an app writing its own probe lines can produce them.
+- The 3.15 `secrets.` restriction (D6).
+- test_host_leased_api_only_python_and_node_ipv4_ipv6 fails at load 47 with the old build too; it
+  is load-bound.

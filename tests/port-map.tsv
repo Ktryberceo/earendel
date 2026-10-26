@@ -96,11 +96,13 @@ test_chat_commands.Dispatch.test_command_turn_publishes_verified_files_and_a_fac
 test_chat_commands.Dispatch.test_failed_or_refused_commands_publish_nothing	boundary	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_commands.Dispatch.test_stop_cancels_the_running_command	boundary	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_a_data_file_name_is_an_input_file_even_when_the_actor_made_one	boundary	developer_acceptance	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_developer_acceptance.ExamplesWithFiles.test_a_failure_names_the_command_the_host_ran_and_the_errors	boundary	developer_acceptance,developer_workspace	python_only		0	0
 test_developer_acceptance.ExamplesWithFiles.test_a_program_reading_standard_input_still_gets_the_data_there	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_a_usage_name_is_the_compiled_program	boundary	developer_acceptance	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_a_wrong_answer_is_still_refused	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_an_example_naming_an_input_file_gets_its_data_in_that_file	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_an_example_the_host_cannot_run_never_blocks	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_developer_acceptance.ExamplesWithFiles.test_fixed_words_after_the_program_are_kept	boundary	developer_acceptance	python_only		0	0
 test_developer_acceptance.ExamplesWithFiles.test_oracle_cases_the_host_cannot_run_never_count_against_the_program	boundary	developer_acceptance,developer_workspace	shim	jobs/run_tests.py, shim.py --port developer_acceptance (3.12.14)	0	0
 test_developer_admission.AdmissionTests.test_cancelled_branch_result_never_returns_false_to_forward_path	whitebox	developer_runtime	shim	run_all.py, all ports (3.15.1, 3.12.14)	2	0
 test_developer_admission.AdmissionTests.test_lock_wait_is_cancellable_before_auth_or_admission	whitebox	developer_runtime	shim	run_all.py, all ports (3.15.1, 3.12.14)	3	0
@@ -732,6 +734,7 @@ test_developer_subagent.DelegateTests.test_context_budget_forces_the_report	whit
 test_developer_subagent.DelegateTests.test_delegations_per_job_and_task_size_are_limited	whitebox	developer_subagent,developer_tools,developer_workspace	python_only		0	1
 test_developer_subagent.DelegateTests.test_diagnose_runs_checks_but_cannot_edit	whitebox	developer_tools,developer_workspace	python_only		0	1
 test_developer_subagent.DelegateTests.test_disabled_delegate_is_not_offered_and_is_refused	whitebox	developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_error_results_list_only_the_offered_tools	whitebox	developer_tools,developer_workspace	python_only		0	1
 test_developer_subagent.DelegateTests.test_experiment_may_write_and_run_but_sources_are_restored	whitebox	developer_tools,developer_workspace	python_only		0	1
 test_developer_subagent.DelegateTests.test_explore_cannot_write_finish_or_delegate	whitebox	developer_tools,developer_workspace	python_only		0	1
 test_developer_subagent.DelegateTests.test_explore_runs_in_a_fresh_context_with_read_only_tools	whitebox	developer_tools,developer_workspace	python_only		0	1
@@ -823,6 +826,8 @@ test_developer_variants.InputVariantsTool.test_input_on_standard_input	boundary	
 test_developer_variants.InputVariantsTool.test_minutes_and_seconds_read_as_a_number_are_reported	boundary	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_variants.InputVariantsArguments.test_bad_arguments_are_explained	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_variants.InputVariantsArguments.test_tool_description_is_generic	pure	developer_tools	python_only		0	0
+test_developer_workspace.FileSafety.test_build_outputs_are_read_without_following_links	boundary	developer_workspace	shim	sandbox/run_tests.py (3.12.14) + Rust test of the same name (2c5d4729)	0	0
+test_developer_workspace.FileSafety.test_delete_removes_one_source_only_and_can_be_rolled_back	boundary	developer_workspace	shim	sandbox/run_tests.py (3.12.14) + Rust test of the same name (2c5d4729)	0	0
 test_developer_workspace.FileSafety.test_discovery_accepts_only_fixed_tool_names	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_workspace.FileSafety.test_fake_executable_and_unsafe_app_names_are_rejected	whitebox	developer_workspace	shim	run_all.py, all ports (3.12.14), unchanged (5ac66cbe, 86aaae04); also workspace_tests::test_fake_executable_and_unsafe_app_names_are_rejected	0	1
 test_developer_workspace.FileSafety.test_file_count_limit	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -874,6 +879,7 @@ test_developer_workspace.HostExecution.test_runtime_source_addition_invalidates_
 test_developer_workspace.HostExecution.test_rust_detached_child_does_not_survive_the_run	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_workspace.HostExecution.test_session_escape_does_not_survive_the_run	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_workspace.HostExecution.test_shell_cannot_read_or_write_outside_the_workspace_or_reach_the_network	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_developer_workspace.HostExecution.test_shell_expands_globs_and_sh_is_the_same_shell	boundary	developer_workspace	shim	sandbox/run_tests.py (3.12.14) + Rust test of the same name (2c5d4729)	0	0
 test_developer_workspace.HostExecution.test_shell_here_documents_work_without_writing_tmp	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_workspace.HostExecution.test_shell_input_is_validated	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_workspace.HostExecution.test_shell_leftovers_are_swept	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -897,6 +903,38 @@ test_earendel_mcp.ServerTests.test_malformed_client_lines_get_errors_and_the_ser
 test_earendel_mcp.ServerTests.test_runs_as_a_stdio_process	boundary	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
 test_earendel_mcp.ServerTests.test_serve_speaks_newline_delimited_json	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
 test_earendel_mcp.ServerTests.test_unknown_method_is_a_json_rpc_error	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_environment_gaps.ShellHonesty.test_the_descriptions_name_the_shell_that_really_runs	pure	developer_tools	python_only		0	0
+test_environment_gaps.Feedback.test_a_clean_build_says_there_was_no_compiler_output_and_how_it_built	pure	developer_tools	python_only		0	0
+test_environment_gaps.Feedback.test_a_long_summary_is_refused_with_its_measured_length	pure	developer_tools	python_only		0	0
+test_environment_gaps.Feedback.test_warnings_are_counted_and_shown	pure	developer_tools	python_only		0	0
+test_environment_gaps.Observation.test_observe_app_says_what_was_captured_and_ignores_swatch_borders	pure	developer_tools	python_only		0	0
+test_environment_gaps.Observation.test_the_host_kit_records_what_capture_screen_received	pure		python_only		0	0
+test_environment_gaps.Observation.test_the_workspace_reads_capture_lines_from_the_probe	pure		rust_test	observe::tests probe_lines + workspace_differential probe_lines 3,003 cases (d13cbd10)	0	0
+test_environment_gaps.DeleteAndPrevious.test_a_test_can_be_run_on_the_source_before_the_last_edit	pure	developer_tools	python_only		0	0
+test_environment_gaps.DeleteAndPrevious.test_delete_file_never_removes_the_host_support_module	pure	developer_tools	python_only		0	0
+test_environment_gaps.DeleteAndPrevious.test_delete_file_removes_one_source_and_is_logged	pure	developer_tools	python_only		0	0
+test_environment_gaps.DeleteAndPrevious.test_previous_needs_an_earlier_change	pure	developer_tools	python_only		0	0
+test_environment_gaps.StaleProgram.test_input_variants_rebuild_a_stale_program_too	pure	developer_tools	python_only		0	0
+test_environment_gaps.StaleProgram.test_running_build_app_after_an_edit_rebuilds_it_first	pure	developer_tools	python_only		0	0
+test_environment_gaps.StaleProgram.test_the_rust_test_profile_says_build_app_is_not_rebuilt	pure		python_only		0	0
+test_environment_gaps.TimeLimits.test_brief_limits_follow_the_slowest_measured_model	pure		python_only		0	0
+test_environment_gaps.DeadlineFromSpeed.test_a_fast_model_keeps_the_deadline	pure	developer_tools	python_only		0	0
+test_environment_gaps.DeadlineFromSpeed.test_a_slow_model_gets_more_time_once	pure	developer_tools	python_only		0	0
+test_environment_gaps.DeadlineFromSpeed.test_the_job_reports_where_its_time_went	pure	developer_tools	python_only		0	0
+test_environment_gaps.DeadlineFromSpeed.test_the_runtime_turn_allows_the_stretched_deadline	pure	developer_runtime	python_only		0	0
+test_environment_gaps.ContextSwitch.test_the_actor_context_can_be_doubled_for_an_ab_run	pure		python_only		0	0
+test_environment_gaps.OneVoice.test_host_guidance_yields_to_a_format_the_request_fixes	pure	developer_tools	python_only		0	0
+test_environment_gaps.OneVoice.test_input_variants_do_not_call_a_requested_rule_a_defect	pure	developer_tools	python_only		0	0
+test_environment_gaps.OneVoice.test_the_review_does_not_reject_robustness_the_host_asks_for	pure		python_only		0	0
+test_environment_gaps.OneVoice.test_variants_accept_a_sample_under_build	pure	developer_tools	python_only		0	0
+test_environment_gaps.BriefFaithful.test_a_check_that_flags_many_items_is_not_trusted	pure		python_only		0	0
+test_environment_gaps.BriefFaithful.test_a_failed_check_keeps_the_sanitized_brief	pure	developer_tools	python_only		0	0
+test_environment_gaps.BriefFaithful.test_an_exact_text_is_copied_back_from_the_request	pure		python_only		0	0
+test_environment_gaps.BriefFaithful.test_an_item_cut_at_the_length_limit_is_dropped	pure		python_only		0	0
+test_environment_gaps.BriefFaithful.test_assumed_defaults_say_which_question_they_answer	pure		python_only		0	0
+test_environment_gaps.BriefFaithful.test_items_that_contradict_the_request_are_dropped_by_a_check	pure		python_only		0	0
+test_environment_gaps.BriefFaithful.test_the_environment_says_there_is_no_cargo	pure		python_only		0	0
+test_environment_gaps.BriefFaithful.test_tools_that_do_not_exist_never_reach_the_developer	pure		python_only		0	0
 test_extended_verification.ExtendedTests.test_extended_export_sanitizes_samples_and_comparison	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_groups_do_not_pool_models_outcomes_or_operations	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_http_profile_body_and_invalid_profile	whitebox	portable_verification,task_loop	rust_test	task_loop::tests::test_http_profile_body_and_invalid_profile	2	0
@@ -1291,6 +1329,21 @@ test_skill_candidates.CandidateTests.test_malformed_files_raise	pure	skill_candi
 test_skill_candidates.CandidateTests.test_ordinary_non_latin_text_is_not_refused	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
 test_skill_candidates.CandidateTests.test_text_shared_with_a_bench_request_is_refused	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
 test_skill_candidates.CandidateTests.test_the_real_bench_is_read_but_never_the_sealed_gate	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_learning.OnlyVerifiedJobsTeach.test_a_failing_writer_never_breaks_the_delivery	whitebox	developer_skill_learning	python_only		1	0
+test_skill_learning.OnlyVerifiedJobsTeach.test_a_verified_job_leaves_one_candidate_and_a_log_line	whitebox	developer_skill_learning,developer_skills	python_only		1	0
+test_skill_learning.OnlyVerifiedJobsTeach.test_jobs_the_host_did_not_verify_teach_nothing	whitebox	developer_skill_learning	python_only		1	0
+test_skill_learning.OnlyVerifiedJobsTeach.test_the_human_test_gate_switches_learning_off	whitebox	developer_skill_learning	python_only		3	0
+test_skill_learning.HostValidation.test_drafts_the_host_can_prove_wrong_are_refused	whitebox	developer_skill_learning	python_only		1	0
+test_skill_learning.HostValidation.test_only_a_learned_skill_the_job_read_can_be_patched	whitebox	developer_skill_learning	python_only		1	0
+test_skill_learning.HostValidation.test_text_of_a_bench_task_never_becomes_a_skill	whitebox	developer_skill_learning	python_only		1	0
+test_skill_learning.HostValidation.test_the_app_refuses_bench_text_from_hashes_alone	whitebox	developer_skill_learning	python_only		3	0
+test_skill_learning.PromotionAndUsage.test_a_learned_skill_never_shadows_a_hand_written_one	whitebox	developer_skill_learning,developer_skills	python_only		1	0
+test_skill_learning.PromotionAndUsage.test_a_new_skill_is_not_archived_for_being_unread	whitebox	developer_skill_learning	python_only		1	0
+test_skill_learning.PromotionAndUsage.test_the_bench_decides_promotion_and_arc_then_reads_the_skill	whitebox	developer_skill_learning,developer_skills	python_only		2	0
+test_skill_learning.PromotionAndUsage.test_usage_is_recorded_and_unhelpful_skills_are_archived_not_deleted	whitebox	developer_skill_learning,developer_skills	python_only		1	0
+test_skill_learning.Hooks.test_ported_text_carries_its_licence	pure	developer_skill_learning	python_only		0	0
+test_skill_learning.Hooks.test_read_skill_is_recorded_in_the_job_history	pure		python_only		0	0
+test_skill_learning.Hooks.test_the_runtime_calls_learning_after_a_job	pure	developer_runtime,developer_skill_learning	python_only		0	0
 test_skill_usage.SkillUsageTests.test_a_corrupt_file_starts_over_and_old_jobs_are_dropped	whitebox	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	1
 test_skill_usage.SkillUsageTests.test_reads_are_counted_once_per_job_against_the_verdict	pure	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
 test_skill_usage.SkillUsageTests.test_suggestions_never_read_idle_and_never_verified	pure	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
