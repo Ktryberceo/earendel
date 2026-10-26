@@ -157,8 +157,20 @@ class DelegateTests(unittest.IsolatedAsyncioTestCase):
             turn(call('delegate', task='Look around.')),
         ] + [turn()] * 3, delegate=False)
         self.assertNotIn('delegate', names(chat.tools[0]))
-        self.assertEqual(tool_results(chat.seen[1])[-1]['reason'], 'delegate_disabled')
+        # Off, the default job is exactly as before delegate existed (frozen for the Rust host).
+        refused = tool_results(chat.seen[1])[-1]
+        self.assertEqual(refused['reason'], 'unknown_tool')
+        self.assertNotIn('delegate', refused['tools'])
         self.assertEqual(len(chat.seen), 4)  # no subagent turn ran
+
+    async def test_error_results_list_only_the_offered_tools(self):
+        for enabled in (False, True):
+            job, result, workspace, chat = await self.run_job([
+                turn(call('run_shell', command='ls')),
+            ] + [turn()] * 3, delegate=enabled)
+            listed = tool_results(chat.seen[1])[-1]['tools']
+            self.assertEqual('delegate' in listed, enabled)
+            self.assertEqual(sorted(listed), names(chat.tools[0]))
 
     async def test_delegations_per_job_and_task_size_are_limited(self):
         script = []
