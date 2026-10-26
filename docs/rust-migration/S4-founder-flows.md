@@ -21,6 +21,22 @@ Questo è il copione per il giorno del passaggio. Serve a chiudere la voce S4 de
   - un'immagine tua (una foto o uno screenshot di cui sai cosa mostra);
   - cinque file e cinque immagini diversi, se vuoi cambiare a ogni richiesta (consigliato).
 
+## Copia di sicurezza, prima di tutto
+
+Le prove usano i tuoi dati veri: le chat, i progetti e le impostazioni sono gli stessi per i due
+motori. Prima della prima prova fai due copie, con l'Earendel installato ancora aperto per la prima:
+
+1. Chat, documenti e database: nel Terminale, dalla cartella di Earendel, `./scripts/backup.sh`,
+   poi `./scripts/check-backup.sh` per controllare che l'archivio si riapra.
+2. Progetti e impostazioni, che `backup.sh` non copia: chiudi Earendel (menu Earendel → Esci da
+   Earendel), poi copia sul disco esterno di backup la cartella dei progetti e i file di stato:
+   `ditto ~/Library/Application\ Support/Earendel/Projects "<disco>/earendel-prima-di-S4/Projects"`
+   e `cp -p ~/Library/Application\ Support/Earendel/developer-settings.json "<disco>/earendel-prima-di-S4/"`.
+   Apri la copia sul disco e controlla che ci siano i progetti.
+
+Se dopo le prove qualcosa non torna, con il motore Python o con l'Earendel installato, queste due
+copie riportano tutto com'era stamattina.
+
 ## Avviare l'app sul motore giusto
 
 L'app da provare è la build firmata che ti indica la sessione Rust (non quella in Applicazioni).
