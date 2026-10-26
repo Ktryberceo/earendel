@@ -47,7 +47,7 @@ RUST_HTTP = None
 SYNC = ['project_request', 'is_rea', 'private_write', 'record_failure', 'desktop_copy', 'support_receipt',
         'review_receipt', 'project_continuation', 'job_receipt', 'migration_notice', 'ancestor_project',
         'publication_remaining', 'delivery_headline', 'incomplete_text', '_activity_identity', 'finish_owned',
-        'review_model', 'developer_job_class']
+        'review_model', 'developer_job_class', 'learn_after_job', 'yield_learning']
 ASYNC = ['pending_clarification', 'stop_owned', 'active_context', 'post_live', 'event', 'upload',
          'terminal_message', 'publish_incomplete_sources', 'release_activity', 'finish_lifecycle',
          'add_attachments', 'run_owned', 'dispatch', '_dispatch', '_admit']
@@ -310,6 +310,37 @@ class Call:
         except BaseException as error:  # noqa: BLE001
             return self.error(error)
         return self.awaited(lambda: asyncio.to_thread(controller._project, user, slug))
+
+    def learning_after_job(self, args, brief):
+        """developer_skill_learning.after_job(...): Python's module (or its Rust proxy when ported)."""
+        import developer_skill_learning
+        args, brief = self.dec(args), self.dec(brief)
+        return self.guarded(lambda: developer_skill_learning.after_job(*args, brief=brief) and None)
+
+    def learning_drain(self, lp):
+        """learn_after_job's tail: the drain task in the module's own _LEARNING, under its ADMISSION."""
+        lp = self.dec(lp)
+
+        def start():
+            import developer_skill_learning
+            if lp is None or any(not task.done() for task in MODULE._LEARNING):
+                return None
+
+            def idle():
+                return not MODULE.ADMISSION.locked() and not any(lp.turn_busy(t) for t in getattr(lp, 'ACTIVE', {}).values())
+            task = asyncio.create_task(developer_skill_learning.drain(idle, lease=MODULE.ADMISSION))
+            MODULE._LEARNING.add(task)
+            task.add_done_callback(MODULE._LEARNING.discard)
+            return None
+        return self.guarded(start)
+
+    def learning_yield(self):
+        def cancel():
+            running = [task for task in MODULE._LEARNING if not task.done()]
+            for task in running:
+                task.cancel()
+            return len(running)
+        return self.guarded(cancel)
 
     def rea_runner(self):
         import rea_job
