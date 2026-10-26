@@ -391,6 +391,13 @@ Older plan (kept for reference):
   Python host refuse its projects folder (`unsafe_project_directory`). Run `http_diff.py` and the other
   task_loop harnesses with `TMPDIR=<scratch>/tmp`.
 
+- 2026-10-26 ~07:00: agent envjob timed test_developer_tools on plain Python without its socket
+  guard. `test_a_model_that_refuses_every_turn_stops_the_job_quickly` reaches
+  `DeveloperJob.wait_for_engine`, which sent a few `GET /api/version` to the live Ollama. No inference,
+  no model load. Rule break recorded. The test is also why that module takes 546 s when 11434 is
+  refused, against 3 s with Ollama up: wait_for_engine waits out its limit on every refused turn.
+  Reported to main for a test-side fix.
+
 ## Measured numbers
 
 - Workspace differential (lead rerun, 3.12.14, real HOME so `~/.cargo` tools are found; with a
