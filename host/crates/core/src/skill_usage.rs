@@ -535,6 +535,7 @@ fn empty() -> Py {
 /// `Path(path).read_text(encoding='utf-8')` then `json.loads`; anything unreadable or not
 /// `{'jobs': {...}}` starts over. RecursionError (deep nesting) propagates, as in Python.
 pub fn load(path: &Path) -> PyResult<Py> {
+    isolation_guard(path)?;
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(_) => return Ok(empty()),
@@ -611,6 +612,12 @@ fn mkstemp(dir: &Path, prefix: &str) -> PyResult<(std::fs::File, PathBuf)> {
     Err(PyErr::new("FileExistsError", "No usable temporary file name found"))
 }
 
+/// Test isolation (`pycompat::isolation`): the bridge, this crate's tests or a harness never
+/// read or write the founder's real `usage.json` (the default under the real support folder).
+fn isolation_guard(path: &Path) -> PyResult<()> {
+    pycompat::isolation::guard(path, cfg!(test)).map_err(|e| os_error(&e, path))
+}
+
 /// An OSError as Python formats it: `[Errno n] strerror: 'path'`.
 pub fn os_error(e: &std::io::Error, path: &Path) -> PyErr {
     let text = e.to_string();
@@ -639,6 +646,7 @@ fn parent(path: &Path) -> PathBuf {
 
 /// Keeps the newest `max_jobs` jobs (by `at`) and rewrites the file atomically.
 pub fn save(path: &Path, data: &Py, max_jobs: usize) -> PyResult<()> {
+    isolation_guard(path)?;
     let dir = parent(path);
     std::fs::create_dir_all(&dir).map_err(|e| os_error(&e, &dir))?;
     let jobs = match data.getitem("jobs")? {
@@ -926,6 +934,7 @@ fn max_jobs(state: &Value) -> usize {
 }
 
 pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
+    pycompat::isolation::set_bridge_mode();
     pyobj::with_big_stack(|| {
         let result: PyResult<Value> = (|| match function {
             "_load" => Ok(load(&path_arg(p)?)?.to_value()),
