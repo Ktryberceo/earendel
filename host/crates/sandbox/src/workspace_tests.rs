@@ -788,3 +788,79 @@ fn d10_copy_app_to_copies_the_sealed_bytes_only() {
     assert!(copies >= 5, "{copies}");
     assert!(std::fs::read_dir(root.join(".earendel")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("app-copy-")));
 }
+
+// Environment gaps (main 613fd807): delete_file, read_output, probe_lines and the shell's `sh`.
+
+#[test]
+fn test_delete_removes_one_source_only_and_can_be_rolled_back() {
+    let temp = Temp::new();
+    let root = temp.0.join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut workspace = open(&root);
+    workspace.write_file("main.rs", "fn main() {}\n").unwrap();
+    workspace.write_file("esempio.csv", "a,b\n1,2\n").unwrap();
+    assert_eq!(workspace.delete_file("esempio.csv").unwrap(), serde_json::json!({"path": "esempio.csv", "deleted": true}));
+    let paths: Vec<String> = workspace.list_files().unwrap().into_iter().map(|row| row.path).collect();
+    assert_eq!(paths, ["main.rs"]);
+    workspace.rollback_file("esempio.csv").unwrap();
+    assert_eq!(workspace.read_file("esempio.csv").unwrap(), "a,b\n1,2\n");
+    std::fs::create_dir_all(root.join("build")).unwrap();
+    std::fs::write(root.join("build/out.txt"), "x").unwrap();
+    let outside = temp.0.join("outside");
+    std::fs::write(&outside, "unchanged").unwrap();
+    let absolute = outside.to_string_lossy().into_owned();
+    for (path, expected) in [("missing.csv", "file_missing"), ("build/out.txt", "restricted_file"), ("../outside", "unsafe_path"),
+                             (absolute.as_str(), "unsafe_path"), (".earendel/history", "restricted_file"), ("a/../main.rs", "unsafe_path")] {
+        assert_eq!(code(workspace.delete_file(path)), expected, "{path}");
+    }
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "unchanged");
+    assert!(root.join("build/out.txt").exists());
+}
+
+#[test]
+fn test_build_outputs_are_read_without_following_links() {
+    let temp = Temp::new();
+    let root = temp.0.join("project");
+    std::fs::create_dir_all(root.join("build/v")).unwrap();
+    let workspace = open(&root);
+    std::fs::write(root.join("build/v/sample.csv"), "a,b\n1,2\n").unwrap();
+    assert_eq!(workspace.read_output("build/v/sample.csv", crate::files::READ_OUTPUT_LIMIT).unwrap(), "a,b\n1,2\n");
+    let outside = temp.0.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.csv"), "secret").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("build/link")).unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.csv"), root.join("build/file-link.csv")).unwrap();
+    for path in ["build/link/secret.csv", "build/file-link.csv", "main.rs", "build/../x"] {
+        assert_eq!(code(workspace.read_output(path, crate::files::READ_OUTPUT_LIMIT)), "unsafe_path", "{path}");
+    }
+    std::fs::write(root.join("build/v/latin1.csv"), b"caf\xe9\n").unwrap();
+    assert!(matches!(workspace.read_output("build/v/latin1.csv", 100), Err(crate::workspace::Error::Value)));
+    assert_eq!(workspace.read_output_bytes("build/v/latin1.csv", 100).unwrap(), b"caf\xe9\n");
+    assert_eq!(code(workspace.read_output("build/v/sample.csv", 3)), "file_too_large");
+}
+
+#[test]
+fn test_the_workspace_reads_capture_lines_from_the_probe() {
+    let lines = "{\"t\":0.20,\"width\":400.00,\"height\":300.00,\"items\":[]}\n\
+                 {\"t\":0.40,\"capture\":{\"width\":256,\"height\":160,\"colors\":[[\"#ff0000\",50.0]]}}\n\
+                 not json\n[1]\n{\"capture\":{\"colors\":\"x\"}}\n{\"items\":[],\"capture\":{\"colors\":[]}}\n";
+    let (frames, captures) = crate::observe::probe_lines(lines);
+    assert_eq!(frames.len(), 2);
+    assert_eq!(serde_json::Value::Array(captures),
+               serde_json::json!([{"t": 0.4, "width": 256, "height": 160, "colors": [["#ff0000", 50.0]]}]));
+    let many: String = (0..250).map(|i| format!("{{\"t\":{i},\"capture\":{{\"colors\":[]}}}}\n")).collect();
+    let (_, captures) = crate::observe::probe_lines(&many);
+    assert_eq!(captures.len(), 200);
+    assert_eq!(serde_json::to_string(&crate::observe::probe_lines("{\"t\":-0,\"capture\":{\"width\":1e2,\"colors\":[0.10]}}").1).unwrap(),
+               "[{\"t\":0,\"width\":100.0,\"height\":null,\"colors\":[0.1]}]");
+    assert_eq!(captures[0], serde_json::json!({"t": 0, "width": null, "height": null, "colors": []}));
+}
+
+#[test]
+fn test_sh_is_the_same_shell_and_globbing_is_on() {
+    let temp = Temp::new();
+    let workspace = open(&temp.0);
+    assert_eq!(workspace.shell_programs().get("sh").map(String::as_str), Some("/bin/zsh"));
+    assert_eq!(crate::workspace::SHELL_COMMAND, ["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c"]);
+    assert_eq!(crate::workspace::SHELL_COMMAND[0], crate::policy::SHELL_INTERPRETER);
+}

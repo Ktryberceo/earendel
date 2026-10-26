@@ -340,6 +340,7 @@ fn call(registry: &Registry, link: &Arc<Link>, held: &Held, method: &str, args: 
             ws.rollback_file(&text("relative_path")).map_err(e)?;
             json!({"rolled_back": true})
         }
+        "delete_file" => ws.delete_file(&text("relative_path")).map_err(e)?,
         "remove_stray_outputs" => json!(ws.remove_stray_outputs().map_err(e)?),
         "prerequisites" => ws.prerequisites().to_json(),
         "commands" => ws.commands(),
@@ -348,6 +349,11 @@ fn call(registry: &Registry, link: &Arc<Link>, held: &Held, method: &str, args: 
         "write_output" => {
             ws.write_output(&text("relative"), bytes_arg(&args["payload"]).as_deref()).map_err(e)?;
             Value::Null
+        }
+        // The bytes: the proxy decodes them, so a non-UTF-8 output raises Python's own UnicodeDecodeError.
+        "read_output" => {
+            let limit = args["limit"].as_u64().unwrap_or(earendel_sandbox::files::READ_OUTPUT_LIMIT as u64) as usize;
+            json!({"$bytes": hex(&ws.read_output_bytes(&text("relative"), limit).map_err(e)?)})
         }
         "remove_output" => {
             ws.remove_output(&text("relative")).map_err(e)?;
@@ -687,6 +693,10 @@ pub(crate) fn handle(registry: &Arc<Registry>, link: &Arc<Link>, request: Value)
             link.send(&answer(result));
         }
         "install_package" => link.send(&answer(Ok(Workspace::install_package(request["name"].as_str().unwrap_or(""))))),
+        "probe_lines" => {
+            let (frames, captures) = earendel_sandbox::observe::probe_lines(request["text"].as_str().unwrap_or(""));
+            link.send(&answer(Ok(json!([frames, captures]))));
+        }
         // Differential tooling: the ZIP writer and Info.plist alone.
         "zip" => {
             let mut archive = earendel_sandbox::artifacts::ZipWriter::default();

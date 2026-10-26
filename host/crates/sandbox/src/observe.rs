@@ -41,16 +41,57 @@ fn base(reason: &str) -> Value {
     json!({"ok": false, "frames": [], "stderr": "", "exit_code": null, "timed_out": false, "reason": reason})
 }
 
-/// The frames the SDK probe recorded: each JSON line that is an object with a list `items`.
-fn frames(log: &Path) -> Vec<Value> {
+/// `probe_lines(text)`: (frames, captures) from an observe_app probe log: a frame line holds what
+/// the window drew (items), a capture line what the app's own capture_screen received
+/// (earendel_macos probe_capture). At most 200 captures.
+pub fn probe_lines(text: &str) -> (Vec<Value>, Vec<Value>) {
+    let (mut frames, mut captures) = (Vec::new(), Vec::new());
+    for line in crate::sweep::py_splitlines(text) {
+        let Ok(Value::Object(value)) = serde_json::from_str::<Value>(line).map(py_numbers) else { continue };
+        if value.get("items").is_some_and(Value::is_array) {
+            frames.push(Value::Object(value));
+        } else if let Some(Value::Object(capture)) = value.get("capture") {
+            if capture.get("colors").is_some_and(Value::is_array) {
+                let field = |key: &str| capture.get(key).cloned().unwrap_or(Value::Null);
+                captures.push(json!({"t": value.get("t").cloned().unwrap_or(Value::Null), "width": field("width"),
+                                     "height": field("height"), "colors": field("colors")}));
+            }
+        }
+    }
+    captures.truncate(200);
+    (frames, captures)
+}
+
+/// The numbers `json.loads` makes: an int stays its digits (`-0` is 0), a float becomes the
+/// nearest `f64` printed as Python's `repr` (`0.40` is 0.4).
+fn py_numbers(value: Value) -> Value {
+    match value {
+        Value::Number(number) => {
+            let text = number.to_string();
+            if text.contains(['.', 'e', 'E']) {
+                pycompat::json::float(text.parse::<f64>().unwrap_or(f64::NAN))
+            } else if text == "-0" {
+                json!(0)
+            } else {
+                Value::Number(number)
+            }
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(py_numbers).collect()),
+        Value::Object(map) => Value::Object(map.into_iter().map(|(key, item)| (key, py_numbers(item))).collect()),
+        other => other,
+    }
+}
+
+/// The probe log's text: one `os.read(descriptor, 4 * 1024 * 1024)` of a regular file opened
+/// without following a link, decoded with `'replace'` (empty when it cannot be opened).
+fn probe_log(log: &Path) -> String {
     use rustix::fs::{Mode, OFlags};
     let Ok(descriptor) = rustix::fs::open(log, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty()) else {
-        return Vec::new();
+        return String::new();
     };
     let mut raw = Vec::new();
     if let Ok(info) = rustix::fs::fstat(&descriptor) {
         if rustix::fs::FileType::from_raw_mode(info.st_mode as _) == rustix::fs::FileType::RegularFile {
-            // `os.read(descriptor, 4 * 1024 * 1024)`: one read.
             let mut buffer = vec![0u8; 4 * 1024 * 1024];
             if let Ok(count) = rustix::io::read(&descriptor, &mut buffer) {
                 buffer.truncate(count);
@@ -58,12 +99,7 @@ fn frames(log: &Path) -> Vec<Value> {
             }
         }
     }
-    let text = String::from_utf8_lossy(&raw);
-    crate::sweep::py_splitlines(&text)
-        .into_iter()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|frame| frame.get("items").is_some_and(Value::is_array))
-        .collect()
+    String::from_utf8_lossy(&raw).into_owned()
 }
 
 impl Workspace {
@@ -168,7 +204,7 @@ impl Workspace {
             fixture.stop();
         }
         let result = result?;
-        let frames = frames(&log);
+        let (frames, captures) = probe_lines(&probe_log(&log));
         if self.source_hashes()? != before {
             self.invalidate_artifacts();
             return Ok(base("sources_changed"));
@@ -176,7 +212,7 @@ impl Workspace {
         for relative in self.verified.keys().cloned().collect::<Vec<_>>() {
             self.check_artifact(&relative, false)?;
         }
-        let mut answer = json!({"ok": !frames.is_empty(), "frames": frames, "exit_code": result.exit_code,
+        let mut answer = json!({"ok": !frames.is_empty(), "frames": frames, "captures": captures, "exit_code": result.exit_code,
             "timed_out": result.timed_out, "stderr": pycompat::text::tail(&result.stderr, 2000)});
         if answer["frames"].as_array().is_some_and(Vec::is_empty) {
             answer["reason"] = json!("no_frames");

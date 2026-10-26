@@ -69,8 +69,9 @@ pub const SHELL_TOOLS: &[&str] = &[
 pub const MAX_SHELL_CHARS: usize = 8192;
 /// `SHELL_COMMAND`: zsh in sh emulation. macOS /bin/sh (bash 3.2) writes here-documents to /tmp
 /// whatever TMPDIR says, and /tmp is not writable in the sandbox (2026-10-25 bench); zsh takes
-/// their folder from TMPPREFIX and also accepts [[ ]]. -f: no startup files.
-pub const SHELL_COMMAND: &[&str] = &["/bin/zsh", "--emulate", "sh", "-f", "-c"];
+/// their folder from TMPPREFIX and also accepts [[ ]]. --no-rcs: no startup files (not -f: after
+/// --emulate sh, -f is sh's noglob, and no glob expanded, Claude inside Earendel run 1b).
+pub const SHELL_COMMAND: &[&str] = &["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c"];
 /// `MAX_COMMAND_ARG_CHARS = 4096`
 pub const MAX_COMMAND_ARG_CHARS: usize = 4096;
 /// `developer_memory.FILE`
@@ -689,6 +690,8 @@ impl Workspace {
                 programs.insert((*name).to_owned(), path);
             }
         }
+        // `sh` is the same shell: zsh started under that name emulates sh (run 1b: `sh -c "$c"` found no sh).
+        programs.insert("sh".to_owned(), SHELL_COMMAND[0].to_owned());
         for name in SHELL_TOOLS {
             if let Some(found) = [format!("/bin/{name}"), format!("/usr/bin/{name}")].into_iter().find(|path| executable_file(path)) {
                 programs.insert((*name).to_owned(), found);

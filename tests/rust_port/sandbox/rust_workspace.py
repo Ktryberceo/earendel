@@ -573,6 +573,9 @@ class RustWorkspace:
     def rollback_file(self, relative_path):
         return self._call('rollback_file', {'relative_path': relative_path})
 
+    def delete_file(self, relative_path):
+        return self._call('delete_file', {'relative_path': relative_path})
+
     def remove_stray_outputs(self):
         return self._call('remove_stray_outputs', {})
 
@@ -591,6 +594,10 @@ class RustWorkspace:
 
     def write_output(self, relative, payload):
         return self._call('write_output', {'relative': relative, 'payload': payload})
+
+    def read_output(self, relative, limit=1024 * 1024):
+        # The helper returns the bytes; decoding here raises Python's own UnicodeDecodeError.
+        return self._call('read_output', {'relative': relative, 'limit': limit}).decode('utf-8')
 
     def remove_output(self, relative):
         return self._call('remove_output', {'relative': relative})

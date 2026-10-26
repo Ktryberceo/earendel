@@ -14,6 +14,9 @@ use crate::paths::parts;
 use crate::workspace::{digest, Error, Kind, Result, Row, Workspace, MAX_FILES, MAX_SOURCE_BYTES, MEMORY_FILE, MEMORY_MAX_BYTES};
 use crate::{WorkspaceError, MAX_FILE_BYTES};
 
+/// `read_output`'s default `limit` (`1024 * 1024`).
+pub const READ_OUTPUT_LIMIT: usize = 1024 * 1024;
+
 /// What `write_file` returns: `{'path', 'bytes', 'sha256'}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
@@ -266,6 +269,33 @@ impl Workspace {
         Ok(Written { path: relative_path.to_owned(), bytes: payload.len() as u64, sha256: digest(payload) })
     }
 
+    /// `delete_file(relative_path)`: remove one source file (a regular file, never build/ or host
+    /// files); kept in the file's history like a write, so rollback_file restores it. Returns
+    /// `{'path': relative_path, 'deleted': True}`.
+    pub fn delete_file(&mut self, relative_path: &str) -> Result<serde_json::Value> {
+        if self.busy() {
+            return Err(WorkspaceError::WorkspaceBusy.into());
+        }
+        parts(relative_path, false)?;
+        if !self.sources()?.iter().any(|row| row.path == relative_path) {
+            return Err(WorkspaceError::FileMissing.into());
+        }
+        let previous = self.root.read(relative_path, false)?;
+        let snapshot = format!(".earendel/history/{}", uuid4_hex());
+        self.root.atomic(&snapshot, &previous, true, 0o600)?;
+        self.root.parent(relative_path, false, false, |parent, name| {
+            let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile {
+                return Err(Failure::Workspace(WorkspaceError::UnsafePath));
+            }
+            rustix::fs::unlinkat(parent, name, AtFlags::empty())?;
+            Ok(())
+        })?;
+        self.history.entry(relative_path.to_owned()).or_default().push(Some(snapshot));
+        self.invalidate_artifacts();
+        Ok(serde_json::json!({"path": relative_path, "deleted": true}))
+    }
+
     /// `rollback_file(relative_path)`: restore the version before the last write (or remove a
     /// file that write created).
     pub fn rollback_file(&mut self, relative_path: &str) -> Result<()> {
@@ -325,6 +355,22 @@ impl Workspace {
         }
         self.root.atomic(relative, payload, true, 0o600)?;
         Ok(())
+    }
+
+    /// `read_output(relative, limit)` without its final `.decode('utf-8')`: a file a run wrote
+    /// under build/, opened component by component without following any link (a program can
+    /// leave links in build/), regular files with one link only. Python's default `limit` is
+    /// 1 MiB ([`READ_OUTPUT_LIMIT`]).
+    pub fn read_output_bytes(&self, relative: &str, limit: usize) -> Result<Vec<u8>> {
+        Self::output_path(relative)?;
+        Ok(self.root.bytes(relative, true, limit)?)
+    }
+
+    /// `read_output(relative, limit)`: [`Workspace::read_output_bytes`] decoded as strict UTF-8.
+    /// Python's `UnicodeDecodeError` (a `ValueError`) is [`Error::Value`] here; the helper uses
+    /// `read_output_bytes` to raise the exact exception.
+    pub fn read_output(&self, relative: &str, limit: usize) -> Result<String> {
+        String::from_utf8(self.read_output_bytes(relative, limit)?).map_err(|_| Error::Value)
     }
 
     /// `remove_output(relative)`: remove one file or folder under build/; a link is removed,
