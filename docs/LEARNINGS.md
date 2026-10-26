@@ -62,6 +62,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-26 — Docker Desktop: a bind mount's source cannot be removed for a moment after
+  `docker run --rm` returns.** The first real run of `tests/test_developer_docker.py` passed but its
+  cleanup failed with `PermissionError: [Errno 13]` on `rmdir build` (the container had already
+  exited and its files were gone); the next five runs were clean. The test retries the removal. Under
+  load (a Heavy bench plus two `check.sh` runs) one container run took ~90 s instead of 1.7 s and
+  `docker image inspect` 5.5 s: time limits on Docker runs must come from measurement, not from an
+  idle Mac.
+- **2026-10-26 — A new setting read by the tool loop reaches every test that runs a command.**
+  `developer_docker.backend_for` reads `developer-settings.json`; had the founder turned Docker on,
+  every tool-loop test would have sent its commands to a container (the 2026-10-18 lesson, again).
+  `scripts/check.sh` sets `EARENDEL_DOCKER_OFF=1`, and the real Docker test finds its image by tag,
+  never through the settings file.
+- **2026-10-26 — A new script module must also be bundled.** `test_bundle_modules` failed after
+  `developer_subagent.py` and `developer_docker.py` were imported by `developer_tools.py`: both
+  lists in `scripts/build-mac-app.sh` (the copy and the bytecode list) need every new module.
 - **2026-10-25 — A shell removes the refusals, and macOS `/bin/sh` cannot hold a here-document
   in a sandbox.** Project jobs refused 28 ordinary terminal commands in 32 saved jobs. With
   `run_command` through sh in the same sandbox (M1.20), Heavy wrote 113 command lines in 4 bench

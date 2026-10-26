@@ -59,6 +59,8 @@ cp scripts/developer_python_diagnostics.py "${APP}/Contents/Resources/developer_
 cp scripts/developer_review.py "${APP}/Contents/Resources/developer_review.py"
 cp scripts/developer_review_v2.py "${APP}/Contents/Resources/developer_review_v2.py"
 cp scripts/developer_tools.py "${APP}/Contents/Resources/developer_tools.py"
+cp scripts/developer_subagent.py "${APP}/Contents/Resources/developer_subagent.py"
+cp scripts/developer_docker.py "${APP}/Contents/Resources/developer_docker.py"
 cp scripts/developer_skills.py "${APP}/Contents/Resources/developer_skills.py"
 cp scripts/developer_acceptance.py "${APP}/Contents/Resources/developer_acceptance.py"
 cp scripts/developer_variants.py "${APP}/Contents/Resources/developer_variants.py"
@@ -140,6 +142,8 @@ required=(
   developer_review.py
   developer_review_v2.py
   developer_tools.py
+  developer_subagent.py
+  developer_docker.py
   developer_settings.py
   developer_runtime.py
   developer_projects.py
