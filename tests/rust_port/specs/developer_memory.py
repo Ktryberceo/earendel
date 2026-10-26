@@ -7,7 +7,7 @@ def _today(module, params):
 
 
 SPEC = {
-    'functions': ['_clean', '_one_line', '_fit', 'first_lines', 'render', 'parse', 'follow_up',
+    'functions': ['declarative', '_clean', '_one_line', '_fit', 'first_lines', 'render', 'parse', 'follow_up',
                   'with_correction', 'derive_preferences', 'preferences_block'],
     'hooks': {'with_correction': _today},
     'tests': ['test_developer_memory', 'test_developer_real_input', 'test_developer_tools',
