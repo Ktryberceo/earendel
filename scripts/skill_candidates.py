@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1]
 BENCH_TASKS = ROOT / 'bench' / 'tasks'  # never bench/gate (AGENTS.md §4)
@@ -63,8 +64,29 @@ def parse_skill(text):
     return meta, text[end + 4:].lstrip('\n')
 
 
+def _normalise(text):
+    """NFKC (folds fullwidth), drop format characters (zero-width, soft hyphen), casefold: text that
+    reads the same compares the same (Rust session finding, 2026-10-26)."""
+    text = unicodedata.normalize('NFKC', text)
+    return ''.join(c for c in text if unicodedata.category(c) != 'Cf').casefold()
+
+
 def _words(text):
-    return re.findall(r'\w+', text.lower())
+    return re.findall(r'\w+', _normalise(text))
+
+
+_JAPANESE = {'CJK', 'HIRAGANA', 'KATAKANA'}  # written together in one word, legitimately
+
+
+def _script(char):
+    name = unicodedata.name(char, '')
+    script = name.split(' ', 1)[0] if char.isalpha() and name else None
+    return 'CJK' if script in _JAPANESE else script
+
+
+def mixed_script_words(text):
+    """Words whose letters come from more than one script (e.g. Latin with Cyrillic look-alikes)."""
+    return [word for word in _words(text) if len({_script(c) for c in word} - {None}) > 1]
 
 
 def bench_shingles(tasks_dir=BENCH_TASKS):
@@ -89,9 +111,12 @@ def check(meta, body, shingles):
     if not MIN_LINES <= lines <= MAX_LINES:
         problems.append(f'{lines} lines; Arc skills are {MIN_LINES}-{MAX_LINES} lines')
     for pattern, what in _UNAVAILABLE:
-        found = pattern.search(body)
+        found = pattern.search(_normalise(body))
         if found:
             problems.append(f'assumes {what} ({found.group(0)!r}), which Arc\'s sandbox does not have')
+    mixed = mixed_script_words(body)
+    if mixed:
+        problems.append(f'{len(mixed)} words mix scripts (look-alike letters, e.g. {mixed[0]!r})')
     words = _words(body)
     leaked = next((' '.join(run) for run in (tuple(words[i:i + SHINGLE]) for i in range(len(words) - SHINGLE + 1))
                    if run in shingles), None)
