@@ -133,6 +133,7 @@ pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
     let diagnostics = diagnostics(&scripts);
     let services = services(&scripts, extras);
     let host = Host::new(diagnostics, services, Box::new(TcpExchanger), revision, scripts);
+    host.services.verification.attach(&host);
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(r) => r,
         Err(error) => {

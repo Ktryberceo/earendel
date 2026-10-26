@@ -86,6 +86,10 @@ pub trait DeveloperRuntime: Send + Sync {
 
 /// `portable_verification.Runner` as task_loop calls it (`verification_runner()`).
 pub trait Verification: Send + Sync {
+    /// The task module this runner serves (`Backend(sys.modules[__name__])`), once it exists.
+    fn attach(&self, host: &Arc<Host>) {
+        let _ = host;
+    }
     /// `runner.backend.unsafe`
     fn unsafe_backend(&self) -> bool;
     /// `await runner.backend.stop()`
