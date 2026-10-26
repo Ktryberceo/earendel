@@ -273,7 +273,17 @@ Pairs run before 10:15 are marked CPU-contended. A pair whose timing-based outco
 
 What remains of S4 is the model flows in the app, which need a GPU block. The build for the S4 flows (script `S4-founder-flows.md`, `<app>`) is R1's rehearsal 0.3.0-rc1, notarized (id 396343a8), from merge 78385a4e (main e01cbad9 + rust/migration 0a8d196c):
 `/Users/user/Repos/Formray/earendel/.claude/worktrees/agitated-germain-d061de/output/dist-0.3.0-rc1/Earendel.app`
-(zip SHA-256 `6cac3670ab709071796f82d6222c3a3c5c3f82a8526cc30237f6af9a07c62628`). Its product code (scripts/, bench/, host) equals S2's `ab945ce8`. **This rc1 is not usable for S4**: R2 found that every verified developer job failed at delivery in earendel-host (the learned-skills hook converted the archive bytes; fix `82369d12`, cherry-picked from R2's 55da1e8d, with R2's harness `tests/rust_port/app/leak_check.py` in `6b840392`). Before the fix, Rust delivered 0/3 verified builds against Python's 3/3; after it, 3/3. A new rc must be built from a commit that includes `82369d12` |
+(zip SHA-256 `6cac3670ab709071796f82d6222c3a3c5c3f82a8526cc30237f6af9a07c62628`). Its product code (scripts/, bench/, host) equals S2's `ab945ce8`. **This rc1 is not usable for S4**: R2 found that every verified developer job failed at delivery in earendel-host (the learned-skills hook converted the archive bytes; fix `82369d12`, cherry-picked from R2's 55da1e8d, with R2's harness `tests/rust_port/app/leak_check.py` in `6b840392`). Before the fix, Rust delivered 0/3 verified builds against Python's 3/3; after it, 3/3. **The S4 build is now 0.3.0-rc2** (R1):
+`/Users/user/Repos/Formray/earendel/.claude/worktrees/agitated-germain-d061de/output/dist-0.3.0-rc2/Earendel.app`
+- zip SHA-256 `040bdb10bb2d56539fdc4999d899f1611a12ed33607384657397eb36d8967727`;
+- merge `f6e89e29` = main e0c5a2fb + rust/migration a4cbd7f8, which includes 82369d12 and 15261b1b; rust-bugfixes excluded;
+- notarized (id 65766844).
+
+Checks:
+- isolated_check 10/10;
+- leak_check 3/3 verified_build on the bundled host.
+
+main e0c5a2fb has no scripts/ or bench/ change after f39aa90f, so the product code is S2's |
 | S5 safety | Sandbox at least as strict, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %; rollback flag built and checked in isolation (`open --env EARENDEL_HOST=python`, tests/test_host_selection.py 4/4) |
 | S6 Medium | 5 tasks, same rule as S2; after the switch | 0 % |
 
