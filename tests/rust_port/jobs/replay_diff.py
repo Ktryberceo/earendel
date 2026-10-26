@@ -255,6 +255,22 @@ def generate(seed):
                                              'raise'])
         script['turns'] = script['turns'] + [turn(call('finish', summary='Done.'))] * extra.choice([2, 5, 6])
         script['max_turns'] = max(script['max_turns'], len(script['turns']))
+    # A review model that breaks down (sync of main b91da971): its own random stream again. The reviewer
+    # raises on one of its calls; a REVIEW_BREAKDOWNS reason delivers with a concern, any other propagates.
+    breakdown = random.Random(seed * 104729 + 7)
+    if breakdown.random() < 0.3:
+        script['breakdown'] = {
+            'at': breakdown.choice([0, 0, 1, 2]),
+            'error': breakdown.choice(['local_model_failed', 'local_model_invalid', 'local_model_truncated',
+                                       'local_model_incomplete', 'model_output_too_large', 'review_output_limit',
+                                       'review_invalid_json', 'review_invalid_answer', 'local_model_unavailable',
+                                       'review_source_changed']),
+            'metrics': breakdown.choice(['absent', None, {}, {'upstream_error': ''}, {'upstream_error': None},
+                                         {'upstream_error': 'prediction aborted, token repeat limit reached'},
+                                         {'upstream_error': 'é😀' * 200}, {'other': 1}])}
+        if breakdown.random() < 0.5:
+            script['turns'] = script['turns'] + [turn(call('finish', summary='Done.'))] * breakdown.choice([1, 3])
+            script['max_turns'] = max(script['max_turns'], len(script['turns']))
     return script
 
 
@@ -296,8 +312,17 @@ async def run_one(seed, script, root, side, replay=None):
     workspace = Recorder(Workspace(root), record['workspace'], replay)
     queue = list(script['reviews'])
 
+    breakdown = script.get('breakdown')
+    reviews_seen = []
+
     async def reviewer(model, messages, timeout):
         record['reviewer'].append({'messages': json.dumps(messages, ensure_ascii=False), 'timeout': timeout})
+        reviews_seen.append(1)
+        if breakdown and len(reviews_seen) - 1 == breakdown['at']:
+            error = ValueError(breakdown['error'])
+            if breakdown['metrics'] != 'absent':
+                error.metrics = json.loads(json.dumps(breakdown['metrics']))
+            raise error
         finish = queue.pop(0) if queue else True
         return {'files': [], 'checks': [], 'finish': finish,
                 'summary': 'Traced the request.' if finish else 'The total is not computed.'}, {}
@@ -343,7 +368,34 @@ async def run_one(seed, script, root, side, replay=None):
     return record
 
 
+def refuse_live_ollama():
+    """Never the live Ollama: developer_tools.chat_turn and thinking_supported open 127.0.0.1:11434
+    directly, so the port is refused at the socket level (AGENT-BRIEF), not per client library."""
+    import asyncio
+    import socket
+    open_connection, create_connection, connect = asyncio.open_connection, socket.create_connection, socket.socket.connect
+
+    def live(host, port):
+        if port == 11434 and host in ('127.0.0.1', 'localhost', '::1', None):
+            raise ConnectionRefusedError('test isolation: 127.0.0.1:11434 is the live Ollama')
+
+    async def guarded_open(host=None, port=None, *args, **kwargs):
+        live(host, port)
+        return await open_connection(host, port, *args, **kwargs)
+
+    def guarded_create(address, *args, **kwargs):
+        live(*address[:2])
+        return create_connection(address, *args, **kwargs)
+
+    def guarded_connect(self, address):
+        if isinstance(address, tuple) and len(address) >= 2:
+            live(*address[:2])
+        return connect(self, address)
+    asyncio.open_connection, socket.create_connection, socket.socket.connect = guarded_open, guarded_create, guarded_connect
+
+
 async def side_main(side, seeds, out, root, replay_file=None):
+    refuse_live_ollama()
     if side == 'rust':
         import proxy
         proxy.install()

@@ -67,7 +67,9 @@ def pure_cases(texts, rng):
             yield 'spec_messages', (text, rng.choice(['rust', 'python', None])), {}
             yield 'source_fingerprint', ({'main.rs': text, 'b/é.py': texts[(i * 13) % len(texts)]},), {}
             command = rng.choice([['{program}'], ['python3', 'app.py'], [], ['{program}', ''], 'ab', None, [1], ['node', '{program}'],
-                                  ['app'], ['wordfreq'], ['python3'], ['node'], ['python'], [None]])
+                                  ['app'], ['wordfreq'], ['python3'], ['node'], ['python'], [None],
+                                  # main 4cfa1a86: any first word but an interpreter is the compiled program.
+                                  ['cargo', 'run', '--'], ['./app'], ['./app', '--fast'], ['{program}', 'x'], [3, 'a']])
             yield 'program_argv', ({'command': command or []}, rng.choice([words, (), 'xy'])), {}
             names = rng.sample(DATA_ARGS, rng.randint(0, 4)) + words
             rng.shuffle(names)
@@ -161,6 +163,13 @@ class ProjectWorkspace:
             raise OSError('disk')
         if roll < 0.06:
             return {'ok': False, 'exit_code': None, 'stdout': '', 'reason': rng.choice(['missing_built_program', 'timeout'])}
+        if roll < 0.12:
+            # main 4cfa1a86: an oracle case the host could not run (exit code None, not timed out) is skipped.
+            result = rng.choice([{'ok': False, 'exit_code': None, 'stdout': ''},
+                                 {'ok': False, 'stdout': '', 'stderr': 'no cargo'},
+                                 {'ok': False, 'exit_code': None, 'stdout': 'part', 'timed_out': True},
+                                 {'ok': False, 'exit_code': None, 'stdout': '', 'timed_out': rng.choice([0, '', 1, 'yes', None])}])
+            return result
         if roll < 0.1:
             return {'ok': False, 'exit_code': 0, 'reason': 'timeout'}
         stdout = rng.choice(['01', '0101', 'zz\n', '', '0311220233\n', 'x' * 300, 'é😀\t\x00'])
@@ -203,7 +212,8 @@ def random_spec(rng, texts):
                                              rng.sample(DATA_ARGS, 3)]),
                          'stdin': rng.choice(['', '00', '1122 0033', rng.choice(texts)[:300]]),
                          'stdout': rng.choice(['01', '0101', '0311220233', '', 'zz']), 'exit_code': rng.choice([0, 0, 2])})
-    command = rng.choice([['{program}'], ['python3', 'app.py'], ['node', 'a.js', '{program}'], ['app'], ['kmeans.py'], ['python3']])
+    command = rng.choice([['{program}'], ['python3', 'app.py'], ['node', 'a.js', '{program}'], ['app'], ['kmeans.py'], ['python3'],
+                          ['cargo', 'run', '--'], ['./app']])
     oracle = rng.choice(['', '  \n', 'def expected(a, s):\n    return "", 0\n'])
     return {'applicable': True, 'command': command, 'examples': examples, 'oracle': oracle}
 
