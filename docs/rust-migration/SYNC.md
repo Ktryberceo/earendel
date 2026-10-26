@@ -286,3 +286,23 @@ where Python crashes; nothing reaches it.
     differences on 3.15 are Unicode 16/17 letters, expected under D6.
 
   To merge after S2, once A's commits are on main.
+
+## 2026-10-26 · R2 memory check, cherry-picked from ai/s4-memory-leak-check
+
+- `82369d12`: verified delivery no longer fails on the archive bytes.
+- `6b840392`, `d0994565`: the leak_check harness.
+- `15261b1b`: the NativeEnv object table is swept once no runtime coroutine runs and no turn is active.
+- `1bf462a7`: evidence, docs/research/rust-s4-memory.md and its CSVs.
+
+Memory footprint over 60 developer jobs: 71 → 99 MiB before the sweep, 63 → 76 MiB after it; over
+150 jobs, 64 → 73 MiB. Python goes 28 → 33 MiB. About 45 MiB of the Rust level is compiled regex
+caches.
+
+Lead review of `15261b1b`:
+- the sweep runs under the busy count's lock, so no coroutine can make a reference during it;
+- the five `busy()` sites are taken outside the table lock or by a holder of the count;
+- ids are never reused;
+- results returned to the loop are data, not references.
+
+Lead rerun on the merged tree: cargo test earendel-host green (139 + new tests); http_diff `--slow`
+88 scenarios, 0 differences. Rust RSS at the end is 10 MiB (it was 69–72).
