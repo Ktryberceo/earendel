@@ -122,3 +122,31 @@ missing 44 new tests. Mirroring is in progress, one agent per area:
 | `9b6418f3` (`earendel_mcp.py`) | MCP server inside the Rust host binary | agent mcp |
 | `1454129b` (`skill_candidates.py`), `33234f83` (`skill_usage.py`) | core; bypass fix prepared, off until E's Python fix | agent skills |
 | `66ead4ff` (images pinned by digest), training/, docs | nothing to port | — |
+
+### Job crate result (agent sync2, commits `2d559764`, `544547d5`, `12d47013`, `62f2ed1b`)
+
+- **developer_tools**:
+  - `REVIEW_BREAKDOWNS`: a review that breaks down sets `review_concerns`, adds a
+    `review_unavailable` row and delivers on the same source;
+  - TOOL_INSTRUCTION: "at most 4 tool calls per turn, and none after finish".
+- **developer_acceptance**:
+  - `program_argv` treats any first word that is not an interpreter as the program;
+  - oracle cases the host could not run are skipped.
+- **developer_brief**: "Ecco cosa preparo:".
+
+Results (CPython 3.12.14):
+
+| Run | Result |
+|---|---|
+| `extract_job_texts.py --check`, `jobs/extract_texts.py --check` | ok, ok |
+| `texts_diff` | 26 texts, 0 differences |
+| `cargo test --release -p earendel-job` | 66 passed (lead rerun); clippy clean |
+| `jobs/run_tests.py` | tools 50, acceptance 7, brief 18, review_v2 20: all OK (5 SandboxIntegration skipped: environment) |
+| `replay_diff` seeds 0:300 | 2,515 chat requests, 22,831 workspace calls, 0 differences; socket-level 11434 refusal added |
+| `developer_acceptance_diff` | 137,544 pure calls, 3,000 scripted and 16 real checks, 0 differences |
+| `developer_brief_diff` | 89,406 calls, 0 differences |
+
+Mirrored for parity and reported to main as a possible bug: since `4cfa1a86`, `program_argv` drops
+the fixed words after a non-interpreter first word (`./app --fast` runs as `build/app` plus the
+args only). Known untested mismatch: a non-string truthy `upstream_error` raises TypeError in both
+hosts, but with different messages.

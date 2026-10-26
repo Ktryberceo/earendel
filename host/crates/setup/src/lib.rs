@@ -30,6 +30,13 @@ pub fn cli(args: &[String]) -> i32 {
         Some("pin-chat-models") => pin_chat_models::cli(),
         Some("plugin-source") => pin_chat_models::plugin_source_cli(rest),
         Some("prepare-models") => prepare_models::cli(rest),
+        Some("model-roles") => match earendel_host::model_roles::main() {
+            Ok(text) => {
+                println!("{text}");
+                0
+            }
+            Err(error) => py::exit_with(&error),
+        },
         Some("installer-io") => installer_io::cli(rest),
         Some("setup-runner") => setup_runner::cli(rest),
         Some("backup-extract") => backup::extract_cli(rest),
@@ -48,6 +55,7 @@ const USAGE: &str = "subcommands (each replaces the script named after it, same 
   pin-chat-models                      scripts/pin-chat-models.py
   plugin-source budget|file-tool       pin-chat-models budget_source() / file_tool_source()
   prepare-models startup|heavy         scripts/prepare_models.py
+  model-roles                          scripts/model_roles.py
   installer-io mount DMG | download URL DEST | mount-point < PLIST
                                        scripts/installer_io.py
   setup-runner SCRIPT [ARGS]           scripts/setup-runner.py

@@ -15,6 +15,7 @@ pub fn call(module: &str, function: &str, p: &Value, state: &Value) -> Option<Re
         "developer_settings" => crate::developer_settings::bridge(function, p, state),
         "heavy_model" => crate::heavy_model::bridge(function, p, state),
         "literal_input" => crate::literal_input::bridge(function, p, state),
+        "model_roles" => crate::model_roles::bridge(function, p, state),
         "rea_adapter" => crate::rea_adapter::bridge(function, p, state),
         "resident_model" => crate::resident_model::bridge(function, p, state),
         "runtime_diagnostics" => crate::runtime_diagnostics::bridge(function, p, state),
