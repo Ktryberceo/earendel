@@ -9,7 +9,8 @@
 //! Every file operation is descriptor-relative with `O_NOFOLLOW`, as the Python module does with
 //! `dir_fd=`; the atomic publish is `renameatx_np(…, RENAME_EXCL)` (Python reaches it through
 //! ctypes). [`Probes`] are the points the Python tests patch (`os.open`, `os.read`, `_write_file`,
-//! `_publish`, `_check_chain`, `_scan`, `_read_file`); production passes [`Probes::default`].
+//! `_publish`, `_check_chain`, `_scan`, `_read_file`); they exist in test builds only, and
+//! production passes the empty [`Probes::default`].
 
 use crate::resident_model::io::{self, PyExc, PyResult};
 use serde_json::{json, Map, Value};
@@ -54,7 +55,9 @@ fn last_os() -> ImportError {
 }
 
 /// The points the Python tests patch, as hooks around the same operations. Every hook defaults
-/// to doing nothing.
+/// to doing nothing. Test builds only: production builds have no hook fields and every hook
+/// point is compiled out, so no caller can inject a fault into a real import.
+#[cfg(test)]
 #[derive(Default)]
 #[allow(clippy::type_complexity)]
 pub struct Probes<'a> {
@@ -73,6 +76,11 @@ pub struct Probes<'a> {
     /// After `_read_file(parent, name, …)` with the name.
     pub after_read_file: Option<Box<dyn Fn(&str) + 'a>>,
 }
+
+/// Production form of [`Probes`]: no hooks ([`Probes::default`] is the only value).
+#[cfg(not(test))]
+#[derive(Default)]
+pub struct Probes<'a>(std::marker::PhantomData<&'a ()>);
 
 /// An owned descriptor (closed on drop).
 struct Fd(i32);
@@ -145,6 +153,7 @@ const DIR_FLAGS: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW;
 struct Ctx<'a> {
     cancel: &'a dyn Fn() -> PyResult<bool>,
     limits: Limits,
+    #[cfg_attr(not(test), allow(dead_code))]
     probes: &'a Probes<'a>,
 }
 
@@ -158,6 +167,7 @@ impl Ctx<'_> {
 
     /// `os.open(name, flags, mode, dir_fd=parent)` (CPython adds O_CLOEXEC).
     fn open(&self, parent: Option<i32>, name: &str, flags: i32, mode: u32) -> R<Fd> {
+        #[cfg(test)]
         if let Some(hook) = &self.probes.open {
             hook(name).map_err(ImportError::Os)?;
         }
@@ -270,12 +280,14 @@ fn hold(ctx: &Ctx, parts: &[String]) -> R<Held> {
     Ok(held)
 }
 
+#[cfg_attr(not(test), allow(unused_variables))] // ctx carries the test probes
 fn check_chain(ctx: &Ctx, chain: &[(i32, String, i32, Node)]) -> R<()> {
     for (parent, name, descriptor, expected) in chain {
         if node(&fstat(*descriptor)?) != *expected || node(&lstat_at(*parent, name)?) != *expected {
             return Err(ImportError::Reason("source_changed"));
         }
     }
+    #[cfg(test)]
     if let Some(hook) = &ctx.probes.after_check_chain {
         hook();
     }
@@ -313,6 +325,7 @@ fn read_file(ctx: &Ctx, parent: i32, name: &str, before: &libc::stat) -> R<Vec<u
     loop {
         ctx.cancel()?;
         let want = 16384.min(max + 1 - payload.len());
+        #[cfg(test)]
         if let Some(hook) = &ctx.probes.before_read {
             hook();
         }
@@ -322,6 +335,7 @@ fn read_file(ctx: &Ctx, parent: i32, name: &str, before: &libc::stat) -> R<Vec<u
         if got < 0 {
             return Err(last_os());
         }
+        #[cfg(test)]
         if let Some(hook) = &ctx.probes.after_read {
             hook();
         }
@@ -343,6 +357,7 @@ fn read_file(ctx: &Ctx, parent: i32, name: &str, before: &libc::stat) -> R<Vec<u
 }
 
 fn write_file(ctx: &Ctx, root: i32, relative: &str, payload: &[u8]) -> R<()> {
+    #[cfg(test)]
     if let Some(errno) = ctx.probes.write_fails.as_ref().and_then(|f| f()) {
         return Err(ImportError::Os(errno));
     }
@@ -384,6 +399,7 @@ fn write_file(ctx: &Ctx, root: i32, relative: &str, payload: &[u8]) -> R<()> {
         return Err(last_os());
     }
     drop(file);
+    #[cfg(test)]
     if let Some(hook) = &ctx.probes.after_write {
         hook();
     }
@@ -459,6 +475,7 @@ fn scan(ctx: &Ctx, root: i32, destination: Option<i32>) -> R<Scan> {
                     return Err(ImportError::Reason("source_limit"));
                 }
                 let payload = read_file(ctx, descriptor, &name, &info)?;
+                #[cfg(test)]
                 if let Some(hook) = &ctx.probes.after_read_file {
                     hook(&name);
                 }
@@ -480,6 +497,7 @@ fn scan(ctx: &Ctx, root: i32, destination: Option<i32>) -> R<Scan> {
     let mut s = State { rows: vec![], excluded: vec![], identities: vec![], keys: Default::default(), total: 0, entries: 0 };
     walk(ctx, &mut s, root, "", destination)?;
     s.rows.sort_by(|a, b| a.path.cmp(&b.path));
+    #[cfg(test)]
     if let Some(hook) = &ctx.probes.after_scan {
         hook();
     }
@@ -529,7 +547,9 @@ fn remove_contents(ctx: &Ctx, descriptor: i32) -> R<()> {
 }
 
 /// Atomically rename without ever replacing even an empty existing directory.
+#[cfg_attr(not(test), allow(unused_variables))] // ctx carries the test probes
 fn publish(ctx: &Ctx, parent: i32, temporary: &str, destination: &str) -> R<()> {
+    #[cfg(test)]
     if let Some(reason) = ctx.probes.before_publish.as_ref().and_then(|f| f()) {
         return Err(ImportError::Reason(reason));
     }
