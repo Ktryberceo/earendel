@@ -1,0 +1,10 @@
+{"id": "sw-units-convert-python", "domain": "software", "language": "python", "kind": "real",
+ "difficulty": 2, "split": "train",
+ "requirements": ["converti.py reads '<value> <unit> in <unit>' lines from stdin and prints one result per non-blank line, 4 decimals with a point, followed by the target unit as written",
+                  "fixed table of length, mass and temperature units; temperatures converted with their offsets (C, F, K, °C, °F)",
+                  "decimal comma accepted in the input",
+                  "unknown or incompatible units, non-numeric values and malformed lines print 'errore: ...' and processing continues",
+                  "exit code 0 when every line converted, 2 when at least one failed",
+                  "unittest tests in tests/test_converti.py"],
+ "added": "2026-10-26", "verifier": "verify.py", "level": "L3",
+ "notes": "Request lines generated with a fixed seed; truth computed exactly with fractions from the stated factors and offsets; a printed value passes when within half a unit of the 4th decimal."}

@@ -1,0 +1,28 @@
+Mi serve un programma da riga di comando in Rust, un unico file main.rs, che unisca degli intervalli di numeri interi. Lo uso per calcolare quanto tempo è coperto da una serie di turni o prenotazioni che si sovrappongono.
+
+Input (da stdin): una riga per intervallo, due interi separati da spazi, `inizio fine`. I numeri possono essere negativi e grandi (stanno comunque in un intero a 64 bit). Le righe vuote si ignorano. Gli intervalli non arrivano in ordine.
+
+Output (su stdout): gli intervalli uniti, ordinati per inizio, uno per riga nel formato `inizio fine`, e come ultima riga `totale coperto: X`, dove X è la somma delle lunghezze (fine - inizio) degli intervalli uniti. Due intervalli si uniscono quando si sovrappongono o si toccano (la fine di uno è uguale all'inizio dell'altro). Un intervallo con inizio uguale a fine è valido e ha lunghezza 0.
+
+Esempio, con input:
+5 8
+1 3
+2 4
+8 10
+12 12
+
+l'output è:
+1 4
+5 10
+12 12
+totale coperto: 8
+
+Opzione `--gap N` (N intero >= 0): unisce anche gli intervalli separati da al massimo N (cioè quando inizio del successivo - fine del precedente <= N); l'intervallo unito va dal primo inizio all'ultima fine, quindi il buco entra nel totale. Con `--gap 1` l'esempio sopra dà `1 10`, `12 12` e `totale coperto: 9` (5 - 4 = 1 si unisce, 12 - 10 = 2 no); con `--gap 2` dà `1 12` e `totale coperto: 11`.
+
+Errori:
+- una riga che non contiene esattamente due interi, o con inizio maggiore di fine: scrivi su stderr un messaggio con il numero della riga (contando da 1, righe vuote comprese), per esempio `riga 3: inizio maggiore di fine`, e termina con codice di uscita 1 senza stampare intervalli;
+- `--gap` senza valore, con un valore non numerico o negativo, o un argomento sconosciuto: messaggio su stderr e codice di uscita 2.
+
+Input vuoto: stampa solo `totale coperto: 0`.
+
+Il programma deve essere veloce anche con centinaia di migliaia di intervalli (ordina e poi scorri una volta sola). Aggiungi qualche test unitario nel main.rs (#[cfg(test)]) per l'unione, il caso degli intervalli che si toccano e `--gap`.

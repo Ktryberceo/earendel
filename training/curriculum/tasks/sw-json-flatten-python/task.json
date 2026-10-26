@@ -1,0 +1,9 @@
+{"id": "sw-json-flatten-python", "domain": "software", "language": "python", "kind": "real",
+ "difficulty": 2, "split": "train",
+ "requirements": ["flatten.py <file.json> prints every leaf as path=value sorted by path as plain text",
+                  "keys joined with '.', list indexes as [i], keys that are empty or contain . [ ] \" \\ = written as [\"key\"]",
+                  "values as compact JSON with non-ASCII kept; empty object/list are leaves {} / []; a top-level leaf has an empty path",
+                  "invalid JSON, missing file or missing argument: message on stderr, nothing on stdout, exit 1",
+                  "unittest tests in tests/test_flatten.py"],
+ "added": "2026-10-26", "verifier": "verify.py", "level": "L3",
+ "notes": "Documents generated with a fixed seed (odd keys, unicode, escapes, depth 40, 6000 records, ASCII-escaped and raw input); truth from the verifier's own recursive flattener using json.dumps for values."}

@@ -1,0 +1,32 @@
+Vorrei un convertitore di unità di misura in Python da riga di comando, `converti.py`, da usare come filtro: legge le richieste da stdin, una per riga, e scrive un risultato per riga su stdout.
+
+    python converti.py < richieste.txt
+
+Ogni riga ha la forma `<valore> <unità> in <unità di arrivo>`, con le parti separate da uno o più spazi, per esempio `12.5 km in mi`. Il valore può avere segno e decimali, e il separatore decimale può essere il punto o la virgola (`12,5 km in mi` è uguale a `12.5 km in mi`). Le righe vuote o fatte solo di spazi si saltano senza stampare niente.
+
+Unità ammesse (i nomi distinguono maiuscole e minuscole):
+- lunghezza: `mm` = 0,001 m, `cm` = 0,01 m, `m`, `km` = 1000 m, `in` = 0,0254 m, `ft` = 0,3048 m, `yd` = 0,9144 m, `mi` = 1609,344 m;
+- massa: `mg` = 0,000001 kg, `g` = 0,001 kg, `kg`, `t` = 1000 kg, `oz` = 0,028349523125 kg, `lb` = 0,45359237 kg;
+- temperatura: `C` (gradi Celsius), `F` (gradi Fahrenheit), `K` (kelvin); si accettano anche `°C` e `°F`. Attenzione: le temperature non sono un semplice fattore di scala, c'è anche uno spostamento dello zero (°F = °C × 9/5 + 32, K = °C + 273,15), quindi per esempio 10 °C non sono il doppio di 5 °C in Fahrenheit.
+
+Per ogni riga valida il programma stampa il risultato arrotondato a 4 decimali, sempre con il punto e sempre con 4 cifre dopo il punto, seguito da uno spazio e dall'unità di arrivo scritta come nella richiesta. Esempio di input:
+
+    12.5 km in mi
+    100 C in F
+    3,5 lb in g
+    2 kg in m
+    1 parsec in m
+    -40 °F in °C
+
+output:
+
+    7.7671 mi
+    212.0000 F
+    1587.5733 g
+    errore: unità incompatibili: kg e m
+    errore: unità sconosciuta: parsec
+    -40.0000 °C
+
+Se una riga non si può convertire (unità sconosciuta, unità di grandezze diverse, valore non numerico o riga che non ha la forma `<valore> <unità> in <unità>`) il programma stampa al suo posto una riga che inizia con `errore: ` seguita dal motivo, e continua con le righe successive. Alla fine esce con codice 0 se tutte le righe sono andate bene, con codice 2 se almeno una riga ha dato errore. L'input può essere lungo migliaia di righe.
+
+Solo libreria standard. Aggiungi dei test con unittest in `tests/test_converti.py`, almeno per una lunghezza, una massa, le tre temperature, la virgola decimale e un'unità incompatibile.

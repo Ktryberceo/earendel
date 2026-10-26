@@ -161,11 +161,11 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
   (for example with Claude's scheduled tasks). An AI may not set this up for itself: it runs
   unattended with automatic permissions on the founder's subscription. Until then, each
   session the founder starts does one full improvement cycle.
-- **Tinker budget (M6, session C 2026-10-25).** Proposed 100 USD: smoke + pilot LoRA on Heavy's
-  family (Qwen3.6-35B-A3B, ≈ 25 USD with reserve) and Medium's (Qwen3.8-27B, ≈ 82 USD); Tinker
-  documents no spending cap, so prepaid credits are the hard limit. Also the key in `.ops/tinker.env`
-  (three commands in `docs/research/fine-tuning/tinker-plan.md`, "Founder steps"). No paid run
-  before ≥ 300 verified trajectories exist (14 today).
+- **Tinker budget (M6, session C, re-measured 2026-10-26).** Proposed 50 USD: smoke runs on Heavy's
+  and Medium's families (0.58 + 2.04 USD, measured by `training/tinker_sft.py --dry-run`) and a
+  Heavy-family pilot (≈ 34 USD + reserve) once ≥ 300 verified trajectories exist (6 today in the
+  current harness). Tinker documents no spending cap, so prepaid credits are the hard limit. The key
+  goes in `.ops/tinker.env` (three commands in `docs/research/fine-tuning/tinker-plan.md`).
 - **Claude transcripts as training data (founder question, answered 2026-10-25).** Anthropic's
   Usage Policy forbids using outputs to train an AI model "without prior authorization from
   Anthropic"; the Consumer Terms (Max plan) restrict it too (`docs/research/fine-tuning/anthropic-terms.md`).

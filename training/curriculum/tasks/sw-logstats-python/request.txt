@@ -1,0 +1,58 @@
+Mi serve un piccolo programma Python da riga di comando, `logstats.py`, che legga il log di accesso di un web server e mi dia qualche statistica. Si usa così:
+
+    python logstats.py access.log
+
+Il file è nel Common Log Format, una richiesta per riga:
+
+    host ident utente [gg/Mes/aaaa:HH:MM:SS +zzzz] "METODO percorso PROTOCOLLO" stato byte
+
+Per esempio:
+
+    10.0.0.1 - - [12/Mar/2026:10:15:32 +0100] "GET /index.html HTTP/1.1" 200 5120
+
+Regole per ogni riga:
+- host, ident e utente sono parole senza spazi (spesso `-`);
+- la data sta tra parentesi quadre nel formato `gg/Mes/aaaa:HH:MM:SS +zzzz`, con il mese in tre lettere inglesi (Jan … Dec) e il fuso `+zzzz` o `-zzzz`;
+- la richiesta sta tra virgolette doppie ed è fatta esattamente da tre parti separate da uno spazio: metodo, percorso, protocollo;
+- lo stato è un numero di tre cifre;
+- i byte sono un numero intero oppure `-`, che vale 0.
+
+Una riga che non rispetta queste regole è malformata: non va contata in nessuna statistica, va solo contata tra le righe scartate. Le righe vuote si ignorano del tutto (non sono né richieste né scartate).
+
+L'output deve essere esattamente in questo formato, una voce per riga:
+
+    richieste: <numero di righe valide>
+    byte: <somma dei byte delle righe valide>
+    stato <codice>: <numero di richieste con quel codice>     (una riga per codice, in ordine crescente di codice)
+    top <percorso>: <numero di richieste>                     (i 3 percorsi più richiesti, dal più frequente; a parità di conteggio in ordine alfabetico; meno di 3 righe se i percorsi distinti sono meno di 3)
+    scartate: <numero di righe malformate>
+
+Il percorso si prende così com'è, compresa l'eventuale query string (`/cerca?q=1` è diverso da `/cerca`).
+
+Esempio: con questo file
+
+    10.0.0.1 - - [12/Mar/2026:10:15:32 +0100] "GET /index.html HTTP/1.1" 200 5120
+    10.0.0.2 - mario [12/Mar/2026:10:15:40 +0100] "GET /logo.png HTTP/1.1" 304 -
+    10.0.0.1 - - [12/Mar/2026:10:16:01 +0100] "POST /login HTTP/1.1" 302 120
+    questa riga non è un log
+    10.0.0.3 - - [12/Mar/2026:10:17:12 +0100] "GET /index.html HTTP/1.1" 200 5120
+    10.0.0.3 - - [12/Mar/2026:10:17:13 +0100] "GET /manca.html HTTP/1.1" 404 312
+
+l'output è
+
+    richieste: 5
+    byte: 10672
+    stato 200: 2
+    stato 302: 1
+    stato 304: 1
+    stato 404: 1
+    top /index.html: 2
+    top /login: 1
+    top /logo.png: 1
+    scartate: 1
+
+Un file vuoto dà `richieste: 0`, `byte: 0`, `scartate: 0` e nessuna riga `stato` o `top`.
+
+Se il file non esiste o non si può leggere, il programma scrive un messaggio di errore su stderr (per esempio `errore: impossibile leggere access.log`) e termina con codice di uscita 1. Se manca l'argomento, stampa come si usa su stderr ed esce con codice 1. Il file può essere di decine di migliaia di righe.
+
+Usa solo la libreria standard e aggiungi qualche test con unittest in `tests/test_logstats.py`, almeno per il riconoscimento di una riga valida, di una malformata e per l'ordine dei percorsi a parità di conteggio.

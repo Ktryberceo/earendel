@@ -1,0 +1,22 @@
+{
+  "id": "hw-isotp-python",
+  "domain": "hardware",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 3,
+  "split": "heldout",
+  "requirements": [
+    "isotp.py <file> reads candump-like lines '(<ts>) <ID>#<hex>'",
+    "single, first and consecutive frames reassembled per CAN ID; flow control and other types ignored",
+    "sequence numbers 1..15 then 0, wrapping; padding beyond the declared length discarded",
+    "prints '<ID> <len> <PAYLOAD HEX>' per completed message, in log order",
+    "'<ID> errore sequenza: atteso X, ricevuto Y' drops the message; later consecutive frames ignored",
+    "'<ID> messaggio interrotto' when a new first/single frame arrives during a message",
+    "malformed line: 'isotp: riga N non valida' on stderr, continues, exit 1; missing file exit 2",
+    "unittest tests in tests/"
+  ],
+  "added": "2026-10-26",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "The verifier segments random payloads (1..4095 bytes, fixed seeds) into ISO-TP frames itself, interleaves several IDs, injects flow control, stray consecutive frames, sequence errors and interruptions, pads frames, and records the expected output events while generating; it then runs isotp.py jailed on the log file and compares stdout, stderr line numbers and exit codes."
+}

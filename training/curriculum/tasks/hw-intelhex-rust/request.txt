@@ -1,0 +1,30 @@
+I need a command-line program in Rust, a single `main.rs`, that converts an Intel HEX firmware file into a raw binary image I can flash.
+
+Usage: `app <input.hex> <output.bin>`
+
+Each line of the input is one record: `:LLAAAATT<data>CC` in hex digits (upper or lower case), where LL is the number of data bytes, AAAA the 16-bit address offset, TT the record type, and CC the checksum: the two's complement of the sum of all the bytes before it, so that all the bytes of the record including CC add up to 0 modulo 256. Empty lines and Windows line endings (CRLF) are fine.
+
+Record types to support:
+- 00 data: LL bytes at the current base address + AAAA;
+- 01 end of file (must be present; lines after it are ignored);
+- 02 extended segment address: 2 data bytes, base address = value * 16;
+- 04 extended linear address: 2 data bytes, base address = value << 16;
+- 03 and 05 (start address) may appear and are ignored.
+The base address starts at 0. Records are not necessarily in address order.
+
+The output file is the image from the lowest address used by any data record up to the highest one, with every byte not covered by a data record set to 0xFF (erased flash). On success print one line on stdout, `start 0x%08X size N` (N in decimal bytes), and exit 0. A file with no data records at all gives an empty output file and `start 0x00000000 size 0`.
+
+Example: for this input
+:0400000001020304F2
+:02000600AABB93
+:00000001FF
+the output file has 8 bytes, 01 02 03 04 FF FF AA BB, and the program prints `start 0x00000000 size 8`.
+
+Reject the input with a message on stderr and exit code 1, without writing the output file, when:
+- a record has a bad checksum: the message must give the line number, counting from 1, for example `line 7: bad checksum`;
+- a line is malformed (does not start with ':', non-hex characters, odd number of digits, byte count not matching LL, unknown record type, wrong length for a 02/04 record);
+- the end-of-file record is missing;
+- two data records write the same address (overlapping data), even with the same value.
+A missing input file is also exit 1 with a message; wrong number of arguments prints a usage line on stderr and exits 2.
+
+Please add unit tests (#[cfg(test)]) for record parsing, the checksum, the address types and the overlap check.

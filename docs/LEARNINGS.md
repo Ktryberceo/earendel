@@ -68,6 +68,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-26 — Hermes Agent's `custom` provider does not send `num_ctx` to Ollama.** With
+  `provider: custom`, `base_url: …:11434/v1` and `model.ollama_num_ctx: 65536`, Ollama loaded the
+  model at `predicted_num_ctx=32768`, while Hermes believed it had 65,536 tokens because of its
+  `context_length` pin. Long file writes were cut (`finish_reason: length`) until Hermes gave up
+  ("Response remained truncated after 4 continuation attempts"). Any agent reaching Ollama through
+  the OpenAI endpoint needs the context set on the Ollama side: an alias with `PARAMETER num_ctx`.
+  Check `predicted_num_ctx` in `~/.ollama/logs/server.log` before trusting a run. Also: `hermes
+  -z` leaves a background gateway that keeps draining after it is killed, so wait for it to exit
+  before the next run. Evidence: `output/hermes-ecosystem-2026-10-26/runs-invalid-32k/`.
+
 - **2026-10-25 — `zsh --emulate sh -f` turns globbing off.** After `--emulate sh`, the single
   letter `-f` is sh's `noglob`, not zsh's "no startup files": every `*` in `run_command` stayed
   literal (Claude inside Earendel run 1b, `for f in build/input-variants/blank-lines/*` found
