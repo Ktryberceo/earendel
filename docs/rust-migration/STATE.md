@@ -279,6 +279,18 @@ direction from docs/research/hermes-agent/README.md on main), one main-sync per 
   opt-in Docker execution backend (`scripts/developer_docker.py`); the Docker backend needs a
   sandbox review before porting (it must stay at least as strict as Python);
 - session E: new files only (Hermes ecosystem prototypes); port only what the product imports.
+- **session A, environment gaps** (branch `claude/nice-haibt-dd04b2`, about 1,200 lines, landing on
+  main 2026-10-26). It changes all three frozen interfaces, announced by A:
+  - tools the model sees: `delete_file`; `on: current|previous` on run_check and run_command; new
+    descriptions; TOOL_INSTRUCTION and JUDGE_INSTRUCTION wording;
+  - Ollama: a new `check_brief` call (format CHECK_SCHEMA, num_predict 1500, no think);
+    `EARENDEL_ACTOR_NUM_CTX` sets num_ctx for every job call and scales TOOL_CONTEXT_BYTES;
+  - result and history fields;
+  - behaviour: SHELL_COMMAND zsh in sh mode without noglob; build/app rebuilt before use when the
+    source changed; brief sanitize and check; program_argv keeps the fixed words (our report);
+    Workspace delete_file, read_output, probe_lines; earendel_macos.rs capture probe lines.
+
+  To be mirrored before any S2 GPU block, since both hosts must run the same commit.
 - session F (on main in `0d15c29a`, before the freeze reached F; both features off by default):
   - `delegate`: `developer_subagent.py`, `fc150b21`; 5-line hook in developer_tools.py,
     `23329c4a`; bench `--delegate`, `fe74c692`;
