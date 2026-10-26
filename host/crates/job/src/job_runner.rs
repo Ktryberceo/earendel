@@ -885,24 +885,28 @@ impl Callable for ChatFn<'_> {
 /// `thinking_supported` and the engine probe (`wait_for_engine`) on the configured port.
 pub struct PortTransport {
     pub port: u16,
-    cache: Mutex<Map<String, Value>>,
 }
+
+/// `developer_tools._THINKS`: one per process, as Python's module global, so a job never asks
+/// `/api/show` again for a model an earlier job of the same host already asked about (http_diff
+/// delivery scenarios, 2026-10-26: the Rust host asked once per job, Python once per process).
+static THINKS: std::sync::LazyLock<Mutex<Map<String, Value>>> = std::sync::LazyLock::new(|| Mutex::new(Map::new()));
 
 impl PortTransport {
     pub fn new(port: u16) -> PortTransport {
-        PortTransport { port, cache: Mutex::new(Map::new()) }
+        PortTransport { port }
     }
 }
 
 impl Transport for PortTransport {
     fn thinking_supported<'a>(&'a self, model: &'a Value) -> Fut<'a, JR<bool>> {
         Box::pin(async move {
-            let known = self.cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let known = THINKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let model = py::str_of(model);
             match crate::ollama::thinking_supported(&model, self.port, &known).await {
                 Ok(t) => {
                     if t.cache {
-                        self.cache.lock().unwrap_or_else(|e| e.into_inner()).insert(model, json!(t.value));
+                        THINKS.lock().unwrap_or_else(|e| e.into_inner()).insert(model, json!(t.value));
                     }
                     Ok(t.value)
                 }
@@ -1122,6 +1126,36 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Python's `_THINKS` is a module global: a second job of the same host does not ask
+    /// `/api/show` again (the cache used to live in each job's transport).
+    #[test]
+    fn a_second_transport_reuses_the_capabilities_an_earlier_one_read() {
+        use std::io::{Read, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !seen.ends_with(b"}") {
+                let n = conn.read(&mut buf).unwrap();
+                if n == 0 { break; }
+                seen.extend_from_slice(&buf[..n]);
+            }
+            let body = br#"{"capabilities": ["completion"]}"#;
+            write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            conn.write_all(body).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            listener.accept().is_ok() // a second request would be a cache miss
+        });
+        let model = json!("thinks-cache-test-model");
+        let first = crate::bridge::block_on(PortTransport::new(port).thinking_supported(&model)).unwrap();
+        let second = crate::bridge::block_on(PortTransport::new(port).thinking_supported(&model)).unwrap();
+        assert!(!first && !second);
+        assert!(!server.join().unwrap(), "the second transport asked /api/show again");
+    }
 
     #[test]
     fn endpoint_is_loopback_only() {
