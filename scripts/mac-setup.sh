@@ -21,7 +21,10 @@ if [ -z "$ROOT" ]; then
   fi
 fi
 
-CHAT_URL="http://127.0.0.1:47321"
+# Test seam only, never set by the app (the same variable earendel-host reads): the task
+# module's port, so tests/test_host_selection.py never touches the live 47321.
+TASK_PORT="${EARENDEL_TEST_TASK_LOOP_PORT:-47321}"
+CHAT_URL="http://127.0.0.1:${TASK_PORT}"
 CACHE="${HOME}/Library/Caches/Earendel"
 CREATED_ENV=0
 email=""
@@ -99,7 +102,41 @@ raise SystemExit(0 if isinstance(data, dict) and data.get("upstream") is True el
   ollama_is_up
 }
 
+# Which task module serves the chat port. Branch rust/migration: the Rust host
+# (Resources/earendel-host) by default; EARENDEL_HOST=python brings back the Python module
+# (task_loop.py) unchanged, on the same data. Without the binary (repo runs) it is Python.
+task_host() {
+  local choice="${EARENDEL_HOST:-}"
+  if [ -z "$choice" ]; then
+    if [ -x "${SCRIPT_DIR}/earendel-host" ]; then choice=rust; else choice=python; fi
+  fi
+  case "$choice" in
+    python) ;;
+    rust)
+      if [ ! -x "${SCRIPT_DIR}/earendel-host" ]; then
+        failure "Manca earendel-host nel pacchetto."
+        return 1
+      fi ;;
+    *) failure "EARENDEL_HOST può valere python o rust."; return 1 ;;
+  esac
+  printf '%s\n' "$choice"
+}
+
+# The kind of the Earendel listener on the chat port: rust, python or nothing.
+listener_host() {
+  local pid command
+  for pid in $(lsof -nP -t -iTCP:"$TASK_PORT" -sTCP:LISTEN 2>/dev/null || true); do
+    command="$(ps -p "$pid" -o args= || true)"
+    case "$command" in
+      */earendel-host|*/earendel-host\ *) printf 'rust\n'; return 0 ;;
+      *task_loop.py*) printf 'python\n'; return 0 ;;
+    esac
+  done
+}
+
 ensure_task_loop() {
+  local host
+  host="$(task_host)" || return 1
   local script="${SCRIPT_DIR}/task_loop.py"
   if [ ! -f "$script" ]; then
     script="${ROOT}/scripts/task_loop.py"
@@ -115,19 +152,39 @@ ensure_task_loop() {
 try: value=json.load(sys.stdin)
 except ValueError: raise SystemExit(1)
 raise SystemExit(0 if value.get("revision")==sys.argv[1] else 1)' "$expected"; then
-    return 0
+    # Same sources: keep it, unless the other host serves them (the selection changed).
+    local other=rust
+    [ "$host" = rust ] && other=python
+    if [ "$(listener_host)" != "$other" ]; then
+      return 0
+    fi
   fi
   # Only replace the known Earendel listener; never kill an unrelated port user.
   local pid command
-  for pid in $(lsof -nP -t -iTCP:47321 -sTCP:LISTEN 2>/dev/null || true); do
+  for pid in $(lsof -nP -t -iTCP:"$TASK_PORT" -sTCP:LISTEN 2>/dev/null || true); do
     command="$(ps -p "$pid" -o args=)"
     case "$command" in
       *task_loop.py*) kill -TERM "$pid" ;;
+      */earendel-host|*/earendel-host\ *) kill -TERM "$pid" ;;
       *) note "La porta della chat è usata da un altro processo."; return 1 ;;
     esac
   done
   local support="${HOME}/Library/Application Support/Earendel"
   mkdir -p "$support"
+  if [ "$host" = rust ]; then
+    # The same detached start as PYLAUNCH; the host reads the sources beside $script and
+    # runs Arc's programs with this interpreter (Python's sys.executable).
+    python3 - "${SCRIPT_DIR}/earendel-host" "$support" "$(dirname "$script")" <<'RUSTLAUNCH'
+import os, pathlib, platform, subprocess, sys
+binary, support, scripts = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
+env = dict(os.environ, EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322", EARENDEL_SCRIPTS_DIR=scripts,
+           EARENDEL_PYTHON=sys.executable, EARENDEL_PYTHON_VERSION=platform.python_version())
+with (support / 'task-loop.log').open('ab') as log:
+    child = subprocess.Popen([binary], stdin=subprocess.DEVNULL,
+        stdout=log, stderr=log, env=env, start_new_session=True)
+(support / 'task-loop.pid').write_text(str(child.pid) + '\n')
+RUSTLAUNCH
+  else
   python3 - "$script" "$support" <<'PYLAUNCH'
 import os, pathlib, subprocess, sys
 script, support = sys.argv[1], pathlib.Path(sys.argv[2])
@@ -137,6 +194,7 @@ with (support / 'task-loop.log').open('ab') as log:
         stdout=log, stderr=log, env=env, start_new_session=True)
 (support / 'task-loop.pid').write_text(str(child.pid) + '\n')
 PYLAUNCH
+  fi
   local i=0
   while [ "$i" -lt 40 ]; do
     if module_is_up; then return 0; fi
