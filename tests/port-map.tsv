@@ -1283,3 +1283,11 @@ test_model_roles.Roles.test_unmeasured_candidates_are_never_chosen	pure	model_ro
 test_model_roles.Roles.test_explicit_wired_limit_wins_over_the_default_share	pure	model_roles	shim	run_all.py (3.12.14)	0	0
 test_model_roles.Roles.test_a_small_mac_keeps_light_only	pure	model_roles	shim	run_all.py (3.12.14)	0	0
 test_model_roles.Roles.test_a_ranked_candidate_must_still_clear_the_speed_floor	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_runs_as_a_stdio_process	subprocess	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_initialize_and_list_tools	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_unknown_method_is_a_json_rpc_error	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_build_reports_progress_then_the_hosts_verdict	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_a_second_build_is_refused_while_one_runs	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_a_failed_or_crashed_job_is_not_ok	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_bad_arguments_are_tool_errors_not_crashes	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_serve_speaks_newline_delimited_json	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0

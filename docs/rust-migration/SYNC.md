@@ -150,3 +150,25 @@ Mirrored for parity and reported to main as a possible bug: since `4cfa1a86`, `p
 the fixed words after a non-interpreter first word (`./app --fast` runs as `build/app` plus the
 args only). Known untested mismatch: a non-string truthy `upstream_error` raises TypeError in both
 hosts, but with different messages.
+
+### MCP server (agent mcp, commits `0e41e6e1`, `432a9ce1`): `earendel-host mcp`
+
+Runs the developer job in-process through `earendel_job::job_runner::run`; no Python.
+
+| Run | Result |
+|---|---|
+| `tests/rust_port/mcp/run_tests.py` | the 8 unchanged tests of `test_earendel_mcp.py` pass against Rust, 5 of 5 runs |
+| `mcp_diff.py` | 22 sessions, 204 lines: 0 differences in stdout bytes, folders and exit codes, including the 13 inputs that crash the Python server (reproduced) |
+| cargo `mcp::` | 4 passed; clippy clean |
+| `measure.py` (20 starts, load ≈330) | start-up median 8.2 ms (Rust) vs 82.7 ms (Python); idle RSS 3.1 vs 25.4 MiB |
+
+Limits:
+- both proofs use a fake job;
+- the real in-process job was only smoke-tested, without Ollama: it was still running at the
+  5-minute cutoff;
+- the Rust job refuses a build when a language prerequisite is missing, and Python's MCP does not
+  check this: a divergence to settle;
+- on the crashing inputs, only the stderr wording differs.
+
+Reported to session E: the Python server exits on 13 malformed inputs, among them params as a
+list, a non-string build_id, a non-string name, invalid UTF-8 and lone surrogates.
