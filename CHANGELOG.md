@@ -22,6 +22,10 @@
 - A slower model (Medium) gets more time: its brief may take 7 minutes instead of 4, and a project that
   it writes below 15 tokens a second may run 90 minutes instead of 60. Every job records where its time
   went. A failed check of the request's example now shows the exact command run and the error printed.
+- Arc can learn: after a project the app itself verified by running it, a short step may draft a
+  reusable skill (rules ported from Hermes Agent, MIT). The app refuses drafts that carry the person's
+  data, file paths or benchmark text; a draft becomes part of what Arc reads only after the benchmark
+  shows it does not make Arc worse, and skills that do not help are archived, never deleted.
 - New abilities: delete a project file, run a test on the files as they were before the last change
   (to see a regression test fail on the old code), and the built program is rebuilt before it runs
   when the source changed.

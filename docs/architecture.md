@@ -66,7 +66,21 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
    It cannot finish, ask or delegate; at most 6 delegations per job.
 6. **Review** — `developer_review.py`: a separate model call reads the full source against the
    request; a missing explicit requirement is a defect. The host, not the model, decides PASS.
-7. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
+7. **Learned skills** (M1.24) — `developer_skill_learning.py`: after a native-chat tool-loop job,
+   `developer_runtime.learn_after_job` records the skills it read and the host's verdict
+   (`skill_usage.py`) and queues it when the host verified it (delivered without concerns, after
+   acceptance or a run on the person's file; the queue keeps hashes of the request, not its text). The
+   person always comes first: `drain` runs one structured call on the review model only while no chat or
+   job of the person is active, under the developer job's lease (`ADMISSION`), only if that model is
+   already resident in Ollama, and any new request cancels it (`yield_learning` in `handle_completion`);
+   a cancelled job stays queued and is retried, after 3 attempts it moves to `abandoned/`. The writer
+   reads a digest of the job's steps, never its request or data. The host refuses drafts with paths, the request's text,
+   bench task text (hashed shingles in the app), override phrases or a patch of an unread skill. Drafts
+   stay in `learned-skills/candidates/` under the support folder; `promote` (CLI) moves one to
+   `promoted/`, which `developer_skills` lists after the hand-written skills, only when the bench with it
+   (`EARENDEL_CANDIDATE_SKILLS`) did not score lower; `curate` archives unhelpful or idle ones, never
+   deleting. Bench runs never learn; `skill_learning: false` turns it off for the human test gate.
+8. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
    drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics through
    the Objective-C runtime (no crates).
 

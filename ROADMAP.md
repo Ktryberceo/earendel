@@ -117,7 +117,7 @@ Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 | M1.20 | **done** 2026-10-25 (native chat check pending) | Claude (side session) | **A shell for project jobs**, as Claude Code's main tool. `run_command` sends any line that is not one allowlisted program with plain arguments to `Workspace.run_shell`: zsh in sh emulation in the same sandbox (no network, reads only the project and system folders, writes only `build/`), PATH = run_command programs + 76 Unix tools, exec allowed only for them; pbcopy/osascript/open/curl absent; refusals list what is available | Boundaries covered by real-sandbox tests; bench with and without (`bench/run.py --no-shell`) on 4 tasks, Heavy: does not score lower. Done: refused commands 18 → 0, passes 2/4 vs 0/4 (one run per arm), turns 233 vs 294, 139.6 vs 157.3 min; here-documents fixed (macOS `/bin/sh` writes them to `/tmp`). Note: [docs/research/shell-run-command-2026-10/](docs/research/shell-run-command-2026-10/README.md). **Open:** native chat with unseen requests that make Arc use the shell |
 | M1.23 | **done** 2026-10-26 (native chat check pending) | Claude (side session A) | **Environment gaps found by Claude inside Earendel.** Brief faithful to the request, one voice between guidance and review, honest shell, compiler and observation feedback, delete and run-on-previous tools, stale build/app rebuilt | Done: every gap fixed with a test or recorded as not real ([docs/research/claude-in-earendel/README.md](docs/research/claude-in-earendel/README.md), `tests/test_environment_gaps.py`); bench on 43eb3289: Heavy 2/4 (1/16 before on the same tasks), Medium 1/4 (two losses to the 60-minute deadline) |
 | M1.25 | **in_progress** (code and tests done 2026-10-26; Medium measurement pending a GPU slot) | session A | **Time limits from measured speed for Medium.** Brief and brief-check limits derive from 8 tokens/s; a job whose first measured actor turns are all below 15 tokens/s gets its deadline stretched once by 1.5 (60 to 90 min), and the chat turn allows it; every job reports `phase_seconds` (actor, brief, checks, acceptance, review, observe) | Medium quick subset with the stretch not lower than without; phase times read from real jobs before any further tuning |
-| M1.24 | todo | session A | **Skills learned from verified successes** (Hermes P1/P2, docs/research/hermes-agent/): draft only after a native job the host verified, Hermes rules ported under MIT, blocking validation (paths, request and bench overlap, read-before-write), candidates promoted only if the bench does not score lower, usage via `skill_usage.py`, archive never delete; learning off for the human test gate (`skill_learning: false`). Then Hermes items 6 (untrusted output as data), 7 (recipe detection for continued projects), 17 (ARC.md declarative) | A verified job yields a candidate, a failed one nothing; a draft with bench or request text is refused; promotion blocked by a lower bench score; measured on Heavy and Medium |
+| M1.24 | **in_progress** (code and tests done 2026-10-26; writer measurement on Heavy and Medium pending a GPU slot) | session A | **Skills learned from verified successes** (Hermes P1/P2, docs/research/hermes-agent/): draft only after a native job the host verified, Hermes rules ported under MIT, blocking validation (paths, request and bench overlap, read-before-write), candidates promoted only if the bench does not score lower, usage via `skill_usage.py`, archive never delete; learning off for the human test gate (`skill_learning: false`). Then Hermes items 6 (untrusted output as data), 7 (recipe detection for continued projects), 17 (ARC.md declarative) | A verified job yields a candidate, a failed one nothing; a draft with bench or request text is refused; promotion blocked by a lower bench score; measured on Heavy and Medium |
 | M1.26 | **in_progress** (runner done 2026-10-26; matrix runs queued after Rust, A and C) | Claude (side session B) | **Environment limit next to model limit, permanently.** `bench/tools/claude_actor.py`: a headless Claude agent in the actor's place through the bridge, with no built-in tool (only `show`/`reply`/`write_gaps` over MCP), the hidden verifier run afterwards, an automatic audit that marks any other tool use `invalid`; `bench/tools/claude_matrix.py` for the table | Matrix of the 15 quick tasks (Claude actor, Heavy, Medium on the same commit) with gaps grouped by cause in [docs/research/claude-in-earendel/matrix.md](docs/research/claude-in-earendel/matrix.md). Done: runner, audit, tests (`tests/test_claude_actor.py`, `tests/test_claude_matrix.py`), bench README. **Open (GPU):** the 45 runs on `fa8607c4` |
 | M1.21 | **in_progress** (2026-10-25) | Claude (side session C) | **Model refresh and fine-tuning groundwork.** Survey of open models (Flint 40B-A2.5B, Gemma 4 31B, GLM-4.7-Flash for 64 GB; gpt-oss-120b, Mistral Small 4, Qwen3.5-122B for 128 GB); verified-trajectory dataset; Tinker plan; local LoRA pilot; Medium treated like Heavy | Candidates measured on the quick tier next to Heavy and Medium on the same commit with a decision per role; Medium's failure clusters sent to session A; dataset counts; Tinker plan with authorization; Italian guide. Done: survey and 128 GB plan (`docs/research/model-refresh-2026-10/`), dataset (`training/`), Tinker plan, terms reading and guide (`docs/research/fine-tuning/`). **Open (GPU, queued after session A):** quick tier ×5 models on `8b64ba53`, routing, reviewer benchmark, LoRA pilot |
 | R0 | **done** 2026-10-25 (analysis only) | Claude (side session) | Rust migration of the host: what it involves, for the founder decision of 2026-10-24 | Done: [docs/research/rust-migration/README.md](docs/research/rust-migration/README.md) — 55–80 agent-days after a phase 0 in Python; strangler S1 core (PyO3) → S2 sandbox → S3 job → S4 host; start criteria C1–C7 not met today. Quick win found: the app ships no bytecode (0.5 s CPU per task-module start, 0.07 s with a cache), phase 0.1 |
@@ -128,7 +128,9 @@ Next task: **M1.11** — native-chat test of 0.2.12 with the founder: five new r
 ## Human test gate (founder, 2026-10-18; thresholds set by the builder)
 
 The founder tests a release only when its builder judges it ready. "Ready" means all of this,
-measured on the final notarized ZIP installed from scratch:
+measured on the final notarized ZIP installed from scratch. Before any gate request, skill learning
+is switched off (`"skill_learning": false` in `developer-settings.json`): a skill learned from a sealed
+request would carry it into Arc's prompt (M1.24).
 
 | Check | Threshold |
 |---|---|
@@ -160,11 +162,11 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
   (for example with Claude's scheduled tasks). An AI may not set this up for itself: it runs
   unattended with automatic permissions on the founder's subscription. Until then, each
   session the founder starts does one full improvement cycle.
-- **Tinker budget (M6, session C 2026-10-25).** Proposed 100 USD: smoke + pilot LoRA on Heavy's
-  family (Qwen3.6-35B-A3B, ≈ 25 USD with reserve) and Medium's (Qwen3.8-27B, ≈ 82 USD); Tinker
-  documents no spending cap, so prepaid credits are the hard limit. Also the key in `.ops/tinker.env`
-  (three commands in `docs/research/fine-tuning/tinker-plan.md`, "Founder steps"). No paid run
-  before ≥ 300 verified trajectories exist (14 today).
+- **Tinker budget (M6, session C, re-measured 2026-10-26).** Proposed 50 USD: smoke runs on Heavy's
+  and Medium's families (0.58 + 2.04 USD, measured by `training/tinker_sft.py --dry-run`) and a
+  Heavy-family pilot (≈ 34 USD + reserve) once ≥ 300 verified trajectories exist (6 today in the
+  current harness). Tinker documents no spending cap, so prepaid credits are the hard limit. The key
+  goes in `.ops/tinker.env` (three commands in `docs/research/fine-tuning/tinker-plan.md`).
 - **Claude transcripts as training data (founder question, answered 2026-10-25).** Anthropic's
   Usage Policy forbids using outputs to train an AI model "without prior authorization from
   Anthropic"; the Consumer Terms (Max plan) restrict it too (`docs/research/fine-tuning/anthropic-terms.md`).
@@ -177,7 +179,7 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 
 | Item | Pass when | Value 2026-10-26 |
 |---|---|---|
-| S1 Tests | ≥ 1,161 of 1,290 (90 %) of main's suite pass with Rust reached, same commit (Open WebUI plug-ins excluded) | proven 1,145 of 1,324 = 86.5 % (mapped 90.5 %), 2026-10-26 at 1c506d1d |
+| S1 Tests | ≥ 1,161 of 1,290 (90 %) of main's suite pass with Rust reached, same commit (Open WebUI plug-ins excluded) | **met**: 1,248 of 1,384 = 90.2 % (target 1,246; strict combined run alone 82.2 %, the rest same-named native Rust tests), 2026-10-26 at main 853d545d; the bar rises ≈ 5 rows/day as main adds tests |
 | S2 Bench parity, Heavy | 15 developer tasks, Python then Rust host, same commit and model: Rust passes ≥ Python; replay differential 0 | 0 of 15 comparable (≈ 27 GPU h) |
 | S3 Review benchmark | 21 labelled items: Rust reviewer agreement ≥ Python's beyond its own repeat noise | fake-Ollama parity only; GPU run 0 % (≈ 13–17 h) |
 | S4 Native app on the Rust host | signed build, 5 unseen requests each: chat, new project, attachment, correction, restart keeps data | integration built, signed, notarized; 10/10 isolated checks; 5 model flows need a GPU block (RSS 9.7 MiB idle, 69–72 MiB after one job: leak check pending) |
@@ -187,6 +189,8 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 Switch = S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %.
 
 ## Founder decisions (newest first)
+
+- 2026-10-26: switch to Rust in about two days, once S2, S3 and S4 pass; the GPU goes to the Rust session first, before every other session's model block ("aspettiamo due giorni e acceleriamo verso la migrazione su Rust").
 
 - **2026-10-26** — Until the switch to the Rust host, three interfaces change only with a message to
   the Rust session first: (a) the developer job's result dict and transcript shape, (b) the tool names

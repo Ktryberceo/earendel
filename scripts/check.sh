@@ -35,6 +35,8 @@ export EARENDEL_AGENT_OFF=1
 export EARENDEL_DOCKER_OFF=1
 FAILED=0
 LOG_DIR="$(mktemp -d)"
+# Tests never read the founder's learned skills (M1.24; LEARNINGS 2026-10-18: no real app state in tests).
+export EARENDEL_LEARNED_SKILLS_DIR="$LOG_DIR/learned-skills"
 
 run() {  # name, directory, command...
   local name="$1" dir="$2"; shift 2

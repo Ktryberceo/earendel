@@ -10,6 +10,8 @@ below accepts it; every rejection is counted with its reason in `manifest.json`.
 
 Quality filter (all required):
   runner      run.json written by bench/run.py, loop `tool`, a local Ollama model
+  harness     run on or after HARNESS_SINCE, the tool loop's rebuild (LEARNINGS 2026-10-20: thinking
+              on, card sampling, 6 exchanges); earlier runs had thinking off and another context
   verified    job ok (the app's own finish pipeline delivered) AND hidden verifier PASS at L3,
               and no audit line in bench/results.jsonl turned it into a fail or false_pass
   not_agent   never a run where an outside agent (Claude through earendel_bridge) wrote the
@@ -39,6 +41,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 
 SCHEMA_VERSION = 1
 MAX_REFUSAL_SHARE = 0.10
+HARNESS_SINCE = '2026-10-20'
 MAX_APPROX_TOKENS = 60000
 BYTES_PER_TOKEN = 3.5
 ELIDED = re.compile(r'\[\d+ bytes elided\]')
@@ -161,6 +164,8 @@ def judge(run_dir, evidence_root, demoted, known):
         return None, 'no_run_json'
     if not run.get('runner') or run.get('loop') != 'tool':
         return None, 'not_tool_loop'
+    if str(run.get('date') or '')[:10] < HARNESS_SINCE:
+        return None, 'old_harness'
     model = run.get('model') or ''
     if model.startswith('claude') or 'bridge' in model:
         return None, 'outside_agent'
@@ -241,7 +246,8 @@ def build(evidence_root, results_path, out):
                    for m in sorted({r['source']['model'] for r in records})},
         'approx_tokens': sum(r['stats']['approx_tokens'] for r in records),
         'heldout_rule': HELDOUT_RULE,
-        'filter': {'max_refusal_share': MAX_REFUSAL_SHARE, 'max_approx_tokens': MAX_APPROX_TOKENS},
+        'filter': {'max_refusal_share': MAX_REFUSAL_SHARE, 'max_approx_tokens': MAX_APPROX_TOKENS,
+                   'harness_since': HARNESS_SINCE},
     }
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=1))
     return manifest
