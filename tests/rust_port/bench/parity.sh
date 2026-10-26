@@ -18,8 +18,9 @@ busy() {
   pgrep -f '^/opt/homebrew.*(bench/run\.py|developer_evaluation\.py|review_evaluation\.py|earendel_bridge\.py)' >/dev/null
 }
 wait_free() {
+  # PARITY_QUIET_MIN: quiet minutes required before each run (default 3; 1 when Rust holds GPU priority).
   local quiet=0
-  while [ "$quiet" -lt 3 ]; do
+  while [ "$quiet" -lt "${PARITY_QUIET_MIN:-3}" ]; do
     if busy; then quiet=0; else quiet=$((quiet + 1)); fi
     sleep 60
   done
