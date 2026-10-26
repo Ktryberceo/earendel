@@ -324,6 +324,20 @@ class BriefFaithful(unittest.IsolatedAsyncioTestCase):
         self.assertIn('<environment>', seen[0][0][1]['content'])
         self.assertEqual(seen[0][1]['format_schema'], developer_brief.CHECK_SCHEMA)
 
+    async def test_a_check_that_flags_many_items_is_not_trusted(self):
+        # Bench 2026-10-26, hw-sensor-frames-python on Heavy: 5 items flagged, 4 of them correct requirements
+        # each quoted against the previous message type's line; real contradictions flagged 1 or 2 items.
+        import developer_brief
+        case = fixture('csv')
+        brief, _ = developer_brief.sanitize(case['brief'], case['request'], 'rust')
+        quote = "N conta i record a partire dall'intestazione (record 1)"
+
+        async def chat(model, messages, tools, timeout, **options):
+            return {'content': json.dumps({'contradictions': [{'item': f'R{i}', 'request_says': quote}
+                                                              for i in range(1, 6)]})}, {}
+        with self.assertRaisesRegex(ValueError, 'check_unreliable'):
+            await developer_brief.check_brief('m', case['request'], brief, chat=chat, runtime='rust')
+
     async def test_a_failed_check_keeps_the_sanitized_brief(self):
         import developer_brief
         case = fixture('kohonen')

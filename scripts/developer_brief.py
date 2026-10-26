@@ -29,6 +29,7 @@ MAX_ITEMS = 30
 ITEM_CHARS = 600
 CHECK_LIMIT_S = 150
 CHECK_TOKENS = 1500
+CHECK_MAX_FLAGGED = 3
 
 _LIST = {'type': 'array', 'items': {'type': 'string', 'maxLength': ITEM_CHARS}, 'maxItems': 12}
 BRIEF_SCHEMA = {
@@ -318,6 +319,10 @@ async def check_brief(model, request, brief, chat=None, timeout=CHECK_LIMIT_S, r
              and _quoted_from(request, str(row.get('request_says', '')))}
     if not wrong:
         return brief, []
+    if len(wrong) > CHECK_MAX_FLAGGED:
+        # Bench 2026-10-26: Heavy flagged 5 items of a sensor brief, 4 correct, each against the quote of
+        # its neighbour; real contradictions flagged 1 or 2 items. Many flags mean the check misread.
+        raise ValueError('check_unreliable')
     checked = json.loads(json.dumps(brief))
     for field, prefix in _FIELDS:
         checked[field] = [text for index, text in enumerate(brief.get(field, []), 1) if f'{prefix}{index}' not in wrong]
