@@ -3,6 +3,7 @@
 pub mod csv;
 pub mod decimal;
 pub mod difflib;
+pub mod isolation;
 pub mod json;
 pub mod re;
 pub mod shlex;

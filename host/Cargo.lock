@@ -405,6 +405,7 @@ name = "pycompat"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "libc",
  "num-bigint",
  "num-traits",
  "serde_json",

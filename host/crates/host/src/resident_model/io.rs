@@ -16,7 +16,6 @@ use serde_json::{json, Map, Value};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 // ----------------------------------------------------------------------------- exceptions
@@ -250,16 +249,14 @@ pub fn reply(outcome: PyResult<Value>) -> Value {
 
 // ----------------------------------------------------------------------------- bridge mode
 
-static BRIDGE: AtomicBool = AtomicBool::new(false);
-
 /// Called by every bridge entry point of these modules: from then on this process is test
-/// tooling and the guards apply.
+/// tooling and the guards apply (the flag is `pycompat::isolation`'s, shared by every crate).
 pub fn set_bridge_mode() {
-    BRIDGE.store(true, Ordering::Relaxed);
+    pycompat::isolation::set_bridge_mode();
 }
 
 pub fn bridge_mode() -> bool {
-    BRIDGE.load(Ordering::Relaxed)
+    pycompat::isolation::bridge_mode()
 }
 
 /// Ollama's own port; the bridge never opens it (other sessions' model jobs use it) unless
@@ -275,87 +272,19 @@ fn bridge_refuses(host: &str, port: u16, scheme: &str) -> bool {
     scheme != "http" || !loopback || (port == OLLAMA_PORT && !allowed)
 }
 
-/// The real account's home from the password database (not `$HOME`).
-fn account_home() -> Option<PathBuf> {
-    // SAFETY: getpwuid returns a pointer into static storage or null; read immediately.
-    unsafe {
-        let pw = libc::getpwuid(libc::getuid());
-        if pw.is_null() || (*pw).pw_dir.is_null() {
-            return None;
-        }
-        let dir = std::ffi::CStr::from_ptr((*pw).pw_dir);
-        Some(PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(dir.to_bytes())))
-    }
-}
-
 /// Test isolation: this process is test tooling (the bridge, a Rust unit test of this crate, or
 /// a harness that set `EARENDEL_TEST_ISOLATION=1`). Then no path may resolve into the founder's
 /// real `~/Library/Application Support/Earendel` (the account's home from the password
 /// database, whatever `$HOME` says), whether it came from a default or from an environment
 /// variable. `EARENDEL_BRIDGE_ALLOW_HOME=1` lifts it (never set by the app or the harnesses).
+/// The checks live in `pycompat::isolation`, shared with the crates below this one.
 pub fn test_isolation() -> bool {
-    if std::env::var("EARENDEL_BRIDGE_ALLOW_HOME").as_deref() == Ok("1") {
-        return false;
-    }
-    bridge_mode() || cfg!(test) || std::env::var("EARENDEL_TEST_ISOLATION").as_deref() == Ok("1")
-}
-
-/// `path` lexically normalised (`.`/`..` removed, relative to the current directory), with its
-/// longest existing prefix resolved through symlinks, compared without case (APFS).
-fn comparable(path: &Path) -> String {
-    let absolute = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
-    let mut parts: Vec<std::ffi::OsString> = Vec::new();
-    for component in absolute.components() {
-        match component {
-            std::path::Component::ParentDir => {
-                parts.pop();
-            }
-            std::path::Component::Normal(p) => parts.push(p.to_os_string()),
-            _ => {}
-        }
-    }
-    let mut existing = PathBuf::from("/");
-    let mut rest = Vec::new();
-    for (i, part) in parts.iter().enumerate() {
-        let next = existing.join(part);
-        if std::fs::symlink_metadata(&next).is_err() {
-            rest = parts[i..].to_vec();
-            break;
-        }
-        existing = next;
-    }
-    let mut resolved = existing.canonicalize().unwrap_or(existing);
-    for part in rest {
-        resolved.push(part);
-    }
-    resolved.to_string_lossy().to_lowercase()
+    pycompat::isolation::test_isolation() || (cfg!(test) && !pycompat::isolation::allow_home())
 }
 
 /// Whether `path` is the real Earendel support folder or inside it.
 pub fn in_real_support(path: &Path) -> bool {
-    let Some(home) = account_home() else { return false };
-    let inside = |support: &str, candidate: &str| candidate == support || candidate.starts_with(&format!("{support}/"));
-    // Lexically first: a path inside the real folder is refused without looking at it.
-    let lexical = |p: &Path| {
-        let absolute = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
-        let mut out = PathBuf::from("/");
-        for component in absolute.components() {
-            match component {
-                std::path::Component::ParentDir => {
-                    out.pop();
-                }
-                std::path::Component::Normal(c) => out.push(c),
-                _ => {}
-            }
-        }
-        out.to_string_lossy().to_lowercase()
-    };
-    let real = home.join("Library/Application Support/Earendel");
-    if inside(&lexical(&real), &lexical(path)) {
-        return true;
-    }
-    // Then through links: a scratch path that resolves into it is refused too.
-    inside(&comparable(&real), &comparable(path))
+    pycompat::isolation::in_real_support(path)
 }
 
 /// Under test isolation the live Ollama port is never opened (other sessions' model jobs use it),
@@ -364,12 +293,9 @@ pub fn refuse_live_ollama(port: u16) -> bool {
     port == OLLAMA_PORT && test_isolation() && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1")
 }
 
-/// Whether `path` is the account's real Desktop or inside it (lexically, without case).
+/// Whether `path` is the account's real Desktop or inside it.
 pub fn in_real_desktop(path: &Path) -> bool {
-    let Some(home) = account_home() else { return false };
-    let desktop = home.join("Desktop").to_string_lossy().to_lowercase();
-    let candidate = comparable(path);
-    candidate == desktop || candidate.starts_with(&format!("{desktop}/"))
+    pycompat::isolation::in_real_desktop(path)
 }
 
 /// Under test isolation, refuse the founder's real Earendel state: tests must point every path
@@ -393,7 +319,7 @@ pub fn guard_support(path: &Path) {
 pub fn home() -> PathBuf {
     match std::env::var_os("HOME") {
         Some(h) => PathBuf::from(h),
-        None => account_home().unwrap_or_else(|| PathBuf::from("/")),
+        None => pycompat::isolation::account_home().unwrap_or_else(|| PathBuf::from("/")),
     }
 }
 
