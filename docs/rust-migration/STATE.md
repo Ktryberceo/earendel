@@ -269,7 +269,7 @@ the main session, which tracks it in ROADMAP.
 
 What remains of S4 is the model flows in the app, which need a GPU block. The build for the S4 flows (script `S4-founder-flows.md`, `<app>`) is R1's rehearsal 0.3.0-rc1, notarized (id 396343a8), from merge 78385a4e (main e01cbad9 + rust/migration 0a8d196c):
 `/Users/user/Repos/Formray/earendel/.claude/worktrees/agitated-germain-d061de/output/dist-0.3.0-rc1/Earendel.app`
-(zip SHA-256 `6cac3670ab709071796f82d6222c3a3c5c3f82a8526cc30237f6af9a07c62628`). Its product code (scripts/, bench/, host) equals S2's `ab945ce8`. If S2 or S3 lead to a fix, the build must be rebuilt before S4 |
+(zip SHA-256 `6cac3670ab709071796f82d6222c3a3c5c3f82a8526cc30237f6af9a07c62628`). Its product code (scripts/, bench/, host) equals S2's `ab945ce8`. **This rc1 is not usable for S4**: R2 found that every verified developer job failed at delivery in earendel-host (the learned-skills hook converted the archive bytes; fix `82369d12`, cherry-picked from R2's 55da1e8d, with R2's harness `tests/rust_port/app/leak_check.py` in `6b840392`). Before the fix, Rust delivered 0/3 verified builds against Python's 3/3; after it, 3/3. A new rc must be built from a commit that includes `82369d12` |
 | S5 safety | Sandbox at least as strict, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %; rollback flag built and checked in isolation (`open --env EARENDEL_HOST=python`, tests/test_host_selection.py 4/4) |
 | S6 Medium | 5 tasks, same rule as S2; after the switch | 0 % |
 
@@ -410,6 +410,12 @@ Older plan (kept for reference):
 - **Harness pitfall: TMPDIR length.** cargo_tests with TMPDIR under the scratchpad (166 characters)
   fails `backup::tests::self_check_passes`: gpg cannot create its socket past the 104-character limit.
   Use the default TMPDIR for cargo_tests and a short, symlink-free one for the task_loop harnesses.
+
+- **Test gap closed late: no differential reached a successfully delivered job through earendel-host.**
+  http_diff's developer-job scenarios end in model failure or replay, so the learned-skills hook
+  breaking every verified delivery (2026-10-26) stayed invisible until R2's leak check scripted a full
+  verified job. `tests/rust_port/app/leak_check.py` now covers it. A verified-delivery scenario
+  belongs in http_diff too.
 
 ## Measured numbers
 
