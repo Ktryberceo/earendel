@@ -64,6 +64,8 @@ pub struct ToolState {
     pub review_concerns: Value,
     /// `_acceptance_blocks`: finishes acceptance by execution refused.
     pub acceptance_blocks: i64,
+    /// `_review_unavailable`: the source state on which the review model broke down.
+    pub review_unavailable: Option<String>,
 }
 
 /// `json.dumps(arguments, sort_keys=True, ensure_ascii=False)`.
@@ -1732,7 +1734,42 @@ impl Job {
                 ])), None));
             }
         }
-        if !self.review(h, json!(turn), summary.clone(), reconsideration).await? {
+        let passed = match self.review(h, json!(turn), summary.clone(), reconsideration).await {
+            Ok(passed) => passed,
+            Err(error) if error.is("ValueError") && dt::REVIEW_BREAKDOWNS.contains(&error.message()) => {
+                // The review model broke down (Ollama: "token repeat limit reached"), not the program,
+                // which built and passed its checks and acceptance: it is delivered with that fact
+                // written in the message (Claude inside Earendel, run 1: a program the hidden verifier
+                // passed was lost).
+                let metrics = error.metrics();
+                let metrics = if py::truthy(&metrics) { metrics } else { json!({}) };
+                let upstream = get(&metrics, "upstream_error").clone();
+                let detail = if py::truthy(&upstream) {
+                    match upstream.as_str() {
+                        Some(text) => text.to_string(),
+                        None => return Err(JobError::raise("TypeError", "can only concatenate str to str")),
+                    }
+                } else {
+                    error.message().to_string()
+                };
+                let concerns = format!(
+                    "La revisione automatica del codice non si \u{e8} completata ({}): il programma ha superato build, controlli e prove, ma nessuno ne ha riletto il codice.",
+                    text::head(&detail, 160)
+                );
+                self.tl(|t| t.review_concerns = s(&concerns));
+                self.history_push(dict(vec![
+                    ("step", json!(turn)),
+                    ("phase", s("review_unavailable")),
+                    ("reason", s(error.message())),
+                    ("detail", s(text::head(&detail, 300))),
+                ]));
+                let state = self.source_state(h)?;
+                self.tl(|t| t.review_unavailable = Some(state));
+                return self.deliver(h, turn).await;
+            }
+            Err(error) => return Err(error),
+        };
+        if !passed {
             let blocks = self.tl(|t| {
                 t.review_blocks += 1;
                 t.review_blocks
@@ -1772,11 +1809,20 @@ impl Job {
         }
         self.progress_event(h, Some("export"), true, vec![]);
         self.phase(h, "Progetto: verifico gli artefatti.").await?;
-        if self.current_review(h)?.is_null() {
+        // Delivery needs the review of exactly this source, or its recorded breakdown on exactly this source.
+        let unreviewed = || -> JR<bool> {
+            if !self.current_review(h)?.is_null() {
+                return Ok(false);
+            }
+            let unavailable = self.st().tl.review_unavailable.clone();
+            let state = self.source_state(h)?;
+            Ok(unavailable.as_deref() != Some(state.as_str()))
+        };
+        if unreviewed()? {
             return Err(JobError::value("review_source_changed"));
         }
         let payload = h.workspace.export_zip()?;
-        if self.current_review(h)?.is_null() {
+        if unreviewed()? {
             return Err(JobError::value("review_source_changed"));
         }
         self.save_memory(h, turn)?;
