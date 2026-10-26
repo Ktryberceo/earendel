@@ -173,12 +173,15 @@ def learn_after_job(job, result, history, turn, body, job_id, loop=None):
     task.add_done_callback(_LEARNING.discard)
 
 
-def yield_learning():
-    """Cancel any skill drafting still running (developer_skill_learning.after_job logs it as 'yielded'), so a
-    new request never shares the GPU with it. Returns how many were cancelled."""
+async def yield_learning(limit_s=5):
+    """Cancel any skill drafting still running (developer_skill_learning.drain logs it as 'yielded') and wait
+    until it has let go of ADMISSION, so the new request is never refused (Rust lead, 2026-10-26: a 409 came
+    from checking the lease before the cancelled drain released it). Returns how many were cancelled."""
     running = [task for task in _LEARNING if not task.done()]
     for task in running:
         task.cancel()
+    if running:
+        await asyncio.wait(running, timeout=limit_s)
     return len(running)
 
 
