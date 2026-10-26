@@ -169,6 +169,33 @@ class PromotionAndUsage(Base):
         self.assertEqual(learning.curate(), [])
 
 
+class OneModelJobAtATime(Base):
+    # Rust session, 2026-10-26: the writer runs after the job in the background; a new request must not
+    # meet it on the GPU (AGENTS.md: one model job at a time). Any new turn cancels it; the draft is skipped.
+    async def test_a_new_turn_cancels_the_writer_and_the_skip_is_logged(self):
+        import developer_runtime
+        started = asyncio.Event()
+
+        async def slow(messages):
+            started.set()
+            await asyncio.sleep(30)
+            return DRAFT
+        task = asyncio.create_task(learning.after_job('job-3', {'ok': True}, VERIFIED, REQUEST, 'rust', 'heavy',
+                                                      generate=slow))
+        developer_runtime._LEARNING.add(task)
+        await started.wait()
+        self.assertEqual(developer_runtime.yield_learning(), 1)
+        record = await task
+        self.assertEqual(record['outcome'], 'yielded')
+        self.assertFalse((self.base / 'candidates').exists())
+        self.assertEqual(json.loads((self.base / 'log.jsonl').read_text().splitlines()[-1])['outcome'], 'yielded')
+
+    def test_every_request_and_job_start_yields_first(self):
+        loop_source = (ROOT / 'scripts' / 'task_loop.py').read_text()
+        handler = loop_source[loop_source.index('async def handle_completion'):][:600]
+        self.assertIn('developer_runtime.yield_learning()', handler)
+
+
 class Hooks(unittest.TestCase):
     def test_read_skill_is_recorded_in_the_job_history(self):
         from developer_tools import ToolLoopJob
