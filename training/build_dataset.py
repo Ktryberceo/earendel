@@ -150,8 +150,16 @@ def source_hash(project):
 
 
 def task_meta(task_id):
-    path = ROOT / 'bench' / 'tasks' / task_id / 'task.json'
-    return json.loads(path.read_text()) if path.is_file() else {}
+    for folder in (ROOT / 'bench' / 'tasks', ROOT / 'training' / 'curriculum' / 'tasks'):
+        path = folder / task_id / 'task.json'
+        if path.is_file():
+            return json.loads(path.read_text())
+    return {}
+
+
+def split_of(task_id):
+    """A curriculum task's split is pre-registered in its task.json; a bench task's follows HELDOUT_RULE."""
+    return task_meta(task_id).get('split') or ('heldout' if heldout(task_id) else 'train')
 
 
 def judge(run_dir, evidence_root, demoted, known):
@@ -198,7 +206,7 @@ def judge(run_dir, evidence_root, demoted, known):
         'id': hashlib.sha256(evidence.encode()).hexdigest()[:16],
         'task': run['task'], 'domain': run.get('domain') or meta.get('domain'),
         'difficulty': run.get('difficulty') or meta.get('difficulty'), 'language': meta.get('language'),
-        'split': 'heldout' if heldout(run['task']) else 'train',
+        'split': split_of(run['task']),
         'source': {'evidence': evidence, 'git': run.get('git'), 'date': run.get('date'), 'model': model,
                    'model_digest': run.get('model_digest'), 'review_model': run.get('review_model'),
                    'minutes': run.get('minutes'), 'brief_language': run.get('brief_language')},
@@ -211,12 +219,16 @@ def judge(run_dir, evidence_root, demoted, known):
     return record, 'accepted'
 
 
-def build(evidence_root, results_path, out):
+def build(evidence_roots, results_paths, out):
+    """evidence_roots: output/bench and/or output/curriculum; results_paths: their results.jsonl
+    (audit lines). A single path is accepted for either."""
+    evidence_roots = [evidence_roots] if isinstance(evidence_roots, Path) else list(evidence_roots)
+    results_paths = [results_paths] if isinstance(results_paths, Path) else list(results_paths)
     known, schemas = tool_names()
-    demoted = audited(results_path)
+    demoted = set().union(*(audited(path) for path in results_paths))
     reasons, kept = {}, {}
-    run_dirs = sorted(path.parent for path in evidence_root.glob('*/*/transcript.json'))
-    for run_dir in run_dirs:
+    run_dirs = sorted((root, path.parent) for root in evidence_roots for path in root.glob('*/*/transcript.json'))
+    for evidence_root, run_dir in run_dirs:
         record, reason = judge(run_dir, evidence_root.parents[1], demoted, known)
         reasons[reason] = reasons.get(reason, 0) + 1
         if record:
@@ -237,10 +249,10 @@ def build(evidence_root, results_path, out):
     tasks = sorted({r['task'] for r in records})
     manifest = {
         'schema': SCHEMA_VERSION, 'built': datetime.datetime.now().isoformat(timespec='seconds'),
-        'evidence_root': str(evidence_root), 'transcripts_seen': len(run_dirs),
+        'evidence_roots': [str(root) for root in evidence_roots], 'transcripts_seen': len(run_dirs),
         'reasons': dict(sorted(reasons.items())),
         'records': {split: sum(1 for r in records if r['split'] == split) for split in ('train', 'heldout')},
-        'tasks': {task: {'split': 'heldout' if heldout(task) else 'train',
+        'tasks': {task: {'split': split_of(task),
                          'records': sum(1 for r in records if r['task'] == task)} for task in tasks},
         'models': {m: sum(1 for r in records if r['source']['model'] == m)
                    for m in sorted({r['source']['model'] for r in records})},
@@ -256,12 +268,17 @@ def build(evidence_root, results_path, out):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     primary = primary_checkout()
-    parser.add_argument('--evidence', type=Path, default=primary / 'output' / 'bench')
-    parser.add_argument('--results', type=Path, default=ROOT / 'bench' / 'results.jsonl')
+    parser.add_argument('--evidence', type=Path, action='append',
+                        help='evidence folder (repeatable); default output/bench and output/curriculum')
+    parser.add_argument('--results', type=Path, action='append',
+                        help='results.jsonl with audit lines (repeatable); default the bench\'s and the curriculum\'s')
     parser.add_argument('--out', type=Path,
                         default=primary / 'output' / 'training' / datetime.date.today().isoformat())
     args = parser.parse_args(argv)
-    manifest = build(args.evidence, args.results, args.out)
+    evidence = args.evidence or [root for root in (primary / 'output' / 'bench', primary / 'output' / 'curriculum')
+                                 if root.is_dir()]
+    results = args.results or [ROOT / 'bench' / 'results.jsonl', ROOT / 'training' / 'curriculum' / 'results.jsonl']
+    manifest = build(evidence, results, args.out)
     print(json.dumps({k: manifest[k] for k in ('transcripts_seen', 'reasons', 'records', 'approx_tokens')}))
 
 

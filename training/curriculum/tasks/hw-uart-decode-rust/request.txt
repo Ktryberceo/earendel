@@ -1,0 +1,29 @@
+I captured the TX line of a UART with a logic analyser and need a small command-line program in Rust (a single main.rs, standard library only) that decodes it as 8N1 serial data.
+
+Input on stdin: a string of '0' and '1' characters, one per sample of the line. Whitespace (spaces, tabs, newlines, \r) is ignored and does not count as a sample. Any other character: print `invalid character` to stderr, print nothing on stdout, exit with code 2. Samples are numbered from 0 in the order they appear, whitespace excluded.
+
+The line was sampled at exactly 8 samples per bit, idle level is 1, and the line is considered high before the first sample. The signal is noisy near bit edges (the first and last couple of samples of a data bit can be wrong), which is why every bit must be read at its middle, never at its edges:
+- a frame starts at a falling edge: a 0 sample whose previous sample is 1 (or sample 0, if it is a 0). Call its index s;
+- data bit b (b = 0..7, least significant bit first) is the sample at s + 8*(b+1) + 4;
+- the stop bit is the sample at s + 76 and must be 1. If it is 0, the byte is discarded and the program prints `framing error at sample N` on its own line, where N is that stop-bit sample index (s + 76);
+- after a frame, good or bad, look for the next frame from sample s + 77 onwards: first wait for the line to be 1 (back to idle), then the next 0 is the next start bit;
+- a frame cut off by the end of the input (fewer samples than needed to reach its stop bit) is ignored.
+
+Output: decoded bytes as two-digit uppercase hex separated by single spaces, on one line. A framing error ends the current line of bytes (if any), is printed on its own line, and the bytes after it start a new line. No bytes and no errors: print nothing. Exit code 0.
+
+Example 1 (line breaks only for readability), input:
+
+    1111
+    00000000 11111111 00000000 00000000 00000000 00000000 00000000 11111111 00000000 11111111
+    11
+    00000000 11111111 11111111 11111111 11111111 00000000 00000000 00000000 00000000 11111111
+    111
+
+prints `41 0F`.
+
+Example 2: two idle samples, then a frame for 0x55 whose stop bit is 0, four idle samples, then a good frame for 0xA0, prints
+
+    framing error at sample 78
+    A0
+
+Please include unit tests (#[cfg(test)] in main.rs) for the bit order, the framing error and the resynchronisation after it.

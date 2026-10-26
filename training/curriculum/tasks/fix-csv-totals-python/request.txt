@@ -1,0 +1,18 @@
+Il programma Python da riga di comando che mi hai fatto la settimana scorsa, totali.py (lo lancio con `python totali.py movimenti.csv`), funzionava sul file di prova ma sull'export vero della banca no. Ho visto due problemi:
+
+1. Gli importi sopra i mille arrivano con il separatore delle migliaia, tipo `1.234,50`. Su quel file il programma si ferma e mi dice "l'intestazione deve contenere le colonne categoria e importo", che non c'entra niente perché le colonne ci sono.
+2. Alcune descrizioni sono tra virgolette e contengono un punto e virgola, per esempio `"Cena; ristorante Da Mario"`. In quei casi le colonne si spostano: o si ferma con lo stesso messaggio, o mi ritrovo categorie strane che non esistono.
+
+Correggilo senza cambiare il formato dell'uscita: una riga `categoria: totale` per categoria, in ordine alfabetico, totale con due decimali e virgola decimale e senza separatore delle migliaia (per esempio `casa: 1234,50`). Devono funzionare anche gli importi negativi dei rimborsi, tipo `-12,30` o `-1.234,50`, e un totale negativo si stampa con il meno (`auto: -40,00`). Le virgolette seguono le regole normali dei CSV: un campo tra virgolette può contenere `;` e le virgolette doppie `""` stanno per un carattere `"`. Le colonne si trovano dal nome nell'intestazione, non dalla posizione.
+
+Un esempio di file vero:
+data;descrizione;categoria;importo
+2026-03-01;"Cena; ristorante Da Mario";svago;85,00
+2026-03-02;Affitto marzo;casa;1.234,50
+2026-03-05;"Rimborso ""biglietto""";svago;-12,30
+
+deve dare:
+casa: 1234,50
+svago: 72,70
+
+Se un importo non è un numero, voglio un messaggio chiaro su stderr con il numero della riga del file (l'intestazione è la riga 1), per esempio `riga 4: importo non valido 'abc'`, e codice di uscita 1, non quel messaggio sull'intestazione. Il resto resta com'è (file con sola intestazione: nessuna riga in uscita). Aggiorna anche i test in tests/ con questi casi, perché quelli di prima non li avevano presi.

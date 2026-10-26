@@ -1,0 +1,36 @@
+I need a small k-nearest-neighbours classifier in Python, standard library only, as a command-line script called knn.py:
+
+    python knn.py train.csv test.csv k
+
+Both files are CSV with a header row. In the training file every column except the last is a numeric feature (integers or decimals, possibly negative) and the last column is the class label, a string. The test file has the same feature columns; it may also have the label column (same number of columns as the training file) or not (one column fewer).
+
+For each test row, in order:
+- compute the Euclidean distance to every training row on the raw feature values (no scaling);
+- take the k nearest training rows; when distances are equal, the row that comes first in the training file is nearer;
+- predict the label with the most votes among those k. If two or more labels tie on votes, pick, among the tied labels, the one of the single nearest neighbour.
+
+Print one predicted label per line. If the test file has labels, finish with a line `accuracy <x>`: the fraction of test rows predicted correctly, with 4 decimals. A test file with only the header prints nothing (no accuracy line) and exits 0.
+
+Example. train.csv:
+
+    x,y,label
+    0,0,red
+    1,0,red
+    5,5,blue
+    6,5,blue
+
+test.csv:
+
+    x,y,label
+    0,1,red
+    5,4,red
+
+`python knn.py train.csv test.csv 3` prints
+
+    red
+    blue
+    accuracy 0.5000
+
+Errors: if k is not an integer, is 0 or less, or is larger than the number of training rows, or a file cannot be read, write a short message to stderr and exit with code 2, printing nothing on stdout.
+
+Please add unit tests (unittest, in tests/) for the distance tie and the vote tie rules.
