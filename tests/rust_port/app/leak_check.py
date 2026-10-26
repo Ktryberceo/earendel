@@ -10,9 +10,11 @@ example, run by the host), actor turns (write main.py, python_check, run it, fin
 review v2 steps. Each job is a new chat with a new request ("... la tabellina del N"), sent
 through /api/chat/completions with login and window, as the native app sends it.
 
-After every job (and after each idle period) one CSV row: RSS and footprint of the host, open
-descriptors, threads, live child processes, entries under TMPDIR, and the job's outcome. The
-slope of RSS over the jobs after the warm-up is printed at the end.
+After every job (and after each idle period) one CSV row: physical footprint and RSS of the
+host, open descriptors, threads, live child processes, entries under TMPDIR, and the job's
+receipt state. The slopes over the jobs after the warm-up are printed at the end. Judge by the
+footprint: macOS compresses idle pages, so RSS falls during idle periods while memory that is
+still allocated stays in the footprint (2026-10-26: RSS flat, footprint +0.5 MiB per job).
 """
 import argparse
 import csv
@@ -107,6 +109,9 @@ def main():
     parser.add_argument('--idle-seconds', type=int, default=60)
     parser.add_argument('--python', default=PY312)
     parser.add_argument('--job-limit', type=int, default=300)
+    parser.add_argument('--host-env', action='append', default=[], help='KEY=VALUE added to the host environment')
+    parser.add_argument('--probe-at', default='', help='job numbers (comma separated) after which --probe runs')
+    parser.add_argument('--probe', default='leaks {pid}', help='command run on the host pid, output to probe-<job>.txt')
     args = parser.parse_args()
     scratch = Path(args.scratch).resolve()
     home, tmp = scratch / 'home', scratch / 'tmp'
@@ -129,6 +134,8 @@ def main():
         # As mac-setup.sh's RUSTLAUNCH sets them.
         'EARENDEL_PYTHON': str(python), 'EARENDEL_PYTHON_VERSION': '3.12.14',
     }
+    env.update(item.split('=', 1) for item in args.host_env)
+    probe_at = {int(n) for n in args.probe_at.split(',') if n.strip()}
     log = open(scratch / 'host.log', 'ab')
     argv = [str(python), '-B', str(HERE.parent / 'task_loop/run_python.py')] if args.host == 'python' else [args.host]
     proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=str(home),
@@ -175,6 +182,10 @@ def main():
             (scratch / 'answers').mkdir(exist_ok=True)
             (scratch / 'answers' / f'{job:03d}.txt').write_text(final)
             record('job', job, round(time.monotonic() - t0, 1), ok)
+            if job in probe_at:
+                command = args.probe.format(pid=proc.pid)
+                with open(scratch / f'probe-{job:03d}.txt', 'w') as handle:
+                    subprocess.run(command, shell=True, stdout=handle, stderr=subprocess.STDOUT)
             if args.idle_every and job % args.idle_every == 0 and job < args.jobs:
                 time.sleep(args.idle_seconds)
                 record('idle', job)
@@ -198,8 +209,10 @@ def main():
     warm = jobs[min(10, len(jobs) // 5):]
     if len(warm) >= 2:
         xs = [r['job'] for r in warm]
-        for key in ('rss_kib', 'fds', 'threads', 'children', 'tmp_entries'):
-            ys = [r[key] for r in warm]
+        for key in ('footprint_kib', 'rss_kib', 'fds', 'threads', 'children', 'tmp_entries'):
+            ys = [r[key] for r in warm if r[key] != '']
+            if len(ys) != len(xs):
+                continue
             mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
             slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
             print(f'slope {key} over jobs {xs[0]}..{xs[-1]}: {slope:+.2f} per job (first {ys[0]}, last {ys[-1]})')
