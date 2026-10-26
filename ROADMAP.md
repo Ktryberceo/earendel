@@ -189,6 +189,8 @@ Switch = S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %.
 
 ## Founder decisions (newest first)
 
+- 2026-10-26: switch to Rust in about two days, once S2, S3 and S4 pass; the GPU goes to the Rust session first, before every other session's model block ("aspettiamo due giorni e acceleriamo verso la migrazione su Rust").
+
 - **2026-10-26** — Until the switch to the Rust host, three interfaces change only with a message to
   the Rust session first: (a) the developer job's result dict and transcript shape, (b) the tool names
   and JSON schemas the model sees, (c) the Ollama request bodies (options, keep_alive, think, num_ctx).
