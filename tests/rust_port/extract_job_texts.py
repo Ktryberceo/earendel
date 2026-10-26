@@ -28,6 +28,8 @@ def texts():
         out[f'review_v2_{name.lower()}.json'] = json.dumps(getattr(v2, name))
     out['brief_instruction.txt'] = brief.BRIEF_INSTRUCTION
     out['brief_schema.json'] = json.dumps(brief.BRIEF_SCHEMA)
+    out['brief_check_instruction.txt'] = brief.CHECK_INSTRUCTION
+    out['brief_check_schema.json'] = json.dumps(brief.CHECK_SCHEMA)
     for runtime, text in brief.ENVIRONMENT.items():
         out[f'brief_environment_{runtime}.txt'] = text
     out['acceptance_spec_instruction.txt'] = acc.SPEC_INSTRUCTION

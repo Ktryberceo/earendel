@@ -41,7 +41,7 @@ def texts():
     out['jobs_plan_schema.json'] = json.dumps(jobs.PLAN_SCHEMA)
     out['jobs_support_api.txt'] = support_api()
     for name in ('TOOL_INSTRUCTION', 'NO_SHELL_INSTRUCTION', 'ACCEPTANCE_NOTE', 'REAL_INPUT_REQUIRED_NOTE',
-                 'OUTPUT_CHANGED_NOTE', 'REAL_INPUT_NOTE'):
+                 'OUTPUT_CHANGED_NOTE', 'REAL_INPUT_NOTE', 'VARIANTS_NOTE', 'RUST_BUILD_NOTE', 'PREVIOUS_NOTE'):
         out[f'tools_{name.lower()}.txt'] = getattr(tools, name)
     out['tools_tools.json'] = json.dumps(tools.TOOLS)
     out['tools_no_shell_tools.json'] = json.dumps(tools.NO_SHELL_TOOLS)

@@ -1,1 +1,1 @@
-Python 3 standard library only (no numpy, pandas, requests, flask).
+Python 3 standard library only (no numpy, pandas, requests, flask; no pip). The user runs it as python3 main.py ARGS.

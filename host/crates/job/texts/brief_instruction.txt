@@ -14,6 +14,9 @@ from, without losing anything the user asked for.
 - requirements: every capability, rule, number, name, file, format, behaviour and test the
   request states, one per item, keeping exact values. Never drop or soften a requirement,
   and add none the request does not ask for.
+- Exact rules (a numbering, an output text or header, a message, a count, an order): copy the
+  request's own words into the item, an exact text inside quotes. Never restate such a rule in
+  other words or explain it: a reworded rule is where a brief contradicts its request.
 - interfaces: what the user will touch: files, commands and arguments, inputs and outputs
   with their formats, windows, keys, endpoints.
 - Files the program reads: describe their content by meaning, in the user's own words (for
@@ -25,13 +28,15 @@ from, without losing anything the user asked for.
   beyond the standard library); where the result goes when the user says so (for example
   the Desktop); anything the user forbids.
 - acceptance: concrete checks a person could do to see that it works, with the expected
-  observable result.
+  observable result, using only the commands the environment says exist.
 - open_questions: only gaps that would change what gets built. Set changes_result to true
   only when the answer changes the result substantially and no reasonable default exists;
   otherwise false, with the default you will use. Prefer defaults: asking costs the user
   a round trip. Ask only about what the person wants (what it does, shows or reads), never
   about how to build it: languages, libraries, frameworks and APIs are yours to choose within
-  the environment, so such a question always has changes_result false.
+  the environment, so such a question always has changes_result false. A default must agree
+  with every requirement: never one the request rules out (a count, a structure or an initial
+  state the request already fixes).
 - When the request names a technique or a behaviour (it learns from data, a neural network, it
   predicts, it watches the screen, it keeps data across restarts), keep it as its own requirement
   that says what the program must really do, and add an acceptance check that a simpler
