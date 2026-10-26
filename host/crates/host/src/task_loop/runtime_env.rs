@@ -43,6 +43,9 @@ mod rea_env;
 
 /// The table id of `rea_job.run_owned`.
 const REA_RUNNER: u64 = 8;
+/// The references below this one are the fixed objects (loop, ACTIVE, modules); the others
+/// belong to turns and are dropped once nothing can hold them ([`Busy`]).
+const FIRST_ID: u64 = 10;
 
 // ---------------------------------------------------------------------------------------------
 // Objects
@@ -156,10 +159,26 @@ pub struct Inner {
     pub migrate: Option<PathBuf>,
     /// The loopback Ollama port the job's model calls use (`OLLAMA_URL`).
     pub port: u16,
+    /// Runtime coroutines (and finish callbacks) running now; see [`Busy`].
+    busy: Mutex<usize>,
 }
 
 #[derive(Clone)]
 pub struct NativeEnv(pub Arc<Inner>);
+
+/// One running user of the table's references ([`NativeEnv::busy`]); the last one to end sweeps.
+pub struct Busy(NativeEnv);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut count = lock(&self.0 .0.busy);
+        *count -= 1;
+        if *count == 0 {
+            // Under the count's lock: a coroutine starting now waits before making references.
+            self.0.sweep();
+        }
+    }
+}
 
 fn reference(kind: &str, id: u64) -> Value {
     json!({pyobj::PY: "object", "type": kind, "ref": id})
@@ -230,12 +249,44 @@ impl NativeEnv {
         let port = earendel_job::job_runner::Endpoint::parse(&crate::chat_agent::ollama_url()).map(|e| e.port).unwrap_or(11434);
         // Test isolation: never the live Ollama (port 1 refuses every connection).
         let port = if crate::resident_model::io::refuse_live_ollama(port) { 1 } else { port };
-        let mut table = Table { next: 10, ..Table::default() };
+        let mut table = Table { next: FIRST_ID, ..Table::default() };
         for (id, obj) in [(1, Obj::Loop), (2, Obj::Active), (3, Obj::Verification), (4, Obj::Lock), (5, Obj::Module("DeveloperJob")),
                           (6, Obj::Module("LiveView")), (7, Obj::Module("run_owned")), (REA_RUNNER, Obj::Module("rea_run_owned"))] {
             table.objects.insert(id, Arc::new(obj));
         }
-        NativeEnv(Arc::new(Inner { host, handle, table: Mutex::new(table), sessions, resources, config, migrate, port }))
+        NativeEnv(Arc::new(Inner { host, handle, table: Mutex::new(table), sessions, resources, config, migrate, port, busy: Mutex::new(0) }))
+    }
+
+    /// How many objects the table holds (tests: it must not grow with finished turns).
+    pub fn object_count(&self) -> usize {
+        self.table().objects.len()
+    }
+
+    /// Held while runtime code may use references: taken before a coroutine makes its first one.
+    pub fn busy(&self) -> Busy {
+        *lock(&self.0.busy) += 1;
+        Busy(self.clone())
+    }
+
+    /// Python frees a turn's objects when nothing refers to them any more; the table holds them by
+    /// `Arc`, so it drops them itself, at the one point where no reference can be held: no runtime
+    /// coroutine runs (the caller holds the busy count at 0) and no turn is active. Ids are never
+    /// reused, so a stale reference fails as an AttributeError instead of reaching another object.
+    fn sweep(&self) {
+        if !self.0.host.active_values().is_empty() {
+            return;
+        }
+        let dropped: Vec<Arc<Obj>> = {
+            let mut t = self.table();
+            if !t.on_done.is_empty() {
+                return;
+            }
+            t.by_ptr.clear();
+            let ids: Vec<u64> = t.objects.keys().copied().filter(|id| *id >= FIRST_ID).collect();
+            ids.iter().filter_map(|id| t.objects.remove(id)).collect()
+        };
+        // Outside the table lock: dropping a job or workspace may take time.
+        drop(dropped);
     }
 
     fn table(&self) -> std::sync::MutexGuard<'_, Table> {
@@ -394,7 +445,9 @@ impl NativeEnv {
     /// `asyncio.create_task(body)`: a thread with its own task; done callbacks run after it.
     pub fn spawn(&self, task: Arc<Task>, body: impl FnOnce(&Rt) -> R<()> + Send + 'static) {
         let env = self.clone();
+        let busy = self.busy();
         let _ = std::thread::Builder::new().name("earendel-runtime".into()).spawn(move || {
+            let _busy = busy;
             set_current(Some(task.clone()));
             let outcome = {
                 let rt = Rt::new(&env);
@@ -1131,7 +1184,11 @@ impl Env for NativeEnv {
         if t.is_finished() {
             drop(table);
             let env = self.clone();
-            std::thread::spawn(move || env.finish_owned(&t, args));
+            let busy = self.busy();
+            std::thread::spawn(move || {
+                let _busy = busy;
+                env.finish_owned(&t, args)
+            });
         } else {
             table.on_done.entry(id).or_default().push(args);
         }
@@ -1310,7 +1367,8 @@ impl NativeRuntime {
     }
 
     /// Run one coroutine of the runtime on its own thread; the loop awaits its end.
-    async fn coroutine<T: Send + 'static>(env: NativeEnv, task: Arc<Task>, body: impl FnOnce(&Rt) -> R<T> + Send + 'static) -> R<T> {
+    /// `busy` was taken before the references the body receives were made.
+    async fn coroutine<T: Send + 'static>(env: NativeEnv, busy: Busy, task: Arc<Task>, body: impl FnOnce(&Rt) -> R<T> + Send + 'static) -> R<T> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let e2 = env.clone();
         let _ = std::thread::Builder::new().name("earendel-runtime".into()).spawn(move || {
@@ -1321,6 +1379,7 @@ impl NativeRuntime {
             };
             task.finish(matches!(outcome, Err(RtErr::Cancelled)));
             set_current(None);
+            drop(busy);
             let _ = tx.send(outcome);
         });
         rx.await.unwrap_or_else(|_| Err(RtErr::raise("RuntimeError", "runtime coroutine lost")))
@@ -1339,8 +1398,9 @@ impl DeveloperRuntime for NativeRuntime {
     fn pending_clarification<'a>(&'a self, host: &'a Arc<Host>, body: &'a Value, headers: &'a Headers) -> LocalFuture<'a, super::Res<Option<Value>>> {
         Box::pin(async move {
             let Some(env) = self.env(host) else { return super::services::pending_clarification(host, body, headers).await };
+            let busy = env.busy();
             let (lp, body, headers) = (env.loop_ref(), body.clone(), Value::Object(headers.clone()));
-            let found = Self::coroutine(env, Task::new(), move |rt| rt.pending_clarification(&lp, &body, &headers)).await.map_err(fail_rt)?;
+            let found = Self::coroutine(env, busy, Task::new(), move |rt| rt.pending_clarification(&lp, &body, &headers)).await.map_err(fail_rt)?;
             Ok(if found.is_null() { None } else { Some(found) })
         })
     }
@@ -1349,9 +1409,10 @@ impl DeveloperRuntime for NativeRuntime {
         -> LocalFuture<'a, super::Res<bool>> {
         Box::pin(async move {
             let Some(env) = self.env(host) else { return Err(Fail::new("RuntimeError", "no event loop")) };
+            let busy = env.busy();
             let (lp, w, t) = (env.loop_ref(), env.writer_ref(writer), env.trace_ref(trace));
             let (body, headers) = (body.clone(), Value::Object(headers.clone()));
-            match Self::coroutine(env, Task::new(), move |rt| rt.dispatch(&lp, &w, &body, &headers, &t)).await {
+            match Self::coroutine(env, busy, Task::new(), move |rt| rt.dispatch(&lp, &w, &body, &headers, &t)).await {
                 Ok(handled) => Ok(handled),
                 // The request's task was cancelled (Stop during admission): nothing is answered.
                 Err(RtErr::Cancelled) => Ok(true),
@@ -1363,8 +1424,9 @@ impl DeveloperRuntime for NativeRuntime {
     fn stop_owned<'a>(&'a self, host: &'a Arc<Host>, turn: &'a TurnRef) -> LocalFuture<'a, super::Res<bool>> {
         Box::pin(async move {
             let Some(env) = self.env(host) else { return Ok(false) };
+            let busy = env.busy();
             let t = env.turn_ref(turn);
-            Self::coroutine(env, Task::new(), move |rt| rt.stop_owned(&t)).await.map_err(fail_rt)
+            Self::coroutine(env, busy, Task::new(), move |rt| rt.stop_owned(&t)).await.map_err(fail_rt)
         })
     }
 
