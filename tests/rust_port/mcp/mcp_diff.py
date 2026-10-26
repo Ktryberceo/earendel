@@ -316,22 +316,31 @@ def sessions():
     s['default_root'] = ([('send', start(1, 'ok home', 'python', 'Home')), ('poll', 0, done)],
                          {'EARENDEL_MCP_MODEL': '', 'NO_PROJECTS_DIR': '1'})
     ping = rpc(99, 'ping')
-    fatal = {
-        'fatal_params_list': rpc(1, 'tools/call', [1]),
-        'fatal_params_string': rpc(1, 'tools/call', 'start_build'),
-        'fatal_arguments_list': call(1, 'start_build', [1], raw_arguments=True),
-        'fatal_status_arguments_string': call(1, 'build_status', 'x', raw_arguments=True),
-        'fatal_build_id_list': call(1, 'build_status', {'build_id': [1]}),
-        'fatal_build_id_dict': call(1, 'build_status', {'build_id': {}}),
-        'fatal_name_int': start(1, 'ok', 'python', 5),
-        'fatal_name_true': start(1, 'ok', 'python', True),
-        'fatal_huge_int': '{"id": 1, "method": "ping", "params": ' + '9' * 5000 + '}',
-        'fatal_deep_nesting': '{"id": 1, "method": "ping", "params": ' + '[' * 20000 + ']' * 20000 + '}',
-        'fatal_invalid_utf8': b'{"id": 1, "method": "\xff\xfe"}',
-        'fatal_lone_surrogate_echo': '{"id": 1, "method": "a\\udc80"}',
-        'fatal_lone_surrogate_id': '{"id": "\\ud800", "method": "ping"}',
+    malformed = {
+        'malformed_params_list': rpc(1, 'tools/call', [1]),
+        'malformed_params_string': rpc(1, 'tools/call', 'start_build'),
+        'malformed_arguments_list': call(1, 'start_build', [1], raw_arguments=True),
+        'malformed_status_arguments_string': call(1, 'build_status', 'x', raw_arguments=True),
+        'malformed_build_id_list': call(1, 'build_status', {'build_id': [1]}),
+        'malformed_build_id_dict': call(1, 'build_status', {'build_id': {}}),
+        'malformed_name_int': start(1, 'ok', 'python', 5),
+        'malformed_name_true': start(1, 'ok', 'python', True),
+        'malformed_huge_int': '{"id": 1, "method": "ping", "params": ' + '9' * 5000 + '}',
+        'malformed_deep_nesting': '{"id": 1, "method": "ping", "params": ' + '[' * 20000 + ']' * 20000 + '}',
+        'malformed_invalid_utf8': b'{"id": 1, "method": "\xff\xfe"}',
+        'malformed_lone_surrogate_echo': '{"id": 1, "method": "a\\udc80"}',
+        'malformed_lone_surrogate_id': '{"id": "\\ud800", "method": "ping"}',
+        'malformed_name_int_tool': rpc(1, 'tools/call', {'name': 7}),
+        'malformed_name_true_tool': rpc(1, 'tools/call', {'name': True}),
+        'malformed_arguments_null': call(1, 'start_build', None, raw_arguments=True),
+        'malformed_request_null': call(1, 'start_build', {'request': None, 'language': 'python'}),
+        'malformed_status_missing_id': call(1, 'build_status', {}),
+        'malformed_deep_array_top': '[' * 20000 + ']' * 20000,
+        'malformed_unknown_tool_surrogate': rpc(1, 'tools/call', {'name': 'a\udc80'}),
+        'malformed_bool_id': '{"jsonrpc": "2.0", "id": true, "method": "ping"}',
+        'malformed_float_id': '{"jsonrpc": "2.0", "id": 1.0, "method": "ping"}',
     }
-    for name, line in fatal.items():
+    for name, line in malformed.items():
         s[name] = ([('send', rpc(0, 'ping')), ('send', line), ('send', ping)], {})
     return s
 
@@ -385,7 +394,7 @@ def main(argv=None):
         report.append(f'{name}: {len(pl)} lines, {len(pf)} folders, exit {pc}, {len(diff)} differences')
         for line in diff:
             report.append(line)
-        if name.startswith('fatal_'):
+        if pe.strip() or re_.strip():
             report.append(f'  stderr python: {pe.decode(errors="replace").strip().splitlines()[-1:]}')
             report.append(f'  stderr rust:   {re_.decode(errors="replace").strip().splitlines()[-1:]}')
         (scratch / 'diff' / name / 'python.txt').write_text('\n'.join(pl) + '\n', errors='surrogateescape')

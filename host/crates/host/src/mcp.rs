@@ -1,7 +1,9 @@
 //! Port of `scripts/earendel_mcp.py`: Earendel as an MCP tool, "build a verified program", for
 //! agents such as Hermes Agent, inside the signed host binary (`earendel-host mcp`).
 //!
-//!     earendel-host mcp        # MCP over stdio (newline-delimited JSON-RPC 2.0)
+//! ```text
+//! earendel-host mcp        # MCP over stdio (newline-delimited JSON-RPC 2.0)
+//! ```
 //!
 //! Two tools, because a verified build takes tens of minutes and MCP clients time out tool calls:
 //! `start_build` starts the same developer job the app and Arc Bench run (brief, tool loop,
@@ -14,11 +16,11 @@
 //! No network beyond the local Ollama the job already uses; no tool accepts a path from the caller.
 //!
 //! Parity with the Python server: the same bytes on stdout for the same input lines (Python's
-//! `json.loads`/`json.dumps(ensure_ascii=False)` through `pyobj::loads_units` and
-//! `jobs_py::dumps_utf8`, `str()`/`repr()` of the caller's values, the same key order), the same
-//! folder names and the same one-build rule. Where the Python handler raises an uncaught
-//! exception (for example `params` given as a list), the Python process ends with a traceback and
-//! status 1; this one ends the same way ([`Fatal`]).
+//! `json.loads` through `pyobj::loads_units`, `json.dumps` with `ensure_ascii` through `jobs_py`,
+//! `str()`/`repr()` of the caller's values, the same key order), the same folder names and the
+//! same one-build rule. Malformed lines get JSON-RPC errors (-32700, -32600, -32602, -32601) and
+//! any other failure in a handler -32603 `internal error: <type>`; the server stays up. Only a
+//! failing stdin read or stdout write ends it ([`Fatal`], status 1).
 //!
 //! The job runs in-process ([`JobRunner`]: `earendel_job::job_runner::run`, the Rust developer
 //! job). Differential runs replace it with [`CommandRunner`] (`EARENDEL_MCP_RUNNER`, honoured only
@@ -76,7 +78,7 @@ impl Fatal {
 /// What `_call` turns into a tool error (ValueError, RuntimeError) or lets through.
 #[derive(Debug)]
 enum CallErr {
-    Tool(String),
+    Tool(Value),
     Fatal(Fatal),
 }
 
@@ -352,16 +354,16 @@ impl Builds {
             None => None,
         };
         let Some(request_text) = request_text else {
-            return Err(CallErr::Tool(format!("request must be non-empty text of at most {MAX_REQUEST} characters")));
+            return Err(CallErr::Tool(json!(format!("request must be non-empty text of at most {MAX_REQUEST} characters"))));
         };
         let language = match language.as_str().filter(|l| LANGUAGES.contains(l)) {
             Some(l) => l.to_string(),
-            None => return Err(CallErr::Tool(format!("language must be one of {}", LANGUAGES.join(", ")))),
+            None => return Err(CallErr::Tool(json!(format!("language must be one of {}", LANGUAGES.join(", "))))),
         };
         let (build_id, project) = {
             let mut builds = self.lock();
             if builds.values().any(|b| b.state == "running") {
-                return Err(CallErr::Tool("another build is running; one model job at a time on this Mac".into()));
+                return Err(CallErr::Tool(json!("another build is running; one model job at a time on this Mac")));
             }
             let build_id: String = rio::uuid4_hex().chars().take(12).collect();
             let source = if py::truthy(name) { name } else { request };
@@ -403,7 +405,7 @@ impl Builds {
             None => None,
         };
         let Some(build) = build else {
-            return Err(CallErr::Tool(format!("unknown build_id: {}", repr_str(&head(&str_units(build_id), 40)))));
+            return Err(CallErr::Tool(json!(format!("unknown build_id: {}", repr_str(&head(&str_units(build_id), 40))))));
         };
         let mut report = Map::new();
         report.insert("state".into(), json!(build.state));
@@ -487,11 +489,26 @@ impl Server {
         Server { builds }
     }
 
-    pub fn handle(&self, message: &Value) -> Result<Option<Value>, Fatal> {
+    /// `handle(message)`: never raises; a malformed request gets a JSON-RPC error and the server
+    /// stays up (any other exception: -32603 with its type name).
+    pub fn handle(&self, message: &Value) -> Option<Value> {
+        match self.handle_inner(message) {
+            Ok(response) => response,
+            Err(fatal) => {
+                let ident = dict_get(message, "id").ok().filter(|v| valid_id(v)).cloned().unwrap_or(Value::Null);
+                Some(error(&ident, -32603, &format!("internal error: {}", fatal.kind)))
+            }
+        }
+    }
+
+    fn handle_inner(&self, message: &Value) -> Result<Option<Value>, Fatal> {
         let method = dict_get(message, "method")?;
         let ident = dict_get(message, "id")?;
         if ident.is_null() {
             return Ok(None);
+        }
+        if !valid_id(ident) {
+            return Ok(Some(error(&Value::Null, -32600, "id must be a string or an integer")));
         }
         let response = match method.as_str() {
             Some("initialize") => result(ident, json!({"protocolVersion": PROTOCOL, "capabilities": {"tools": {}}, "serverInfo": {"name": "earendel", "version": "0.1"}})),
@@ -499,17 +516,20 @@ impl Server {
             Some("tools/list") => result(ident, json!({"tools": tools()})),
             Some("tools/call") => {
                 let params = dict_get(message, "params")?;
-                let params = if py::truthy(params) { params.clone() } else { json!({}) };
-                let name = dict_get(&params, "name")?.clone();
-                let arguments = dict_get(&params, "arguments")?;
-                let arguments = if py::truthy(arguments) { arguments.clone() } else { json!({}) };
-                result(ident, self.call(&name, &arguments)?)
+                let shaped = as_dict(params).and_then(|map| {
+                    let name = map.get("name").filter(|n| pyobj::py_str(n).is_some())?;
+                    match map.get("arguments") {
+                        None => Some((name, json!({}))),
+                        Some(arguments) if as_dict(arguments).is_some() => Some((name, arguments.clone())),
+                        Some(_) => None,
+                    }
+                });
+                match shaped {
+                    Some((name, arguments)) => result(ident, self.call(name, &arguments)?),
+                    None => error(ident, -32602, r#"params must be {"name": string, "arguments": object}"#),
+                }
             }
-            _ => {
-                let mut text = text_units("unknown method: ");
-                text.extend(str_units(method));
-                json!({"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": units_value(text)}})
-            }
+            _ => error(ident, -32601, "unknown method"),
         };
         Ok(Some(response))
     }
@@ -517,6 +537,10 @@ impl Server {
     fn call(&self, name: &Value, args: &Value) -> Result<Value, Fatal> {
         let outcome: Result<Value, CallErr> = (|| match name.as_str() {
             Some("start_build") => {
+                let strings = ["request", "language", "name"].iter().all(|key| as_dict(args).and_then(|m| m.get(*key)).is_none_or(|v| pyobj::py_str(v).is_some()));
+                if !strings {
+                    return Err(CallErr::Tool(json!("request, language and name must be strings")));
+                }
                 let request = dict_get(args, "request")?;
                 let language = dict_get(args, "language")?;
                 let given = dict_get(args, "name")?;
@@ -525,15 +549,22 @@ impl Server {
                 let build_id = self.builds.start(request, language, given)?;
                 Ok(json!({"build_id": build_id, "state": "running", "next": "call build_status with this build_id every few minutes"}))
             }
-            Some("build_status") => self.builds.status(dict_get(args, "build_id")?),
+            Some("build_status") => {
+                let build_id = dict_get(args, "build_id")?;
+                if pyobj::py_str(build_id).is_none() {
+                    return Err(CallErr::Tool(json!("build_id must be a string")));
+                }
+                self.builds.status(build_id)
+            }
             _ => {
                 let mut text = text_units("unknown tool: ");
                 text.extend(str_units(name));
-                Err(CallErr::Tool(pyobj::lossy(&text)))
+                Err(CallErr::Tool(units_value(text)))
             }
         })();
         match outcome {
             Ok(payload) => {
+                // json.dumps(payload, ensure_ascii=False): the payload holds only host-made text.
                 let text = py::dumps_utf8(&payload).map_err(|e| Fatal::new(&e.type_name(), e.message()))?;
                 Ok(json!({"content": [{"type": "text", "text": text}], "structuredContent": payload, "isError": false}))
             }
@@ -542,7 +573,7 @@ impl Server {
         }
     }
 
-    /// `serve(reader, writer)`: one JSON-RPC message per line.
+    /// `serve(reader, writer)`: lines in as bytes, one ASCII-escaped JSON line out per request.
     pub fn serve(&self, reader: &mut dyn BufRead, writer: &mut dyn Write) -> Result<(), Fatal> {
         let mut raw = Vec::new();
         loop {
@@ -552,18 +583,19 @@ impl Server {
                 Ok(_) => {}
                 Err(e) => return Err(Fatal::new("OSError", e.to_string())),
             }
-            let line = std::str::from_utf8(&raw).map_err(|e| Fatal::new("UnicodeDecodeError", format!("'utf-8' codec can't decode bytes: {e}")))?;
-            if pycompat::text::strip(line).is_empty() {
-                continue;
-            }
-            let response = match pyobj::loads_units(&text_units(line), &pyobj::Loads::default()) {
-                Err(e) if e.kind == "JSONDecodeError" => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}})),
-                Err(e) => return Err(Fatal::new(e.kind, e.msg)),
-                Ok(message) if as_dict(&message).is_some() => self.handle(&message)?,
-                Ok(_) => None,
+            let parse_error = || Some(error(&Value::Null, -32700, "parse error"));
+            let response = match std::str::from_utf8(&raw) {
+                Err(_) => parse_error(),
+                Ok(line) if pycompat::text::strip(line).is_empty() => continue,
+                // bad JSON, too deep (RecursionError), too many digits (ValueError)
+                Ok(line) => match pyobj::loads_units(&text_units(line), &pyobj::Loads::default()) {
+                    Err(_) => parse_error(),
+                    Ok(message) if as_dict(&message).is_some() => self.handle(&message),
+                    Ok(_) => Some(error(&Value::Null, -32600, "request must be a JSON object")),
+                },
             };
             if let Some(response) = response {
-                let text = py::dumps_utf8(&response).map_err(|e| Fatal::new(&e.type_name(), e.message()))?;
+                let text = py::dumps_default(&response).map_err(|e| Fatal::new(&e.type_name(), e.message()))?;
                 let written = writer.write_all(text.as_bytes()).and_then(|_| writer.write_all(b"\n")).and_then(|_| writer.flush());
                 if let Err(e) = written {
                     return Err(Fatal::new("BrokenPipeError", e.to_string()));
@@ -571,6 +603,15 @@ impl Server {
             }
         }
     }
+}
+
+/// `isinstance(ident, (str, int)) and not isinstance(ident, bool)`.
+fn valid_id(ident: &Value) -> bool {
+    pyobj::py_str(ident).is_some() || pyobj::is_int(ident)
+}
+
+fn error(ident: &Value, code: i64, text: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": text}})
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -898,15 +939,21 @@ mod tests {
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines[0], r#"{"jsonrpc": "2.0", "id": 1, "result": {}}"#);
         assert_eq!(lines[1], r#"{"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}"#);
-        assert_eq!(lines[2], r#"{"jsonrpc": "2.0", "id": 3, "error": {"code": -32601, "message": "unknown method: resources/list"}}"#);
+        assert_eq!(lines[2], r#"{"jsonrpc": "2.0", "id": 3, "error": {"code": -32601, "message": "unknown method"}}"#);
         assert!(lines[3].contains(r#""isError": true"#));
         assert!(lines[4].contains(r#"unknown build_id: 'nope'"#));
         assert!(lines[5].contains("unknown tool: rm_rf"));
         assert_eq!(lines.len(), 6);
         assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
-        let (out, done) = line(&server, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":[1]}\n{\"id\":2,\"method\":\"ping\"}\n");
-        assert_eq!(out, "");
-        assert_eq!(done.unwrap_err().kind, "AttributeError");
+        let (out, done) = line(&server, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":[1]}\n\u{ff}\n[1]\n{\"id\":true,\"method\":\"ping\"}\n{\"id\":\"\\ud800\",\"method\":\"x\"}\n{\"id\":2,\"method\":\"ping\"}\n");
+        done.unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[0], r#"{"jsonrpc": "2.0", "id": 1, "error": {"code": -32602, "message": "params must be {\"name\": string, \"arguments\": object}"}}"#);
+        assert_eq!(lines[1], r#"{"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}"#);
+        assert_eq!(lines[2], r#"{"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "request must be a JSON object"}}"#);
+        assert_eq!(lines[3], r#"{"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "id must be a string or an integer"}}"#);
+        assert_eq!(lines[4], r#"{"jsonrpc": "2.0", "id": "\ud800", "error": {"code": -32601, "message": "unknown method"}}"#);
+        assert_eq!(lines[5], r#"{"jsonrpc": "2.0", "id": 2, "result": {}}"#);
         std::fs::remove_dir_all(root).unwrap();
     }
 
