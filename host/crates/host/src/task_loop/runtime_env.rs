@@ -14,8 +14,9 @@
 //! observer, the live sink) hop to a fresh thread, because a runtime thread must not block on
 //! another runtime.
 //!
-//! Not native yet: the REA lane (`rea_job.run_owned` has its own host trait): an analysis
-//! request is refused with RuntimeError at admission, before any effect.
+//! The REA lane (imported-project analyses) is native too: `rea_env` binds the Rust
+//! `rea_job.run_owned` and `ReaJob` to this env, the sessions controller's project Workspace and
+//! the Rust `ReaAdapter`.
 
 use super::recall::{declare_message, Declare};
 use super::services::{DeveloperRuntime, Writer};
@@ -36,6 +37,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+#[path = "rea_env.rs"]
+mod rea_env;
+
+/// The table id of `rea_job.run_owned`.
+const REA_RUNNER: u64 = 8;
 
 // ---------------------------------------------------------------------------------------------
 // Objects
@@ -81,6 +88,10 @@ enum Obj {
     Job(Arc<NativeJob>),
     Workspace(Arc<NativeWs>),
     Live(Arc<Live>),
+    /// The turn's REA job (`developer_job` of an analysis).
+    Rea(Arc<rea_env::NativeRea>),
+    /// The imported project's Workspace of an analysis.
+    ReaWorkspace(Arc<rea_env::ReaWorkspace>),
     /// `obj.method` as a value (`job.add_inputs`, `view.sink`, ...).
     Bound(u64, &'static str),
     Closure(String, Map<String, Value>),
@@ -103,6 +114,8 @@ fn type_name(o: &Obj) -> &'static str {
         Obj::Job(_) => "Job",
         Obj::Workspace(_) => "Workspace",
         Obj::Live(_) => "LiveView",
+        Obj::Rea(_) => "ReaJob",
+        Obj::ReaWorkspace(_) => "Workspace",
         Obj::Bound(..) => "method",
         Obj::Closure(..) => "function",
         Obj::Dict(_) => "dict",
@@ -219,7 +232,7 @@ impl NativeEnv {
         let port = if crate::resident_model::io::refuse_live_ollama(port) { 1 } else { port };
         let mut table = Table { next: 10, ..Table::default() };
         for (id, obj) in [(1, Obj::Loop), (2, Obj::Active), (3, Obj::Verification), (4, Obj::Lock), (5, Obj::Module("DeveloperJob")),
-                          (6, Obj::Module("LiveView")), (7, Obj::Module("run_owned"))] {
+                          (6, Obj::Module("LiveView")), (7, Obj::Module("run_owned")), (REA_RUNNER, Obj::Module("rea_run_owned"))] {
             table.objects.insert(id, Arc::new(obj));
         }
         NativeEnv(Arc::new(Inner { host, handle, table: Mutex::new(table), sessions, resources, config, migrate, port }))
@@ -708,6 +721,9 @@ fn static_name(name: &str) -> &'static str {
         "export_source_zip" => "export_source_zip",
         "sink" => "sink",
         "flush" => "flush",
+        "close" => "close",
+        "remaining" => "remaining",
+        "explanation_metadata" => "explanation_metadata",
         _ => "unknown",
     }
 }
@@ -900,6 +916,8 @@ impl Env for NativeEnv {
                 let rt = Rt::new(self);
                 rt.run_owned(&arg(0), &arg(1), &arg(2), &arg(3), &arg(4), &arg(5)).map(|_| Value::Null)
             }
+            (Obj::Module("rea_run_owned"), None) => rea_env::run_owned(self, &args, &kwargs),
+            (Obj::Rea(rea), Some(m)) => rea_env::call_job(self, rea, m),
             (o, m) => Err(attribute_error(type_name(o), m.unwrap_or("__call__"))),
         }
     }
@@ -999,6 +1017,7 @@ impl Env for NativeEnv {
             },
             Obj::Trace(_) => None,
             Obj::Job(job) => self.job_attr(job, id, name),
+            Obj::Rea(rea) => rea_env::job_attr(self, rea, id, name),
             Obj::Workspace(_) => match name {
                 "export_source_zip" => Some(self.put(Obj::Bound(id, "export_source_zip"))),
                 _ => None,
@@ -1031,6 +1050,7 @@ impl Env for NativeEnv {
                 }
                 Ok(())
             }
+            Obj::Rea(rea) => rea_env::set_job_attr(rea, name, value),
             Obj::Trace(tr) if name == "skill" => {
                 tr.set_skill(earendel_job::jobs_py::get(&value, "skill_id"), earendel_job::jobs_py::get(&value, "skill_version"));
                 Ok(())
@@ -1084,8 +1104,8 @@ impl Env for NativeEnv {
         let task = Task::new();
         let reference = self.task_ref(&task);
         let function = function.clone();
-        if !matches!(self.obj(&function).as_deref(), Some(Obj::Bound(..) | Obj::Closure(..) | Obj::Module("run_owned"))) {
-            return Err(RtErr::raise("RuntimeError", "this coroutine is not available in the Rust host (REA lane)"));
+        if !matches!(self.obj(&function).as_deref(), Some(Obj::Bound(..) | Obj::Closure(..) | Obj::Module("run_owned" | "rea_run_owned"))) {
+            return Err(RtErr::raise("TypeError", "a coroutine was expected"));
         }
         self.spawn(task, move |rt| rt.env.call(&function, None, args, kwargs, Mode::Await, None).map(|_| ()));
         Ok(reference)
@@ -1211,12 +1231,14 @@ impl Env for NativeEnv {
         Ok(self.0.sessions.migration_binding(user, slug).map_err(rt_sess)?.unwrap_or(Value::Null))
     }
 
-    fn sessions_project(&self, _user: &Value, _slug: &Value) -> R<Value> {
-        Err(RtErr::raise("RuntimeError", "imported-project analyses (REA) are not available in the Rust host yet"))
+    /// `await asyncio.to_thread(controller._project, user_id, slug)`.
+    fn sessions_project(&self, user: &Value, slug: &Value) -> R<Value> {
+        self.checkpoint()?;
+        rea_env::project(self, user, slug)
     }
 
     fn rea_runner(&self) -> R<Value> {
-        Err(RtErr::raise("RuntimeError", "rea_job is not available in the Rust host yet"))
+        Ok(rea_env::runner())
     }
 
     fn rea_aggregate_mode(&self) -> R<Value> {

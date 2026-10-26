@@ -259,7 +259,9 @@ fn http_get_json(address: &str, path: &str, timeout: std::time::Duration) -> std
     let mut stream = std::net::TcpStream::connect_timeout(&address.parse().map_err(std::io::Error::other)?, timeout)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    write!(stream, "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")?;
+    // urllib's request head (urlopen without data or headers).
+    let head = format!("GET {path} HTTP/1.1\r\nAccept-Encoding: identity\r\nHost: {address}\r\nUser-Agent: {}\r\nConnection: close\r\n\r\n", crate::ollama::URLLIB_AGENT);
+    stream.write_all(head.as_bytes())?;
     let mut raw = Vec::new();
     stream.take(1024 * 1024 + 65536).read_to_end(&mut raw)?;
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| std::io::Error::other("head"))?;
@@ -2272,6 +2274,31 @@ mod tests {
         assert_eq!(model_identity_at(&serve_once(body), &s("other")), missing);
         assert_eq!(model_identity_at(&serve_once("{\"models\":[{\"name\":\"m\",\"digest\":\"ABC\"}]}"), &s("m")), missing);
         assert_eq!(model_identity_at("127.0.0.1:9", &s("m")), missing);
+    }
+
+    /// `urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=3)` sends urllib's
+    /// head (the scenario differential tests/rust_port/rea/scenario_diff.py compares it).
+    #[test]
+    fn model_identity_sends_the_urllib_request() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let seen = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                head.push(byte[0]);
+            }
+            let body = format!("{{\"models\":[{{\"name\":\"m\",\"digest\":\"{}\"}}]}}", "a".repeat(64));
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            String::from_utf8(head).unwrap()
+        });
+        assert!(model_identity_at(&address, &s("m")).is_ok());
+        assert_eq!(
+            seen.join().unwrap(),
+            format!("GET /api/tags HTTP/1.1\r\nAccept-Encoding: identity\r\nHost: {address}\r\nUser-Agent: Python-urllib/3.12\r\nConnection: close\r\n\r\n")
+        );
     }
 
     #[test]
