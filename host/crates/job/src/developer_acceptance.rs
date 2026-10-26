@@ -106,7 +106,9 @@ pub const INTERPRETERS: [&str; 3] = ["python3", "python", "node"];
 /// usage name such as "app" or "wordfreq" (2026-10-25: the spec copied it from the request's usage line).
 pub fn program_argv(spec: &Value, args: &Value) -> Result<Vec<Value>, PyFail> {
     let mut command: Vec<Value> = pyv::iter(pyv::idx(spec, "command")?)?;
-    if command.len() == 1 && !INTERPRETERS.iter().any(|name| command[0] == *name) {
+    // Anything but an interpreter is the compiled program: "app", "./app", or the brief's "cargo run --"
+    // (there is no Cargo here; Claude inside Earendel, runs 1 and 1b).
+    if !command.is_empty() && !INTERPRETERS.iter().any(|name| command[0] == *name) {
         command = vec![json!("{program}")];
     }
     let mut command: Vec<Value> = command.into_iter().map(|part| if part == "{program}" { json!("build/app") } else { part }).collect();
@@ -379,6 +381,9 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
         let args = pyv::idx(&case, "args")?;
         let stdin = pyv::idx(&case, "stdin")?;
         let result = run_program(workspace, spec, args, stdin, cancel_event, &json!(30)).await?;
+        if pyv::get_or_null(&result, "exit_code")?.is_null() && !truthy(pyv::get_or_null(&result, "timed_out")?) {
+            continue; // the host could not run it: says nothing about the program (runs 1 and 1b)
+        }
         ran += 1;
         if normalize(&stdout_of(&result)?) != normalize(pyv::idx(&case, "stdout")?)
             || !pyv::eq(pyv::get_or_null(&result, "exit_code")?, pyv::idx(&case, "exit_code")?)
@@ -565,7 +570,9 @@ mod tests {
         assert!(validate_spec(&json!({"applicable": true, "command": ["{program}"]})).unwrap().is_object());
         assert!(validate_spec(&json!({"applicable": true, "command": ["", "x"]})).unwrap().is_null());
         assert!(validate_spec(&json!({"applicable": false, "command": ["x"]})).unwrap().is_null());
-        assert_eq!(program_argv(&json!({"command": ["{program}", "x"]}), &json!(["a"])).unwrap(), vec![json!("build/app"), json!("x"), json!("a")]);
+        // Since main 4cfa1a86 any first word that is not an interpreter becomes the lone program, so the
+        // fixed "x" after {program} is dropped, as in Python.
+        assert_eq!(program_argv(&json!({"command": ["{program}", "x"]}), &json!(["a"])).unwrap(), vec![json!("build/app"), json!("a")]);
     }
 
     #[test]
@@ -574,6 +581,9 @@ mod tests {
         assert_eq!(program_argv(&json!({"command": ["app"]}), &json!(["a", "b"])).unwrap(), vec![json!("build/app"), json!("a"), json!("b")]);
         assert_eq!(program_argv(&json!({"command": ["python3", "x.py"]}), &json!(["1"])).unwrap(), vec![json!("python3"), json!("x.py"), json!("1")]);
         assert_eq!(program_argv(&json!({"command": ["node"]}), &json!([])).unwrap(), vec![json!("node")]);
+        // Claude inside Earendel, runs 1 and 1b: the brief's `cargo run` reached the spec; there is no Cargo.
+        assert_eq!(program_argv(&json!({"command": ["cargo", "run", "--"]}), &json!(["a"])).unwrap(), vec![json!("build/app"), json!("a")]);
+        assert_eq!(program_argv(&json!({"command": ["./app"]}), &json!([])).unwrap(), vec![json!("build/app")]);
         let args: Vec<String> = ["input.csv", "--seed", "3", "count.py", "-o", "out", "2", "K.PY", "z.123456"].map(String::from).to_vec();
         assert_eq!(input_file_args(&args), vec!["input.csv".to_string()]);
     }
@@ -640,6 +650,7 @@ mod d10_tests {
         folder: PathBuf,
         answers: Value,
         programs: RefCell<usize>,
+        program_result: Value,
     }
 
     impl Workspace for Fake {
@@ -658,7 +669,7 @@ mod d10_tests {
                     return Ok(json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
                 }
                 *self.programs.borrow_mut() += 1;
-                Ok(json!({"ok": true, "exit_code": 0, "stdout": "right\n", "stderr": ""}))
+                Ok(self.program_result.clone())
             })
         }
     }
@@ -669,19 +680,27 @@ mod d10_tests {
         fn open<'a>(&'a self, root: &'a Path) -> Fut<'a, Result<Box<dyn Workspace + 'a>, PyFail>> {
             Box::pin(async move {
                 std::fs::create_dir_all(root).map_err(os_error)?;
-                Ok(Box::new(Fake { folder: root.to_path_buf(), answers: self.0.clone(), programs: RefCell::new(0) }) as Box<dyn Workspace + 'a>)
+                Ok(Box::new(Fake { folder: root.to_path_buf(), answers: self.0.clone(), programs: RefCell::new(0), program_result: right() }) as Box<dyn Workspace + 'a>)
             })
         }
     }
 
+    fn right() -> Value {
+        json!({"ok": true, "exit_code": 0, "stdout": "right\n", "stderr": ""})
+    }
+
     fn verdict(answers: Value) -> Value {
+        verdict_with(answers, right(), json!([{"args": [], "stdin": "", "stdout": "right", "exit_code": 0}]))
+    }
+
+    fn verdict_with(answers: Value, program_result: Value, examples: Value) -> Value {
         let spec = json!({
             "applicable": true,
             "command": ["{program}"],
-            "examples": [{"args": [], "stdin": "", "stdout": "right", "exit_code": 0}],
+            "examples": examples,
             "oracle": "print('hostile')",
         });
-        let program = Fake { folder: std::env::temp_dir(), answers: Value::Null, programs: RefCell::new(0) };
+        let program = Fake { folder: std::env::temp_dir(), answers: Value::Null, programs: RefCell::new(0), program_result };
         crate::bridge::block_on(check(&program, &spec, &Value::Null, &Factory(answers))).unwrap()
     }
 
@@ -700,5 +719,19 @@ mod d10_tests {
         let honest = verdict(json!({"examples": [{"stdout": "right", "exit_code": 0}], "cases": wrong}));
         assert_eq!(honest["oracle"], json!("used"), "{honest}");
         assert_eq!(honest["disagreements"].as_array().map(Vec::len), Some(1), "{honest}");
+    }
+
+    /// tests/test_developer_acceptance.py (main 4cfa1a86): an oracle case the host could not run
+    /// (no exit code, not timed out) says nothing about the program and is not counted.
+    #[test]
+    fn oracle_cases_the_host_cannot_run_never_count_against_the_program() {
+        let answers = json!({"examples": [], "cases": [{"args": ["x"], "stdin": "a", "stdout": "1", "exit_code": 0}]});
+        let skipped = verdict_with(answers.clone(), json!({"ok": false, "exit_code": null, "stdout": "", "stderr": ""}), json!([]));
+        assert_eq!(skipped["disagreements"], json!([]), "{skipped}");
+        assert_eq!(skipped["unvalidated"], json!([]), "{skipped}");
+        assert_eq!(skipped["ran"], json!(0), "{skipped}");
+        // A timed-out case still counts against the program.
+        let timed_out = verdict_with(answers, json!({"ok": false, "exit_code": null, "timed_out": true, "stdout": ""}), json!([]));
+        assert_eq!(timed_out["unvalidated"].as_array().map(Vec::len), Some(1), "{timed_out}");
     }
 }
