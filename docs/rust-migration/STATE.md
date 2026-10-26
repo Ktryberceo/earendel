@@ -234,6 +234,13 @@ In this session: the task-loop agent (task_loop + `earendel-host`), the GPU benc
 
 ## Switch at 90 % (founder decision 2026-10-26, ROADMAP "Founder decisions" on main)
 
+Founder decision 2026-10-26: Rust gets GPU priority; switch target about 2026-10-28 if S2, S3 and
+S4 pass ("aspettiamo due giorni e acceleriamo verso la migrazione su Rust"). Order after E's last run:
+S2 (15 Heavy pairs, about 30 h), then S3 (12.5–17 h), then the S4 founder flows. Main holds merges to
+developer_tools, brief, acceptance, workspace and skill_learning for the whole of S2. No Python runs can
+be reused (today's are at 43eb3289, before A's changes); the model stays resident within a pair, and
+the quiet window drops to 1 minute (`PARITY_QUIET_MIN=1`, `ab945ce8`).
+
 The switch happens when: S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %. The checklist was sent to
 the main session, which tracks it in ROADMAP.
 
