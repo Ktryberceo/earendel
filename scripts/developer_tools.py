@@ -37,7 +37,17 @@ TURN_OUTPUT_TOKENS = 8192
 # without thinking loses most of its published coding ability (2026-10-20, M1.9).
 ACTOR_THINK = True
 ACTOR_OUTPUT_TOKENS = 16384
-ACTOR_NUM_CTX = 65536
+def _context_tokens(value):
+    """EARENDEL_ACTOR_NUM_CTX (bench A/B, session C 2026-10-26: 25 of 26 Heavy runs filled the 144 KiB view):
+    a power of two from 32768 to 262144, else the default 65536."""
+    try:
+        tokens = int(value)
+    except (TypeError, ValueError):
+        return 65536
+    return tokens if 32768 <= tokens <= 262144 and tokens & (tokens - 1) == 0 else 65536
+
+
+ACTOR_NUM_CTX = _context_tokens(os.environ.get('EARENDEL_ACTOR_NUM_CTX'))
 REVIEW_BLOCKS_PER_JOB = 2  # then deliver with the concerns written in the message
 # Acceptance by execution likewise: a stated example can be unreliable (cluster numbers in another order,
 # a file the spec could not describe) and once took all 80 turns of a correct program (2026-10-25 bench).
@@ -60,7 +70,7 @@ def turn_limit_for(tokens_per_second):
     if not tokens_per_second or tokens_per_second <= 0:
         return ACTOR_TURN_LIMIT_S
     return int(max(ACTOR_TURN_FLOOR_S, min(ACTOR_TURN_LIMIT_S, ACTOR_OUTPUT_TOKENS / tokens_per_second * 1.25 + 90)))
-TOOL_CONTEXT_BYTES = 144 * 1024
+TOOL_CONTEXT_BYTES = 144 * 1024 * ACTOR_NUM_CTX // 65536  # the view grows with the context: 288 KiB at 131072
 ELIDE_TARGET = 0.6
 KEEP_RECENT_EXCHANGES = 6
 READ_LIMIT_BYTES = 32 * 1024

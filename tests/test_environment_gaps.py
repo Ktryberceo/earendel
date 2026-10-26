@@ -222,6 +222,22 @@ class StaleProgram(Harness):
         self.assertIn('does not rebuild build/app', developer_skills.read('sandbox-rules'))
 
 
+class ContextSwitch(unittest.TestCase):
+    def test_the_actor_context_can_be_doubled_for_an_ab_run(self):
+        import subprocess
+        script = ('import developer_tools as t; print(t.ACTOR_NUM_CTX, t.TOOL_CONTEXT_BYTES)')
+        scripts = str(Path(__file__).resolve().parents[1] / 'scripts')
+        seen = {}
+        for value in ('', '131072', '100000', 'x'):
+            env = {**__import__('os').environ, 'EARENDEL_ACTOR_NUM_CTX': value}
+            seen[value] = subprocess.run([sys.executable, '-c', script], cwd=scripts, env=env,
+                                         capture_output=True, text=True).stdout.split()
+        self.assertEqual(seen[''], ['65536', str(144 * 1024)])
+        self.assertEqual(seen['131072'], ['131072', str(288 * 1024)])
+        self.assertEqual(seen['100000'], seen[''])
+        self.assertEqual(seen['x'], seen[''])
+
+
 class OneVoice(unittest.TestCase):
     # Runs 1 and 1b: the system prompt and try_input_variants asked for loose column matching and called
     # other separators "a defect"; the static review rejected exactly that as unrequested.
