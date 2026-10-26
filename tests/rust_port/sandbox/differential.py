@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import socket
 import subprocess
@@ -165,6 +166,25 @@ def policy_case(rng):
             'lease_ports': sorted(rng.randint(1024, 65535) for _ in range(rng.randint(0, 2)))}
 
 
+# D10 (STATE.md; security review "Fixes (D10)"): the only lines Rust's policies may add to Python's,
+# as in host/crates/sandbox/tests/sbpl_goldens.rs. Each must appear exactly once; without them the text
+# must be Python's byte for byte. Anything else stays a difference.
+_D10_MARKER = re.compile(r'\(allow mach-lookup \(global-name "com\.formray\.earendel\.run\.[0-9a-f]{32}"\)\)')
+_D10_STAGE = re.compile(r'\(deny file-write\* \(literal ".*\.earendel-tmp"\) \(subpath ".*\.earendel-tmp/data-stages"\)\)')
+
+
+def without_d10(answer, op):
+    if not (isinstance(answer, dict) and isinstance(answer.get('ok'), str)):
+        return answer
+    lines = answer['ok'].split('\n')
+    for pattern in ([_D10_MARKER] if op == 'migration_policy' else [_D10_STAGE, _D10_MARKER]):
+        hits = [line for line in lines if pattern.fullmatch(line)]
+        if len(hits) != 1:
+            return answer  # missing or repeated D10 line: compared as is, so it is reported
+        lines.remove(hits[0])
+    return {**answer, 'ok': '\n'.join(lines)}
+
+
 def check_policies(driver, rng, count, report):
     seen = 0
     for _ in range(count):
@@ -181,7 +201,7 @@ def check_policies(driver, rng, count, report):
                                                     options['compiler'], options['children'], writes=options['writes'],
                                                     screen_capture=options['screen_capture'],
                                                     test_ports=tuple(options['test_ports'])))
-        actual = driver.call({'op': 'policy', 'host': request_host, 'private': private, 'options': options})
+        actual = without_d10(driver.call({'op': 'policy', 'host': request_host, 'private': private, 'options': options}), 'policy')
         seen += 1
         if expected != actual:
             report('policy', {'host': request_host, 'private': private, 'options': options}, expected, actual)
@@ -191,15 +211,15 @@ def check_policies(driver, rng, count, report):
         programs = sorted(programs)
         ports = list(random_ports(rng))
         expected = python_answer(lambda: ws._shell_policy(Path(private), frozenset(programs), tuple(ports)))
-        actual = driver.call({'op': 'shell_policy', 'host': request_host, 'private': private, 'programs': programs,
-                              'test_ports': ports})
+        actual = without_d10(driver.call({'op': 'shell_policy', 'host': request_host, 'private': private, 'programs': programs,
+                              'test_ports': ports}), 'shell_policy')
         seen += 1
         if expected != actual:
             report('shell_policy', {'host': request_host, 'private': private, 'programs': programs}, expected, actual)
         directory, sql = random_abs(rng), random_abs(rng)
         migration = types.SimpleNamespace(directory=Path(directory), sql=Path(sql))
         expected = python_answer(lambda: ws._migration_policy(migration))
-        actual = driver.call({'op': 'migration_policy', 'host': request_host, 'directory': directory, 'sql': sql})
+        actual = without_d10(driver.call({'op': 'migration_policy', 'host': request_host, 'directory': directory, 'sql': sql}), 'migration_policy')
         seen += 1
         if expected != actual:
             report('migration_policy', {'host': request_host, 'directory': directory, 'sql': sql}, expected, actual)
