@@ -57,6 +57,7 @@ class CandidateTests(unittest.TestCase):
             'lines': skill_text(body='- one line only'),
             'network': skill_text(body=BODY + '\nRun `curl http://example.com/x`.'),
             'package install': skill_text(body=BODY + '\nThen pip install requests.'),
+            'assumes network': skill_text(body=BODY + '\nRun `cu\u200brl` against the server.'),
             'Hermes-only tool': skill_text(body=BODY + '\nUse delegate_task for each part.'),
             'description': skill_text(description='x' * 300),
         }
@@ -74,6 +75,38 @@ class CandidateTests(unittest.TestCase):
         leaked = BODY + '\nExample: scrivi un programma che legge un file CSV e stampa la somma.'
         record = sc.import_skill(self.write(skill_text(body=leaked)), SOURCE, self.root / 'out', shingles=shingles)
         self.assertTrue(any('bench request' in problem for problem in record['problems']), record['problems'])
+
+    def test_invisible_or_look_alike_characters_do_not_hide_bench_text(self):
+        # Rust session finding 2026-10-26: one word in seven altered so it reads the same.
+        tasks = self.root / 'tasks' / 't1'
+        tasks.mkdir(parents=True)
+        request = ('scrivi un programma che legge un file csv dallo standard input e stampa un '
+                   'riepilogo raggruppato per ogni valore distinto della colonna gruppo')
+        (tasks / 'request.txt').write_text(request, encoding='utf-8')
+        shingles = sc.bench_shingles(self.root / 'tasks')
+        fullwidth = {c: chr(ord(c) + 0xFEE0) for c in 'abcdefghijklmnopqrstuvwxyz'}
+        cyrillic = str.maketrans({'a': 'а', 'e': 'е', 'o': 'о'})
+        disguises = {
+            'zero-width space': lambda word: word[:2] + '​' + word[2:],
+            'soft hyphen': lambda word: word[:2] + '­' + word[2:],
+            'fullwidth': lambda word: ''.join(fullwidth.get(c, c) for c in word),
+            'cyrillic': lambda word: word.translate(cyrillic),
+        }
+        for name, disguise in disguises.items():
+            with self.subTest(disguise=name):
+                words = request.split()
+                hidden = ' '.join(disguise(w) if i % 7 == 3 else w for i, w in enumerate(words))
+                self.assertNotEqual(hidden, request)
+                record = sc.import_skill(self.write(skill_text(body=BODY + '\n' + hidden)), SOURCE,
+                                         self.root / 'out', shingles=shingles)
+                self.assertEqual(record['status'], 'rejected')
+                self.assertTrue(any('bench request' in p or 'mixes scripts' in p for p in record['problems']),
+                                record['problems'])
+
+    def test_ordinary_non_latin_text_is_not_refused(self):
+        body = BODY + '\nПример: прочитать файл и вывести сумму. Ελληνικά λόγια. 日本語のテキスト.'
+        record = sc.import_skill(self.write(skill_text(body=body)), SOURCE, self.root / 'out', shingles=set())
+        self.assertEqual(record['status'], 'eligible', record['problems'])
 
     def test_the_real_bench_is_read_but_never_the_sealed_gate(self):
         self.assertEqual(sc.BENCH_TASKS, ROOT / 'bench' / 'tasks')
