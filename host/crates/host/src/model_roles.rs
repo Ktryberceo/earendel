@@ -1,7 +1,9 @@
 //! Port of `scripts/model_roles.py`: which model takes which role on this Mac, the
 //! hardware-aware choice (Hermes Agent's P3, adapted).
 //!
-//!     earendel-setup model-roles            # the role table for this Mac, as JSON
+//! ```text
+//! earendel-setup model-roles            # the role table for this Mac, as JSON
+//! ```
 //!
 //! Hermes picks, among catalogue models that fit 80 % of RAM, the best one whose speed estimated
 //! from a fixed 210 GB/s clears 20 tok/s (docs/research/hermes-agent/README.md §1.6). Earendel
