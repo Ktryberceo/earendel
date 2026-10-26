@@ -76,7 +76,7 @@ def qdrant_counts(network, host):
             network,
             "--entrypoint",
             "python",
-            "ghcr.io/open-webui/open-webui:v0.11.4",
+            "ghcr.io/open-webui/open-webui:v0.11.4@sha256:9591b13f13843c7721c2b8eaf7382846c81b3ffe126526d1888d1fed50c6a33f",
             "-c",
             QDRANT_SCRIPT % host,
         ],
