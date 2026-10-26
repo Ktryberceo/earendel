@@ -171,6 +171,10 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 
 ## Founder decisions (newest first)
 
+- **2026-10-26** — Until the switch to the Rust host, three interfaces change only with a message to
+  the Rust session first: (a) the developer job's result dict and transcript shape, (b) the tool names
+  and JSON schemas the model sees, (c) the Ollama request bodies (options, keep_alive, think, num_ctx).
+  Behaviour inside modules may change freely, with the commit list sent to the Rust session.
 - **2026-10-26** — Switch to the Rust host when it does 90 % of what the Python host does today:
   at least 90 % of the test suite ported and green, the same bench tasks solved with no lower
   score on the same commit, and the native app's main flows working (chat, project, attachments,
