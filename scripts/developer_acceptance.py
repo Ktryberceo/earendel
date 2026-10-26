@@ -187,9 +187,11 @@ async def run_program(workspace, spec, args, stdin, cancel_event=None, timeout=3
     if names and hasattr(workspace, 'write_output'):
         workspace.write_output(f'{INPUT_DIR}/{names[0]}', str(stdin).encode('utf-8'))
         args = [f'{INPUT_DIR}/{arg}' if arg == names[0] else arg for arg in args]
+    argv = program_argv(spec, args)
     try:
-        return await workspace.run_command(program_argv(spec, args), cancel_event=cancel_event, timeout=timeout,
-                                           stdin=str(stdin).encode('utf-8'))
+        result = await workspace.run_command(argv, cancel_event=cancel_event, timeout=timeout,
+                                             stdin=str(stdin).encode('utf-8'))
+        return {**result, 'argv': argv}
     finally:
         if names and hasattr(workspace, 'remove_output'):
             workspace.remove_output(INPUT_DIR)
@@ -199,6 +201,18 @@ def _shown(args, stdin):
     line = ' '.join(args) if args else '(no arguments)'
     data = stdin if len(stdin) <= 120 else stdin[:117] + '...'
     return f'`{line}`' + (f' with input {data!r}' if stdin else '')
+
+
+def _evidence(result):
+    """What the host really ran and what the program said on stderr (session C, Medium ml-kmeans 2026-10-26:
+    "printed '' with exit code 2" alone led to path-guessing code; the cause was on stderr)."""
+    shown = f'; the host ran `{" ".join(result["argv"])}`' if result.get('argv') else ''
+    stderr = normalize(result.get('stderr', ''))
+    if stderr:
+        shown += f'; stderr ends: {stderr[-400:]!r}'
+    if result.get('timed_out'):
+        shown += '; it timed out'
+    return shown
 
 
 def _cut(text, limit=200):
@@ -229,7 +243,7 @@ async def check(workspace, spec, cancel_event=None):
             report['examples'].append(
                 f'the request\'s example {_shown(example["args"], example["stdin"])} printed '
                 f'{_cut(result.get("stdout", ""))!r} with exit code {result.get("exit_code")}; the request says '
-                f'{_cut(example["stdout"])!r} with exit code {example["exit_code"]}')
+                f'{_cut(example["stdout"])!r} with exit code {example["exit_code"]}' + _evidence(result))
     if not spec['oracle'].strip():
         return report
     answers = await run_oracle(spec)
@@ -258,7 +272,7 @@ async def check(workspace, spec, cancel_event=None):
             found.append(
                 f'{_shown(case["args"], case["stdin"])} printed {_cut(result.get("stdout", ""))!r} with exit code '
                 f'{result.get("exit_code")}; an independent reading of the request expects '
-                f'{_cut(case["stdout"])!r} with exit code {case["exit_code"]}')
+                f'{_cut(case["stdout"])!r} with exit code {case["exit_code"]}' + _evidence(result))
             if len(found) >= 3:
                 break
     return report

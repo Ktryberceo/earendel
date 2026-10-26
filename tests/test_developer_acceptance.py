@@ -48,6 +48,17 @@ class ExamplesWithFiles(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await acceptance.check(workspace, self.spec([])))['examples'], [])
         self.assertEqual((await acceptance.check(workspace, self.spec(['input.csv'])))['examples'], [])
 
+    async def test_a_failure_names_the_command_the_host_ran_and_the_errors(self):
+        # Session C on the 2026-10-26 Medium run (ml-kmeans): three refusals said only "printed '' with exit
+        # code 2"; the cause was on stderr and the host ran build/acceptance-in/<file>, neither shown. Medium
+        # answered with path-guessing code. Claude inside Earendel runs 1 and 1b reported the same gap.
+        workspace = self.workspace('import sys\nsys.stderr.write("errore: file mancante\\n")\nsys.exit(2)\n')
+        report = await acceptance.check(workspace, self.spec(['input.csv']))
+        self.assertEqual(len(report['examples']), 1)
+        failure = report['examples'][0]
+        self.assertIn('the host ran `python3 count.py build/acceptance-in/input.csv`', failure)
+        self.assertIn('errore: file mancante', failure)
+
     async def test_a_wrong_answer_is_still_refused(self):
         workspace = self.workspace(READS_FILE)
         spec = self.spec(['input.csv'])

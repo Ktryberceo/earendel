@@ -156,6 +156,10 @@ class RecordedProgramsAreRunBeforeAcceptance(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused['stage'], 'acceptance')
         self.assertIn("example `build 1 read-holding 0 10`", refused['failures'][0])
         self.assertIn('01 03 00 00 00 0A C5 CD', refused['failures'][0])
+        # The spec itself is kept, so a refusal can be replayed later (session C, 2026-10-26).
+        kept = [r for r in job.history if r.get('phase') == 'acceptance_spec'][0]
+        self.assertEqual(kept['command'], ['{program}'])
+        self.assertEqual(kept['example_args'], [['build', '1', 'read-holding', '0', '10']])
 
     async def test_cobs_an_independent_oracle_finds_the_boundary_the_examples_miss(self):
         examples = [{'args': ['encode'], 'stdin': '', 'stdout': '01', 'exit_code': 0},
