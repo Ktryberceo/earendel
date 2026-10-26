@@ -112,13 +112,19 @@ def frames(log):
 
 
 def swatches(frame):
-    """Small filled rectangles: what a user reads as colour swatches."""
+    """Small filled rectangles: what a user reads as colour swatches. A rectangle with a smaller one drawn
+    over it, covering most of it, is that swatch's border, not a swatch (founder decision 2026-10-25,
+    after a run whose swatches each sat on a grey 24x24 frame)."""
+    rects = [(i, item['rect'], item['color']) for i, item in enumerate(frame['items']) if 'rect' in item]
+
+    def border(i, r):
+        x, y, w, h = r
+        return any(j > i and x <= sx and y <= sy and sx + sw <= x + w and sy + sh <= y + h
+                   and (sw, sh) != (w, h) and sw * sh >= 0.5 * w * h for j, (sx, sy, sw, sh), _ in rects)
     out = []
-    for item in frame['items']:
-        if 'rect' in item:
-            x, y, w, h = item['rect']
-            if 4 <= w <= 120 and 4 <= h <= 120:
-                out.append(tuple(round(c * 255) for c in item['color'][:3]))
+    for i, (x, y, w, h), color in rects:
+        if 4 <= w <= 120 and 4 <= h <= 120 and not border(i, (x, y, w, h)):
+            out.append(tuple(round(c * 255) for c in color[:3]))
     return out
 
 

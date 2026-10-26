@@ -27,3 +27,4 @@ __pycache__/
 /host/target/
 !host/crates/data/
 !tests/rust_port/data/
+.ops/

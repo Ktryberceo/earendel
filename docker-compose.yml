@@ -13,7 +13,7 @@ x-guard: &guard
 services:
   postgres:
     <<: *guard
-    image: postgres:16.15-alpine
+    image: postgres:16.15-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
     container_name: earendel-postgres
     restart: unless-stopped
     mem_limit: 512m
@@ -41,7 +41,7 @@ services:
 
   qdrant:
     <<: *guard
-    image: qdrant/qdrant:v1.19.1
+    image: qdrant/qdrant:v1.19.1@sha256:12364fe851b9f17356fc88189fc06d1b521262e04659ec7345975b00c9246a10
     container_name: earendel-qdrant
     restart: unless-stopped
     mem_limit: 1g
@@ -58,7 +58,7 @@ services:
 
   open-webui:
     <<: *guard
-    image: ghcr.io/open-webui/open-webui:v0.11.4
+    image: ghcr.io/open-webui/open-webui:v0.11.4@sha256:9591b13f13843c7721c2b8eaf7382846c81b3ffe126526d1888d1fed50c6a33f
     container_name: earendel-open-webui
     restart: unless-stopped
     mem_limit: 2g
@@ -116,7 +116,7 @@ services:
 
   searxng:
     <<: *guard
-    image: searxng/searxng:2026.9.21-df67eb6c2
+    image: searxng/searxng:2026.9.21-df67eb6c2@sha256:1ef964f6dcc811a60e01049717b6e526b25a1c52935350143f04e0ae291b3dbd
     container_name: earendel-searxng
     restart: unless-stopped
     mem_limit: 512m

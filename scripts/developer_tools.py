@@ -42,6 +42,9 @@ REVIEW_BLOCKS_PER_JOB = 2  # then deliver with the concerns written in the messa
 # Acceptance by execution likewise: a stated example can be unreliable (cluster numbers in another order,
 # a file the spec could not describe) and once took all 80 turns of a correct program (2026-10-25 bench).
 ACCEPTANCE_BLOCKS_PER_JOB = 3
+# Failures of the review model itself (not of the program): the job delivers with a concern instead of failing.
+REVIEW_BREAKDOWNS = ('local_model_failed', 'local_model_invalid', 'local_model_truncated', 'local_model_incomplete',
+                     'model_output_too_large', 'review_output_limit', 'review_invalid_json', 'review_invalid_answer')
 ACTOR_THINK_BUDGET_BYTES = 16 * 1024  # ~4k tokens; p99 of real turns is 14 KB, runaways went to 60 KB (M1.15)
 KEEP_ALIVE = '30m'  # the model and its prompt cache outlive a person trying the program (M1.15)
 STREAM_LIMIT_BYTES = 48 * 1024 * 1024
@@ -247,8 +250,8 @@ real compiler and test output after each step, and fixing what fails.
    differently from your guess (other case, accents, units such as (€) or (°C),
    underscores), a ; separator, decimal commas, a blank last line. It must still work.
    When it shows the time of day, it shows the Mac's local time, not UTC.
-6. Make at most a few tool calls per turn and wait for their results before you
-   decide the next step. Never repeat a call whose result you already have: if
+6. Make at most 4 tool calls per turn, and none after finish; wait for their results
+   before you decide the next step. Never repeat a call whose result you already have: if
    something failed, change the code or the approach first.
 </how_to_work>
 
@@ -1533,7 +1536,21 @@ class ToolLoopJob(DeveloperJob):
                         'concern': self.review_report['summary'],
                         'next': 'The source is unchanged since this concern was confirmed. Change the source '
                                 'to resolve it; finishing again on the same source cannot pass.'}, None
-        if not await self.review(turn, actor_summary=summary, reconsideration=reconsideration):
+        try:
+            passed = await self.review(turn, actor_summary=summary, reconsideration=reconsideration)
+        except ValueError as error:
+            if str(error) not in REVIEW_BREAKDOWNS:
+                raise
+            # The review model broke down (Ollama: "token repeat limit reached"), not the program, which
+            # built and passed its checks and acceptance: it is delivered with that fact written in the
+            # message (Claude inside Earendel, run 1: a program the hidden verifier passed was lost).
+            detail = (getattr(error, 'metrics', None) or {}).get('upstream_error') or str(error)
+            self.review_concerns = ('La revisione automatica del codice non si è completata (' + detail[:160] + '): '
+                                    'il programma ha superato build, controlli e prove, ma nessuno ne ha riletto il codice.')
+            self.history.append({'step': turn, 'phase': 'review_unavailable', 'reason': str(error), 'detail': detail[:300]})
+            self._review_unavailable = self.source_state()
+            return await self.deliver(turn)
+        if not passed:
             self._review_blocks = getattr(self, '_review_blocks', 0) + 1
             if self._review_blocks > REVIEW_BLOCKS_PER_JOB:
                 # The static review reads code without running it. Twice its concerns went back to the
@@ -1557,10 +1574,14 @@ class ToolLoopJob(DeveloperJob):
             self.workspace.package_app()
         self.progress_event('export')
         await self.phase('Progetto: verifico gli artefatti.')
-        if self.current_review() is None:
+
+        def unreviewed():
+            # Delivery needs the review of exactly this source, or its recorded breakdown on exactly this source.
+            return self.current_review() is None and getattr(self, '_review_unavailable', None) != self.source_state()
+        if unreviewed():
             raise ValueError('review_source_changed')
         payload = self.workspace.export_zip()
-        if self.current_review() is None:
+        if unreviewed():
             raise ValueError('review_source_changed')
         self.save_memory(turn)
         return {'ok': True, 'verified': True}, {

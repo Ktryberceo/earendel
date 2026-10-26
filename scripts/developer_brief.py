@@ -3,7 +3,7 @@
 The first step of a project job turns the person's request into a brief: goal, numbered
 requirements, interfaces, constraints, acceptance checks and open questions. The original
 request is never replaced: the developer and the reviewer read both, and the request stays
-authoritative. The chat shows "Ho capito così: …". When an open question would change what
+authoritative. The chat shows "Ecco cosa preparo: …". When an open question would change what
 gets built and has no reasonable default, the job asks before writing code; every other gap
 gets a stated default.
 
@@ -81,7 +81,7 @@ from, without losing anything the user asked for.
   shortcut would fail. For a program that learns: it fits its parameters on part of the data,
   measures the error on data it did not see, and compares it with a naive guess.
 - summary: two or three sentences for the person: what will be built, in plain words. It is shown
-  after "Ho capito così:", so do not start with "I understood" or repeat it. The environment says
+  after "Ecco cosa preparo:", so do not start with "I understood" or repeat it. The environment says
   which language each field is written in.
 </rules>
 
@@ -184,11 +184,11 @@ def blocking_questions(brief):
 
 
 def understood(brief, limit=10):
-    """The chat line: "Ho capito così: …" with the goal and the numbered requirements."""
+    """The chat line: "Ecco cosa preparo: …" with the goal and the numbered requirements."""
     if brief.get('summary'):
-        lines = ['Ho capito così: ' + brief['summary']]
+        lines = ['Ecco cosa preparo: ' + brief['summary']]
     else:
-        lines = ['Ho capito così: ' + brief['goal']]
+        lines = ['Ecco cosa preparo: ' + brief['goal']]
         lines += [f'{i}. {item}' for i, item in enumerate(brief['requirements'][:limit], 1)]
         if len(brief['requirements']) > limit:
             lines.append(f'… e altri {len(brief["requirements"]) - limit} requisiti.')

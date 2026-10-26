@@ -531,6 +531,11 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   that table), and proxy `__del__` methods making blocking bridge calls on the event-loop thread
   or at exit (`642c337e`). A finalizer never waits for a lock or a reply; it queues the work.
 
+- **2026-10-25 — `test_shell_leftovers_are_swept` reads every process on the Mac.** It asserts that
+  no `sleep 60` appears in the full `ps` listing, so any other session's shell loop waiting with
+  `sleep 60` turns `check.sh` red with no code change (here: session C's bench-queue runner). Alone,
+  after renaming the runner's waits, it passed 63/63. Wait loops in other sessions must not use
+  `sleep 60`. Fixed on main in `a3a9201b`: the test now looks only for its own sleeper.
 - **2026-10-25 — A wait loop must not find itself.** `while ps … | grep -q "[b]ench/run"` ran inside a
   shell whose own command line contained "bench/run", so it waited on itself from 04:27 to 08:33 and
   the brief-language bench never started (four GPU hours lost). Wait on a pid, or match the
