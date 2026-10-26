@@ -426,10 +426,28 @@ def websocket(side):
 
 
 def projects_list(side):
-    key = (side.home / 'native-project-access')
-    native = key.read_bytes().hex() if key.is_file() else ''
+    """The accepted path: the native app sends the key file's text (64 hex characters).
+
+    The key file is created on the first control request, so an unauthenticated one comes first.
+    Each side has its own random key; the key itself never appears in what is compared.
+    """
+    key = side.home / 'native-project-access'
+    first = request(side.port, get('/earendel/projects', AUTH + f'x-earendel-window: {WINDOW}\r\n'.encode()))
+    native = key.read_text(encoding='ascii').strip() if key.is_file() else ''
+    if not re.fullmatch(r'[0-9a-f]{64}', native):
+        return [first, b'<no native key file>']
     headers = AUTH + f'x-earendel-window: {WINDOW}\r\nx-earendel-native: {native}\r\n'.encode()
-    return [request(side.port, get('/earendel/projects', headers))]
+    empty = request(side.port, get('/earendel/projects', headers))
+    # One imported folder, then the list shows it (project ids are random: normalised).
+    source = side.home / 'selected' / 'Orto'
+    source.mkdir(parents=True, exist_ok=True)
+    (source / 'index.html').write_text('<!doctype html><title>Orto</title>\n')
+    (source / 'app.js').write_text('console.log("orto");\n')
+    (source / '.env').write_text('SECRET=1\n')
+    imported = request(side.port, post('/earendel/projects/import', {'path': str(source)}, headers))
+    listed = request(side.port, get('/earendel/projects', headers))
+    wrong = request(side.port, get('/earendel/projects', AUTH + f'x-earendel-window: {WINDOW}\r\nx-earendel-native: {"0" * 64}\r\n'.encode()))
+    return [first, empty] + [re.sub(rb'progetto-[0-9a-f]{12}', b'progetto-<HEX>', item) for item in (imported, listed)] + [wrong]
 
 
 BIG_HEAD = b'GET /mode/echo HTTP/1.1\r\nX-Big: ' + b'a' * (1024 * 1024 + 10)
