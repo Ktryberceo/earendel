@@ -11,7 +11,9 @@ an instance may change them). Every method of the original class becomes a proxy
 original's signature; coroutine methods run the Rust call in a worker thread with the caller's
 loop and cancellation. Attributes are read from and written to Rust, except the collaborators.
 Methods replaced on the instance or the class (patch.object(job, 'check')) are passed to Rust,
-which calls them where the Python job would. Anything Rust does not know raises AttributeError,
+which calls them where the Python job would; so are the developer_jobs module functions the
+context is built from (`actor_instruction`, `compact_actor_prerequisites`,
+`compact_migration_feedback`) when a test replaced them with a mock. Anything Rust does not know raises AttributeError,
 so a test that reaches for an unported internal fails visibly instead of passing on Python code.
 """
 import asyncio
@@ -34,6 +36,7 @@ CLASS_CALLABLES = ('acceptance_generate', 'review_v2_generate')
 LATE = ('generator', 'reviewer', 'chat', 'notify', 'briefer', 'progress_observer', 'live_sink',
         'acceptance_generate', 'review_v2_generate')
 OVERRIDABLE = ('check', 'wait_for_engine', 'context', 'mandatory_checks')
+MODULE_OVERRIDABLE = ('actor_instruction', 'compact_actor_prerequisites', 'compact_migration_feedback')
 ORIGINALS = {}
 CALLS = {}
 
@@ -137,6 +140,35 @@ for _name in ('__setitem__', '__delitem__', 'update', 'pop', 'popitem', 'clear',
     setattr(SyncedDict, _name, _synced(_name))
 
 
+SYNCED_SETS = ('_review_reconsidered', '_review_reconsideration_completed')
+
+
+class SyncedSet(set):
+    """job._review_reconsidered (and its sibling) as Python returns them: the job's own set.
+    Adding or removing writes the set back to the Rust job."""
+
+    def __init__(self, items, job, name):
+        super().__init__(items)
+        self._job, self._name = job, name
+
+    def _sync(self):
+        setattr(self._job, self._name, set(self))
+
+    def __copy__(self):
+        return set(self)
+
+    def __deepcopy__(self, memo):
+        return set(self)
+
+    def __reduce_ex__(self, protocol):
+        return (set, (set(self),))
+
+
+for _name in ('add', 'discard', 'remove', 'pop', 'clear', 'update', 'difference_update',
+              'intersection_update', 'symmetric_difference_update', '__ior__', '__iand__', '__isub__', '__ixor__'):
+    setattr(SyncedSet, _name, _synced(_name))
+
+
 class JobProxy:
     _tool_loop = False
     __rust_job__ = True
@@ -164,6 +196,15 @@ class JobProxy:
                 current = getattr(type(self), name, None)
                 if current is not None and not getattr(current, '__rust_proxy__', False):
                     overrides[name] = getattr(self, name)
+        # Module functions a test replaced with a mock (`patch('developer_jobs.actor_instruction')`):
+        # Rust calls the replacement where Python calls the function. Only mocks: the shim's own
+        # proxies of these functions are Rust already.
+        import developer_jobs as jobs
+        from unittest import mock
+        for name in MODULE_OVERRIDABLE:
+            current = getattr(jobs, name, None)
+            if isinstance(current, mock.NonCallableMock):
+                overrides[name] = current
         objects['overrides'] = overrides
         objects['adapter'] = self.__dict__['_adapter']
         objects['engine_probe'] = _engine_probe
@@ -247,6 +288,8 @@ class JobProxy:
                 return SyncedList(value, self, name)
             if name in SYNCED_DICTS and isinstance(value, dict):
                 return SyncedDict(value, self, name)
+            if name in SYNCED_SETS and isinstance(value, set):
+                return SyncedSet(value, self, name)
             return value
         except AttributeError:
             raise AttributeError(f'{type(self).__name__} (Rust) has no ported attribute {name!r}') from None
@@ -262,8 +305,20 @@ class JobProxy:
                 raise AttributeError(f'{type(self).__name__} (Rust): replacing method {name!r} is not ported')
             self.__dict__[name] = value
         else:
+            if name == '_review_attempt' and isinstance(value, dict):
+                # Identity does not cross the bridge: say whether the report is the job's own
+                # review_report dict and the reviewer the job's own reviewer (Python's `is`).
+                report, reviewer = value.get('report'), value.get('reviewer')
+                value = {key: item for key, item in value.items() if key != 'reviewer'}
+                value['report_is_current'] = (isinstance(report, SyncedDict) and report._job is self
+                                              and report._name == 'review_report')
+                value['reviewer_is_current'] = reviewer is self.__dict__['_py'].get('reviewer')
+                # With the collaborators, so Rust records the identity of the job's reviewer.
+                params = {**self._params({}), 'name': name, 'value': self.__dict__['_codec'].encode(value)}
+            else:
+                params = {'name': name, 'value': self.__dict__['_codec'].encode(value)}
             reply = bridge.shared().call('obj.call', {'id': self.__dict__['_rust_id'], 'method': '__setattr__',
-                                                       'params': {'name': name, 'value': self.__dict__['_codec'].encode(value)}})
+                                                       'params': params})
             ad.result(self.__dict__['_codec'], reply)
 
     def __delattr__(self, name):

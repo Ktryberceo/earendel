@@ -578,3 +578,41 @@ fn test_failed_recovery_records_observed_pointer_without_claiming_durability() {
     assert_eq!(*ws.discarded.lock().unwrap(), [stage]);
     assert!(!job.st().migration_ready);
 }
+
+/// A replaced module function (the parity proxy's `patch('developer_jobs.<name>', ...)`): returns
+/// a fixed value and records its arguments.
+struct Replaced {
+    value: Value,
+    seen: Mutex<Vec<Vec<Value>>>,
+}
+
+impl Callable for Replaced {
+    fn identity(&self) -> u64 {
+        self as *const Replaced as u64
+    }
+    fn call<'a>(&'a self, _args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn call_sync(&self, args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        self.seen.lock().unwrap().push(args);
+        Ok(self.value.clone())
+    }
+}
+
+/// tests/test_developer_context_feedback.py and test_developer_large_context.py patch
+/// `developer_jobs.actor_instruction` and `compact_actor_prerequisites`: the job calls the
+/// replacement where Python calls the module function, so the established context is built
+/// from the replaced pieces (and falls back exactly as Python does).
+#[test]
+fn context_calls_replaced_module_functions_where_python_does() {
+    let ws = MemWs::with(&[("main.py", "print('total')\n")]);
+    let cancel = Flag::default();
+    let job = plan_job(contract("python"));
+    let instruction = Replaced { value: json!("REPLACED INSTRUCTION"), seen: Mutex::default() };
+    let mut h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    h.overrides.insert("actor_instruction".into(), &instruction);
+    let messages = job.context(&h).unwrap();
+    assert_eq!(messages[0]["content"], json!("REPLACED INSTRUCTION"));
+    assert_eq!(instruction.seen.lock().unwrap()[0], vec![json!("python")]);
+}

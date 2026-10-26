@@ -22,7 +22,7 @@ use earendel_core::objects::BridgeObject;
 use earendel_core::rpc::PyObject;
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -855,6 +855,39 @@ fn set_value<'a>(items: impl Iterator<Item = &'a String>) -> Value {
     json!({pyobj::PY: "set", "items": items.collect::<Vec<_>>()})
 }
 
+/// A Python set (or list) of strings set on the job (`_review_reconsidered`, ...).
+fn string_set(value: &Value) -> BTreeSet<String> {
+    let items = match value {
+        Value::Object(_) if matches!(pyobj::kind(value), Some("set" | "frozenset")) => value["items"].as_array(),
+        other => other.as_array(),
+    };
+    items.map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+}
+
+/// `job._review_attempt = {...}` from Python. Identity cannot cross the bridge, so the proxy
+/// sends `report_is_current` (the value is the job's own `review_report` dict) and
+/// `reviewer_is_current` (`value['reviewer'] is job.reviewer`). The attempt keeps the current
+/// report's generation only when the flag is set and the report is still equal to it, and the
+/// current reviewer's identity only when that flag is set; otherwise neither ever matches.
+fn review_attempt_from(value: &Value, current_report: &Value, report_gen: u64, reviewer: Option<u64>) -> Option<crate::developer_job::ReviewAttempt> {
+    if !value.is_object() {
+        return None;
+    }
+    let report = get(value, "report").clone();
+    let report_current = py::truthy(get(value, "report_is_current")) && &report == current_report;
+    let checks = py::items(get(value, "checks"))
+        .map(|rows| rows.iter().map(|row| Value::Array(py::items(row).cloned().unwrap_or_default())).collect())
+        .unwrap_or_default();
+    Some(crate::developer_job::ReviewAttempt {
+        identity: py::str_of(get(value, "identity")),
+        checks,
+        report_gen: if report_current { report_gen } else { u64::MAX },
+        report,
+        reviewer: if py::truthy(get(value, "reviewer_is_current")) { reviewer } else { Some(u64::MAX) },
+        actor_summary_sha256: get(value, "actor_summary_sha256").as_str().unwrap_or_default().to_owned(),
+    })
+}
+
 fn arg<'a>(p: &'a Value, name: &str) -> &'a Value {
     &p["args"][name]
 }
@@ -950,9 +983,14 @@ impl JobObject {
         })
     }
 
-    fn setattr(&self, name: &str, value: Value) -> JR<Value> {
+    fn setattr(&self, name: &str, value: Value, parts: Option<&Parts>) -> JR<Value> {
+        // The reviewer's identity may ask Python (a late reference): before taking the state.
+        let reviewer = if name == "_review_attempt" { parts.and_then(|p| p.host().reviewer.map(|r| r.identity())) } else { None };
         let mut st = self.job.st();
         match name {
+            "_review_attempt" => st.review_attempt = review_attempt_from(&value, &st.review_report.clone(), st.report_gen, reviewer),
+            "_review_reconsidered" => st.review_reconsidered = string_set(&value),
+            "_review_reconsideration_completed" => st.review_reconsideration_completed = string_set(&value),
             "history" => st.history = py::list(&value).to_vec(),
             "feedback" => st.feedback = py::list(&value).to_vec(),
             "review_report" => {
@@ -996,7 +1034,7 @@ impl JobObject {
         let job = &self.job;
         match method {
             "__getattr__" => return self.getattr(py::str_of(&p["name"]).as_str()),
-            "__setattr__" => return self.setattr(py::str_of(&p["name"]).as_str(), p["value"].clone()),
+            "__setattr__" => return self.setattr(py::str_of(&p["name"]).as_str(), p["value"].clone(), parts),
             "progress_snapshot" => return Ok(job.progress_snapshot(opt_f64(arg(p, "now")))),
             "script_only" => return Ok(json!(job.script_only())),
             "copied_inputs" => return Ok(Value::Array(job.copied_inputs())),
@@ -1268,5 +1306,43 @@ impl BridgeObject for JobObject {
         let outcome = crate::bridge::block_on(self.dispatch(method, params, parts.as_ref()));
         CURRENT.with(|c| *c.borrow_mut() = None);
         Ok(reply(outcome))
+    }
+}
+
+#[cfg(test)]
+mod attribute_tests {
+    use super::*;
+
+    /// tests/test_developer_large_context.py::LargeActualContextTests::test_large_passed_python_context_retains_completed_reconsideration_repair
+    /// sets `job._review_attempt` to a dict holding the job's own report and reviewer: the
+    /// attempt then matches (`previous['report'] is report`, `previous['reviewer'] is self.reviewer`).
+    #[test]
+    fn review_attempt_set_from_python_matches_only_the_current_report_and_reviewer() {
+        let report = json!({"finish": false, "summary": "concern"});
+        let value = json!({"identity": "abc", "checks": [py::tuple(vec![s("id"), json!(true), json!(0), json!(false), json!(false)])],
+                           "report": report, "report_is_current": true, "reviewer_is_current": true});
+        let attempt = review_attempt_from(&value, &report, 7, Some(42)).unwrap();
+        assert_eq!(attempt.identity, "abc");
+        assert_eq!(attempt.checks, vec![json!(["id", true, 0, false, false])]);
+        assert_eq!((attempt.report_gen, attempt.reviewer), (7, Some(42)));
+        assert_eq!(attempt.actor_summary_sha256, "");
+        // A copy of the report, or a different reviewer, never matches.
+        let mut other = value.clone();
+        other["report_is_current"] = json!(false);
+        assert_ne!(review_attempt_from(&other, &report, 7, Some(42)).unwrap().report_gen, 7);
+        assert_ne!(review_attempt_from(&value, &json!({"finish": true}), 7, Some(42)).unwrap().report_gen, 7);
+        other = value.clone();
+        other["reviewer_is_current"] = json!(false);
+        assert_ne!(review_attempt_from(&other, &report, 7, Some(42)).unwrap().reviewer, Some(42));
+        assert_ne!(review_attempt_from(&other, &report, 7, None).unwrap().reviewer, None);
+        assert!(review_attempt_from(&Value::Null, &report, 7, Some(42)).is_none());
+    }
+
+    #[test]
+    fn string_sets_arrive_as_python_sets_or_lists() {
+        let expected: BTreeSet<String> = ["a".to_owned(), "b".to_owned()].into();
+        assert_eq!(string_set(&json!({pyobj::PY: "set", "items": ["b", "a"]})), expected);
+        assert_eq!(string_set(&json!(["a", "b", "a"])), expected);
+        assert!(string_set(&Value::Null).is_empty());
     }
 }

@@ -49,6 +49,36 @@ fn bounded_stream(bounded: &mut Map<String, Value>, item: &Value, stream: &str, 
     Ok(())
 }
 
+/// `actor_instruction(runtime)`, or the module function a caller replaced (`h.overrides`, the
+/// parity proxy's patched `developer_jobs.actor_instruction`), called where Python calls it.
+fn actor_instruction(h: &Host<'_>, runtime: &Value) -> JR<Value> {
+    match h.overrides.get("actor_instruction") {
+        Some(f) => f.call_sync(vec![runtime.clone()], Map::new()),
+        None => Ok(s(dj::actor_instruction(runtime))),
+    }
+}
+
+/// `compact_actor_prerequisites(prerequisites)`, or its replacement.
+fn compact_actor_prerequisites(h: &Host<'_>, prerequisites: &Value) -> JR<Value> {
+    match h.overrides.get("compact_actor_prerequisites") {
+        Some(f) => f.call_sync(vec![prerequisites.clone()], Map::new()),
+        None => Ok(dj::compact_actor_prerequisites(prerequisites)),
+    }
+}
+
+/// `bounded, compacted = compact_migration_feedback(item, bounded, binding, source_hashes)`, or
+/// its replacement.
+fn compact_migration_feedback(h: &Host<'_>, item: &Value, bounded: &Value, binding: &Value, hashes: &Map<String, Value>) -> JR<(Value, bool)> {
+    let Some(f) = h.overrides.get("compact_migration_feedback") else {
+        return Ok(dj::compact_migration_feedback(item, bounded, binding, hashes));
+    };
+    let result = f.call_sync(vec![item.clone(), bounded.clone(), binding.clone(), Value::Object(hashes.clone())], Map::new())?;
+    match py::items(&result).map(Vec::as_slice) {
+        Some([view, compacted]) => Ok((view.clone(), py::truthy(compacted))),
+        _ => Err(JobError::raise("ValueError", "not enough values to unpack")),
+    }
+}
+
 pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
     job.st().host_context_prerequisites = None;
     let cfg = job.cfg();
@@ -164,7 +194,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
             }
             let mut bounded = Value::Object(bounded);
             if compact_feedback {
-                let (view, compacted) = dj::compact_migration_feedback(item, &bounded, &binding, &source_hashes);
+                let (view, compacted) = compact_migration_feedback(h, item, &bounded, &binding, &source_hashes)?;
                 bounded = view;
                 success_defaults = success_defaults || compacted;
             }
@@ -287,7 +317,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
                 ]),
             );
         }
-        let base = if compact_feedback { dj::compact_actor_prerequisites(&actual_prerequisites) } else { actual_prerequisites.clone() };
+        let base = if compact_feedback { compact_actor_prerequisites(h, &actual_prerequisites)? } else { actual_prerequisites.clone() };
         let Some(base) = py::plain_dict(&base).cloned() else {
             return Err(JobError::raise("TypeError", "'prerequisites' must be a mapping"));
         };
@@ -330,7 +360,7 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         let opts = if compact_json { Dumps::new().ascii(false).compact() } else { Dumps::new().ascii(false) };
         context_text = py::dumps(&Value::Object(c), &opts)?;
         let messages = json!([
-            {"role": "system", "content": dj::actor_instruction(&runtime)},
+            {"role": "system", "content": actor_instruction(h, &runtime)?},
             {"role": "user", "content": context_text},
         ]);
         if py::dumps_len_utf8(&messages)? <= cfg.context_bytes {
@@ -341,13 +371,13 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         }
     }
     let node_or_python = runtime.as_str().is_some_and(|r| r == "node" || r == "python");
-    if node_or_python && support.is_null() && dj::actor_instruction(&runtime) == dj::NON_RUST_INSTRUCTION {
+    if node_or_python && support.is_null() && actor_instruction(h, &runtime)?.as_str() == Some(dj::NON_RUST_INSTRUCTION) {
         // Do not select convenient source fragments. A final known-runtime
         // representation retains every file, request and check outcome.
         // Repeated protocol prose/escaping and inapplicable host facts are
         // reduced; exact host metadata/proofs stay in provenance/history.
         let mut compact = pyobj::loads(&s(&context_text), &pyobj::Loads::default())?;
-        let mut prerequisites = dj::compact_actor_prerequisites(&actual_prerequisites);
+        let mut prerequisites = compact_actor_prerequisites(h, &actual_prerequisites)?;
         let sdk = get(&prerequisites, "sdk").clone();
         if py::has(&prerequisites, "sdk") && !py::has(&prerequisites, "sdk_available") && (sdk.is_null() || sdk.is_string()) {
             // Like executable paths, SDK paths are host selections, not
