@@ -200,6 +200,8 @@ BRIEF = True
 ACCEPTANCE = True
 # --no-shell: run_command as one allowlisted program without /bin/sh, as before 2026-10-24.
 SHELL = True
+# --delegate: Arc may hand focused questions to a fresh-context subagent (developer_subagent).
+DELEGATE = False
 
 
 def job_class_for(contract, loop):
@@ -219,6 +221,8 @@ def job_class_for(contract, loop):
             job_class = type(job_class.__name__, (job_class,), {'acceptance_first': False})
         if not SHELL and getattr(job_class, 'shell', False):
             job_class = type(job_class.__name__, (job_class,), {'shell': False})
+        if DELEGATE:
+            job_class = type(job_class.__name__, (job_class,), {'delegate': True})
         return job_class
     finally:
         developer_settings.engine = original
@@ -467,7 +471,12 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
             'job': {'ok': bool(job.get('ok')), 'reason': job.get('reason')},
             'verifier': verdict, 'offline': offline, 'runner': RUNNER, 'notes': notes, **flags,
             **({'brief_language': os.environ['EARENDEL_BRIEF_LANGUAGE']} if os.environ.get('EARENDEL_BRIEF_LANGUAGE') else {}),
-            **({} if SHELL else {'shell': False})}
+            **({} if SHELL else {'shell': False}),
+            **({'delegate': True, 'delegations': [{key: row.get(key) for key in ('kind', 'turns', 'ok', 'reason')}
+                                                  for row in job.get('history') or [] if row.get('phase') == 'delegate']}
+               if DELEGATE else {}),
+            **({'docker_runs': sum(1 for row in job.get('history') or [] if row.get('backend') == 'docker')}
+               if sys.modules.get('developer_docker') and sys.modules['developer_docker'].FORCE else {})}
     write_json(evidence / 'run.json', line)
     append_result(results, line)
     log(f'outcome {outcome}: {notes}')
@@ -492,18 +501,27 @@ def main(argv=None):
                         help='skip the spec-first brief (M1.8), to compare with runs made before it')
     parser.add_argument('--no-shell', action='store_true',
                         help='run_command without /bin/sh (one allowlisted program), to compare with the shell')
+    parser.add_argument('--delegate', action='store_true',
+                        help='offer Arc the delegate tool (fresh-context subagents), to compare with runs without it')
+    parser.add_argument('--docker', action='store_true',
+                        help='run the job\'s project commands in the Docker toolchain image (developer_docker; '
+                             'needs scripts/setup-docker-toolchain.sh once), as if the setting were on')
     parser.add_argument('--allow-dirty', action='store_true',
                         help='run uncommitted scripts/bench/tests code (recorded as <sha>-dirty)')
     args = parser.parse_args(argv)
-    global REVIEW_MODEL, BRIEF, ACCEPTANCE, SHELL
+    global REVIEW_MODEL, BRIEF, ACCEPTANCE, SHELL, DELEGATE
     REVIEW_MODEL = args.review_model
     BRIEF = not args.no_brief
     ACCEPTANCE = not args.no_acceptance
     SHELL = not args.no_shell
+    DELEGATE = args.delegate
     if sys.version_info < (3, 11):
         raise SystemExit('Python >= 3.11 required (LEARNINGS: python3 may be Xcode 3.9); '
                          'use /opt/homebrew/bin/python3')
     sys.path.insert(0, str(ROOT / 'scripts'))
+    if args.docker:
+        import developer_docker
+        developer_docker.FORCE = True
     tasks = load_tasks(args.task)
     runnable = [task for task in tasks if verifier_path(task)]
     for task in tasks:

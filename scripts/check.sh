@@ -31,6 +31,8 @@ export PATH="$(dirname "$NODE"):$PATH"
 export PYTHONDONTWRITEBYTECODE=1
 # No test may call the live model: the chat agent stays off unless a test injects a decision.
 export EARENDEL_AGENT_OFF=1
+# Nor may a test run project commands in Docker because the founder turned the backend on.
+export EARENDEL_DOCKER_OFF=1
 FAILED=0
 LOG_DIR="$(mktemp -d)"
 
