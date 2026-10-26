@@ -900,10 +900,10 @@ test_earendel_mcp.ServerTests.test_unknown_method_is_a_json_rpc_error	pure	earen
 test_extended_verification.ExtendedTests.test_extended_export_sanitizes_samples_and_comparison	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_groups_do_not_pool_models_outcomes_or_operations	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_http_profile_body_and_invalid_profile	whitebox	portable_verification,task_loop	rust_test	task_loop::tests::test_http_profile_body_and_invalid_profile	2	0
-test_extended_verification.ExtendedTests.test_idle_timeout_retains_samples_and_recovers	whitebox	portable_verification,runtime_diagnostics,task_loop	python_only	task_loop unproven: needs the verification Backend on the native loop (verify crate backend not wired: IdleVerification)	3	0
+test_extended_verification.ExtendedTests.test_idle_timeout_retains_samples_and_recovers	whitebox	portable_verification,runtime_diagnostics,task_loop	rust_test	earendel-verify native::tests::test_idle_timeout_retains_samples_and_recovers	3	0
 test_extended_verification.ExtendedTests.test_repetitions_partial_export_and_quick_after_extended	whitebox	portable_verification,runtime_diagnostics	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
 test_extended_verification.ExtendedTests.test_schedule_fits_budget_and_keeps_dependencies_ordered	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
-test_extended_verification.ExtendedTests.test_stop_and_user_activity_during_idle_and_recovery	whitebox	portable_verification,runtime_diagnostics,task_loop	python_only	task_loop unproven: needs the verification Backend on the native loop (verify crate backend not wired: IdleVerification)	3	0
+test_extended_verification.ExtendedTests.test_stop_and_user_activity_during_idle_and_recovery	whitebox	portable_verification,runtime_diagnostics,task_loop	rust_test	earendel-verify native::tests::test_stop_and_user_activity_during_idle_and_recovery	3	0
 test_file_actions.IntentTests.test_action_variants_and_followup	pure	file_contract	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_file_actions.IntentTests.test_discussion_negation_quoted_and_existing_file_are_not_actions	pure	file_contract	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_file_actions.IntentTests.test_output_format_is_not_taken_from_explicit_document_content	pure	file_contract,reasoning	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -1069,7 +1069,7 @@ test_portable_verification.RunnerTests.test_stop_waits_for_observable_task_and_s
 test_portable_verification.RunnerTests.test_timeout_error_skip_and_recovery	whitebox	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
 test_portable_verification.RunnerTests.test_timeout_preserves_outcome_when_stop_is_unconfirmed	whitebox	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
 test_portable_verification.RunnerTests.test_unacknowledged_stop_never_dispatches_recovery	whitebox	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
-test_portable_verification.RunnerTests.test_unsafe_backend_never_adjusts_model_lease	whitebox	portable_verification,task_loop	python_only	task_loop unproven: RunnerTests: verification Backend on the native loop not wired	1	0
+test_portable_verification.RunnerTests.test_unsafe_backend_never_adjusts_model_lease	whitebox	portable_verification,task_loop	rust_test	earendel-verify native::tests::test_unsafe_backend_never_adjusts_model_lease	1	0
 test_portable_verification.RunnerTests.test_user_activity_during_admission_prevents_start	whitebox	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
 test_portable_verification.VerificationTests.test_pdf_structure_text_escaping_and_corruption	pure	portable_verification,write_file_tool	plugin	D5/D7: Open WebUI plug-in stays Python	0	0
 test_portable_verification.VerificationTests.test_portable_revision_covers_runner_and_suite	pure	task_loop	rust_test	task_loop::tests::test_portable_revision_covers_runner_and_suite	0	0
