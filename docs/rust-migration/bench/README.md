@@ -56,3 +56,9 @@ tier); Medium `qwen3.8:27b-q4_K_M` median 26 min, p90 32 (≈ 6-8 h per host).
 
 Use the Medium tag `/api/tags` lists. Compare per task and model: outcome counts, verifier
 verdicts, rounds and minutes between the two files.
+
+## S2 Heavy parity on `ab945ce8` (2026-10-26, `qwen3.6:35b-coding`, tool loop, `PARITY_QUIET_MIN=1`)
+
+| # | Task | Python | Rust | Pair time | Note |
+|---|---|---|---|---|---|
+| 1 | hw-can-dbc-decode-node | fail: developer_deadline at 60.0 min; the verifier on the retained sources also fails | fail: job accepted at 58.3 min, the verifier fails (host false accept) | 09:06–11:05 (2 h) | CPU-contended: R2's leak check until 10:15. Same outcome on both sides (0 PASS each); both programs give the same wrong signal values (WheelFR 325.12 vs 327.67), so the same decoding mistake. Not re-run: the PASS counts are equal |
