@@ -220,6 +220,9 @@ fn pairs(fields: &[(&str, Value)]) -> Vec<(String, Val)> {
 pub struct Trace {
     inner: Mutex<rd::Trace>,
     diagnostics: Arc<Diagnostics>,
+    /// Set once `complete_traced` has passed the point where Python first suspends (see
+    /// [`Trace::open_prefix`]).
+    prefix: Event,
 }
 
 pub type TraceRef = Arc<Trace>;
@@ -243,7 +246,7 @@ impl Trace {
                 session: diagnostics.session.clone(),
             }
         });
-        Arc::new(Trace { inner: Mutex::new(trace), diagnostics: diagnostics.clone() })
+        Arc::new(Trace { inner: Mutex::new(trace), diagnostics: diagnostics.clone(), prefix: Event::new() })
     }
     pub fn emit(&self, event: &str, fields: &[(&str, Value)]) {
         let _ = lock(&self.inner).emit(event, pairs(fields), self.diagnostics.as_ref());
@@ -266,6 +269,27 @@ impl Trace {
     }
     pub fn request_id(&self) -> String {
         lock(&self.inner).request_id.clone()
+    }
+    /// Python's `handle_completion` starts the `sample` thread with `asyncio.create_task`, so it
+    /// begins only when `complete_traced` first suspends; on a skill request that is after
+    /// `trace.skill` is set, and its sample event carries the skill identity. The Rust
+    /// developer runtime suspends even when it declines a request, so the sample of a skill
+    /// request waits for this instead of racing it.
+    pub fn open_prefix(&self) {
+        self.prefix.set();
+    }
+    pub async fn prefix_done(&self) {
+        self.prefix.wait().await
+    }
+}
+
+/// Opens [`Trace::open_prefix`] when dropped: every way out of `complete_traced`, a cancelled
+/// request included, lets a waiting sample go.
+pub struct OpenPrefixOnDrop(pub TraceRef);
+
+impl Drop for OpenPrefixOnDrop {
+    fn drop(&mut self) {
+        self.0.open_prefix();
     }
 }
 

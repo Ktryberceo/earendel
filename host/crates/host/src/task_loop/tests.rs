@@ -768,3 +768,57 @@ fn test_http_profile_body_and_invalid_profile() {
         assert_eq!(lock(&seen).last().cloned().unwrap(), expected);
     }
 }
+
+// test_text_export: diagnostics of a skill turn (skill_flow_diff.py te-e2e, DIAG) ----------------
+
+/// The developer runtime as `earendel-host` runs it: a coroutine on the runtime's own thread, so
+/// `dispatch` suspends even when it declines the request. Python's `dispatch` declines a skill
+/// request without suspending.
+struct Suspending;
+
+impl DeveloperRuntime for Suspending {
+    fn pending_clarification<'a>(&'a self, _h: &'a Arc<Host>, _b: &'a Value, _hd: &'a Headers) -> LocalFuture<'a, Res<Option<Value>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn dispatch<'a>(&'a self, _h: &'a Arc<Host>, _w: &'a Writer, _b: &'a Value, _hd: &'a Headers, _t: &'a TraceRef) -> LocalFuture<'a, Res<bool>> {
+        Box::pin(async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            Ok(false)
+        })
+    }
+    fn stop_owned<'a>(&'a self, _h: &'a Arc<Host>, _t: &'a TurnRef) -> LocalFuture<'a, Res<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+/// Python starts the `sample` thread only when `complete_traced` first suspends, after
+/// `trace.skill` is set, so a skill turn's sample event always carries the skill identity.
+#[test]
+fn test_skill_turn_sample_event_carries_the_skill_identity() {
+    let dir = scratch("sample-skill");
+    let mut services = quiet_services();
+    services.runtime = Box::new(Suspending);
+    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(404, b"{}")));
+    let text = "Crea un file TXT chiamato nota.txt con questo testo esatto:\n```text\n\n```";
+    let raw = super::view::dumps(&json!({"id": "m", "chat_id": "c", "model": "qwen3.5:9b", "messages": [{"role": "user", "content": text}]}));
+    let samples = run(&host, async {
+        let writer = Writer::buffer();
+        handle_completion(&host, &writer, "/api/chat/completions", &Headers::new(), raw).await.unwrap();
+        assert!(writer.written().await.starts_with(b"HTTP/1.1 400"));
+        for _ in 0..200 {
+            let (events, _) = lock(&host.diagnostics.store).read(&crate::runtime_diagnostics::NativeSeams).unwrap();
+            let samples: Vec<_> = events.into_iter()
+                .filter(|e| e.iter().any(|(k, v)| k == "event" && matches!(v, earendel_data::pyjson::Val::Str(s) if s == "sample")))
+                .collect();
+            if !samples.is_empty() {
+                return samples;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        vec![]
+    });
+    assert_eq!(samples.len(), 1);
+    let skill = samples[0].iter().find(|(k, _)| k == "skill_id").map(|(_, v)| v.clone());
+    assert!(matches!(&skill, Some(earendel_data::pyjson::Val::Str(s)) if s == "document.text.export"), "{:?}", samples[0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

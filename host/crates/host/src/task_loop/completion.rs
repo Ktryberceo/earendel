@@ -486,6 +486,8 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     if skill {
         let c = initial_contract.clone().unwrap_or(Value::Null);
         trace.set_skill(get(&c, "skill_id"), get(&c, "skill_version"));
+        // Python's first suspension of a skill request comes after this point.
+        trace.open_prefix();
         let initial_value = initial.clone().unwrap_or(Value::Null);
         let direct = get(&initial_value, "user_message");
         let native_new_chat = is_dict(direct) && truthy(get(direct, "id"));
@@ -641,10 +643,14 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
         }
     }
     let trace = host.new_trace(requested.as_ref());
+    let skill_request = requested.as_ref().and_then(|r| fc::requested_file(r, &host.routes())).is_some_and(|c| truthy(get(&c, "skill_id")));
     {
         let host2 = host.clone();
         let trace2 = trace.clone();
         tokio::task::spawn_local(async move {
+            if skill_request {
+                trace2.prefix_done().await;
+            }
             let model = trace2.model();
             let host3 = host2.clone();
             if let Ok(mut data) = tokio::task::spawn_blocking(move || host3.services.sampler.sample(&model)).await {
@@ -656,6 +662,7 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
             }
         });
     }
+    let _prefix = super::state::OpenPrefixOnDrop(trace.clone());
     match complete_traced(host, writer, path, headers, raw, &trace).await {
         Ok(()) => Ok(()),
         Err(error) => {
