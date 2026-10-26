@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-26 — M1.25 e M1.24: tempi per Medium, skill apprese da lavori verificati (Claude, sessione laterale A)
+
+- M1.25: limiti del brief (435 s) e del suo controllo (247 s) derivati da 8 token/s; un lavoro con turni misurati tutti sotto 15 token/s ha la scadenza allungata una volta da 60 a 90 minuti; ogni lavoro riporta `phase_seconds`. Rifiuti dell'accettazione con il comando eseguito e lo stderr.
+- M1.24: dopo un lavoro nativo verificato dall'host una chiamata può proporre una skill (regole di Hermes Agent, MIT); l'host rifiuta percorsi, testo della richiesta o del bench, patch di skill non lette; promozione solo se il bench non peggiora; archivio, mai cancellazione; spento per il gate umano.
+- Test: `tests/test_skill_learning.py`, `tests/test_environment_gaps.py`; `scripts/check.sh` verde (1364 + 33).
+- Non misurato: lo scrittore di skill e la scadenza allungata su Heavy e Medium (serve uno slot GPU).
+
 ## 2026-10-26 — M1.23: le lacune dell'ambiente trovate da Claude dentro Earendel (Claude, sessione laterale A)
 
 - Corrette con test (`tests/test_environment_gaps.py`): brief che contraddiceva la richiesta (cargo inesistente, voci tagliate a 400 caratteri, testi esatti, controllo che toglie solo voci con citazione letterale della richiesta, al massimo 3); prompt e review ora concordi sui formati fissati dalla richiesta; shell senza glob (`-f` dopo `--emulate sh` è noglob) e senza `sh`; `rust_build` dice "nessun avviso"; `observe_app` riporta finestra e ciò che la cattura dell'app ha visto; `delete_file`, `on=previous`, ricompilazione di `build/app` prima dell'uso; lunghezza misurata nel rifiuto del riepilogo.
