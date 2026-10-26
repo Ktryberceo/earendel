@@ -242,8 +242,8 @@ the main session, which tracks it in ROADMAP.
 | S1 tests | Tests passing with Rust reached (`run_all.py` under 3.12.14, plus native tests and scenarios mapped in port-map), out of main's suite minus the 24 plug-in tests (D5); target ≥ 1,161 / 1,290 | 1,119 mapped (86.7 %); ≥ 1,075 proven green (83.3 %, run of 10-25); 44 new tests being ported |
 | S2 Heavy bench | 15 developer tasks, Python then Rust on the same commit; Rust PASS count ≥ Python's; harness-error pairs re-run; replay differential 0 | 2/15 run, 0 comparable |
 | S3 review bench | 21 scored items; Rust agreement with the labels not lower than Python's, beyond Python's own repeat disagreement | fake proof 0 differences; GPU 0 % |
-| S4 app flows | Signed build, earendel-host on 47321: chat, new project, attachment (file and image), correction, restart, each by 5 unseen chat requests | 0/5 (91 scenarios 0 differences; bundle integration and REA lane missing) |
-| S5 safety | Sandbox at least as strict, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %; rollback 0 % |
+| S4 app flows | Signed build, earendel-host on 47321: chat, new project, attachment (file and image), correction, restart, each by 5 unseen chat requests | 0/5 model flows. Integration done (`35c47e0f`, see S4-integration.md): signed and notarized build in scratch `agents/appint/dist`, isolated non-model checks 10/10 (start 159–541 ms, ~10 MiB; health; restart keeps state; rollback and back). Blockers before the flows: REA lane not native, verification backend idle (Extras wiring in earendel-host main), sandbox denies exec of the bundled earendel-migrate, 34 task_loop tests (13 frontend_integration, 18 text_export, 3 verification), isolation guard in every crate |
+| S5 safety | Sandbox at least as strict, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %; rollback flag built and checked in isolation (`open --env EARENDEL_HOST=python`, tests/test_host_selection.py 4/4) |
 | S6 Medium | 5 tasks, same rule as S2; after the switch | 0 % |
 
 GPU plan from main: after A, then E's 4 h, then our Heavy pairs in blocks of 4 pairs (~8 h)
