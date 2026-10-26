@@ -1272,3 +1272,14 @@ test_text_export.Boundaries.test_wrong_args_and_forged_metadata_never_store	whit
 test_developer_acceptance.ExamplesWithFiles.test_oracle_cases_the_host_cannot_run_never_count_against_the_program	boundary	developer_acceptance,developer_workspace	shim	jobs/run_tests.py, shim.py --port developer_acceptance (3.12.14)	0	0
 test_developer_tools.ToolLoopTests.test_a_review_model_that_breaks_down_does_not_throw_the_program_away	whitebox	developer_tools,developer_workspace	shim	jobs/run_tests.py (3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_the_call_limit_the_host_enforces_is_the_one_it_states	pure	developer_tools	shim	jobs/run_tests.py (3.12.14)	0	0
+test_model_preparation.PreparationTests.test_every_loaded_model_must_answer_before_it_is_ready	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_every_loaded_model_must_answer_before_it_is_ready	7	0
+test_model_preparation.PreparationTests.test_medium_that_loads_but_cannot_answer_is_not_ready	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_medium_that_loads_but_cannot_answer_is_not_ready	7	0
+test_model_preparation.PreparationTests.test_light_that_loads_but_answers_nothing_is_a_failure	whitebox	prepare_models,resident_model	shim	run_all.py (3.12.14)	4	0
+test_model_preparation.PreparationTests.test_light_whose_generation_fails_is_a_failure_with_ollamas_reason	whitebox	prepare_models,resident_model	shim	run_all.py (3.12.14)	4	0
+test_model_preparation.PreparationTests.test_touch_is_short_deterministic_and_without_reasoning	whitebox	prepare_models,resident_model	shim	run_all.py (3.12.14)	4	0
+test_model_roles.Roles.test_64_gb_keeps_todays_measured_models	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_128_gb_never_picks_a_model_earendel_cannot_ship	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_unmeasured_candidates_are_never_chosen	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_explicit_wired_limit_wins_over_the_default_share	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_a_small_mac_keeps_light_only	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_a_ranked_candidate_must_still_clear_the_speed_floor	pure	model_roles	shim	run_all.py (3.12.14)	0	0
