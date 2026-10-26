@@ -619,6 +619,8 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
 
 /// `handle_completion`: fail closed before file/context tools, residency or provider dispatch.
 pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>) -> Res<()> {
+    // A skill being drafted after the last job yields to any new request: one model job at a time (M1.24).
+    crate::developer_runtime::learn::native::yield_learning();
     let (_, _, requested) = ids_of(&raw);
     if let Some(requested) = &requested {
         if get(requested, "model").as_str() == Some(super::services::heavy_model_name()) {

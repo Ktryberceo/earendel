@@ -264,6 +264,8 @@ impl<'e> Rt<'e> {
         let record_path = py::path_of(record, "with_name")?;
         let evidence = py::with_name(&record_path, &format!("{}-evidence.json", py::stem(&record_path)))?;
         self.private_write(&py::path_value(&evidence), &json!({"identity": identity, "history": history}))?;
+        let job_id = json!(py::stem(&record_path));
+        self.learn_after_job(&job, &result_ref, &history, turn, body, &job_id, lp)?;
         let rows = py::items(&history).unwrap_or_default();
         let reason = self.get(&result_ref, "reason")?;
         if reason == json!("needs_clarification") && py::truthy(&self.get(&result_ref, "brief")?) {
