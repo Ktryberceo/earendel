@@ -247,6 +247,20 @@ direction from docs/research/hermes-agent/README.md on main), one main-sync per 
 GPU: A holds it ~5 h with quiet gaps; E and F wait for main's "GPU free". Our runs keep yielding
 (parity.sh wait pattern) and start only after A, B and C report their queues ended.
 
+2026-10-26 agreements with the main session:
+- Our parity block goes right after A, before E. Estimate from the runs so far, about 2 h per task
+  pair: Heavy 13 tasks plus the hw-cobs Rust half ≈ 27 h, review bench 12.5–17 h, Medium cut to 5 tasks
+  ≈ 10 h. Total ≈ 50 h, interleavable task pair by task pair.
+- Frozen until the switch (changed only with a message to us): the developer job's result dict and
+  transcript shape, the tool names and schemas the model sees, and the Ollama request bodies.
+- Every session merging into developer_tools/brief/workspace/review_v2/acceptance or chat_agent
+  messages us the commits.
+- Rust-ahead items wanted, reported to main: MCP inside the Rust binary, direct sysctl, and a
+  footprint measurement.
+- The skill_candidates bypass (shared notes item 9) is to be fixed in Python by session E; Rust
+  switches the prepared fix on in the same sync.
+- Disk: keep everything until all work is done; do not grow the scratchpad (one shared target dir).
+
 Phase 1 remaining: Unicode 15 alignment; one combined shim run of every test module touching a
 ported module, with all ports active; all differentials under 3.12; port-map statuses; check.sh
 step for cargo test + differentials. Phase 2 continues in parallel (exec/sweep running, data running;

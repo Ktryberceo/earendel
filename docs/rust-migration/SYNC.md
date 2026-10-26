@@ -107,3 +107,18 @@ Tests: `tests/test_developer_brief.py` (2 rewritten, 1 new).
 | `jobs/replay_diff.py` | 120 scripts (seeds 0:120; 983 chat requests, 9,224 workspace calls): **0 differences** |
 | `shim.py --count --port developer_brief test_developer_brief test_developer_review_v2` | 38/38 OK; Rust `validate` 9, `request_language` 6, `understood` 5, `brief_messages` 2, `make_brief` 2 |
 | `cargo test --release -p earendel-job` | 65 passed; clippy (`--all-targets`) clean |
+
+## 2026-10-26 · merge `c4156c6d` (main `84581c50`)
+
+34 main commits since `93bab159`. Conflicts: only `docs/LEARNINGS.md` and `.gitignore`, where both
+sides had added entries; kept both. After the merge, `jobs/extract_texts.py --check` reports
+`tools_tool_instruction.txt` and `tools_no_shell_instruction.txt` as different, and the port map is
+missing 44 new tests. Mirroring is in progress, one agent per area:
+
+| Main commit(s) | Rust side | Owner |
+|---|---|---|
+| `b91da971`, `4cfa1a86`, `8b64ba53`, rest of developer_tools/brief/acceptance | job crate + texts | agent sync2 |
+| `e0401f29` (touch readiness), `56181815` (`model_roles.py`, direct sysctl in Rust) | host/setup crates | agent ready |
+| `9b6418f3` (`earendel_mcp.py`) | MCP server inside the Rust host binary | agent mcp |
+| `1454129b` (`skill_candidates.py`), `33234f83` (`skill_usage.py`) | core; bypass fix prepared, off until E's Python fix | agent skills |
+| `66ead4ff` (images pinned by digest), training/, docs | nothing to port | — |
