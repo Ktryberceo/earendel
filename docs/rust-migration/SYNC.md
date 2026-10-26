@@ -275,3 +275,14 @@ where Python crashes; nothing reaches it.
   - `<person_files untrusted="true">` and `<previous_output untrusted="true" note=…>`.
 
   Tests: test_environment_gaps UntrustedData, test_developer_memory ArcsNoteHoldsFacts.
+- Ready on branch `rust/port-a-held` (main session's agent, base `0a8d196c`): `7b9f492e`
+  (declarative), `8274f7ff` (untrusted texts and tags), `023f0a6b` (_bare/_directive, reusing
+  skill_candidates' Unicode tables). They mirror A's held 3a4825e7, 95d0e89d, ca6b0857 and 26caf14d.
+  Tested against A's tip applied to the working tree:
+  - test_developer_memory 25/25 on 3.12 and 3.15;
+  - test_environment_gaps + test_developer_real_input 57/57;
+  - texts_diff 31/0 and replay_diff 300 jobs, 0 differences;
+  - developer_memory_diff 12,000 cases plus every code point, 0 differences on 3.12; the 12
+    differences on 3.15 are Unicode 16/17 letters, expected under D6.
+
+  To merge after S2, once A's commits are on main.
