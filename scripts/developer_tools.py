@@ -1637,7 +1637,11 @@ class ToolLoopJob(DeveloperJob):
                 self._acceptance_spec = acc.validate_spec(value)
                 self.history.append({'step': turn, 'phase': 'acceptance_spec', 'ok': True,
                                      'applicable': self._acceptance_spec is not None, 'metrics': metrics,
-                                     'examples': len(value.get('examples') or []), 'oracle': bool(value.get('oracle'))})
+                                     'examples': len(value.get('examples') or []), 'oracle': bool(value.get('oracle')),
+                                     # Kept so a refusal can be replayed (session C: Medium ml-kmeans, 2026-10-26).
+                                     'command': list(value.get('command') or []),
+                                     'example_args': [list(e.get('args') or []) for e in value.get('examples') or []
+                                                      if isinstance(e, dict)][:10]})
             except (ValueError, OSError, TimeoutError) as error:
                 if str(error) == 'developer_deadline':
                     raise
