@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-26 — M1.26: Claude dentro Earendel come misura permanente (Claude, sessione laterale B)
+
+- `bench/tools/claude_actor.py`: un agente Claude headless al posto dell'attore, tramite il bridge; nessuno strumento proprio
+  (`--tools ""`), solo `show`/`reply`/`write_gaps` via MCP; poi il verificatore nascosto e una riga in `bench/results.jsonl`.
+- Audit automatico della sessione: altri strumenti offerti o usati → esito `invalid`. Verificato sulla CLI 2.1.283; le sole
+  regole Bash non bastano (Claude Code lascia passare `echo` e redirezioni), `--safe-mode` scarta il server MCP.
+- `bench/tools/claude_matrix.py` e `docs/research/claude-in-earendel/matrix.md` (righe in attesa della GPU).
+- Prossimo: le 45 esecuzioni (Claude, Heavy, Medium sui 15 rapidi) su `fa8607c4` quando la GPU è di B.
+
 ## 2026-10-26 — M1.23: le lacune dell'ambiente trovate da Claude dentro Earendel (Claude, sessione laterale A)
 
 - Corrette con test (`tests/test_environment_gaps.py`): brief che contraddiceva la richiesta (cargo inesistente, voci tagliate a 400 caratteri, testi esatti, controllo che toglie solo voci con citazione letterale della richiesta, al massimo 3); prompt e review ora concordi sui formati fissati dalla richiesta; shell senza glob (`-f` dopo `--emulate sh` è noglob) e senza `sh`; `rust_build` dice "nessun avviso"; `observe_app` riporta finestra e ciò che la cattura dell'app ha visto; `delete_file`, `on=previous`, ricompilazione di `build/app` prima dell'uso; lunghezza misurata nel rifiuto del riepilogo.
