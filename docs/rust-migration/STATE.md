@@ -417,6 +417,18 @@ Older plan (kept for reference):
   verified job. `tests/rust_port/app/leak_check.py` now covers it. A verified-delivery scenario
   belongs in http_diff too.
 
+- **Verified delivery now covered** (`9cb36238`): http_diff has 4 delivery scenarios; HEAD gives 87
+  scenarios with 0 differences, and the build from before `82369d12` shows the bug. Two lead decisions:
+  - the stored receipts, evidence and usage.json are compared with sort_keys and measured times set
+    to 0 (`*_ms`, usage `at`). Python iterates a set for the progress ages, so their order changes
+    with the hash seed;
+  - `3ce4622b` makes the `/api/show` cache process-wide like Python's `_THINKS`, which matters from
+    the second job in one process. S2 is unaffected: it runs one job per runner process.
+- **Open, Python side (shared notes item 10):** a chat request during the learned-skills writer gets
+  409 in Python and is forwarded in Rust; both log `yielded`. It is probably a Python
+  person-first bug: the cancelled drain still holds ADMISSION. Kept in http_diff's KNOWN list until
+  A decides.
+
 ## Measured numbers
 
 - Workspace differential (lead rerun, 3.12.14, real HOME so `~/.cargo` tools are found; with a
