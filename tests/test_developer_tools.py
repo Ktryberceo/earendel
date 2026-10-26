@@ -14,6 +14,40 @@ import developer_tools as tools
 from developer_tools import ToolLoopJob, chat_turn, TOOL_PROFILES, TOOL_INSTRUCTION
 from developer_workspace import Workspace
 
+_GUARDS = []
+
+
+def setUpModule():
+    """No test in this module reaches the live Ollama (Rust session, 2026-10-26): connections to port 11434
+    are refused at once, and waiting for an engine to come back answers 'not back' immediately."""
+    import urllib.request
+    from unittest import mock
+    real_open, real_urlopen = asyncio.open_connection, urllib.request.urlopen
+
+    async def open_connection(host=None, port=None, *args, **kwargs):
+        if port == 11434:
+            raise ConnectionRefusedError('tests never reach the live Ollama')
+        return await real_open(host, port, *args, **kwargs)
+
+    def urlopen(url, *args, **kwargs):
+        if ':11434' in str(getattr(url, 'full_url', url)):
+            raise ConnectionRefusedError('tests never reach the live Ollama')
+        return real_urlopen(url, *args, **kwargs)
+
+    async def engine_not_back(self, limit):
+        return False
+    for patcher in (mock.patch('asyncio.open_connection', open_connection),
+                    mock.patch('urllib.request.urlopen', urlopen),
+                    mock.patch('developer_jobs.DeveloperJob.wait_for_engine', engine_not_back)):
+        patcher.start()
+        _GUARDS.append(patcher)
+
+
+def tearDownModule():
+    while _GUARDS:
+        _GUARDS.pop().stop()
+
+
 PASSING = {'ok': True, 'exit_code': 0, 'stdout': 'running 1 test\ntest t ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored', 'stderr': ''}
 
 
@@ -91,6 +125,29 @@ class Scripted:
 
 def tool_results(messages):
     return [json.loads(m['content']) for m in messages if m['role'] == 'tool']
+
+
+class NoLiveOllama(unittest.IsolatedAsyncioTestCase):
+    # Rust session, 2026-10-26: a refused-turn test reached DeveloperJob.wait_for_engine, which polled the live
+    # Ollama on 127.0.0.1:11434 (3 s with it up, ~546 s with the port refused). No test here may reach it.
+    async def test_no_test_in_this_module_can_reach_the_live_engine(self):
+        with self.assertRaises(ConnectionRefusedError):
+            await asyncio.open_connection('127.0.0.1', 11434)
+        import urllib.request
+        with self.assertRaises(OSError):
+            urllib.request.urlopen('http://127.0.0.1:11434/api/version', timeout=1)
+
+    async def test_a_refused_engine_stops_the_job_in_seconds(self):
+        import time
+
+        async def chat(model, messages, tools_, timeout, **options):
+            raise ValueError('local_model_failed')
+        started = time.monotonic()
+        job = ToolLoopJob(MemoryWorkspace(), contract(), 'm', chat=chat)
+        job.wait_for_engine = lambda limit: asyncio.sleep(0, result=True)
+        result = await job.run()
+        self.assertEqual(result['reason'], 'local_model_failed')
+        self.assertLess(time.monotonic() - started, 10)
 
 
 class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
