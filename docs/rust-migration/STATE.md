@@ -242,7 +242,14 @@ the main session, which tracks it in ROADMAP.
 | S1 tests | Tests passing with Rust reached (`run_all.py` under 3.12.14, plus native tests and scenarios mapped in port-map), out of main's suite minus the 24 plug-in tests (D5); target 90 % | 2026-10-26 02:50, main 1c506d1d: 1,198 of 1,324 mapped (90.5 %; target 1,192): 3 verification tests are now native (`24716120`); 41 frontend_integration and text_export Boundaries tests are proven by `task_loop/skill_flow_diff.py`, 97 scenarios with 0 differences, the plug-ins running for real (`189037c6`). Mapped is not yet proven: the combined run must confirm ≥ 1,192. ≥ 1,075 proven green in one combined run (10-25); a new combined run is due after the current agents. Python-only: 170, of which docker 16 and subagent 11 are to port, and host_selection 4, supply_chain 3 and training_dataset 9 have no host to port |
 | S2 Heavy bench | 15 developer tasks, Python then Rust on the same commit; Rust PASS count ≥ Python's; harness-error pairs re-run; replay differential 0 | 2/15 run, 0 comparable |
 | S3 review bench | 21 scored items; Rust agreement with the labels not lower than Python's, beyond Python's own repeat disagreement | fake proof 0 differences; GPU 0 % |
-| S4 app flows | Signed build, earendel-host on 47321: chat, new project, attachment (file and image), correction, restart, each by 5 unseen chat requests | 0/5 model flows. Integration done (`35c47e0f`, see S4-integration.md): signed and notarized build in scratch `agents/appint/dist`, isolated non-model checks 10/10 (start 159–541 ms, ~10 MiB; health; restart keeps state; rollback and back). Fixed since: native verification backend (`24716120`, `3357dc42`; earendel-host is now a binary of earendel-verify: `-p earendel-verify --bin earendel-host`), exact exec of the bundled earendel-migrate (`4137dbca`), isolation guards in every crate (`fd87f0eb`, `2eb3d2af`, `75ab90be`). Still open: REA lane not native (agent working); stop failure answers false where Python answers 502 (agent working); http_diff 82/84, the 2 differing scenarios being main's `delegate` leak (reported to F). The skill-turn `sample` event identity race is fixed (`0a543658`) |
+| S4 app flows | Signed build, earendel-host on 47321: chat, new project, attachment (file and image), correction, restart, each by 5 unseen chat requests | 0/5 model flows. Integration done (`35c47e0f`, see S4-integration.md): signed and notarized build in scratch `agents/appint/dist`, isolated non-model checks 10/10 (start 159–541 ms, ~10 MiB; health; restart keeps state; rollback and back). Fixed since: native verification backend (`24716120`, `3357dc42`; earendel-host is now a binary of earendel-verify: `-p earendel-verify --bin earendel-host`), exact exec of the bundled earendel-migrate (`4137dbca`), isolation guards in every crate (`fd87f0eb`, `2eb3d2af`, `75ab90be`). Also done:
+- REA lane native (`d7a99832`): `rea/scenario_diff.py`, 12 scenarios × 3, 0 differences;
+- the 502 on a failing stop (`de7d1068`);
+- an end-to-end verification differential, `verify/e2e_diff.py`: 33 upstream requests, 0 differences (`a1246dcc`);
+- the skill-turn `sample` identity race (`0a543658`);
+- `http_diff` all same after F's `02e71d1e` and merge `0f09e3cb`.
+
+What remains of S4 is the model flows in the app, which need a GPU block |
 | S5 safety | Sandbox at least as strict, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %; rollback flag built and checked in isolation (`open --env EARENDEL_HOST=python`, tests/test_host_selection.py 4/4) |
 | S6 Medium | 5 tasks, same rule as S2; after the switch | 0 % |
 
@@ -352,6 +359,14 @@ Older plan (kept for reference):
 - 2026-10-26: the task_loop-tests agent sent one read-only `GET /api/ps` to the live Ollama
   (127.0.0.1:11434) at its start, against the brief. No generation and no model load happened.
   Recorded as a rule break, not as an incident with effect.
+
+- **Rust host memory after a job.** http_diff, developer-job scenarios, 2026-10-26: RSS 9.7 MiB after
+  start (Python 44 MiB) but 69–72 MiB at the end (Python 50 MiB). The job may retain memory (allocator,
+  transcript, caches). To be measured over repeated jobs before the switch; a growth per job would be a
+  leak.
+- **Harness pitfall: TMPDIR.** The default TMPDIR (`/var/folders`, under the `/var` symlink) makes the
+  Python host refuse its projects folder (`unsafe_project_directory`). Run `http_diff.py` and the other
+  task_loop harnesses with `TMPDIR=<scratch>/tmp`.
 
 ## Measured numbers
 
