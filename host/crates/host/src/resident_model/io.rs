@@ -580,7 +580,7 @@ pub fn native_urlopen(request: &HttpRequest) -> PyResult<Vec<u8>> {
         out.extend_from_slice(data);
     }
     if let Err(e) = stream.write_all(&out) {
-        return Err(PyExc::url_error(PyExc::from_io(&e, None)));
+        return Err(PyExc::url_error(socket_error(&e)));
     }
     let mut reader = std::io::BufReader::new(stream);
     let (status, reason, headers) = read_head(&mut reader)?;
@@ -601,8 +601,17 @@ pub fn native_urlopen(request: &HttpRequest) -> PyResult<Vec<u8>> {
 
 fn read_line(reader: &mut impl std::io::BufRead) -> PyResult<Vec<u8>> {
     let mut line = Vec::new();
-    reader.read_until(b'\n', &mut line).map_err(|e| PyExc::from_io(&e, None))?;
+    reader.read_until(b'\n', &mut line).map_err(|e| socket_error(&e))?;
     Ok(line)
+}
+
+/// A socket error as Python's `socket` raises it: a send/receive timeout (`SO_RCVTIMEO`/
+/// `SO_SNDTIMEO` give EAGAIN) is `TimeoutError('timed out')`, not BlockingIOError.
+fn socket_error(e: &std::io::Error) -> PyExc {
+    match e.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => PyExc::new("TimeoutError", "timed out"),
+        _ => PyExc::from_io(e, None),
+    }
 }
 
 type Headers = Vec<(String, String)>;
@@ -684,7 +693,7 @@ fn read_some(reader: &mut impl std::io::BufRead, body: &mut Vec<u8>, want: usize
                 body.extend_from_slice(&step[..k]);
                 got += k;
             }
-            Err(e) => return Err(PyExc::from_io(&e, None)),
+            Err(e) => return Err(socket_error(&e)),
         }
     }
     Ok(got)

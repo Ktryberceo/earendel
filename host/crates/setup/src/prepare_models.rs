@@ -5,7 +5,7 @@
 //! models; optional Heavy installation never competes with a chat for inference.
 //!
 //! Every module function a Python test replaces (`pull`, `installed`, `report`,
-//! `resident.warm`, `resident.loaded_names`, `resident.dual_residency`, `shutil.disk_usage`) is a
+//! `resident.warm`, `resident.touch`, `resident.loaded_names`, `resident.dual_residency`, `shutil.disk_usage`) is a
 //! method of [`Prepare`] with the native behaviour as its default, so a Rust test replaces it the
 //! same way (`tests` below mirror `tests/test_model_preparation.py` by name).
 
@@ -236,6 +236,11 @@ pub trait Prepare {
         self.resident().warm(model)
     }
 
+    /// `resident.touch(model)`: one short known answer, or the reason there is none.
+    fn touch(&self, model: &str) -> PyResult<String> {
+        self.resident().touch(model)
+    }
+
     fn loaded_names(&self) -> PyResult<Vec<Val>> {
         Ok(self.resident().loaded_names()?.iter().map(earendel_host::resident_model::io::value_to_val).collect())
     }
@@ -402,7 +407,7 @@ pub trait Prepare {
             self.report(
                 "loading",
                 &format!("Carico {} in memoria…", label(model).unwrap_or(model)),
-                "I download sono terminati. Preparo la prima risposta; non sto generando testo.",
+                "I download sono terminati. Lo carico e controllo che risponda a una domanda breve.",
                 Val::Null,
             );
             if let Err(error) = self.warm(model) {
@@ -411,6 +416,20 @@ pub trait Prepare {
                 }
                 if *model == LIGHT {
                     return Err(runtime(format!("Arc Light non si è caricato: {}. Controlla Ollama e premi Riprova.", ollama_reason(&error))));
+                }
+                medium_error = true;
+                continue;
+            }
+            // Loaded is not ready: one short known answer proves it generates (Hermes's rule).
+            if let Err(error) = self.touch(model) {
+                if !error.is("Exception") {
+                    return Err(error);
+                }
+                if *model == LIGHT {
+                    return Err(runtime(format!(
+                        "Arc Light si è caricato ma non risponde: {}. Controlla Ollama e premi Riprova.",
+                        ollama_reason(&error)
+                    )));
                 }
                 medium_error = true;
             }

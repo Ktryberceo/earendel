@@ -26,6 +26,8 @@ struct Fake {
     warm_calls: RefCell<Vec<String>>,
     warm_errors: RefCell<VecDeque<Option<PyExc>>>,
     warm_native: bool,
+    touch_calls: RefCell<Vec<String>>,
+    touch_errors: RefCell<VecDeque<Option<PyExc>>>,
     loaded: Option<Vec<Val>>,
     dual: Option<bool>,
     reports: RefCell<Vec<Report>>,
@@ -111,6 +113,17 @@ impl Prepare for Fake {
         }
     }
 
+    fn touch(&self, model: &str) -> PyResult<String> {
+        self.touch_calls.borrow_mut().push(model.into());
+        if self.warm_native {
+            return self.resident().touch(model);
+        }
+        match self.touch_errors.borrow_mut().pop_front() {
+            Some(Some(e)) => Err(e),
+            _ => Ok(String::new()),
+        }
+    }
+
     fn loaded_names(&self) -> PyResult<Vec<Val>> {
         match &self.loaded {
             Some(l) => Ok(l.clone()),
@@ -152,7 +165,12 @@ fn closed_url() -> String {
 }
 
 fn run_preparation(dual: bool, loaded: &[&str], warm_errors: Vec<Option<PyExc>>, installed: Models) -> Fake {
+    run_preparation_touch(dual, loaded, warm_errors, installed, vec![])
+}
+
+fn run_preparation_touch(dual: bool, loaded: &[&str], warm_errors: Vec<Option<PyExc>>, installed: Models, touch_errors: Vec<Option<PyExc>>) -> Fake {
     let mut fake = Fake::new(&closed_url());
+    *fake.touch_errors.borrow_mut() = touch_errors.into();
     fake.pull_override = Some(Box::new(|_| Ok(())));
     fake.installed_fixed = Some(installed);
     fake.dual = Some(dual);
@@ -221,6 +239,72 @@ fn fake_ollama(generate: impl Fn(&serde_json::Value) -> (u16, serde_json::Value)
     })
 }
 
+#[test]
+fn test_every_loaded_model_must_answer_before_it_is_ready() {
+    let fake = run_preparation(true, &[LIGHT, MEDIUM], vec![], vec![]);
+    assert_eq!(*fake.touch_calls.borrow(), vec![MEDIUM, LIGHT]);
+}
+
+#[test]
+fn test_medium_that_loads_but_cannot_answer_is_not_ready() {
+    let fake = run_preparation_touch(true, &[LIGHT, MEDIUM], vec![], vec![], vec![Some(PyExc::new("RuntimeError", "no answer")), None]);
+    let last = fake.reports.borrow().last().unwrap().clone();
+    assert_eq!(last.0, "ready");
+    assert_eq!(last.1, "Arc Light pronto. Arc Medium scaricato.");
+    assert!(last.2.contains("non è pronto"), "{}", last.2);
+}
+
+/// Preload (no prompt) answers as Ollama does; the touch prompt gets `answer`.
+fn generate_with_answer(
+    answer: impl Fn(&serde_json::Value) -> (u16, serde_json::Value) + Send + Sync + 'static,
+) -> impl Fn(&serde_json::Value) -> (u16, serde_json::Value) + Send + Sync + 'static {
+    move |body| {
+        if !earendel_core::py::truthy(&body["prompt"]) {
+            return (200, serde_json::json!({"model": body["model"], "done": true, "done_reason": "load"}));
+        }
+        answer(body)
+    }
+}
+
+#[test]
+fn test_light_that_loads_but_answers_nothing_is_a_failure() {
+    // Hermes's rule (docs/research/hermes-agent): a loaded model is not a ready model. The MLX
+    // runners of 2026-10-16 loaded fine and then failed every generation (LEARNINGS).
+    let server = fake_ollama(generate_with_answer(|body| (200, serde_json::json!({"model": body["model"], "response": "", "done": true}))), vec![LIGHT]);
+    let error = prepare_against(&server.url).unwrap_err();
+    assert!(error.is("RuntimeError"));
+    assert!(error.message.contains("Arc Light") && error.message.contains("non risponde"), "{}", error.message);
+}
+
+#[test]
+fn test_light_whose_generation_fails_is_a_failure_with_ollamas_reason() {
+    let server = fake_ollama(generate_with_answer(|_| (200, serde_json::json!({"error": "cache: offset 7049 exceeds 7048 stored keys"}))), vec![LIGHT]);
+    let error = prepare_against(&server.url).unwrap_err();
+    assert!(error.message.contains("non risponde") && error.message.contains("7048 stored keys"), "{}", error.message);
+}
+
+#[test]
+fn test_touch_is_short_deterministic_and_without_reasoning() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s2 = seen.clone();
+    let server = fake_ollama(
+        generate_with_answer(move |body| {
+            s2.lock().unwrap().push(body.clone());
+            (200, serde_json::json!({"model": body["model"], "response": "Paris.", "done": true}))
+        }),
+        vec![LIGHT],
+    );
+    let events = prepare_against(&server.url).unwrap();
+    assert_eq!(events.last().unwrap().0, "ready");
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0]["think"], serde_json::json!(false));
+    assert_eq!(seen[0]["stream"], serde_json::json!(false));
+    assert_eq!(seen[0]["options"]["temperature"], serde_json::json!(0));
+    assert!(seen[0]["options"]["num_predict"].as_i64().unwrap() <= 32);
+    assert_eq!(seen[0]["keep_alive"], serde_json::json!(-1));
+}
+
 fn prepare_against(url: &str) -> PyResult<Vec<Report>> {
     let mut fake = Fake::new(url);
     fake.pull_override = Some(Box::new(|_| Ok(())));
@@ -235,7 +319,7 @@ fn prepare_against(url: &str) -> PyResult<Vec<Report>> {
 fn test_light_evicted_by_another_client_after_loading_is_ready() {
     // 2026-10-24 21:35:17: Light's preload answered 200, then a bench's queued Heavy request
     // (num_ctx 65536) evicted it 50 ms before startup read /api/ps.
-    let server = fake_ollama(|body| (200, serde_json::json!({"model": body["model"], "done": true, "done_reason": "load"})), vec![HEAVY]);
+    let server = fake_ollama(generate_with_answer(|body| (200, serde_json::json!({"model": body["model"], "response": "paris", "done": true}))), vec![HEAVY]);
     let events = prepare_against(&server.url).unwrap();
     let last = events.last().unwrap();
     assert_eq!(last.0, "ready");

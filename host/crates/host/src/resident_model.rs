@@ -19,6 +19,60 @@ pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-co
 /// `HOLD_SECONDS`
 pub const HOLD_SECONDS: f64 = 60.0;
 
+/// `TOUCH_PROMPT`: the readiness question `touch` asks.
+pub const TOUCH_PROMPT: &str = "What is the capital of France? Answer with one word.";
+
+/// `repr(str)` (CPython's quote choice and escapes).
+pub fn py_repr_text(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+    let mut out = String::new();
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if pycompat::text::is_printable(c) => out.push(c),
+            c if (c as u32) < 0x100 => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if (c as u32) < 0x10000 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push_str(&format!("\\U{:08x}", c as u32)),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// `repr(value)` of a decoded JSON value.
+pub fn py_repr_val(v: &Val) -> String {
+    match v {
+        Val::Null => "None".into(),
+        Val::Bool(true) => "True".into(),
+        Val::Bool(false) => "False".into(),
+        Val::Int(i) => i.to_string(),
+        Val::Float(f) if f.is_nan() => "nan".into(),
+        Val::Float(f) if f.is_infinite() => if *f > 0.0 { "inf".into() } else { "-inf".into() },
+        Val::Float(f) => pycompat::json::float_repr(*f, true),
+        Val::Str(s) => py_repr_text(s),
+        Val::List(items) => format!("[{}]", items.iter().map(py_repr_val).collect::<Vec<_>>().join(", ")),
+        Val::Dict(pairs) => {
+            format!("{{{}}}", pairs.iter().map(|(k, v)| format!("{}: {}", py_repr_text(k), py_repr_val(v))).collect::<Vec<_>>().join(", "))
+        }
+    }
+}
+
+/// `str(value)` of a decoded JSON value.
+pub fn py_str_val(v: &Val) -> String {
+    match v {
+        Val::Str(s) => s.clone(),
+        other => py_repr_val(other),
+    }
+}
+
 /// The module globals: `OLLAMA_URL`, `CHAT_MODELS`, `DEFAULT_MODEL`, `NUM_CTX`, `HOLD_SECONDS`.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -285,6 +339,47 @@ impl Resident<'_> {
         Ok(())
     }
 
+    /// A loaded model is not a ready model: ask for one short, known answer (Hermes Agent's
+    /// readiness rule; the MLX runners of 2026-10-16 loaded and then failed every generation).
+    /// Raises RuntimeError with Ollama's reason or what the model wrote instead.
+    pub fn touch(&self, model: &str) -> PyResult<String> {
+        if let Some(r) = self.over.call("touch", vec![json!(model)]) {
+            return Ok(earendel_core::py::py_str(&r?));
+        }
+        let body = json!({
+            "model": model,
+            "prompt": TOUCH_PROMPT,
+            "stream": false,
+            "think": false,
+            "keep_alive": -1,
+            "options": {"num_ctx": self.cfg.num_ctx, "temperature": 0, "num_predict": 16},
+        });
+        let reply = io::value_to_val(&self.post(&body, 180.0)?);
+        if let Some(error) = io::val_get(&reply, "error")? {
+            if error.truthy() {
+                return Err(PyExc::new("RuntimeError", py_str_val(error)));
+            }
+        }
+        // `(reply.get("response") or "").strip()`
+        let text = match io::val_get(&reply, "response")? {
+            Some(Val::Str(s)) => pycompat::text::strip(s).to_string(),
+            Some(v) if v.truthy() => {
+                return Err(PyExc::new("AttributeError", format!("'{}' object has no attribute 'strip'", io::val_type(v))))
+            }
+            _ => String::new(),
+        };
+        let lower = pycompat::text::lower(&text);
+        if !lower.contains("paris") && !lower.contains("parigi") {
+            let message = if text.is_empty() {
+                "nessuna risposta".to_string()
+            } else {
+                format!("risposta inattesa {}", py_repr_text(pycompat::text::head(&text, 80)))
+            };
+            return Err(PyExc::new("RuntimeError", message));
+        }
+        Ok(text)
+    }
+
     /// Hand the model back to the normal five-minute idle timer.
     ///
     /// keep_alive 0 would unload it even if Continue is using the same Ollama.
@@ -527,6 +622,7 @@ pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String>
         "others" => Ok(json!(r.others(p["active"].as_str().unwrap_or("\u{0}")))),
         "post" => r.post(&p["body"], p["timeout"].as_f64().unwrap_or(30.0)),
         "warm" => unit(r.warm(&text(p, "model")?)),
+        "touch" => r.touch(&text(p, "model")?).map(Value::String),
         "soften" => unit(r.soften(&text(p, "model")?)),
         "loaded_names" => r.loaded_names().map(Value::Array),
         "dual_residency" => r.dual_residency().map(Value::Bool),
@@ -581,6 +677,45 @@ mod tests {
         let sys = Fixed(b"34359738368\n", "{\"models\": []}");
         let r = Resident { cfg: cfg(), sys: &sys, over: &over };
         assert!(!r.dual_residency().unwrap());
+    }
+
+    /// A server that accepts and never answers: Python's urlopen raises `TimeoutError('timed out')`
+    /// once the read times out (resident_touch_diff.py, case `timeout`); Rust raised
+    /// `BlockingIOError` (EAGAIN) before 2026-10-26, which `ensure_resident`/`hold` do not catch.
+    #[test]
+    fn a_read_timeout_is_python_timeout_error() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut c = cfg();
+        c.ollama_url = format!("http://{}", listener.local_addr().unwrap());
+        let silent = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            drop(stream);
+        });
+        let over = Overrides::none();
+        let r = Resident { cfg: c, sys: &Native, over: &over };
+        let error = r.post(&json!({"model": "m"}), 0.3).unwrap_err();
+        assert_eq!((error.kind(), error.message.as_str()), ("TimeoutError", "timed out"));
+        silent.join().unwrap();
+    }
+
+    #[test]
+    fn touch_accepts_paris_and_parigi_and_reports_the_rest() {
+        struct Reply(&'static str);
+        impl System for Reply {
+            fn urlopen(&self, _: &HttpRequest) -> PyResult<Vec<u8>> {
+                Ok(self.0.as_bytes().to_vec())
+            }
+        }
+        let over = Overrides::none();
+        let touch = |body: &'static str| Resident { cfg: cfg(), sys: &Reply(body), over: &over }.touch("m").map_err(|e| (e.kind().to_string(), e.message.clone()));
+        assert_eq!(touch(r#"{"response": " Paris.\n"}"#), Ok("Paris.".into()));
+        assert_eq!(touch(r#"{"response": "PARIGI"}"#), Ok("PARIGI".into()));
+        assert_eq!(touch(r#"{"response": "it's Rome"}"#), Err(("RuntimeError".into(), "risposta inattesa \"it's Rome\"".into())));
+        assert_eq!(touch(r#"{"response": " "}"#), Err(("RuntimeError".into(), "nessuna risposta".into())));
+        assert_eq!(touch(""), Err(("RuntimeError".into(), "nessuna risposta".into())));
+        assert_eq!(touch(r#"{"error": {"a": [1.5, null, true]}}"#), Err(("RuntimeError".into(), "{'a': [1.5, None, True]}".into())));
+        assert_eq!(touch("[]"), Err(("AttributeError".into(), "'list' object has no attribute 'get'".into())));
     }
 
     #[test]

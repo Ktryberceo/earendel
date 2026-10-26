@@ -204,7 +204,7 @@ def _check_result(value):
 
 
 FUNCTIONS = ['support_dir', 'state_path', 'log_path', 'record', 'remember', 'remembered', 'others', 'post', 'warm',
-             'soften', 'loaded_names', 'dual_residency', 'note', 'window_open', 'ensure_resident', 'hold', 'check']
+             'touch', 'soften', 'loaded_names', 'dual_residency', 'note', 'window_open', 'ensure_resident', 'hold', 'check']
 
 SPEC = {
     # Every test touching the module is proven (port map: shim, rust_test or plugin), 2026-10-25.
