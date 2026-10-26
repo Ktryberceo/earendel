@@ -21,7 +21,7 @@ test_bench_runner.RunTask.test_engine_lines_are_kept_as_evidence	pure		python_on
 test_bench_runner.RunTask.test_harness_exception_is_recorded_as_error_without_verifier	pure		python_only		0	0
 test_bench_runner.RunTask.test_pass_appends_one_schema_line_and_keeps_evidence	pure		python_only		0	0
 test_bench_runner.RunTask.test_unexpected_exception_is_recorded_not_raised	pure		python_only		0	0
-test_bench_runner.Selection.test_loops_use_the_class_the_app_would_select	whitebox		shim	run_all.py, all ports (3.15.1, 3.12.14)	4	0
+test_bench_runner.Selection.test_loops_use_the_class_the_app_would_select	whitebox		shim	run_all.py, all ports (3.15.1, 3.12.14)	5	0
 test_bench_runner.Selection.test_retired_tasks_run_only_by_explicit_id	pure		python_only		0	0
 test_bench_runner.Selection.test_tasks_and_verifiers	pure		python_only		0	0
 test_bench_runner.Selection.test_the_job_gets_the_contract_the_app_builds_after_the_chat_routes_to_develop	pure		shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -101,6 +101,7 @@ test_developer_acceptance.ExamplesWithFiles.test_a_usage_name_is_the_compiled_pr
 test_developer_acceptance.ExamplesWithFiles.test_a_wrong_answer_is_still_refused	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_an_example_naming_an_input_file_gets_its_data_in_that_file	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_an_example_the_host_cannot_run_never_blocks	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_developer_acceptance.ExamplesWithFiles.test_oracle_cases_the_host_cannot_run_never_count_against_the_program	boundary	developer_acceptance,developer_workspace	shim	jobs/run_tests.py, shim.py --port developer_acceptance (3.12.14)	0	0
 test_developer_admission.AdmissionTests.test_cancelled_branch_result_never_returns_false_to_forward_path	whitebox	developer_runtime	shim	run_all.py, all ports (3.15.1, 3.12.14)	2	0
 test_developer_admission.AdmissionTests.test_lock_wait_is_cancellable_before_auth_or_admission	whitebox	developer_runtime	shim	run_all.py, all ports (3.15.1, 3.12.14)	3	0
 test_developer_admission.AdmissionTests.test_no_developer_in_resolved_branch_releases_claim	whitebox	developer_runtime	shim	run_all.py, all ports (3.15.1, 3.12.14)	2	0
@@ -254,6 +255,22 @@ test_developer_data_workspace.DataWorkspaceSandbox.test_repeated_stage_checks_le
 test_developer_data_workspace.DataWorkspaceSandbox.test_source_sql_change_after_check_refuses_promotion_and_first_restaged_retry_succeeds	whitebox	developer_data,developer_workspace	shim	run_all.py, all ports (3.12.14; 3.15.1: known_gaps.tsv)	0	5
 test_developer_data_workspace.DataWorkspaceSandbox.test_stop_during_real_runner_reaps_owned_process_group_and_first_retry_succeeds	whitebox	developer_data,developer_workspace	rust_test	workspace_store::tests::stop_during_real_runner_reaps_owned_process_group_and_first_retry_succeeds	0	8
 test_developer_data_workspace.DataWorkspaceSandbox.test_total_stage_deadline_fails_closed_and_first_retry_succeeds	whitebox	developer_data,developer_workspace	shim	run_all.py, all ports (3.12.14; 3.15.1: known_gaps.tsv)	0	5
+test_developer_docker.FakeCliTests.test_a_symlinked_build_directory_is_refused	whitebox	developer_docker	python_only		1	0
+test_developer_docker.FakeCliTests.test_busy_workspace_is_refused_like_the_sandbox	whitebox	developer_docker	python_only		1	5
+test_developer_docker.FakeCliTests.test_cancel_kills_the_container	whitebox	developer_docker	python_only		1	0
+test_developer_docker.FakeCliTests.test_container_is_offline_limited_pinned_and_sees_only_the_project	whitebox	developer_docker	python_only		1	0
+test_developer_docker.FakeCliTests.test_direct_program_and_stdin	whitebox	developer_docker	python_only		1	0
+test_developer_docker.FakeCliTests.test_docker_failures_have_their_own_reasons	whitebox	developer_docker	python_only		1	0
+test_developer_docker.FakeCliTests.test_host_built_program_stays_on_the_host	pure	developer_docker	python_only		0	0
+test_developer_docker.FakeCliTests.test_output_is_capped	whitebox	developer_docker	python_only		1	0
+test_developer_docker.FakeCliTests.test_timeout_kills_the_named_container	whitebox	developer_docker	python_only		1	0
+test_developer_docker.SelectionTests.test_enabled_selects_listed_runtimes_and_linux_requests	whitebox	developer_docker	python_only		4	0
+test_developer_docker.SelectionTests.test_force_enables_but_never_without_a_pinned_image_or_cli	whitebox	developer_docker	python_only		6	0
+test_developer_docker.SelectionTests.test_off_by_default	whitebox	developer_docker	python_only		3	0
+test_developer_docker.SelectionTests.test_settings_read_the_shared_file	whitebox	developer_docker	python_only		2	0
+test_developer_docker.SelectionTests.test_the_test_switch_turns_the_setting_off	whitebox	developer_docker	python_only		3	0
+test_developer_docker.JobRoutingTests.test_commands_go_to_the_selected_backend	whitebox	developer_docker	python_only		1	0
+test_developer_docker.RealDockerTest.test_linux_offline_read_only_sources_writable_build	boundary	developer_docker,developer_workspace	python_only		0	0
 test_developer_engine_setting.SettingTests.test_menu_offers_the_previous_engine_without_experimental_wording	whitebox	developer_settings	python_only		1	0
 test_developer_engine_setting.SettingTests.test_the_tool_loop_is_the_default_and_only_explicit_plan_selects_the_previous_engine	whitebox	developer_settings	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
 test_developer_engine_setting.JobClassTests.test_default_setting_builds_the_tool_loop_with_review_v2	whitebox	developer_review_v2,developer_runtime,developer_settings,developer_tools	shim	run_all.py, all ports (3.15.1, 3.12.14)	2	0
@@ -711,12 +728,24 @@ test_developer_skills.SkillIndexTests.test_index_lists_every_file	pure	developer
 test_developer_skills.SkillReadTests.test_read_rejects_unknown_names_and_path_tricks	pure	developer_skills	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_skills.SkillReadTests.test_read_returns_the_file_text	pure	developer_skills	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_skills.SkillReadTests.test_unknown_name_error_lists_the_available_skills	pure	developer_skills	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_developer_subagent.DelegateTests.test_context_budget_forces_the_report	whitebox	developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_delegations_per_job_and_task_size_are_limited	whitebox	developer_subagent,developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_diagnose_runs_checks_but_cannot_edit	whitebox	developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_disabled_delegate_is_not_offered_and_is_refused	whitebox	developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_experiment_may_write_and_run_but_sources_are_restored	whitebox	developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_explore_cannot_write_finish_or_delegate	whitebox	developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_explore_runs_in_a_fresh_context_with_read_only_tools	whitebox	developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_no_report_after_the_forced_turn_is_a_failed_delegation	whitebox	developer_subagent,developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_result_is_bounded_and_prose_counts_as_a_report	whitebox	developer_subagent,developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_subagent_turn_uses_the_jobs_context_size_and_a_smaller_output_cap	whitebox	developer_subagent,developer_tools,developer_workspace	python_only		0	1
+test_developer_subagent.DelegateTests.test_turn_budget_ends_with_one_report_only_turn	whitebox	developer_subagent,developer_tools,developer_workspace	python_only		0	1
 test_developer_tools.ToolLoopTests.test_a_command_line_script_is_verified_by_running_it_not_by_its_own_tests	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_a_follow_up_is_told_to_reproduce_the_problem_before_changing	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_a_history_placeholder_is_never_written_as_content	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_a_missing_host_prerequisite_stops_the_job_at_once	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	3
 test_developer_tools.ToolLoopTests.test_a_model_call_cut_by_an_engine_restart_is_retried_once	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_a_model_that_refuses_every_turn_stops_the_job_quickly	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
+test_developer_tools.ToolLoopTests.test_a_review_model_that_breaks_down_does_not_throw_the_program_away	whitebox	developer_tools,developer_workspace	shim	jobs/run_tests.py (3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_a_source_that_passes_is_delivered_at_the_turn_limit	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_a_turn_past_its_limit_is_followed_by_an_act_now_turn	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_a_turn_past_its_reasoning_budget_is_followed_by_an_act_now_turn	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
@@ -741,6 +770,7 @@ test_developer_tools.ToolLoopTests.test_reasoning_cut_by_the_cap_is_followed_by_
 test_developer_tools.ToolLoopTests.test_repeated_call_on_unchanged_source_is_not_run	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_review_concern_is_returned_and_unchanged_source_cannot_pass	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_run_check_accepts_only_existing_profiles	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
+test_developer_tools.ToolLoopTests.test_the_call_limit_the_host_enforces_is_the_one_it_states	pure	developer_tools	shim	jobs/run_tests.py (3.12.14)	0	0
 test_developer_tools.ToolLoopTests.test_the_last_turns_remind_the_actor_to_finish	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_the_static_review_blocks_at_most_twice_per_job	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_three_failing_checks_ask_for_reflection_and_plan_is_kept	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
@@ -858,6 +888,15 @@ test_developer_workspace.HostExecution.test_tests_may_call_ffmpeg_as_a_child	whi
 test_developer_workspace.HostExecution.test_timeout_cancel_and_following_success_clean_process_group	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_earendel_bridge.AgentInTheActorsPlace.test_a_scripted_agent_goes_through_a_whole_job	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_earendel_bridge.AgentInTheActorsPlace.test_replies_keep_the_models_shape	pure		python_only		0	0
+test_earendel_mcp.ServerTests.test_a_failed_or_crashed_job_is_not_ok	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_a_second_build_is_refused_while_one_runs	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_bad_arguments_are_tool_errors_not_crashes	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_build_reports_progress_then_the_hosts_verdict	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_initialize_and_list_tools	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_malformed_client_lines_get_errors_and_the_server_stays_up	boundary	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_runs_as_a_stdio_process	boundary	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_serve_speaks_newline_delimited_json	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_unknown_method_is_a_json_rpc_error	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_extended_export_sanitizes_samples_and_comparison	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_groups_do_not_pool_models_outcomes_or_operations	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_http_profile_body_and_invalid_profile	whitebox	portable_verification,task_loop	rust_test	task_loop::tests::test_http_profile_body_and_invalid_profile	2	0
@@ -967,6 +1006,10 @@ test_heavy_discovery.HeavyTests.test_metadata_is_from_manifest_and_unavailable_i
 test_heavy_discovery.HeavyTests.test_process_interruption_releases_lock_and_retry_reuses_partial	whitebox	heavy_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	2	0
 test_heavy_discovery.HeavyTests.test_success_event_without_inventory_is_failure	whitebox	heavy_model,prepare_models	shim	run_all.py, all ports (3.15.1, 3.12.14)	4	0
 test_heavy_discovery.HeavyAdmissionTests.test_absent_and_unobservable_are_rejected_before_provider_or_tools	whitebox	heavy_model,task_loop	rust_test	task_loop::tests::test_absent_and_unobservable_are_rejected_before_provider_or_tools	3	0
+test_host_selection.HostSelection.test_an_unknown_choice_starts_nothing	boundary	task_loop	python_only		0	0
+test_host_selection.HostSelection.test_another_program_on_the_port_is_never_stopped	boundary	task_loop	python_only		0	0
+test_host_selection.HostSelection.test_rust_by_default_rollback_to_python_and_back	boundary	chat_agent,task_loop	python_only		0	0
+test_host_selection.HostSelection.test_without_the_binary_the_default_is_python	boundary	task_loop	python_only		0	0
 test_installer_diagnostics.InstallerTests.test_binary_and_xml_plists_from_pipe	boundary		rust_test	installer_io::tests::test_binary_and_xml_plists_from_pipe	0	0
 test_installer_diagnostics.InstallerTests.test_download_resumes_partial_file_with_range	boundary	installer_io	rust_test	installer_io::tests::test_download_resumes_partial_file_with_range	0	0
 test_installer_diagnostics.InstallerTests.test_mount_parse_failure_detaches_only_owned_mount	whitebox	installer_io	rust_test	installer_io::tests::test_mount_parse_failure_detaches_only_owned_mount	2	0
@@ -985,26 +1028,37 @@ test_leggi_dati.RealFiles.test_semicolon_export_with_units_and_timestamp	pure		p
 test_leggi_dati_parity.Parity.test_javascript_and_python_helpers_agree	boundary		python_only		0	0
 test_literal_input.LiteralInputTests.test_unknown_build_is_not_guessed	pure	literal_input	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_literal_input.LiteralInputTests.test_versioned_graph_and_only_static_routes	pure	literal_input	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
-test_model_preparation.PreparationTests.test_chat_selection_never_sends_an_extra_inference_request	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	3	0
-test_model_preparation.PreparationTests.test_download_does_not_start_without_disk_space	whitebox	prepare_models	rust_test	prepare_models::tests::test_download_does_not_start_without_disk_space	3	0
-test_model_preparation.PreparationTests.test_dual_readiness_is_verified_and_light_is_loaded_last	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_dual_readiness_is_verified_and_light_is_loaded_last	6	0
-test_model_preparation.PreparationTests.test_evicted_medium_is_never_reported_as_ready	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_evicted_medium_is_never_reported_as_ready	6	0
-test_model_preparation.PreparationTests.test_failed_heavy_replacement_does_not_block_startup	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_failed_heavy_replacement_does_not_block_startup	6	0
-test_model_preparation.PreparationTests.test_failed_medium_still_allows_light	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_failed_medium_still_allows_light	6	0
-test_model_preparation.PreparationTests.test_gguf_under_pinned_name_and_unmapped_models_are_current	pure	prepare_models	rust_test	prepare_models::tests::test_gguf_under_pinned_name_and_unmapped_models_are_current	0	0
-test_model_preparation.PreparationTests.test_heavy_download_never_preloads	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_heavy_download_never_preloads	3	0
-test_model_preparation.PreparationTests.test_installed_models_are_not_pulled_again	whitebox	prepare_models	rust_test	prepare_models::tests::test_installed_models_are_not_pulled_again	2	0
-test_model_preparation.PreparationTests.test_light_evicted_by_another_client_after_loading_is_ready	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	4	0
-test_model_preparation.PreparationTests.test_light_load_error_is_a_failure_with_ollamas_reason	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	4	0
-test_model_preparation.PreparationTests.test_memory_policy_accounts_for_other_applications	whitebox	resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	2	0
-test_model_preparation.PreparationTests.test_memory_policy_allows_dual_loading_with_headroom	whitebox	resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	2	0
-test_model_preparation.PreparationTests.test_missing_light_model_is_a_failure	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	4	0
-test_model_preparation.PreparationTests.test_mlx_weights_under_pinned_name_are_replaced_by_gguf	whitebox	prepare_models	rust_test	prepare_models::tests::test_mlx_weights_under_pinned_name_are_replaced_by_gguf	3	0
-test_model_preparation.PreparationTests.test_monitor_never_reloads_an_evicted_model	whitebox	resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	5	0
-test_model_preparation.PreparationTests.test_small_memory_downloads_both_but_only_warms_light	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_small_memory_downloads_both_but_only_warms_light	6	0
-test_model_preparation.PreparationTests.test_startup_replaces_installed_mlx_heavy_but_never_installs_it	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_startup_replaces_installed_mlx_heavy_but_never_installs_it	6	0
-test_model_preparation.PreparationTests.test_stream_failure_then_retry_checks_installed_state	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_stream_failure_then_retry_checks_installed_state	2	0
-test_model_preparation.PreparationTests.test_unreachable_ollama_is_a_failure	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	4	0
+test_model_preparation.PreparationTests.test_chat_selection_never_sends_an_extra_inference_request	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	4	0
+test_model_preparation.PreparationTests.test_download_does_not_start_without_disk_space	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_download_does_not_start_without_disk_space	4	0
+test_model_preparation.PreparationTests.test_dual_readiness_is_verified_and_light_is_loaded_last	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_dual_readiness_is_verified_and_light_is_loaded_last	8	0
+test_model_preparation.PreparationTests.test_every_loaded_model_must_answer_before_it_is_ready	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_every_loaded_model_must_answer_before_it_is_ready	8	0
+test_model_preparation.PreparationTests.test_evicted_medium_is_never_reported_as_ready	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_evicted_medium_is_never_reported_as_ready	8	0
+test_model_preparation.PreparationTests.test_failed_heavy_replacement_does_not_block_startup	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_failed_heavy_replacement_does_not_block_startup	8	0
+test_model_preparation.PreparationTests.test_failed_medium_still_allows_light	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_failed_medium_still_allows_light	8	0
+test_model_preparation.PreparationTests.test_gguf_under_pinned_name_and_unmapped_models_are_current	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_gguf_under_pinned_name_and_unmapped_models_are_current	1	0
+test_model_preparation.PreparationTests.test_heavy_download_never_preloads	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_heavy_download_never_preloads	4	0
+test_model_preparation.PreparationTests.test_installed_models_are_not_pulled_again	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_installed_models_are_not_pulled_again	3	0
+test_model_preparation.PreparationTests.test_light_evicted_by_another_client_after_loading_is_ready	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	5	0
+test_model_preparation.PreparationTests.test_light_load_error_is_a_failure_with_ollamas_reason	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	5	0
+test_model_preparation.PreparationTests.test_light_that_loads_but_answers_nothing_is_a_failure	whitebox	prepare_models,resident_model	shim	run_all.py (3.12.14)	5	0
+test_model_preparation.PreparationTests.test_light_whose_generation_fails_is_a_failure_with_ollamas_reason	whitebox	prepare_models,resident_model	shim	run_all.py (3.12.14)	5	0
+test_model_preparation.PreparationTests.test_medium_that_loads_but_cannot_answer_is_not_ready	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_medium_that_loads_but_cannot_answer_is_not_ready	8	0
+test_model_preparation.PreparationTests.test_memory_policy_accounts_for_other_applications	whitebox	resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	3	0
+test_model_preparation.PreparationTests.test_memory_policy_allows_dual_loading_with_headroom	whitebox	resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	3	0
+test_model_preparation.PreparationTests.test_missing_light_model_is_a_failure	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	5	0
+test_model_preparation.PreparationTests.test_mlx_weights_under_pinned_name_are_replaced_by_gguf	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_mlx_weights_under_pinned_name_are_replaced_by_gguf	4	0
+test_model_preparation.PreparationTests.test_monitor_never_reloads_an_evicted_model	whitebox	resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	6	0
+test_model_preparation.PreparationTests.test_small_memory_downloads_both_but_only_warms_light	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_small_memory_downloads_both_but_only_warms_light	8	0
+test_model_preparation.PreparationTests.test_startup_replaces_installed_mlx_heavy_but_never_installs_it	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_startup_replaces_installed_mlx_heavy_but_never_installs_it	8	0
+test_model_preparation.PreparationTests.test_stream_failure_then_retry_checks_installed_state	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_stream_failure_then_retry_checks_installed_state	3	0
+test_model_preparation.PreparationTests.test_touch_is_short_deterministic_and_without_reasoning	whitebox	prepare_models,resident_model	shim	run_all.py (3.12.14)	5	0
+test_model_preparation.PreparationTests.test_unreachable_ollama_is_a_failure	whitebox	prepare_models,resident_model	shim	run_all.py, all ports (3.15.1, 3.12.14)	5	0
+test_model_roles.Roles.test_128_gb_never_picks_a_model_earendel_cannot_ship	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_64_gb_keeps_todays_measured_models	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_a_ranked_candidate_must_still_clear_the_speed_floor	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_a_small_mac_keeps_light_only	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_explicit_wired_limit_wins_over_the_default_share	pure	model_roles	shim	run_all.py (3.12.14)	0	0
+test_model_roles.Roles.test_unmeasured_candidates_are_never_chosen	pure	model_roles	shim	run_all.py (3.12.14)	0	0
 test_native_file_picker.NativeFilePicker.test_the_chat_window_answers_the_pages_file_picker	pure		python_only		0	0
 test_portable_verification.RunnerTests.test_budget_no_sends_and_concurrent_start	whitebox	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
 test_portable_verification.RunnerTests.test_busy_memory_and_unknown_tasks_refuse_without_run	whitebox	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	2	0
@@ -1228,6 +1282,18 @@ test_sandbox_test_ports.LeasedTestPortsTests.test_python_test_starts_a_real_serv
 test_sandbox_test_ports.LeasedTestPortsTests.test_run_command_gets_leased_ports_too	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_sandbox_test_ports.LeasedTestPortsTests.test_the_node_skill_snippets_pass_in_the_sandbox	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_sandbox_test_ports.LeasedTestPortsTests.test_the_sandbox_rules_python_snippet_passes	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_skill_candidates.CandidateTests.test_a_clean_skill_becomes_an_eligible_candidate_in_arc_format	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_candidates.CandidateTests.test_candidates_never_reach_arcs_skill_index	pure	developer_skills,skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_candidates.CandidateTests.test_each_blocking_problem_is_reported	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_candidates.CandidateTests.test_folded_description_is_one_line	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_candidates.CandidateTests.test_invisible_or_look_alike_characters_do_not_hide_bench_text	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_candidates.CandidateTests.test_malformed_files_raise	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_candidates.CandidateTests.test_ordinary_non_latin_text_is_not_refused	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_candidates.CandidateTests.test_text_shared_with_a_bench_request_is_refused	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_candidates.CandidateTests.test_the_real_bench_is_read_but_never_the_sealed_gate	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_usage.SkillUsageTests.test_a_corrupt_file_starts_over_and_old_jobs_are_dropped	whitebox	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	1
+test_skill_usage.SkillUsageTests.test_reads_are_counted_once_per_job_against_the_verdict	pure	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
+test_skill_usage.SkillUsageTests.test_suggestions_never_read_idle_and_never_verified	pure	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
 test_stability.ContextTests.test_code_tool_pairs_images_never_rewritten	pure	context_budget	plugin	D5/D7: Open WebUI plug-in stays Python	0	0
 test_stability.ContextTests.test_prose_and_corrections_in_middle_survive	pure	context_budget	plugin	D5/D7: Open WebUI plug-in stays Python	0	0
 test_stability.ContextTests.test_schemas_are_budgeted	pure	context_budget	plugin	D5/D7: Open WebUI plug-in stays Python	0	0
@@ -1236,6 +1302,9 @@ test_stability.ContextTests.test_unique_oversized_request_is_explicit_error	pure
 test_stability.CancelTests.test_close_before_ack_cancels_late_provider_task	pure	task_loop	rust_test	task_loop::tests::test_close_before_ack_cancels_late_provider_task	0	0
 test_stability.CancelTests.test_other_windows_are_not_stopped	pure	task_loop	rust_test	task_loop::tests::test_other_windows_are_not_stopped	0	0
 test_stability.CancelTests.test_provider_failure_is_not_success	pure	task_loop	rust_test	task_loop::tests::test_provider_failure_is_not_success	0	0
+test_supply_chain.Pins.test_bundled_python_runtime_is_checksummed	pure		python_only		0	0
+test_supply_chain.Pins.test_every_compose_image_is_pinned_by_digest	pure		python_only		0	0
+test_supply_chain.Pins.test_scripts_use_the_same_pinned_images_as_compose	pure		python_only		0	0
 test_text_export.Selection.test_framing_names_and_second_actions_rejected	pure	file_contract	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_text_export.Selection.test_frozen_positive_bytes_and_identity	pure	file_contract	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_text_export.Selection.test_invalid_payload_boundaries	pure	file_contract	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -1269,26 +1338,12 @@ test_text_export.Boundaries.test_verification_faults_old_cards_and_multiple_ids	
 test_text_export.Boundaries.test_verified_files_event_order_and_cancel_clears_cards	whitebox	file_contract,runtime_diagnostics,task_loop,write_file_tool	python_only	task_loop partial-differential: txt-skill-verified (files event before completion event); cancel sub-case not covered	1	0
 test_text_export.Boundaries.test_writer_exact_arguments_deferred_event_and_concurrency	whitebox	file_contract,runtime_diagnostics,task_loop,write_file_tool	python_only	task_loop unproven: TXT skill flow over the Python write_file plug-in fixtures (complete_traced/persist_skill_rejection/skill_readiness/finish_file with patched writer); differential covers readiness refusal only (text-export-unready)	1	0
 test_text_export.Boundaries.test_wrong_args_and_forged_metadata_never_store	whitebox	file_contract,runtime_diagnostics,task_loop,write_file_tool	python_only	task_loop unproven: TXT skill flow over the Python write_file plug-in fixtures (complete_traced/persist_skill_rejection/skill_readiness/finish_file with patched writer); differential covers readiness refusal only (text-export-unready)	1	0
-test_developer_acceptance.ExamplesWithFiles.test_oracle_cases_the_host_cannot_run_never_count_against_the_program	boundary	developer_acceptance,developer_workspace	shim	jobs/run_tests.py, shim.py --port developer_acceptance (3.12.14)	0	0
-test_developer_tools.ToolLoopTests.test_a_review_model_that_breaks_down_does_not_throw_the_program_away	whitebox	developer_tools,developer_workspace	shim	jobs/run_tests.py (3.12.14)	0	1
-test_developer_tools.ToolLoopTests.test_the_call_limit_the_host_enforces_is_the_one_it_states	pure	developer_tools	shim	jobs/run_tests.py (3.12.14)	0	0
-test_model_preparation.PreparationTests.test_every_loaded_model_must_answer_before_it_is_ready	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_every_loaded_model_must_answer_before_it_is_ready	7	0
-test_model_preparation.PreparationTests.test_medium_that_loads_but_cannot_answer_is_not_ready	whitebox	prepare_models,resident_model	rust_test	prepare_models::tests::test_medium_that_loads_but_cannot_answer_is_not_ready	7	0
-test_model_preparation.PreparationTests.test_light_that_loads_but_answers_nothing_is_a_failure	whitebox	prepare_models,resident_model	shim	run_all.py (3.12.14)	4	0
-test_model_preparation.PreparationTests.test_light_whose_generation_fails_is_a_failure_with_ollamas_reason	whitebox	prepare_models,resident_model	shim	run_all.py (3.12.14)	4	0
-test_model_preparation.PreparationTests.test_touch_is_short_deterministic_and_without_reasoning	whitebox	prepare_models,resident_model	shim	run_all.py (3.12.14)	4	0
-test_model_roles.Roles.test_64_gb_keeps_todays_measured_models	pure	model_roles	shim	run_all.py (3.12.14)	0	0
-test_model_roles.Roles.test_128_gb_never_picks_a_model_earendel_cannot_ship	pure	model_roles	shim	run_all.py (3.12.14)	0	0
-test_model_roles.Roles.test_unmeasured_candidates_are_never_chosen	pure	model_roles	shim	run_all.py (3.12.14)	0	0
-test_model_roles.Roles.test_explicit_wired_limit_wins_over_the_default_share	pure	model_roles	shim	run_all.py (3.12.14)	0	0
-test_model_roles.Roles.test_a_small_mac_keeps_light_only	pure	model_roles	shim	run_all.py (3.12.14)	0	0
-test_model_roles.Roles.test_a_ranked_candidate_must_still_clear_the_speed_floor	pure	model_roles	shim	run_all.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_runs_as_a_stdio_process	subprocess	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_initialize_and_list_tools	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_unknown_method_is_a_json_rpc_error	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_build_reports_progress_then_the_hosts_verdict	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_a_second_build_is_refused_while_one_runs	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_a_failed_or_crashed_job_is_not_ok	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_bad_arguments_are_tool_errors_not_crashes	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_serve_speaks_newline_delimited_json	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_malformed_client_lines_get_errors_and_the_server_stays_up	subprocess	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_training_dataset.Build.test_audit_line_demotes_a_pass	pure		python_only		0	0
+test_training_dataset.Build.test_malformed_unfinished_elided_and_looping_transcripts_are_refused	pure		python_only		0	0
+test_training_dataset.Build.test_only_delivered_and_verified_runs_enter	pure		python_only		0	0
+test_training_dataset.Build.test_outside_agent_runs_never_enter	pure		python_only		0	0
+test_training_dataset.Build.test_same_delivered_sources_keep_the_shortest_trajectory	pure		python_only		0	0
+test_training_dataset.Build.test_split_is_by_task_never_by_run	pure		python_only		0	0
+test_training_dataset.Build.test_verified_run_is_kept_in_the_exact_tool_format	pure		python_only		0	0
+test_training_dataset.ChatSamples.test_a_small_window_keeps_whole_exchanges_and_never_cuts_the_learned_turn	pure		python_only		0	0
+test_training_dataset.ChatSamples.test_one_sample_per_assistant_turn_ending_with_that_turn	pure		python_only		0	0
