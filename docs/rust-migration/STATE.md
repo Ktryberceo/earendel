@@ -267,7 +267,9 @@ the main session, which tracks it in ROADMAP.
 - the skill-turn `sample` identity race (`0a543658`);
 - `http_diff` all same after F's `02e71d1e` and merge `0f09e3cb`.
 
-What remains of S4 is the model flows in the app, which need a GPU block |
+What remains of S4 is the model flows in the app, which need a GPU block. The build for the S4 flows (script `S4-founder-flows.md`, `<app>`) is R1's rehearsal 0.3.0-rc1, notarized (id 396343a8), from merge 78385a4e (main e01cbad9 + rust/migration 0a8d196c):
+`/Users/user/Repos/Formray/earendel/.claude/worktrees/agitated-germain-d061de/output/dist-0.3.0-rc1/Earendel.app`
+(zip SHA-256 `6cac3670ab709071796f82d6222c3a3c5c3f82a8526cc30237f6af9a07c62628`). Its product code (scripts/, bench/, host) equals S2's `ab945ce8`. If S2 or S3 lead to a fix, the build must be rebuilt before S4 |
 | S5 safety | Sandbox at least as strict, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %; rollback flag built and checked in isolation (`open --env EARENDEL_HOST=python`, tests/test_host_selection.py 4/4) |
 | S6 Medium | 5 tasks, same rule as S2; after the switch | 0 % |
 
