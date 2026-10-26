@@ -53,6 +53,9 @@ def docker_cli():
 
 
 def backend_for(contract):
+    # scripts/check.sh sets EARENDEL_DOCKER_OFF: no test may follow the founder's real setting.
+    if os.environ.get('EARENDEL_DOCKER_OFF') and not FORCE:
+        return None
     chosen = settings()
     if not (FORCE or chosen.get('enabled') is True):
         return None

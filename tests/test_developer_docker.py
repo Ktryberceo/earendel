@@ -156,6 +156,17 @@ class FakeCliTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SelectionTests(unittest.TestCase):
+    def setUp(self):
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('EARENDEL_DOCKER_OFF', None)
+
+    def test_the_test_switch_turns_the_setting_off(self):
+        os.environ['EARENDEL_DOCKER_OFF'] = '1'
+        with self.settings({'enabled': True, 'image': IMAGE}), patch.object(docker, 'docker_cli', return_value='/x'):
+            self.assertIsNone(docker.backend_for({'runtime': 'python'}))
+
     def settings(self, value):
         return patch.object(docker, 'settings', return_value=value)
 
@@ -246,13 +257,17 @@ def _remove_soon(folder):
 
 
 def _installed_image():
+    # By its tag, never from the founder's settings file (LEARNINGS 2026-10-18).
     cli = docker.docker_cli()
-    image = docker.settings().get('image')
-    if not cli or not image:
+    if not cli:
         return None, None
-    probe = subprocess.run([cli, 'image', 'inspect', '--format', '{{.Id}}', image], capture_output=True, text=True,
-                           timeout=30)
-    return (cli, image) if probe.returncode == 0 and probe.stdout.strip() == image else (None, None)
+    try:
+        probe = subprocess.run([cli, 'image', 'inspect', '--format', '{{.Id}}', docker.IMAGE_NAME + ':1'],
+                               capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None
+    image = probe.stdout.strip()
+    return (cli, image) if probe.returncode == 0 and image.startswith('sha256:') else (None, None)
 
 
 class RealDockerTest(unittest.IsolatedAsyncioTestCase):
