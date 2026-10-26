@@ -122,7 +122,7 @@ HOST_BIN_DIR="${EARENDEL_HOST_BIN_DIR:-}"
 if [ -z "$HOST_BIN_DIR" ]; then
   HOST_TARGET="${CARGO_TARGET_DIR:-$PWD/host/target}"
   (cd host && CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
-    -p earendel-host --bin earendel-host -p earendel-data --bin earendel-migrate)
+    -p earendel-verify --bin earendel-host -p earendel-data --bin earendel-migrate)
   HOST_BIN_DIR="${HOST_TARGET}/release"
 fi
 for name in earendel-host earendel-migrate; do

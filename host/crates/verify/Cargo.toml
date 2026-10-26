@@ -17,6 +17,13 @@ path = "src/lib.rs"
 name = "earendel-verify"
 path = "src/bin/earendel-verify.rs"
 
+# The task module (`python3 task_loop.py`), with this crate's verification backend. The source
+# stays beside the host crate it drives; it is a binary of this package because the verification
+# backend depends on the host (a host binary cannot depend on it).
+[[bin]]
+name = "earendel-host"
+path = "../host/src/bin/earendel-host.rs"
+
 # Test tooling only: earendel-core-bridge plus this crate's entry points (`portable_verification.*`).
 [[bin]]
 name = "earendel-verify-bridge"
@@ -33,3 +40,5 @@ num-bigint.workspace = true
 num-traits.workspace = true
 sha2.workspace = true
 libc.workspace = true
+# native.rs: the pump that runs the backend's awaited calls on the task loop (same pin as earendel-host).
+tokio = { version = "=1.54.1", features = ["rt", "sync", "macros", "time"] }

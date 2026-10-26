@@ -7,6 +7,7 @@
 //! * [`runner`] / [`backend`]: the runner and its production backend, written against small
 //!   traits (attributes, task loop, diagnostics) so the unchanged Python tests drive them.
 //! * [`socket`]: the hand-written WebSocket / Engine.IO / Socket.IO client.
+//! * [`native`]: the runner and backend on the native task loop (`earendel-host`'s service).
 //!
 //! `scripts/verify-delivery.py` is a development harness on `output/delivery/probe_live.py` (not
 //! shipped, not in the repository): see `delivery` for its ported logic.
@@ -17,6 +18,7 @@ pub mod delivery;
 pub mod export;
 pub mod html;
 mod html_entities;
+pub mod native;
 pub mod pdf;
 pub mod report;
 pub mod rt;
