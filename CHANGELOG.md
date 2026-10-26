@@ -13,6 +13,9 @@
 - Clearer feedback: a build says when it had no warnings and counts them; a too-long final summary
   is refused with its length; watching a window app reports the window size and what the app's own
   screen capture really saw, and a swatch's border is not counted as a swatch.
+- A slower model (Medium) gets more time: its brief may take 7 minutes instead of 4, and a project that
+  it writes below 15 tokens a second may run 90 minutes instead of 60. Every job records where its time
+  went. A failed check of the request's example now shows the exact command run and the error printed.
 - New abilities: delete a project file, run a test on the files as they were before the last change
   (to see a regression test fail on the old code), and the built program is rebuilt before it runs
   when the source changed.

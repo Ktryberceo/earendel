@@ -231,6 +231,46 @@ class TimeLimits(unittest.TestCase):
         self.assertGreaterEqual(developer_brief.CHECK_LIMIT_S, developer_brief.CHECK_TOKENS / 8)
 
 
+class DeadlineFromSpeed(unittest.IsolatedAsyncioTestCase):
+    # Session C, bench 2026-10-26: Medium (8-9 tokens/s) lost csv and kmeans to the fixed 3,600 s deadline,
+    # kmeans with a program the hidden verifier passes; Heavy (33-55 tokens/s) ran the same tasks in 15-55 min.
+    async def run_at(self, tokens_per_second):
+        turns = [turn(call('write_file', path='main.rs', content='fn main(){}')),
+                 turn(call('run_check', profile='rust_build', path='main.rs')),
+                 turn(call('finish', summary='done'))]
+
+        async def chat(model, messages, tools_, timeout, **options):
+            reply = turns.pop(0) if turns else turn()
+            return reply, {'eval_count': int(tokens_per_second * 10), 'eval_duration': 10 * 10 ** 9}
+
+        async def reviewer(model, messages, timeout):
+            return verdict(), {}
+        job = ToolLoopJob(CommandWorkspace(), contract(limit_s=3600), 'm', chat=chat, reviewer=reviewer)
+        base = job.deadline - job.started
+        result = await job.run()
+        return job, base, result
+
+    async def test_a_slow_model_gets_more_time_once(self):
+        job, base, result = await self.run_at(8)
+        self.assertAlmostEqual(job.deadline - job.started, base * tools.DEADLINE_STRETCH, delta=1)
+        rows = [row for row in job.history if row.get('phase') == 'deadline_stretched']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['tokens_per_s'], 8.0)
+
+    async def test_a_fast_model_keeps_the_deadline(self):
+        job, base, result = await self.run_at(40)
+        self.assertAlmostEqual(job.deadline - job.started, base, delta=1)
+
+    async def test_the_job_reports_where_its_time_went(self):
+        job, _, result = await self.run_at(40)
+        self.assertTrue(result['ok'], result.get('reason'))
+        self.assertEqual(set(result['phase_seconds']) >= {'actor', 'checks', 'review'}, True)
+
+    def test_the_runtime_turn_allows_the_stretched_deadline(self):
+        source = (Path(__file__).resolve().parents[1] / 'scripts' / 'developer_runtime.py').read_text()
+        self.assertIn('DEADLINE_STRETCH', source)
+
+
 class ContextSwitch(unittest.TestCase):
     def test_the_actor_context_can_be_doubled_for_an_ab_run(self):
         import subprocess
