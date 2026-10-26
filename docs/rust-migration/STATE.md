@@ -239,7 +239,18 @@ the main session, which tracks it in ROADMAP.
 
 | Item | Measure | 2026-10-26 |
 |---|---|---|
-| S1 tests | Tests passing with Rust reached (`run_all.py` under 3.12.14, plus native tests and scenarios mapped in port-map), out of main's suite minus the 24 plug-in tests (D5); target 90 % | 2026-10-26 02:50, main 1c506d1d: 1,198 of 1,324 mapped (90.5 %; target 1,192): 3 verification tests are now native (`24716120`); 41 frontend_integration and text_export Boundaries tests are proven by `task_loop/skill_flow_diff.py`, 97 scenarios with 0 differences, the plug-ins running for real (`189037c6`). Mapped is not yet proven: the combined run must confirm ≥ 1,192. ≥ 1,075 proven green in one combined run (10-25); a new combined run is due after the current agents. Python-only: 170, of which docker 16 and subagent 11 are to port, and host_selection 4, supply_chain 3 and training_dataset 9 have no host to port |
+| S1 tests | Tests passing with Rust reached (`run_all.py` under 3.12.14, plus native tests and scenarios mapped in port-map), out of main's suite minus the 24 plug-in tests (D5); target 90 % | 2026-10-26 02:50, main 1c506d1d: 1,198 of 1,324 mapped (90.5 %; target 1,192): 3 verification tests are now native (`24716120`); 41 frontend_integration and text_export Boundaries tests are proven by `task_loop/skill_flow_diff.py`, 97 scenarios with 0 differences, the plug-ins running for real (`189037c6`). **Combined run 2026-10-26 03:50** (main 1c506d1d + 02e71d1e, `run_all.py`, 3.12.14, 856 s):
+- Python passes 1,342; with all ports 1,098 pass and reach Rust.
+- S1 rule (green with Rust reached, or a rust_test/scenario row not failing): **1,145 / 1,324 = 86.5 %**, 47 short of the target.
+- Plus the 9 MCP tests proven by `mcp/run_tests.py`, which run_all does not route.
+- 55 tests pass on Python and fail with ports:
+  - about 15 patch private Workspace internals the Rust proxy lacks (`_policy`, `_probe`, `_sweep`);
+  - about 20 inject faults through Python patches the native code never meets (ProjectSnapshots ×12, data, migration);
+  - 2–3 are load timeouts (load ≈ 60);
+  - a few may be real differences (`api_allocation_failed` vs `api_busy`, `KeyError 'tools'`, a stop in a migration returning ok);
+  - 11 are subagent tests and 1 a docker test, not ported by design.
+- Two agents (s1data, s1ws) are closing them.
+- The real Application Support changed during the run: it was the installed 0.2.21 app (pid 93463) recreating its `events.jsonl` (header app 0.2.21, Python 3.15.0) and the Docker Postgres. Not this run. ≥ 1,075 proven green in one combined run (10-25); a new combined run is due after the current agents. Python-only: 170, of which docker 16 and subagent 11 are to port, and host_selection 4, supply_chain 3 and training_dataset 9 have no host to port |
 | S2 Heavy bench | 15 developer tasks, Python then Rust on the same commit; Rust PASS count ≥ Python's; harness-error pairs re-run; replay differential 0 | 2/15 run, 0 comparable |
 | S3 review bench | 21 scored items; Rust agreement with the labels not lower than Python's, beyond Python's own repeat disagreement | fake proof 0 differences; GPU 0 % |
 | S4 app flows | Signed build, earendel-host on 47321: chat, new project, attachment (file and image), correction, restart, each by 5 unseen chat requests | 0/5 model flows. Integration done (`35c47e0f`, see S4-integration.md): signed and notarized build in scratch `agents/appint/dist`, isolated non-model checks 10/10 (start 159–541 ms, ~10 MiB; health; restart keeps state; rollback and back). Fixed since: native verification backend (`24716120`, `3357dc42`; earendel-host is now a binary of earendel-verify: `-p earendel-verify --bin earendel-host`), exact exec of the bundled earendel-migrate (`4137dbca`), isolation guards in every crate (`fd87f0eb`, `2eb3d2af`, `75ab90be`). Also done:
