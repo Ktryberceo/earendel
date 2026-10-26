@@ -224,3 +224,24 @@ Known differences:
 - The 3.15 `secrets.` restriction (D6).
 - test_host_leased_api_only_python_and_node_ipv4_ipv6 fails at load 47 with the old build too; it
   is load-bound.
+
+## 2026-10-26 · merges `24e62a14`, `f3ca7660`, `67eb21ed` (main `c458cee0`, `576a3dc7`, `2c408888`): learned skills (M1.24)
+
+Agent learn, commits `e36db62e` (shim `returns_on_cancel`), `08fa8f6b` (core), `0f46f89b` (host),
+`47cb0161` (call sites), `91410717` (specs and differentials). The port matches the final
+2c408888 shape: the job is queued after it, then drained when the person is idle, under the job lease,
+only on a resident model; any new request cancels it ("yielded/person_started").
+
+| Run | Result |
+|---|---|
+| test_skill_learning + test_developer_skills, shim | 26/26 |
+| runtime run_tests, learning + skills ports | 141/141 |
+| learning_diff | 12,000 cases, 108,480 calls, 0 differences |
+| learning_files_diff | 3,000 cases, 0 differences |
+| fake-Ollama scenario, both hosts ×3 | same writer body (5,035 B), queue, candidate, log; a new request closes the Ollama socket in < 10 ms on both |
+
+Known gaps:
+- lone surrogates in text the module runs a regex on give a bridge error;
+- a TypeError over more than 63 mixed incomparable keys may name another pair;
+- `date.fromisoformat` accepts only YYYY-MM-DD and YYYYMMDD (3.12 accepts more ISO forms);
+- the `bench-shingles` CLI is not ported: build-mac-app.sh uses the Python one.

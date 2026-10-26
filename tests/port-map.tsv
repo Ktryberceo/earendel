@@ -1329,21 +1329,26 @@ test_skill_candidates.CandidateTests.test_malformed_files_raise	pure	skill_candi
 test_skill_candidates.CandidateTests.test_ordinary_non_latin_text_is_not_refused	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
 test_skill_candidates.CandidateTests.test_text_shared_with_a_bench_request_is_refused	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
 test_skill_candidates.CandidateTests.test_the_real_bench_is_read_but_never_the_sealed_gate	pure	skill_candidates	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
-test_skill_learning.OnlyVerifiedJobsTeach.test_a_failing_writer_never_breaks_the_delivery	whitebox	developer_skill_learning	python_only		1	0
-test_skill_learning.OnlyVerifiedJobsTeach.test_a_verified_job_leaves_one_candidate_and_a_log_line	whitebox	developer_skill_learning,developer_skills	python_only		1	0
-test_skill_learning.OnlyVerifiedJobsTeach.test_jobs_the_host_did_not_verify_teach_nothing	whitebox	developer_skill_learning	python_only		1	0
-test_skill_learning.OnlyVerifiedJobsTeach.test_the_human_test_gate_switches_learning_off	whitebox	developer_skill_learning	python_only		3	0
-test_skill_learning.HostValidation.test_drafts_the_host_can_prove_wrong_are_refused	whitebox	developer_skill_learning	python_only		1	0
-test_skill_learning.HostValidation.test_only_a_learned_skill_the_job_read_can_be_patched	whitebox	developer_skill_learning	python_only		1	0
-test_skill_learning.HostValidation.test_text_of_a_bench_task_never_becomes_a_skill	whitebox	developer_skill_learning	python_only		1	0
-test_skill_learning.HostValidation.test_the_app_refuses_bench_text_from_hashes_alone	whitebox	developer_skill_learning	python_only		3	0
-test_skill_learning.PromotionAndUsage.test_a_learned_skill_never_shadows_a_hand_written_one	whitebox	developer_skill_learning,developer_skills	python_only		1	0
-test_skill_learning.PromotionAndUsage.test_a_new_skill_is_not_archived_for_being_unread	whitebox	developer_skill_learning	python_only		1	0
-test_skill_learning.PromotionAndUsage.test_the_bench_decides_promotion_and_arc_then_reads_the_skill	whitebox	developer_skill_learning,developer_skills	python_only		2	0
-test_skill_learning.PromotionAndUsage.test_usage_is_recorded_and_unhelpful_skills_are_archived_not_deleted	whitebox	developer_skill_learning,developer_skills	python_only		1	0
-test_skill_learning.Hooks.test_ported_text_carries_its_licence	pure	developer_skill_learning	python_only		0	0
-test_skill_learning.Hooks.test_read_skill_is_recorded_in_the_job_history	pure		python_only		0	0
-test_skill_learning.Hooks.test_the_runtime_calls_learning_after_a_job	pure	developer_runtime,developer_skill_learning	python_only		0	0
+test_skill_learning.OnlyVerifiedJobsTeach.test_a_failing_writer_never_breaks_the_delivery	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.OnlyVerifiedJobsTeach.test_a_verified_job_leaves_one_candidate_and_a_log_line	whitebox	developer_skill_learning,developer_skills	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.OnlyVerifiedJobsTeach.test_jobs_the_host_did_not_verify_teach_nothing	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.OnlyVerifiedJobsTeach.test_the_human_test_gate_switches_learning_off	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	3	0
+test_skill_learning.HostValidation.test_drafts_the_host_can_prove_wrong_are_refused	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.HostValidation.test_only_a_learned_skill_the_job_read_can_be_patched	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.HostValidation.test_text_of_a_bench_task_never_becomes_a_skill	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.HostValidation.test_the_app_refuses_bench_text_from_hashes_alone	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	3	0
+test_skill_learning.PromotionAndUsage.test_a_learned_skill_never_shadows_a_hand_written_one	whitebox	developer_skill_learning,developer_skills	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.PromotionAndUsage.test_a_new_skill_is_not_archived_for_being_unread	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.PromotionAndUsage.test_the_bench_decides_promotion_and_arc_then_reads_the_skill	whitebox	developer_skill_learning,developer_skills	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	2	0
+test_skill_learning.PromotionAndUsage.test_usage_is_recorded_and_unhelpful_skills_are_archived_not_deleted	whitebox	developer_skill_learning,developer_skills	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.PersonFirst.test_a_job_that_keeps_yielding_is_set_aside_not_deleted	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.PersonFirst.test_a_new_request_cancels_the_writer_and_the_job_is_retried	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	1
+test_skill_learning.PersonFirst.test_every_request_and_job_start_yields_first	whitebox	developer_runtime,developer_skill_learning,task_loop	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.PersonFirst.test_the_writer_holds_the_job_lease_and_never_loads_a_model	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.PersonFirst.test_the_writer_waits_while_the_person_is_active	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.Hooks.test_ported_text_carries_its_licence	pure	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	0	0
+test_skill_learning.Hooks.test_read_skill_is_recorded_in_the_job_history	pure		shim	envjob tool_loop skill_read row + skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	0	0
+test_skill_learning.Hooks.test_the_runtime_calls_learning_after_a_job	pure	developer_runtime,developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	0	0
 test_skill_usage.SkillUsageTests.test_a_corrupt_file_starts_over_and_old_jobs_are_dropped	whitebox	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	1
 test_skill_usage.SkillUsageTests.test_reads_are_counted_once_per_job_against_the_verdict	pure	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
 test_skill_usage.SkillUsageTests.test_suggestions_never_read_idle_and_never_verified	pure	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
