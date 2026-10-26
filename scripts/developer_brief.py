@@ -20,15 +20,16 @@ import json
 import os
 import re
 
-# Medium writes about 8-10 tokens/s (LEARNINGS 2026-10-16); a full brief is a few hundred
-# tokens, so 4 minutes is ample and still small next to a 20-40 minute project.
-BRIEF_LIMIT_S = 240
+# Medium writes about 8 tokens/s (LEARNINGS 2026-10-16). Its briefs measured 2,000-2,600 tokens and one hit
+# the old fixed 240 s (session C, bench 2026-10-26), so the limit is the token cap at 8 tokens/s plus prompt time.
+SLOWEST_TOKENS_PER_S = 8
 BRIEF_TOKENS = 3000
+BRIEF_LIMIT_S = BRIEF_TOKENS // SLOWEST_TOKENS_PER_S + 60
 MAX_ITEMS = 30
 # An item the model wrote up to this length was cut by the schema mid-word (run 2: "forbids 'e").
 ITEM_CHARS = 600
-CHECK_LIMIT_S = 150
 CHECK_TOKENS = 1500
+CHECK_LIMIT_S = CHECK_TOKENS // SLOWEST_TOKENS_PER_S + 60
 CHECK_MAX_FLAGGED = 3
 
 _LIST = {'type': 'array', 'items': {'type': 'string', 'maxLength': ITEM_CHARS}, 'maxItems': 12}

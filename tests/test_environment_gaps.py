@@ -222,6 +222,15 @@ class StaleProgram(Harness):
         self.assertIn('does not rebuild build/app', developer_skills.read('sandbox-rules'))
 
 
+class TimeLimits(unittest.TestCase):
+    def test_brief_limits_follow_the_slowest_measured_model(self):
+        # Session C, 2026-10-26: Medium writes briefs of 2,000-2,600 tokens at 8-9 tokens/s (250-320 s) and its
+        # csv brief hit the fixed 240 s; AGENTS.md section 6 wants limits derived from measured speed.
+        import developer_brief
+        self.assertGreaterEqual(developer_brief.BRIEF_LIMIT_S, developer_brief.BRIEF_TOKENS / 8)
+        self.assertGreaterEqual(developer_brief.CHECK_LIMIT_S, developer_brief.CHECK_TOKENS / 8)
+
+
 class ContextSwitch(unittest.TestCase):
     def test_the_actor_context_can_be_doubled_for_an_ab_run(self):
         import subprocess
