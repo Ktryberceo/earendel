@@ -41,13 +41,13 @@ class Build(unittest.TestCase):
         self.results.write_text('')
 
     def run_dir(self, name, task=TRAIN_TASK, ok=True, verdict='pass', messages=None, source='fn main(){}',
-                model='qwen3.8:27b'):
+                model='qwen3.8:27b', date='2026-10-25'):
         directory = self.evidence / '2026-10-25' / name
         (directory / 'project').mkdir(parents=True)
         (directory / 'project' / 'main.rs').write_text(source)
         run = {'runner': 'bench/run.py v1', 'loop': 'tool', 'task': task, 'model': model, 'level': 'L3',
                'job': {'ok': ok}, 'verifier': {'verdict': verdict, 'summary': 's'},
-               'evidence': f'output/bench/2026-10-25/{name}', 'git': 'abc', 'date': '2026-10-25'}
+               'evidence': f'output/bench/2026-10-25/{name}', 'git': 'abc', 'date': date}
         (directory / 'run.json').write_text(json.dumps(run))
         (directory / 'transcript.json').write_text(json.dumps(messages if messages is not None else transcript()))
         return directory
@@ -112,6 +112,12 @@ class Build(unittest.TestCase):
         self.assertTrue(records[0]['source']['evidence'].endswith('/short'))
         self.assertEqual(manifest['reasons']['duplicate'], 1)
 
+    def test_runs_from_before_the_tool_loop_rebuild_are_left_out(self):
+        self.run_dir('old', date='2026-10-19')
+        manifest, records = self.build()
+        self.assertEqual(records, [])
+        self.assertEqual(manifest['reasons'], {'old_harness': 1})
+
     def test_split_is_by_task_never_by_run(self):
         self.run_dir('a', task=TRAIN_TASK)
         self.run_dir('b', task=HELDOUT_TASK, source='other')
@@ -151,6 +157,36 @@ class ChatSamples(unittest.TestCase):
             self.assertNotEqual(row['messages'][2]['role'], 'tool')
         self.assertLess(len(rows[-1]['messages']), len(self.record()['messages']))
         self.assertEqual(rows[-1]['messages'][-1]['tool_calls'][0]['function']['name'], 'finish')
+
+
+spec = importlib.util.spec_from_file_location('tinker_sft', ROOT / 'training' / 'tinker_sft.py')
+sft = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sft)   # no tinker import at module level: the SDK lives only in its own venv
+
+
+class TinkerConversion(unittest.TestCase):
+    def test_tool_results_answer_their_calls_and_reasoning_is_kept(self):
+        two = {'role': 'assistant', 'content': '', 'thinking': 'read both',
+               'tool_calls': [{'function': {'name': 'read_file', 'arguments': {'path': 'a'}}},
+                              {'function': {'name': 'read_file', 'arguments': {'path': 'b'}}}]}
+        record = {'messages': transcript([two, answer('read_file', {'ok': True}), answer('read_file', {'ok': True})])}
+        system, messages = sft.plain_messages(record)
+        self.assertIn('careful software engineer', system)
+        self.assertEqual(messages[0]['role'], 'user')
+        calls = [c['id'] for m in messages if m['role'] == 'assistant' for c in m.get('tool_calls', [])]
+        answered = [m['tool_call_id'] for m in messages if m['role'] == 'tool']
+        self.assertEqual(answered, calls)
+        self.assertEqual(messages[3]['content'][0], {'type': 'thinking', 'thinking': 'read both'})
+        self.assertEqual(json.loads(messages[3]['tool_calls'][1]['arguments']), {'path': 'b'})
+
+    def test_turn_windows_keep_the_request_and_never_start_on_a_tool_result(self):
+        _, messages = sft.plain_messages({'messages': transcript(
+            [step for i in range(5) for step in (call('read_file', {'path': str(i)}), answer('read_file', {'ok': True}))])})
+        count = lambda ms: 10 * len(ms)
+        for window, index in sft.windows(messages, count, 45):
+            self.assertEqual(window[0]['role'], 'user')
+            self.assertNotEqual(window[1]['role'] if len(window) > 2 else 'assistant', 'tool')
+            self.assertIs(window[-1], messages[index])
 
 
 if __name__ == '__main__':
