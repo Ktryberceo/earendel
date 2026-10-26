@@ -39,7 +39,17 @@ TURN_OUTPUT_TOKENS = 8192
 # without thinking loses most of its published coding ability (2026-10-20, M1.9).
 ACTOR_THINK = True
 ACTOR_OUTPUT_TOKENS = 16384
-ACTOR_NUM_CTX = 65536
+def _context_tokens(value):
+    """EARENDEL_ACTOR_NUM_CTX (bench A/B, session C 2026-10-26: 25 of 26 Heavy runs filled the 144 KiB view):
+    a power of two from 32768 to 262144, else the default 65536."""
+    try:
+        tokens = int(value)
+    except (TypeError, ValueError):
+        return 65536
+    return tokens if 32768 <= tokens <= 262144 and tokens & (tokens - 1) == 0 else 65536
+
+
+ACTOR_NUM_CTX = _context_tokens(os.environ.get('EARENDEL_ACTOR_NUM_CTX'))
 REVIEW_BLOCKS_PER_JOB = 2  # then deliver with the concerns written in the message
 # Acceptance by execution likewise: a stated example can be unreliable (cluster numbers in another order,
 # a file the spec could not describe) and once took all 80 turns of a correct program (2026-10-25 bench).
@@ -62,7 +72,7 @@ def turn_limit_for(tokens_per_second):
     if not tokens_per_second or tokens_per_second <= 0:
         return ACTOR_TURN_LIMIT_S
     return int(max(ACTOR_TURN_FLOOR_S, min(ACTOR_TURN_LIMIT_S, ACTOR_OUTPUT_TOKENS / tokens_per_second * 1.25 + 90)))
-TOOL_CONTEXT_BYTES = 144 * 1024
+TOOL_CONTEXT_BYTES = 144 * 1024 * ACTOR_NUM_CTX // 65536  # the view grows with the context: 288 KiB at 131072
 ELIDE_TARGET = 0.6
 KEEP_RECENT_EXCHANGES = 6
 READ_LIMIT_BYTES = 32 * 1024
@@ -86,19 +96,28 @@ TOOLS = [
               'copied from the current file and occur exactly once.',
               {'path': {'type': 'string'}, 'old': {'type': 'string'}, 'new': {'type': 'string'}},
               ['path', 'old', 'new']),
+    _function('delete_file', 'Delete one project source file you no longer need (a sample or an old '
+              'module), so it is not delivered. Files under build/ are not sources: run_command manages them.',
+              {'path': {'type': 'string', 'description': 'Workspace-relative path of a project file.'}}, ['path']),
     _function('run_check', 'Build or test the project in the host sandbox and return the real output.',
               {'profile': {'type': 'string', 'enum': list(TOOL_PROFILES)},
                'path': {'type': 'string', 'description': 'Entry file, e.g. main.rs; empty string for the '
-                        'workspace default.'}}, ['profile']),
-    _function('run_command', 'Run a command line with /bin/sh in the sandbox: pipes, redirects, && and '
-              'VAR=value work. Programs: those in <commands>, common Unix tools (ls, cat, grep, sed, awk, '
-              'find, sort, head, wc, diff, mkdir, cp, mv, rm) and your built program build/app (after '
-              'rust_build). No network; it reads the project and writes only in build/ (change sources with '
-              'write_file or apply_edit). Use it to try your program exactly as the user would, on the '
-              'examples of the request.',
+                        'workspace default.'},
+               'on': {'type': 'string', 'enum': ['current', 'previous'], 'description': 'previous: run a test '
+                      'or check on the files as they were before your last change, then come back to the current '
+                      'ones; e.g. add a regression test, then fix the bug, then see the test fail on the old '
+                      'code (optional, default current).'}}, ['profile']),
+    _function('run_command', 'Run a command line in the sandbox with a POSIX shell (zsh in sh mode; sh is the '
+              'same shell): pipes, redirects, globs, && and VAR=value work. Programs: those in <commands>, '
+              'common Unix tools (ls, cat, grep, sed, awk, find, sort, head, wc, diff, mkdir, cp, mv, rm) and '
+              'your built program build/app (rebuilt first when the source changed). No network; it reads the '
+              'project and writes only in build/ (change sources with write_file or apply_edit). Use it to try '
+              'your program exactly as the user would, on the examples of the request.',
               {'command': {'type': 'string', 'description': 'Command line, e.g. build/app --count 3, '
                            'python3 main.py data.csv | head, or ls build'},
-               'stdin': {'type': 'string', 'description': 'Text sent to standard input (optional).'}},
+               'stdin': {'type': 'string', 'description': 'Text sent to standard input (optional).'},
+               'on': {'type': 'string', 'enum': ['current', 'previous'], 'description': 'previous: run it on '
+                      'the files as they were before your last change (a script, not build/app; optional).'}},
               ['command']),
     _function('try_input_variants', 'For a program that reads files people provide, once it works on your sample: '
               'the host writes the same data the way real exports differ (separator, decimal comma, date and '
@@ -106,7 +125,8 @@ TOOLS = [
               'your command on each and reports where the output changes or the program fails.',
               {'command': {'type': 'string', 'description': 'How you run the program on the input, as for '
                            'run_command, e.g. python3 main.py data.csv'},
-               'input': {'type': 'string', 'description': 'Project file the program already handles correctly.'},
+               'input': {'type': 'string', 'description': 'A project file or a file you wrote under build/ '
+                         'that the program already handles correctly.'},
                'how': {'type': 'string', 'enum': ['file', 'stdin'], 'description': 'file (default): input is '
                        'an argument of command; stdin: it is sent to standard input.'}},
               ['command', 'input']),
@@ -165,8 +185,9 @@ TOOL_ARGUMENTS = {
     'read_file': (('path',), ()),
     'write_file': (('path', 'content'), ()),
     'apply_edit': (('path', 'old', 'new'), ()),
-    'run_check': (('profile',), ('path',)),
-    'run_command': (('command',), ('stdin',)),
+    'delete_file': (('path',), ()),
+    'run_check': (('profile',), ('path', 'on')),
+    'run_command': (('command',), ('stdin', 'on')),
     'try_input_variants': (('command', 'input'), ('how',)),
     'install_package': (('name',), ('ecosystem',)),
     'observe_app': ((), ('seconds', 'keys', 'screen', 'screen_after')),
@@ -195,6 +216,18 @@ OUTPUT_CHANGED_NOTE = ('Compared with what the program printed on the person\'s 
                        'but content the person did not ask to drop must still be shown, with the same meaning '
                        'and under the same label. Check each gone and new value against their reply; fix the '
                        'program, or call finish again if every one of them is what they asked for.')
+VARIANTS_NOTE = ('Every variant holds the same values as your input, written as real files often are. The output '
+                 'should stay the same; it may differ only where the program repeats the input as written (column '
+                 'order, an extra column it lists). Where the request fixes the format (a separator, the decimal '
+                 'point, the header names, or that such input is an error), a variant that fails as the request '
+                 'says is right: keep that behaviour. Any other difference or failure is a defect in how the '
+                 'program reads its input: fix the reading.')
+SUMMARY_MAX_CHARS = 2000
+# rust_build's command (developer_workspace._commands): no -O, so build/app is an unoptimised build.
+RUST_BUILD_NOTE = 'build/app, compiled with rustc --edition=2021 main.rs (debug: no -O)'
+PREVIOUS_NOTE = ('Ran on the files as they were before your last change; the current files are back in place '
+                 '(build/app was not touched).')
+_RUNS_APP = re.compile(r'(^|[\s;|&(`])build/app\b')
 REAL_INPUT_NOTE = ('The host ran your program on the person\'s own file, as you last ran it. It must work on that '
                    'file as it is and print its result: fix how the program reads it. The file stays in '
                    'build/in/ for run_command.')
@@ -207,9 +240,9 @@ real compiler and test output after each step, and fixing what fails.
 
 <workspace>
 - Paths are relative to the project workspace. There is no network.
-  run_check builds and tests the project; run_command runs a command line with /bin/sh
-  (pipes, redirects) using the programs in <commands>, common Unix tools and your built
-  program build/app, writing only in build/. Packages cannot be installed, so
+  run_check builds and tests the project; run_command runs a command line with a POSIX
+  shell (pipes, redirects, globs) using the programs in <commands>, common Unix tools and
+  your built program build/app, writing only in build/. Packages cannot be installed, so
   code must work with the standard library and the installed programs. Programs and
   tests may call the installed programs as child processes.
 - When the first message lists host_support, it is a prepared read-only module.
@@ -248,10 +281,11 @@ real compiler and test output after each step, and fixing what fails.
    request gives, and compare its output with the expected output character by
    character. Your own tests encode your reading of the request; the examples are
    the user's. A mismatch means the program is wrong, whatever the tests say.
-   When the program reads files the person already has, also run it on one sample
-   written the way such files really look, not the way you assumed: a header worded
-   differently from your guess (other case, accents, units such as (€) or (°C),
-   underscores), a ; separator, decimal commas, a blank last line. It must still work.
+   When the program reads files the person already has and the request does not fix
+   their format, also run it on one sample written the way such files really look, not
+   the way you assumed: a header worded differently from your guess (other case, accents,
+   units such as (€) or (°C), underscores), a ; separator, decimal commas, a blank last
+   line. It must still work. Where the request fixes the format, the request wins.
    When it shows the time of day, it shows the Mac's local time, not UTC.
 6. Make at most 4 tool calls per turn, and none after finish; wait for their results
    before you decide the next step. Never repeat a call whose result you already have: if
@@ -268,7 +302,9 @@ real compiler and test output after each step, and fixing what fails.
   names with different case, spaces, underscores or accents, extra columns, blank
   lines and a final newline or not. Find the columns you need by meaning, accept
   these variations, and when something essential is missing say clearly what you
-  found and what you expected.
+  found and what you expected. Where the request fixes the format (a separator, the
+  header, which input is an error), follow it exactly instead: when the request or its
+  command names a column exactly, match that name exactly.
 - Write a general solution, not one shaped around the tests. Tests verify the
   behavior you implemented by asserting observable state or output of the real
   application code; they do not define it.
@@ -291,9 +327,9 @@ the actual source and the original request.
 </finishing>'''
 # The same instruction for jobs without the shell (bench/run.py --no-shell), as before 2026-10-24.
 NO_SHELL_INSTRUCTION = TOOL_INSTRUCTION.replace('''- Paths are relative to the project workspace. There is no network.
-  run_check builds and tests the project; run_command runs a command line with /bin/sh
-  (pipes, redirects) using the programs in <commands>, common Unix tools and your built
-  program build/app, writing only in build/.''', '''- Paths are relative to the project workspace. There is no network and no shell.
+  run_check builds and tests the project; run_command runs a command line with a POSIX
+  shell (pipes, redirects, globs) using the programs in <commands>, common Unix tools and
+  your built program build/app, writing only in build/.''', '''- Paths are relative to the project workspace. There is no network and no shell.
   run_check builds and tests the project; run_command runs one installed program from
   <commands>, or your built program build/app, with arguments and standard input,
   writing only in build/.''')
@@ -344,12 +380,14 @@ def _frame_timeline(frames, samples=8):
     rows, last = [], None
     for frame in picked:
         texts = [str(item['text'])[:120] for item in frame.get('items', []) if isinstance(item, dict) and 'text' in item][:12]
+        rects = [item for item in frame.get('items', []) if isinstance(item, dict) and isinstance(item.get('rect'), list)
+                 and len(item['rect']) == 4 and 4 <= item['rect'][2] <= 120 and 4 <= item['rect'][3] <= 120]
         swatches = []
-        for item in frame.get('items', []):
-            rect = item.get('rect') if isinstance(item, dict) else None
-            if isinstance(rect, list) and len(rect) == 4 and 4 <= rect[2] <= 120 and 4 <= rect[3] <= 120:
-                color = item.get('color') or [0, 0, 0]
-                swatches.append('#%02x%02x%02x' % tuple(max(0, min(255, round(c * 255))) for c in color[:3]))
+        for index, item in enumerate(rects):
+            if _bordered(item['rect'], [later['rect'] for later in rects[index + 1:]]):
+                continue  # a swatch's border: a smaller rectangle drawn over most of it (run 2, founder 2026-10-25)
+            color = item.get('color') or [0, 0, 0]
+            swatches.append('#%02x%02x%02x' % tuple(max(0, min(255, round(c * 255))) for c in color[:3]))
         row = {'t': round(float(frame.get('t', 0)), 1), 'texts': texts, 'swatches': len(swatches),
                'distinct_swatch_colors': len(set(swatches)), 'sample_colors': sorted(set(swatches))[:12]}
         key = (tuple(texts), row['swatches'], tuple(row['sample_colors']))
@@ -357,6 +395,13 @@ def _frame_timeline(frames, samples=8):
             rows.append(row)
         last = key
     return rows
+
+
+def _bordered(rect, later):
+    """True when a rectangle drawn later lies inside this one and covers most of it."""
+    x, y, w, h = rect
+    return any(x <= a and y <= b and a + c <= x + w and b + d <= y + h and c * d >= 0.5 * w * h and c * d < w * h
+               for a, b, c, d in later)
 
 
 def _code(value, limit=80):
@@ -373,6 +418,7 @@ def _step_text(name, arguments, result):
         'read_file': 'legge ' + _code(arguments.get('path', '')),
         'write_file': 'scrive ' + _code(arguments.get('path', '')),
         'apply_edit': 'modifica ' + _code(arguments.get('path', '')),
+        'delete_file': 'elimina ' + _code(arguments.get('path', '')),
         'run_check': 'controlla: ' + str(arguments.get('profile', '')),
         'run_command': 'esegue: ' + _code(arguments.get('command', '')),
         'try_input_variants': 'prova il programma su varianti di ' + _code(arguments.get('input', '')),
@@ -643,6 +689,8 @@ class ToolLoopJob(DeveloperJob):
         self._input_output = None   # first lines the host's own run on the person's file printed
         self._change_refusals = 0
         self._previous_output = None  # a continued turn: what the program printed on the file before any edit
+        self._previous_sources = None  # the source files before the last change, for on=previous
+        self._app_state = None         # source state build/app was last built from
         self._change_shown = []       # earlier lines lost at finish, already shown to the actor (at most twice)
 
     # The person's files (M1.13) -------------------------------------------
@@ -1069,6 +1117,16 @@ class ToolLoopJob(DeveloperJob):
                 text = clean(result[stream])
                 feedback[stream] = _excerpt(text, cap) if result.get('ok') else (
                     _excerpt(text, cap) if 'compiler_errors' in feedback else _failure_focus(text))
+        if check['profile'] == 'rust_build' and result.get('ok'):
+            # Run 2: an empty result could not tell "no warnings" from "output not shown".
+            warnings = len(re.findall(r'^warning(\[\w+\])?: (?!\d+ warnings? emitted)', str(result.get('stderr') or ''), re.M))
+            feedback['built'] = RUST_BUILD_NOTE
+            if warnings:
+                feedback['warnings'] = warnings
+            elif not str(result.get('stderr') or '').strip():
+                feedback['compiler_output'] = 'none: no errors and no warnings'
+        elif result.get('ok') and not result.get('stdout') and not result.get('stderr'):
+            feedback['output'] = 'none'
         out = str(result.get('stdout') or '')
         if (not result.get('ok') and check['profile'] == 'rust_test' and re.search(r'running \d+ tests?', out)
                 and 'test result:' not in out):
@@ -1091,6 +1149,8 @@ class ToolLoopJob(DeveloperJob):
         if note:
             result = {**result, 'host_note': note}
         row = {'profile': check['profile'], 'path': check['path'], **result}
+        if check['profile'] == 'rust_build' and result.get('ok') and origin != 'previous':
+            self._app_state = self.source_state()
         self.history.append({'step': turn, 'phase': 'check', 'origin': origin,
                              **{key: value for key, value in row.items() if key != 'artifacts'}})
         self.progress_event(checks_completed=self._progress['checks_completed'] + 1,
@@ -1135,11 +1195,15 @@ class ToolLoopJob(DeveloperJob):
                               'something different.'}, None
         self._states_seen.setdefault(state, turn)
         self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
+        if name in ('write_file', 'apply_edit', 'delete_file'):
+            before_change = self.source_snapshot()
         result, final = await self.call_tool(name, arguments, turn)
         if result is None:
             result = {'ok': False, 'reason': final.get('reason'), 'detail': final.get('detail')}
         self.live('step', _step_text(name, arguments, result))
         after = self.source_state()
+        if name in ('write_file', 'apply_edit', 'delete_file') and after != state:
+            self._previous_sources = before_change
         short = json.dumps({k: result[k] for k in ('ok', 'reason', 'exit_code') if k in result})
         self._calls_seen[key] = (after, turn, short)
         if name == 'run_check':
@@ -1222,21 +1286,40 @@ class ToolLoopJob(DeveloperJob):
             text = self.workspace.read_file(path)
             return {'ok': True, 'path': path, 'bytes': len(text.encode()),
                     'sha256': hashlib.sha256(text.encode()).hexdigest()}, None
+        if name == 'delete_file':
+            return await self.delete_file(arguments['path'], turn), None
+        on = arguments.get('on', 'current')
+        if name in ('run_check', 'run_command') and on not in ('current', 'previous'):
+            return {'ok': False, 'reason': 'invalid_on', 'allowed': ['current', 'previous']}, None
         if name == 'run_check':
             check = {'profile': arguments['profile'], 'path': arguments.get('path', '')}
             if check['profile'] not in TOOL_PROFILES:
                 return {'ok': False, 'reason': 'unsupported_profile', 'allowed': list(TOOL_PROFILES)}, None
+            if on == 'previous':
+                if not check['profile'].endswith(('_test', '_check')):
+                    # A build on the old files would leave build/app older than the source.
+                    return {'ok': False, 'reason': 'previous_only_for_tests_and_commands'}, None
+                return await self.on_previous(turn, lambda: self.run_one_check(check, turn, 'previous'),
+                                              lambda row: self.check_feedback(check, row)), None
             self.progress_event('check', checks_started=self._progress['checks_started'] + 1)
             row = await self.run_one_check(check, turn, 'actor')
             return self.check_feedback(check, row), None
         if name == 'run_command':
+            if on == 'previous':
+                if _RUNS_APP.search(arguments['command']):
+                    return {'ok': False, 'reason': 'previous_only_for_tests_and_commands',
+                            'detail': 'build/app is built from the current files; use run_check rust_test with '
+                                      'on=previous to run tests on the old code.'}, None
+                return await self.on_previous(turn, lambda: self.run_command(arguments['command'], turn,
+                                                                             arguments.get('stdin'), rebuild=False),
+                                              lambda row: row), None
             return await self.run_command(arguments['command'], turn, arguments.get('stdin')), None
         if name == 'try_input_variants':
             return await self.try_input_variants(arguments['command'], arguments['input'],
                                                  arguments.get('how', 'file'), turn), None
         if name == 'observe_app':
             return await self.observe_app(arguments.get('seconds', ''), arguments.get('keys', ''),
-                                          arguments.get('screen', ''), arguments.get('screen_after', '')), None
+                                          arguments.get('screen', ''), arguments.get('screen_after', ''), turn), None
         if name == 'update_plan':
             steps = arguments['steps']
             if (not isinstance(steps, list) or not 0 < len(steps) <= 30
@@ -1258,13 +1341,78 @@ class ToolLoopJob(DeveloperJob):
         self._memory_note, self._finish_summary = arguments.get('memory'), arguments['summary']
         return await self.finish(arguments['summary'], turn)
 
-    async def observe_app(self, seconds, keys, screen='', screen_after=''):
+    async def delete_file(self, path, turn):
+        """Remove one project source (run 1b: a sample written for try_input_variants shipped in the zip).
+        Only sources: the workspace refuses build/, host files and anything that is not a regular file."""
+        paths = {row['path'] for row in self.workspace.list_files()}
+        if self.support and path == self.support['path']:
+            return {'ok': False, 'reason': 'read_only_host_support', 'path': path}
+        if path not in paths:
+            return {'ok': False, 'reason': 'file_missing', 'files': sorted(paths)}
+        remove = getattr(self.workspace, 'delete_file', None)
+        try:
+            if remove is None:
+                raise ValueError('delete_unavailable')
+            remove(path)
+        except (OSError, ValueError) as error:
+            self.history.append({'step': turn, 'phase': 'delete', 'path': path, 'ok': False, 'reason': str(error)})
+            return {'ok': False, 'reason': str(error), 'path': path}
+        self.current_review()  # a changed source invalidates any earlier review
+        self.history.append({'step': turn, 'phase': 'delete', 'path': path, 'ok': True})
+        return {'ok': True, 'path': path, 'deleted': True}
+
+    async def on_previous(self, turn, run, shown):
+        """Run a test or command on the files as they were before the last change, then put the current
+        files back (run 2: a regression test could not be shown to fail on the old code)."""
+        if not self._previous_sources:
+            return {'ok': False, 'reason': 'no_previous_source',
+                    'detail': 'No earlier version yet: on=previous needs a change made with write_file, apply_edit '
+                              'or delete_file in this job.'}
+        current = self.source_snapshot()
+        restored = False
+        self.history.append({'step': turn, 'phase': 'previous_source', 'files': sorted(self._previous_sources)})
+        try:
+            self._replace_sources(self._previous_sources)
+            result = await run()
+        finally:
+            try:
+                self._replace_sources(current)
+                restored = True
+            finally:
+                if not restored:
+                    self.history.append({'step': turn, 'phase': 'previous_source', 'ok': False, 'reason': 'restore_failed'})
+        return {**shown(result), 'on': 'previous', 'note': PREVIOUS_NOTE}
+
+    def _replace_sources(self, files):
+        present = self.source_snapshot()
+        for path in sorted(set(present) - set(files)):
+            self.workspace.delete_file(path)
+        for path, text in sorted(files.items()):
+            if present.get(path) != text:
+                self.workspace.write_file(path, text)
+
+    async def rebuild_if_stale(self, turn):
+        """build/app older than the source (run 1b: rust_test does not rebuild it, and an old binary ran):
+        the host runs rust_build first. Returns (note, failure feedback or None)."""
+        if self.contract.get('runtime') != 'rust' or self._app_state == self.source_state():
+            return None, None
+        check = {'profile': 'rust_build', 'path': ''}
+        row = await self.run_one_check(check, turn, 'rebuild')
+        if not row.get('ok'):
+            return None, {**self.check_feedback(check, row),
+                          'note': 'build/app was older than the source, and rebuilding it failed: fix the build.'}
+        return 'build/app was older than the source: the host ran rust_build first.', None
+
+    async def observe_app(self, seconds, keys, screen='', screen_after='', turn=0):
         if not self.contract.get('needs_launch') or not hasattr(self.workspace, 'observe_app'):
             return {'ok': False, 'reason': 'not_a_window_app'}
         try:
             seconds = float(seconds) if str(seconds).strip() else 6.0
         except ValueError:
             return {'ok': False, 'reason': 'invalid_seconds'}
+        rebuilt, failure = await self.rebuild_if_stale(turn)
+        if failure:
+            return failure
         state = self.source_state()
         result = await self.workspace.observe_app(seconds, keys.replace(' ', ''), cancel_event=self.cancel,
                                                   screen=screen.replace(' ', '').replace('#', ''),
@@ -1281,7 +1429,19 @@ class ToolLoopJob(DeveloperJob):
         noise = ('Connection invalid', 'NSXPCSharedListener', 'hiservices-xpcservice', 'sandbox_extension_issue')
         stderr = '\n'.join(line for line in str(result.get('stderr') or '').splitlines()
                            if not any(word in line for word in noise))
+        if rebuilt:
+            feedback['rebuilt_first'] = rebuilt
         feedback['timeline'] = _frame_timeline(frames)
+        sizes = [(f.get('width'), f.get('height')) for f in frames if isinstance(f.get('width'), (int, float))]
+        if sizes:
+            feedback['window'] = {'width': round(sizes[-1][0]), 'height': round(sizes[-1][1])}
+        captures = [c for c in result.get('captures') or [] if isinstance(c, dict) and isinstance(c.get('colors'), list)]
+        if captures:
+            # What the app's own capture_screen received (run 2: the agent had to infer its window was in it).
+            picked = captures[:1] + captures[1:][-2:]
+            feedback['screen_captures'] = [{'t': round(float(c.get('t', 0)), 1), 'size': f'{c.get("width")}x{c.get("height")}',
+                                            'colors': ', '.join(f'{color} {share:g}%' for color, share in c['colors'][:8])}
+                                           for c in picked]
         shown = [c for c in screen.replace(' ', '').replace('#', '').split(',') if c]
         if shown and result.get('ok'):
             phases = [f'from the start: exactly {len(shown)} flat colors #' + ', #'.join(shown)]
@@ -1289,11 +1449,14 @@ class ToolLoopJob(DeveloperJob):
                 at, after = screen_after.replace(' ', '').replace('#', '').split(':', 1)
                 later = [c for c in after.split(',') if c]
                 phases.append(f'from second {at}: exactly {len(later)} flat colors #' + ', #'.join(later))
-            feedback['known_input'] = ('The screen showed ' + '; '.join(phases) + ' (equal vertical stripes, '
-                                       'nothing else). Compare the window\'s answers in the timeline with this, '
-                                       'value by value. If they do not match what the request asks the app to '
-                                       'report about this screen, the app is wrong: find the cause and fix it '
-                                       'before finish.')
+            feedback['known_input'] = ('The host covered the display with ' + '; '.join(phases) + ' (equal vertical '
+                                       'stripes). The menu bar, the Dock when shown and the app\'s own window stay '
+                                       'above the stripes, and a capture of the screen includes them: '
+                                       + ('screen_captures shows the colours the app\'s capture really received. '
+                                          if captures else '') +
+                                       'Compare the window\'s answers in the timeline with this, value by value. '
+                                       'If they do not match what the request asks the app to report about this '
+                                       'screen, the app is wrong: find the cause and fix it before finish.')
         if stderr.strip():
             feedback['stderr'] = _failure_focus(stderr)[-1500:]
         return feedback
@@ -1323,13 +1486,18 @@ class ToolLoopJob(DeveloperJob):
             raise ValueError('invalid_command')
         return argv
 
-    async def run_command(self, command, turn, stdin=None):
+    async def run_command(self, command, turn, stdin=None, rebuild=True):
         try:
             argv = self.command_argv(command)
         except ValueError:
             return {'ok': False, 'reason': 'invalid_command'}
         if stdin is not None and not isinstance(stdin, str):
             return {'ok': False, 'reason': 'invalid_command_input'}
+        rebuilt = None
+        if rebuild and _RUNS_APP.search(command):
+            rebuilt, failure = await self.rebuild_if_stale(turn)
+            if failure:
+                return failure
         result = await self.run_argv(argv, timeout=min(120, self.remaining()),
                                      stdin=stdin.encode() if stdin is not None else None)
         self.history.append({'step': turn, 'phase': 'command', 'program': 'sh' if argv[:2] == SHELL_ARGV else
@@ -1346,6 +1514,8 @@ class ToolLoopJob(DeveloperJob):
         root = str(self.workspace.root).rstrip('/') + '/'
         feedback = {'ok': bool(result.get('ok')), 'exit_code': result.get('exit_code'),
                     'timed_out': bool(result.get('timed_out'))}
+        if rebuilt:
+            feedback['rebuilt_first'] = rebuilt
         note = self.stray_note()
         if note:
             feedback['host_note'] = note
@@ -1368,8 +1538,9 @@ class ToolLoopJob(DeveloperJob):
         if how not in ('file', 'stdin'):
             return {'ok': False, 'reason': 'invalid_how', 'allowed': ['file', 'stdin']}
         files = {row['path'] for row in self.workspace.list_files()}
-        if path not in files:
-            return {'ok': False, 'reason': 'file_missing', 'files': sorted(files)}
+        if path not in files and not (path.startswith('build/') and self._build_text(path) is not None):
+            return {'ok': False, 'reason': 'file_missing', 'files': sorted(files),
+                    'detail': 'input must be a project file or a text file you wrote under build/.'}
         try:
             argv = shlex.split(command)
         except ValueError:
@@ -1378,9 +1549,13 @@ class ToolLoopJob(DeveloperJob):
             return {'ok': False, 'reason': 'input_not_in_command',
                     'detail': f'{path} must appear as its own argument of command, or pass how=stdin.'}
         try:
-            text = self.workspace.read_file(path)
+            text = self.workspace.read_file(path) if path in files else self._build_text(path)
         except (OSError, ValueError):
             return {'ok': False, 'reason': 'unreadable_input'}
+        if 'build/app' in argv:
+            _, failure = await self.rebuild_if_stale(turn)
+            if failure:
+                return failure
 
         async def run(name, payload):
             args = [name if arg == path else arg for arg in argv] if how == 'file' else argv
@@ -1432,16 +1607,20 @@ class ToolLoopJob(DeveloperJob):
         feedback = {'ok': not bad and not unrun, 'variants': 'variant | output | what\n' + '\n'.join(rows)}
         if differences:
             feedback['differences'] = differences
-            feedback['note'] = ('Every variant holds the same values as your input, written as real files often '
-                                'are. The output should stay the same; it may differ only where the program repeats '
-                                'the input as written (column order, an extra column it lists). Any other difference '
-                                'or failure is a defect in how the program reads its input: fix the reading. Each '
-                                f'variant stays in {folder}/<variant>/ for run_command.')
+            feedback['note'] = VARIANTS_NOTE + f' Each variant stays in {folder}/<variant>/ for run_command.'
         if skipped:
             feedback['not_applicable'] = [f'{", ".join(names)}: {why}' for why, names in grouped.items()]
         if unrun:
             feedback['not_run'] = unrun
         return feedback
+
+    def _build_text(self, path):
+        """A text file a run wrote under build/ (Workspace.read_output never follows a link), or None."""
+        read = getattr(self.workspace, 'read_output', None)
+        try:
+            return read(path, self.MAX_INPUT_BYTES) if read else None
+        except (OSError, ValueError, UnicodeError):
+            return None
 
     async def acceptance(self, turn):
         """Run the delivered program as its user would (developer_acceptance); blocking failures."""
@@ -1494,8 +1673,11 @@ class ToolLoopJob(DeveloperJob):
         return failures
 
     async def finish(self, summary, turn):
-        if len(summary) > 2000:
-            return {'ok': False, 'reason': 'summary_too_long', 'limits': {'max_chars': 2000}}, None
+        if len(summary) > SUMMARY_MAX_CHARS:
+            over = len(summary) - SUMMARY_MAX_CHARS
+            return {'ok': False, 'reason': 'summary_too_long', 'limits': {'max_chars': SUMMARY_MAX_CHARS},
+                    'chars': len(summary), 'detail': f'The summary has {len(summary)} characters, at most '
+                    f'{SUMMARY_MAX_CHARS}: shorten it by at least {over}.'}, None
         if not any(text.strip() for text in self.source_snapshot().values()):
             return {'ok': False, 'reason': 'source_creation_required'}, None
         self.finish_attempts += 1

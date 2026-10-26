@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Arc's workshop tells the truth and has the tools real work needs
+
+- What Arc reads before coding (the brief) no longer contradicts the request: no `cargo` commands
+  where only rustc exists, no rule cut mid-word, exact texts copied from the request, and items a
+  check finds contradicting the request are removed (each one recorded).
+- Arc's terminal now expands `*` patterns and has `sh`, as its description says.
+- Arc's guidance and the code review agree: where the request fixes a file format, the request
+  wins; tolerance the request leaves open is no longer rejected as unrequested.
+- Clearer feedback: a build says when it had no warnings and counts them; a too-long final summary
+  is refused with its length; watching a window app reports the window size and what the app's own
+  screen capture really saw, and a swatch's border is not counted as a swatch.
+- New abilities: delete a project file, run a test on the files as they were before the last change
+  (to see a regression test fail on the old code), and the built program is rebuilt before it runs
+  when the source changed.
 ### Preparing to train and to compare models (M1.21, development tools only)
 
 - `training/build_dataset.py` collects Arc's verified bench trajectories (job delivered and hidden

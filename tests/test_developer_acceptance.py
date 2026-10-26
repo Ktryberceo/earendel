@@ -75,6 +75,19 @@ class ExamplesWithFiles(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(acceptance.program_argv({'command': ['cargo', 'run', '--']}, ['a']), ['build/app', 'a'])
         self.assertEqual(acceptance.program_argv({'command': ['./app']}, []), ['build/app'])
 
+    def test_fixed_words_after_the_program_are_kept(self):
+        # Found by the Rust session in 4cfa1a86: every word after the first was dropped, so a fixed flag or
+        # subcommand of the usage line vanished and correct programs were refused.
+        argv = acceptance.program_argv
+        self.assertEqual(argv({'command': ['./app', '--fast']}, ['x']), ['build/app', '--fast', 'x'])
+        self.assertEqual(argv({'command': ['tool', 'report']}, ['f.csv']), ['build/app', 'report', 'f.csv'])
+        self.assertEqual(argv({'command': ['{program}', 'stats']}, []), ['build/app', 'stats'])
+        self.assertEqual(argv({'command': ['cargo', 'run', '--release', '--', '--top', '3']}, ['a']),
+                         ['build/app', '--top', '3', 'a'])
+        self.assertEqual(argv({'command': ['cargo', 'run', '--release']}, ['a']), ['build/app', 'a'])
+        self.assertEqual(argv({'command': ['npm', 'run', 'report', '--', '--json']}, []), ['build/app', '--json'])
+        self.assertEqual(argv({'command': ['go', 'run', '.', 'sum']}, []), ['build/app', 'sum'])
+
     async def test_oracle_cases_the_host_cannot_run_never_count_against_the_program(self):
         # Runs 1 and 1b: every oracle case "printed '' with exit code None" and blocked a correct program once.
         workspace = self.workspace(READS_FILE)

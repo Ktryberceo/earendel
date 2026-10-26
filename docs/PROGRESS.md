@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-26 — M1.23: le lacune dell'ambiente trovate da Claude dentro Earendel (Claude, sessione laterale A)
+
+- Corrette con test (`tests/test_environment_gaps.py`): brief che contraddiceva la richiesta (cargo inesistente, voci tagliate a 400 caratteri, testi esatti, controllo che toglie solo voci con citazione letterale della richiesta, al massimo 3); prompt e review ora concordi sui formati fissati dalla richiesta; shell senza glob (`-f` dopo `--emulate sh` è noglob) e senza `sh`; `rust_build` dice "nessun avviso"; `observe_app` riporta finestra e ciò che la cattura dell'app ha visto; `delete_file`, `on=previous`, ricompilazione di `build/app` prima dell'uso; lunghezza misurata nel rifiuto del riepilogo.
+- Non reale: "build finale mai eseguita" in 1b (l'accettazione è girata).
+- Bench su 43eb3289, una prova per compito: Heavy 2/4 (sensori e k-means passano; k-means 0/4 e sensori 1/4 prima), Medium 1/4 (csv e k-means al limite di 60 minuti, il sorgente di k-means passa il verificatore).
+- Corretti anche: argomenti fissi persi dall'accettazione (`./app --fast`), test della pulizia dei processi che vedeva `sleep 60` di altri programmi.
+- Prossimo: skill apprese da lavori verificati (P1/P2 Hermes); per Medium il limite è il tempo.
+
 ## 2026-10-25 — R0.1: bytecode precompilato nell'app, verificato (Claude, sessione laterale)
 
 - Il passo `compileall` c'era già da 0.2.22, ma senza controllo: ora `scripts/bundle_bytecode.py` compila host e libreria standard (senza test, interfacce grafiche e pip) e ferma il build se un `.pyc` manca, è a timestamp o non corrisponde al sorgente.

@@ -1,4 +1,4 @@
-description: What the workspace sandbox allows: no network except the run's own loopback ports (EARENDEL_TEST_PORTS) for starting a real server, no shell or pipes, writes only in build/, no installs; what each run_check profile runs; how to run the built program.
+description: What the workspace sandbox allows: no network except the run's own loopback ports (EARENDEL_TEST_PORTS) for starting a real server, a POSIX shell with Unix tools in run_command, writes only in build/, no installs; what each run_check profile runs; how to run the built program.
 
 # Sandbox rules
 
@@ -15,12 +15,15 @@ attempts: a limit is not a bug in your code, so work with it instead of retrying
 - A program that serves requests is verified only by starting it and sending it real
   requests: a test starts it on a leased port, as the user would, and stops it at the end
   (see "Testing a server" below and the node-http-server skill).
-- No shell. `run_command` splits the command like a shell would (quotes work) but runs ONE
-  program directly: `|`, `>`, `<`, `&&`, `*`, `$VAR` and `~` are passed as literal text.
-  To send input use the `stdin` argument; to save output, have the program write the file.
-- Programs `run_command` can start: `python3` (or `python`), `node`, `rustc`, `ffmpeg`,
-  `ffprobe`, and your own `build/app`. Anything else (`ls`, `cat`, `cargo`, `bash`, `git`,
-  `curl`) is `command_not_allowed`. Use `list_files` / `read_file` to look at files.
+- `run_command` runs the line with a POSIX shell: zsh in sh mode (`sh` is the same shell; there
+  is no bash). Pipes, redirects, here-documents, globs, `&&`, functions and `$VAR` work; `stdin`
+  is sent to standard input. Programs: `python3` (or `python`), `node`, `rustc`, `ffmpeg`,
+  `ffprobe`, your own `build/app` and common Unix tools (`ls`, `cat`, `grep`, `sed`, `awk`,
+  `find`, `sort`, `head`, `wc`, `diff`, `mkdir`, `cp`, `mv`, `rm`, ...). Anything else (`cargo`,
+  `bash`, `git`, `curl`, `osascript`) is `command_not_allowed`, with the list of what exists.
+- Only when the run_command description says "no shell" (a comparison run without the shell):
+  it runs ONE program from the list above without the Unix tools, and `|`, `>`, `*`, `$VAR` are
+  literal text.
 - Arguments may not contain absolute paths, `..`, `~` or URLs
   (`command_path_outside_project`), even inside `key=value` or `python3 -c` code.
   Use project-relative paths: `samples/a.csv`, `build/out.txt`.
@@ -47,8 +50,8 @@ attempts: a limit is not a bug in your code, so work with it instead of retrying
 ## run_check profiles
 | Profile | What the host runs | Passes when |
 |---|---|---|
-| `rust_build` | `rustc --edition=2021 main.rs -o build/app` | it compiles (warnings are fine) |
-| `rust_test` | `rustc --edition=2021 main.rs --test -o build/tests`, then `build/tests` | `test result: ok` with at least 1 test |
+| `rust_build` | `rustc --edition=2021 main.rs -o build/app` (debug, no `-O`) | it compiles; warnings are shown and counted |
+| `rust_test` | `rustc --edition=2021 main.rs --test -o build/tests`, then `build/tests`; it does not rebuild build/app | `test result: ok` with at least 1 test |
 | `python_check` | compiles every `.py` file (syntax only) | no syntax error |
 | `python_test` | `unittest` discovery in `tests/` with the project root on `sys.path` | at least 1 test ran, none failed |
 | `node_check` | `node --check main.js` (or the given path) | no syntax error |
@@ -67,7 +70,11 @@ binaries cannot spawn programs.
 
 ## Running your program
 - Rust: `run_check rust_build`, then `run_command build/app ARGS` (with `stdin` if it reads
-  standard input). `build/app` is the last successful build: after any edit, build again.
+  standard input). When the source changed since the last build, the host runs `rust_build`
+  before running `build/app` and says so (`rebuilt_first`).
+- To see a new regression test fail on the old code: add the test, then fix the bug, then
+  `run_check rust_test` with `on` `previous` (the files before your last change) and again
+  without it. A source file you no longer want delivered: `delete_file`.
 - Python: `run_command python3 tool.py ARGS`. Node: `run_command node main.js ARGS`.
 - Exit code, stdout and stderr come back separately: check all three.
 - Run every example from the request this way before `finish` (see verify-like-the-user).

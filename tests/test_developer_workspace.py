@@ -94,6 +94,40 @@ class FileSafety(unittest.TestCase):
         self.workspace.rollback_file('src/main.py')
         self.assertEqual(self.workspace.list_files(), [])
 
+    def test_delete_removes_one_source_only_and_can_be_rolled_back(self):
+        # Claude inside Earendel run 1b: a sample written only to feed try_input_variants shipped in the zip.
+        self.workspace.write_file('main.rs', 'fn main() {}\n')
+        self.workspace.write_file('esempio.csv', 'a,b\n1,2\n')
+        self.assertEqual(self.workspace.delete_file('esempio.csv'), {'path': 'esempio.csv', 'deleted': True})
+        self.assertEqual([row['path'] for row in self.workspace.list_files()], ['main.rs'])
+        with zipfile.ZipFile(io.BytesIO(self.workspace.export_zip())) as archive:
+            self.assertEqual(archive.namelist(), ['main.rs'])
+        self.workspace.rollback_file('esempio.csv')
+        self.assertEqual(self.workspace.read_file('esempio.csv'), 'a,b\n1,2\n')
+        (self.root / 'build').mkdir(exist_ok=True)
+        (self.root / 'build/out.txt').write_text('x')
+        outside = Path(self.temp.name) / 'outside'
+        outside.write_text('unchanged')
+        for path in ('missing.csv', 'build/out.txt', '../outside', str(outside), '.earendel/history', 'a/../main.rs'):
+            with self.subTest(path=path), self.assertRaises(WorkspaceError):
+                self.workspace.delete_file(path)
+        self.assertEqual(outside.read_text(), 'unchanged')
+        self.assertTrue((self.root / 'build/out.txt').exists())
+
+    def test_build_outputs_are_read_without_following_links(self):
+        # try_input_variants reads a sample a run wrote under build/; a run can leave links there.
+        (self.root / 'build/v').mkdir(parents=True)
+        (self.root / 'build/v/sample.csv').write_text('a,b\n1,2\n')
+        self.assertEqual(self.workspace.read_output('build/v/sample.csv'), 'a,b\n1,2\n')
+        outside = Path(self.temp.name) / 'outside'
+        outside.mkdir()
+        (outside / 'secret.csv').write_text('secret')
+        (self.root / 'build/link').symlink_to(outside, target_is_directory=True)
+        (self.root / 'build/file-link.csv').symlink_to(outside / 'secret.csv')
+        for path in ('build/link/secret.csv', 'build/file-link.csv', 'main.rs', 'build/../x'):
+            with self.subTest(path=path), self.assertRaises(WorkspaceError):
+                self.workspace.read_output(path)
+
     def test_incomplete_source_zip_is_deterministic_metadata_only_and_nonexecutable(self):
         source = {'src/app.py': 'print("unfinished")\n', 'earendel_macos.rs': '// prepared SDK\n',
                   'earendel-report.json': '{"user_source":true}\n'}
@@ -896,6 +930,17 @@ test('detached child',()=>{
         self.assertEqual(python['stdout'].strip(), '42', python)
         tests = await self.workspace.run_shell('[[ -f build/in.txt ]] && echo yes')
         self.assertEqual(tests['stdout'].strip(), 'yes', tests)
+
+    async def test_shell_expands_globs_and_sh_is_the_same_shell(self):
+        # Claude inside Earendel, run 1b: `for f in build/input-variants/blank-lines/*` did not match a
+        # file ls listed (-f after --emulate sh is sh's noglob), and `sh -c "$c"` found no sh.
+        made = await self.workspace.run_shell('mkdir -p build/v && echo a > build/v/x.csv && echo b > build/v/y.csv')
+        self.assertTrue(made['ok'], made)
+        globbed = await self.workspace.run_shell('for f in build/v/*.csv; do cat "$f"; done')
+        self.assertEqual((globbed['ok'], globbed['stdout']), (True, 'a\nb\n'), globbed)
+        nested = await self.workspace.run_shell('sh -c "echo inner; ls build/v/*"')
+        self.assertEqual((nested['ok'], nested['stdout']), (True, 'inner\nbuild/v/x.csv\nbuild/v/y.csv\n'), nested)
+        self.assertIn('sh', self.workspace.shell_programs())
 
     async def test_shell_input_is_validated(self):
         for script in ('', 'x' * 9000, 'echo a\x00b', None, ['ls']):
