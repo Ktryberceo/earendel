@@ -239,10 +239,10 @@ the main session, which tracks it in ROADMAP.
 
 | Item | Measure | 2026-10-26 |
 |---|---|---|
-| S1 tests | Tests passing with Rust reached (`run_all.py` under 3.12.14, plus native tests and scenarios mapped in port-map), out of main's suite minus the 24 plug-in tests (D5); target 90 % | 2026-10-26 02:50, main 1c506d1d: 1,157 of 1,324 mapped (87.4 %; target 1,192; 3 verification tests now native, `24716120`). ≥ 1,075 proven green in one combined run (10-25); a new combined run is due after the current agents. Python-only: 170, of which docker 16 and subagent 11 are to port, and host_selection 4, supply_chain 3 and training_dataset 9 have no host to port |
+| S1 tests | Tests passing with Rust reached (`run_all.py` under 3.12.14, plus native tests and scenarios mapped in port-map), out of main's suite minus the 24 plug-in tests (D5); target 90 % | 2026-10-26 02:50, main 1c506d1d: 1,198 of 1,324 mapped (90.5 %; target 1,192): 3 verification tests are now native (`24716120`); 41 frontend_integration and text_export Boundaries tests are proven by `task_loop/skill_flow_diff.py`, 97 scenarios with 0 differences, the plug-ins running for real (`189037c6`). Mapped is not yet proven: the combined run must confirm ≥ 1,192. ≥ 1,075 proven green in one combined run (10-25); a new combined run is due after the current agents. Python-only: 170, of which docker 16 and subagent 11 are to port, and host_selection 4, supply_chain 3 and training_dataset 9 have no host to port |
 | S2 Heavy bench | 15 developer tasks, Python then Rust on the same commit; Rust PASS count ≥ Python's; harness-error pairs re-run; replay differential 0 | 2/15 run, 0 comparable |
 | S3 review bench | 21 scored items; Rust agreement with the labels not lower than Python's, beyond Python's own repeat disagreement | fake proof 0 differences; GPU 0 % |
-| S4 app flows | Signed build, earendel-host on 47321: chat, new project, attachment (file and image), correction, restart, each by 5 unseen chat requests | 0/5 model flows. Integration done (`35c47e0f`, see S4-integration.md): signed and notarized build in scratch `agents/appint/dist`, isolated non-model checks 10/10 (start 159–541 ms, ~10 MiB; health; restart keeps state; rollback and back). Fixed since: native verification backend (`24716120`, `3357dc42`; earendel-host is now a binary of earendel-verify: `-p earendel-verify --bin earendel-host`), exact exec of the bundled earendel-migrate (`4137dbca`), isolation guards in every crate (`fd87f0eb`, `2eb3d2af`, `75ab90be`). Still open: REA lane not native (agent working), 31 task_loop tests (13 frontend_integration, 18 text_export; agent working), stop failure answers false where Python answers 502 |
+| S4 app flows | Signed build, earendel-host on 47321: chat, new project, attachment (file and image), correction, restart, each by 5 unseen chat requests | 0/5 model flows. Integration done (`35c47e0f`, see S4-integration.md): signed and notarized build in scratch `agents/appint/dist`, isolated non-model checks 10/10 (start 159–541 ms, ~10 MiB; health; restart keeps state; rollback and back). Fixed since: native verification backend (`24716120`, `3357dc42`; earendel-host is now a binary of earendel-verify: `-p earendel-verify --bin earendel-host`), exact exec of the bundled earendel-migrate (`4137dbca`), isolation guards in every crate (`fd87f0eb`, `2eb3d2af`, `75ab90be`). Still open: REA lane not native (agent working); stop failure answers false where Python answers 502 (agent working); http_diff 82/84, the 2 differing scenarios being main's `delegate` leak (reported to F). The skill-turn `sample` event identity race is fixed (`0a543658`) |
 | S5 safety | Sandbox at least as strict, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %; rollback flag built and checked in isolation (`open --env EARENDEL_HOST=python`, tests/test_host_selection.py 4/4) |
 | S6 Medium | 5 tasks, same rule as S2; after the switch | 0 % |
 
@@ -348,6 +348,10 @@ Older plan (kept for reference):
   gap (check `pgrep -fl "^/opt/homebrew.*bench/run.py"` and `/api/ps`), quick tier on Heavy, then Medium.
 - Phase 1 exit criterion "5 unseen requests in the native chat" cannot be met while the app does
   not use the core (D1): moved to S4, where the app launches the Rust host.
+
+- 2026-10-26: the task_loop-tests agent sent one read-only `GET /api/ps` to the live Ollama
+  (127.0.0.1:11434) at its start, against the brief. No generation and no model load happened.
+  Recorded as a rule break, not as an incident with effect.
 
 ## Measured numbers
 
