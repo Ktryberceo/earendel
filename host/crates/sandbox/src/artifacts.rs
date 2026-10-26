@@ -78,8 +78,10 @@ impl Workspace {
         Ok(payload)
     }
 
-    /// `_record_artifact(relative)`: a freshly built executable Mach-O becomes verified.
-    pub(crate) fn record_artifact(&mut self, relative: &str) -> Result<()> {
+    /// `_record_artifact(relative)`: a freshly built executable Mach-O becomes verified. Public for
+    /// the parity helper (Python tests call `_record_artifact` directly); it refuses anything that
+    /// is not an executable Mach-O inside the workspace, as the run path does.
+    pub fn record_artifact(&mut self, relative: &str) -> Result<()> {
         let payload = self.root.bytes(relative, true, MAX_ARCHIVE_BYTES)?;
         let info = self.root.path().join(relative).symlink_metadata()?;
         if info.mode() & 0o100 == 0 || !is_macho(&payload) {

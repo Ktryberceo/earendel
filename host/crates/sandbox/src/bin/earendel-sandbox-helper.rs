@@ -22,7 +22,9 @@
 //! `{"op": "store", "handle", "method", "args"}` calls the store's own methods (`root`,
 //! `inspect`, `prepare_migration`, `discard`, ... by migration token). Built here, in the sandbox
 //! crate (which cannot depend on the data crate), only the Python store exists.
-//! `_execute` and `_migration_policy` are callable too (the Python tests that call them directly).
+//! `_execute` (with `_on_spawn`: the helper asks the proxy `on_spawn` with the child's pid),
+//! `_migration_policy`, `_policy` and `_record_artifact` are callable too (the Python tests that
+//! call them directly).
 //!
 //! Calls run on their own threads; a workspace is behind a mutex (one owner at a time, like the
 //! job that owns it), its cross-thread state (`StateHandle`, leases, events) is not.
@@ -39,7 +41,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::sync::{LazyLock, OnceLock};
 
-use earendel_sandbox::exec::Event;
+use earendel_sandbox::exec::{CallbackError, Event};
 use earendel_sandbox::leases::LoopbackLease;
 use earendel_sandbox::observe::Number;
 use earendel_sandbox::runs::{Argv, Identity, Input};
@@ -310,11 +312,17 @@ fn rows_json(rows: &[earendel_sandbox::workspace::Row]) -> Value {
 // ---------------------------------------------------------------------------------------------
 // Dispatch
 
-fn call(registry: &Registry, held: &Held, method: &str, args: &Value) -> Result<Value, Value> {
+fn call(registry: &Registry, link: &Arc<Link>, held: &Held, method: &str, args: &Value) -> Result<Value, Value> {
     let cancel = registry.event(&args["cancel_event"]);
     let cancel = cancel.as_ref();
     let text = |key: &str| path_arg(&args[key]);
     let opt_text = |key: &str| args[key].as_str().map(str::to_owned);
+    // Python takes `self._lock` only for the busy check of these two, while a stage awaits its
+    // process outside the lock: they refuse a running workspace at once. This mutex is held for
+    // a whole call (a stage too), so check the shared run state before waiting for it.
+    if matches!(method, "import_copied_data" | "rollback_copied_data") && (held.state.running() || !held.state.api_sessions().is_empty()) {
+        return Err(failure("WorkspaceError", earendel_sandbox::WorkspaceError::WorkspaceBusy.code()));
+    }
     let mut ws = held.workspace.lock().unwrap_or_else(|e| e.into_inner());
     // Python's task cancellation of this call (see Workspace::set_abort).
     ws.set_abort(registry.event(&args["abort_event"]));
@@ -411,7 +419,24 @@ fn call(registry: &Registry, held: &Held, method: &str, args: &Value) -> Result<
             let Argv::Strings(argv) = argv_arg(&args["argv"]) else { return Err(failure("TypeError", "argv")) };
             let mut request = earendel_sandbox::exec::Request::new(argv, args["policy"].as_str().unwrap_or("").to_owned(), PathBuf::from(text("private")), number(&args["timeout"]));
             request.cancel = cancel.cloned().into_iter().collect();
-            let outcome = sandbox.execute(request).map_err(|_| failure("ValueError", "execute"))?;
+            // `_on_spawn=callback`: the proxy's callable, asked with the child's pid. Its OSError
+            // becomes the reason `process_unavailable`; any other exception propagates (the proxy
+            // re-raises the original) after the process group is killed and reaped.
+            if args["on_spawn"].as_bool() == Some(true) {
+                let (link, call_id, handle) = (link.clone(), held.call.load(Ordering::SeqCst), args["handle"].clone());
+                request.on_spawn = Some(Box::new(move |pid| {
+                    let answer = link.callback(call_id, "on_spawn", json!({"pid": pid, "handle": handle}));
+                    match answer.get("error").and_then(Value::as_str) {
+                        None => Ok(()),
+                        Some("OSError") => Err(CallbackError::Os(std::io::Error::other("spawn callback failed"))),
+                        Some(other) => Err(CallbackError::Other(other.to_owned().into())),
+                    }
+                }));
+            }
+            let outcome = sandbox.execute(request).map_err(|error| match error {
+                earendel_sandbox::exec::ExecError::Callback(_) => failure("SpawnCallbackError", "on_spawn"),
+                _ => failure("ValueError", "execute"),
+            })?;
             earendel_sandbox::runs::Report::from_outcome(&outcome).to_json()
         }
         "import_copied_data" => ws.import_copied_data(Path::new(&text("source")), args["closed_confirmed"].as_bool().unwrap_or(false), cancel).map_err(e)?,
@@ -459,9 +484,39 @@ fn call(registry: &Registry, held: &Held, method: &str, args: &Value) -> Result<
             ws.release_loopback_leases();
             Value::Null
         }
+        "_policy" => json!(ws.sandbox_snapshot().policy(Path::new(&text("private")), &policy_options(args)?).map_err(|error| e(error.into()))?),
+        "_record_artifact" => {
+            ws.record_artifact(&text("relative")).map_err(e)?;
+            Value::Null
+        }
         other => return Err(failure("AttributeError", other)),
     };
     Ok(value)
+}
+
+/// The keyword arguments of `_policy(private, loopback, gui, compiler, children, writes,
+/// screen_capture, test_ports)`. The flags arrive as Python's truth values; `writes` is
+/// `'workspace'`, `'private'`, or anything else (Python's final `else`: `build/` and private).
+/// `test_ports` must be JSON integers: `'40001'` or `True` is `invalid_test_ports`, as Python's
+/// `type(port) is int` check; the range check is the policy's own.
+fn policy_options(args: &Value) -> Result<earendel_sandbox::policy::Options, Value> {
+    use earendel_sandbox::policy::{Options, Writes};
+    let flag = |key: &str| args[key].as_bool().unwrap_or(false);
+    let writes = match args["writes"].as_str() {
+        Some("workspace") => Writes::Workspace,
+        Some("private") => Writes::Private,
+        _ => Writes::Build,
+    };
+    let mut test_ports = Vec::new();
+    for port in args["test_ports"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        // `as_i64` is None for booleans, strings and floats.
+        match port.as_i64() {
+            Some(port) => test_ports.push(port),
+            None => return Err(failure("WorkspaceError", earendel_sandbox::WorkspaceError::InvalidTestPorts.code())),
+        }
+    }
+    Ok(Options { loopback: flag("loopback"), gui: flag("gui"), compiler: flag("compiler"), children: flag("children"), writes,
+                 screen_capture: flag("screen_capture"), test_ports })
 }
 
 fn lease_json(lease: &LoopbackLease) -> Value {
@@ -579,7 +634,7 @@ pub(crate) fn handle(registry: &Arc<Registry>, link: &Arc<Link>, request: Value)
             std::thread::spawn(move || {
                 let result = registry.held(&request["handle"]).and_then(|held| {
                     held.call.store(id, Ordering::SeqCst);
-                    call(&registry, &held, request["method"].as_str().unwrap_or(""), &request["args"])
+                    call(&registry, &link, &held, request["method"].as_str().unwrap_or(""), &request["args"])
                 });
                 link.send(&answer(result));
             });
@@ -699,5 +754,51 @@ fn main() {
             Ok(request) => handle(&registry, &link, request),
             Err(error) => link.send(&json!({"id": 0, "error": failure("ValueError", &error.to_string())})),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn held(root: &Path) -> Held {
+        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("/usr/bin/python3");
+        let ws = Workspace::new(root, &HostConfig { python: python.into(), support_dir: None }).expect("workspace");
+        Held { state: ws.state(), workspace: Arc::new(Mutex::new(ws)), call: Arc::new(AtomicU64::new(0)), leases: Mutex::new(HashMap::new()) }
+    }
+
+    /// Python's `import_copied_data` / `rollback_copied_data` take `self._lock` only for the busy
+    /// check, so while a stage runs (`_running`, the stage awaiting its process outside the lock)
+    /// they refuse at once with `workspace_busy`. The helper holds the workspace's mutex for a
+    /// whole call, so it must check the shared run state before waiting for that mutex.
+    #[test]
+    fn copied_data_calls_refuse_busy_while_a_stage_holds_the_workspace() {
+        let temp = std::env::temp_dir().join(format!("earendel-helper-busy-{}", std::process::id()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let held = Arc::new(held(&temp.join("project")));
+        let registry = Registry::default();
+        let link = Arc::new(Link { out: Mutex::new(std::io::stdout()), next_callback: AtomicU64::new(1), waiting: Mutex::new(HashMap::new()) });
+        // A long call (a stage) owns the workspace and has set `_running`.
+        let (taken, release) = (Arc::new(std::sync::Barrier::new(2)), Arc::new(std::sync::Barrier::new(2)));
+        let (owner, t, r) = (held.clone(), taken.clone(), release.clone());
+        let stage = std::thread::spawn(move || {
+            let _ws = owner.workspace.lock().unwrap();
+            owner.state.set_running(true);
+            t.wait();
+            r.wait();
+            owner.state.set_running(false);
+        });
+        taken.wait();
+        for (method, args) in [("import_copied_data", json!({"source": "/nonexistent.sqlite", "closed_confirmed": true})),
+                               ("rollback_copied_data", json!({"data_id": "data-0"}))] {
+            let started = Instant::now();
+            let answer = call(&registry, &link, &held, method, &args);
+            assert_eq!(answer.unwrap_err(), failure("WorkspaceError", "workspace_busy"), "{method}");
+            assert!(started.elapsed() < Duration::from_secs(1), "{method} waited for the stage");
+        }
+        release.wait();
+        stage.join().unwrap();
+        std::fs::remove_dir_all(&temp).unwrap();
     }
 }

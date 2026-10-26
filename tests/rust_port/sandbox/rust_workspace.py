@@ -14,8 +14,9 @@ use it to make check-then-act sequences atomic; the Rust state is consistent on 
 state Python tests read or override as host configuration: `_tools`, `_sdk`,
 `_node_isolation_supported`, `_running`, `_api_sessions`, `_verified`, `_packaged_app`,
 `_migration_stages`, `_loopback_leases`, `_probe_cache` (its size). Everything else private
-(`_execute`, `_policy`, `_probe`, `_parent`, `_sweep`, ...) does not exist here: tests that patch
-those internals are ported as Rust tests instead.
+(`_probe`, `_sweep`, ...) does not exist here: tests that patch those internals are ported as
+Rust tests instead. `_policy` and `_record_artifact` are the Rust functions themselves, for the
+tests that call them.
 
 The copied-data store is still Python (`developer_data.DataStore`, being ported separately): the
 Rust workspace reaches it through its `DataStore` trait, which the helper implements by calling
@@ -185,6 +186,9 @@ class _Helper:
     def _callback(self, message):
         with self._lock:
             context = self._contexts.get(message['for'], {})
+        if message['method'] == 'on_spawn':
+            self.send({'op': 'reply', 'callback': message['callback'], **_Workspaces.get(message['args']['handle'])._spawned(message['args']['pid'])})
+            return
         try:
             result = {'ok': _encode(self._data(message['method'], message['args'], context))}
         except DataError as error:
@@ -338,6 +342,13 @@ class _Tools(dict):
 
     def __deepcopy__(self, memo):
         return dict(self)
+
+
+class _SpawnedProcess:
+    """What `_on_spawn` receives: the spawned process, by pid (it lives in the helper)."""
+
+    def __init__(self, pid):
+        self.pid = pid
 
 
 class _EventView:
@@ -676,11 +687,46 @@ class RustWorkspace:
         return self._call('discard_migration', self._stage_ref(stage))
 
     # ------------------------------------------------------------------ internals Python tests call
-    async def _execute(self, argv, policy, private, timeout, cancel_event=None, **kwargs):
+    async def _execute(self, argv, policy, private, timeout, cancel_event=None, _on_spawn=None, **kwargs):
+        """`_on_spawn(process)` is called by the Rust run (a callback with the child's pid) right
+        after the spawn; its `OSError` becomes `process_unavailable`, any other exception is
+        raised here, as in Python, after Rust killed and reaped the process group."""
         if kwargs:
             raise TypeError('RustWorkspace._execute: unsupported options ' + ', '.join(sorted(kwargs)))
-        return await self._async('_execute', {'argv': list(argv), 'policy': policy, 'private': str(private),
-                                              'timeout': timeout}, cancel_event)
+        args = {'argv': list(argv), 'policy': policy, 'private': str(private), 'timeout': timeout}
+        if _on_spawn is not None:
+            args.update(on_spawn=True, handle=self._handle)
+        self._on_spawn, self._spawn_error = _on_spawn, None
+        try:
+            return await self._async('_execute', args, cancel_event)
+        except ValueError:
+            if self._spawn_error is not None:
+                raise self._spawn_error from None
+            raise
+        finally:
+            self._on_spawn = None
+
+    def _spawned(self, pid):
+        """The reply to the helper's `on_spawn` callback."""
+        try:
+            self._on_spawn(_SpawnedProcess(pid))
+        except OSError:
+            return {'error': 'OSError'}
+        except Exception as error:  # noqa: BLE001 - re-raised by _execute
+            self._spawn_error = error
+            return {'error': type(error).__name__}
+        return {'ok': None}
+
+    def _policy(self, private, loopback=False, gui=False, compiler=False, children=False, writes='workspace',
+                screen_capture=False, test_ports=()):
+        """The Rust policy text (earendel_sandbox::policy::policy, with this workspace's live leases)."""
+        return self._call('_policy', {'private': str(private), 'loopback': bool(loopback), 'gui': bool(gui),
+                                      'compiler': bool(compiler), 'children': bool(children),
+                                      'writes': writes if isinstance(writes, str) else None,
+                                      'screen_capture': bool(screen_capture), 'test_ports': list(test_ports)})
+
+    def _record_artifact(self, relative):
+        return self._call('_record_artifact', {'relative': relative})
 
     # developer_sessions reads `.earendel/selected-data.json` through `_parent`: it yields directory
     # descriptors of the caller's own process, so it runs here (Python's code, path validation by
