@@ -9,7 +9,7 @@
 //! "shell_programs", "timeout", "sweep", "stdin_hex", "file_limit", "cancel_after", "path", "cwd",
 //! "inherit_listener"}`, `{"op": "bench", ... "n"}`, `{"op": "probe", "sandbox", "private",
 //! "flags"}`, `{"op": "probe_code", "outside", "target", "compiler"}`, `{"op": "sweep",
-//! "sandbox", "programs"}`. Answers: `{"ok": ...}` or `{"error": "<WorkspaceError code>"}`.
+//! "sandbox", "programs"}`, `{"op": "shell_command"}` (SHELL_COMMAND). Answers: `{"ok": ...}` or `{"error": "<WorkspaceError code>"}`.
 use std::io::{BufRead, Write};
 
 use std::collections::BTreeSet;
@@ -141,6 +141,7 @@ fn handle(request: &Value) -> Value {
                 Err(error) => json!({"error": format!("{error:?}")}),
             }
         }
+        "shell_command" => json!({"ok": earendel_sandbox::workspace::SHELL_COMMAND}),
         "probe_code" => json!({"ok": probe::probe_code(&text(&request["outside"]), &text(&request["target"]), request["compiler"].as_bool().unwrap_or(false))}),
         "sweep" => {
             let sandbox = sandbox(&request["sandbox"]);

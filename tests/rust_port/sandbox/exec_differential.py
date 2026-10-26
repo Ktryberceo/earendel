@@ -39,7 +39,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from developer_workspace import Workspace, MAX_OUTPUT_BYTES  # noqa: E402
+from developer_workspace import Workspace, MAX_OUTPUT_BYTES, SHELL_COMMAND  # noqa: E402
 
 TOOL_NAMES = ('python', 'rustc', 'cargo', 'node', 'sandbox-exec', 'clang', 'ffmpeg', 'ffprobe')
 
@@ -202,7 +202,13 @@ def main():
         h.check('daemon swept fast', time.monotonic() - started < 10)
         time.sleep(.5)
         h.check('daemon swept leaves no survivor', survivors(marker) == [], survivors(marker))
-        h.run('daemon held without sweep', daemon, children, timeout=20)
+        python, rust = h.run('daemon held without sweep', daemon, children, timeout=20)
+        # D10 M1 (STATE.md): Rust sweeps the run's own sandboxed leftovers (its policy marker) on
+        # every exit, so the daemon no longer holds the pipes. Stricter than Python, compared as such.
+        if (python.get('reason') == 'output_held_by_child' and rust.get('ok') is True
+                and rust.get('stdout') == 'parent done\n1\n' and h.failures and h.failures[-1][0] == 'daemon held without sweep'):
+            h.failures.pop()
+            print('daemon held without sweep: D10 M1, python held, rust swept its own leftover')
         ws._sweep()
         time.sleep(.5)
         h.check('held daemons swept afterwards', survivors(marker) == [], survivors(marker))
@@ -254,16 +260,26 @@ def main():
         python, rust = h.run('cpu limit', burn, timeout=1.0, normalize=lambda r: (r['exit_code'], r['timed_out']) in ((-24, False), (-9, True)))
         print('cpu limit', 'python', python, 'rust', rust)
         # The shell (run_shell's policy and PATH of links).
-        programs = {'python3': ws._tools['python'], 'sleep': '/bin/sleep', 'cat': '/bin/cat', 'sort': '/usr/bin/sort'}
+        # SHELL_COMMAND itself (main 613fd807: --no-rcs, globbing on) and `sh` -> zsh on the PATH.
+        h.check('shell command', driver.call({'op': 'shell_command'})['ok'] == list(SHELL_COMMAND),
+                (SHELL_COMMAND, driver.call({'op': 'shell_command'})))
+        programs = {'python3': ws._tools['python'], 'sleep': '/bin/sleep', 'cat': '/bin/cat', 'sort': '/usr/bin/sort',
+                    'ls': '/bin/ls', 'echo': '/bin/echo', 'sh': SHELL_COMMAND[0]}
         bin_dir = ws.root / '.earendel' / ('bin-' + uuid.uuid4().hex)
         bin_dir.mkdir(mode=0o700)
         for name, target in programs.items():
             os.symlink(target, bin_dir / name)
         real = frozenset(os.path.realpath(p) for p in programs.values())
-        shell = ('/bin/zsh', '--emulate', 'sh', '-f', '-c')
+        shell = SHELL_COMMAND
         for script in ("cat > build/in.txt <<'EOF'\nb\na\nEOF\nsort build/in.txt",
                        'python3 -c "import subprocess; subprocess.Popen([\'sleep\', \'60\'], start_new_session=True)"; echo done',
-                       'echo bad > b.txt', 'curl http://example.com', 'echo $PATH | wc -c'):
+                       'echo bad > b.txt', 'curl http://example.com', 'echo $PATH | wc -c',
+                       # Globs and the nested sh: what they can reach is what the policy lets ls read.
+                       'mkdir -p build/g && echo a > build/g/x.csv && echo b > build/g/y.csv && for f in build/g/*.csv; do cat "$f"; done',
+                       'sh -c "echo inner; ls build/g/*"', 'echo /Users/*/Desktop; ls -d /Users/*/Desktop 2>&1',
+                       'cd ~ && echo home: *; cd - > /dev/null; echo ../* /private/var/*/ 2>&1', 'sh -c "echo bad > c.txt"; echo $?',
+                       'python3 -c "import subprocess; subprocess.Popen([\'sh\', \'-c\', \'sleep 60\'], start_new_session=True)"; echo done',
+                       'echo $0 $-; set -o | grep -E "^(noglob|glob|rcs|globalrcs) "', 'sh -c \'echo $0 $-\''):
             h.run('shell ' + script.splitlines()[0], [*shell, script], sweep=real, path=str(bin_dir), shell_programs=real)
         shutil.rmtree(bin_dir)
         # The probe: program text and verdict.

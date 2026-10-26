@@ -12,11 +12,15 @@ Sections:
 - plist: `plistlib.dumps` of package_app's Info.plist for random valid names: identical bytes;
 - receipts: a valid `.earendel/app-seals.json` and its mutations (keys, types, JSON forms,
   paths, limits, markers, BOM): the same accept/refuse verdict;
-- files: random sequences of write_file/rollback_file/read_file/list_files/write_output/
-  remove_output/read_memory/write_memory/artifacts/export_zip/export_source_zip/
-  remove_stray_outputs with host-side tampering (links, hard links, binaries, FIFOs, stray build/
+- files: random sequences of write_file/rollback_file/delete_file/read_file/list_files/
+  write_output/read_output/remove_output/read_memory/write_memory/artifacts/export_zip/
+  export_source_zip/remove_stray_outputs with host-side tampering (links, hard links, binaries, FIFOs, stray build/
   dirs) on two workspaces: the same answer or exception for every step, the same tree after;
-- runs: run/run_command/run_shell/check_identity/command_argv cases on both: the same outcome
+- probe: `probe_lines` on random observe_app probe logs (frames, captures, numbers in every JSON
+  form, broken lines, every `str.splitlines` separator, more than 200 captures): identical
+  `json.dumps` of the answer;
+- runs: run/run_command/run_shell (globs, `sh -c`, globs reaching outside the project)/
+  shell_programs/check_identity/command_argv cases on both: the same outcome
   (root paths in output replaced by <ROOT>);
 - package: rust_build, package_app, receipt, bundle files and export_zip at the same root, one
   implementation after the other: identical bytes, then the receipt read back by a new workspace.
@@ -52,6 +56,7 @@ from rust_workspace import RustWorkspace, _Helper  # noqa: E402
 
 DIFFS = []
 KINDS = {}
+OPS = {}
 COUNTS = {}
 
 
@@ -246,7 +251,7 @@ def check_receipts(rng):
 PATHS = ['main.py', 'src/app.py', 'src/deep/x.txt', 'notes.md', 'café.txt', '中.txt', 'tests/test_a.py',
          '.env', 'build/app', 'id_rsa', 'secrets.', 'a..b', '..x', 'x.pem', 'a//b', '../out', 'Build/x', '__pycache__/x',
          'link.txt', 'dir', 'big.txt', 'earendel_macos.rs', 'App.app/Contents/x.txt', 'node_modules/x']
-OUTPUTS = ['build/in/a.txt', 'build/out', 'build/x/y/z.bin', 'build', 'build/../x', 'src/a', 'build/link']
+OUTPUTS = ['build/in/a.txt', 'build/out', 'build/x/y/z.bin', 'build', 'build/../x', 'src/a', 'build/link', 'build/link/x.txt']
 
 
 def snapshot(root):
@@ -302,6 +307,8 @@ def normalize(value, roots):
     if isinstance(value, str):
         for root in roots:
             value = value.replace(str(root), '<ROOT>')
+        # A run's private directory (its HOME, which `~` expands to).
+        value = re.sub(r'<ROOT>/\.earendel-tmp/[0-9a-f]{32}/', '<ROOT>/.earendel-tmp/<private>/', value)
         # Run durations reported by test runners (node: "(1.2ms)", "duration_ms 22.1"; unittest).
         value = re.sub(r'\d+(\.\d+)?ms\b', '<ms>', value)
         value = re.sub(r'duration_ms \d+(\.\d+)?', 'duration_ms <ms>', value)
@@ -321,10 +328,11 @@ def check_files(rng, base, sequences, steps):
         spaces = [Workspace(roots[0]), RustWorkspace(roots[1])]
         roots = [space.root for space in spaces]
         for step in range(steps):
-            op = rng.randrange(14)
+            op = rng.randrange(17)
             path = rng.choice(PATHS)
             if op == 0 or op == 1:
                 text = random_text(rng)
+                path = path if rng.random() < 0.5 else rng.choice(PATHS[:7])
                 calls = [lambda s: s.write_file(path, text)]
                 case = ('write_file', path, len(text))
             elif op == 2:
@@ -354,6 +362,19 @@ def check_files(rng, base, sequences, steps):
                 calls, case = [lambda s: s.export_source_zip(reason)], ('export_source_zip', reason)
             elif op == 12:
                 calls, case = [lambda s: s.remove_stray_outputs()], ('remove_stray_outputs',)
+            elif op == 14:
+                # Mostly a source written earlier in the sequence (write, delete, rollback, delete again).
+                target = path if rng.random() < 0.3 else rng.choice(PATHS[:7])
+                calls, case = [lambda s: s.delete_file(target)], ('delete_file', target)
+            elif op == 15:
+                output = rng.choice(OUTPUTS + ['build/in/a.txt'] * 3)
+                limit = rng.choice([0, 5, 1024 * 1024, 2 * 1024 * 1024])
+                calls, case = [lambda s: s.read_output(output, limit)], ('read_output', output, limit)
+            elif op == 16:
+                # A UTF-8 output a run could have written, for read_output to succeed.
+                output = rng.choice(OUTPUTS[:3])
+                payload = random_text(rng).encode('utf-8')[:1024 * 1024]
+                calls, case = [lambda s: s.write_output(output, payload)], ('write_output', output, len(payload))
             else:
                 touched = tamper(rng, roots[0], outside)
                 # Apply the identical change on the Rust side.
@@ -379,9 +400,46 @@ def check_files(rng, base, sequences, steps):
                 continue
             results = [normalize(outcome(lambda: calls[0](space)), roots) for space in spaces]
             KINDS[results[0][0]] = KINDS.get(results[0][0], 0) + 1
+            OPS[(case[0], results[0][0])] = OPS.get((case[0], results[0][0]), 0) + 1
             report('files', (sequence, step) + case, results[0], results[1])
         report('files', (sequence, 'tree'), snapshot(roots[0]), snapshot(roots[1]))
         report('files', (sequence, 'outside'), 'OUTSIDE', outside.read_text())
+
+
+# ---------------------------------------------------------------- probe
+
+def random_number(rng):
+    return rng.choice(['0', '-0', '1', '0.40', '0.20', '1e2', '1E-3', '-2.5', '256', '256.0', '12345678901234567890123',
+                       '0.1000000000000000055511151231257827', '1.5e300', '3.0e-310'])
+
+
+def random_probe_line(rng):
+    n = lambda: random_number(rng)
+    colors = lambda: '[' + ','.join(f'["#{rng.randrange(1 << 24):06x}",{n()}]' for _ in range(rng.randrange(4))) + ']'
+    return rng.choice([
+        lambda: '{"t":%s,"width":%s,"height":%s,"items":[{"text":"Colori: \u00e9"},{"rect":[%s,40,24,24],"color":[0.5,%s,1]}]}' % (n(), n(), n(), n(), n()),
+        lambda: '{"t":%s,"capture":{"width":%s,"height":%s,"colors":%s}}' % (n(), n(), n(), colors()),
+        lambda: '{"capture":{"colors":%s,"extra":1}}' % colors(),
+        lambda: '{"t":%s,"capture":{"colors":"x"}}' % n(),
+        lambda: '{"t":1,"capture":[1],"items":"no"}',
+        lambda: '{"items":[],"capture":{"colors":[]}}',
+        lambda: '{"t":1,"t":2,"capture":{"width":1,"width":3,"colors":[]}}',
+        lambda: '  {"t":%s,"capture":{"colors":[]}}  ' % n(),
+        lambda: '[1,2]', lambda: '"text"', lambda: '3', lambda: 'null', lambda: '', lambda: 'not json',
+        lambda: '{"t":1,', lambda: '{"items":[]} trailing', lambda: '{"t":"\ud83d\ude00","capture":{"colors":[]}}',
+    ])()
+
+
+def check_probe(rng, count):
+    separators = ['\n', '\r\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029']
+    cases = ['', '\n\n', ''.join('{"t":%d,"capture":{"colors":[]}}\n' % i for i in range(250))]
+    for _ in range(count):
+        lines = [random_probe_line(rng) for _ in range(rng.randrange(1, 12))]
+        cases.append(''.join(line + rng.choice(separators) for line in lines))
+    for text in cases:
+        expected = json.dumps(developer_workspace.probe_lines(text))
+        actual = json.dumps(helper('probe_lines', text=text))
+        report('probe', text[:300], expected, actual)
 
 
 # ---------------------------------------------------------------- runs
@@ -421,6 +479,19 @@ RUN_CASES = [
     ('files', {}, ('shell', 'cat <<EOF\nheredoc\nEOF')),
     ('files', {}, ('shell', '')),
     ('files', {}, ('shell', 'exit 3')),
+    # Globbing is on (--no-rcs, not -f) and `sh` is the same shell (main 613fd807).
+    ('files', {}, ('shell', 'mkdir -p build/v && echo a > build/v/x.csv && echo b > build/v/y.csv && '
+                            'for f in build/v/*.csv; do cat "$f"; done')),
+    ('files', {}, ('shell', 'mkdir -p build/v && touch build/v/x build/v/y && sh -c "echo inner; ls build/v/*"')),
+    ('files', {'main.py': 'x', 'src/app.py': 'y'}, ('shell', 'echo *; echo */*; echo .*; echo nomatch*')),
+    ('files', {}, ('shell', 'echo /Users/*/Desktop; ls /Users/*/Desktop | head -3; echo ~/*; cat ../* 2>&1 | head -3')),
+    ('files', {}, ('shell', 'cat /etc/*.conf 2>/dev/null | wc -c; echo /private/tmp/* | wc -w')),
+    ('files', {}, ('shell', 'sh -c "curl http://example.com"; sh -c "osascript -e 1"; echo $?')),
+    ('files', {}, ('shell', 'sh -c \'echo $0 $-; set -o | grep -E "^(glob|rcs|shwordsplit) "\'')),
+    ('files', {}, ('shell', 'echo $0 $-; set -o | grep -E "^(noglob|glob|rcs|globalrcs) "')),
+    ('files', {}, ('shell', 'ENV=build/e.sh; echo "echo SOURCED" > build/e.sh; export ENV; sh -c "echo plain"; sh -i -c "echo inter" 2>&1')),
+    ('files', {}, ('shell', 'sh -c "echo hi > main.py"; cat main.py 2>&1; sh -c "sh -c \\"echo deep\\""')),
+    ('files', {}, ('programs',)),
     ('files', {'main.py': 'x'}, ('identity', 'python_test', '')),
     ('files', {'a.test.js': 'x', 'b.test.mjs': 'y'}, ('identity', 'node_test', '')),
     ('files', {'main.rs': 'fn main(){}'}, ('identity', 'rust_build', '')),
@@ -456,13 +527,18 @@ async def run_case(space, action):
         return await space.run_command(action[1], cwd=cwd, stdin=stdin)
     if kind == 'shell':
         return await space.run_shell(action[1])
+    if kind == 'programs':
+        return space.shell_programs()
     if kind == 'identity':
         return space.check_identity(action[1], action[2])
     if kind == 'argv':
         return space.command_argv(action[1])
     if kind == 'observe':
         if (space.root / 'main.rs').exists():
-            assert (await space.run('rust_build'))['ok']
+            built = await space.run('rust_build')
+            if not built['ok']:
+                # No rustc (an isolated HOME hides rustup): both sides must say so the same way.
+                return {'build': built}
         return await space.observe_app(action[1], keys=action[2], screen=action[3], screen_after=action[4])
     return await space.admission()
 
@@ -549,6 +625,7 @@ def main():
     parser.add_argument('--zips', type=int, default=300)
     parser.add_argument('--sequences', type=int, default=12)
     parser.add_argument('--steps', type=int, default=60)
+    parser.add_argument('--probes', type=int, default=3000)
     parser.add_argument('--skip', default='')
     args = parser.parse_args()
     rng = random.Random(args.seed)
@@ -563,11 +640,13 @@ def main():
             check_receipts(rng)
         if 'files' not in skip:
             check_files(rng, base, args.sequences, args.steps)
+        if 'probe' not in skip:
+            check_probe(rng, args.probes)
         if 'runs' not in skip:
             check_runs(base)
         if 'package' not in skip:
             check_package(base)
-    print(sys.version.split()[0], 'cases:', COUNTS, 'file-op outcomes:', KINDS, 'differences:', len(DIFFS))
+    print(sys.version.split()[0], 'cases:', COUNTS, 'file-op outcomes:', KINDS, 'per op:', dict(sorted(OPS.items())), 'differences:', len(DIFFS))
     return 1 if DIFFS else 0
 
 
