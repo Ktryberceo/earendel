@@ -6,6 +6,7 @@ count-based, never time-based: the n-th read of a saved reply returns the n-th s
 (the last one repeats), so the number of polls does not depend on timing.
 """
 import json
+import re
 import socket
 import threading
 import time
@@ -323,3 +324,151 @@ class FakeOllama(Server):
             return send(b'HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n'
                         + f'{len(data):x}'.encode() + b'\r\n' + data + b'\r\n0\r\n\r\n')
         return send(response(404, {'error': 'not found'}))
+
+
+# A whole developer job, scripted (S4 leak check, then http_diff's delivery scenarios) -----------
+
+def program(n, revision=0):
+    text = f'for i in range(1, 11):\n    print(f"{n} x {{i}} = {{{n} * i}}")\n'
+    return text + (f'# revisione {revision}\n' if revision else '')
+
+
+def table(n):
+    return ''.join(f'{n} x {i} = {n * i}\n' for i in range(1, 11))
+
+
+class JobOllama(FakeOllama):
+    """FakeOllama plus a scripted developer job: brief, acceptance spec (one example, run by the
+    host), actor turns (write main.py, python_check, run it, finish) and the review v2 steps. The
+    actor's turn is the number of assistant messages already in the request, so every job starts
+    from turn 1 with no shared state.
+
+    `scripted` False answers exactly as FakeOllama. Switches, all off by default:
+    - review_blocks: every review traces the requirement as not met, so it refuses; the actor
+      revises main.py and finishes again, until the job delivers with the concerns (the third finish);
+    - resident: model names /api/ps lists (the learned-skills writer runs only on a resident model);
+    - writer: the learned-skills writer's draft (a call whose schema has 'action');
+    - slow (FakeOllama's): a marker in a scripted chat body delays its answer too."""
+
+    def __init__(self, scripted=True):
+        self.chats = 0
+        self.scripted = scripted
+        self.review_blocks = False
+        self.resident = []
+        self.writer = None
+        super().__init__()
+
+    def reset_job(self):
+        self.scripted, self.review_blocks, self.resident, self.writer = False, False, [], None
+
+    def handle(self, conn, head, body):
+        if not self.scripted:
+            return super().handle(conn, head, body)
+        path = head.split(b' ', 2)[1].split(b'?', 1)[0] if b' ' in head else b''
+        if path == b'/api/show':
+            data = json.dumps({'capabilities': ['completion', 'tools', 'thinking']}).encode()
+            return conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: '
+                                + str(len(data)).encode() + b'\r\nConnection: close\r\n\r\n' + data)
+        if path == b'/api/ps' and self.resident:
+            return conn.sendall(response(200, {'models': [{'name': m, 'model': m} for m in self.resident]}))
+        if path != b'/api/chat':
+            return super().handle(conn, head, body)
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return super().handle(conn, head, body)
+        tools = {(t.get('function') or {}).get('name') for t in payload.get('tools') or []}
+        self.chats += 1
+        if payload.get('format') is not None:
+            message = {'role': 'assistant', 'content': json.dumps(self.structured(payload), ensure_ascii=False)}
+        elif 'finish' in tools and 'write_file' in tools:
+            message = {'role': 'assistant', 'content': '', 'tool_calls': self.actor(payload)}
+        else:
+            return super().handle(conn, head, body)
+        for marker, seconds in list(self.slow.items()):
+            if marker.encode() in body:
+                time.sleep(seconds)
+        model = payload.get('model')
+        lines = [{'model': model, 'message': message, 'done': False},
+                 {'model': model, 'message': {'role': 'assistant', 'content': ''}, 'done': True, 'done_reason': 'stop',
+                  'total_duration': 2_000_000_000, 'prompt_eval_count': 1000, 'eval_count': 200,
+                  'eval_duration': 1_000_000_000}]
+        data = b''.join(json.dumps(line, ensure_ascii=False).encode() + b'\n' for line in lines)
+        conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n'
+                     + f'{len(data):x}'.encode() + b'\r\n' + data + b'\r\n0\r\n\r\n')
+
+    @staticmethod
+    def number(payload):
+        found = re.findall(r'tabellina del (\d+)', json.dumps(payload['messages'], ensure_ascii=False))
+        return int(found[0]) if found else 7
+
+    def structured(self, payload):
+        keys = set((payload['format'] or {}).get('properties', {}))
+        if 'action' in keys and self.writer is not None:
+            return self.writer
+        n = self.number(payload)
+        if {'goal', 'requirements'} <= keys:
+            return {'goal': f'Print the multiplication table of {n}.', 'requirements': [f'Print {n} x 1 to {n} x 10.'],
+                    'interfaces': [], 'constraints': ['Standard library only.'], 'acceptance': [], 'open_questions': []}
+        if 'applicable' in keys:
+            return {'applicable': True, 'command': ['python3', 'main.py'], 'oracle': '',
+                    'examples': [{'args': [], 'stdin': '', 'stdout': table(n), 'exit_code': 0}]}
+        if keys == {'requirements'}:
+            return {'requirements': [{'requirement': f'The program prints the table of {n}.',
+                                      'expected': f'Ten lines, {n} x 1 to {n} x 10.'}]}
+        if 'traces' in keys:
+            if self.review_blocks:
+                return {'traces': [{'number': 1, 'actual': 'The loop stops before the tenth line.', 'status': 'not_met',
+                                    'quote': program(n).splitlines()[0].strip()}], 'defects': []}
+            return {'traces': [{'number': 1, 'actual': 'The loop prints the ten lines.', 'status': 'met',
+                                'quote': program(n).splitlines()[1].strip()}], 'defects': []}
+        if 'difference_found' in keys:
+            return {'difference_found': False, 'difference': '', 'quote': ''}
+        if 'verdicts' in keys:
+            return {'verdicts': []}
+        return {}
+
+    def actor(self, payload):
+        turn = 1 + sum(1 for m in payload['messages'] if m.get('role') == 'assistant')
+        n = self.number(payload)
+
+        def write(revision=0):
+            return [{'function': {'name': 'write_file', 'arguments': {'path': 'main.py', 'content': program(n, revision)}}}]
+        finish = [{'function': {'name': 'finish', 'arguments': {'summary': f'Wrote main.py, it prints the table of {n}.'}}}]
+        steps = [write(),
+                 [{'function': {'name': 'run_check', 'arguments': {'profile': 'python_check', 'path': 'main.py'}}}],
+                 [{'function': {'name': 'run_command', 'arguments': {'command': 'python3 main.py', 'stdin': ''}}}]]
+        if self.review_blocks:
+            # Each refusal is answered with a changed source (an unchanged one gets review_no_progress).
+            steps += [finish, write(1), finish, write(2)]
+        if turn <= len(steps):
+            return steps[turn - 1]
+        return finish
+
+
+class StoreWebUI(FakeWebUI):
+    """FakeWebUI plus file storage: the job's archive upload (POST /api/v1/files/) and its read-back.
+    `store` False answers exactly as FakeWebUI."""
+
+    def __init__(self, store=True):
+        self.uploads = 0
+        self.store = store
+        super().__init__()
+
+    def reset(self):
+        super().reset()
+        self.uploads, self.store = 0, False
+
+    def handle(self, conn, head, body):
+        target = head.split(b' ', 2)[1] if b' ' in head else b''
+        if self.store and head.startswith(b'POST ') and target.split(b'?', 1)[0] == b'/api/v1/files/':
+            part = body.split(b'\r\n\r\n', 1)[1] if b'\r\n\r\n' in body else b''
+            content = part[:part.rfind(b'\r\n--')] if b'\r\n--' in part else part
+            self.uploads += 1
+            fid = f'upload-{self.uploads}'
+            meta = {'id': fid, 'filename': 'progetto.zip', 'meta': {'size': len(content), 'content_type': 'application/zip'}}
+            self.files[fid] = (meta, content)
+            data = json.dumps(meta).encode()
+            return conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: '
+                                + str(len(data)).encode() + b'\r\nConnection: close\r\n\r\n' + data)
+        return super().handle(conn, head, body)

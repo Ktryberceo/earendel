@@ -6,7 +6,9 @@ Each side runs on a free port in front of its own scripted fake Open WebUI and f
 (`fakes.py`), with its own scratch HOME, projects and diagnostics folders. Every scenario sends
 the same bytes to both and compares, after normalising ports, ids and elapsed times:
 - the module's answer: status line, headers, body bytes;
-- every request that reached the fakes (head and body), in order.
+- every request that reached the fakes (head and body), in order;
+- in the developer-job-delivered scenarios also the uploaded archive, the job receipt and evidence,
+  and every file of the learned-skills folder (see `stored` for how JSON files are compared).
 
 Never binds 47321/47322 and never contacts 11434 (the fixed diagnostics address is redirected).
 Exit status 0 when there are no differences.
@@ -26,7 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
-from fakes import FakeOllama, FakeWebUI  # noqa: E402
+from fakes import JobOllama, StoreWebUI  # noqa: E402
 
 PY312 = '/Users/user/Repos/Formray/earendel/output/dist-0.2.23/Earendel.app/Contents/Resources/python/bin/python3'
 AUTH = b'authorization: Bearer test-token\r\n'
@@ -45,10 +47,12 @@ def free_port():
 class Side:
     def __init__(self, name, argv, scratch, agent=False, python=PY312):
         self.name = name
-        self.fake = FakeWebUI()
-        self.ollama = FakeOllama()
+        # Plain FakeWebUI / FakeOllama until a delivery scenario switches the job script on.
+        self.fake = StoreWebUI(store=False)
+        self.ollama = JobOllama(scripted=False)
         self.port = free_port()
         self.home = scratch / f'{name}-home'
+        self.learned = self.home / 'learned-skills'
         for sub in ('', 'projects', 'diag', 'sandboxes', 'models'):
             (self.home / sub).mkdir(parents=True, exist_ok=True)
         env = {
@@ -64,6 +68,7 @@ class Side:
             'EARENDEL_PROJECTS_DIR': str(self.home / 'projects'),
             'EARENDEL_NATIVE_PROJECT_ACCESS': str(self.home / 'native-project-access'),
             'EARENDEL_CHAT_SANDBOX_DIR': str(self.home / 'sandboxes'),
+            'EARENDEL_LEARNED_SKILLS_DIR': str(self.learned),
             'EARENDEL_SCRIPTS_DIR': str(ROOT / 'scripts'),
             'EARENDEL_RESIDENT_ASSUME_OPEN': '1',
             'EARENDEL_TEST_ISOLATION': '1',
@@ -245,6 +250,141 @@ def developer_replay(side):
     again = request(side.port, post('/api/chat/completions', chat_body(mid, cid, DEV_TEXT), headers))
     wait_idle(side, 60)
     return [first, again, json.dumps(side.fake.chats.get(cid), sort_keys=True)]
+
+
+# A developer job verified and delivered: the fake Ollama scripts the whole job (brief, acceptance
+# example, actor turns, review v2) and the fake Open WebUI stores the uploaded archive. Then the
+# learned-skills hook: after_job queues the verified job, drain drafts a skill while the person is
+# idle and yields to any new request. Each scenario starts from an empty learned-skills folder.
+
+SKILL_DRAFT = {
+    'action': 'create', 'name': 'console-number-tables',
+    'description': 'Read when a request asks for a terminal program that prints a numeric table.',
+    'body': ('## Procedure\n'
+             '1. Write the program with one loop over the rows and a single formatted print per row.\n'
+             '2. Run the language check on the file before running it.\n'
+             '3. Run the program once and compare every printed row with the expected form.\n'
+             '4. Finish only after the run printed the whole table.\n\n'
+             '## Pitfalls\n'
+             '- Off-by-one ranges drop the last row: check the final printed row, because the range end is exclusive.\n'),
+    'why': 'A class of small console programs that print computed rows.'}
+
+
+def stored(path):
+    """A file the host wrote, for comparison. JSON is compared as the saved chat is (sort_keys): the
+    Python receipt's progress keys come from iterating a set (runtime_diagnostics.JOB_AGES), so their
+    order changes with the hash seed. Measured times are not behaviour: every number under a key
+    ending in _ms (receipt ages, evidence metrics) and skill usage's "at" (epoch seconds) become 0."""
+    def clear(value):
+        if isinstance(value, dict):
+            return {k: 0 if (k.endswith('_ms') or k == 'at') and isinstance(v, (int, float)) and not isinstance(v, bool)
+                    else clear(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [clear(v) for v in value]
+        return value
+    data = path.read_bytes()
+    try:
+        if path.suffix == '.jsonl':
+            return b''.join(json.dumps(clear(json.loads(line)), sort_keys=True, ensure_ascii=False).encode() + b'\n'
+                            for line in data.splitlines())
+        if path.suffix == '.json':
+            return json.dumps(clear(json.loads(data)), sort_keys=True, ensure_ascii=False).encode()
+    except ValueError:
+        pass
+    return data
+
+
+def learned_files(side):
+    """Every file of the learned-skills folder (queue, candidates, log, usage), with its bytes."""
+    if not side.learned.is_dir():
+        return [b'<no learned-skills folder>']
+    return [str(path.relative_to(side.learned)).encode() + b'\n' + stored(path)
+            for path in sorted(side.learned.rglob('*')) if path.is_file()]
+
+
+def job_receipts(side, cid):
+    """The job receipt of chat `cid` and its evidence file, with their bytes."""
+    found = []
+    for path in sorted((side.home / 'projects').glob('*/.earendel-jobs/*.json')):
+        if path.name.endswith('-evidence.json'):
+            continue
+        try:
+            receipt = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if receipt.get('chat_id') != cid:
+            continue
+        for item in (path, path.with_name(path.stem + '-evidence.json')):
+            if item.is_file():
+                found.append(str(item.relative_to(side.home / 'projects')).encode() + b'\n' + stored(item))
+    return found or [b'<no receipt>']
+
+
+def learning_log(side):
+    try:
+        return [json.loads(line) for line in (side.learned / 'log.jsonl').read_text().splitlines()]
+    except (OSError, ValueError):
+        return []
+
+
+def wait_learning(side, outcomes, limit=60):
+    """Until the learned-skills log has a record with one of `outcomes` (the drain ended)."""
+    deadline = time.monotonic() + limit
+    while time.monotonic() < deadline:
+        if any(record.get('outcome') in outcomes for record in learning_log(side)):
+            return
+        time.sleep(0.2)
+
+
+def wait_ollama(side, marker, limit=60):
+    """Until a request containing `marker` reached the fake Ollama (peeked, not taken)."""
+    deadline = time.monotonic() + limit
+    while time.monotonic() < deadline:
+        with side.ollama.lock:
+            if any(marker in body for _, body in side.ollama.log):
+                return True
+        time.sleep(0.05)
+    return False
+
+
+def delivered(n, concerns=False, learn=False, then=None):
+    """then: None; 'at_once', a new chat request as soon as the delivery is saved (the drain is still
+    waiting for the person to be idle); 'writer', a new chat request while the writer call runs."""
+    def run(side):
+        import hashlib
+        shutil.rmtree(side.learned, ignore_errors=True)
+        side.fake.store, side.ollama.scripted, side.ollama.review_blocks = True, True, concerns
+        if learn:
+            side.ollama.resident, side.ollama.writer = ['qwen3.5:9b'], SKILL_DRAFT
+        if then == 'writer':
+            side.ollama.slow['skill library'] = 6
+        mid, cid = f'm-deliver-{n}', f'c-deliver-{n}'
+        seed(side.fake, cid, mid, [])
+        headers = AUTH + f'x-earendel-window: {WINDOW}\r\n'.encode()
+        text = f'costruiscimi un programma python che stampa la tabellina del {n}'
+        answer = request(side.port, post('/api/chat/completions', chat_body(mid, cid, text), headers))
+        time.sleep(0.5)
+        wait_idle(side, 300)
+        observed = [answer]
+        if then:
+            if then == 'writer':
+                observed.append(b'writer call reached Ollama: %r' % wait_ollama(side, b'skill library'))
+            nmid, ncid = f'm-after-{n}', f'c-after-{n}'
+            seed(side.fake, ncid, nmid, [{'content': 'Una curiosità: il polpo ha tre cuori.', 'done': True}])
+            observed.append(request(side.port, post('/api/chat/completions',
+                                                    chat_body(nmid, ncid, 'Grazie! Dimmi una curiosità sul mare.'), headers)))
+            wait_idle(side)
+            if then == 'writer':
+                wait_learning(side, ('yielded',))
+            observed.append(json.dumps(side.fake.chats.get(ncid), sort_keys=True))
+        else:
+            # The drain ends with a record: postponed (no resident model) or the writer's outcome.
+            wait_learning(side, ('postponed', 'candidate', 'refused', 'error'))
+        uploads = [json.dumps(meta, sort_keys=True).encode() + b'\nsha256 ' + hashlib.sha256(content).hexdigest().encode()
+                   for meta, content in (side.fake.files[k] for k in sorted(side.fake.files))]
+        return (observed + [json.dumps(side.fake.chats.get(cid), sort_keys=True)] + (uploads or [b'<no upload>'])
+                + job_receipts(side, cid) + learned_files(side))
+    return run
 
 
 def install_pins(fake, model='qwen3.5:9b'):
@@ -528,6 +668,10 @@ SCENARIOS = {
     'developer-job-model-fails': completion('costruiscimi un programma python che stampa la tabellina del 7', [], window=True, settle=300),
     'developer-job-stop-window': developer_stop,
     'developer-job-replay': developer_replay,
+    'developer-job-delivered': delivered(3),
+    'developer-job-delivered-learns': delivered(4, learn=True),
+    'developer-job-delivered-concerns': delivered(5, concerns=True),
+    'developer-job-delivered-new-request-at-once': delivered(6, learn=True, then='at_once'),
     'txt-skill-verified': txt_verified,
     'txt-skill-native-first-turn': txt_native_first_turn,
     'txt-skill-unready': txt_unready,
@@ -550,6 +694,11 @@ SCENARIOS = {
 }
 
 SLOW = {'upstream-timeout': plain('/mode/slow')}
+# Known differences, run only with --only. A chat request that arrives while the learned-skills
+# writer call runs (2026-10-26): both hosts cancel the drain ("yielded", attempts 1), but Python
+# answers 409 "Il progetto sta lavorando" because the cancelled drain still holds ADMISSION when
+# handle_completion checks it; the Rust host forwards the request.
+KNOWN = {'developer-job-delivered-new-request-during-writer': delivered(8, learn=True, then='writer')}
 SHOW = False
 DUMP = None
 
@@ -600,6 +749,7 @@ def run_scenario(name, function, sides):
         side.ollama.take_log()
         side.ollama.route.clear()
         side.ollama.slow.clear()
+        side.ollama.reset_job()
         observed = [normalise(item, side) for item in function(side)]
         wait_idle(side)
         outcome[side.name] = (observed, fake_log(side))
@@ -650,7 +800,7 @@ def main():
     if args.slow:
         scenarios.update(SLOW)
     if args.only:
-        scenarios = {k: v for k, v in {**SCENARIOS, **SLOW, **AGENT_SCENARIOS}.items() if k in args.only}
+        scenarios = {k: v for k, v in {**SCENARIOS, **SLOW, **AGENT_SCENARIOS, **KNOWN}.items() if k in args.only}
     failures = 0
     try:
         for name, function in scenarios.items():
