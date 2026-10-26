@@ -578,6 +578,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-26 — A test that finds processes by name must use a name only it can produce.** R1's check.sh
+  on rc2 failed once in `test_session_escape_does_not_survive_the_run` (a sandbox-escape check): a
+  "survivor" was listed 0.5 s after the run. Its `pgrep` marker was `'earendel-escape-' + root.name`, and
+  `root.name` is always `project`, so with concurrent check.sh runs of other sessions it found, and killed,
+  another run's child before that run's sweep. Measured: three copies in parallel failed 22/30; with a
+  uuid marker 0/30. The host's sweep was not at fault: under all-core load it saw and killed its own
+  child in 30/30 runs, gone at the first look. With the sweep disabled the test still fails. The Rust
+  port names its marker after the random temp folder, so it is not affected.
+
 - **2026-10-25 — `test_shell_leftovers_are_swept` reads every process on the Mac.** It asserts that
   no `sleep 60` appears in the full `ps` listing, so any other session's shell loop waiting with
   `sleep 60` turns `check.sh` red with no code change (here: session C's bench-queue runner). Alone,
