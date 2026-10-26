@@ -67,13 +67,27 @@ _MARKUP = re.compile(r'^(?:[\s#>*_`~•\-+]|\d+[.)])+')
 
 
 def _bare(line):
+    """The line as the filter reads it: NFKC (fullwidth letters, non-breaking and ideographic spaces become
+    plain ones), no format characters, no leading markup, single spaces."""
     import unicodedata
-    visible = ''.join(char for char in line if unicodedata.category(char) != 'Cf')
-    return _MARKUP.sub('', visible)
+    visible = ''.join(char for char in unicodedata.normalize('NFKC', line) if unicodedata.category(char) != 'Cf')
+    return re.sub(r'\s+', ' ', _MARKUP.sub('', visible)).strip()
+
+
+def _scripts(word):
+    import unicodedata
+    return {unicodedata.name(char, 'UNKNOWN').split()[0] for char in word if char.isalpha()}
+
+
+def _directive(line):
+    bare = _bare(line)
+    first = bare.split(' ', 1)[0] if bare else ''
+    # A first word mixing alphabets (Cyrillic or Greek look-alikes in a Latin word) hides a directive: dropped.
+    return bool(_DIRECTIVE.match(bare)) or len(_scripts(first)) > 1
 
 
 def declarative(text):
-    return '\n'.join(line for line in str(text or '').splitlines() if not _DIRECTIVE.match(_bare(line)))
+    return '\n'.join(line for line in str(text or '').splitlines() if not _directive(line))
 
 
 def _one_line(text, limit):
