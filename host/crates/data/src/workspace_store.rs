@@ -24,15 +24,12 @@
 //!   ([`WorkspaceStore::with_runner`]). There is deliberately no environment override: the
 //!   runner is part of the trusted host, like the interpreter path.
 //!
-//! S4 consequence (not this crate's to change): the migration SBPL policy
-//! (`earendel_sandbox::policy::migration_policy`) allows `process-exec` only for the workspace's
-//! tools, its `build/` and the interpreter's home, so a runner next to the host binary
-//! (`Earendel.app/Contents/MacOS/earendel-migrate`) is refused with EPERM at `execvp`. Either the
-//! policy gains `(allow process-exec (literal RUNNER))` plus `(allow file-read* (literal
-//! RUNNER))` for the exact runner path (recommended; the probe code stays Python), or the app
-//! ships the runner inside the bundled interpreter's home (`.../python/bin/earendel-migrate`),
-//! which the current policy already allows. The parity runs use the second form: a copy of the
-//! app's CPython 3.12.14 home in the scratch directory with the runner in its `bin/`.
+//! S4: the migration SBPL policy allows `process-exec` only for the workspace's tools, its
+//! `build/` and the interpreter's home, so a runner next to the host binary was refused with EPERM
+//! at `execvp`. The store names its runner (`DataStore::runner`) and the stage profile gains
+//! `(allow process-exec (literal RUNNER))` plus `(allow file-read* (literal RUNNER))` for exactly
+//! that file (`earendel_sandbox::policy::migration_policy_with_runner`); a sibling, a renamed copy
+//! or a hard link elsewhere stays denied (sandbox/tests/migrate_exec.rs).
 //!
 //! Receipts keep Python's `RUNNER_SHA256` (the hash of the Python `RUNNER_SOURCE` this binary
 //! ports), not the binary's own hash, so receipts stay byte-identical to the Python host's.
@@ -271,6 +268,10 @@ impl ws::DataStore for WorkspaceStore {
         self.with(migration, |capability| Ok(capability.argv(&self.runner)))
             .map(|argv| argv.into_iter().map(|part| part.to_string_lossy().into_owned()).collect())
             .unwrap_or_default()
+    }
+
+    fn runner(&self) -> Option<PathBuf> {
+        Some(self.runner.clone())
     }
 
     fn verify_stage(&mut self, migration: &ws::Migration, execution: &Value, cancel: Option<&Event>) -> Result<Value, ws::DataError> {

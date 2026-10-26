@@ -368,6 +368,34 @@ pub fn migration_policy(host: &Host, directory: &str, sql: &str) -> Result<Strin
     Ok(lines.join("\n"))
 }
 
+/// The rules that let a migration stage run the host's migration runner (the Rust store's
+/// `earendel-migrate`, `Migration::argv()[0]`), and nothing else: exec and read of that one file,
+/// by its exact path. Python's runner is a script run by the interpreter the profile already
+/// allows; the Rust runner is a binary beside the host, outside every allowed subpath.
+pub fn runner_lines(runner: &str) -> Vec<String> {
+    let runner = quote(&PyPath::new(runner).as_string());
+    vec![format!("(allow process-exec (literal {runner}))"), format!("(allow file-read* (literal {runner}))")]
+}
+
+/// [`migration_policy`] plus [`runner_lines`] for `runner`: an absolute path outside the
+/// workspace (inside it a program could replace the file the host then runs; it stays denied).
+/// `None`, a relative path or a path in the workspace gives exactly [`migration_policy`].
+pub fn migration_policy_with_runner(host: &Host, directory: &str, sql: &str, runner: Option<&str>) -> Result<String, WorkspaceError> {
+    let mut text = migration_policy(host, directory, sql)?;
+    let root = PyPath::new(&host.root).as_string();
+    let outside = |path: &str| {
+        let path = PyPath::new(path).as_string();
+        path.starts_with('/') && path != root && !path.starts_with(&format!("{}/", root.trim_end_matches('/')))
+    };
+    if let Some(runner) = runner.filter(|r| outside(r)) {
+        for line in runner_lines(runner) {
+            text.push('\n');
+            text.push_str(&line);
+        }
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

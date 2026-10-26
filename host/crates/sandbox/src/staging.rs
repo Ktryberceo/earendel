@@ -50,6 +50,11 @@ pub trait DataStore: Send {
     fn prepare_migration(&mut self, data_id: &str, sql: &str, private_dir: &Path, expected_version: i64, cancel: Option<&Event>) -> std::result::Result<Migration, DataError>;
     /// `migration.argv(python)`: the fixed runner command line.
     fn migration_argv(&self, migration: &Migration, python: &str) -> Vec<String>;
+    /// The runner binary `migration_argv` starts when it is not the interpreter: the migration
+    /// profile allows exec and read of exactly this file (`policy::runner_lines`).
+    fn runner(&self) -> Option<PathBuf> {
+        None
+    }
     fn verify_stage(&mut self, migration: &Migration, execution: &Value, cancel: Option<&Event>) -> std::result::Result<Value, DataError>;
     fn promote(&mut self, migration: &Migration, execution: &Value, cancel: Option<&Event>) -> std::result::Result<Value, DataError>;
     fn recover_promotion(&mut self, migration: &Migration) -> std::result::Result<Value, DataError>;
@@ -179,7 +184,10 @@ impl Workspace {
 
     /// `_migration_policy(migration)`
     pub(crate) fn migration_policy_text(&self, migration: &Migration) -> Result<String> {
-        Ok(policy::migration_policy(&self.sandbox().host, &path_text(&migration.directory), &path_text(&migration.sql))?)
+        // The runner by its real path: the sandbox matches the resolved file, not the spelling.
+        let runner = self.data.as_ref().and_then(|store| store.runner()).map(|r| std::fs::canonicalize(&r).unwrap_or(r));
+        let runner = runner.map(|r| r.to_string_lossy().into_owned());
+        Ok(policy::migration_policy_with_runner(&self.sandbox().host, &path_text(&migration.directory), &path_text(&migration.sql), runner.as_deref())?)
     }
 
     /// `await _migration_probe(migration, cancel_event)`: exercise the exact stage policy with

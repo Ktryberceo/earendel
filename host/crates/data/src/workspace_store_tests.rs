@@ -3,9 +3,10 @@
 //! `Workspace._execute` or patch `developer_data._publish` (they cannot run through the parity
 //! proxy unchanged), plus the adapter's own contract.
 //!
-//! The runner is copied into the workspace's `build/` for these tests: the current migration
-//! policy allows `process-exec` only there, for the tools and inside the interpreter's home (see
-//! the S4 note in `workspace_store.rs`).
+//! The runner is copied into the workspace's `build/` for most of these tests (`process-exec` is
+//! allowed there anyway); `s4_runner_beside_the_host_runs_the_real_stage` puts it outside the
+//! workspace, where only the stage profile's exact runner allowance lets it run (S4 note in
+//! `workspace_store.rs`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -71,11 +72,16 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Fixture {
+        Fixture::build(false)
+    }
+
+    /// `beside_host`: the runner in `<base>/Earendel.app/Contents/Resources`, as the app ships it.
+    fn build(beside_host: bool) -> Fixture {
         let base = std::env::temp_dir().join(format!("earendel-data-sandbox-{}", crate::fsx::uuid4_hex()));
         std::fs::create_dir_all(&base).unwrap();
         let base = base.canonicalize().unwrap();
         let mut workspace = Workspace::new(&base.join("project"), &HostConfig { python: python(), support_dir: None }).expect("workspace");
-        let runner = workspace.root().join("build").join(RUNNER_NAME);
+        let runner = if beside_host { base.join("Earendel.app/Contents/Resources") } else { workspace.root().join("build") }.join(RUNNER_NAME);
         std::fs::create_dir_all(runner.parent().unwrap()).unwrap();
         std::fs::copy(built_runner(), &runner).unwrap();
         let store: Arc<Mutex<Option<WorkspaceStore>>> = Arc::default();
@@ -287,6 +293,23 @@ fn real_sandbox_v1_to_v2_retains_rows_original_previous_and_host_rollback() {
     assert_eq!(restored["current"], fixture.info["current"]);
     assert_eq!(restored["previous"], receipt["current"]);
     assert_eq!(sha(&fixture.active_path()), fixture.original_sha);
+}
+
+/// S4: the app's runner lives beside `earendel-host`, outside every subpath the stage profile
+/// allows; the store names it and the profile allows exactly that file, so the real stage runs
+/// (before: execvp EPERM). sandbox/tests/migrate_exec.rs proves nothing else beside it runs.
+#[test]
+fn s4_runner_beside_the_host_runs_the_real_stage() {
+    if !sandbox_available() {
+        return;
+    }
+    let mut fixture = Fixture::build(true);
+    let root = fixture.ws().root().to_path_buf();
+    assert!(!fixture.runner.starts_with(&root));
+    let stage = staged(fixture.stage(None));
+    assert_eq!(stage.execution.exit_code, Some(0), "{:?}", stage.execution);
+    assert_real_v2(&stage.migration.database);
+    assert_eq!(stage.proof["runner_sha256"], json!(crate::RUNNER_SHA256));
 }
 
 /// test_developer_data_workspace::test_real_sql_failure_rolls_back_physical_candidate_and_first_retry_succeeds
