@@ -261,6 +261,17 @@ direction from docs/research/hermes-agent/README.md on main), one main-sync per 
   opt-in Docker execution backend (`scripts/developer_docker.py`); the Docker backend needs a
   sandbox review before porting (it must stay at least as strict as Python);
 - session E: new files only (Hermes ecosystem prototypes); port only what the product imports.
+- session F (on main in `0d15c29a`, before the freeze reached F; both features off by default):
+  - `delegate`: `developer_subagent.py`, `fc150b21`; 5-line hook in developer_tools.py,
+    `23329c4a`; bench `--delegate`, `fe74c692`;
+  - Docker backend: `developer_docker.py`, `a5d0d972`; `run_argv` hook, `98f0bf98`; bundle,
+    `d4a3c5be`, `be935e1d`, `95b72d96`.
+
+  F's message of 2026-10-26 gives the exact tool schemas, results, history rows and subagent Ollama
+  bodies. Default path: `backend_for` returns None unless docker.enabled, so default jobs are
+  unchanged. The replay differential after the next sync must confirm it. Port order: delegate
+  after S2 (bench-only today); Docker last, after a sandbox-strictness review. Neither is in the 90 %
+  switch gate unless the product turns it on.
 GPU: A holds it ~5 h with quiet gaps; E and F wait for main's "GPU free". Our runs keep yielding
 (parity.sh wait pattern) and start only after A, B and C report their queues ended.
 
