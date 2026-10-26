@@ -119,6 +119,33 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(replies[1]['error']['code'], -32700)
         self.assertEqual(len(replies), 2)
 
+    def test_malformed_client_lines_get_errors_and_the_server_stays_up(self):
+        # Rust session differential tests, 2026-10-26: each of these used to end the process.
+        call = lambda params: json.dumps({'jsonrpc': '2.0', 'id': 5, 'method': 'tools/call', 'params': params})
+        wrong_types = [call([1]), call('x'), call({'name': 'start_build', 'arguments': [1]}),
+                       call({'name': 'start_build', 'arguments': 'x'}),
+                       call({'name': 'build_status', 'arguments': {'build_id': [1]}}),
+                       call({'name': 'build_status', 'arguments': {'build_id': {'a': 1}}}),
+                       call({'name': 7}), call({'name': True})]
+        undecodable = [b'{"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"n": ' + b'9' * 5000 + b'}}',
+                       b'[' * 20000 + b']' * 20000, b'{"id": 1, "method": "\xff\xfe"}']
+        surrogates = ['{"jsonrpc": "2.0", "id": 1, "method": "\\ud800"}', '{"jsonrpc": "2.0", "id": "\\udc00", "method": "ping"}']
+        ping = json.dumps({'jsonrpc': '2.0', 'id': 99, 'method': 'ping'})
+        lines = [line.encode() for line in wrong_types + surrogates] + undecodable + [ping.encode()]
+        done = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts' / 'earendel_mcp.py')],
+                              input=b'\n'.join(lines) + b'\n', capture_output=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-500:])
+        replies = [json.loads(line) for line in done.stdout.decode('ascii').splitlines()]
+        self.assertEqual(len(replies), len(lines))
+        self.assertEqual(replies[-1], {'jsonrpc': '2.0', 'id': 99, 'result': {}})
+        for reply in replies[:len(wrong_types)]:
+            self.assertTrue(reply.get('error', {}).get('code') == -32602 or reply['result'].get('isError'), reply)
+        too_many_digits, too_deep, bad_utf8 = replies[len(wrong_types) + len(surrogates):-1]
+        self.assertEqual(too_many_digits['error']['code'], -32700)
+        self.assertEqual(bad_utf8['error']['code'], -32700)
+        self.assertIn(too_deep['error']['code'], (-32700, -32600))  # parse limit, or a non-object
+        self.assertIn('error', replies[len(wrong_types)])  # unknown (surrogate) method
+
     def test_runs_as_a_stdio_process(self):
         request = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}) + '\n'
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts' / 'earendel_mcp.py')], input=request,

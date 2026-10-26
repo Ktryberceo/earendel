@@ -147,9 +147,20 @@ class Server:
         self.builds = builds or Builds()
 
     def handle(self, message):
+        """Never raises: a malformed request gets a JSON-RPC error, the server stays up."""
+        try:
+            return self._handle(message)
+        except Exception as error:
+            ident = message.get('id') if isinstance(message, dict) else None
+            return self._error(ident if isinstance(ident, (str, int)) else None, -32603,
+                               f'internal error: {type(error).__name__}')
+
+    def _handle(self, message):
         method, ident = message.get('method'), message.get('id')
         if ident is None:
             return None
+        if not isinstance(ident, (str, int)) or isinstance(ident, bool):
+            return self._error(None, -32600, 'id must be a string or an integer')
         if method == 'initialize':
             return self._result(ident, {'protocolVersion': PROTOCOL, 'capabilities': {'tools': {}},
                                         'serverInfo': {'name': 'earendel', 'version': '0.1'}})
@@ -158,18 +169,25 @@ class Server:
         if method == 'tools/list':
             return self._result(ident, {'tools': TOOLS})
         if method == 'tools/call':
-            params = message.get('params') or {}
-            return self._result(ident, self._call(params.get('name'), params.get('arguments') or {}))
-        return {'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32601, 'message': f'unknown method: {method}'}}
+            params = message.get('params')
+            if not isinstance(params, dict) or not isinstance(params.get('name'), str) \
+                    or not isinstance(params.get('arguments', {}), dict):
+                return self._error(ident, -32602, 'params must be {"name": string, "arguments": object}')
+            return self._result(ident, self._call(params['name'], params.get('arguments') or {}))
+        return self._error(ident, -32601, 'unknown method')
 
     def _call(self, name, args):
         try:
             if name == 'start_build':
+                if not all(isinstance(args.get(key, ''), str) for key in ('request', 'language', 'name')):
+                    raise ValueError('request, language and name must be strings')
                 build_id = self.builds.start(args.get('request'), args.get('language'), args.get('name') or '')
                 payload = {'build_id': build_id, 'state': 'running',
                            'next': 'call build_status with this build_id every few minutes'}
             elif name == 'build_status':
-                payload = self.builds.status(args.get('build_id'))
+                if not isinstance(args.get('build_id'), str):
+                    raise ValueError('build_id must be a string')
+                payload = self.builds.status(args['build_id'])
             else:
                 raise ValueError(f'unknown tool: {name}')
         except (ValueError, RuntimeError) as error:
@@ -181,18 +199,28 @@ class Server:
     def _result(ident, result):
         return {'jsonrpc': '2.0', 'id': ident, 'result': result}
 
-    def serve(self, reader=sys.stdin, writer=sys.stdout):
+    @staticmethod
+    def _error(ident, code, text):
+        return {'jsonrpc': '2.0', 'id': ident, 'error': {'code': code, 'message': text}}
+
+    def serve(self, reader=None, writer=None):
+        """Lines in (bytes or text), one JSON line out per request. Output is ASCII-escaped, so a
+        lone surrogate echoed from the client cannot break the write."""
+        reader = reader if reader is not None else sys.stdin.buffer
+        writer = writer if writer is not None else sys.stdout
         for line in reader:
-            if not line.strip():
-                continue
             try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                response = {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'parse error'}}
+                text = line.decode('utf-8') if isinstance(line, bytes) else line
+                if not text.strip():
+                    continue
+                message = json.loads(text)
+            except (ValueError, RecursionError):  # bad UTF-8, bad JSON, too deep, too many digits
+                response = self._error(None, -32700, 'parse error')
             else:
-                response = self.handle(message) if isinstance(message, dict) else None
+                response = self.handle(message) if isinstance(message, dict) else \
+                    self._error(None, -32600, 'request must be a JSON object')
             if response is not None:
-                writer.write(json.dumps(response, ensure_ascii=False) + '\n')
+                writer.write(json.dumps(response) + '\n')
                 writer.flush()
 
 
