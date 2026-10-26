@@ -69,7 +69,14 @@ def pure_cases(texts, rng):
             command = rng.choice([['{program}'], ['python3', 'app.py'], [], ['{program}', ''], 'ab', None, [1], ['node', '{program}'],
                                   ['app'], ['wordfreq'], ['python3'], ['node'], ['python'], [None],
                                   # main 4cfa1a86: any first word but an interpreter is the compiled program.
-                                  ['cargo', 'run', '--'], ['./app'], ['./app', '--fast'], ['{program}', 'x'], [3, 'a']])
+                                  ['cargo', 'run', '--'], ['./app'], ['./app', '--fast'], ['{program}', 'x'], [3, 'a'],
+                                  # main 1f76b12b: the fixed words of a usage line stay, a build tool's go.
+                                  ['cargo', 'run', '--release', '--', 'count', '-n'], ['cargo', 'run', '--release', 'count'],
+                                  ['cargo', 'run', 'x', '-q', 'y'], ['cargo', 'run'], ['cargo', 'build', 'x'], ['cargo'],
+                                  ['npm', 'run', 'start', '--', 'a', '--', 'b'], ['npm', 'run', 'dev'], ['npm', 'start', '--', 'x'],
+                                  ['npm', 'start'], ['yarn', 'run', 'go', 'x'], ['pnpm', 'start', 'x'], ['go', 'run', '.', 'a', 'b'],
+                                  ['go', 'run', 'main.go'], ['go', 'build', 'x'], ['npm', 'test', 'x'], ['cargo', 'run', 3],
+                                  ['cargo', 'run', '--', 3], ['./app', 'sub', '--flag'], ['Cargo', 'run', 'x'], ['npm', 'run', '--', 'x']])
             yield 'program_argv', ({'command': command or []}, rng.choice([words, (), 'xy'])), {}
             names = rng.sample(DATA_ARGS, rng.randint(0, 4)) + words
             rng.shuffle(names)
@@ -173,7 +180,14 @@ class ProjectWorkspace:
         if roll < 0.1:
             return {'ok': False, 'exit_code': 0, 'reason': 'timeout'}
         stdout = rng.choice(['01', '0101', 'zz\n', '', '0311220233\n', 'x' * 300, 'é😀\t\x00'])
-        result = {'ok': True, 'exit_code': rng.choice([0, 0, 0, 2, -9]), 'stdout': stdout, 'stderr': ''}
+        # main 61ce2e30: a failure names the argv run, the stderr tail (400 characters) and a timeout.
+        stderr = rng.choice(['', '', '', 'boom\n', 'e' * 400, 'e' * 399 + 'f\n  \n', 'é' * 401, 'é😀' * 300,
+                             "it's \"x\"\r\nend  \n", '\n\n', None, 5])
+        result = {'ok': True, 'exit_code': rng.choice([0, 0, 0, 2, -9]), 'stdout': stdout, 'stderr': stderr}
+        if rng.random() < 0.15:
+            result['timed_out'] = rng.choice([True, 1, 'yes', False])
+        if rng.random() < 0.05:
+            result.pop('stderr')
         if rng.random() < 0.05:
             result.pop('stdout')
         return result
@@ -213,7 +227,8 @@ def random_spec(rng, texts):
                          'stdin': rng.choice(['', '00', '1122 0033', rng.choice(texts)[:300]]),
                          'stdout': rng.choice(['01', '0101', '0311220233', '', 'zz']), 'exit_code': rng.choice([0, 0, 2])})
     command = rng.choice([['{program}'], ['python3', 'app.py'], ['node', 'a.js', '{program}'], ['app'], ['kmeans.py'], ['python3'],
-                          ['cargo', 'run', '--'], ['./app']])
+                          ['cargo', 'run', '--'], ['./app'], ['cargo', 'run', '--release', '--', 'count'], ['./app', 'sub'],
+                          ['npm', 'start', '--', 'x y'], ['python3', 'main py.py', "it's"]])
     oracle = rng.choice(['', '  \n', 'def expected(a, s):\n    return "", 0\n'])
     return {'applicable': True, 'command': command, 'examples': examples, 'oracle': oracle}
 
@@ -254,6 +269,18 @@ ORACLES = {
 }
 
 
+def without(value, root):
+    """The temporary project folder (random per run) out of a result: since main 61ce2e30 a failure
+    quotes the program's stderr, which names the script's path."""
+    if isinstance(value, str):
+        return value.replace(root, '<project>')
+    if isinstance(value, (list, tuple)):
+        return type(value)(without(v, root) for v in value)
+    if isinstance(value, dict):
+        return {k: without(v, root) for k, v in value.items()}
+    return value
+
+
 def real_checks():
     if not Path('/usr/bin/sandbox-exec').exists():
         return []
@@ -280,7 +307,7 @@ def real_checks():
                 workspace = REAL_WORKSPACE(project)
                 spec = {'applicable': True, 'command': command, 'oracle': '',
                         'examples': [{'args': args, 'stdin': '0,0\n0,1\n10,10\n', 'stdout': '3', 'exit_code': 0}]}
-                result = outcome(lambda: asyncio.run(acc.check(workspace, spec)))
+                result = without(outcome(lambda: asyncio.run(acc.check(workspace, spec))), str(project.resolve()))
                 left = sorted(str(p.relative_to(project)) for p in project.rglob('*'))
                 out.append(((name, tuple(args), tuple(command)), (result, left)))
     return out
@@ -322,6 +349,14 @@ def main():
     for name, *_ in pure:
         names[name] = names.get(name, 0) + 1
     print(f'{len(texts)} corpus texts, {len(pure)} calls {names}')
+    evidence = {}
+    for p in python_checks:
+        if p[0][0] == 'ok':
+            for line in p[0][1]['examples'] + p[0][1]['disagreements'] + p[0][1].get('unvalidated', []):
+                for mark in ('; the host ran `', '; stderr ends: ', '; it timed out'):
+                    if mark in line:
+                        evidence[mark] = evidence.get(mark, 0) + 1
+    print(f'failure evidence {evidence}')
     print(f'check: {len(items)} scripted runs {kinds}; real Workspace: {[(c, p[1]["oracle"] if p[0] == "ok" else p) for c, p in python_real]}')
     print(f'{len(differences)} differences')
     return 1 if differences else 0

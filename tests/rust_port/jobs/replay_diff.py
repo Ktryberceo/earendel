@@ -30,6 +30,8 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 TIMING = {'elapsed_ms', 'where', 'firstcontent_ms', 'lastcontent_ms'}
+# phase_seconds (main fa8607c4): its values are wall-clock seconds; the keys and their presence are compared.
+TIMING_DICTS = {'phase_seconds'}
 
 
 def plain(value):
@@ -41,7 +43,9 @@ def plain(value):
     if isinstance(value, list):
         return [plain(v) for v in value]
     if isinstance(value, dict):
-        return {str(k): ('<timing>' if k in TIMING else plain(v)) for k, v in value.items()}
+        return {str(k): ('<timing>' if k in TIMING else
+                         {kk: '<timing>' for kk in v} if k in TIMING_DICTS and isinstance(v, dict) else plain(v))
+                for k, v in value.items()}
     if isinstance(value, set):
         return {'set': sorted(plain(v) for v in value)}
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -53,7 +57,9 @@ def plain(value):
 
 # Process runs depend on the machine's load (a busy Mac answers process_unavailable): the Rust side
 # gets the Python side's recorded results for these, after checking it asked for the same run.
-REPLAYED = ('run', 'run_command', 'run_shell', 'observe_app', 'remove_stray_outputs', 'stage_migration')
+# export_zip too: with a real rustc the Python side's rust_build leaves build/app in the workspace and
+# its zip carries it, while the Rust side, whose runs are replayed, never built one.
+REPLAYED = ('run', 'run_command', 'run_shell', 'observe_app', 'remove_stray_outputs', 'stage_migration', 'export_zip')
 
 
 class Replayed:
@@ -271,7 +277,99 @@ def generate(seed):
         if breakdown.random() < 0.5:
             script['turns'] = script['turns'] + [turn(call('finish', summary='Done.'))] * breakdown.choice([1, 3])
             script['max_turns'] = max(script['max_turns'], len(script['turns']))
+    environment_gaps(seed, script, runtime, main)
     return script
+
+
+# Session A's environment gaps (main a3a9201b..613fd807, 61ce2e30, 0de9b5c7, fa8607c4): their own random
+# stream, so every script above stays as it was. delete_file, on=current|previous, build/app rebuilt before
+# use, try_input_variants on a build/ file, observe_app's window and screen captures, the brief's sanitize
+# and check_brief, and the deadline stretched from measured speeds. The workspace runs checks and opens the
+# app through a deterministic stand-in (FakeRuns), so a rust_build can succeed on a Mac whose sandbox has no
+# rustc; both sides use the same one, and the job is what is compared.
+SLOW, FAST = {'eval_count': 80, 'eval_duration': 10 * 10 ** 9}, {'eval_count': 400, 'eval_duration': 10 * 10 ** 9}
+
+
+def environment_gaps(seed, script, runtime, main):
+    rng = random.Random(seed * 15485863 + 3)
+    if rng.random() >= 0.45:
+        return
+    gaps = {'fake_runs': True, 'unavailable': rng.random() < 0.25, 'build_sample': rng.random() < 0.6}
+    other = 'helper.rs' if runtime == 'rust' else 'helper.py'
+    source = {'rust': 'fn main() { println!("hi"); }\n', 'node': 'console.log(1)\n'}.get(runtime, 'print("ok")\n')
+    test_profile = {'rust': 'rust_test', 'node': 'node_test'}.get(runtime, 'python_test')
+    build_profile = {'rust': 'rust_build', 'node': 'node_check'}.get(runtime, 'python_check')
+    run = {'rust': 'build/app a b', 'node': f'node {main}'}.get(runtime, f'python3 {main}')
+    pool = [
+        lambda: call('delete_file', path=rng.choice([other, 'sample.csv', 'missing.csv', 'build/app', main, 'build/sample.csv'])),
+        lambda: call('run_check', profile=test_profile, path=main, on=rng.choice(['previous', 'previous', 'current', 'later'])),
+        lambda: call('run_check', profile=rng.choice([build_profile, 'rust_build']), path=main,
+                     on=rng.choice(['previous', 'current'])),
+        lambda: call('run_command', command=rng.choice([run, 'build/app', 'ls build', f'cat {main} | wc -l']),
+                     **({'on': rng.choice(['previous', 'current', 'x'])} if rng.random() < 0.7 else {}),
+                     **({'stdin': 'a,b\n'} if rng.random() < 0.3 else {})),
+        lambda: call('try_input_variants', command=rng.choice([run + ' sample.csv', 'build/app sample.csv',
+                                                               f'python3 {main} build/sample.csv']),
+                     input=rng.choice(['sample.csv', 'build/sample.csv', 'build/none.csv']),
+                     how=rng.choice(['file', 'stdin'])),
+        lambda: call('apply_edit', path=main, old=rng.choice(['hi', 'ok', '1']), new=rng.choice(['ho', 'okay', '2'])),
+        lambda: call('write_file', path=rng.choice([main, other]), content=rng.choice([source, source + '// x\n'])),
+        lambda: call('observe_app', seconds=rng.choice(['3', '']), screen=rng.choice(['', 'FF0000,0000FF', '#00ff00']),
+                     **({'screen_after': '2:0000FF'} if rng.random() < 0.3 else {})),
+        lambda: call('finish', summary=rng.choice(['Done.', 'y' * rng.choice([2000, 2001, 2345])])),
+    ]
+    turns = [turn(call('write_file', path=main, content=source), call('write_file', path='sample.csv', content=CSV)),
+             turn(call('run_check', profile=build_profile, path=main))]
+    if rng.random() < 0.2:
+        # on=previous before any change in this job: no_previous_source (or, after the main stream's writes, a run).
+        turns.insert(0, turn(call('run_check', profile=test_profile, path=main, on='previous'),
+                             call('run_command', command=f'cat {main}', on='previous')))
+    for _ in range(rng.randint(2, 7)):
+        turns.append(turn(*[rng.choice(pool)() for _ in range(rng.choice([1, 2, 3, 4]))]))
+    # Measured speeds that cross SLOW_ACTOR_TOKENS_PER_S both ways: one slow turn, two slow, slow then
+    # fast, fast then slow, three slow (a second stretch is attempted and refused).
+    pattern = rng.choice([[], [SLOW], [SLOW, SLOW], [SLOW, FAST], [FAST, SLOW, SLOW], [SLOW, SLOW, SLOW, SLOW],
+                          [{'eval_count': 149, 'eval_duration': 10 * 10 ** 9}, {'eval_count': 150, 'eval_duration': 10 ** 10}]])
+    for at, metrics in enumerate(pattern):
+        if at < len(turns):
+            turns[at] = {**turns[at], '_metrics': metrics}
+    script['turns'] = script['turns'] + turns
+    script['max_turns'] = max(script['max_turns'], len(script['turns']))
+    if rng.random() < 0.4:
+        script['contract'] = {**script['contract'], 'needs_launch': True}
+        gaps['frames'] = rng.choice(['bordered', 'plain', 'none', 'nosize'])
+        gaps['captures'] = rng.choice([0, 1, 2, 4])
+    if rng.random() < 0.5:
+        gaps['brief'] = brief_script(rng, script['contract']['request'])
+    script['gaps'] = gaps
+
+
+def brief_script(rng, request):
+    """What the fake chat_turn answers the brief call and its check (developer_brief.make_brief)."""
+    quoted = request.split()[0] if request.split() else 'x'
+    long_item = ('The program reads the export and keeps every row. ' * 13)[:rng.choice([599, 600, 650])]
+    brief = {'goal': 'Sum the amounts per month.', 'summary': rng.choice(['', 'Sommo gli importi per mese.']),
+             'requirements': rng.choice([['Reads the CSV export.', f"Prints the header '{request[:12]}  x'.",
+                                          'Run it with cargo run -- data.csv.'],
+                                         ['Reads the CSV export.'], ['Use npm install first.', 'Totals per month.']]),
+             'interfaces': ['python3 main.py data.csv', 'cargo test'], 'constraints': [long_item, 'Offline.'],
+             'acceptance': ['Run pip install pandas then check.', 'It prints 19.50 for February.'],
+             'open_questions': [{'question': 'Which separator?', 'changes_result': False,
+                                 'default': rng.choice(['";"', 'Use brew to install it.', ''])},
+                                {'question': 'Which month format?', 'changes_result': rng.random() < 0.2,
+                                 'default': 'YYYY-MM'}]}
+    says = request[:40]
+    check = rng.choice([
+        {'contradictions': []},
+        {'contradictions': [{'item': 'R1', 'request_says': says}]},
+        {'contradictions': [{'item': 'R1.', 'request_says': says}, {'item': 'D1', 'request_says': says},
+                            {'item': 'Z9', 'request_says': says}, {'item': 'A1', 'request_says': 'a paraphrase only'}]},
+        {'contradictions': [{'item': f'R{i}', 'request_says': says} for i in range(1, 6)]},
+        {'contradictions': [{'item': 'I1', 'request_says': says}, {'item': 'I1', 'request_says': says + ' '}]},
+        {'other': 1}, [1, 2], 'not json', 'raise:TimeoutError:local_model_timeout', 'raise:OSError:refused',
+        'raise:ValueError:local_model_failed', 'raise:RuntimeError:boom'])
+    first = rng.choice([brief, brief, brief, 'not json', 'raise:ValueError:local_model_failed'])
+    return {'brief': first, 'check': check, 'quoted': quoted}
 
 
 class Scripted:
@@ -286,7 +384,41 @@ class Scripted:
         if 'raise' in reply:
             kind, message = reply['raise'].split(':')
             raise {'ValueError': ValueError, 'TimeoutError': TimeoutError}[kind](message)
-        return dict(reply), {'eval_count': 1}
+        reply = dict(reply)
+        metrics = reply.pop('_metrics', None)
+        return reply, dict(metrics) if metrics is not None else {'eval_count': 1}
+
+
+class FakeRuns:
+    """Deterministic check and app runs for the environment-gap scripts (mixed into Workspace)."""
+    observe_frames = 'plain'
+    observe_captures = 0
+
+    async def run(self, profile, path='', cancel_event=None, timeout=120):
+        source = ''.join(self.read_file(p) for p in sorted(r['path'] for r in self.list_files())
+                         if p.endswith(('.rs', '.py', '.js')))
+        broken = '"no"' in source or 'syntax error' in source
+        warning = 'warning: unused variable: `x`\n --> main.rs:1:15\n\nwarning: 1 warning emitted\n'
+        stderr = ('error[E0308]: mismatched types\n --> main.rs:1:25\n' if broken else
+                  warning if '// x' in source and profile == 'rust_build' else '')
+        stdout = 'running 1 test\ntest t ... ok\n\ntest result: ok. 1 passed\n' if profile.endswith('_test') and not broken else ''
+        return {'ok': not broken, 'exit_code': 1 if broken else 0, 'stdout': stdout, 'stderr': stderr,
+                'timed_out': False, 'cancelled': False, 'artifacts': []}
+
+    async def observe_app(self, seconds, keys='', cancel_event=None, screen='', screen_after=''):
+        swatch = lambda x, color: {'rect': [x, 40, 24, 24], 'color': color}
+        inner = lambda x, color: {'rect': [x + 2, 42, 20, 20], 'color': color}
+        items = [{'text': 'Colori: 2'}, swatch(10, [0.5, 0.5, 0.5]), swatch(50, [0, 0, 1])]
+        if self.observe_frames == 'bordered':
+            items = items[:2] + [inner(10, [1, 0, 0])] + items[2:] + [inner(50, [0, 1, 0]), {'rect': [0, 0, 300, 200]}]
+        frames = [] if self.observe_frames == 'none' else [
+            {'t': 0.5 * i, **({} if self.observe_frames == 'nosize' else {'width': 420.4 + i, 'height': 300.5}),
+             'items': items} for i in range(3)]
+        captures = [{'t': 0.25 * i, 'width': 256, 'height': 160.0,
+                     'colors': [['#ff0000', 31.0], ['#0000ff', 8.5], ['#1e1e1e', 0.000012], ['#ffffff', 1234567.0], ['#000000', 3]]}
+                    for i in range(self.observe_captures)]
+        return {'ok': bool(frames), 'frames': frames, 'captures': captures, 'exit_code': 0, 'timed_out': False,
+                'stderr': '', **({} if frames else {'reason': 'no_frames'})}
 
 
 def v2_generate(record):
@@ -309,7 +441,19 @@ async def run_one(seed, script, root, side, replay=None):
     record = {'seed': seed, 'chat': [], 'workspace': [], 'reviewer': [], 'engine': []}
     if root.exists():
         shutil.rmtree(root)
-    workspace = Recorder(Workspace(root), record['workspace'], replay)
+    gaps = script.get('gaps') or {}
+    record['gaps'] = bool(gaps)
+    if gaps.get('fake_runs'):
+        members = {'observe_frames': gaps.get('frames', 'plain'), 'observe_captures': gaps.get('captures', 0)}
+        if gaps.get('unavailable'):
+            members.update({'delete_file': None, 'read_output': None})
+        base = Workspace(root)
+        base.__class__ = type('GapWorkspace', (FakeRuns, Workspace), members)
+        if gaps.get('build_sample'):
+            base.write_output('build/sample.csv', CSV.encode())
+        workspace = Recorder(base, record['workspace'], replay)
+    else:
+        workspace = Recorder(Workspace(root), record['workspace'], replay)
     queue = list(script['reviews'])
 
     breakdown = script.get('breakdown')
@@ -332,6 +476,21 @@ async def run_one(seed, script, root, side, replay=None):
         return True
 
     cls = developer_tools.ToolLoopJob
+    if gaps.get('brief'):
+        cls = type('Briefing', (cls,), {'brief_first': True})
+        answers = [gaps['brief']['brief'], gaps['brief']['check']]
+        record['brief_chat'] = []
+
+        async def brief_chat(model, messages, tools_, timeout, **options):
+            record['brief_chat'].append({'model': model, 'messages': json.dumps(messages, ensure_ascii=False),
+                                         'tools': plain(tools_), 'timeout': timeout, 'options': plain(options)})
+            answer = answers.pop(0) if answers else 'not json'
+            if isinstance(answer, str) and answer.startswith('raise:'):
+                _, kind, message = answer.split(':')
+                raise {'ValueError': ValueError, 'TimeoutError': TimeoutError, 'OSError': OSError,
+                       'RuntimeError': RuntimeError}[kind](message)
+            return {'content': answer if isinstance(answer, str) else json.dumps(answer)}, {'eval_count': 3}
+        developer_tools.chat_turn = brief_chat
     if not script['shell']:
         cls = type('NoShell', (cls,), {'shell': False})
     if script['v2']:
@@ -362,6 +521,8 @@ async def run_one(seed, script, root, side, replay=None):
         record['result'] = plain(result)
     except BaseException as error:  # noqa: BLE001
         record['raised'] = [type(error).__name__, str(error)]
+    finally:
+        developer_tools.chat_turn = CHAT_TURN
     record['history'] = plain(job.history)
     record['messages'] = json.dumps(job.messages, ensure_ascii=False)
     record['progress'] = sorted(plain(job.progress_snapshot()).keys())
@@ -404,6 +565,8 @@ async def side_main(side, seeds, out, root, replay_file=None):
     async def thinks(model, port=11434):
         return True
     developer_tools.thinking_supported = thinks
+    global CHAT_TURN
+    CHAT_TURN = developer_tools.chat_turn
     with open(out, 'w', encoding='utf-8') as handle:
         replays = {}
         if replay_file:
@@ -447,6 +610,32 @@ def first_difference(a, b, path='$'):
     return path, a, b
 
 
+def TOOLS_SEEN(rows):
+    """How often each new path ran (Python's records), so a run shows each was exercised."""
+    seen = {}
+
+    def count(key):
+        seen[key] = seen.get(key, 0) + 1
+    for row in rows:
+        for h in row.get('history') or []:
+            phase = h.get('phase')
+            if phase in ('delete', 'previous_source', 'deadline_stretched'):
+                count(phase)
+            if phase == 'check' and h.get('origin') in ('rebuild', 'previous'):
+                count('check_' + h['origin'])
+            if phase == 'brief' and h.get('ok'):
+                count('brief_check:' + str((h.get('metrics') or {}).get('check', '-'))[:20])
+                if h['brief'].get('dropped'):
+                    count('brief_dropped')
+        result = row.get('result') or {}
+        if 'phase_seconds' in result:
+            count('phase_seconds')
+        for c in row.get('workspace') or []:
+            if c['call'] in ('delete_file', 'read_output'):
+                count('ws_' + c['call'])
+    return dict(sorted(seen.items()))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--side', choices=['python', 'rust'])
@@ -457,6 +646,8 @@ def main():
     parser.add_argument('--scratch', default=os.environ.get('TL', '/tmp'))
     parser.add_argument('--replay', help='recorded process results to replay (the Python side\'s records)')
     parser.add_argument('--compare-only', action='store_true', help='compare existing records')
+    parser.add_argument('--actor-num-ctx', default=None,
+                        help='EARENDEL_ACTOR_NUM_CTX for both sides (bench A/B setting; parity only)')
     args = parser.parse_args()
     start, stop = (int(x) for x in args.seeds.split(':'))
     seeds = range(start, stop)
@@ -468,14 +659,17 @@ def main():
     root = scratch / 'project'
     outs = {}
     for side in ('python', 'rust'):
-        outs[side] = scratch / f'{side}-{start}-{stop}.jsonl'
+        outs[side] = scratch / f'{side}-{start}-{stop}{"-ctx" + args.actor_num_ctx if args.actor_num_ctx else ""}.jsonl'
         if args.compare_only:
             continue
         command = [args.python, '-B', __file__, '--side', side, '--seeds', args.seeds, '--out', str(outs[side]),
                    '--root', str(root)]
         if side == 'rust':
             command += ['--replay', str(outs['python'])]
-        subprocess.run(command, check=True)
+        env = dict(os.environ)
+        if args.actor_num_ctx is not None:
+            env['EARENDEL_ACTOR_NUM_CTX'] = args.actor_num_ctx
+        subprocess.run(command, check=True, env=env)
     py_rows = [json.loads(line) for line in open(outs['python'], encoding='utf-8')]
     rs_rows = [json.loads(line) for line in open(outs['rust'], encoding='utf-8')]
     differences = 0
@@ -486,6 +680,8 @@ def main():
             print(f'seed {a["seed"]}: {d[0]}\n  python: {str(d[1])[:600]}\n  rust:   {str(d[2])[:600]}')
     chats = sum(len(r['chat']) for r in py_rows)
     calls = sum(len(r['workspace']) for r in py_rows)
+    gaps = sum(1 for r in py_rows if r.get('gaps'))
+    print(f'{gaps} scripts with environment gaps; tools {json.dumps(TOOLS_SEEN(py_rows))}')
     print(f'{len(py_rows)} scripts ({chats} chat requests, {calls} workspace calls) under Python '
           f'{sys.version.split()[0]}: {differences} with differences')
     return 1 if differences or len(py_rows) != len(rs_rows) else 0
