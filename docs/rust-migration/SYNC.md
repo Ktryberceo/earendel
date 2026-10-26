@@ -172,3 +172,16 @@ Limits:
 
 Reported to session E: the Python server exits on 13 malformed inputs, among them params as a
 list, a non-string build_id, a non-string name, invalid UTF-8 and lone surrogates.
+
+## 2026-10-26 · merge `533474fa` (main `1c506d1d`)
+
+The merge was clean. It brought in:
+- `418ea3db`, E's MCP robustness fix, mirrored in `05f24c0a`: `test_earendel_mcp.py` 9/9 against
+  Rust; `mcp_diff` 31 sessions, 236 lines, 0 differences, every exit 0;
+- `3354e401`, the skill_candidates normalisation (with the skills agent);
+- `257cdc9d`, a test-only change (C);
+- F's `delegate` and Docker backend, both off by default; port order in STATE.
+
+Known mismatch: if a reply payload ever held a lone surrogate (for example, progress echoing a
+request that contains one), Rust answers -32603 where Python answers normally. Not reached by any
+test input.
