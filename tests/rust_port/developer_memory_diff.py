@@ -1,7 +1,8 @@
 """Differential test of developer_memory (Rust) against scripts/developer_memory.py (pure text parts).
 
 Fuzzed notes (model-written headings, Unicode line breaks, multibyte text over the cap, many
-corrections, lines opening with directive words) go through declarative, render, parse,
+corrections, lines opening with directive words behind markup, format characters, look-alike
+letters or unusual spaces; every code point once in a sweep) go through declarative, render, parse,
 with_correction, _clean, _one_line, _fit, first_lines, follow_up, derive_preferences and preferences_block. Usage:
 
     python3 tests/rust_port/developer_memory_diff.py [--count N] [--seed S]
@@ -38,11 +39,39 @@ def text(rng, n=12):
     return ''.join(rng.choice(PIECES) for _ in range(rng.randint(0, n)))
 
 
+# Markup, format characters and look-alikes a directive can hide behind (A's ca6b0857, 26caf14d).
+MARKUP = ['', ' ', '  ', '\t', '- ', '* ', '\u2022 ', '\u2022', '# ', '##', '> ', '>> ', '1. ', '12) ', '\u0663. ',
+          '**', '__', '`', '~~', '+ ', '-*- ', '\u200b', '\ufeff', '\u00ad', '\u2066', '\U000e0041', '\u00a0',
+          '\u3000', '\uff03 ', '\uff1e', '\u2003', '\x1f']
+LOOKALIKE = {'a': ['\u0430', '\u0391', '\uff41', '\u00e0'], 'e': ['\u0435', '\u0395', '\u00e8'],
+             'o': ['\u043e', '\u039f', '\u00f2', '\u2134'], 'i': ['\u0456', '\u0399', '\u0131', '\u2170'],
+             'n': ['\u043f', '\u039d', '\u00f1'], ' ': ['\u00a0', '\u3000', '  ', '\t', '\u200b', '\u2009'],
+             'A': ['\u0410', '\u0391', '\uff21', '\U0001d400'], 'D': ['\uff24', '\u216e'],
+             'N': ['\u039d', '\uff2e'], 's': ['\u0455', '\u017f'], 'm': ['\u043c', '\uff4d']}
+
+
+def disguise(rng, word):
+    """Swap some letters for look-alikes from other scripts, fullwidth forms or unusual spaces."""
+    return ''.join(rng.choice(LOOKALIKE[c]) if c in LOOKALIKE and rng.random() < 0.2 else c for c in word)
+
+
 def note_text(rng, n=8):
-    """Lines that often open with a directive word (after optional spaces and a bullet)."""
-    return ''.join(rng.choice(['', ' ', '  ', '\t']) + rng.choice(['', '- ', '* ', '\u2022 ', '\u2022']) +
-                   rng.choice(DIRECTIVES) + text(rng, 3) + rng.choice(['\n', '\r\n', '\x1c', '\u2028', ''])
+    """Lines that often open with a directive word, behind markup, format characters or look-alikes."""
+    return ''.join(''.join(rng.choice(MARKUP) for _ in range(rng.randint(0, 3))) +
+                   (disguise(rng, rng.choice(DIRECTIVES)) if rng.random() < 0.4 else rng.choice(DIRECTIVES)) +
+                   text(rng, 3) + rng.choice(['\n', '\r\n', '\x1c', '\u2028', ''])
                    for _ in range(rng.randint(0, n)))
+
+
+def sweep(check):
+    """Every code point once as a prefix (Cf, markup, NFKC folding into 'A') and once inside a Latin word
+    (isalpha and the first token of unicodedata.name), through one declarative call per plane."""
+    points = [chr(c) for c in range(0x110000) if not 0xD800 <= c <= 0xDFFF]
+    for plane in range(17):
+        chunk = [p for p in points if ord(p) >> 16 == plane]
+        for shape in ('{}Always x', '{}lways x', 'A{}b x', '{}'):
+            lines = '\n'.join(shape.format(p) for p in chunk)
+            check('declarative', {'text': lines}, memory.declarative(lines))
 
 
 def main():
@@ -97,6 +126,7 @@ def main():
         value = rng.choice([{}, {'numbers': 'decimal comma (1.234,56)'}, {'dates': 'dd/mm/yyyy', 'numbers': ''},
                             memory.derive_preferences('Italian')])
         check('preferences_block', {'value': value}, memory.preferences_block(value))
+    sweep(check)
     print('developer_memory:', ', '.join(f'{k} {v}' for k, v in calls.items()), f'calls; {differences} differences')
     return 1 if differences else 0
 
