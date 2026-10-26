@@ -62,3 +62,4 @@ verdicts, rounds and minutes between the two files.
 | # | Task | Python | Rust | Pair time | Note |
 |---|---|---|---|---|---|
 | 1 | hw-can-dbc-decode-node | fail: developer_deadline at 60.0 min; the verifier on the retained sources also fails | fail: job accepted at 58.3 min, the verifier fails (host false accept) | 09:06–11:05 (2 h) | CPU-contended: R2's leak check until 10:15. Same outcome on both sides (0 PASS each); both programs give the same wrong signal values (WheelFR 325.12 vs 327.67), so the same decoding mistake. Not re-run: the PASS counts are equal |
+| 2 | hw-cobs-rust | fail: job accepted at 47.9 min, the verifier fails (254 non-zero bytes then a zero: 255 bytes printed, 257 expected) | fail: job accepted at 35.5 min, the verifier fails (data ending in a zero: 3 bytes printed, 4 expected) | 11:06–12:31 (1 h 25) | Both are host false accepts, with different encoder bugs from different model runs. 0 PASS each. Not CPU-contended |
