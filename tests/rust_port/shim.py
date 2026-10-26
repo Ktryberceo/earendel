@@ -81,6 +81,9 @@ def _proxy(module, name, original, spec):
             except asyncio.CancelledError as cancelled:
                 cancel.set()
                 await asyncio.wait({work}, timeout=10)
+                if work.done() and not work.cancelled() and work.exception() is None \
+                        and name in spec.get('returns_on_cancel', ()):
+                    return work.result()  # the Python function catches CancelledError and returns
                 if work.done():
                     try:
                         outcome = work.exception()
