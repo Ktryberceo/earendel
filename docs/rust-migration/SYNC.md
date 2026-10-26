@@ -306,3 +306,13 @@ Lead review of `15261b1b`:
 
 Lead rerun on the merged tree: cargo test earendel-host green (139 + new tests); http_diff `--slow`
 88 scenarios, 0 differences. Rust RSS at the end is 10 MiB (it was 69–72).
+- A confirmed shared notes item 10 (409 during the skill writer) as a Python bug, and fixed it on
+  claude/nice-haibt-dd04b2: the commit after 26caf14d, held until S2 ends. `yield_learning` becomes
+  async and awaits the cancelled tasks (at most 5 s), so ADMISSION is free before the request goes
+  on. Rust already forwards the request.
+
+  After the merge:
+  - move `developer-job-delivered-new-request-during-writer` out of http_diff's KNOWN list, and
+    expect 0 differences;
+  - check that the Rust yield also completes before admission, which its socket close < 1 ms
+    suggests.
