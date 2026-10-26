@@ -146,3 +146,34 @@ gaps hit a weaker model harder:
 is not a swatch. The rule now ignores a rectangle with a smaller one drawn over it covering most of it.
 Checked after the change: reference `good` PASS, reference `broken` FAIL, run 2 PASS (27 frames). Both
 verdicts are kept here, in this order, because the change came after seeing the result.
+
+## Environment fixes and their measurement (2026-10-26, session A)
+
+Every gap the three runs reported was checked against the code. Fixed with tests
+(`tests/test_environment_gaps.py`, commits `aeadca0b`..`a0d1b4c1`): the brief (no cargo, no cut
+items, exact texts copied back, a structured check that drops an item only when it quotes the
+request and flags at most 3); one voice between prompt, `try_input_variants` and review on formats
+the request fixes; the shell (globs never expanded: `-f` after `--emulate sh` is `noglob`; `sh`
+missing); `rust_build` states "no errors and no warnings" and counts warnings; `observe_app` reports
+the window size and what the app's own capture received, and ignores swatch borders; `delete_file`;
+`run_check`/`run_command` `on=previous`; `build/app` rebuilt before it runs when the source changed
+(run 1b's stale binary and its `repeated_call`); the measured length in `summary_too_long`;
+`try_input_variants` accepts a sample under `build/`. Not real: "the final build was never run by
+the host" (1b's acceptance ran on it; `execution_observed: false` describes only the static review).
+Not fixed, by rule: Kohonen pitfalls in a skill (bench task content, AGENTS.md §4).
+
+Bench on `43eb3289`, one run per task and model (`bench/results.jsonl`):
+
+| Task | Heavy before (recent) | Heavy now | Medium now |
+|---|---|---|---|
+| `sw-csv-group-report-rust` | 0/4 | fail (turn limit; UTF-8 bytes printed as Latin-1) | fail (60-min deadline; panic on a missing final newline) |
+| `ml-kohonen-screen-colors-v2` | failing since 10-18 | fail (one swatch colour not on screen) | fail (counted 2-3 of 7-8 colours) |
+| `hw-sensor-frames-python` | 1/4 | **pass** | **pass** |
+| `ml-kmeans-python` | 0/4 | **pass** | fail (60-min deadline; the kept source passes the verifier) |
+
+Heavy 2/4 against 1/16 on the same tasks since 2026-10-24: suggestive, one run each. Medium has no
+earlier tool-loop runs on these tasks to compare; its binding limit is time (two correct or nearly
+correct programs lost to the 60-minute deadline; the brief alone timed out at 240 s once). The
+replay of the brief check (Heavy, 3 replays) caught the reworded record numbering every time; in the
+bench it caught the 4x4-grid default and, once, misread 5 items, hence the cap. Claude solved the
+CSV task Heavy still fails: the remaining gap there is the model's.

@@ -64,14 +64,34 @@ SHELL_TOOLS = ('awk', 'base64', 'basename', 'bc', 'cat', 'chmod', 'cksum', 'cmp'
 MAX_SHELL_CHARS = 8192
 # The interpreter: zsh in sh emulation. macOS /bin/sh (bash 3.2) writes here-documents to /tmp
 # whatever TMPDIR says, and /tmp is not writable in the sandbox (2026-10-25 bench); zsh takes
-# their folder from TMPPREFIX and also accepts [[ ]]. -f: no startup files.
-SHELL_COMMAND = ('/bin/zsh', '--emulate', 'sh', '-f', '-c')
+# their folder from TMPPREFIX and also accepts [[ ]]. --no-rcs: no startup files (not -f: after
+# --emulate sh, -f is sh's noglob, and no glob expanded, Claude inside Earendel run 1b).
+SHELL_COMMAND = ('/bin/zsh', '--emulate', 'sh', '--no-rcs', '-c')
 # Loopback ports a test run or run_command may listen on and connect to, so a server can be
 # started and sent real requests (a server never started crashed on its first request,
 # 2026-10-20). Their numbers reach the program in EARENDEL_TEST_PORTS.
 TEST_PORT_COUNT = 3
 TEST_PORTS_ENV = 'EARENDEL_TEST_PORTS'
 MAX_COMMAND_ARG_CHARS = 4096
+
+
+def probe_lines(text):
+    """(frames, captures) from an observe_app probe log: a frame line holds what the window drew
+    (items), a capture line what the app's own capture_screen received (earendel_macos probe_capture)."""
+    frames, captures = [], []
+    for line in str(text or '').splitlines():
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(value, dict):
+            continue
+        if isinstance(value.get('items'), list):
+            frames.append(value)
+        elif isinstance(value.get('capture'), dict) and isinstance(value['capture'].get('colors'), list):
+            captures.append({'t': value.get('t'), **{key: value['capture'].get(key)
+                                                      for key in ('width', 'height', 'colors')}})
+    return frames, captures[:200]
 
 
 def _sandboxed(pid):
@@ -642,6 +662,27 @@ class Workspace:
             self._invalidate_artifacts()
             return {'path': relative_path, 'bytes': len(payload), 'sha256': _digest(payload)}
 
+    def delete_file(self, relative_path):
+        """Remove one source file (a regular file, never build/ or host files); kept in the file's
+        history like a write, so rollback_file restores it."""
+        with self._lock:
+            if self._running or self._api_sessions:
+                raise WorkspaceError('workspace_busy')
+            self._parts(relative_path)
+            if not any(row['path'] == relative_path for row in self._sources()):
+                raise WorkspaceError('file_missing')
+            previous = self._bytes(relative_path)
+            snapshot = '.earendel/history/' + uuid.uuid4().hex
+            self._atomic(snapshot, previous, internal=True)
+            with self._parent(relative_path) as (parent, name):
+                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode):
+                    raise WorkspaceError('unsafe_path')
+                os.unlink(name, dir_fd=parent)
+            self._history.setdefault(relative_path, []).append(snapshot)
+            self._invalidate_artifacts()
+            return {'path': relative_path, 'deleted': True}
+
     def rollback_file(self, relative_path):
         with self._lock:
             if self._running or self._api_sessions:
@@ -692,6 +733,8 @@ class Workspace:
         """name -> path of every program run_shell's PATH offers: the run_command programs that are
         installed and the SHELL_TOOLS macOS ships in /bin or /usr/bin."""
         programs = {name: self._tools[tool] for name, tool in COMMAND_TOOLS.items() if self._tools[tool]}
+        # `sh` is the same shell: zsh started under that name emulates sh (run 1b: `sh -c "$c"` found no sh).
+        programs['sh'] = SHELL_COMMAND[0]
         for name in SHELL_TOOLS:
             found = next((path for path in ('/bin/' + name, '/usr/bin/' + name)
                           if os.path.isfile(path) and os.access(path, os.X_OK)), None)
@@ -1395,20 +1438,13 @@ class Workspace:
                         raw = os.read(descriptor, 4 * 1024 * 1024)
                 finally:
                     os.close(descriptor)
-            if raw:
-                for line in raw.decode('utf-8', 'replace').splitlines():
-                    try:
-                        frame = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(frame, dict) and isinstance(frame.get('items'), list):
-                        frames.append(frame)
+            frames, captures = probe_lines(raw.decode('utf-8', 'replace'))
             if {row['path']: row['sha256'] for row in self._sources()} != before:
                 self._invalidate_artifacts()
                 return {**base, 'reason': 'sources_changed'}
             for relative in list(self._verified):
                 self._check_artifact(relative)
-            return {'ok': bool(frames), 'frames': frames, 'exit_code': result.get('exit_code'),
+            return {'ok': bool(frames), 'frames': frames, 'captures': captures, 'exit_code': result.get('exit_code'),
                     'timed_out': bool(result.get('timed_out')), 'stderr': str(result.get('stderr') or '')[-2000:],
                     **({} if frames else {'reason': 'no_frames'})}
         except WorkspaceError as exc:
@@ -1875,6 +1911,13 @@ class Workspace:
             if self._running or self._api_sessions:
                 raise WorkspaceError('workspace_busy')
             self._atomic(relative, payload, internal=True)
+
+    def read_output(self, relative, limit=1024 * 1024):
+        """A text file a run wrote under build/, opened component by component without following
+        any link (a program can leave links in build/), regular files with one link only."""
+        self._output_path(relative)
+        with self._lock:
+            return self._bytes(relative, internal=True, limit=limit).decode('utf-8')
 
     def read_memory(self):
         """The project's ARC.md (M1.16), or None when missing, a link, or not a plain file."""

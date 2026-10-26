@@ -5,6 +5,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-26 — Medium's limit is time, not the tools.** With the environment fixes, Medium lost two
+  of four bench tasks to the 60-minute deadline, one with a program the hidden verifier passes
+  (ml-kmeans, 41 turns) and one after its brief alone timed out at 240 s (csv, 13 turns); Heavy ran
+  the same tasks in 15-55 minutes. Any Medium measurement must report deadline losses separately.
+  Evidence: `output/bench/2026-10-26/*-qwen3.8_27b-tool`.
+
 - **2026-10-25 — "Loaded" is a moment; another Ollama client can evict a model 50 ms later.**
   Startup at 21:35 on 2026-10-24 failed with "Arc Light non risulta pronto" (diagnostic zip
   `Earendel-diagnostica-20261024-213457-3df2ecb7`). `~/.ollama/logs/server.log`: Light's preload
@@ -62,6 +68,50 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-25 — `zsh --emulate sh -f` turns globbing off.** After `--emulate sh`, the single
+  letter `-f` is sh's `noglob`, not zsh's "no startup files": every `*` in `run_command` stayed
+  literal (Claude inside Earendel run 1b, `for f in build/input-variants/blank-lines/*` found
+  nothing that `ls` listed). `--no-rcs` is the long form that means what was intended; `--emulate`
+  must come first. Also: `sh` was not on the shell's PATH although the tool said `/bin/sh`; a link
+  named `sh` to zsh emulates sh by itself. Tests: `test_shell_expands_globs_and_sh_is_the_same_shell`.
+- **2026-10-25 — The brief contradicted its request for host reasons, and a model check of it must
+  quote the request.** Causes found in the three runs: the schema's `maxLength` 400 cut a constraint
+  mid-word; the environment text never said there is no Cargo, so acceptance lines used `cargo run`;
+  the model reworded exact rules (record numbering, an extra space in a header) and picked defaults
+  the request ruled out (a 4x4 grid against "two neighbours"). Now: 600 characters and cut items
+  dropped, tools that do not exist dropped, quoted texts copied back from the request, and one
+  structured call lists contradicting items. Replayed on the recorded briefs, that call without
+  guards missed both contradictions and Heavy dropped two environment rules on a paraphrase ("the
+  request does not forbid crates"); with the environment shown and the rule that its quote must be
+  the request's own words, Heavy drops the record numbering 3/3 (and one harmless default), Medium
+  nothing. Thinking with the JSON schema timed out or broke the output. In the bench (2026-10-26) it
+  caught the 4x4-grid default, but on one sensor brief Heavy flagged 5 items, 4 of them correct, each
+  against the quote of its neighbour: real contradictions flag 1 or 2, so more than 3 now drops
+  nothing. Lesson: a model-made deletion needs host-checkable evidence and a bound, as reviewer quotes do.
+- **2026-10-25 — A capable agent with exactly Arc's tools finds the host's untruths fast.** Claude
+  inside Earendel (runs 1, 1b, 2) reported gaps that were checked against the code: real were the
+  shell description, the brief, the prompt/review contradiction on loose column matching, no "no
+  warnings" signal from `rust_build`, a stale `build/app` after `rust_test` (and its rerun refused as
+  `repeated_call`), `observe_app` claiming "nothing else" on a screen its own capture shared with the
+  app's window, no delete and no way to run a test on the old code. Not real: "the final build was
+  never run" (acceptance ran on it; `execution_observed: false` describes only the static review).
+  Every fix has a test in `tests/test_environment_gaps.py`.
+
+- **2026-10-26 — Docker Desktop: a bind mount's source cannot be removed for a moment after
+  `docker run --rm` returns.** The first real run of `tests/test_developer_docker.py` passed but its
+  cleanup failed with `PermissionError: [Errno 13]` on `rmdir build` (the container had already
+  exited and its files were gone); the next five runs were clean. The test retries the removal. Under
+  load (a Heavy bench plus two `check.sh` runs) one container run took ~90 s instead of 1.7 s and
+  `docker image inspect` 5.5 s: time limits on Docker runs must come from measurement, not from an
+  idle Mac.
+- **2026-10-26 — A new setting read by the tool loop reaches every test that runs a command.**
+  `developer_docker.backend_for` reads `developer-settings.json`; had the founder turned Docker on,
+  every tool-loop test would have sent its commands to a container (the 2026-10-18 lesson, again).
+  `scripts/check.sh` sets `EARENDEL_DOCKER_OFF=1`, and the real Docker test finds its image by tag,
+  never through the settings file.
+- **2026-10-26 — A new script module must also be bundled.** `test_bundle_modules` failed after
+  `developer_subagent.py` and `developer_docker.py` were imported by `developer_tools.py`: both
+  lists in `scripts/build-mac-app.sh` (the copy and the bytecode list) need every new module.
 - **2026-10-25 — A shell removes the refusals, and macOS `/bin/sh` cannot hold a here-document
   in a sandbox.** Project jobs refused 28 ordinary terminal commands in 32 saved jobs. With
   `run_command` through sh in the same sandbox (M1.20), Heavy wrote 113 command lines in 4 bench
@@ -518,6 +568,11 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-25 — `test_shell_leftovers_are_swept` reads every process on the Mac.** It asserts that
+  no `sleep 60` appears in the full `ps` listing, so any other session's shell loop waiting with
+  `sleep 60` turns `check.sh` red with no code change (here: session C's bench-queue runner). Alone,
+  after renaming the runner's waits, it passed 63/63. Wait loops in other sessions must not use
+  `sleep 60`. Fixed on main in `a3a9201b`: the test now looks only for its own sleeper.
 - **2026-10-25 — A wait loop must not find itself.** `while ps … | grep -q "[b]ench/run"` ran inside a
   shell whose own command line contained "bench/run", so it waited on itself from 04:27 to 08:33 and
   the brief-language bench never started (four GPU hours lost). Wait on a pid, or match the

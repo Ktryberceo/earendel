@@ -207,6 +207,9 @@ class Selection(unittest.TestCase):
             self.assertTrue(run.job_class_for(contract, 'tool').brief_first)
             with patch.object(run, 'BRIEF', False):
                 self.assertFalse(run.job_class_for(contract, 'tool').brief_first)
+            self.assertFalse(run.job_class_for(contract, 'tool').delegate)
+            with patch.object(run, 'DELEGATE', True):
+                self.assertTrue(run.job_class_for(contract, 'tool').delegate)
 
 
 class Preflight(unittest.TestCase):

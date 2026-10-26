@@ -233,7 +233,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),
                          'b48917d99173b5e1fc08f99c17de343ac24659895bc11330523540b726666fc5')
         self.assertEqual(hashlib.sha256(sdk.encode()).hexdigest(),
-                         '6a1b8b4396880f30088b6d46759563679b1a08b3f9cb7bf3eaaba9d001e3426c')
+                         '9786d613d0cd5a4d189775a62606349db1f746ab7929bfc44a9560c9280d9143')  # probe_capture (2026-10-25)
         brief = developer_request({'user_message': (root / 'request-template.txt').read_text().replace(
             '{project_slug}', 'progetto-a225dfa3ee85')})
         with tempfile.TemporaryDirectory() as directory:

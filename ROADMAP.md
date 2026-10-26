@@ -115,6 +115,9 @@ Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 | M1.19 | **in_progress** (code and tests done 2026-10-25; native check pending) | Claude (side session) | **Startup and long chat answers.** A Light evicted by another Ollama client after a successful preload no longer fails startup; a plain chat reply's limit counts silence (extended while visible text grows, ceiling 600 s = 4,800 tokens at 8 tokens/s), and at expiry what streamed stays under "Risposta incompleta" | Done: `prepare_models.prepare`, `reasoning.extend`/`expired`, `task_loop.wait_message`; tests replay the 2026-10-24 21:35 startup and the two timed-out turns (LEARNINGS 2026-10-25). **Open:** in the native app, one long answer and one startup with another Ollama client active |
 | M1.16 | **in_progress** (code and tests done 2026-10-24 on branch `worktree-agent-aeeb9d763c2ce0c00`, not merged; measurement with a real follow-up pending) | Claude (side session) | **Project memory**, as `CLAUDE.md`/`QWEN.md` for other agents. Each project keeps `.earendel/ARC.md` (≤ 2 KB, host-owned: never a source, reviewed, exported, given to the brief, writable by the sandbox, or opened through a link). At delivery the host writes the facts it has (finish summary, last run on the person's file and its first output lines, review verdict) plus Arc's optional ≤ 300-character note (finish `memory`); every continued turn reads it before the files listing, and the host appends the person's follow-up under "Corrections so far" whatever the outcome. Per-account preferences (`Projects/<account>/.earendel-preferences.json`): language from `request_language`, Italian → decimal comma and dd/mm/yyyy, shown as one line | Done: `scripts/developer_memory.py`, `Workspace.read_memory`/`write_memory`, `ToolLoopJob.load_memory`/`save_memory`/`load_preferences`, `_admit` sets `preferences_path`; tests `tests/test_developer_memory.py` (written at delivery, read on a continued turn, capped, links refused, absent from a new project, preferences shown, review input unchanged, brief and reviewer never see it). **Open:** five repair follow-ups in the native chat: does Arc reuse the recorded command to reproduce first, are corrections kept across two follow-ups, do programs show decimal commas |
 | M1.20 | **done** 2026-10-25 (native chat check pending) | Claude (side session) | **A shell for project jobs**, as Claude Code's main tool. `run_command` sends any line that is not one allowlisted program with plain arguments to `Workspace.run_shell`: zsh in sh emulation in the same sandbox (no network, reads only the project and system folders, writes only `build/`), PATH = run_command programs + 76 Unix tools, exec allowed only for them; pbcopy/osascript/open/curl absent; refusals list what is available | Boundaries covered by real-sandbox tests; bench with and without (`bench/run.py --no-shell`) on 4 tasks, Heavy: does not score lower. Done: refused commands 18 → 0, passes 2/4 vs 0/4 (one run per arm), turns 233 vs 294, 139.6 vs 157.3 min; here-documents fixed (macOS `/bin/sh` writes them to `/tmp`). Note: [docs/research/shell-run-command-2026-10/](docs/research/shell-run-command-2026-10/README.md). **Open:** native chat with unseen requests that make Arc use the shell |
+| M1.23 | **done** 2026-10-26 (native chat check pending) | Claude (side session A) | **Environment gaps found by Claude inside Earendel.** Brief faithful to the request, one voice between guidance and review, honest shell, compiler and observation feedback, delete and run-on-previous tools, stale build/app rebuilt | Done: every gap fixed with a test or recorded as not real ([docs/research/claude-in-earendel/README.md](docs/research/claude-in-earendel/README.md), `tests/test_environment_gaps.py`); bench on 43eb3289: Heavy 2/4 (1/16 before on the same tasks), Medium 1/4 (two losses to the 60-minute deadline) |
+| M1.24 | todo | session A | **Skills learned from verified successes** (Hermes P1/P2, docs/research/hermes-agent/): draft only after a native job the host verified, Hermes rules ported under MIT, blocking validation (paths, request and bench overlap, read-before-write), candidates promoted only if the bench does not score lower, usage via `skill_usage.py`, archive never delete; learning off for the human test gate (`skill_learning: false`). Then Hermes items 6 (untrusted output as data), 7 (recipe detection for continued projects), 17 (ARC.md declarative) | A verified job yields a candidate, a failed one nothing; a draft with bench or request text is refused; promotion blocked by a lower bench score; measured on Heavy and Medium |
+| M1.21 | **in_progress** (2026-10-25) | Claude (side session C) | **Model refresh and fine-tuning groundwork.** Survey of open models (Flint 40B-A2.5B, Gemma 4 31B, GLM-4.7-Flash for 64 GB; gpt-oss-120b, Mistral Small 4, Qwen3.5-122B for 128 GB); verified-trajectory dataset; Tinker plan; local LoRA pilot; Medium treated like Heavy | Candidates measured on the quick tier next to Heavy and Medium on the same commit with a decision per role; Medium's failure clusters sent to session A; dataset counts; Tinker plan with authorization; Italian guide. Done: survey and 128 GB plan (`docs/research/model-refresh-2026-10/`), dataset (`training/`), Tinker plan, terms reading and guide (`docs/research/fine-tuning/`). **Open (GPU, queued after session A):** quick tier ×5 models on `8b64ba53`, routing, reviewer benchmark, LoRA pilot |
 | R0 | **done** 2026-10-25 (analysis only) | Claude (side session) | Rust migration of the host: what it involves, for the founder decision of 2026-10-24 | Done: [docs/research/rust-migration/README.md](docs/research/rust-migration/README.md) — 55–80 agent-days after a phase 0 in Python; strangler S1 core (PyO3) → S2 sandbox → S3 job → S4 host; start criteria C1–C7 not met today. Quick win found: the app ships no bytecode (0.5 s CPU per task-module start, 0.07 s with a cache), phase 0.1 |
 | R0.1 | **done** 2026-10-25 | Claude (side session) | Phase 0.1 of the Rust analysis: ship precompiled bytecode in the app | Done: `scripts/bundle_bytecode.py` compiles host and stdlib (not tests, GUI kits, pip) with unchecked-hash and refuses a missing, timestamp or stale `.pyc` before signing; tests `tests/test_bundle_bytecode.py`. Built app (scratch dist, signed, seal intact after launches): task-module launch 0.068–0.100 s user CPU, 86–94 ms to first reply (0.2.19: 0.36–0.39 s, 389–402 ms); app 70,208 → 83,228 KiB, ZIP 26.3 → 31.7 MB. Notarization with shipped `.pyc` already passed on 0.2.22 |
 
@@ -155,10 +158,48 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
   (for example with Claude's scheduled tasks). An AI may not set this up for itself: it runs
   unattended with automatic permissions on the founder's subscription. Until then, each
   session the founder starts does one full improvement cycle.
-- Budget line for Tinker experiments (M6), when M5 has data. Not needed before 2027-04.
+- **Tinker budget (M6, session C 2026-10-25).** Proposed 100 USD: smoke + pilot LoRA on Heavy's
+  family (Qwen3.6-35B-A3B, ≈ 25 USD with reserve) and Medium's (Qwen3.8-27B, ≈ 82 USD); Tinker
+  documents no spending cap, so prepaid credits are the hard limit. Also the key in `.ops/tinker.env`
+  (three commands in `docs/research/fine-tuning/tinker-plan.md`, "Founder steps"). No paid run
+  before ≥ 300 verified trajectories exist (14 today).
+- **Claude transcripts as training data (founder question, answered 2026-10-25).** Anthropic's
+  Usage Policy forbids using outputs to train an AI model "without prior authorization from
+  Anthropic"; the Consumer Terms (Max plan) restrict it too (`docs/research/fine-tuning/anthropic-terms.md`).
+  They stay excluded by code unless the founder obtains Anthropic's written authorization. Side flag:
+  the EEA Consumer Terms also exclude "commercial or business purposes".
+- **128 GB Mac (founder action).** Follow `docs/research/model-refresh-2026-10/PROCEDURA-128GB.md`
+  (no SSH needed; results come back as one zip).
+
+## Rust switch checklist (proposed by the Rust session 2026-10-26, tracked by the main session)
+
+| Item | Pass when | Value 2026-10-26 |
+|---|---|---|
+| S1 Tests | ≥ 1,161 of 1,290 (90 %) of main's suite pass with Rust reached, same commit (Open WebUI plug-ins excluded) | proven 1,145 of 1,324 = 86.5 % (mapped 90.5 %), 2026-10-26 at 1c506d1d |
+| S2 Bench parity, Heavy | 15 developer tasks, Python then Rust host, same commit and model: Rust passes ≥ Python; replay differential 0 | 0 of 15 comparable (≈ 27 GPU h) |
+| S3 Review benchmark | 21 labelled items: Rust reviewer agreement ≥ Python's beyond its own repeat noise | fake-Ollama parity only; GPU run 0 % (≈ 13–17 h) |
+| S4 Native app on the Rust host | signed build, 5 unseen requests each: chat, new project, attachment, correction, restart keeps data | integration built, signed, notarized; 10/10 isolated checks; 5 model flows need a GPU block (RSS 9.7 MiB idle, 69–72 MiB after one job: leak check pending) |
+| S5 Safety (100 %) | sandbox at least as strict, no open high findings, test isolation, rollback flag `EARENDEL_HOST=python` | review clean, rollback flag built and tested in isolation |
+| S6 Medium (after the switch) | 5 tasks, same rule as S2 | 0 % |
+
+Switch = S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %.
 
 ## Founder decisions (newest first)
 
+- **2026-10-26** — Until the switch to the Rust host, three interfaces change only with a message to
+  the Rust session first: (a) the developer job's result dict and transcript shape, (b) the tool names
+  and JSON schemas the model sees, (c) the Ollama request bodies (options, keep_alive, think, num_ctx).
+  Behaviour inside modules may change freely, with the commit list sent to the Rust session.
+- **2026-10-26** — Switch to the Rust host when it does 90 % of what the Python host does today:
+  at least 90 % of the test suite ported and green, the same bench tasks solved with no lower
+  score on the same commit, and the native app's main flows working (chat, project, attachments,
+  corrections). The remaining 10 % is ported after the switch. The Rust session proposes the exact
+  checklist; the main session keeps it in this file and tracks it.
+- **2026-10-26** — Earendel follows Hermes Agent's best approaches (analysis:
+  `docs/research/hermes-agent/README.md`, ecosystem and adoption list: session E). Everything is
+  adapted to Earendel's rule that only verified work counts: skills learned only from host-verified
+  jobs, subagents for clean context, a Docker execution backend, model choice by machine memory.
+  Work runs in parallel sessions (A–F) coordinated by the main session; the Rust session mirrors.
 - **2026-10-25** — The Rust migration starts now, as a separate team: one dedicated session works
   without interruption on branch `rust/migration`, never merges into `main`, and brings `main` into
   its branch regularly. The Python host keeps improving on `main` meanwhile. The switch happens only

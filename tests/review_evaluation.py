@@ -47,8 +47,8 @@ class _Memory:
         return {}
 
 
-def load_item(item):
-    project = ROOT / item['project']
+def load_item(item, root=ROOT):
+    project = root / item['project']
     source = {}
     for path in sorted(project.rglob('*')):
         relative = path.relative_to(project)
@@ -88,10 +88,12 @@ async def review_one(model, reviewer, contract, source, support, checks):
 
 async def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--model', required=True, choices=('qwen3.6:35b-coding', 'qwen3.8:27b-q4_K_M'))
+    parser.add_argument('--model', required=True, help='installed Ollama tag of the reviewer')
     parser.add_argument('--reviewer', required=True, choices=('v1', 'v2', 'v2-nothink'))
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--only', nargs='*', help='Substrings of project paths to include.')
+    parser.add_argument('--evidence-root', type=Path, default=ROOT,
+                        help='checkout holding output/ (a worktree has none: pass the primary checkout)')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     labels = json.loads((ROOT / 'tests/review-benchmark/labels.json').read_text())['items']
@@ -104,7 +106,7 @@ async def main():
         if target.exists():
             rows.append(json.loads(target.read_text()))
             continue
-        contract, source, support, checks = load_item(item)
+        contract, source, support, checks = load_item(item, args.evidence_root)
         result = await review_one(args.model, args.reviewer, contract, source, support, checks)
         got = 'error' if result['finish'] is None else 'accept' if result['finish'] else 'reject'
         row = {'item': name, 'expected': item['expected'], 'got': got, **result}

@@ -16,6 +16,16 @@ import resident_model as resident
 
 
 class PreparationTests(unittest.TestCase):
+    def setUp(self):
+        # No test may reach the live Ollama (it would load a real model, maybe during another
+        # session's GPU run): an unpatched call meets a closed port. Fakes patch the URL again.
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            closed = f'http://127.0.0.1:{probe.getsockname()[1]}'
+        patcher = patch.object(resident, 'OLLAMA_URL', closed)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_memory_policy_accounts_for_other_applications(self):
         stats = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages inactive: 1000.\nPages speculative: 1000.\n'
         with patch('subprocess.check_output', side_effect=[str(64 * 1024 ** 3).encode(), stats]), \
@@ -44,14 +54,16 @@ class PreparationTests(unittest.TestCase):
                 prep.pull(prep.MEDIUM)
         request.assert_not_called()
 
-    def run_preparation(self, dual, loaded, warm_error=None, models=None):
+    def run_preparation(self, dual, loaded, warm_error=None, models=None, touch_error=None):
         with patch.object(prep, 'pull') as pull, \
              patch.object(prep, 'installed', return_value=models or {}), \
              patch.object(resident, 'dual_residency', return_value=dual), \
              patch.object(resident, 'warm', side_effect=warm_error) as warm, \
+             patch.object(resident, 'touch', side_effect=touch_error) as touch, \
              patch.object(resident, 'loaded_names', return_value=loaded), \
              patch.object(prep, 'report') as report:
             prep.prepare()
+        self.touched = [c.args[0] for c in touch.call_args_list]
         return pull, warm, report
 
     def test_dual_readiness_is_verified_and_light_is_loaded_last(self):
@@ -108,11 +120,59 @@ class PreparationTests(unittest.TestCase):
             prep.prepare()
         return [json.loads(line.removeprefix('EARENDEL_MODEL ')) for line in output.getvalue().splitlines()]
 
+    def test_every_loaded_model_must_answer_before_it_is_ready(self):
+        self.run_preparation(True, [prep.LIGHT, prep.MEDIUM])
+        self.assertEqual(self.touched, [prep.MEDIUM, prep.LIGHT])
+
+    def test_medium_that_loads_but_cannot_answer_is_not_ready(self):
+        _, _, report = self.run_preparation(True, [prep.LIGHT, prep.MEDIUM],
+                                            touch_error=[RuntimeError('no answer'), None])
+        self.assertEqual(report.call_args.args[0], 'ready')
+        self.assertEqual(report.call_args.args[1], 'Arc Light pronto. Arc Medium scaricato.')
+        self.assertIn('non è pronto', report.call_args.args[2])
+
+    def generate_with_answer(self, answer):
+        """Preload (no prompt) answers as Ollama does; the touch prompt gets `answer`."""
+        def generate(body):
+            if not body.get('prompt'):
+                return 200, {'model': body['model'], 'done': True, 'done_reason': 'load'}
+            return answer(body)
+        return generate
+
+    def test_light_that_loads_but_answers_nothing_is_a_failure(self):
+        # Hermes's rule (docs/research/hermes-agent): a loaded model is not a ready model. The MLX
+        # runners of 2026-10-16 loaded fine and then failed every generation (LEARNINGS).
+        url = self.fake_ollama(self.generate_with_answer(
+            lambda body: (200, {'model': body['model'], 'response': '', 'done': True})), [prep.LIGHT])
+        with self.assertRaisesRegex(RuntimeError, 'Arc Light.*non risponde'):
+            self.prepare_against(url)
+
+    def test_light_whose_generation_fails_is_a_failure_with_ollamas_reason(self):
+        url = self.fake_ollama(self.generate_with_answer(
+            lambda body: (200, {'error': 'cache: offset 7049 exceeds 7048 stored keys'})), [prep.LIGHT])
+        with self.assertRaisesRegex(RuntimeError, 'non risponde.*7048 stored keys'):
+            self.prepare_against(url)
+
+    def test_touch_is_short_deterministic_and_without_reasoning(self):
+        seen = []
+        def answer(body):
+            seen.append(body)
+            return 200, {'model': body['model'], 'response': 'Paris.', 'done': True}
+        url = self.fake_ollama(self.generate_with_answer(answer), [prep.LIGHT])
+        events = self.prepare_against(url)
+        self.assertEqual(events[-1]['phase'], 'ready')
+        self.assertEqual(len(seen), 1)
+        self.assertIs(seen[0]['think'], False)
+        self.assertIs(seen[0]['stream'], False)
+        self.assertEqual(seen[0]['options']['temperature'], 0)
+        self.assertLessEqual(seen[0]['options']['num_predict'], 32)
+        self.assertEqual(seen[0]['keep_alive'], -1)
+
     def test_light_evicted_by_another_client_after_loading_is_ready(self):
         # 2026-10-24 21:35:17: Light's preload answered 200, then a bench's queued Heavy request
         # (num_ctx 65536) evicted it 50 ms before startup read /api/ps.
-        url = self.fake_ollama(lambda body: (200, {'model': body['model'], 'done': True, 'done_reason': 'load'}),
-                               [prep.HEAVY])
+        url = self.fake_ollama(self.generate_with_answer(
+            lambda body: (200, {'model': body['model'], 'response': 'paris', 'done': True})), [prep.HEAVY])
         events = self.prepare_against(url)
         self.assertEqual(events[-1]['phase'], 'ready')
         self.assertIn('Arc Light pronto', events[-1]['message'])
@@ -246,6 +306,7 @@ class PreparationTests(unittest.TestCase):
              patch.object(prep, 'installed', return_value={prep.HEAVY: 'safetensors'}), \
              patch.object(resident, 'dual_residency', return_value=False), \
              patch.object(resident, 'warm'), \
+             patch.object(resident, 'touch'), \
              patch.object(resident, 'loaded_names', return_value=[prep.LIGHT]), \
              patch.object(prep, 'report') as report:
             prep.prepare()

@@ -119,10 +119,26 @@ def program_argv(spec, args):
     usage name such as "app" or "wordfreq" (2026-10-25: the spec copied it from the request's usage line)."""
     command = list(spec['command'])
     # Anything but an interpreter is the compiled program: "app", "./app", or the brief's "cargo run --"
-    # (there is no Cargo here; Claude inside Earendel, runs 1 and 1b).
+    # (there is no Cargo here; Claude inside Earendel, runs 1 and 1b). Only the program name and a
+    # build tool's own words go: a fixed flag or subcommand after them stays (Rust session, 4cfa1a86).
     if command and command[0] not in INTERPRETERS:
-        command = ['{program}']
+        command = ['{program}', *_program_words(command)]
     return [('build/app' if part == '{program}' else part) for part in command] + list(args)
+
+
+def _program_words(command):
+    """The words of a usage line after the program itself: `cargo run [flags] [--] X`, `npm run NAME -- X`,
+    `npm start -- X` and `go run PKG X` keep X; any other first word is the program's name."""
+    head, rest = command[0], list(command[1:])
+    if head in ('cargo', 'npm', 'yarn', 'pnpm', 'go') and rest[:1] in (['run'], ['start']):
+        if '--' in rest:
+            return rest[rest.index('--') + 1:]
+        if head == 'cargo':
+            return [word for word in rest[1:] if not word.startswith('-')]
+        if head == 'go':
+            return rest[2:]  # go run <package> words...
+        return []  # npm/yarn/pnpm run NAME: the script name is not an argument
+    return rest
 
 
 async def run_oracle(spec, timeout=60):

@@ -149,7 +149,8 @@ pub fn capture_screen(max_width: usize, max_height: usize) -> Result<ScreenSampl
                                            size: Size { width: width as f64, height: height as f64 } }, image);
         CGContextRelease(context);
         CGImageRelease(image);
-        let pixels = buffer.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
+        let pixels: Vec<[u8; 3]> = buffer.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
+        probe_capture(width, height, &pixels);
         Ok(ScreenSample { width, height, pixels })
     }
 }
@@ -208,7 +209,7 @@ impl Color {
 // ("R@3.0,Space@5.5") delivers keys at seconds since start, and EARENDEL_PROBE_SECONDS
 // ends the app. The application code under test is not aware of it.
 struct Probe { output: Mutex<std::fs::File>, keys: Mutex<Vec<(f64, Key)>>, limit: Option<f64>,
-               started: Instant, last: Mutex<u64> }
+               started: Instant, last: Mutex<u64>, captured: Mutex<(u64, usize)> }
 static PROBE: std::sync::OnceLock<Option<Probe>> = std::sync::OnceLock::new();
 thread_local! { static FRAME: RefCell<Option<Vec<String>>> = const { RefCell::new(None) }; }
 
@@ -220,7 +221,7 @@ fn probe() -> Option<&'static Probe> {
         let limit = std::env::var("EARENDEL_PROBE_SECONDS").ok().and_then(|v| v.parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v > 0.0);
         Some(Probe { output: Mutex::new(output), keys: Mutex::new(keys), limit, started: Instant::now(),
-                     last: Mutex::new(0) })
+                     last: Mutex::new(0), captured: Mutex::new((0, 0)) })
     }).as_ref()
 }
 fn parse_probe_keys(spec: &str) -> Vec<(f64, Key)> {
@@ -278,6 +279,33 @@ fn probe_frame_end(width: f64, height: f64) {
         let _ = output.flush();
     }
 }
+/// Probe mode: what one capture_screen call received, as the shares of its most common exact
+/// colours, so the developer sees what its own capture contains (its window, the menu bar).
+fn probe_capture(width: usize, height: usize, pixels: &[[u8; 3]]) {
+    let Some(probe) = probe() else { return };
+    if pixels.is_empty() { return; }
+    let mut counts: std::collections::HashMap<[u8; 3], usize> = std::collections::HashMap::new();
+    for pixel in pixels { *counts.entry(*pixel).or_insert(0) += 1; }
+    let mut ranked: Vec<([u8; 3], usize)> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let colors: Vec<String> = ranked.iter().take(8).map(|(c, n)| format!("[\"#{:02x}{:02x}{:02x}\",{:.1}]",
+        c[0], c[1], c[2], *n as f64 * 100.0 / pixels.len() as f64)).collect();
+    let body = colors.join(",");
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in body.bytes() { hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3); }
+    if let Ok(mut captured) = probe.captured.lock() {
+        if captured.0 == hash || captured.1 >= 60 { return; }
+        *captured = (hash, captured.1 + 1);
+    }
+    let line = format!("{{\"t\":{},\"capture\":{{\"width\":{},\"height\":{},\"colors\":[{}]}}}}\n",
+                       json_number(probe.started.elapsed().as_secs_f64()), width, height, body);
+    if let Ok(mut output) = probe.output.lock() {
+        use std::io::Write;
+        let _ = output.write_all(line.as_bytes());
+        let _ = output.flush();
+    }
+}
+
 /// Keys due by now, and whether the probe's time limit has passed.
 fn probe_due() -> (Vec<Key>, bool) {
     let Some(probe) = probe() else { return (Vec::new(), false) };
