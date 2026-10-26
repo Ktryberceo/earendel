@@ -4,7 +4,8 @@
 //!
 //! Each skill is one Markdown file whose first line is `description: <one line>`. The host lists
 //! index() in the opening message and returns read(name) when the model asks for one skill.
-//! Names come from the model, so read() accepts only the exact name of a file in the folder.
+//! Names come from the model, so read() accepts only the exact name of a file in the folder, or of a
+//! learned skill the bench promoted (developer_skill_learning, M1.24).
 //!
 //! The folder is read at call time, like the Python module (`SKILLS_DIR` is passed in), so the
 //! texts the model reads are the files themselves, byte for byte.
@@ -13,7 +14,8 @@ use crate::developer_context::pyobj::{self, PyErr, PyResult};
 use pycompat::{pyre, text};
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
+use crate::developer_skill_learning::Ctx;
+use std::path::{Path, PathBuf};
 
 const PREFIX: &str = "description:";
 
@@ -56,25 +58,73 @@ fn description(text_value: &str) -> PyResult<String> {
     }
 }
 
+pub fn hand_written(dir: &Path) -> Vec<String> {
+    names(dir)
+}
+
+fn os_or_value(kind: &str) -> bool {
+    matches!(
+        kind,
+        "OSError" | "FileNotFoundError" | "FileExistsError" | "PermissionError" | "NotADirectoryError"
+            | "IsADirectoryError" | "ValueError" | "UnicodeDecodeError" | "JSONDecodeError"
+    )
+}
+
+/// {name: path} of skills learned from verified jobs and promoted by the bench (M1.24); a hand-written
+/// skill of the same name always wins. A broken learned folder never breaks the index.
+fn learned(dir: &Path, ctx: &Ctx) -> PyResult<Vec<(String, PathBuf)>> {
+    let found = match crate::developer_skill_learning::promoted(ctx) {
+        Ok(found) => found,
+        Err(e) if os_or_value(e.kind) => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    let own = names(dir);
+    Ok(found.into_iter().filter(|(name, _)| !own.contains(name) && name_re().is_fullmatch(name)).collect())
+}
+
+/// `_paths()`: the hand-written skills, then the learned ones.
+fn paths(dir: &Path, ctx: &Ctx) -> PyResult<Vec<(String, PathBuf)>> {
+    let mut out: Vec<(String, PathBuf)> = names(dir).into_iter().map(|n| (n.clone(), dir.join(format!("{n}.md")))).collect();
+    out.extend(learned(dir, ctx)?);
+    Ok(out)
+}
+
+/// What developer_skill_learning reads from this process (the folder's parent is the scripts folder).
+fn env_ctx(dir: &Path) -> Ctx {
+    Ctx::from_env(dir.parent().unwrap_or(dir), "")
+}
+
 /// [(name, one-line description)] for every skill, sorted by name.
 pub fn index(dir: &Path) -> PyResult<Vec<(String, String)>> {
-    names(dir)
-        .into_iter()
-        .map(|name| {
-            let text_value = read_text(&dir.join(format!("{name}.md")))?;
-            Ok((name, description(&text_value)?))
-        })
-        .collect()
+    index_with(dir, &env_ctx(dir))
+}
+
+pub fn index_with(dir: &Path, ctx: &Ctx) -> PyResult<Vec<(String, String)>> {
+    let mut all = paths(dir, ctx)?;
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut rows = Vec::new();
+    for (name, path) in all {
+        match read_text(&path).and_then(|t| description(&t)) {
+            Ok(d) => rows.push((name, d)),
+            Err(e) if os_or_value(e.kind) && path.parent() != Some(dir) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(rows)
 }
 
 /// The full text of one skill. ValueError for an unknown name or anything path-like.
 pub fn read(dir: &Path, name: &Value) -> PyResult<String> {
-    let available = names(dir);
-    match name.as_str() {
-        Some(n) if name_re().is_fullmatch(n) && available.iter().any(|a| a == n) => {
-            read_text(&dir.join(format!("{n}.md")))
-        }
-        _ => {
+    read_with(dir, name, &env_ctx(dir))
+}
+
+pub fn read_with(dir: &Path, name: &Value, ctx: &Ctx) -> PyResult<String> {
+    let all = paths(dir, ctx)?;
+    match name.as_str().and_then(|n| all.iter().find(|(a, _)| a == n).filter(|_| name_re().is_fullmatch(n))) {
+        Some((_, path)) => read_text(path),
+        None => {
+            let mut available: Vec<String> = all.into_iter().map(|(n, _)| n).collect();
+            available.sort();
             let shown: Vec<u32> = pyobj::str_units(name).into_iter().take(80).collect();
             Err(PyErr::value(format!(
                 "unknown skill: {}; available: {}",
@@ -88,11 +138,15 @@ pub fn read(dir: &Path, name: &Value) -> PyResult<String> {
 pub fn bridge(function: &str, params: &Value, _state: &Value) -> Result<Value, String> {
     let dir = params["_skills_dir"].as_str().ok_or("_skills_dir missing")?;
     let dir = Path::new(dir);
+    let ctx = match &params["_ctx"] {
+        Value::Null => env_ctx(dir),
+        v => crate::developer_skill_learning::ctx_from(v),
+    };
     match function {
-        "index" => pyobj::reply(index(dir).map(|rows| {
+        "index" => pyobj::reply(index_with(dir, &ctx).map(|rows| {
             Value::Array(rows.into_iter().map(|(n, d)| Value::Array(vec![Value::String(n), Value::String(d)])).collect())
         })),
-        "read" => pyobj::reply(read(dir, &params["name"]).map(Value::String)),
+        "read" => pyobj::reply(read_with(dir, &params["name"], &ctx).map(Value::String)),
         _ => Err(format!("developer_skills.{function} is not ported")),
     }
 }

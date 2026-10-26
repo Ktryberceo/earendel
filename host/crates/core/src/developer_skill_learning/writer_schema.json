@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"action": {"type": "string", "enum": ["none", "create", "patch"]}, "name": {"type": "string", "maxLength": 40}, "description": {"type": "string", "maxLength": 160}, "body": {"type": "string", "maxLength": 3000}, "why": {"type": "string", "maxLength": 300}}, "required": ["action", "name", "description", "body", "why"]}

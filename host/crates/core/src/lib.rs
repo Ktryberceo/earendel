@@ -15,6 +15,7 @@ pub mod rpc;
 pub mod developer_context;
 pub mod developer_python_diagnostics;
 pub mod developer_review;
+pub mod developer_skill_learning;
 pub mod developer_skills;
 pub mod developer_variants;
 pub mod developer_memory;

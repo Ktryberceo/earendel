@@ -15,6 +15,7 @@ pub fn bridge(module: &str, function: &str, p: &Value, state: &Value) -> Result<
         "developer_context" => crate::developer_context::bridge(function, p, state),
         "developer_python_diagnostics" => crate::developer_python_diagnostics::bridge(function, p, state),
         "developer_review" => crate::developer_review::bridge(function, p, state),
+        "developer_skill_learning" => crate::developer_skill_learning::bridge(function, p, state),
         "developer_skills" => crate::developer_skills::bridge(function, p, state),
         "developer_variants" => crate::developer_variants::bridge(function, p, state),
         "developer_memory" => crate::developer_memory::bridge(function, p, state),
