@@ -131,11 +131,34 @@ pub mod native {
         Ctx::from_env(scripts, &today())
     }
 
+    /// The job result without the values the learning record cannot hold (the archive `payload`
+    /// is Python bytes): `after_job` reads only `ok` and `review_concerns`, and Python's takes any
+    /// dict, so a delivered job must not fail on them.
+    pub fn learnable(value: &Value) -> Value {
+        use earendel_core::developer_context::pyobj;
+        let keep = |v: &Value| matches!(pyobj::kind(v), None | Some("str" | "float" | "tuple" | "dict"));
+        match value {
+            Value::Object(map) if pyobj::kind(value).is_none() => {
+                Value::Object(map.iter().filter(|(_, v)| keep(v)).map(|(k, v)| (k.clone(), learnable(v))).collect())
+            }
+            Value::Object(map) if matches!(pyobj::kind(value), Some("tuple" | "dict")) => {
+                let mut out = map.clone();
+                if let Some(Value::Array(items)) = map.get("items") {
+                    let items = items.iter().filter(|v| keep(v) && !v.as_array().is_some_and(|pair| pair.iter().any(|x| !keep(x))));
+                    out.insert("items".into(), Value::Array(items.map(learnable).collect()));
+                }
+                Value::Object(out)
+            }
+            Value::Array(items) => Value::Array(items.iter().filter(|v| keep(v)).map(learnable).collect()),
+            other => other.clone(),
+        }
+    }
+
     /// `developer_skill_learning.after_job(job_id, result, history, request, runtime, model, brief=brief)`.
     pub fn after_job(scripts: &Path, args: &[Value], brief: &Value) -> Result<Value, String> {
         let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Null);
         let py = |v: Value| Py::from_value(&v).map_err(|e| e.msg);
-        dsl::after_job(&ctx(scripts), &arg(0), &py(arg(1))?, &py(arg(2))?, &py(arg(3))?, &py(arg(4))?, &arg(5), &py(brief.clone())?)
+        dsl::after_job(&ctx(scripts), &arg(0), &py(learnable(&arg(1)))?, &py(arg(2))?, &py(arg(3))?, &py(arg(4))?, &arg(5), &py(brief.clone())?)
             .map_err(|e| e.msg)
     }
 
@@ -299,5 +322,20 @@ mod tests {
         assert!(cancel.is_set());
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(cancel.cancelled());
+    }
+
+    /// S4 leak check 2026-10-26: every verified job failed at delivery with "a bytes value cannot be
+    /// handled here", because the job result carries the archive (`payload`, Python bytes) and the
+    /// learning record's value type has no bytes. Python's `after_job` takes any dict.
+    #[test]
+    fn a_result_with_the_archive_bytes_reaches_the_learning_record() {
+        use earendel_core::skill_usage::pyval::Py;
+        let result = serde_json::json!({"ok": true, "payload": {"\u{0}py": "bytes", "hex": "504b0304"},
+            "name": "progetto.zip", "nested": [{"\u{0}py": "bytearray", "hex": "00"}]});
+        assert!(Py::from_value(&result).is_err(), "the unfiltered result is what failed");
+        let value = Py::from_value(&learnable(&result)).expect("learnable result converts");
+        let Py::Dict(pairs) = value else { panic!("a dict") };
+        assert!(pairs.iter().any(|(k, v)| matches!((k, v), (Py::Str(k), Py::Bool(true)) if k == "ok")));
+        assert!(pairs.iter().any(|(k, v)| matches!((k, v), (Py::Str(k), Py::Str(n)) if k == "name" && n == "progetto.zip")));
     }
 }
