@@ -173,11 +173,11 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 
 | Item | Pass when | Value 2026-10-26 |
 |---|---|---|
-| S1 Tests | ≥ 1,161 of 1,290 (90 %) of main's suite pass with Rust reached, same commit (Open WebUI plug-ins excluded) | mapped 86.7 %, proven green ≥ 83.3 % |
+| S1 Tests | ≥ 1,161 of 1,290 (90 %) of main's suite pass with Rust reached, same commit (Open WebUI plug-ins excluded) | proven 1,145 of 1,324 = 86.5 % (mapped 90.5 %), 2026-10-26 at 1c506d1d |
 | S2 Bench parity, Heavy | 15 developer tasks, Python then Rust host, same commit and model: Rust passes ≥ Python; replay differential 0 | 0 of 15 comparable (≈ 27 GPU h) |
 | S3 Review benchmark | 21 labelled items: Rust reviewer agreement ≥ Python's beyond its own repeat noise | fake-Ollama parity only; GPU run 0 % (≈ 13–17 h) |
-| S4 Native app on the Rust host | signed build, 5 unseen requests each: chat, new project, attachment, correction, restart keeps data | 0 of 5 (91 scenarios replaced with 0 differences; start 28–107 ms, 9–11 MiB) |
-| S5 Safety (100 %) | sandbox at least as strict, no open high findings, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %, rollback 0 % |
+| S4 Native app on the Rust host | signed build, 5 unseen requests each: chat, new project, attachment, correction, restart keeps data | integration built, signed, notarized; 10/10 isolated checks; 5 model flows need a GPU block (RSS 9.7 MiB idle, 69–72 MiB after one job: leak check pending) |
+| S5 Safety (100 %) | sandbox at least as strict, no open high findings, test isolation, rollback flag `EARENDEL_HOST=python` | review clean, rollback flag built and tested in isolation |
 | S6 Medium (after the switch) | 5 tasks, same rule as S2 | 0 % |
 
 Switch = S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %.
