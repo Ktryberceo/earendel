@@ -800,7 +800,8 @@ SCENARIOS = {
                                       [TE + 'test_wrong_args_and_forged_metadata_never_store', TE + 'test_no_retry_after_failed_tool_result_or_invalid_receipt'])
        for label, name, text in (('pdf', 'a.pdf', 'Testo.'), ('content', 'nota.txt', 'Wrong'), ('traversal', '../nota.txt', 'Testo.'))},
     'te-e2e-forged-client-fields': (flow(te_request(), [write()], extra=CLIENT_FORGED), [TE + 'test_wrong_args_and_forged_metadata_never_store',
-                                                                                      TE + 'test_filter_frozen_payload_and_upstream_tool_bypass']),
+                                                                                      TE + 'test_filter_frozen_payload_and_upstream_tool_bypass',
+                                                                                      FE + 'test_txt_and_plain_requests_keep_provider_options_unchanged']),
     'te-e2e-changed-input-same-identity': (flow(te_request(), [writes({}, {'path': 'nota.txt', 'content': 'New'}), write()], follow=te_request('New')),
                                            [TE + 'test_same_identity_changed_input_conflicts_new_identity_succeeds']),
     'te-e2e-storage-failure-then-recovery': (flow(te_request(), [write(), write()], prepare=lambda side: setattr(side.fake, 'store_fails', 1)),
