@@ -245,3 +245,25 @@ Known gaps:
 - a TypeError over more than 63 mixed incomparable keys may name another pair;
 - `date.fromisoformat` accepts only YYYY-MM-DD and YYYYMMDD (3.12 accepts more ISO forms);
 - the `bench-shingles` CLI is not ported: build-mac-app.sh uses the Python one.
+
+### Job side of `613fd807`, `61ce2e30`, `0de9b5c7`, `fa8607c4`, and c458cee0's skill_read row (agent envjob; `e2586bc7`, `e6f3d88a`, `821e15d1`, `77c4e842`; sandbox side `2c5d4729`)
+
+| Run | Result |
+|---|---|
+| extract `--check` (both) | ok |
+| texts_diff | 31 texts, 0 differences, under EARENDEL_ACTOR_NUM_CTX unset, 131072, 100000, x, 32768 and 262144 |
+| cargo test earendel-job | 78 passed; clippy clean |
+| jobs/run_tests.py | tools 52 (4.1 s; the 5 SandboxIntegration tests run for real), brief 18, acceptance 9, review_v2 20, environment_gaps 32 |
+| replay_diff seeds 0:300 | 3,112 chat requests, 36,882 workspace calls, 0 differences |
+| replay_diff seeds 0:100, `--actor-num-ctx 131072` | 0 differences |
+| developer_brief_diff | 126,383 calls, 1,500 make_brief, 1,500 check_brief, 0 differences |
+| developer_acceptance_diff | 143,693 calls, 3,000 scripted and 16 real checks, 0 differences |
+
+139 of the replayed scripts take the new paths: delete_file available and unavailable, `on:
+previous`, rebuild before use, check_brief, and 28 deadline stretches.
+
+Fixed in Rust along the way: sanitize kept a non-list open_questions unchanged where Python changes
+it in place (`821e15d1`, found by developer_brief_diff).
+
+Known: when a build/ input disappears between try_input_variants' two reads, Rust uses the text "None"
+where Python crashes; nothing reaches it.
