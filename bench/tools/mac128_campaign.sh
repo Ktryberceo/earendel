@@ -13,7 +13,8 @@ mkdir -p "$OUT"
 touch "$OUT/.start"
 MODELS=("$@")
 [ ${#MODELS[@]} -gt 0 ] || MODELS=(qwen3.6:35b-coding qwen3.8:27b gpt-oss:120b qwen3.5:122b-a10b-q4_K_M
-  hf.co/unsloth/Mistral-Small-4-119B-2603-GGUF:UD-Q4_K_M hf.co/unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q3_K_XL)
+  hf.co/unsloth/Mistral-Small-4-119B-2603-GGUF:UD-Q4_K_M hf.co/unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q3_K_XL
+  gemma4:31b-it-q4_K_M hf.co/NousResearch/Hermes-4.3-36B-GGUF:Q4_K_M)
 RESULTS_BEFORE="$(wc -l < bench/results.jsonl)"
 
 pack() {
