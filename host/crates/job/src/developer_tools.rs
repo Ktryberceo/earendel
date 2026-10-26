@@ -22,7 +22,27 @@ pub const TURN_OUTPUT_TOKENS: i64 = 8192;
 /// without thinking loses most of its published coding ability (2026-10-20, M1.9).
 pub const ACTOR_THINK: bool = true;
 pub const ACTOR_OUTPUT_TOKENS: i64 = 16384;
+/// The default actor context; `actor_num_ctx()` is what the job uses.
 pub const ACTOR_NUM_CTX: i64 = 65536;
+
+/// EARENDEL_ACTOR_NUM_CTX (bench A/B, session C 2026-10-26: 25 of 26 Heavy runs filled the 144 KiB view):
+/// a power of two from 32768 to 262144, else the default 65536.
+pub fn context_tokens(value: Option<&str>) -> i64 {
+    match value.and_then(crate::developer_agents::proxy::py_int) {
+        Some(tokens) if (32768..=262144).contains(&tokens) && tokens & (tokens - 1) == 0 => tokens as i64,
+        _ => ACTOR_NUM_CTX,
+    }
+}
+
+/// `ACTOR_NUM_CTX = _context_tokens(os.environ.get('EARENDEL_ACTOR_NUM_CTX'))`, read once as at import.
+/// Bench A/B runs only: the app never sets it.
+pub fn actor_num_ctx() -> i64 {
+    static CELL: OnceLock<i64> = OnceLock::new();
+    *CELL.get_or_init(|| {
+        let raw = std::env::var_os("EARENDEL_ACTOR_NUM_CTX").map(|v| v.to_string_lossy().into_owned());
+        context_tokens(raw.as_deref())
+    })
+}
 /// Then deliver with the concerns written in the message.
 pub const REVIEW_BLOCKS_PER_JOB: i64 = 2;
 /// Acceptance by execution likewise: a stated example can be unreliable (cluster numbers in another order,
@@ -50,7 +70,18 @@ pub const ACTOR_TURN_LIMIT_S: i64 = ACTOR_OUTPUT_TOKENS / 8 + 120;
 /// After the first turn the limit follows the speed this model actually shows here, so a fast
 /// model cannot spend 15 minutes in one runaway turn (2026-10-20, Heavy at 18-40 tokens/s).
 pub const ACTOR_TURN_FLOOR_S: i64 = 300;
+/// The job deadline was one fixed hour for every model. Medium at 8-9 tokens/s lost two of four bench tasks to
+/// it on 2026-10-26, one with a program the hidden verifier passes, where Heavy (33-55 tokens/s) needed 15-55
+/// minutes (session C). A model that writes below this speed in its first measured turns gets the deadline once
+/// stretched by DEADLINE_STRETCH; developer_runtime gives the chat turn room for it.
+pub const SLOW_ACTOR_TOKENS_PER_S: f64 = 15.0;
+pub const DEADLINE_STRETCH: f64 = 1.5;
 pub const TOOL_CONTEXT_BYTES: usize = 144 * 1024;
+
+/// `TOOL_CONTEXT_BYTES = 144 * 1024 * ACTOR_NUM_CTX // 65536`: the view grows with the context, 288 KiB at 131072.
+pub fn tool_context_bytes() -> usize {
+    TOOL_CONTEXT_BYTES * actor_num_ctx() as usize / 65536
+}
 pub const ELIDE_TARGET: f64 = 0.6;
 pub const KEEP_RECENT_EXCHANGES: usize = 6;
 pub const READ_LIMIT_BYTES: usize = 32 * 1024;
@@ -75,6 +106,16 @@ pub const ACCEPTANCE_NOTE: &str = include_str!("jobs_texts/tools_acceptance_note
 pub const REAL_INPUT_REQUIRED_NOTE: &str = include_str!("jobs_texts/tools_real_input_required_note.txt");
 pub const OUTPUT_CHANGED_NOTE: &str = include_str!("jobs_texts/tools_output_changed_note.txt");
 pub const REAL_INPUT_NOTE: &str = include_str!("jobs_texts/tools_real_input_note.txt");
+pub const VARIANTS_NOTE: &str = include_str!("jobs_texts/tools_variants_note.txt");
+pub const SUMMARY_MAX_CHARS: usize = 2000;
+/// rust_build's command (developer_workspace._commands): no -O, so build/app is an unoptimised build.
+pub const RUST_BUILD_NOTE: &str = include_str!("jobs_texts/tools_rust_build_note.txt");
+pub const PREVIOUS_NOTE: &str = include_str!("jobs_texts/tools_previous_note.txt");
+
+/// `_RUNS_APP.search(command)`: the command line runs build/app.
+pub fn runs_app(command: &str) -> bool {
+    pyre!(r"(^|[\s;|&(`])build/app\b").is_search(command)
+}
 
 /// `TOOLS`: the tool table the actor receives.
 pub fn tools() -> &'static Value {
@@ -90,13 +131,15 @@ pub fn no_shell_tools() -> &'static Value {
 }
 
 /// Exact argument contract per tool: (required, optional).
-pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 12] = [
+/// `delegate` (developer_subagent, off by default) is not ported: with it off the job never offers it.
+pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 13] = [
     ("list_files", &[], &[]),
     ("read_file", &["path"], &[]),
     ("write_file", &["path", "content"], &[]),
     ("apply_edit", &["path", "old", "new"], &[]),
-    ("run_check", &["profile"], &["path"]),
-    ("run_command", &["command"], &["stdin"]),
+    ("delete_file", &["path"], &[]),
+    ("run_check", &["profile"], &["path", "on"]),
+    ("run_command", &["command"], &["stdin", "on"]),
     ("try_input_variants", &["command", "input"], &["how"]),
     ("install_package", &["name"], &["ecosystem"]),
     ("observe_app", &[], &["seconds", "keys", "screen", "screen_after"]),
@@ -144,13 +187,13 @@ impl Default for ToolsConfig {
             max_calls_per_turn: MAX_CALLS_PER_TURN,
             actor_think: ACTOR_THINK,
             actor_output_tokens: ACTOR_OUTPUT_TOKENS,
-            actor_num_ctx: ACTOR_NUM_CTX,
+            actor_num_ctx: actor_num_ctx(),
             review_blocks_per_job: REVIEW_BLOCKS_PER_JOB,
             acceptance_blocks_per_job: ACCEPTANCE_BLOCKS_PER_JOB,
             actor_think_budget_bytes: ACTOR_THINK_BUDGET_BYTES,
             actor_turn_limit_s: ACTOR_TURN_LIMIT_S,
             actor_turn_floor_s: ACTOR_TURN_FLOOR_S,
-            tool_context_bytes: TOOL_CONTEXT_BYTES,
+            tool_context_bytes: tool_context_bytes(),
             elide_target: ELIDE_TARGET,
             keep_recent_exchanges: KEEP_RECENT_EXCHANGES,
             read_limit_bytes: READ_LIMIT_BYTES,
@@ -220,8 +263,76 @@ pub fn host_problem(reason: &Value) -> bool {
         || ["sandbox_unavailable", "sandbox_probe_failed", "project_prerequisite_missing"].contains(&reason.as_str())
 }
 
+/// `float(x)` for a number, a bool or a numeric str.
+pub fn py_float(v: &Value) -> JR<f64> {
+    if let Some(x) = py::num(v) {
+        return Ok(x);
+    }
+    if let Some(raw) = v.as_str() {
+        return crate::tool_loop::parse_float(raw)
+            .ok_or_else(|| crate::jobs_host::JobError::value(format!("could not convert string to float: {}", crate::developer_review_v2::pyv::repr_str(raw))));
+    }
+    Err(crate::jobs_host::JobError::raise(
+        "TypeError",
+        format!("float() argument must be a string or a real number, not '{}'", crate::developer_review_v2::pyv::type_name(v)),
+    ))
+}
+
+/// `round(x)` of an int or a float: an int, ties to even.
+pub fn py_round(v: &Value) -> JR<Value> {
+    match v {
+        Value::Bool(b) => Ok(json!(i64::from(*b))),
+        Value::Number(n) if n.is_i64() || n.is_u64() => Ok(v.clone()),
+        _ => match py::num(v) {
+            Some(x) if x.is_finite() => Ok(json!(x.round_ties_even() as i64)),
+            Some(x) if x.is_nan() => Err(crate::jobs_host::JobError::value("cannot convert float NaN to integer")),
+            Some(_) => Err(crate::jobs_host::JobError::raise("OverflowError", "cannot convert float infinity to integer")),
+            None => Err(crate::jobs_host::JobError::raise("TypeError", format!("type {} doesn't define __round__ method", crate::developer_review_v2::pyv::type_name(v)))),
+        },
+    }
+}
+
+/// `f'{x:g}'` for an int or a float: six significant digits, trailing zeros dropped.
+pub fn format_g(v: &Value) -> JR<String> {
+    let x = match v {
+        Value::Bool(b) => f64::from(u8::from(*b)),
+        _ => py::num(v).ok_or_else(|| {
+            crate::jobs_host::JobError::value(format!("Unknown format code 'g' for object of type '{}'", crate::developer_review_v2::pyv::type_name(v)))
+        })?,
+    };
+    Ok(g_format(x))
+}
+
+pub fn g_format(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf".into() } else { "-inf".into() };
+    }
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0".into() } else { "0".into() };
+    }
+    let sci = format!("{x:.5e}");
+    let (mantissa, exp) = sci.split_once('e').expect("exponent");
+    let exp: i32 = exp.parse().expect("exponent digits");
+    let strip = |t: &str| -> String {
+        if t.contains('.') {
+            t.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            t.to_string()
+        }
+    };
+    if (-4..6).contains(&exp) {
+        strip(&format!("{x:.*}", (5 - exp) as usize))
+    } else {
+        let sign = if exp < 0 { '-' } else { '+' };
+        format!("{}e{sign}{:02}", strip(mantissa), exp.abs())
+    }
+}
+
 /// `round(x, 1)`.
-fn round1(x: f64) -> f64 {
+pub fn round1(x: f64) -> f64 {
     format!("{x:.1}").parse().unwrap_or(x)
 }
 
@@ -246,12 +357,18 @@ pub fn frame_timeline(frames: &[Value], samples: usize) -> JR<Vec<Value>> {
             .map(|item| text::head(&py::str_of(get(item, "text")), 120).to_string())
             .take(12)
             .collect();
+        let dim = |v: &Value| py::num(v).is_some_and(|n| (4.0..=120.0).contains(&n));
+        let rects: Vec<&Value> = items
+            .iter()
+            .filter(|item| py::is_dict(item) && get(item, "rect").as_array().is_some_and(|r| r.len() == 4 && dim(&r[2]) && dim(&r[3])))
+            .collect();
         let mut swatches = Vec::new();
-        for item in &items {
-            let rect = if py::is_dict(item) { get(item, "rect") } else { &py::NONE };
-            let Some(r) = rect.as_array() else { continue };
-            let dim = |v: &Value| py::num(v).is_some_and(|n| (4.0..=120.0).contains(&n));
-            if r.len() == 4 && dim(&r[2]) && dim(&r[3]) {
+        for (index, item) in rects.iter().enumerate() {
+            let later: Vec<&Value> = rects[index + 1..].iter().map(|l| get(l, "rect")).collect();
+            if bordered(get(item, "rect"), &later)? {
+                continue; // a swatch's border: a smaller rectangle drawn over most of it (run 2, founder 2026-10-25)
+            }
+            {
                 let color = get(item, "color");
                 let color: Vec<Value> = if py::truthy(color) { py::list(color).to_vec() } else { vec![json!(0), json!(0), json!(0)] };
                 let channels: Vec<i64> = color
@@ -283,6 +400,31 @@ pub fn frame_timeline(frames: &[Value], samples: usize) -> JR<Vec<Value>> {
     Ok(rows)
 }
 
+/// True when a rectangle drawn later lies inside this one and covers most of it.
+fn bordered(rect: &Value, later: &[&Value]) -> JR<bool> {
+    let four = |r: &Value| -> JR<[f64; 4]> {
+        let items = py::list(r);
+        let mut out = [0.0; 4];
+        if items.len() != 4 {
+            let n = items.len();
+            let message = if n > 4 { "too many values to unpack (expected 4)".to_string() } else { format!("not enough values to unpack (expected 4, got {n})") };
+            return Err(crate::jobs_host::JobError::value(message));
+        }
+        for (slot, v) in out.iter_mut().zip(items) {
+            *slot = py::num(v).ok_or_else(|| crate::jobs_host::JobError::raise("TypeError", "unsupported operand type(s)"))?;
+        }
+        Ok(out)
+    };
+    let [x, y, w, h] = four(rect)?;
+    for other in later {
+        let [a, b, c, d] = four(other)?;
+        if x <= a && y <= b && a + c <= x + w && b + d <= y + h && c * d >= 0.5 * w * h && c * d < w * h {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// An argument as one line of inline code: a multi-line command once turned a comment into a
 /// heading.
 pub fn code(value: &Value, limit: usize) -> String {
@@ -303,6 +445,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
         "read_file" => format!("legge {}", code(&arg("path"), 80)),
         "write_file" => format!("scrive {}", code(&arg("path"), 80)),
         "apply_edit" => format!("modifica {}", code(&arg("path"), 80)),
+        "delete_file" => format!("elimina {}", code(&arg("path"), 80)),
         "run_check" => format!("controlla: {}", py::str_of(&arg("profile"))),
         "run_command" => format!("esegue: {}", code(&arg("command"), 80)),
         "try_input_variants" => format!("prova il programma su varianti di {}", code(&arg("input"), 80)),
@@ -433,4 +576,50 @@ pub fn elided_call(call: &Value) -> JR<Value> {
     let mut out = py::plain_dict(call).cloned().unwrap_or_default();
     out.insert("function".into(), Value::Object(function));
     Ok(Value::Object(out))
+}
+
+#[cfg(test)]
+mod environment_gap_tests {
+    use super::*;
+
+    #[test]
+    fn the_actor_context_accepts_only_powers_of_two_in_range() {
+        // test_environment_gaps.ContextSwitch: '', '131072', '100000', 'x'.
+        assert_eq!(context_tokens(None), 65536);
+        assert_eq!(context_tokens(Some("")), 65536);
+        assert_eq!(context_tokens(Some("131072")), 131072);
+        assert_eq!(context_tokens(Some(" 262_144\n")), 262144);
+        assert_eq!(context_tokens(Some("100000")), 65536);
+        assert_eq!(context_tokens(Some("x")), 65536);
+        assert_eq!(context_tokens(Some("16384")), 65536);
+        assert_eq!(context_tokens(Some("524288")), 65536);
+        assert_eq!(context_tokens(Some("+32768")), 32768);
+    }
+
+    #[test]
+    fn g_format_matches_python() {
+        for (x, want) in [(31.0, "31"), (8.5, "8.5"), (0.000012, "1.2e-05"), (1234567.0, "1.23457e+06"), (0.0001, "0.0001"),
+            (123456.0, "123456"), (100000.0, "100000"), (1e16, "1e+16"), (-2.5, "-2.5"), (0.0, "0")]
+        {
+            assert_eq!(g_format(x), want, "{x}");
+        }
+    }
+
+    #[test]
+    fn a_swatch_border_is_not_a_swatch() {
+        let frames = vec![json!({"t": 0.5, "items": [
+            {"rect": [10, 40, 24, 24], "color": [0.5, 0.5, 0.5]}, {"rect": [12, 42, 20, 20], "color": [1, 0, 0]},
+            {"rect": [50, 40, 24, 24], "color": [0.5, 0.5, 0.5]}, {"rect": [52, 42, 20, 20], "color": [0, 0, 1]}]})];
+        let rows = frame_timeline(&frames, 8).unwrap();
+        assert_eq!(rows[0]["swatches"], json!(2));
+        assert_eq!(rows[0]["sample_colors"], json!(["#0000ff", "#ff0000"]));
+    }
+
+    #[test]
+    fn runs_app_finds_build_app_as_a_word() {
+        assert!(runs_app("build/app a b"));
+        assert!(runs_app("cat x | build/app"));
+        assert!(!runs_app("ls build/apps"));
+        assert!(!runs_app("mybuild/app"));
+    }
 }

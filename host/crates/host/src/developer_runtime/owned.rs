@@ -89,6 +89,8 @@ impl<'e> Rt<'e> {
         let limit = json!(di::DEVELOPER_LIMIT_S);
         let requested = self.dict_get_default(&contract, "limit_s", limit.clone())?;
         let limit = py::py_min(&requested, &limit)?;
+        // Room for a slow model's stretched job deadline (developer_tools.DEADLINE_STRETCH); the job keeps its own.
+        let limit = pycompat::json::float(py::number(&limit)? * earendel_job::developer_tools::DEADLINE_STRETCH);
         self.set(turn, "deadline", py::py_add(&started, &limit)?)
     }
 

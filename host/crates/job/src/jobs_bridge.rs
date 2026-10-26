@@ -224,6 +224,12 @@ impl Workspace for PyWorkspace {
     fn rollback_file(&self, path: &Value) -> JR<()> {
         self.m("rollback_file", vec![path.clone()], Map::new()).map(|_| ())
     }
+    fn delete_file(&self, path: &Value) -> JR<Value> {
+        self.m("delete_file", vec![path.clone()], Map::new())
+    }
+    fn read_output(&self, path: &Value, limit: usize) -> JR<Value> {
+        self.m("read_output", vec![path.clone(), json!(limit)], Map::new())
+    }
     fn parts(&self, path: &Value) -> JR<()> {
         self.m("_parts", vec![path.clone()], Map::new()).map(|_| ())
     }
@@ -460,7 +466,7 @@ async fn native_chat(model: &Value, messages: Value, tools: Value, call: &ChatCa
         num_ctx: Value::Null,
         model_sampling: false,
         think_budget: None,
-        actor_num_ctx: json!(ollama::ACTOR_NUM_CTX),
+        actor_num_ctx: json!(crate::developer_tools::actor_num_ctx()),
         keep_alive: s(ollama::KEEP_ALIVE),
         stream_limit: crate::developer_tools::STREAM_LIMIT_BYTES,
         max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
@@ -1167,12 +1173,21 @@ impl JobObject {
                 let (result, final_) = job.call_tool(h, &py::str_of(arg(p, "name")), arg(p, "arguments"), int_of(arg(p, "turn"), 0)).await?;
                 py::tuple(vec![result.unwrap_or(Value::Null), final_.unwrap_or(Value::Null)])
             }
-            "observe_app" => job.observe_app(h, arg(p, "seconds"), arg(p, "keys"), arg(p, "screen"), arg(p, "screen_after")).await?,
+            "observe_app" => job.observe_app(h, arg(p, "seconds"), arg(p, "keys"), arg(p, "screen"), arg(p, "screen_after"), int_of(arg(p, "turn"), 0)).await?,
+            "delete_file" => job.delete_file(h, arg(p, "path"), int_of(arg(p, "turn"), 0))?,
+            "rebuild_if_stale" => {
+                let (note, failure) = job.rebuild_if_stale(h, int_of(arg(p, "turn"), 0)).await?;
+                py::tuple(vec![note.map(|n| s(&n)).unwrap_or(Value::Null), failure.unwrap_or(Value::Null)])
+            }
+            "_build_text" => job.build_text(h, arg(p, "path"))?.map(|t| s(&t)).unwrap_or(Value::Null),
             "run_argv" => {
                 let argv = py::list(arg(p, "argv")).to_vec();
                 job.run_argv(h, &argv, arg(p, "timeout").clone(), arg(p, "stdin").clone()).await?
             }
-            "run_command" => job.run_command(h, &py::str_of(arg(p, "command")), int_of(arg(p, "turn"), 0), arg(p, "stdin")).await?,
+            "run_command" => {
+                let rebuild = !py::has(&p["args"], "rebuild") || py::truthy(arg(p, "rebuild"));
+                job.run_command_with(h, &py::str_of(arg(p, "command")), int_of(arg(p, "turn"), 0), arg(p, "stdin"), rebuild).await?
+            }
             "try_input_variants" => {
                 job.try_input_variants(h, &py::str_of(arg(p, "command")), arg(p, "path"), &py::str_of(arg(p, "how")), int_of(arg(p, "turn"), 0)).await?
             }
@@ -1275,12 +1290,17 @@ fn module_function(function: &str, p: &Value) -> Option<JR<Value>> {
             ("REAL_INPUT_REQUIRED_NOTE", s(dt::REAL_INPUT_REQUIRED_NOTE)),
             ("OUTPUT_CHANGED_NOTE", s(dt::OUTPUT_CHANGED_NOTE)),
             ("REAL_INPUT_NOTE", s(dt::REAL_INPUT_NOTE)),
+            ("VARIANTS_NOTE", s(dt::VARIANTS_NOTE)),
+            ("RUST_BUILD_NOTE", s(dt::RUST_BUILD_NOTE)),
+            ("PREVIOUS_NOTE", s(dt::PREVIOUS_NOTE)),
+            ("SUMMARY_MAX_CHARS", json!(dt::SUMMARY_MAX_CHARS)),
+            ("ACTOR_NUM_CTX", json!(dt::actor_num_ctx())),
             ("TOOLS", dt::tools().clone()),
             ("NO_SHELL_TOOLS", dt::no_shell_tools().clone()),
             ("TOOL_ARGUMENTS", Value::Object(dt::TOOL_ARGUMENTS.iter().map(|(n, r, o)| (n.to_string(), json!([r, o]))).collect())),
             ("TOOL_PROFILES", json!(dt::TOOL_PROFILES)),
             ("ACTOR_TURN_LIMIT_S", json!(dt::ACTOR_TURN_LIMIT_S)),
-            ("TOOL_CONTEXT_BYTES", json!(dt::TOOL_CONTEXT_BYTES)),
+            ("TOOL_CONTEXT_BYTES", json!(dt::tool_context_bytes())),
             ("COMMAND_TOOLS", json!(dt::COMMAND_TOOLS)),
             ("CONTEXT_BYTES", json!(cfg.context_bytes)),
         ])),

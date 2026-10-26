@@ -174,6 +174,10 @@ pub trait Workspace {
     fn read_file(&self, path: &Value) -> JR<Value>;
     fn write_file(&self, path: &Value, text: &Value) -> JR<()>;
     fn rollback_file(&self, path: &Value) -> JR<()>;
+    /// `workspace.delete_file(path)`: the workspace's reply (`{'path', 'deleted': True}`).
+    fn delete_file(&self, path: &Value) -> JR<Value>;
+    /// `workspace.read_output(path, limit)`: a text file a run wrote under build/.
+    fn read_output(&self, path: &Value, limit: usize) -> JR<Value>;
     /// `workspace._parts(path)`.
     fn parts(&self, path: &Value) -> JR<()>;
     /// `with workspace._lock:` enter / exit, and `workspace._running`.

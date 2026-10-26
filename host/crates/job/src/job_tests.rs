@@ -72,6 +72,13 @@ impl Workspace for MemWs {
         self.files.lock().unwrap().remove(&py::str_of(path));
         Ok(())
     }
+    fn delete_file(&self, path: &Value) -> JR<Value> {
+        self.files.lock().unwrap().remove(&py::str_of(path));
+        Ok(json!({"path": path, "deleted": true}))
+    }
+    fn read_output(&self, _path: &Value, _limit: usize) -> JR<Value> {
+        not_here("read_output")
+    }
     fn parts(&self, path: &Value) -> JR<()> {
         JobsConfig::default().ws.parts(&py::str_of(path)).map(|_| ()).map_err(|e| JobError::raise("WorkspaceError", e))
     }

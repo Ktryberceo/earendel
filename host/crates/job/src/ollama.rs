@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+/// The default; `developer_tools::actor_num_ctx()` is what chat_turn uses.
 pub const ACTOR_NUM_CTX: i64 = 65536;
 pub const KEEP_ALIVE: &str = "30m";
 /// `urllib` sends its own version; the app ships CPython 3.12 (D6).
@@ -991,7 +992,7 @@ fn chat_turn_bridge(p: &Value, state: &Value) -> Result<Value, String> {
         num_ctx: p["num_ctx"].clone(),
         model_sampling: py::truthy(&p["model_sampling"]),
         think_budget,
-        actor_num_ctx: if state["ACTOR_NUM_CTX"].is_null() { json!(ACTOR_NUM_CTX) } else { state["ACTOR_NUM_CTX"].clone() },
+        actor_num_ctx: if state["ACTOR_NUM_CTX"].is_null() { json!(crate::developer_tools::actor_num_ctx()) } else { state["ACTOR_NUM_CTX"].clone() },
         keep_alive: if state["KEEP_ALIVE"].is_null() { json!(KEEP_ALIVE) } else { state["KEEP_ALIVE"].clone() },
         stream_limit: limit(state, "STREAM_LIMIT_BYTES", stream::STREAM_LIMIT_BYTES),
         max_plan_bytes: limit(state, "MAX_PLAN_BYTES", MAX_PLAN_BYTES),
@@ -1094,7 +1095,7 @@ mod tests {
             num_ctx: Value::Null,
             model_sampling: false,
             think_budget: None,
-            actor_num_ctx: json!(ACTOR_NUM_CTX),
+            actor_num_ctx: json!(crate::developer_tools::actor_num_ctx()),
             keep_alive: json!(KEEP_ALIVE),
             stream_limit: stream::STREAM_LIMIT_BYTES,
             max_plan_bytes: MAX_PLAN_BYTES,

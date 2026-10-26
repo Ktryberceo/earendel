@@ -107,13 +107,43 @@ pub const INTERPRETERS: [&str; 3] = ["python3", "python", "node"];
 pub fn program_argv(spec: &Value, args: &Value) -> Result<Vec<Value>, PyFail> {
     let mut command: Vec<Value> = pyv::iter(pyv::idx(spec, "command")?)?;
     // Anything but an interpreter is the compiled program: "app", "./app", or the brief's "cargo run --"
-    // (there is no Cargo here; Claude inside Earendel, runs 1 and 1b).
+    // (there is no Cargo here; Claude inside Earendel, runs 1 and 1b). Only the program name and a
+    // build tool's own words go: a fixed flag or subcommand after them stays (Rust session, 4cfa1a86).
     if !command.is_empty() && !INTERPRETERS.iter().any(|name| command[0] == *name) {
+        let words = program_words(&command)?;
         command = vec![json!("{program}")];
+        command.extend(words);
     }
     let mut command: Vec<Value> = command.into_iter().map(|part| if part == "{program}" { json!("build/app") } else { part }).collect();
     command.extend(pyv::iter(args)?);
     Ok(command)
+}
+
+/// The words of a usage line after the program itself: `cargo run [flags] [--] X`, `npm run NAME -- X`,
+/// `npm start -- X` and `go run PKG X` keep X; any other first word is the program's name.
+fn program_words(command: &[Value]) -> Result<Vec<Value>, PyFail> {
+    let head = &command[0];
+    let rest: Vec<Value> = command[1..].to_vec();
+    let tool = ["cargo", "npm", "yarn", "pnpm", "go"].iter().any(|name| head == *name);
+    if tool && rest.first().is_some_and(|w| w == "run" || w == "start") {
+        if let Some(at) = rest.iter().position(|w| w == "--") {
+            return Ok(rest[at + 1..].to_vec());
+        }
+        if head == "cargo" {
+            let mut kept = Vec::new();
+            for word in &rest[1..] {
+                if !pyv::str_method(word, "startswith")?.starts_with('-') {
+                    kept.push(word.clone());
+                }
+            }
+            return Ok(kept);
+        }
+        if head == "go" {
+            return Ok(rest.iter().skip(2).cloned().collect()); // go run <package> words...
+        }
+        return Ok(Vec::new()); // npm/yarn/pnpm run NAME: the script name is not an argument
+    }
+    Ok(rest)
 }
 
 /// An example whose command names a data file the project does not have ("kmeans.py input.csv 2") means that
@@ -233,15 +263,45 @@ pub async fn run_program(workspace: &dyn Workspace, spec: &Value, args: &Value, 
         stdin: Some(pyv::fstr(stdin).into_bytes()),
     };
     let args = Value::Array(args.into_iter().map(Value::String).collect());
-    let result = match program_argv(spec, &args) {
-        Ok(argv) => workspace.run_command(argv, options).await,
-        Err(error) => Err(error),
-    };
+    let argv = program_argv(spec, &args)?;
+    let result = workspace.run_command(argv.clone(), options).await;
     // finally: remove the example's data again.
     if !names.is_empty() && workspace.has("remove_output")? {
         workspace.remove_output(INPUT_DIR)?;
     }
-    result
+    let result = result?;
+    match result {
+        Value::Object(mut m) if pyobj::kind(&Value::Object(m.clone())).is_none() => {
+            m.insert("argv".into(), Value::Array(argv));
+            Ok(Value::Object(m))
+        }
+        other => Err(PyFail::raise("TypeError", format!("'{}' object is not a mapping", pyv::type_name(&other)))),
+    }
+}
+
+/// What the host really ran and what the program said on stderr (session C, Medium ml-kmeans 2026-10-26:
+/// "printed '' with exit code 2" alone led to path-guessing code; the cause was on stderr).
+fn evidence(result: &Value) -> Result<String, PyFail> {
+    let mut shown = String::new();
+    if truthy(pyv::get_or_null(result, "argv")?) {
+        let mut parts = Vec::new();
+        for (i, a) in pyv::iter(pyv::idx(result, "argv")?)?.iter().enumerate() {
+            parts.push(
+                a.as_str()
+                    .ok_or_else(|| PyFail::raise("TypeError", format!("sequence item {i}: expected str instance, {} found", pyv::type_name(a))))?
+                    .to_string(),
+            );
+        }
+        shown = format!("; the host ran `{}`", parts.join(" "));
+    }
+    let stderr = normalize(&pyv::get(result, "stderr")?.cloned().unwrap_or_else(|| json!("")));
+    if !stderr.is_empty() {
+        shown += &format!("; stderr ends: {}", pyv::repr_str(text::tail(&stderr, 400)));
+    }
+    if truthy(pyv::get_or_null(result, "timed_out")?) {
+        shown += "; it timed out";
+    }
+    Ok(shown)
 }
 
 fn shown(args: &Value, stdin: &Value) -> Result<String, PyFail> {
@@ -333,7 +393,7 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
                 pyv::fstr(pyv::get_or_null(&result, "exit_code")?),
                 pyv::repr_str(&cut(pyv::idx(example, "stdout")?, 200)),
                 pyv::fstr(pyv::idx(example, "exit_code")?)
-            )));
+            ) + &evidence(&result)?));
         }
     }
     if text::strip(pyv::str_method(pyv::idx(spec, "oracle")?, "strip")?).is_empty() {
@@ -395,7 +455,7 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
                 pyv::fstr(pyv::get_or_null(&result, "exit_code")?),
                 pyv::repr_str(&cut(pyv::idx(&case, "stdout")?, 200)),
                 pyv::fstr(pyv::idx(&case, "exit_code")?)
-            )));
+            ) + &evidence(&result)?));
             if found.len() >= 3 {
                 break;
             }
@@ -559,6 +619,25 @@ mod tests {
     }
 
     #[test]
+    fn program_argv_keeps_the_fixed_words_of_a_usage_line() {
+        let argv = |command: Value| program_argv(&json!({"command": command}), &json!(["in.csv"])).unwrap();
+        assert_eq!(argv(json!(["cargo", "run", "--release", "--", "count"])), json!(["build/app", "count", "in.csv"]).as_array().unwrap().clone());
+        assert_eq!(argv(json!(["cargo", "run", "--release", "count"])), json!(["build/app", "count", "in.csv"]).as_array().unwrap().clone());
+        assert_eq!(argv(json!(["npm", "run", "dev"])), json!(["build/app", "in.csv"]).as_array().unwrap().clone());
+        assert_eq!(argv(json!(["go", "run", ".", "a"])), json!(["build/app", "a", "in.csv"]).as_array().unwrap().clone());
+        assert_eq!(argv(json!(["./app", "--fast"])), json!(["build/app", "--fast", "in.csv"]).as_array().unwrap().clone());
+        assert_eq!(argv(json!(["python3", "m.py"])), json!(["python3", "m.py", "in.csv"]).as_array().unwrap().clone());
+    }
+
+    #[test]
+    fn a_failure_names_what_the_host_ran() {
+        let tail = "e".repeat(399) + "f";
+        let shown = evidence(&json!({"argv": ["build/app", "a b"], "stderr": format!("xx{tail}\n  \n"), "timed_out": true})).unwrap();
+        assert_eq!(shown, format!("; the host ran `build/app a b`; stderr ends: '{tail}'; it timed out"));
+        assert_eq!(evidence(&json!({"stderr": ""})).unwrap(), "");
+    }
+
+    #[test]
     fn shown_quotes_input_like_python_repr() {
         assert_eq!(shown(&json!(["encode"]), &json!("00")).unwrap(), "`encode` with input '00'");
         assert_eq!(shown(&json!([]), &json!("")).unwrap(), "`(no arguments)`");
@@ -570,9 +649,8 @@ mod tests {
         assert!(validate_spec(&json!({"applicable": true, "command": ["{program}"]})).unwrap().is_object());
         assert!(validate_spec(&json!({"applicable": true, "command": ["", "x"]})).unwrap().is_null());
         assert!(validate_spec(&json!({"applicable": false, "command": ["x"]})).unwrap().is_null());
-        // Since main 4cfa1a86 any first word that is not an interpreter becomes the lone program, so the
-        // fixed "x" after {program} is dropped, as in Python.
-        assert_eq!(program_argv(&json!({"command": ["{program}", "x"]}), &json!(["a"])).unwrap(), vec![json!("build/app"), json!("a")]);
+        // Since main 1f76b12b the fixed words after the program stay (4cfa1a86 had dropped them).
+        assert_eq!(program_argv(&json!({"command": ["{program}", "x"]}), &json!(["a"])).unwrap(), vec![json!("build/app"), json!("x"), json!("a")]);
     }
 
     #[test]

@@ -454,6 +454,12 @@ impl Workspace for RustWs {
     fn rollback_file(&self, path: &Value) -> JR<()> {
         self.with(|ws| ws.rollback_file(&path_arg(path)))
     }
+    fn delete_file(&self, path: &Value) -> JR<Value> {
+        self.with(|ws| ws.delete_file(&path_arg(path))).map(tags_to_py)
+    }
+    fn read_output(&self, path: &Value, limit: usize) -> JR<Value> {
+        self.with(|ws| ws.read_output(&path_arg(path), limit)).map(Value::String)
+    }
     fn parts(&self, path: &Value) -> JR<()> {
         earendel_sandbox::paths::parts(&path_arg(path), false).map(|_| ()).map_err(|e| JobError::raise("WorkspaceError", e.code()))
     }
@@ -615,6 +621,12 @@ impl Workspace for Traced<'_> {
     }
     fn rollback_file(&self, path: &Value) -> JR<()> {
         self.rec("rollback_file", path.clone(), unit(self.inner.rollback_file(path))).map(|_| ())
+    }
+    fn delete_file(&self, path: &Value) -> JR<Value> {
+        self.rec("delete_file", path.clone(), self.inner.delete_file(path))
+    }
+    fn read_output(&self, path: &Value, limit: usize) -> JR<Value> {
+        self.rec("read_output", path.clone(), self.inner.read_output(path, limit))
     }
     fn parts(&self, path: &Value) -> JR<()> {
         self.inner.parts(path)
@@ -851,7 +863,7 @@ impl Callable for ChatFn<'_> {
                 num_ctx: kwargs.get("num_ctx").cloned().unwrap_or(Value::Null),
                 model_sampling: kwargs.get("model_sampling").map(py::truthy).unwrap_or(false),
                 think_budget,
-                actor_num_ctx: json!(crate::ollama::ACTOR_NUM_CTX),
+                actor_num_ctx: json!(crate::developer_tools::actor_num_ctx()),
                 keep_alive: s(crate::ollama::KEEP_ALIVE),
                 stream_limit: crate::developer_tools::STREAM_LIMIT_BYTES,
                 max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
