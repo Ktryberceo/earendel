@@ -152,17 +152,23 @@ def desktop_copy(turn, workspace, desktop=None):
 _LEARNING = set()  # background learning tasks, kept referenced until they finish
 
 
-def learn_after_job(job, result, history, turn, body, job_id):
-    """M1.24: a native tool-loop job records its skill reads and verdict, and a job the host verified may leave
-    a skill candidate (developer_skill_learning). Runs in the background and never touches the turn."""
+def learn_after_job(job, result, history, turn, body, job_id, loop=None):
+    """M1.24: a native tool-loop job records its skill reads and verdict and, when the host verified it, is
+    queued; drafting then waits for the person to be idle (developer_skill_learning.drain under ADMISSION,
+    the developer job's own lease), never loads a model and yields to any new request."""
     if result.get('reason') == 'needs_clarification' or not hasattr(job, 'brief'):
         return
     import developer_skill_learning
     contract = turn.get('developer_contract') or {}
     model = getattr(job, 'review_v2_model', None) or body.get('model')
-    task = asyncio.create_task(developer_skill_learning.after_job(
-        job_id, dict(result), list(history), contract.get('request', ''), contract.get('runtime', ''), model,
-        brief=getattr(job, 'brief', None)))
+    developer_skill_learning.after_job(job_id, dict(result), list(history), contract.get('request', ''),
+                                       contract.get('runtime', ''), model, brief=getattr(job, 'brief', None))
+    if loop is None or any(not task.done() for task in _LEARNING):
+        return
+
+    def idle():
+        return not ADMISSION.locked() and not any(loop.turn_busy(t) for t in getattr(loop, 'ACTIVE', {}).values())
+    task = asyncio.create_task(developer_skill_learning.drain(idle, lease=ADMISSION))
     _LEARNING.add(task)
     task.add_done_callback(_LEARNING.discard)
 
@@ -736,7 +742,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
             raise asyncio.CancelledError()
         history = result.pop('history', [])
         private_write(record.with_name(record.stem + '-evidence.json'), {'identity': identity, 'history': history})
-        learn_after_job(job, result, history, turn, body, record.stem)
+        learn_after_job(job, result, history, turn, body, record.stem, loop)
         if result.get('reason') == 'needs_clarification' and result.get('brief'):
             # Spec first (M1.8): an open question changes the result, so ask before any code.
             # The receipt keeps the original request: the answer continues from it.

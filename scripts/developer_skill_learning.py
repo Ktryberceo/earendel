@@ -8,8 +8,9 @@ by execution. Bench runs never reach this module (only developer_runtime calls i
 the human test gate: a skill learned there would carry sealed requests into Arc's prompt.
 
 Flow, all under the support folder's learned-skills/ (never the repository):
-1. after_job: one structured call on the review model drafts at most one skill from a digest of
-   the job (steps, failures it fixed, skills it read), with Hermes's rules for a good skill;
+1. after_job records the job's skill reads and verdict and queues a verified job; drain later makes one
+   structured call on the resident review model, when the person has nothing active, to draft at most one
+   skill from a digest of the job (steps, failures it fixed, skills it read), with Hermes's rules;
 2. validate: the host refuses drafts it can prove wrong (size, paths, the person's own content, text
    of a bench task, a patch of a skill the job did not read);
 3. the draft lands in candidates/; promote() moves it to promoted/, where Arc's skill index reads it,
@@ -277,7 +278,8 @@ def validate(draft, request, read, hand_written, bench=None):
     if _OVERRIDE.search(text):
         return None, 'instruction_override'
     drafted = _shingles(text)
-    if drafted & _shingles(request):
+    # request: its text, or the hashes of its 6-word runs that a queued job keeps instead of the text.
+    if _hashed(drafted) & (set(request) if isinstance(request, (set, list, tuple)) else _hashed(_shingles(request))):
         return None, 'request_content'
     known = bench_shingles() if bench is None else set().union(set(), *(_hashed(_shingles(task)) for task in bench))
     if _hashed(drafted) & known:
@@ -287,12 +289,27 @@ def validate(draft, request, read, hand_written, bench=None):
 
 
 # After a job --------------------------------------------------------------
+# The person always comes first (main session, 2026-10-26, on the Rust session's finding): after a job the
+# host only records usage and queues the verified job; the writer runs later, under the same lease as a
+# developer job, only while the person has nothing active, only on a model that is already resident, and is
+# cancelled the moment the person starts anything (developer_runtime.yield_learning). A cancelled or
+# postponed job stays queued and is retried; after MAX_ATTEMPTS it moves to abandoned/, never deleted.
+MAX_ATTEMPTS = 3
+IDLE_WAIT_S, IDLE_POLL_S = 1800, 10
 
-async def after_job(job_id, result, history, request, runtime, model, brief=None, generate=None, hand_written=None):
-    """After a native job: record its skill reads and verdict, then draft, validate and store at most one
-    candidate when the host verified it. Returns what happened (also appended to learned-skills/log.jsonl);
-    never raises into the delivery."""
-    record = {'date': _today(), 'model': model, 'outcome': 'skipped'}
+
+def _log(record):
+    try:
+        with open(_folder('.') / 'log.jsonl', 'a', encoding='utf-8') as log:
+            log.write(json.dumps(record, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+
+
+def after_job(job_id, result, history, request, runtime, model, brief=None):
+    """Right after a native job: record its skill reads and verdict; queue it when the host verified it.
+    No model call here. Returns what happened (also in learned-skills/log.jsonl); never raises."""
+    record = {'date': _today(), 'job': str(job_id), 'model': model, 'outcome': 'skipped'}
     try:
         if not enabled():
             record['reason'] = 'disabled'
@@ -301,38 +318,107 @@ async def after_job(job_id, result, history, request, runtime, model, brief=None
             record_usage(job_id, history, False)
         else:
             record_usage(job_id, history, True)
-            import developer_skills
-            index = developer_skills.index()
-            hand_written = set(hand_written if hand_written is not None else developer_skills.hand_written())
-            read = {name: path.read_text(encoding='utf-8') for name, path in promoted().items()
-                    if name in skills_read(history)}
-            if generate is None:
-                from developer_tools import chat_turn
-
-                async def generate(messages):
-                    reply, _ = await chat_turn(model, messages, [], WRITER_LIMIT_S, format_schema=WRITER_SCHEMA,
-                                               num_predict=WRITER_TOKENS)
-                    return json.loads(reply.get('content') or '')
-            draft = await generate(writer_messages(digest(history, brief, runtime), read, index))
-            skill, reason = validate(draft, request, read, hand_written)
-            record.update(outcome='candidate' if skill else 'refused', reason=reason,
-                          **({'name': skill['name'], 'action': skill['action']} if skill else {}))
-            if skill:
-                _write(_folder('candidates') / f'{skill["name"]}.md', skill_text(skill['description'], skill['body']))
-                _write(_folder('candidates') / f'{skill["name"]}.json', json.dumps(
-                    {'created': _today(), 'action': skill['action'], 'why': skill['why'], 'model': model,
-                     'skills_read': skills_read(history), 'status': 'candidate'}, indent=1))
-    except asyncio.CancelledError:
-        # A new request arrived (developer_runtime.yield_learning): the GPU is theirs; this draft is skipped.
-        record.update(outcome='yielded', reason='new_request')
+            name = re.sub(r'[^A-Za-z0-9._-]', '_', str(job_id))[:80] or 'job'
+            _write(_folder('pending') / f'{name}.json', json.dumps({
+                'job': str(job_id), 'created': _today(), 'model': model, 'runtime': runtime, 'attempts': 0,
+                'digest': digest(history, brief, runtime), 'skills_read': skills_read(history),
+                # the request itself is not kept: only what validation needs to refuse its content
+                'request_hashes': sorted(_hashed(_shingles(request)))}, indent=1))
+            record['outcome'] = 'queued'
     except Exception as error:  # noqa: BLE001 - learning never breaks a delivered job
         record.update(outcome='error', reason=type(error).__name__ + ': ' + str(error)[:200])
-    try:
-        with open(_folder('.') / 'log.jsonl', 'a', encoding='utf-8') as log:
-            log.write(json.dumps(record, ensure_ascii=False) + '\n')
-    except OSError:
-        pass
+    _log(record)
     return record
+
+
+def resident(model, port=11434):
+    """Whether Ollama already holds the model in memory (/api/ps): the writer never loads one."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/ps', timeout=5) as response:
+            loaded = json.load(response).get('models') or []
+    except (OSError, ValueError):
+        return False
+    return any(isinstance(row, dict) and model in (row.get('name'), row.get('model')) for row in loaded)
+
+
+async def _write_one(item, generate, hand_written=None):
+    import developer_skills
+    index = developer_skills.index()
+    hand_written = set(hand_written if hand_written is not None else developer_skills.hand_written())
+    read = {name: path.read_text(encoding='utf-8') for name, path in promoted().items() if name in item['skills_read']}
+    draft = await generate(writer_messages(item['digest'], read, index))
+    return validate(draft, set(item['request_hashes']), read, hand_written)
+
+
+async def drain(is_idle, lease=None, generate=None, is_resident=None, wait_s=IDLE_WAIT_S, poll_s=IDLE_POLL_S,
+                hand_written=None):
+    """Draft skills for queued verified jobs, oldest first, one writer call at a time. Returns the records."""
+    records = []
+    folder = base() / 'pending'
+    for path in sorted(folder.glob('*.json'), key=lambda p: p.stat().st_mtime) if folder.is_dir() else []:
+        try:
+            item = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        model = item.get('model')
+        record = {'date': _today(), 'job': item.get('job'), 'model': model}
+        waited = 0.0
+        while not is_idle():
+            if waited >= wait_s:
+                record.update(outcome='postponed', reason='person_active')
+                _log(record)
+                return records + [record]
+            await asyncio.sleep(poll_s)
+            waited += poll_s
+        if not (is_resident or resident)(model):
+            record.update(outcome='postponed', reason='model_not_resident')
+            _log(record)
+            return records + [record]
+        if generate is None:
+            from developer_tools import chat_turn
+
+            async def generate(messages):
+                reply, _ = await chat_turn(model, messages, [], WRITER_LIMIT_S, format_schema=WRITER_SCHEMA,
+                                           num_predict=WRITER_TOKENS)
+                return json.loads(reply.get('content') or '')
+        item['attempts'] = item.get('attempts', 0) + 1
+        _write(path, json.dumps(item, indent=1))
+        try:
+            if lease is not None:
+                async with lease:
+                    skill, reason = await _write_one(item, generate, hand_written)
+            else:
+                skill, reason = await _write_one(item, generate, hand_written)
+        except asyncio.CancelledError:
+            record.update(outcome='yielded', reason='person_started', attempts=item['attempts'])
+            _abandon_if_spent(path, item)
+            _log(record)
+            records.append(record)
+            return records  # the person's request runs now; this job is retried after it
+        except Exception as error:  # noqa: BLE001 - one bad draft never stops learning
+            record.update(outcome='error', reason=type(error).__name__ + ': ' + str(error)[:200])
+            _abandon_if_spent(path, item)
+            _log(record)
+            records.append(record)
+            continue
+        record.update(outcome='candidate' if skill else 'refused', reason=reason,
+                      **({'name': skill['name'], 'action': skill['action']} if skill else {}))
+        if skill:
+            _write(_folder('candidates') / f'{skill["name"]}.md', skill_text(skill['description'], skill['body']))
+            _write(_folder('candidates') / f'{skill["name"]}.json', json.dumps(
+                {'created': _today(), 'action': skill['action'], 'why': skill['why'], 'model': model,
+                 'job': item.get('job'), 'skills_read': item['skills_read'], 'status': 'candidate'}, indent=1))
+        target = _folder('done')
+        shutil.move(str(path), str(target / path.name))  # kept, with its outcome in the log
+        _log(record)
+        records.append(record)
+    return records
+
+
+def _abandon_if_spent(path, item):
+    if item.get('attempts', 0) >= MAX_ATTEMPTS and path.is_file():
+        shutil.move(str(path), str(_folder('abandoned') / path.name))
 
 
 def usage_file():

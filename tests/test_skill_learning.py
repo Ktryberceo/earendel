@@ -37,15 +37,17 @@ class Base(unittest.IsolatedAsyncioTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    async def learn(self, draft=DRAFT, result=None, history=VERIFIED, request=REQUEST):
+    async def learn(self, draft=DRAFT, result=None, history=VERIFIED, request=REQUEST, job='job-1'):
         calls = []
 
         async def generate(messages):
             calls.append(messages)
             return draft
-        record = await learning.after_job('job-1', result or {'ok': True}, history, request, 'rust', 'heavy',
-                                          generate=generate)
-        return record, calls
+        queued = learning.after_job(job, result or {'ok': True}, history, request, 'rust', 'heavy')
+        if queued['outcome'] != 'queued':
+            return queued, calls
+        records = await learning.drain(lambda: True, generate=generate, is_resident=lambda model: True)
+        return records[-1], calls
 
 
 class OnlyVerifiedJobsTeach(Base):
@@ -57,6 +59,8 @@ class OnlyVerifiedJobsTeach(Base):
         self.assertIn('<job_digest>', calls[0][1]['content'])
         self.assertIn('run_check FAILED(compiler_errors)', calls[0][1]['content'])
         self.assertNotIn(REQUEST, calls[0][1]['content'])  # the job's content never reaches the writer
+        kept = (self.base / 'done' / 'job-1.json').read_text()
+        self.assertNotIn('vendite', kept)  # the queued job keeps hashes of the request, not its text
         self.assertEqual(json.loads((self.base / 'log.jsonl').read_text().splitlines()[-1])['outcome'], 'candidate')
         self.assertNotIn('strict-format-reports', dict(developer_skills.index()))  # a candidate is not read
 
@@ -80,8 +84,10 @@ class OnlyVerifiedJobsTeach(Base):
     async def test_a_failing_writer_never_breaks_the_delivery(self):
         async def broken(messages):
             raise TimeoutError('local_model_timeout')
-        record = await learning.after_job('job-2', {'ok': True}, VERIFIED, REQUEST, 'rust', 'heavy', generate=broken)
-        self.assertEqual(record['outcome'], 'error')
+        self.assertEqual(learning.after_job('job-2', {'ok': True}, VERIFIED, REQUEST, 'rust', 'heavy')['outcome'], 'queued')
+        records = await learning.drain(lambda: True, generate=broken, is_resident=lambda model: True)
+        self.assertEqual(records[-1]['outcome'], 'error')
+        self.assertTrue((self.base / 'pending' / 'job-2.json').is_file())  # retried later
 
 
 class HostValidation(Base):
@@ -156,7 +162,7 @@ class PromotionAndUsage(Base):
         learning.promote('strict-format-reports', 1, 1, 2)
         reading = [{'step': 1, 'phase': 'skill_read', 'name': 'strict-format-reports'}]
         for index in range(5):
-            await learning.after_job(f'failed-{index}', {'ok': False}, reading, REQUEST, 'rust', 'heavy')
+            learning.after_job(f'failed-{index}', {'ok': False}, reading, REQUEST, 'rust', 'heavy')
         table = learning.usage_report()
         self.assertEqual((table['strict-format-reports']['reads'], table['strict-format-reports']['failed']), (5, 0 + 5))
         self.assertEqual(learning.curate(), ['strict-format-reports'])
@@ -169,31 +175,78 @@ class PromotionAndUsage(Base):
         self.assertEqual(learning.curate(), [])
 
 
-class OneModelJobAtATime(Base):
-    # Rust session, 2026-10-26: the writer runs after the job in the background; a new request must not
-    # meet it on the GPU (AGENTS.md: one model job at a time). Any new turn cancels it; the draft is skipped.
-    async def test_a_new_turn_cancels_the_writer_and_the_skip_is_logged(self):
+class PersonFirst(Base):
+    """Main session decision, 2026-10-26 (Rust session's finding): the writer takes the job lease, runs only
+    while the person has nothing active, never loads a model, yields at once, and retries the same job."""
+
+    def queue(self, job='job-3'):
+        self.assertEqual(learning.after_job(job, {'ok': True}, VERIFIED, REQUEST, 'rust', 'heavy')['outcome'], 'queued')
+
+    async def test_the_writer_waits_while_the_person_is_active(self):
+        self.queue()
+        busy, calls = {'value': True}, []
+
+        async def generate(messages):
+            calls.append(messages)
+            return DRAFT
+        records = await learning.drain(lambda: not busy['value'], generate=generate, is_resident=lambda m: True,
+                                       wait_s=0.03, poll_s=0.01)
+        self.assertEqual((records[-1]['outcome'], records[-1]['reason'], calls), ('postponed', 'person_active', []))
+        busy['value'] = False
+        records = await learning.drain(lambda: not busy['value'], generate=generate, is_resident=lambda m: True)
+        self.assertEqual(records[-1]['outcome'], 'candidate')
+
+    async def test_the_writer_holds_the_job_lease_and_never_loads_a_model(self):
+        self.queue()
+        lease, held = asyncio.Lock(), []
+
+        async def generate(messages):
+            held.append(lease.locked())
+            return DRAFT
+        records = await learning.drain(lambda: True, lease=lease, generate=generate, is_resident=lambda m: False)
+        self.assertEqual((records[-1]['reason'], held), ('model_not_resident', []))
+        records = await learning.drain(lambda: True, lease=lease, generate=generate, is_resident=lambda m: True)
+        self.assertEqual((records[-1]['outcome'], held), ('candidate', [True]))
+
+    async def test_a_new_request_cancels_the_writer_and_the_job_is_retried(self):
         import developer_runtime
+        self.queue()
         started = asyncio.Event()
 
         async def slow(messages):
             started.set()
             await asyncio.sleep(30)
             return DRAFT
-        task = asyncio.create_task(learning.after_job('job-3', {'ok': True}, VERIFIED, REQUEST, 'rust', 'heavy',
-                                                      generate=slow))
+        task = asyncio.create_task(learning.drain(lambda: True, generate=slow, is_resident=lambda m: True))
         developer_runtime._LEARNING.add(task)
         await started.wait()
         self.assertEqual(developer_runtime.yield_learning(), 1)
-        record = await task
-        self.assertEqual(record['outcome'], 'yielded')
+        records = await task
+        self.assertEqual(records[-1]['outcome'], 'yielded')
         self.assertFalse((self.base / 'candidates').exists())
-        self.assertEqual(json.loads((self.base / 'log.jsonl').read_text().splitlines()[-1])['outcome'], 'yielded')
+        self.assertTrue((self.base / 'pending' / 'job-3.json').is_file())
+
+        async def quick(messages):
+            return DRAFT
+        records = await learning.drain(lambda: True, generate=quick, is_resident=lambda m: True)
+        self.assertEqual(records[-1]['outcome'], 'candidate')  # the same verified job, retried
+
+    async def test_a_job_that_keeps_yielding_is_set_aside_not_deleted(self):
+        self.queue()
+
+        async def cancelled(messages):
+            raise asyncio.CancelledError()
+        for _ in range(learning.MAX_ATTEMPTS):
+            await learning.drain(lambda: True, generate=cancelled, is_resident=lambda m: True)
+        self.assertTrue((self.base / 'abandoned' / 'job-3.json').is_file())
+        self.assertFalse((self.base / 'pending' / 'job-3.json').exists())
 
     def test_every_request_and_job_start_yields_first(self):
         loop_source = (ROOT / 'scripts' / 'task_loop.py').read_text()
         handler = loop_source[loop_source.index('async def handle_completion'):][:600]
         self.assertIn('developer_runtime.yield_learning()', handler)
+        runtime = (ROOT / 'scripts' / 'developer_runtime.py').read_text()
+        self.assertIn('drain(idle, lease=ADMISSION)', runtime)
 
 
 class Hooks(unittest.TestCase):
