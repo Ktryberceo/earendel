@@ -334,7 +334,8 @@ pub fn sanitize(brief: &Value, request: &Value, _runtime: &Value) -> Result<(Val
         }
         changed.push(question);
     }
-    if pyv::get(&brief, "open_questions")?.is_some() {
+    // The questions are changed in place: a list keeps its items, anything else stays as it was.
+    if brief.get("open_questions").is_some_and(Value::is_array) {
         brief["open_questions"] = Value::Array(changed);
     }
     Ok((brief, dropped))
@@ -779,6 +780,9 @@ mod tests {
         assert_eq!(clean["constraints"], json!([]));
         let whys: Vec<&str> = dropped.iter().map(|row| row["why"].as_str().unwrap()).collect();
         assert_eq!(whys, ["literal_repaired", "unavailable_tool", "cut_at_limit"]);
+        // open_questions that is not a list stays as it was (Python changes the questions in place).
+        let odd = json!({"goal": "G", "requirements": ["R"], "open_questions": {}});
+        assert_eq!(sanitize(&odd, &json!("x"), &json!("rust")).unwrap().0["open_questions"], json!({}));
     }
 
     #[test]
