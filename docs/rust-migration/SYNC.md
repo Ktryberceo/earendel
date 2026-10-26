@@ -185,3 +185,12 @@ The merge was clean. It brought in:
 Known mismatch: if a reply payload ever held a lone surrogate (for example, progress echoing a
 request that contains one), Rust answers -32603 where Python answers normally. Not reached by any
 test input.
+
+## 2026-10-26 · merges `0f09e3cb` (main `02e71d1e`), `1ca06a98` (main `613fd807`), `a219b2de` (main `92047a67`)
+
+- `02e71d1e` (F): error results list only the offered tools. Rust already matched; job replay over
+  seeds 0:300 shows 0 differences after the merge.
+- `613fd807` (A, environment gaps, about 1,200 lines) and `92047a67` (A: acceptance texts name the
+  argv and the stderr tail; brief limits 435 s and 247 s). Being mirrored by agents envjob (job crate)
+  and envws (sandbox, shell). The sandbox API for the job (`delete_file`, `read_output`,
+  `probe_lines`) is in `2c5d4729`.
