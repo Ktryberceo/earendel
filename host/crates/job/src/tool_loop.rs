@@ -1847,6 +1847,7 @@ impl Job {
                         // Kept so a refusal can be replayed (session C: Medium ml-kmeans, 2026-10-26).
                         ("command", command),
                         ("example_args", Value::Array(example_args)),
+                        ("spec_examples", spec_examples(&value)?),
                     ]));
                 }
                 Err(error) if error.is("ValueError") || error.is("OSError") => {
@@ -1879,17 +1880,24 @@ impl Job {
             });
         }
         let unvalidated = if py::has(&report, "unvalidated") { report["unvalidated"].clone() } else { json!([]) };
-        self.history_push(dict(vec![
+        let mut row = vec![
             ("step", json!(turn)),
             ("phase", s("acceptance")),
             ("ok", json!(failures.is_empty())),
             ("ran", report["ran"].clone()),
             ("oracle", report["oracle"].clone()),
+        ];
+        // Why an oracle was rejected, when it was (S2 analysis: 9 rejections, no reason kept).
+        if py::truthy(get(&report, "oracle_reason")) {
+            row.push(("oracle_reason", report["oracle_reason"].clone()));
+        }
+        row.extend([
             ("example_failures", report["examples"].clone()),
             ("disagreements", report["disagreements"].clone()),
             ("waived", json!(waived)),
             ("unvalidated_disagreements", unvalidated),
-        ]));
+        ]);
+        self.history_push(dict(row));
         if !failures.is_empty() {
             let blocks = self.tl(|t| {
                 t.acceptance_blocks += 1;
@@ -2723,6 +2731,31 @@ impl Job {
 }
 
 /// The view: opening, the drop note, and every kept exchange (elided where marked).
+/// The spec's examples as the acceptance_spec history row keeps them, so a refusal can be replayed
+/// (S2 analysis, 2026-10-27: without the expected outputs no refusal could be): args and exit_code as
+/// given, stdin and stdout as `str(...)[:500]`, dict examples only, at most ten.
+fn spec_examples(value: &Value) -> JR<Value> {
+    use crate::developer_review_v2::pyv;
+    let examples = get(value, "examples");
+    let mut kept = Vec::new();
+    if py::truthy(examples) {
+        for e in pyv::iter(examples).map_err(JobError::from)? {
+            if !py::is_dict(&e) {
+                continue;
+            }
+            let mut row = Map::new();
+            for key in ["args", "stdin", "stdout", "exit_code"] {
+                let field = pyv::get_or_null(&e, key).map_err(JobError::from)?;
+                let field = if key == "stdin" || key == "stdout" { s(text::head(&pyv::fstr(field), 500)) } else { field.clone() };
+                row.insert(key.into(), field);
+            }
+            kept.push(Value::Object(row));
+        }
+    }
+    kept.truncate(10);
+    Ok(Value::Array(kept))
+}
+
 fn render_state(t: &ToolState) -> Vec<Value> {
     let mut view: Vec<Value> = t.opening.iter().take(2).cloned().collect();
     if t.dropped > 0 {
@@ -2786,5 +2819,30 @@ fn today() -> String {
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&now, &mut tm);
         format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+    }
+}
+
+#[cfg(test)]
+mod acceptance_history_tests {
+    use super::*;
+
+    /// tests/test_acceptance_evidence.py (main b55c24ad): the acceptance_spec row keeps the spec's examples,
+    /// stdin and stdout cut to 500 characters (str() of what is there), dicts only, at most ten.
+    #[test]
+    fn the_spec_row_keeps_the_examples_cut_to_500_characters() {
+        let long = "é".repeat(501);
+        let value = json!({"examples": [
+            {"args": ["build", "1"], "stdin": long, "stdout": "01 03", "exit_code": 0, "extra": 1},
+            "not a dict",
+            {"stdout": 5}
+        ]});
+        let kept = spec_examples(&value).unwrap();
+        assert_eq!(kept, json!([
+            {"args": ["build", "1"], "stdin": "é".repeat(500), "stdout": "01 03", "exit_code": 0},
+            {"args": null, "stdin": "None", "stdout": "5", "exit_code": null}
+        ]));
+        let many = json!({"examples": vec![json!({"args": []}); 12]});
+        assert_eq!(spec_examples(&many).unwrap().as_array().map(Vec::len), Some(10));
+        assert_eq!(spec_examples(&json!({"examples": null})).unwrap(), json!([]));
     }
 }

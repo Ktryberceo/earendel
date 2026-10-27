@@ -106,17 +106,56 @@ pub const INTERPRETERS: [&str; 3] = ["python3", "python", "node"];
 /// usage name such as "app" or "wordfreq" (2026-10-25: the spec copied it from the request's usage line).
 pub fn program_argv(spec: &Value, args: &Value) -> Result<Vec<Value>, PyFail> {
     let mut command: Vec<Value> = pyv::iter(pyv::idx(spec, "command")?)?;
+    let mut args: Vec<Value> = pyv::iter(args)?;
+    // Words of the examples: the spec model also writes example values into the command (S2 parity, both
+    // hosts: `build/app regione regione importo`, `build/app 3 3 --trace`), so they are never fixed words.
+    let mut example_words: Vec<String> = Vec::new();
+    let examples = pyv::get_or_null(spec, "examples")?;
+    if truthy(examples) {
+        for example in pyv::iter(examples)? {
+            let words = pyv::get_or_null(&example, "args")?;
+            if truthy(words) {
+                example_words.extend(pyv::iter(words)?.iter().map(pyv::fstr));
+            }
+        }
+    }
     // Anything but an interpreter is the compiled program: "app", "./app", or the brief's "cargo run --"
     // (there is no Cargo here; Claude inside Earendel, runs 1 and 1b). Only the program name and a
-    // build tool's own words go: a fixed flag or subcommand after them stays (Rust session, 4cfa1a86).
+    // build tool's own words go: a fixed flag or subcommand after them stays (Rust session, 4cfa1a86),
+    // unless it is a source file or a word of an example.
     if !command.is_empty() && !INTERPRETERS.iter().any(|name| command[0] == *name) {
-        let words = program_words(&command)?;
-        command = vec![json!("{program}")];
-        command.extend(words);
+        let mut fixed = vec![json!("{program}")];
+        for word in program_words(&command)? {
+            // `word not in example_words`: a set lookup, so a list or dict word is unhashable.
+            if matches!(word, Value::Array(_)) || (word.is_object() && pyobj::kind(&word).is_none()) {
+                return Err(PyFail::raise("TypeError", format!("unhashable type: '{}'", pyv::type_name(&word))));
+            }
+            if word.as_str().is_some_and(|w| example_words.iter().any(|e| e == w)) {
+                continue;
+            }
+            let lower = text::lower(pyv::str_method(&word, "lower")?);
+            if !SOURCE_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix)) {
+                fixed.push(word);
+            }
+        }
+        command = fixed;
+    } else if command.len() > 1 && !args.is_empty() && path_name(&args[0])? == path_name(&command[command.len() - 1])? {
+        args.remove(0); // `python3 kmeans.py` plus an example that starts with kmeans.py itself
     }
     let mut command: Vec<Value> = command.into_iter().map(|part| if part == "{program}" { json!("build/app") } else { part }).collect();
-    command.extend(pyv::iter(args)?);
+    command.extend(args);
     Ok(command)
+}
+
+/// `Path(value).name`: the last component, empty and '.' parts dropped; Python's TypeError for a non-str.
+fn path_name(value: &Value) -> Result<String, PyFail> {
+    let path = value.as_str().ok_or_else(|| {
+        PyFail::raise(
+            "TypeError",
+            format!("argument should be a str or an os.PathLike object where __fspath__ returns a str, not '{}'", pyv::type_name(value)),
+        )
+    })?;
+    Ok(path.split('/').rfind(|part| !part.is_empty() && *part != ".").unwrap_or("").to_string())
 }
 
 /// The words of a usage line after the program itself: `cargo run [flags] [--] X`, `npm run NAME -- X`,
@@ -349,7 +388,7 @@ fn differs(result: &Value, expected: &Value) -> Result<bool, PyFail> {
 /// Run the program on the request's examples and on the oracle's cases.
 ///
 /// Returns {'examples': [failures], 'disagreements': [...], 'oracle': 'used'|'unvalidated'|'rejected'|'absent',
-/// 'ran': n}, plus 'unvalidated': [...] when no stated example validated the oracle. Each failure states the command, what the program printed and what was expected.
+/// 'ran': n}, plus 'unvalidated': [...] when no stated example validated the oracle, and 'oracle_reason' when it was rejected. Each failure states the command, what the program printed and what was expected.
 pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value, factory: &dyn WorkspaceFactory) -> Result<Value, PyFail> {
     let mut examples_failed: Vec<Value> = Vec::new();
     let mut ran = 0usize;
@@ -408,15 +447,32 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
     // Stricter than Python (D10, security review L4): `zip()` stops at the shorter list, so an
     // oracle that answers fewer examples (none at all) counted as validated and its cases could
     // block a correct program. One answer per stated example, or the oracle is rejected.
+    let rejected = |reason: String| {
+        let mut out = report(&examples_failed, &[], "rejected", ran, unvalidated.as_deref());
+        out.as_object_mut().expect("report is a dict").insert("oracle_reason".into(), json!(reason));
+        out
+    };
     if given.len() != examples.len() {
-        return Ok(report(&examples_failed, &[], "rejected", ran, unvalidated.as_deref()));
+        return Ok(rejected(format!("it answered {} of the {} examples", given.len(), examples.len())));
     }
     for (example, answer) in examples.iter().zip(given.iter()) {
-        if truthy(pyv::get_or_null(answer, "error")?)
+        let error = pyv::get_or_null(answer, "error")?;
+        if truthy(error)
             || normalize(pyv::idx(answer, "stdout")?) != normalize(pyv::idx(example, "stdout")?)
             || !pyv::eq(pyv::idx(answer, "exit_code")?, pyv::idx(example, "exit_code")?)
         {
-            return Ok(report(&examples_failed, &[], "rejected", ran, unvalidated.as_deref()));
+            // Recorded so a rejection can be judged later (S2 analysis: 9 rejections, no reason kept).
+            let stdout = pyv::get(answer, "stdout")?.cloned().unwrap_or_else(|| json!(""));
+            let mut reason = format!(
+                "on {} it answered {} exit {}",
+                shown(pyv::idx(example, "args")?, pyv::idx(example, "stdin")?)?,
+                pyv::repr_str(&cut(&stdout, 200)),
+                pyv::fstr(pyv::get_or_null(answer, "exit_code")?)
+            );
+            if truthy(error) {
+                reason += &format!(" ({})", text::head(&pyv::fstr(error), 120));
+            }
+            return Ok(rejected(reason));
         }
     }
     // With no stated example nothing has validated it (M1.11: all 10 recorded chat specs had none, and
@@ -629,6 +685,38 @@ mod tests {
         assert_eq!(argv(json!(["python3", "m.py"])), json!(["python3", "m.py", "in.csv"]).as_array().unwrap().clone());
     }
 
+    /// tests/test_developer_acceptance.py::test_example_values_the_spec_put_in_the_command_are_not_doubled
+    /// (main b55c24ad, S2 parity): example values the spec wrote into the command are not doubled.
+    #[test]
+    fn example_values_the_spec_put_in_the_command_are_not_doubled() {
+        let spec = |command: Value, examples: Value| {
+            let examples: Vec<Value> = examples.as_array().unwrap().iter().map(|a| json!({"args": a})).collect();
+            json!({"command": command, "examples": examples})
+        };
+        let argv = |spec: Value, args: Value| Value::Array(program_argv(&spec, &args).unwrap());
+        assert_eq!(argv(spec(json!(["cargo", "run", "--", "regione"]), json!([["regione", "importo"]])), json!(["regione", "importo"])),
+                   json!(["build/app", "regione", "importo"]));
+        let page = spec(json!(["cargo", "run", "--", "3"]), json!([["3"], ["3", "--trace"], ["1"]]));
+        assert_eq!(argv(page.clone(), json!(["3", "--trace"])), json!(["build/app", "3", "--trace"]));
+        assert_eq!(argv(page, json!(["1"])), json!(["build/app", "1"]));
+        assert_eq!(argv(spec(json!(["rustc", "main.rs"]), json!([["encode"]])), json!(["encode"])), json!(["build/app", "encode"]));
+        assert_eq!(argv(spec(json!(["python3", "kmeans.py"]), json!([["kmeans.py", "points.csv", "2"]])),
+                        json!(["kmeans.py", "build/acceptance-in/points.csv", "2"])),
+                   json!(["python3", "kmeans.py", "build/acceptance-in/points.csv", "2"]));
+        // A fixed subcommand or flag that no example repeats stays.
+        assert_eq!(argv(spec(json!(["tool", "report"]), json!([["f.csv"]])), json!(["f.csv"])), json!(["build/app", "report", "f.csv"]));
+        assert_eq!(argv(spec(json!(["./app", "--fast"]), json!([["x"]])), json!(["x"])), json!(["build/app", "--fast", "x"]));
+        // Python's own errors: a non-str fixed word has no .lower(), a list is unhashable, Path() wants a str.
+        let fail = |spec: Value, args: Value| program_argv(&spec, &args).unwrap_err().message().to_string();
+        assert_eq!(fail(json!({"command": ["app", 3]}), json!([])), "'int' object has no attribute 'lower'");
+        assert_eq!(fail(json!({"command": ["app", ["x"]]}), json!([])), "unhashable type: 'list'");
+        assert_eq!(fail(json!({"command": ["node", "a.js"]}), json!([3])),
+                   "argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'int'");
+        // Path(...).name: the last component, '.' and empty parts dropped.
+        assert_eq!(argv(json!({"command": ["node", "x/a.js"]}), json!(["./a.js/.", "b"])), json!(["node", "x/a.js", "b"]));
+        assert_eq!(argv(json!({"command": ["node", "."]}), json!(["", "b"])), json!(["node", ".", "b"]));
+    }
+
     #[test]
     fn a_failure_names_what_the_host_ran() {
         let tail = "e".repeat(399) + "f";
@@ -791,12 +879,27 @@ mod d10_tests {
         let short = verdict(json!({"examples": [], "cases": wrong}));
         assert_eq!(short["oracle"], json!("rejected"), "{short}");
         assert_eq!(short["disagreements"], json!([]), "{short}");
+        assert_eq!(short["oracle_reason"], json!("it answered 0 of the 1 examples"), "{short}");
         let long = verdict(json!({"examples": [{"stdout": "right", "exit_code": 0}, {"stdout": "x", "exit_code": 0}], "cases": wrong}));
         assert_eq!(long["oracle"], json!("rejected"), "{long}");
         // An honest oracle that reproduces the example is used, and its disagreement counts.
         let honest = verdict(json!({"examples": [{"stdout": "right", "exit_code": 0}], "cases": wrong}));
         assert_eq!(honest["oracle"], json!("used"), "{honest}");
         assert_eq!(honest["disagreements"].as_array().map(Vec::len), Some(1), "{honest}");
+    }
+
+    /// tests/test_acceptance_evidence.py::test_a_rejected_oracle_says_which_example_it_missed (main b55c24ad).
+    #[test]
+    fn a_rejected_oracle_says_which_example_it_missed() {
+        let examples = json!([{"args": ["encode"], "stdin": "00", "stdout": "0101", "exit_code": 0}]);
+        let program = json!({"ok": true, "exit_code": 0, "stdout": "0101\n", "stderr": ""});
+        let wrong = verdict_with(json!({"examples": [{"stdout": "zz\n", "exit_code": 0}], "cases": []}), program.clone(), examples.clone());
+        assert_eq!(wrong["oracle"], json!("rejected"), "{wrong}");
+        assert_eq!(wrong["oracle_reason"], json!("on `encode` with input '00' it answered 'zz' exit 0"), "{wrong}");
+        let crashed = verdict_with(json!({"examples": [{"error": "ValueError: x"}], "cases": []}), program.clone(), examples.clone());
+        assert_eq!(crashed["oracle_reason"], json!("on `encode` with input '00' it answered '' exit None (ValueError: x)"), "{crashed}");
+        let used = verdict_with(json!({"examples": [{"stdout": "0101", "exit_code": 0}], "cases": []}), program, examples);
+        assert_eq!(used.get("oracle_reason"), None, "{used}");
     }
 
     /// tests/test_developer_acceptance.py (main 4cfa1a86): an oracle case the host could not run
