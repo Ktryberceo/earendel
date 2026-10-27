@@ -292,6 +292,17 @@ alternating with the others; then review, then Medium. Each block starts on main
 
 ## Next
 
+After the switch (agreed with main and A, 2026-10-27): A's acceptance fixes F2–F6, written
+Rust-first (plan: docs/research/false-accepts-s2/plan.md on main):
+- F2: partial expectations in the spec;
+- F3: no delivery past a stated-example failure;
+- F4: hex stdin is also tried as bytes;
+- F5: the entry point is run when there are no examples;
+- F6: host-side oracle argument and placeholder errors.
+
+Order: F2+F3, F4, F5, F6, each measured on the S2 task list on the Rust host. The Python host stays
+frozen as the rollback, with today's acceptance.
+
 Main-side work to mirror once it lands on `main` (main session, founder decisions 2026-10-26,
 direction from docs/research/hermes-agent/README.md on main), one main-sync per merge in SYNC.md:
 - session A: skills learned from host-verified jobs (new module + hook in `developer_tools.py`),
