@@ -316,3 +316,20 @@ Lead rerun on the merged tree: cargo test earendel-host green (139 + new tests);
     expect 0 differences;
   - check that the Rust yield also completes before admission, which its socket close < 1 ms
     suggests.
+
+## 2026-10-27 · merges `4e5820d8` (main `6ac9c7a7`), `67c17984` (rust/port-a-held), `b55f387d` (main with b55c24ad)
+
+A's held commits (ARC.md declarative filter with its markup and look-alike fixes, untrusted-data
+wording and tags, awaited yield_learning, the escape-test marker) and their port. Lead rerun:
+- texts_diff: 31 texts, 0 differences;
+- test_developer_memory through the shim: 25/25;
+- replay_diff seeds 0:300: 3,103 requests, 0 differences;
+- http_diff `developer-job-delivered-new-request-during-writer`: 0 differences. Python no longer
+  answers 409, so the scenario leaves the KNOWN list.
+
+Pitfall: `cargo build -p earendel-core-bridge -p earendel-verify --bin earendel-host` builds only
+earendel-host, because `--bin` applies to every listed package. Build the bridge with its own
+command, and check the binary's date before trusting a differential.
+
+`b55c24ad` (acceptance no longer doubles example values; oracle_reason; spec_examples) is being
+ported now.
