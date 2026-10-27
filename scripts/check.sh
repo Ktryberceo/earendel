@@ -37,6 +37,24 @@ FAILED=0
 LOG_DIR="$(mktemp -d)"
 # Tests never read the founder's learned skills (M1.24; LEARNINGS 2026-10-18: no real app state in tests).
 export EARENDEL_LEARNED_SKILLS_DIR="$LOG_DIR/learned-skills"
+# No test may touch the founder's real ~/Library/Application Support/Earendel (LEARNINGS 2026-10-27:
+# tests wrote fake events into his RuntimeDiagnostics). HOME becomes a fresh folder for the whole run,
+# and the writers refuse the account's real folder whatever HOME says (EARENDEL_TEST_ISOLATION).
+# Tools found through the real home keep working: links to ~/.cargo and ~/.rustup (sandboxed builds
+# look for rustc in ~/.cargo/bin) plus CARGO_HOME/RUSTUP_HOME; git keeps the founder's identity. The
+# empty ~/.ssh is what test_agent_process_is_confined probes. Same recipe as the rust-switch runbook.
+REAL_HOME="$HOME"
+export EARENDEL_TEST_ISOLATION=1
+TEST_HOME="$LOG_DIR/home"
+mkdir -p "$TEST_HOME" && mkdir -m 700 "$TEST_HOME/.ssh"
+for tool in .cargo .rustup; do
+  [ -d "$REAL_HOME/$tool" ] && ln -s "$REAL_HOME/$tool" "$TEST_HOME/$tool"
+done
+[ -d "$REAL_HOME/.cargo" ] && export CARGO_HOME="${CARGO_HOME:-$REAL_HOME/.cargo}" PATH="$REAL_HOME/.cargo/bin:$PATH"
+[ -d "$REAL_HOME/.rustup" ] && export RUSTUP_HOME="${RUSTUP_HOME:-$REAL_HOME/.rustup}"
+[ -f "$REAL_HOME/.gitconfig" ] && export GIT_CONFIG_GLOBAL="${GIT_CONFIG_GLOBAL:-$REAL_HOME/.gitconfig}"
+export HOME="$TEST_HOME"
+echo "isolated HOME: $HOME"
 
 run() {  # name, directory, command...
   local name="$1" dir="$2"; shift 2

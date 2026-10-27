@@ -606,6 +606,25 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   dropped while the object table's lock was held (its `Drop` dropped an inner object through
   that table), and proxy `__del__` methods making blocking bridge calls on the event-loop thread
   or at exit (`642c337e`). A finalizer never waits for a lock or a reply; it queues the work.
+- **2026-10-27 — Tests wrote fake events into the founder's real diagnostics; a scratch HOME plus a
+  writer guard stop it.** The founder's `RuntimeDiagnostics/events.jsonl` held events from Python 3.15.1
+  with the repo's VERSION (model `other`, a `duplicate` at 2026-10-26 08:51:48, newest 07:39:18 on
+  2026-10-27 from R1's real-HOME check.sh). Cause: tests that drive `task_loop` without injecting a store
+  fall back to `runtime_diagnostics.STORE`, i.e. `Path.home()/Library/Application Support/...`.
+  A probe in the writer under a scratch HOME named them: `test_file_actions`
+  (`test_replay_after_completion_does_not_forward_or_write_again`: `handle_completion` → `Trace(body)` →
+  `request` + `duplicate`, the pattern in the real file), `test_text_export` (two native-turn tests,
+  `complete_traced`), `test_reasoning.test_cancel_stops_the_wait` and two `test_stability` tests
+  (`stop_window` → `record`). Nothing else under Application Support was written by the Python suites.
+  Birth time is not evidence: the store rewrites the file atomically (`os.replace`) on a process's first
+  emit and on the running app's 60 s prune, so a new inode appears every minute while the app runs, and
+  `read()` keeps only the last 24 hours (cap 4 MiB): older history is dropped by design, not by tests.
+  Fix: `check.sh` runs with a fresh HOME (links to `~/.cargo`, `~/.rustup`, an empty `~/.ssh`,
+  `GIT_CONFIG_GLOBAL`) and `EARENDEL_TEST_ISOLATION=1`; `runtime_diagnostics.Store` refuses the
+  account's real support folder (password-database home, any spelling, through links) under that
+  variable or in any unittest/pytest process, like the Rust `pycompat::isolation`.
+  Regression: `tests/test_runtime_diagnostics.py` `IsolationTests`.
+
 - **2026-10-26 — A test that finds processes by name must use a name only it can produce.** R1's check.sh
   on rc2 failed once in `test_session_escape_does_not_survive_the_run` (a sandbox-escape check): a
   "survivor" was listed 0.5 s after the run. Its `pgrep` marker was `'earendel-escape-' + root.name`, and
