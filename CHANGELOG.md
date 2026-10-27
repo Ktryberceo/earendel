@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Bench: what a capable model achieves inside Earendel
+
+- `bench/tools/claude_actor.py` runs a bench task with a Claude agent in Arc's place, through the app's own job, with no tool
+  but the bridge's `show`, `reply` and `write_gaps`; the hidden verifier judges the result, and an automatic audit of the
+  agent's session marks any other tool use `invalid`. `bench/tools/claude_matrix.py` sets it next to Heavy and Medium.
+
+### Earendel and the Hermes Agent ecosystem (research, development tools)
+
+- `scripts/earendel_mcp.py`: Earendel as an MCP tool. An agent such as Hermes Agent can ask
+  Earendel to build a program and get back whether Earendel's own checks accepted it. Malformed
+  client lines get errors and never stop the server. Not yet in the app.
+- `scripts/skill_candidates.py`: community skills (agentskills / Hermes format) enter only as
+  quarantined candidates, with source, hash and licence recorded. They pass blocking checks
+  (licence, length, no network or foreign tools, no bench text, also when disguised with invisible
+  or look-alike characters) and reach Arc only through measured promotion.
+- `scripts/skill_usage.py`: which skills Arc reads and whether those jobs were verified. Archiving
+  is only ever suggested.
+
 ### Arc's workshop tells the truth and has the tools real work needs
 
 - What Arc reads before coding (the brief) no longer contradicts the request: no `cargo` commands

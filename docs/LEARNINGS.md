@@ -68,6 +68,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-26 — Hermes Agent's `custom` provider does not send `num_ctx` to Ollama.** With
+  `provider: custom`, `base_url: …:11434/v1` and `model.ollama_num_ctx: 65536`, Ollama loaded the
+  model at `predicted_num_ctx=32768`, while Hermes believed it had 65,536 tokens because of its
+  `context_length` pin. Long file writes were cut (`finish_reason: length`) until Hermes gave up
+  ("Response remained truncated after 4 continuation attempts"). Any agent reaching Ollama through
+  the OpenAI endpoint needs the context set on the Ollama side: an alias with `PARAMETER num_ctx`.
+  Check `predicted_num_ctx` in `~/.ollama/logs/server.log` before trusting a run. Also: `hermes
+  -z` leaves a background gateway that keeps draining after it is killed, so wait for it to exit
+  before the next run. Evidence: `output/hermes-ecosystem-2026-10-26/runs-invalid-32k/`.
+
 - **2026-10-25 — `zsh --emulate sh -f` turns globbing off.** After `--emulate sh`, the single
   letter `-f` is sh's `noglob`, not zsh's "no startup files": every `*` in `run_command` stayed
   literal (Claude inside Earendel run 1b, `for f in build/input-variants/blank-lines/*` found
@@ -567,6 +577,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `Workspace.copy_app_to` copies the sealed bundle to the Desktop under a free name.
 
 ## Process
+
+- **2026-10-26 — A test that finds processes by name must use a name only it can produce.** R1's check.sh
+  on rc2 failed once in `test_session_escape_does_not_survive_the_run` (a sandbox-escape check): a
+  "survivor" was listed 0.5 s after the run. Its `pgrep` marker was `'earendel-escape-' + root.name`, and
+  `root.name` is always `project`, so with concurrent check.sh runs of other sessions it found, and killed,
+  another run's child before that run's sweep. Measured: three copies in parallel failed 22/30; with a
+  uuid marker 0/30. The host's sweep was not at fault: under all-core load it saw and killed its own
+  child in 30/30 runs, gone at the first look. With the sweep disabled the test still fails. The Rust
+  port names its marker after the random temp folder, so it is not affected.
 
 - **2026-10-25 — `test_shell_leftovers_are_swept` reads every process on the Mac.** It asserts that
   no `sleep 60` appears in the full `ps` listing, so any other session's shell loop waiting with
