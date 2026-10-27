@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import pwd
 import re
 import resource
 import shutil
@@ -142,6 +143,48 @@ def sample(model='unknown'):
     return clean(data)
 
 
+def account_home():
+    """The account's real home from the password database, whatever HOME says."""
+    try: return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (KeyError, OSError): return None
+
+
+def test_isolation():
+    """Test tooling: EARENDEL_TEST_ISOLATION=1 (scripts/check.sh) or a unittest/pytest process.
+    EARENDEL_BRIDGE_ALLOW_HOME=1 lifts it. The app never sets either, nor imports a test runner.
+    Same intent as the Rust host's pycompat::isolation (branch rust/migration)."""
+    if os.environ.get('EARENDEL_BRIDGE_ALLOW_HOME') == '1': return False
+    return (os.environ.get('EARENDEL_TEST_ISOLATION') == '1'
+            or 'unittest' in sys.modules or 'pytest' in sys.modules)
+
+
+def _comparable(path, resolve):
+    path = Path(os.path.abspath(path))  # lexical: '.' and '..' removed
+    if resolve:
+        existing, rest = path, []
+        while not os.path.lexists(existing) and existing != existing.parent:
+            rest.insert(0, existing.name); existing = existing.parent
+        path = Path(os.path.realpath(existing)).joinpath(*rest)
+    return str(path).lower()  # APFS is case-insensitive
+
+
+def in_real_support(path):
+    """Whether `path` is the account's real Earendel support folder or inside it."""
+    home = account_home()
+    if home is None: return False
+    real = home / 'Library/Application Support/Earendel'
+    for resolve in (False, True):
+        folder, candidate = _comparable(real, resolve), _comparable(path, resolve)
+        if candidate == folder or candidate.startswith(folder + '/'): return True
+    return False
+
+
+def refuse_real_support(path):
+    """Under test isolation, never read or write the founder's real Earendel data."""
+    if test_isolation() and in_real_support(path):
+        raise PermissionError(f'Test isolation: refusing the real Earendel support folder ({path})')
+
+
 class Store:
     def __init__(self, directory=None, max_bytes=MAX_BYTES, age=AGE, clock=time.time):
         self.directory = Path(directory) if directory else Path.home() / 'Library/Application Support/Earendel/RuntimeDiagnostics'
@@ -151,6 +194,7 @@ class Store:
 
     @contextmanager
     def locked(self):
+        refuse_real_support(self.directory)
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.directory.is_symlink(): raise OSError('Unsafe diagnostics directory')
         self.directory.chmod(0o700)
@@ -160,6 +204,7 @@ class Store:
             yield
 
     def read(self):
+        refuse_real_support(self.directory)
         path = self.directory / 'events.jsonl'
         if not path.exists(): return [], 0
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
