@@ -292,6 +292,13 @@ alternating with the others; then review, then Medium. Each block starts on main
 
 ## Next
 
+S1 definition (main, 2026-10-27): for this switch S1 stays the whole suite minus the Open WebUI
+plug-ins. The gap left after main's new tests (1,267 / 1,410, 2 short) is closed with native Rust
+tests. Proposal recorded for the founder, from the next measurement on only: a host-only S1 that
+excludes test modules importing no host module (measured: claude_actor, claude_matrix,
+curriculum_tasks, leggi_dati, bundle_bytecode; to confirm: bench_runner, bench_tasks,
+training_dataset, supply_chain). Both numbers are reported at the same commit.
+
 After the switch (agreed with main and A, 2026-10-27): A's acceptance fixes F2–F6, written
 Rust-first (plan: docs/research/false-accepts-s2/plan.md on main):
 - F2: partial expectations in the spec;
