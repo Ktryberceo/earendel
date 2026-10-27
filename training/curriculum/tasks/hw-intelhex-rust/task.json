@@ -1,0 +1,21 @@
+{
+  "id": "hw-intelhex-rust",
+  "domain": "hardware",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 3,
+  "split": "train",
+  "requirements": [
+    "app <input.hex> <output.bin> converts Intel HEX to a binary image",
+    "record types 00, 01, 02 (base = value * 16), 04 (base = value << 16); 03 and 05 ignored",
+    "image from the lowest to the highest data address, gaps filled with 0xFF",
+    "prints 'start 0x%08X size N'; no data records = empty file and size 0",
+    "bad checksum (message with the line number), malformed line, missing EOF, overlapping data: stderr, exit 1, no output file",
+    "missing input exit 1; wrong argument count exit 2",
+    "#[cfg(test)] unit tests"
+  ],
+  "added": "2026-10-26",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "The verifier generates firmware images from fixed seeds (several regions with gaps, across 64 KiB pages, up to about 0.5 MB), writes them itself as Intel HEX with linear or segment addressing, shuffled records, CRLF, lower case, ignored 03/05 records, and compares the output bytes with the image it built; error files are valid files with one known corruption."
+}

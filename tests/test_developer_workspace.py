@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from unittest.mock import AsyncMock, patch
 import zipfile
 
@@ -790,7 +791,10 @@ class HostExecution(unittest.IsolatedAsyncioTestCase):
     async def test_session_escape_does_not_survive_the_run(self):
         # M1.4: test profiles may start children (code that calls ffmpeg must be testable), so
         # the guarantee is no longer "spawn denied" but "nothing outlives the run, no hang".
-        marker = 'earendel-escape-' + self.root.name
+        # Unique per run: self.root.name is always 'project', so with concurrent check.sh runs (other sessions)
+        # pgrep found another run's child before that run's own sweep, and killed it (3 runs in parallel: 22/30
+        # false failures, 2026-10-26); the sweep itself saw and killed its child in 30/30 loaded runs.
+        marker = 'earendel-escape-' + uuid.uuid4().hex
         self.make_test_source('import subprocess,sys\n'
             f'subprocess.Popen([sys.executable,"-I","-B","-c","import time;time.sleep(60) # {marker}"],start_new_session=True)')
         started = time.monotonic()

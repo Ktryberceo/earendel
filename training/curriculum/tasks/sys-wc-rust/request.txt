@@ -1,0 +1,24 @@
+Mi serve un programma da riga di comando in Rust, un solo file `main.rs`, che conti righe, parole e byte dei file come fa `wc`.
+
+Uso: `app [-l] [-w] [-c] file...`
+
+- `-l` righe, `-w` parole, `-c` byte. Senza opzioni stampa tutte e tre. Le opzioni si possono combinare, anche scritte insieme (`-lw` vale come `-l -w`), e l'ordine delle colonne è sempre righe, parole, byte, qualunque sia l'ordine delle opzioni.
+- Righe = numero di caratteri di a capo (`\n`), quindi un'ultima riga senza a capo non conta.
+- Parole = sequenze massimali di byte che non sono spazi bianchi ASCII. Gli spazi bianchi sono: spazio, tab (`\t`), a capo (`\n`), ritorno carrello (`\r`), tab verticale (0x0B) e form feed (0x0C). Tutti gli altri byte, compresi quelli non ASCII o non UTF-8, fanno parte delle parole: i file possono essere binari, quindi vanno letti come byte e non come testo.
+- Byte = dimensione in byte.
+
+Output: una riga per file, nell'ordine degli argomenti. Ogni numero è allineato a destra in una colonna larga 8 caratteri (le colonne sono attaccate una all'altra), poi uno spazio e il nome del file come è stato scritto sulla riga di comando. Se sulla riga di comando ci sono più file, alla fine c'è una riga con i totali e il nome `totale`. Esempio, con `a.txt` che contiene "ciao mondo\nsecondo rigo\n":
+
+$ app a.txt b.txt
+       2       4      24 a.txt
+       0       0       0 b.txt
+       2       4      24 totale
+
+$ app -cl a.txt
+       2      24 a.txt
+
+Senza file come argomenti legge lo standard input e stampa solo i numeri, senza nome.
+
+Errori: se un file non esiste stampa su stderr `app: <nome>: file non trovato`, continua con gli altri file e alla fine esce con codice 1 (il file mancante non ha una riga sua e non conta nel totale, ma la riga `totale` c'è comunque se sulla riga di comando c'erano più file). Un'opzione sconosciuta stampa un messaggio d'uso su stderr ed esce con codice 2 senza leggere niente. Altrimenti il codice di uscita è 0.
+
+Aggiungi dei test unitari (`#[cfg(test)]`) per il conteggio delle parole, compresi i casi con spazi bianchi diversi e file senza a capo finale.

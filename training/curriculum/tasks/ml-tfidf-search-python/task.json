@@ -1,0 +1,4 @@
+{"id": "ml-tfidf-search-python", "domain": "ml", "language": "python", "kind": "real", "difficulty": 3, "split": "heldout",
+ "requirements": ["cerca.py <cartella> \"<query>\": top 5 .txt files of the folder (not subfolders) as `score name`, 4 decimals", "tokens = lowercase runs of letters (accented included) and digits", "tf raw count, idf = ln(N/df) + 1, cosine between query and file vectors; unknown query tokens ignored", "ties by file name; score 0 not printed; no .txt file or no match: `nessun risultato`, exit 0", "missing arguments or folder: stderr message, exit 2", "unit tests for tokenization and scoring"],
+ "added": "2026-10-26", "verifier": "verify.py", "level": "L3",
+ "notes": "Folders of Italian-like notes generated with fixed seeds inside the verifier (accents, apostrophes, underscores, duplicates, empty files, 1500-file folder); truth is the verifier's own TF-IDF cosine with a character-class tokenizer."}

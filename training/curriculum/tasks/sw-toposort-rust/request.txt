@@ -1,0 +1,30 @@
+I'd like a small command-line tool in Rust (one file, `main.rs`) that works out a build order from a list of dependencies.
+
+Usage: `app < deps.txt`
+
+Input on stdin, one line per task: `task: dep1 dep2 ...`, meaning the task needs every listed dependency built before it. Names are made of any characters except whitespace and ':'. A task may have no dependencies (`task:`), a dependency may never appear as a task of its own (it is still a task to build), and the same task may appear on several lines: the lines merge (all their dependencies count). Repeated dependencies are fine. Blank lines are ignored.
+
+Output on stdout: every task exactly once, one per line, in an order where each dependency comes before the tasks that need it. When several tasks are ready at the same moment, the alphabetically smallest one goes first (plain string comparison, byte by byte), so the output is always the same for the same input. Exit code 0.
+
+Example:
+  app: lib util
+  lib: core
+  util: core
+  test: app
+gives
+  core
+  lib
+  util
+  app
+  test
+
+If the dependencies contain a cycle there is no valid order: print nothing on stdout, print one line `cycle: a -> b -> a` on stderr and exit with code 2. The cycle to report: take the alphabetically smallest task that is on some cycle, and follow dependencies from it back to itself by the shortest route; if several routes are equally short, take the one whose list of tasks is alphabetically first, comparing task by task. The line starts and ends with that task; a task depending on itself is `cycle: x -> x`. For example with
+  b: a
+  a: c
+  c: b d
+  d: a
+the output is `cycle: a -> c -> b -> a`.
+
+A line without ':' or with an empty task name is an error: print a message on stderr that gives the line number, counting from 1 (for example `line 3: missing ':'`), and exit 1 without printing an order.
+
+Please include unit tests (#[cfg(test)]) for the ordering, the tie-break and the cycle report.

@@ -1,0 +1,30 @@
+Mi serve un piccolo motore di ricerca per i miei appunti, in Python con la sola libreria standard: uno script da riga di comando cerca.py che si usa così:
+
+    python cerca.py <cartella> "<query>"
+
+Deve ordinare i file .txt della cartella (solo quelli direttamente dentro, le sottocartelle si ignorano; i file sono in UTF-8) per somiglianza con la query, usando TF-IDF con la similarità del coseno. Uso TF-IDF e non il semplice conteggio delle parole perché le parole che compaiono in quasi tutti i file ("il", "di", "che") non devono dominare il punteggio: una parola rara che compare nella query e in pochi file dice molto di più su quale file sto cercando.
+
+Le formule, esattamente queste:
+- token: sequenze di lettere (comprese quelle accentate, tipo "città", "perché") e cifre, convertite in minuscolo; tutto il resto (spazi, punteggiatura, trattini, apostrofi, underscore) separa i token. Quindi "L'unità_2 è OK!" dà l, unità, 2, è, ok;
+- N = numero di file .txt della cartella; df(t) = numero di file che contengono il token t;
+- tf(t, d) = quante volte t compare nel file d (conteggio grezzo);
+- idf(t) = ln(N / df(t)) + 1 (logaritmo naturale);
+- vettore di un file: per ogni suo token, tf × idf;
+- vettore della query: stessa cosa sui token della query (tf contato nella query); i token della query che non compaiono in nessun file si ignorano;
+- punteggio = coseno tra vettore della query e vettore del file (prodotto scalare diviso per il prodotto delle norme); un file senza token ha punteggio 0.
+
+Output: i 5 file con punteggio più alto, una riga per file nel formato `punteggio nome_file` con il punteggio a 4 decimali, dal più alto al più basso; a parità di punteggio, in ordine alfabetico di nome file. I file con punteggio 0 non si stampano (quindi possono uscire meno di 5 righe). Se la cartella non ha file .txt, o nessun file ha punteggio maggiore di 0, stampa una sola riga `nessun risultato` ed esce con codice 0.
+
+Esempio: cartella con
+- a.txt: "il gatto dorme sul divano"
+- b.txt: "il cane abbaia al gatto"
+- c.txt: "il treno parte alle otto"
+
+`python cerca.py appunti "gatto che dorme"` stampa
+
+    0.6278 a.txt
+    0.1944 b.txt
+
+Errori: se mancano argomenti o la cartella non esiste, un messaggio breve su stderr e codice di uscita 2.
+
+Aggiungi anche qualche test unitario (unittest, nella cartella tests/) per la tokenizzazione e per il calcolo del punteggio.

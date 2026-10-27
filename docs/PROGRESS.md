@@ -10,7 +10,15 @@ cambiato, risultato misurato, prossimo passo.
 - Audit automatico della sessione: altri strumenti offerti o usati → esito `invalid`. Verificato sulla CLI 2.1.283; le sole
   regole Bash non bastano (Claude Code lascia passare `echo` e redirezioni), `--safe-mode` scarta il server MCP.
 - `bench/tools/claude_matrix.py` e `docs/research/claude-in-earendel/matrix.md` (righe in attesa della GPU).
-- Prossimo: le 45 esecuzioni (Claude, Heavy, Medium sui 15 rapidi) su `fa8607c4` quando la GPU è di B.
+- Prossimo: le 45 esecuzioni (Claude, Heavy, Medium sui 15 rapidi) sul main di quel momento, quando la GPU è di B.
+
+## 2026-10-26 — Hermes Agent: ecosistema, corse misurate, integrazione (Claude, sessione laterale E)
+
+- Ecosistema da fonti primarie: 257.048 stelle, 101.955 skill nell'indice, 211 skill nel repository (202 MIT); `docs/research/hermes-agent/ecosystem.md`.
+- Hermes v0.22.5 installato e isolato (sandbox, offline, contesto 64K) sulle due richieste del bench: 1 PASS su 4 (Medium k-means). CSV con Heavy e Medium FAIL su un solo caso (7/7 report, 7/8 errori); k-means con Heavy si blocca con k = n dopo aver detto «verificato». Arc Heavy: CSV 0/6, k-means 3/4.
+- Nuovi moduli (con test): `earendel_mcp.py` (Earendel come strumento MCP, provato con Hermes reale), `skill_candidates.py` (0/18 skill di programmazione di Hermes ammissibili così come sono), `skill_usage.py` (letture e verdetto dell'host per skill).
+- Decisioni: Hermes non sostituisce il motore di Arc; MCP adottato; skill della comunità solo riscritte e misurate; lista di adozione di 18 voci con responsabili A, C, F, E.
+- Prossimo: una build reale via MCP su GPU libero; A collega `skill_usage`.
 
 ## 2026-10-26 — M1.25 e M1.24: tempi per Medium, skill apprese da lavori verificati (Claude, sessione laterale A)
 

@@ -1,0 +1,28 @@
+Mi serve un programma Python da riga di comando, `regressione.py`, che addestri una regressione lineare multipla con la discesa del gradiente (batch gradient descent) e la usi per fare previsioni. Lo voglio scritto a mano, senza numpy né altre librerie: solo la libreria standard, perché serve per capire come funziona il metodo. Si usa così:
+
+    python regressione.py train.csv test.csv
+
+Formato dei file:
+- `train.csv` è un CSV separato da virgole con una riga di intestazione; tutte le colonne sono numeri (con il punto decimale), le prime sono le feature e l'ultima è il valore da prevedere;
+- `test.csv` ha la stessa intestazione e le stesse colonne di `train.csv` tranne l'ultima: contiene solo le feature.
+
+Il modello è y = w0 + w1·x1 + … + wn·xn, con i pesi trovati minimizzando l'errore quadratico medio sul training con la discesa del gradiente a batch completo. Prima di addestrare standardizza ogni feature (sottrai la media e dividi per la deviazione standard calcolate sul training). Il motivo: le feature reali hanno scale molto diverse (una può valere migliaia, un'altra centesimi), e con la discesa del gradiente semplice un passo abbastanza piccolo da non divergere sulla feature grande diventa lentissimo sulla piccola; dopo la standardizzazione un solo passo va bene per tutte e la convergenza è rapida. Le feature del test vanno trasformate con le medie e le deviazioni standard del training, non con le loro. Se una feature ha deviazione standard zero nel training (colonna costante), non dividere per zero: usa 0 come valore standardizzato di quella feature, sia nel training sia nel test, così il suo peso resta ininfluente. Fai girare la discesa finché converge davvero: le previsioni devono coincidere, a meno di differenze minime, con quelle della soluzione ai minimi quadrati ordinari (la regressione lineare classica).
+
+Output su stdout: una previsione per ogni riga del test, nello stesso ordine, con 6 decimali; poi un'ultima riga `rmse_train <valore>` con la radice dell'errore quadratico medio del modello sul training, anch'essa con 6 decimali. Esempio: con
+
+    train.csv                 test.csv
+    metri,stanze,prezzo       metri,stanze
+    50,2,150                  70,3
+    80,3,240                  100,3
+    60,2,180
+    90,4,270
+
+l'output è
+
+    210.000000
+    300.000000
+    rmse_train 0.000000
+
+Se un file manca, è vuoto, ha una riga con un numero di colonne diverso dall'intestazione o un valore non numerico, oppure il training non ha nessuna riga di dati, il programma scrive un messaggio di errore su stderr ed esce con codice 1. Se il test ha solo l'intestazione stampa solo la riga `rmse_train`. Il training può avere qualche migliaio di righe e una decina di feature: deve finire in pochi secondi.
+
+Aggiungi dei test con unittest in `tests/test_regressione.py`, per esempio su dati generati da una retta esatta (y = 2x + 1), su due feature con scale molto diverse e su una colonna costante.
