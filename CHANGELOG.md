@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Tests no longer write into your diagnostics
+
+- Running the test suite from a checkout could add fake events to the app's local runtime diagnostics.
+  `scripts/check.sh` now runs with its own temporary home folder, and the diagnostics store refuses the
+  real Earendel folder whenever it runs under tests.
+
 ### Commands no longer fail at random under load
 
 - A sandboxed command that had finished could come back as `process_unavailable` on a busy Mac

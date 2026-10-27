@@ -138,6 +138,52 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(sample['service_available']); self.assertIsNone(sample['model_resident'])
 
 
+class IsolationTests(unittest.TestCase):
+    """2026-10-27: tests wrote fake events into the founder's real diagnostics. Under test
+    isolation the store refuses the account's real support folder, whatever HOME says."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.account = Path(self.tmp.name) / 'account'
+        self.real = self.account / 'Library/Application Support/Earendel/RuntimeDiagnostics'
+        # The guard asks the password database, never HOME; here it answers with a stand-in.
+        patcher = patch.object(d, 'account_home', return_value=self.account)
+        patcher.start(); self.addCleanup(patcher.stop)
+
+    def test_isolation_is_on_in_unittest_and_lifted_only_explicitly(self):
+        self.assertTrue(d.test_isolation())
+        with patch.dict(os.environ, {'EARENDEL_BRIDGE_ALLOW_HOME': '1'}):
+            self.assertFalse(d.test_isolation())
+
+    def test_store_refuses_the_real_folder_in_every_spelling(self):
+        link = Path(self.tmp.name) / 'link'
+        self.account.mkdir(parents=True); link.symlink_to(self.account)
+        spellings = [self.real, Path(str(self.real).upper()), self.real / 'sub' / '..',
+                     link / 'Library/Application Support/Earendel/RuntimeDiagnostics',
+                     self.account / 'Library/Application Support/Earendel']
+        for directory in spellings:
+            store = d.Store(directory)
+            self.assertFalse(store.emit({'event': 'runtime'}), directory)
+            self.assertEqual(store.errors, 1)
+            self.assertFalse(store.prune())
+            with self.assertRaises(OSError): store.export(Path(self.tmp.name) / 'x.zip')
+        self.assertFalse((self.account / 'Library').exists())
+
+    def test_default_store_follows_home_but_never_the_account_folder(self):
+        with patch.dict(os.environ, {'HOME': str(self.account)}):
+            store = d.Store()
+        self.assertFalse(store.emit({'event': 'runtime'}))
+        self.assertFalse((self.account / 'Library').exists())
+        scratch = d.Store(Path(self.tmp.name) / 'scratch')
+        self.assertTrue(scratch.emit({'event': 'runtime'}))
+
+    def test_check_script_isolates_home_and_turns_the_guard_on(self):
+        script = (Path(__file__).resolve().parents[1] / 'scripts/check.sh').read_text()
+        first_run = script.index('\nrun ')
+        for line in ('export EARENDEL_TEST_ISOLATION=1', 'export HOME='):
+            self.assertIn(line, script)
+            self.assertLess(script.index(line), first_run, line)
+
+
 class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
