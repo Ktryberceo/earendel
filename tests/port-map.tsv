@@ -448,10 +448,10 @@ test_developer_memory.ThePersonsPreferences.test_a_later_request_without_a_clear
 test_developer_memory.ThePersonsPreferences.test_a_link_or_a_damaged_file_is_never_used	pure	developer_memory	python_only		0	0
 test_developer_memory.ThePersonsPreferences.test_absent_without_an_account_path	pure	developer_memory,developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_memory.ThePersonsPreferences.test_derived_from_the_request_stored_and_shown	pure	developer_memory,developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
-test_developer_memory.PromptsStayGeneric.test_instruction_untouched_and_finish_memory_is_optional	pure	developer_tools	python_only		0	0
-test_developer_memory.ArcsNoteHoldsFacts.test_directives_are_dropped_and_facts_kept	pure	developer_memory	python_only		0	0
-test_developer_memory.ArcsNoteHoldsFacts.test_look_alike_letters_and_unusual_spaces_do_not_hide_a_directive	pure		python_only		0	0
-test_developer_memory.ArcsNoteHoldsFacts.test_markers_and_invisible_characters_do_not_hide_a_directive	pure		python_only		0	0
+test_developer_memory.PromptsStayGeneric.test_instruction_untouched_and_finish_memory_is_optional	pure	developer_tools	scenario	jobs/texts_diff.py 31 texts 0 differences (3.12.14), 2026-10-27	0	0
+test_developer_memory.ArcsNoteHoldsFacts.test_directives_are_dropped_and_facts_kept	pure	developer_memory	shim	run_all.py, all ports (3.12.14), 2026-10-27	0	0
+test_developer_memory.ArcsNoteHoldsFacts.test_look_alike_letters_and_unusual_spaces_do_not_hide_a_directive	pure		shim	run_all.py, all ports (3.12.14), 2026-10-27	0	0
+test_developer_memory.ArcsNoteHoldsFacts.test_markers_and_invisible_characters_do_not_hide_a_directive	pure		shim	run_all.py, all ports (3.12.14), 2026-10-27	0	0
 test_developer_migration_contract.MigrationContractTests.test_actual_job_context_exposes_sqlite_sampling_only_for_explicit_validated_host_binding	pure	developer_intent,developer_jobs	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_migration_contract.MigrationContractTests.test_bare_followup_never_repeats_durable_migration_from_user_ancestor	pure	developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_migration_contract.MigrationContractTests.test_discussion_negation_nouns_names_and_quoted_data_never_grant_migration	pure	developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -629,7 +629,7 @@ test_developer_review_v2.ReviewV2RulesTests.test_a_judge_explanation_contradicti
 test_developer_review_v2.ReviewV2RulesTests.test_claims_that_a_passing_test_fails_are_discarded_by_the_host	pure	developer_review_v2	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_review_v2.ReviewV2RulesTests.test_context_includes_check_tails_and_fails_closed_when_too_large	pure	developer_review_v2	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_review_v2.ReviewV2RulesTests.test_defects_need_a_real_quote_to_reach_the_judge	pure	developer_review_v2	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
-test_developer_review_v2.ReviewV2RulesTests.test_extraction_never_freezes_a_file_layout	pure	developer_review_v2	python_only		0	0
+test_developer_review_v2.ReviewV2RulesTests.test_extraction_never_freezes_a_file_layout	pure	developer_review_v2	scenario	developer_review_v2_diff.py texts 0 differences, 2026-10-27	0	0
 test_developer_review_v2.ReviewV2RulesTests.test_fingerprint_binds_request_and_source_bytes	pure	developer_review_v2	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_review_v2.ReviewV2RulesTests.test_instructions_are_generic	pure	developer_review_v2	rust_test	developer_review_v2::tests::test_instructions_are_generic	0	0
 test_developer_review_v2.ReviewV2RulesTests.test_judge_sees_all_candidates_once_and_only_real_material_ones_block	pure	developer_review_v2	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -784,7 +784,7 @@ test_developer_tools.ToolLoopTests.test_failed_mandatory_check_returns_to_actor_
 test_developer_tools.ToolLoopTests.test_frame_timeline_reports_what_the_window_showed	whitebox	developer_tools	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_host_notes_ride_on_the_last_tool_result	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_host_support_is_immutable_through_tools	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
-test_developer_tools.ToolLoopTests.test_instruction_is_generic	pure	developer_tools	python_only		0	0
+test_developer_tools.ToolLoopTests.test_instruction_is_generic	pure	developer_tools	scenario	jobs/texts_diff.py 31 texts 0 differences (3.12.14), 2026-10-27	0	0
 test_developer_tools.ToolLoopTests.test_invalid_calls_are_reported_without_effect	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_node_data_projects_start_with_the_javascript_data_helper	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_observe_app_is_only_for_window_apps	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
@@ -810,7 +810,7 @@ test_developer_tools.ChatTransportTests.test_stream_error_and_incomplete_stream_
 test_developer_tools.SandboxIntegrationTests.test_real_checks_run_through_the_workspace_sandbox	boundary	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_tools.SandboxIntegrationTests.test_run_command_and_install_stub_through_the_tool_loop	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.SandboxIntegrationTests.test_shell_commands_through_the_tool_loop	boundary	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
-test_developer_tools.SandboxIntegrationTests.test_shell_wording_is_generic_and_short	boundary	developer_tools	python_only		0	0
+test_developer_tools.SandboxIntegrationTests.test_shell_wording_is_generic_and_short	boundary	developer_tools	scenario	jobs/texts_diff.py 31 texts 0 differences (3.12.14), 2026-10-27	0	0
 test_developer_tools.SandboxIntegrationTests.test_without_shell_the_job_is_unchanged	boundary	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_transport.TransportTests.test_all_http_framings_fragmented_utf8_and_exact_provider_request	boundary	developer_jobs	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_transport.TransportTests.test_cancellation_after_partial_output_closes_socket_no_plan	boundary	developer_jobs	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -869,7 +869,7 @@ test_developer_workspace.StrayOutputs.test_nested_build_is_removed_and_the_listi
 test_developer_workspace.ClosedAdmission.test_failed_probe_never_executes_source_and_recovers	whitebox	developer_workspace	rust_test	workspace_tests::test_failed_probe_never_executes_source_and_recovers	2	1
 test_developer_workspace.ClosedAdmission.test_probe_cache_is_bound_to_all_actual_lease_fds_and_identity	whitebox	developer_workspace	rust_test	workspace_tests::test_probe_cache_is_bound_to_all_actual_lease_fds_and_identity	1	15
 test_developer_workspace.ClosedAdmission.test_unknown_profile_arguments_platform_and_missing_tools_fail_closed	whitebox	developer_workspace	rust_test	workspace_tests::test_unknown_profile_arguments_platform_and_missing_tools_fail_closed	1	1
-test_developer_workspace.HostExecution.test_a_command_whose_group_answers_eperm_still_reports_its_result	whitebox	developer_workspace	python_only		1	0
+test_developer_workspace.HostExecution.test_a_command_whose_group_answers_eperm_still_reports_its_result	whitebox	developer_workspace	shim	run_all.py, all ports (3.12.14), 2026-10-27; EPERM logic: earendel-sandbox exec::tests::killpg_eperm_on_a_finished_group_is_done	1	0
 test_developer_workspace.HostExecution.test_a_group_left_with_only_zombies_is_already_gone	whitebox	developer_workspace	python_only		0	2
 test_developer_workspace.HostExecution.test_actual_rust_compile_test_launch_package_zip_and_tamper	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	3
 test_developer_workspace.HostExecution.test_admission_real_denied_read_write_network_and_private_environment	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
@@ -939,8 +939,8 @@ test_environment_gaps.DeleteAndPrevious.test_previous_needs_an_earlier_change	pu
 test_environment_gaps.StaleProgram.test_input_variants_rebuild_a_stale_program_too	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
 test_environment_gaps.StaleProgram.test_running_build_app_after_an_edit_rebuilds_it_first	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
 test_environment_gaps.StaleProgram.test_the_rust_test_profile_says_build_app_is_not_rebuilt	pure		shim	shim.py --port developer_skills test_environment_gaps (3.12.14): 32/32, developer_skills.read 2 Rust calls	0	0
-test_environment_gaps.UntrustedData.test_the_persons_file_and_earlier_output_are_marked_untrusted	whitebox	developer_tools	python_only		0	1
-test_environment_gaps.UntrustedData.test_the_prompt_says_program_output_and_files_are_data	pure	developer_tools	python_only		0	0
+test_environment_gaps.UntrustedData.test_the_persons_file_and_earlier_output_are_marked_untrusted	whitebox	developer_tools	shim	run_all.py, all ports (3.12.14), 2026-10-27	0	1
+test_environment_gaps.UntrustedData.test_the_prompt_says_program_output_and_files_are_data	pure	developer_tools	scenario	jobs/texts_diff.py 31 texts 0 differences (3.12.14), 2026-10-27	0	0
 test_environment_gaps.TimeLimits.test_brief_limits_follow_the_slowest_measured_model	pure		shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); developer_brief_diff constants	0	0
 test_environment_gaps.DeadlineFromSpeed.test_a_fast_model_keeps_the_deadline	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
 test_environment_gaps.DeadlineFromSpeed.test_a_slow_model_gets_more_time_once	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0

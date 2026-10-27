@@ -246,7 +246,7 @@ the main session, which tracks it in ROADMAP.
 
 | Item | Measure | 2026-10-26 |
 |---|---|---|
-| S1 tests | Tests passing with Rust reached (`run_all.py`, 3.12.14), or rust_test/scenario rows whose named Rust proofs exist (`rust_proofs_check.py`) and pass (`cargo_tests.py`), out of main's suite minus the plug-in tests (D5); target 90 % | **Met, 2026-10-26 07:50 on `5f2d109b` (main 853d545d): 1,248 / 1,384 = 90.2 %** (target 1,246, margin 2). Python 1,401 pass; with all ports 1,356 pass. Strict count (green with Rust reached in this run only): 1,137 = 82.2 %; the gap is white-box and fault-injection tests proven natively. No `shim` row fails with ports. cargo_tests: 551 tests, 1 failing only because TMPDIR was 166 characters (gpg socket path limit; passes with the default TMPDIR). The real Application Support changed during the run: it was the installed app (pid 93463, Python 3.15.0, header app 0.2.22), not this run |
+| S1 tests | Tests passing with Rust reached (`run_all.py`, 3.12.14), or rust_test/scenario rows whose named Rust proofs exist (`rust_proofs_check.py`) and pass (`cargo_tests.py`), out of main's suite minus the plug-in tests (D5); target 90 % | **Met, 2026-10-26 07:50 on `5f2d109b` (main 853d545d): 1,248 / 1,384 = 90.2 %** (target 1,246, margin 2). Python 1,401 pass; with all ports 1,356 pass. Strict count (green with Rust reached in this run only): 1,137 = 82.2 %; the gap is white-box and fault-injection tests proven natively. No `shim` row fails with ports. cargo_tests: 551 tests, 1 failing only because TMPDIR was 166 characters (gpg socket path limit; passes with the default TMPDIR). The real Application Support changed during the run: **corrected 2026-10-27**: not the installed app (its Python is 3.12.14). A process on Homebrew Python 3.15 with the real HOME recreated RuntimeDiagnostics/events.jsonl; see Open problems. Not this run either (3.12.14 with a scratch HOME) |
 - Python passes 1,342; with all ports 1,098 pass and reach Rust.
 - S1 rule (green with Rust reached, or a rust_test/scenario row not failing): **1,145 / 1,324 = 86.5 %**, 47 short of the target.
 - Plus the 9 MCP tests proven by `mcp/run_tests.py`, which run_all does not route.
@@ -257,7 +257,7 @@ the main session, which tracks it in ROADMAP.
   - a few may be real differences (`api_allocation_failed` vs `api_busy`, `KeyError 'tools'`, a stop in a migration returning ok);
   - 11 are subagent tests and 1 a docker test, not ported by design.
 - Two agents (s1data, s1ws) are closing them.
-- The real Application Support changed during the run: it was the installed 0.2.21 app (pid 93463) recreating its `events.jsonl` (header app 0.2.21, Python 3.15.0) and the Docker Postgres. Not this run. ≥ 1,075 proven green in one combined run (10-25); a new combined run is due after the current agents. Python-only: 170, of which docker 16 and subagent 11 are to port, and host_selection 4, supply_chain 3 and training_dataset 9 have no host to port |
+- The real Application Support changed during the run: **corrected 2026-10-27**: not the installed app (its Python is 3.12.14). A process on Homebrew Python 3.15 with the real HOME recreated RuntimeDiagnostics/events.jsonl; see Open problems. Not this run either (3.12.14 with a scratch HOME). ≥ 1,075 proven green in one combined run (10-25); a new combined run is due after the current agents. Python-only: 170, of which docker 16 and subagent 11 are to port, and host_selection 4, supply_chain 3 and training_dataset 9 have no host to port |
 | S2 Heavy bench | 15 developer tasks, Python then Rust on the same commit; Rust PASS count ≥ Python's; harness-error pairs re-run; replay differential 0 | **Passed, 2026-10-27 06:42**, on `ab945ce8` (`qwen3.6:35b-coding`, tool loop). First pass: Python 5, Rust 4; the 3 disputed pairs re-run twice each. Totals over 21 runs per host: Python 8, Rust 10; disputed 5/9 against 7/9 (details and the false-accept finding in docs/rust-migration/bench/README.md). CPU contention recorded per pair |
 - R2's leak check, 08:55–10:15: its builds at nice 10 and 50+ fake-Ollama jobs at normal priority;
 - the lead's own nice-19 cargo tests and http_diff after 10:30.
@@ -453,6 +453,13 @@ Older plan (kept for reference):
   409 in Python and is forwarded in Rust; both log `yielded`. It is probably a Python
   person-first bug: the cancelled drain still holds ADMISSION. Kept in http_diff's KNOWN list until
   A decides.
+
+- **Isolation breach on main's side (2026-10-27).** The founder's real
+  `RuntimeDiagnostics/events.jsonl` was recreated, losing its history, at least three times: 10-26
+  04:05 and 07:51, 10-27 07:38. Each time the header's python_version was 3.15.x (Homebrew), never
+  the installed app's 3.12.14. So a test process on Homebrew Python with the real HOME wrote it. The
+  lead had wrongly attributed the first two to the installed app. Reported to main with fix
+  suggestions: check.sh with a scratch HOME, and an isolation guard in runtime_diagnostics.
 
 ## Measured numbers
 
