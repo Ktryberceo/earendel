@@ -10,19 +10,20 @@ The plan stops at "Authorizations needed" in ROADMAP until he provides them.
 | Choice | Decision | Why |
 |---|---|---|
 | Base model | **`Qwen/Qwen3.6-35B-A3B`** (Heavy's family) first; `Qwen/Qwen3.8-27B` (Medium) second | Heavy locally is `qwen3.6:35b-coding`: `/api/show` gives architecture `qwen35moe`, 35,505,251,456 parameters, parent `qwen3.6-source:35b-a3b-mtp-q4_K_M-20260824` and a coding sampling preset (temperature 0.6). HF has one Qwen3.6-35B-A3B (Apache-2.0); Tinker lists it at **1.177 USD per million training tokens**, 3.5× cheaper than Qwen3.8-27B (4.103). Medium follows once the pipeline is proven, because it is the founder's priority model too. |
-| Method | **LoRA SFT**, rank 32 (Tinker's default); attention, MLP (MoE experts included: "MLP layers (including MoE layers)") and unembedding are trained by default; loss `TrainOnWhat.ALL_ASSISTANT_MESSAGES` on whole trajectories | Our data are complete multi-turn trajectories; whole-trajectory training costs one pass per trajectory (≈ 20k tokens each today), while one sample per turn costs ≈ 7× more (1.55M tokens for 209 turns of 10 trajectories, measured with the Qwen3.5 tokenizer). Caveat: when a renderer drops earlier turns' reasoning, the cookbook's `build_supervised_examples` makes one example per trained message, which brings the 7× back; measure on the smoke run. |
-| Renderer | `qwen3_5` for Qwen3.6-35B-A3B; `qwen3_8_xhigh_reasoning` (the HF default) for Qwen3.8-27B; tools via `create_conversation_prefix_with_tools`, tool results as `role="tool"` | The smoke run compares the rendered tokens with what Ollama sends for the same messages before any paid pilot. |
+| Method | **LoRA SFT**, rank 32 (Tinker's default); attention, MLP (MoE experts included: "MLP layers (including MoE layers)") and unembedding are trained by default; **one sequence per trajectory**, loss on every assistant turn that reasoned (`TrainOnWhat.CUSTOMIZED`) | Measured with the real renderers and tokenizers (`training/tinker_sft.py --dry-run`, 2026-10-26): one example per turn, as the cookbook does for these renderers, turned 11 trajectories into 274 examples and 4.23 M tokens per epoch with only 121 k tokens (2.9 %) under loss, because every example repeats the system prompt, the tool schemas and the history. One sequence per trajectory: 231 k tokens per epoch, 69 k under loss (30 %), 18× cheaper. The renderers lack the "extension property" only for turns that did not reason (their history rendering differs from how they were sampled), so those turns stay context, never targets. |
+| Renderer | `qwen3_5_preserve_thinking` for Qwen3.6-35B-A3B (Arc sends earlier reasoning back, as this renderer does); `qwen3_8_xhigh_reasoning` (the HF default) for Qwen3.8-27B; tools via `create_conversation_prefix_with_tools`, tool results as `role="tool"` with the id of the call they answer | The smoke run compares the rendered tokens with what Ollama sends for the same messages before any paid pilot. |
 | Hyper-parameters | `get_lr(model_name, is_lora=True)` (calibrated for Qwen; LoRA ≈ 10× the full fine-tune rate), linear decay, batch 8 trajectories, 2 epochs, sampler checkpoint each epoch with a 30-day TTL, early stop on the held-out loss | Recorded, not tuned on the bench. |
 | Context | 64K (the price tier) | Arc's view never exceeds 64 KiB of messages; trajectories over 60k tokens are filtered out. |
 | Data | `training/build_dataset.py` output: **train split only** | Held-out tasks are never uploaded. Claude-agent transcripts are excluded until the founder clears Anthropic's terms (ROADMAP Authorizations needed). |
 
 ## Data: what exists, what is needed
 
-Measured 2026-10-25 (`training/build_dataset.py`, all of `output/bench`): 64 transcripts seen,
-**14 verified trajectories** (17 accepted, 3 duplicates) — 10 train, 4 held-out — about 282k tokens.
-Rejections: 33 jobs not delivered, 13 verifier fails, 1 too long. Six of the ten train
-trajectories are the same task (u05). **This is far too little and too narrow to fine-tune.** A
-LoRA on it would learn u05.
+Measured 2026-10-26 (`training/build_dataset.py`, all of `output/bench`): 72 transcripts seen; with
+every quality rule, **6 verified trajectories in today's harness** (3 train, 3 held-out, about 222k
+tokens). 40 more verified runs predate the 2026-10-20 tool-loop rebuild (thinking off, another context
+policy) and are left out (`old_harness`): training on them would teach the old loop. Rejections: 20
+jobs not delivered, 5 verifier fails, 1 too long. **This is far too little to fine-tune**; it is
+enough for the smoke run that proves the pipeline.
 
 Before any paid run, collect ≥ 300 verified trajectories over ≥ 40 tasks that are **not bench
 tasks** (ROADMAP: "training data comes from a separate curriculum and never overlaps the bench").
@@ -34,20 +35,25 @@ what makes the data better than the model that produced it.
 
 ## Cost (USD, prices of 2026-10-25, before tax)
 
-Formula: training tokens = trajectories × mean tokens × epochs; cost = tokens/1e6 × train price.
-Evaluation runs locally after export (offline, free), so no Tinker sampling is planned.
-Checkpoint storage 0.10 USD/GB-month (a rank-32 LoRA of a 35B MoE is a few hundred MB).
+Tinker bills every token of every forward/backward pass. `training/tinker_sft.py --dry-run` renders the
+upload with the base's own tokenizer and prints the exact count: trajectory tokens × epochs plus one
+held-out loss pass per epoch. A trajectory of today's harness is ≈ 40k rendered tokens (system prompt
+and tool schemas included). Evaluation of the result runs locally after export (offline, free).
+Checkpoint storage 0.10 USD/GB-month (a rank-32 LoRA is a few hundred MB).
 
-| Run | Trajectories × tokens × epochs | Tokens | Qwen3.6-35B-A3B (1.177) | Qwen3.8-27B (4.103) |
+| Run | Upload | Billed tokens | Qwen3.6-35B-A3B (1.177) | Qwen3.8-27B (4.103) |
 |---|---|---:|---:|---:|
-| Smoke (pipeline only) | 16 × 20k × 1 | 0.32 M | 0.38 | 1.31 |
-| Pilot | 300 × 25k × 2 | 15 M | 17.66 | 61.55 |
-| Full (M6 target) | 2,000 × 25k × 2 | 100 M | 117.70 | 410.30 |
+| Smoke (pipeline only), **measured** | today's 3 train + 3 held-out, 2 epochs | 0.50 M | **0.58** | **2.04** |
+| Pilot, projected | 300 train + 60 held-out × 40k × 2 epochs | 28.8 M | 33.90 | 118.17 |
+| Full (M6 target), projected | 2,000 + 300 × 40k × 2 | 184 M | 216.57 | 754.95 |
 
-With 30 % reserve for reruns and a second seed: **smoke + pilot ≈ 25 USD on Heavy's family,
-≈ 82 USD on Medium's**. The authorization asked for is 100 USD (smoke + pilot on both families),
-with a hard rule: no run without a written cost estimate from the exact token count of the upload,
-and no retry without reading the failure.
+With 30 % reserve: **smoke on both families + Heavy-family pilot ≈ 47 USD**; a Medium pilot
+≈ 154 USD more, only after the Heavy pilot shows a held-out gain. The authorization asked for is
+**50 USD** now. Hard rules in the script: it prints the estimate from the exact token count and
+refuses to start above `--budget-usd`; no retry without reading the failure.
+
+(The first version of this plan, 2026-10-25, estimated 25k tokens per trajectory without rendering
+anything; the measured 40k and the per-turn trap above replace it.)
 
 ## How the weights come back and run offline
 
@@ -89,6 +95,16 @@ Thinking Machines for training ("will not use your Customer Content for model tr
 fine-tuning"); trained models are ours, "including lawful commercial or production purposes"; the
 base weights stay under Qwen's Apache-2.0. Full notes with quotes: [tinker-docs.md](tinker-docs.md).
 
+## The script
+
+`training/tinker_sft.py` in its own venv (`tinker==0.34.0`, `tinker-cookbook==0.5.8`, both
+Apache-2.0, installed hash-pinned with `uv pip compile --generate-hashes`; 0.34.0 rather than the
+day-old 0.36.0). `--dry-run` needs only the base's tokenizer files from Hugging Face and sends
+nothing to Tinker. A paid run: `bash training/with_tinker_key.sh <venv>/bin/python -I
+training/tinker_sft.py --dataset <dir> --family heavy --budget-usd 50 --out output/training/runs/<name>`;
+it trains, logs loss per step and held-out loss per epoch, saves sampler weights each epoch (30-day
+TTL) and downloads the final adapter.
+
 ## Founder steps (only he can do these)
 
 He is already logged in to Tinker (main session, 2026-10-25).
@@ -108,7 +124,8 @@ He is already logged in to Tinker (main session, 2026-10-25).
    Scripts run as `bash training/with_tinker_key.sh <command>`: it refuses a file that git tracks or
    that others can read, loads the key into that one process's environment, and never prints it.
    Delete the line or revoke the key in the console to withdraw access.
-3. **Budget**: the line in ROADMAP "Authorizations" (proposed: 100 USD for smoke + pilot).
+3. **Budget**: the line in ROADMAP "Authorizations" (proposed: 50 USD for the smoke runs and the
+   Heavy-family pilot).
 4. **Claude transcripts**: not usable as training data under Anthropic's current terms without
    Anthropic's written authorization ([anthropic-terms.md](anthropic-terms.md)); they stay excluded
    by code (`training/build_dataset.py`, `outside_agent`). Asking Anthropic is his call.

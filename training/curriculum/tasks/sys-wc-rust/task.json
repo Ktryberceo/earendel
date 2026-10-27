@@ -1,0 +1,22 @@
+{
+  "id": "sys-wc-rust",
+  "domain": "systems",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 2,
+  "split": "train",
+  "requirements": [
+    "app [-l] [-w] [-c] file... counts lines, words and bytes; no flags = all three",
+    "flags combine (also as -lw); columns always lines, words, bytes",
+    "each number right-aligned in width 8, then a space and the file name as given",
+    "a 'totale' line when more than one file is named",
+    "words = maximal runs of bytes outside space, \\t, \\n, \\r, 0x0B, 0x0C; files read as bytes",
+    "no file arguments: read stdin, numbers only",
+    "missing file: 'app: <nome>: file non trovato' on stderr, continue, exit 1; unknown option exit 2",
+    "#[cfg(test)] unit tests for word counting"
+  ],
+  "added": "2026-10-26",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Files are generated with fixed seeds (binary bytes, every ASCII whitespace including 0x0B, no final newline, sizes around the 64 KiB buffer boundary, a 6 MB file); the truth is the verifier's own counting, cross-checked on every file against LC_ALL=C /usr/bin/wc before the program runs."
+}

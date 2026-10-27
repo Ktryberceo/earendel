@@ -1,0 +1,20 @@
+{
+  "id": "sw-toposort-rust",
+  "domain": "software",
+  "language": "rust",
+  "kind": "real",
+  "difficulty": 3,
+  "split": "train",
+  "requirements": [
+    "reads 'task: dep1 dep2 ...' lines on stdin; undeclared deps are tasks; duplicated lines merge",
+    "prints every task once, dependencies first; among ready tasks the alphabetically smallest (byte order) first",
+    "on a cycle: nothing on stdout, 'cycle: a -> b -> a' on stderr, exit 2",
+    "reported cycle: shortest route from the smallest task on any cycle back to itself, ties broken alphabetically task by task",
+    "malformed line (no ':' or empty task name): message with the line number on stderr, exit 1",
+    "#[cfg(test)] unit tests for ordering, tie-break and cycle report"
+  ],
+  "added": "2026-10-26",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "Random DAGs and graphs with injected cycles and self-dependencies (fixed seeds, up to 3000 tasks), rendered with shuffled lines, split and repeated declarations, undeclared dependencies and irregular whitespace. Truth: the verifier's Kahn order with a min-heap (checked against every edge) and, for cycles, Kosaraju components plus a sorted breadth-first search; the cycle rule was cross-checked against brute-force enumeration on 2556 small cyclic graphs while authoring."
+}

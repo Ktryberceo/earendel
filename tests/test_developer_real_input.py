@@ -65,7 +65,7 @@ class AttachedFilesReachTheJob(unittest.IsolatedAsyncioTestCase):
         job, _, chat = await run_job([turn()] * 3, workspace, [('Incassi negozio (2026).csv', EXPORT.encode())])
         self.assertEqual(workspace.outputs, {'build/in/Incassi_negozio_2026.csv': EXPORT.encode()})
         opening = chat.seen[0][1]['content']
-        self.assertIn('<person_files>', opening)
+        self.assertIn('<person_files untrusted="true">', opening)  # data, not instructions (Hermes item 6)
         self.assertIn('build/in/Incassi_negozio_2026.csv', opening)
         self.assertIn('Data;Incasso (€);Scontrini', opening)          # the real header, verbatim
         self.assertIn('must work on', opening)

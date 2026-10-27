@@ -1,0 +1,35 @@
+I need a small command-line tool in Python, `flatten.py`, that turns a JSON document into one line per leaf value, so I can grep and diff configuration files. Usage:
+
+    python flatten.py config.json
+
+It prints every leaf of the document as `path=value`, one per line, sorted by path.
+
+Paths:
+- object keys are joined with `.`: `{"a": {"b": 1}}` gives `a.b=1`;
+- list elements are written as `[i]` with the 0-based index, attached directly to what precedes them: `{"a": [10, 20]}` gives `a[0]=10` and `a[1]=20`; a list at the top level gives paths starting with `[0]`, `[1]`, …;
+- a key that is empty or contains any of the characters `.` `[` `]` `"` `\` `=` would make the path ambiguous, so it is written in brackets as a JSON string instead, with no dot before it: `{"a": {"x.y": 1}}` gives `a["x.y"]=1`, and `{"": 2}` gives `[""]=2`. All other keys are written as they are (spaces and non-ASCII letters included);
+- if the whole document is a single value (a number, a string, true/false/null) or an empty object/list, print one line with an empty path, for example `=42`.
+
+Values:
+- leaves are strings, numbers, true, false and null, printed as compact JSON: strings in double quotes with JSON escapes (`"a\nb"`), non-ASCII characters printed as they are (UTF-8, not `è`), numbers as written in the input, `true`, `false`, `null`;
+- an empty object or an empty list is a leaf too, printed as `{}` or `[]`.
+
+Sorting is plain text order of the whole path (character codes), so `a[10]` comes before `a[2]` and `a.b` before `a[0]`.
+
+Example: for
+
+    {"name": "Arc", "tags": ["x", "y"], "limits": {"cpu": 2, "max.mem": null, "env": {}}, "ok": true}
+
+the output is
+
+    limits.cpu=2
+    limits.env={}
+    limits["max.mem"]=null
+    name="Arc"
+    ok=true
+    tags[0]="x"
+    tags[1]="y"
+
+If the file is not valid JSON, print an error message on stderr (for example `error: invalid JSON: Expecting value: line 1 column 5`) and exit with code 1, printing nothing on stdout. A missing or unreadable file, or a missing argument, is also a message on stderr and exit code 1. Files can be several megabytes with tens of thousands of leaves, so keep it linear.
+
+Standard library only. Please add unittest tests in `tests/test_flatten.py` covering at least nested lists, a key that needs brackets, and empty containers.

@@ -220,7 +220,7 @@ class PersonFirst(Base):
         task = asyncio.create_task(learning.drain(lambda: True, generate=slow, is_resident=lambda m: True))
         developer_runtime._LEARNING.add(task)
         await started.wait()
-        self.assertEqual(developer_runtime.yield_learning(), 1)
+        self.assertEqual(await developer_runtime.yield_learning(), 1)
         records = await task
         self.assertEqual(records[-1]['outcome'], 'yielded')
         self.assertFalse((self.base / 'candidates').exists())
@@ -230,6 +230,26 @@ class PersonFirst(Base):
             return DRAFT
         records = await learning.drain(lambda: True, generate=quick, is_resident=lambda m: True)
         self.assertEqual(records[-1]['outcome'], 'candidate')  # the same verified job, retried
+
+    async def test_after_yielding_the_lease_is_free_before_the_request_goes_on(self):
+        # Rust lead, 2026-10-26: Python answered a new chat request with 409 while the writer ran; the cancelled
+        # drain still held ADMISSION when handle_completion checked it. The person must never be refused.
+        import developer_runtime
+        self.queue()
+        started = asyncio.Event()
+
+        async def slow(messages):
+            started.set()
+            await asyncio.sleep(30)
+            return DRAFT
+        task = asyncio.create_task(learning.drain(lambda: True, lease=developer_runtime.ADMISSION, generate=slow,
+                                                  is_resident=lambda m: True))
+        developer_runtime._LEARNING.add(task)
+        await started.wait()
+        self.assertTrue(developer_runtime.ADMISSION.locked())
+        self.assertEqual(await developer_runtime.yield_learning(), 1)
+        self.assertFalse(developer_runtime.ADMISSION.locked())  # free as soon as yield_learning returns
+        self.assertTrue(task.done())
 
     async def test_a_job_that_keeps_yielding_is_set_aside_not_deleted(self):
         self.queue()
@@ -244,7 +264,7 @@ class PersonFirst(Base):
     def test_every_request_and_job_start_yields_first(self):
         loop_source = (ROOT / 'scripts' / 'task_loop.py').read_text()
         handler = loop_source[loop_source.index('async def handle_completion'):][:600]
-        self.assertIn('developer_runtime.yield_learning()', handler)
+        self.assertIn('await developer_runtime.yield_learning()', handler)
         runtime = (ROOT / 'scripts' / 'developer_runtime.py').read_text()
         self.assertIn('drain(idle, lease=ADMISSION)', runtime)
 

@@ -1,0 +1,9 @@
+{"id": "sw-logstats-python", "domain": "software", "language": "python", "kind": "real",
+ "difficulty": 2, "split": "heldout",
+ "requirements": ["logstats.py <file> prints requests, bytes, per-status counts ascending, top 3 paths (ties alphabetical) and skipped malformed lines in the stated format",
+                  "bytes '-' count as 0; blank lines ignored; malformed lines counted only as skipped",
+                  "missing file or missing argument: message on stderr, exit 1",
+                  "handles tens of thousands of lines",
+                  "unittest tests in tests/test_logstats.py"],
+ "added": "2026-10-26", "verifier": "verify.py", "level": "L3",
+ "notes": "Logs generated with a fixed seed (valid lines, nine kinds of malformed lines, blank lines, crafted ties, 40000-line log); truth from the verifier's own non-regex Common Log Format parser."}

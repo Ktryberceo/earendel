@@ -1,0 +1,28 @@
+The command-line RPN calculator in Rust you wrote for me (main.rs, one expression per line on stdin, one result per line) has two bugs I found while checking my homework with it:
+
+- Subtraction and division use the operands the wrong way round. `10 4 -` prints `-6` and `8 2 /` prints `0.25`; they should be `6` and `4` (in RPN the first operand pushed is the left one: `a b -` means a - b).
+- Dividing by zero never gives an error: `1 0 /` prints `0`, `0 1 /` prints `inf`. A division by zero should print `error: division by zero` for that line.
+
+Please fix both, and while you are there add two operators:
+- `^` (power): `2 10 ^` is 2 to the power 10 = `1024`, `9 0.5 ^` = `3`.
+- `sqrt` (unary, takes one value): `16 sqrt` = `4`. The square root of a negative number prints `error: domain`; the same for a power that is not a real number, like `-8 0.5 ^`.
+
+Keep everything else as it is: numbers can be negative or decimal (`-2.5`), results printed with up to 6 decimals and trailing zeros removed (`2 3 /` prints `0.666667`, `0.1 0.2 +` prints `0.3`, never `-0`), `error: stack underflow` when an operator has too few values, `error: unknown token X` for anything that is neither a number nor an operator, `error: too many values` when more than one value is left at the end, and empty lines are skipped. The first error on a line wins (tokens are read left to right) and the program moves on to the next line.
+
+Example input:
+10 4 -
+3 4 + 2 *
+2 10 ^
+1 0 /
+-4 sqrt
+5 x +
+
+expected output:
+6
+14
+1024
+error: division by zero
+error: domain
+error: unknown token x
+
+Update the unit tests in main.rs so they would have caught the operand order and cover the new operators.

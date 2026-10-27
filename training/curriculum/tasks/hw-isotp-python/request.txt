@@ -1,0 +1,33 @@
+Ciao, mi serve un programma Python da riga di comando, `isotp.py`, che ricomponga i messaggi ISO-TP (ISO 15765-2, CAN classico con frame da 8 byte) a partire da un log di traffico CAN.
+
+Uso: `python isotp.py <file>`
+
+Il file ha un frame CAN per riga, nel formato di candump: `(<timestamp>) <ID>#<dati>`, per esempio `(1698765432.123456) 7E8#0322F190`. L'ID è in esadecimale (da 1 a 8 cifre), i dati sono da 0 a 8 byte in esadecimale senza spazi (maiuscole o minuscole). Il timestamp non serve. Le righe vuote si saltano.
+
+Il primo byte dei dati (PCI) dice il tipo di frame:
+- single frame `0L`: L (da 1 a 7) byte di payload subito dopo;
+- first frame `1L LL`: lunghezza totale del messaggio su 12 bit (da 8 a 4095), poi i primi 6 byte di payload;
+- consecutive frame `2N`: numero di sequenza N, poi fino a 7 byte di payload. Il primo consecutive frame dopo il first frame ha N=1, poi 2, 3 ... 15, e dopo 15 si riparte da 0 (0, 1, 2 ...);
+- flow control `3x` e qualsiasi altro tipo: si ignorano.
+I byte oltre la lunghezza dichiarata sono riempimento (padding) e vanno scartati.
+
+Ogni ID CAN è un flusso separato. Sul bus parlano più centraline insieme e i frame di messaggi diversi arrivano mescolati, quindi lo stato della ricomposizione (messaggio in corso, byte già ricevuti, prossimo numero di sequenza atteso) va tenuto per ID: un frame di un ID non deve mai toccare il messaggio in corso di un altro.
+
+Output su stdout, una riga per evento, nell'ordine in cui gli eventi avvengono nel log:
+- messaggio completo: `<ID> <lunghezza> <payload>`, lunghezza in decimale e payload in esadecimale maiuscolo senza spazi, per esempio `7E0 3 22F190`;
+- numero di sequenza sbagliato: `<ID> errore sequenza: atteso X, ricevuto Y` (X e Y in decimale). Il messaggio viene scartato e i consecutive frame successivi di quell'ID si ignorano finché non arriva un nuovo single frame o first frame;
+- un nuovo first frame o single frame mentre su quell'ID c'è già un messaggio in corso: `<ID> messaggio interrotto`, poi il nuovo frame si tratta normalmente.
+Un consecutive frame senza un messaggio in corso si ignora; un messaggio ancora incompleto alla fine del file non stampa niente. L'ID si stampa come compare nel log.
+
+Esempio, con questo file:
+(0.000000) 7E0#0322F19000000000
+(0.001000) 7E8#100A62F190414243
+(0.002000) 7E0#3000000000000000
+(0.003000) 7E8#2144454647CCCCCC
+l'output è:
+7E0 3 22F190
+7E8 10 62F19041424344454647
+
+Errori: una riga che non rispetta il formato (manca `#`, cifre esadecimali non valide o in numero dispari, più di 8 byte di dati) non ferma il programma: stampa su stderr `isotp: riga N non valida` (N è il numero della riga nel file, contando da 1) e prosegue con le altre; alla fine esce con codice 1. Se il file non esiste stampa un messaggio su stderr ed esce con codice 2. Altrimenti esce con 0.
+
+Scrivi anche dei test unitari con unittest nella cartella `tests/`: single frame, messaggio lungo che fa il giro dei numeri di sequenza, errore di sequenza, frame di ID diversi mescolati.

@@ -1,0 +1,9 @@
+{"id": "ml-linreg-python", "domain": "ml", "language": "python", "kind": "real",
+ "difficulty": 3, "split": "train",
+ "requirements": ["regressione.py train.csv test.csv fits multiple linear regression by full-batch gradient descent on features standardized with training statistics, standard library only",
+                  "a constant training feature is standardized to 0 (no division by zero) in training and test",
+                  "prints one 6-decimal prediction per test row, then 'rmse_train <value>' with 6 decimals; predictions match ordinary least squares closely",
+                  "missing/empty file, wrong column count, non-numeric value or no training rows: message on stderr, exit 1; header-only test prints only rmse_train",
+                  "unittest tests in tests/test_regressione.py"],
+ "added": "2026-10-26", "verifier": "verify.py", "level": "L3",
+ "notes": "Noisy linear data generated with a fixed seed (scales 1e-3..1e4, correlated features, constant column, test set shifted from the training range, 3000x8); truth is the verifier's own least-squares solution (normal equations, Gaussian elimination). Predictions must be within 1% of the target spread of OLS, test RMSE within 1% of OLS, rmse_train within 1%."}
