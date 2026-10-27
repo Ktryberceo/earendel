@@ -86,3 +86,16 @@ code paths are proven byte-identical by the replay differential: given the same 
 same requests and verdicts. So, as agreed with main ("re-run the disputed pairs, not the whole set"),
 the 3 disputed pairs are re-run twice each, in a separate log. S2 is decided on the totals including
 the re-runs.
+
+**Finding for acceptance work after the switch (not a parity issue).** In the first pass the host
+accepted a program the hidden verifier fails in 11 of 30 runs:
+- Python: pairs 2, 3, 8, 12, 13;
+- Rust: pairs 1, 2, 7, 12, 14, 15.
+
+The replay differential shows that both hosts reach the same verdict for the same model replies, so
+this acceptance gap belongs to the product's checks and review, not to either host. Recurring
+defects that pass acceptance: non-ASCII output encoding (7), boundary and error exit codes (3, 8),
+output layout (12, 15), file modes (13), and a panic on a range (14).
+
+The disputed pairs are reported as k/3 per host once the re-runs end. Python's first ml-kmeans
+run counts like any other but is flagged: it ran under DISCTALE's CPU load.
