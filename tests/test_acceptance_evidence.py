@@ -160,6 +160,8 @@ class RecordedProgramsAreRunBeforeAcceptance(unittest.IsolatedAsyncioTestCase):
         kept = [r for r in job.history if r.get('phase') == 'acceptance_spec'][0]
         self.assertEqual(kept['command'], ['{program}'])
         self.assertEqual(kept['example_args'], [['build', '1', 'read-holding', '0', '10']])
+        # S2 analysis, 2026-10-27: without the expected outputs no refusal could be replayed.
+        self.assertEqual(kept['spec_examples'][0]['stdout'], '01 03 00 00 00 0A C5 CD')
 
     async def test_cobs_an_independent_oracle_finds_the_boundary_the_examples_miss(self):
         examples = [{'args': ['encode'], 'stdin': '', 'stdout': '01', 'exit_code': 0},
@@ -184,6 +186,14 @@ class RecordedProgramsAreRunBeforeAcceptance(unittest.IsolatedAsyncioTestCase):
         row = [r for r in job.history if r.get('phase') == 'acceptance'][0]
         self.assertEqual(row['oracle'], 'used')
         self.assertTrue(any('FIFO' in d for d in row['disagreements']))
+
+    async def test_a_rejected_oracle_says_which_example_it_missed(self):
+        wrong = COBS_ORACLE.replace("return ''.join('%02x' % b for b in enc(data)) + '\\n', 0", "return 'zz\\n', 0")
+        examples = [{'args': ['encode'], 'stdin': '00', 'stdout': '0101', 'exit_code': 0}]
+        job, result, _ = await self.run_job('cobs', self.spec(examples, wrong), acceptance=True)
+        row = [r for r in job.history if r.get('phase') == 'acceptance'][0]
+        self.assertEqual(row['oracle'], 'rejected')
+        self.assertIn('encode', row['oracle_reason'])
 
     async def test_an_oracle_that_misreads_the_examples_is_discarded_and_waived_after_one_block(self):
         wrong = COBS_ORACLE.replace("return ''.join('%02x' % b for b in enc(data)) + '\\n', 0", "return 'zz\\n', 0")

@@ -1660,7 +1660,10 @@ class ToolLoopJob(DeveloperJob):
                                      # Kept so a refusal can be replayed (session C: Medium ml-kmeans, 2026-10-26).
                                      'command': list(value.get('command') or []),
                                      'example_args': [list(e.get('args') or []) for e in value.get('examples') or []
-                                                      if isinstance(e, dict)][:10]})
+                                                      if isinstance(e, dict)][:10],
+                                     'spec_examples': [{key: (str(e.get(key))[:500] if key in ('stdin', 'stdout') else e.get(key))
+                                                        for key in ('args', 'stdin', 'stdout', 'exit_code')}
+                                                       for e in value.get('examples') or [] if isinstance(e, dict)][:10]})
             except (ValueError, OSError, TimeoutError) as error:
                 if str(error) == 'developer_deadline':
                     raise
@@ -1682,7 +1685,8 @@ class ToolLoopJob(DeveloperJob):
             failures += report['disagreements']
             self._acceptance_waived.add(fingerprint)
         self.history.append({'step': turn, 'phase': 'acceptance', 'ok': not failures, 'ran': report['ran'],
-                             'oracle': report['oracle'], 'example_failures': report['examples'],
+                             'oracle': report['oracle'], **({'oracle_reason': report['oracle_reason']}
+                                                            if report.get('oracle_reason') else {}), 'example_failures': report['examples'],
                              'disagreements': report['disagreements'], 'waived': waived,
                              'unvalidated_disagreements': report.get('unvalidated', [])})
         if failures:
