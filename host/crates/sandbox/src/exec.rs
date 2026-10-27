@@ -762,6 +762,71 @@ mod tests {
         assert_eq!(killpg_outcome(Err(Errno::INVAL)), Err(Errno::INVAL));
     }
 
+    /// tests/test_developer_workspace.py (same name), with real processes: a holder leads a new
+    /// group, starts a child that exits, keeps it unreaped (a zombie) and moves itself back to this
+    /// process's group, so the zombie is the group's only member. Darwin answers killpg there with
+    /// EPERM; the host's final killpg treats that group, and a group that does not exist, as done.
+    #[test]
+    fn test_a_group_left_with_only_zombies_is_already_gone() {
+        use std::io::BufRead;
+        use std::os::unix::process::CommandExt;
+        let home = rustix::process::getpgrp();
+        let mut holder = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "exec::tests::zombie_group_holder", "--ignored", "--nocapture", "--test-threads=1"])
+            .env(HOLDER_ENV, home.as_raw_nonzero().to_string())
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(holder.stdout.take().unwrap()).lines();
+        let ready = lines.any(|line| line.is_ok_and(|l| l.trim_end().ends_with("zombie-group-ready")));
+        let group = Pid::from_raw(holder.id() as i32).unwrap();
+        let outcome = std::panic::catch_unwind(|| {
+            assert!(ready, "the holder did not make its zombie group");
+            // The holder left the group, and the group still exists with only the zombie in it:
+            // the platform answers EPERM, the behaviour this guards against. Were the holder (or
+            // any live member) still in it, killpg would succeed and prove nothing.
+            assert_eq!(rustix::process::getpgid(Some(group)), Ok(home));
+            #[cfg(target_os = "macos")]
+            assert_eq!(rustix::process::kill_process_group(group, Signal::KILL), Err(Errno::PERM));
+            assert_eq!(kill_group_after_exit(group), Ok(()));
+            // no such group: also nothing to do
+            assert_eq!(kill_group_after_exit(Pid::from_raw((1 << 22) + 12345).unwrap()), Ok(()));
+        });
+        drop(holder.stdin.take());
+        let status = holder.wait().unwrap();
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+        assert!(status.success(), "holder {status:?}");
+    }
+
+    const HOLDER_ENV: &str = "EARENDEL_ZOMBIE_GROUP_HOME";
+
+    /// The holder process of the test above (this test binary started again); without its
+    /// environment variable it does nothing.
+    #[test]
+    #[ignore = "helper process of test_a_group_left_with_only_zombies_is_already_gone"]
+    fn zombie_group_holder() {
+        use rustix::process::{waitid, WaitId, WaitIdOptions};
+        use std::io::{Read, Write};
+        let Ok(home) = std::env::var(HOLDER_ENV) else { return };
+        let home = Pid::from_raw(home.parse().unwrap()).unwrap();
+        // in this process's own new group (process_group(0) above)
+        let child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let child = Pid::from_raw(child.id() as i32).unwrap();
+        // it has exited but stays unreaped: a zombie
+        waitid(WaitId::Pid(child), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).unwrap().unwrap();
+        // leave the group: only the zombie remains in it
+        rustix::process::setpgid(None, Some(home)).unwrap();
+        let mut out = std::io::stdout();
+        writeln!(out, "zombie-group-ready").unwrap();
+        out.flush().unwrap();
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    }
+
     fn capture(bytes: &[u8], chunk: usize) -> String {
         let mut c = Capture::default();
         for piece in bytes.chunks(chunk.max(1)) {
