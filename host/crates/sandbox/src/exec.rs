@@ -512,19 +512,23 @@ fn set(environment: &mut Vec<(String, String)>, key: &str, value: String) {
 ///
 /// D10 (security review L5): under load (4 parallel fd_leak runs, load ~190-240, 2026-10-25) the
 /// window outlasted a 250 ms retry 15 times in 8 runs (every run failed), and each time libproc
-/// listed no member at all in the group (`proc_listpgrppids` empty): the kernel's group outlives its last member. An EPERM for a
-/// group without members means nothing is left to kill, so it counts as done; EPERM with a
-/// member listed is retried for 250 ms and then still fails like Python. The run marker sweep
-/// runs after this either way.
+/// listed no member at all in the group (`proc_listpgrppids` empty): the kernel's group outlives its last member.
+///
+/// Main `8f4cef51` (`_kill_group`, 2026-10-27): Darwin also answers EPERM while the group holds
+/// only zombies, and Python now treats every EPERM like ESRCH: the members descend from the host's
+/// own child under the same user, so EPERM means none is left to signal. Rust follows. The 250 ms
+/// retry for a group that still listed a member made a finished command `process_unavailable`
+/// under load. The run marker sweep runs after this either way.
 fn kill_group_after_exit(pid: Pid) -> Result<(), Errno> {
-    let deadline = Instant::now() + Duration::from_millis(250);
-    loop {
-        match rustix::process::kill_process_group(pid, Signal::KILL) {
-            Ok(()) | Err(Errno::SRCH) => return Ok(()),
-            Err(Errno::PERM) if ffi::group_members(pid.as_raw_nonzero().get()).is_some_and(|m| m.is_empty()) => return Ok(()),
-            Err(Errno::PERM) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
-            Err(error) => return Err(error),
-        }
+    killpg_outcome(rustix::process::kill_process_group(pid, Signal::KILL))
+}
+
+/// The meaning of `killpg`'s answer for a group the host is ending: done unless it is neither
+/// success, ESRCH nor EPERM (Python's `_kill_group`).
+fn killpg_outcome(answer: Result<(), Errno>) -> Result<(), Errno> {
+    match answer {
+        Ok(()) | Err(Errno::SRCH) | Err(Errno::PERM) => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
@@ -747,6 +751,16 @@ fn pump(out_r: OwnedFd, err_r: OwnedFd, input: Option<(OwnedFd, Vec<u8>)>, wake_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// test_developer_workspace (main 8f4cef51): EPERM from killpg on a finished group (empty, or
+    /// only zombies) is not a failure; anything else still is.
+    #[test]
+    fn killpg_eperm_on_a_finished_group_is_done() {
+        assert_eq!(killpg_outcome(Ok(())), Ok(()));
+        assert_eq!(killpg_outcome(Err(Errno::SRCH)), Ok(()));
+        assert_eq!(killpg_outcome(Err(Errno::PERM)), Ok(()));
+        assert_eq!(killpg_outcome(Err(Errno::INVAL)), Err(Errno::INVAL));
+    }
 
     fn capture(bytes: &[u8], chunk: usize) -> String {
         let mut c = Capture::default();
