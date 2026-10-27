@@ -60,9 +60,11 @@ applies to both.
 | F3 | **No delivery past a stated-example failure** once F1, F2 and F4 remove false refusals: the cap then applies only to oracle disagreements; a stated example still failing at the cap ends the job as failed, sources kept | can-dbc, and page-replacement ×2 with F2 | certain for can-dbc; would have lost no correct program among the 6 (all were host bugs) | `developer_tools.acceptance` |
 | F4 | **Binary standard input**: an example whose input is hex text for a program that reads bytes is also run with the decoded bytes; either matching passes | 0 here, removes 2 false refusals (sensor frames) | certain for the refusals | `run_program` |
 | F5 | **Execute what the person will run when there is no example**: the host runs the delivered entry point once (script with `__main__`, `build/app` without arguments, a server on a leased port with one request) and refuses when nothing can run; the review gets the observed output | u05 ×2 (one certain: no `__main__`), kv-http possible | 1 certain, 2 probable | `developer_tools.finish`, review context |
-| F6 | **Label-free comparison for clustering-like outputs and an oracle that survives it** (rejections now recorded first) | k-means-2, cobs ×2, modbus possible | uncertain until the recorded oracle reasons are read | `check`; spec prompt |
+| F6 | **The oracle judged fairly**: same argument shape and named file as the program, placeholder examples left out of its validation, one regeneration when rejected. Replaying the recorded oracles: k-means-2 and wordfreq were rejected for host reasons, cobs, modbus, page-replacement and ustar for the oracle's own bugs | k-means-2, wordfreq ×2 reach the oracle's cases; the rest depend on a better oracle | uncertain | `run_oracle`, `check` |
 | F7 | **Materialise a folder placeholder** (`<cartella>`) with generated text files, then require exit 0 and output (crash check, like the run on the person's file) | wordfreq ×2 possible | uncertain (scale) | `run_program` |
 | F8 | **Non-ASCII variant of the stated example** when output echoes input values (same values with accents and CJK; same output) | csv-report | probable | reuse `developer_variants` substitution |
 
 Order of work: F1 (done), F2+F3 together (they are safe only together), F4, F5, then measure before F6–F8.
 No bench task content goes into any prompt: the fixes change how examples are stated, run and compared.
+
+Design and failing tests for F2–F6 (to be written in the Rust host after the switch): [plan.md](plan.md).
