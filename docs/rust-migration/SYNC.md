@@ -333,3 +333,12 @@ command, and check the binary's date before trusting a differential.
 
 `b55c24ad` (acceptance no longer doubles example values; oracle_reason; spec_examples) is being
 ported now.
+- `b55c24ad` ported in `03743a56` and `418b4eed`:
+  - test_developer_acceptance and test_acceptance_evidence: 20/20 against Rust;
+  - developer_acceptance_diff: 150,314 calls, 3,000 checks, 0 differences;
+  - replay_diff over 300 jobs: 0 differences;
+  - earendel-job: 82 tests.
+
+  Deviation kept from D10: Rust also names a reason when an oracle answers fewer examples than the
+  spec states, a case Python never rejects.
+- `8f4cef51` (EPERM from killpg) mirrored in `f76dbd58`: exec_differential 220 cases, 0 differences.
