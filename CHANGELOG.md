@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Commands no longer fail at random under load
+
+- A sandboxed command that had finished could come back as `process_unavailable` on a busy Mac
+  (macOS answers the final process-group kill with EPERM when nothing is left in the group). The
+  host now treats that as done, so the command keeps its output and exit code.
+
 ### Bench: what a capable model achieves inside Earendel
 
 - `bench/tools/claude_actor.py` runs a bench task with a Claude agent in Arc's place, through the app's own job, with no tool

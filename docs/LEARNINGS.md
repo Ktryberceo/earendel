@@ -434,6 +434,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-27 — On macOS, killpg answers EPERM when nothing in the group can be signalled.**
+  `test_shell_commands_through_the_tool_loop` and `test_generated_python_cannot_read_canonical_database_or_receipt`
+  failed under load with `process_unavailable` / `sandbox_probe_failed`. Not shared state between
+  check.sh runs: a host bug. `Workspace._execute` kills the run's group after the program exits and
+  caught only `ProcessLookupError` (ESRCH); Darwin returns EPERM instead while the group outlives its
+  last reaped member (`proc_listpgrppids` listed no member in 5/5 cases) and, deterministically, while
+  it holds only zombies. The PermissionError became `process_unavailable`: a finished command lost its
+  output and exit code (an Arc job saw a failure), the sandbox probe failed, and the sweep was skipped.
+  Fix: `_kill_group` treats EPERM like ESRCH (members all descend from the host's own child, same
+  user); regression tests build a real zombie-only group and force EPERM on a real run. Evidence
+  (all under `nice -n 19`): shell test under 12 busy cores 9/30 failed before, 0/30 after; 6 concurrent
+  copies 1/30 before, 0/30 after; data test, 6 concurrent under 48 busy loops (load ~130-170) 5/60
+  before, 0/60 after; every failure's traceback was `os.killpg` → `PermissionError` after exit. The
+  Rust host already accepts EPERM for an empty group (sandbox `exec.rs`, D10) but still retries 250 ms
+  and answers `process_unavailable` when a zombie is listed.
+
 - **2026-10-24 — The router must be told the chat already has a project.** In the 0.2.13 native
   round a correction of a delivered script ("Funziona, ma i mesi sono in inglese…") with its CSV
   still attached went to chat and timed out. `RuntimeDiagnostics/events.jsonl` showed

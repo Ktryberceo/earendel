@@ -864,6 +864,38 @@ test('detached child',()=>{
         self.assertIn('PermissionError', network['stderr'])
         self.assertEqual([row['path'] for row in self.workspace.list_files()], [])
 
+    async def test_a_group_left_with_only_zombies_is_already_gone(self):
+        # 2026-10-27: Darwin answers killpg with EPERM, not ESRCH, when no member can be signalled:
+        # a group of zombies (made here, deterministic) or, under load, an already empty group for a
+        # while after its leader was reaped. The run's final killpg met the latter and the finished
+        # command came back as process_unavailable (9/30 runs under all-core load).
+        code = ('import os,sys,time\n'
+                'child=os.fork()\n'
+                'if child==0: os._exit(0)\n'
+                'os.waitid(os.P_PID,child,os.WEXITED|os.WNOWAIT)\n'  # it has exited but stays unreaped: a zombie
+                'os.setpgid(0,int(sys.argv[1]))\n'     # leave the group: only the zombie remains in it
+                'print("ready",flush=True); sys.stdin.read()')
+        holder = await asyncio.create_subprocess_exec(sys.executable, '-I', '-c', code, str(os.getpgid(0)),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, process_group=0)
+        try:
+            self.assertEqual((await holder.stdout.readline()).strip(), b'ready')
+            with self.assertRaises(PermissionError):  # the platform behaviour this guards against
+                os.killpg(holder.pid, signal.SIGKILL)
+            developer_workspace._kill_group(holder.pid)
+            developer_workspace._kill_group(2 ** 22 + 12345)  # no such group: also nothing to do
+        finally:
+            holder.stdin.close()
+            await holder.wait()
+
+    async def test_a_command_whose_group_answers_eperm_still_reports_its_result(self):
+        # The final killpg runs after the program has exited: Darwin's EPERM for a group of
+        # zombies there means nothing is left to kill, not that the command could not start.
+        def zombie_group(pid, sig):
+            raise PermissionError(1, 'Operation not permitted')
+        with patch.object(developer_workspace.os, 'killpg', zombie_group):
+            result = await self.workspace.run_shell('echo hi')
+        self.assertEqual((result['ok'], result['stdout'], result.get('reason')), (True, 'hi\n', None), result)
+
     async def test_shell_runs_pipes_and_writes_only_build(self):
         # 2026-10-24: 28 ordinary terminal commands (mkdir, cat, ls, PORT=… node …) were refused
         # in 32 saved jobs, each costing a model turn. A real /bin/sh in the same sandbox.

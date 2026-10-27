@@ -94,6 +94,22 @@ def probe_lines(text):
     return frames, captures[:200]
 
 
+def _kill_group(pgid):
+    """SIGKILL a run's process group; a group with nothing left to signal is not an error.
+
+    Darwin answers killpg with EPERM, not ESRCH, when the group has no member it can signal:
+    for a while after its last member was reaped (the group outlives it; under load the run's
+    final killpg met an empty group in 5 of 30 runs, 2026-10-27, as the Rust host found, D10) and
+    while it holds only zombies. Raising there turned finished commands into process_unavailable
+    and skipped the sweep. Members descend from the host's own child under the same user, so EPERM
+    means none is left to signal; the sweep that follows still looks for children that left the group.
+    """
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def _sandboxed(pid):
     """True only for a process inside a macOS sandbox (sandbox_check, libsystem_sandbox)."""
     try:
@@ -1159,10 +1175,7 @@ class Workspace:
                 stop.cancel()
             wait.cancel()
             # Kill descendants too even if the direct process exited normally.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            _kill_group(process.pid)
             await process.wait()
             if sweep:
                 # A child that left the group still holds the output pipes: kill it before
@@ -1183,10 +1196,7 @@ class Workspace:
                             and result.get('reason') != 'output_held_by_child')
         except asyncio.CancelledError:
             if process is not None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                _kill_group(process.pid)
                 await process.wait()
                 if drains:
                     await asyncio.gather(*drains, return_exceptions=True)
@@ -1201,10 +1211,7 @@ class Workspace:
             # Spawn callbacks and startup setup may fail after the real child
             # exists. Always terminate/reap before releasing policy/capability.
             if process is not None and process.returncode is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                _kill_group(process.pid)
                 await process.wait()
                 if drains:
                     await asyncio.gather(*drains, return_exceptions=True)
