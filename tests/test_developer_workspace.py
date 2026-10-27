@@ -869,10 +869,16 @@ test('detached child',()=>{
         # a group of zombies (made here, deterministic) or, under load, an already empty group for a
         # while after its leader was reaped. The run's final killpg met the latter and the finished
         # command came back as process_unavailable (9/30 runs under all-core load).
-        code = ('import os,sys,time\n'
+        # Wait until ps shows the never-reaped child as a zombie ('Z'): os.waitid with WNOWAIT would
+        # do it, but macOS Python has waitid only from 3.13 and the app bundles 3.12.
+        code = ('import os,subprocess,sys,time\n'
                 'child=os.fork()\n'
                 'if child==0: os._exit(0)\n'
-                'os.waitid(os.P_PID,child,os.WEXITED|os.WNOWAIT)\n'  # it has exited but stays unreaped: a zombie
+                'deadline=time.monotonic()+20\n'
+                'while not subprocess.run(["/bin/ps","-o","stat=","-p",str(child)],capture_output=True,text=True)'
+                '.stdout.strip().startswith("Z"):\n'
+                ' if time.monotonic()>deadline: print("no zombie",flush=True); sys.exit(1)\n'
+                ' time.sleep(0.01)\n'
                 'os.setpgid(0,int(sys.argv[1]))\n'     # leave the group: only the zombie remains in it
                 'print("ready",flush=True); sys.stdin.read()')
         holder = await asyncio.create_subprocess_exec(sys.executable, '-I', '-c', code, str(os.getpgid(0)),
