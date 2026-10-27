@@ -10,11 +10,17 @@ receives the events as it would from Python.
 
 Seams (see specs/resident_model.py): the store's clock unless it is `time.time`, a patched
 `ZipFile.writestr` (the replacement receives each entry instead of the archive, as with
-Python's mock), a patched `urlopen` (sample), a patched `identifiers`. `d.STORE`, created at
-import, stays a Python instance unless a test replaces it with `d.Store(...)`.
+Python's mock), a patched `urlopen` (sample), a patched `identifiers`, a patched `account_home`
+(the test-isolation guard's stand-in for the account's home). `d.STORE`, created at import, stays
+a Python instance unless a test replaces it with `d.Store(...)`.
+
+Test isolation (2026-10-27): `test_isolation` reads the caller's environment, so its hook sends
+the two variables it reads; `Store()` without a directory sends the caller's `Path.home()`, which
+Rust's default directory follows as Python's does under a patched HOME.
 """
 import collections
 import importlib.util
+import os
 from pathlib import Path
 import platform
 import sys
@@ -56,7 +62,13 @@ def _over(module, clock=None):
         over['writestr'] = host.guard(lambda name, data: zipfile.ZipFile.writestr(name, data))
     host.stdlib_seams(over, ('urlopen',))
     host.module_seams(over, module, ('identifiers',))
+    if not host.ours(module.account_home):
+        over['account_home'] = host.guard(module.account_home, out=_optional_path)
     return over
+
+
+def _optional_path(value):
+    return None if value is None else str(value)
 
 
 def _call(name, params):
@@ -160,9 +172,19 @@ def _plain_hook(module, params):
 def _store_hook(module, params):
     directory = params['directory']
     params['directory'] = str(Path(directory)) if directory else None
+    params['_home'] = str(Path.home())
     params['max_bytes'] = codec.encode(params['max_bytes'])
     params['age'] = codec.encode(params['age'])
     params.pop('clock')
+
+
+def _isolation_hook(module, params):
+    params['_env'] = {name: os.environ.get(name) for name in ('EARENDEL_TEST_ISOLATION', 'EARENDEL_BRIDGE_ALLOW_HOME')}
+
+
+def _home_result(value):
+    home = host.result(value)
+    return None if home is None else Path(home)
 
 
 def _store_result(value, args):
@@ -185,13 +207,15 @@ def _trace_result(value, args):
 
 SPEC = {
     'module': 'runtime_diagnostics',
-    'functions': ['clean', 'clean_job_progress', 'identifiers', 'sample', 'Store', 'Trace'],
+    'functions': ['clean', 'clean_job_progress', 'identifiers', 'sample', 'Store', 'Trace', 'account_home',
+                  'test_isolation'],
     'state': ['SESSION'],
     'handles': True,
     'hooks': {'clean': _plain_hook, 'clean_job_progress': _plain_hook, 'identifiers': _plain_hook,
-              'sample': _plain_hook, 'Store': _store_hook, 'Trace': _trace_hook},
+              'sample': _plain_hook, 'Store': _store_hook, 'Trace': _trace_hook, 'test_isolation': _isolation_hook},
     'results': {'clean': host.result, 'clean_job_progress': host.result, 'identifiers': host.result,
-                'sample': host.result, 'Store': _store_result, 'Trace': _trace_result},
+                'sample': host.result, 'Store': _store_result, 'Trace': _trace_result,
+                'account_home': _home_result, 'test_isolation': host.result},
     'tests': ['test_runtime_diagnostics', 'test_text_export', 'test_developer_routing', 'test_frontend_integration',
               'test_extended_verification', 'test_portable_verification'],
 }

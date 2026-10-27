@@ -7,6 +7,10 @@
 //! Values are Python values ([`Val`]): events arrive from callers and from `events.jsonl` with
 //! ints, floats, NaN and other types, and [`clean`] keeps exactly what Python keeps. The store's
 //! clock, its HTTP reads (`sample`) and `ZipFile.writestr` are seams ([`Seams`]).
+//!
+//! Test isolation (LEARNINGS 2026-10-27): under [`test_isolation`] the store refuses the
+//! account's real `~/Library/Application Support/Earendel`, whatever `$HOME` says, before it
+//! reads or writes anything ([`refuse_real_support`]).
 
 mod zip;
 
@@ -270,6 +274,10 @@ pub trait Seams {
     fn identifiers(&self, build: &Build) -> PyResult<Vec<(String, Val)>> {
         Ok(identifiers(build))
     }
+    /// `account_home()` (tests answer with a stand-in).
+    fn account_home(&self) -> PyResult<Option<PathBuf>> {
+        Ok(account_home())
+    }
 }
 
 pub struct NativeSeams;
@@ -302,6 +310,12 @@ impl Seams for BridgeSeams<'_> {
         match self.over.call("identifiers", vec![]) {
             Some(r) => Ok(pairs(&io::value_to_val(&r?))),
             None => Ok(identifiers(build)),
+        }
+    }
+    fn account_home(&self) -> PyResult<Option<PathBuf>> {
+        match self.over.call("account_home", vec![]) {
+            Some(r) => Ok(r?.as_str().map(PathBuf::from)),
+            None => Ok(account_home()),
         }
     }
 }
@@ -442,6 +456,39 @@ pub fn sample(model: &Val, seams: &dyn Seams) -> PyResult<Vec<(String, Val)>> {
     Ok(clean(&data))
 }
 
+// ----------------------------------------------------------------------------- test isolation
+
+/// `account_home()`: the account's real home from the password database, whatever `$HOME` says.
+pub fn account_home() -> Option<PathBuf> {
+    pycompat::isolation::account_home()
+}
+
+/// `test_isolation()`: this process is test tooling, so the store refuses the real support folder.
+///
+/// Python also counts any process that imported unittest or pytest. Rust cannot see a test
+/// runner: in the shipped host `EARENDEL_TEST_ISOLATION=1` is the only trigger. scripts/check.sh
+/// sets it, and so do the Python harnesses that drive this code (tests/rust_port/shim.py and
+/// run_all.py; the bridge inherits it). Test tooling has two more triggers the app never has: a
+/// bridge entry point ran (bridge mode), or this crate's own `cargo test` (`cfg!(test)`).
+/// `EARENDEL_BRIDGE_ALLOW_HOME=1` lifts all of them.
+pub fn test_isolation() -> bool {
+    io::test_isolation()
+}
+
+/// `in_real_support(path)`: `path` is the account's real Earendel support folder or inside it,
+/// in any spelling (upper case on the case-insensitive volume, `..`, a link into it).
+pub fn in_real_support(path: &Path, seams: &dyn Seams) -> PyResult<bool> {
+    Ok(seams.account_home()?.is_some_and(|home| pycompat::isolation::in_support_of(&home, path)))
+}
+
+/// `refuse_real_support(path)`: under test isolation, never read or write the founder's data.
+pub fn refuse_real_support(path: &Path, seams: &dyn Seams) -> PyResult<()> {
+    if test_isolation() && in_real_support(path, seams)? {
+        return Err(PyExc::new("PermissionError", format!("Test isolation: refusing the real Earendel support folder ({})", path.display())));
+    }
+    Ok(())
+}
+
 // ----------------------------------------------------------------------------- the store
 
 /// `Store`: the directory, bounds and the two counters Python keeps on the instance.
@@ -458,7 +505,12 @@ pub struct Store {
 
 /// `Path.home() / 'Library/Application Support/Earendel/RuntimeDiagnostics'`.
 pub fn default_directory() -> PathBuf {
-    io::home().join("Library/Application Support/Earendel/RuntimeDiagnostics")
+    default_directory_in(&io::home())
+}
+
+/// The default directory under `home` (the bridge passes the caller's `Path.home()`).
+pub fn default_directory_in(home: &Path) -> PathBuf {
+    home.join("Library/Application Support/Earendel/RuntimeDiagnostics")
 }
 
 /// The open `store.lock`; the flock goes with the descriptor.
@@ -531,7 +583,11 @@ impl Store {
     }
 
     pub fn locked(&self) -> PyResult<Locked> {
-        io::guard_path(&self.directory)?;
+        self.locked_with(&NativeSeams)
+    }
+
+    pub fn locked_with(&self, seams: &dyn Seams) -> PyResult<Locked> {
+        refuse_real_support(&self.directory, seams)?;
         io::mkdir_parents(&self.directory, 0o700)?;
         if std::fs::symlink_metadata(&self.directory).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
             return Err(PyExc::new("OSError", "Unsafe diagnostics directory"));
@@ -544,6 +600,7 @@ impl Store {
     }
 
     pub fn read(&self, seams: &dyn Seams) -> PyResult<(Events, i64)> {
+        refuse_real_support(&self.directory, seams)?;
         let path = self.directory.join("events.jsonl");
         if !path.exists() {
             return Ok((vec![], 0));
@@ -641,7 +698,7 @@ impl Store {
             return Ok(false);
         }
         let line = format!("{}\n", compact(&Val::Dict(event.clone())));
-        let _lock = self.locked()?;
+        let _lock = self.locked_with(seams)?;
         let path = self.directory.join("events.jsonl");
         let size = if path.exists() { lstat_size(&path)? } else { 0 };
         let now = num_f64(&seams.clock()?).unwrap_or(f64::NAN);
@@ -671,7 +728,7 @@ impl Store {
 
     pub fn prune(&mut self, seams: &dyn Seams) -> PyResult<bool> {
         let outcome = (|| {
-            let _lock = self.locked()?;
+            let _lock = self.locked_with(seams)?;
             let (events, _) = self.read(seams)?;
             self.rewrite(&events)
         })();
@@ -688,7 +745,7 @@ impl Store {
     /// Read errors are explicit; do not manufacture an empty successful report.
     pub fn export(&mut self, destination: &Path, validation_run_id: &Val, build: &Build, seams: &dyn Seams) -> PyResult<PathBuf> {
         let (mut events, invalid) = {
-            let _lock = self.locked()?;
+            let _lock = self.locked_with(seams)?;
             let (events, invalid) = self.read(seams)?;
             self.rewrite(&events)?;
             (events, invalid)
@@ -1140,7 +1197,8 @@ pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String>
         "identifiers" => io::reply(Ok(io::val_to_value(&Val::Dict(identifiers(&build_from(p)))))),
         "sample" => io::reply(sample(&val("model"), &seams).map(|d| io::val_to_value(&Val::Dict(d)))),
         "Store" => {
-            let directory = p["directory"].as_str().map(PathBuf::from);
+            // Python's default follows the caller's (possibly patched) HOME, not the bridge's.
+            let directory = p["directory"].as_str().map(PathBuf::from).or_else(|| p["_home"].as_str().map(|h| default_directory_in(Path::new(h))));
             let store = Store::new(directory, val("max_bytes"), p["age"].as_f64().unwrap_or(AGE));
             io::reply(Ok(json!({"directory": store.directory.to_string_lossy()})))
         }
@@ -1177,6 +1235,13 @@ pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String>
             let destination = PathBuf::from(p["destination"].as_str().ok_or("destination must be a path")?);
             let outcome = store.export(&destination, &val("validation_run_id"), &build_from(p), &seams);
             io::reply(outcome.map(|d| json!({"result": d.to_string_lossy(), "store": store_value(&store)})))
+        }
+        "account_home" => io::reply(Ok(account_home().map_or(Value::Null, |h| json!(h.to_string_lossy())))),
+        "test_isolation" => {
+            // The caller's environment (a test may patch it); bridge mode stands for "a test runner".
+            let env = p["_env"].as_object().cloned().unwrap_or_default();
+            let var = |name: &str| env.get(name).and_then(Value::as_str).map(str::to_string);
+            io::reply(Ok(json!(pycompat::isolation::test_isolation_with(var))))
         }
         "Trace" => {
             let sink = PySink(earendel_core::rpc::PyObject::from_value(&p["store"]));
@@ -1310,5 +1375,120 @@ mod tests {
         let events = sink.0.borrow();
         let kinds: Vec<String> = events.iter().map(|e| compact(dict_get(e, "event").unwrap())).collect();
         assert_eq!(kinds, ["\"request\"", "\"phase\"", "\"first_content\"", "\"tool\"", "\"tool\"", "\"terminal\""]);
+    }
+
+    // ------------------------------------------------------------------ IsolationTests (2026-10-27)
+    // Tests wrote fake events into the founder's real diagnostics. Under test isolation the store
+    // refuses the account's real support folder, whatever HOME says. Like the Python tests, these
+    // never use the real home: a stand-in answers `account_home`, as `patch.object` does there.
+
+    struct StandIn(PathBuf);
+    impl Seams for StandIn {
+        fn account_home(&self) -> PyResult<Option<PathBuf>> {
+            Ok(Some(self.0.clone()))
+        }
+    }
+
+    fn max() -> Val {
+        Val::Int((MAX_BYTES as i64).into())
+    }
+
+    fn runtime() -> Vec<(String, Val)> {
+        d(&[("event", str_val("runtime"))])
+    }
+
+    fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
+    }
+
+    /// test_runtime_diagnostics.IsolationTests.test_isolation_is_on_in_unittest_and_lifted_only_explicitly
+    #[test]
+    fn test_isolation_is_on_in_unittest_and_lifted_only_explicitly() {
+        // This crate's own tests are test tooling (`cfg!(test)`), as a unittest process is in Python.
+        if !pycompat::isolation::allow_home() {
+            assert!(test_isolation());
+        }
+        let on = [("EARENDEL_TEST_ISOLATION", "1")];
+        let lifted = [("EARENDEL_TEST_ISOLATION", "1"), ("EARENDEL_BRIDGE_ALLOW_HOME", "1")];
+        assert!(pycompat::isolation::test_isolation_with(env_of(&on)));
+        assert!(!pycompat::isolation::test_isolation_with(env_of(&lifted)));
+        assert!(!pycompat::isolation::test_isolation_with(env_of(&[("EARENDEL_BRIDGE_ALLOW_HOME", "1")])));
+        // The bridge proxy reads the caller's environment the same way.
+        let reply = |env: Value| bridge("test_isolation", &json!({"_env": env}), &json!({})).unwrap()["result"].clone();
+        assert_eq!(reply(json!({"EARENDEL_TEST_ISOLATION": "1", "EARENDEL_BRIDGE_ALLOW_HOME": null})), json!(true));
+        assert_eq!(reply(json!({"EARENDEL_TEST_ISOLATION": "1", "EARENDEL_BRIDGE_ALLOW_HOME": "1"})), json!(false));
+    }
+
+    /// test_runtime_diagnostics.IsolationTests.test_store_refuses_the_real_folder_in_every_spelling
+    #[test]
+    fn test_store_refuses_the_real_folder_in_every_spelling() {
+        if pycompat::isolation::allow_home() {
+            return;
+        }
+        let tmp = scratch();
+        let account = tmp.join("account");
+        let seams = StandIn(account.clone());
+        let real = account.join("Library/Application Support/Earendel/RuntimeDiagnostics");
+        let link = tmp.join("link");
+        std::fs::create_dir_all(&account).unwrap();
+        std::os::unix::fs::symlink(&account, &link).unwrap();
+        let build = Build { here: tmp.clone(), python_version: "3.12.14".into(), context_tokens: Val::Null };
+        let spellings = [
+            real.clone(),
+            PathBuf::from(real.to_string_lossy().to_uppercase()),
+            real.join("sub").join(".."),
+            link.join("Library/Application Support/Earendel/RuntimeDiagnostics"),
+            account.join("Library/Application Support/Earendel"),
+        ];
+        for directory in spellings {
+            let mut store = Store::new(Some(directory.clone()), max(), AGE);
+            assert!(!store.emit(&runtime(), &seams).unwrap(), "{}", directory.display());
+            assert_eq!(store.errors, 1);
+            assert!(!store.prune(&seams).unwrap());
+            let error = store.export(&tmp.join("x.zip"), &Val::Null, &build, &seams).unwrap_err();
+            assert!(error.is("PermissionError") && error.is("OSError"), "{}", directory.display());
+            assert!(error.message.starts_with("Test isolation: refusing the real Earendel support folder"));
+            assert!(store.read(&seams).unwrap_err().is("PermissionError"));
+        }
+        assert!(!account.join("Library").exists());
+        assert!(!tmp.join("x.zip").exists());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// test_runtime_diagnostics.IsolationTests.test_default_store_follows_home_but_never_the_account_folder
+    #[test]
+    fn test_default_store_follows_home_but_never_the_account_folder() {
+        if pycompat::isolation::allow_home() {
+            return;
+        }
+        let tmp = scratch();
+        let account = tmp.join("account");
+        let seams = StandIn(account.clone());
+        // `Store()` under HOME=<account>: the bridge receives the caller's `Path.home()`.
+        let made = bridge("Store", &json!({"directory": null, "max_bytes": MAX_BYTES, "age": AGE, "_home": account.to_string_lossy()}), &json!({})).unwrap();
+        let directory = PathBuf::from(made["result"]["directory"].as_str().unwrap());
+        assert_eq!(directory, account.join("Library/Application Support/Earendel/RuntimeDiagnostics"));
+        let mut store = Store::new(Some(directory), max(), AGE);
+        assert!(!store.emit(&runtime(), &seams).unwrap());
+        assert!(!account.join("Library").exists());
+        let mut scratch_store = Store::new(Some(tmp.join("scratch")), max(), AGE);
+        assert!(scratch_store.emit(&runtime(), &seams).unwrap());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// test_runtime_diagnostics.IsolationTests.test_check_script_isolates_home_and_turns_the_guard_on,
+    /// plus the Python harnesses that drive this code: Rust cannot see a unittest process, so they
+    /// must set EARENDEL_TEST_ISOLATION for it.
+    #[test]
+    fn test_check_script_isolates_home_and_turns_the_guard_on() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+        let script = read("scripts/check.sh");
+        let first_run = script.find("\nrun ").unwrap();
+        for line in ["export EARENDEL_TEST_ISOLATION=1", "export HOME="] {
+            assert!(script.find(line).is_some_and(|at| at < first_run), "{line}");
+        }
+        assert!(read("tests/rust_port/shim.py").contains("os.environ.setdefault('EARENDEL_TEST_ISOLATION', '1')"));
+        assert!(read("tests/rust_port/run_all.py").contains("EARENDEL_TEST_ISOLATION='1'"));
     }
 }

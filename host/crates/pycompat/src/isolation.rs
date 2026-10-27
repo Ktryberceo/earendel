@@ -32,7 +32,14 @@ pub fn allow_home() -> bool {
 
 /// Test isolation without a crate's own `cfg!(test)`: bridge mode or `EARENDEL_TEST_ISOLATION=1`.
 pub fn test_isolation() -> bool {
-    !allow_home() && (bridge_mode() || std::env::var("EARENDEL_TEST_ISOLATION").as_deref() == Ok("1"))
+    test_isolation_with(|name| std::env::var(name).ok())
+}
+
+/// [`test_isolation`] with the environment read through `var`: the bridge answers Python's
+/// `test_isolation()` from the caller's environment, which a test may have patched.
+pub fn test_isolation_with(var: impl Fn(&str) -> Option<String>) -> bool {
+    var("EARENDEL_BRIDGE_ALLOW_HOME").as_deref() != Some("1")
+        && (bridge_mode() || var("EARENDEL_TEST_ISOLATION").as_deref() == Some("1"))
 }
 
 /// The real account's home from the password database (not `$HOME`).
@@ -102,6 +109,12 @@ fn inside(folder: &str, candidate: &str) -> bool {
 /// Whether `path` is the real Earendel support folder or inside it.
 pub fn in_real_support(path: &Path) -> bool {
     let Some(home) = account_home() else { return false };
+    in_support_of(&home, path)
+}
+
+/// Whether `path` is `home`'s Earendel support folder or inside it, in any spelling: case, `..`,
+/// or a link that resolves into it. [`in_real_support`] with `home` given (a test's stand-in).
+pub fn in_support_of(home: &Path, path: &Path) -> bool {
     let real = home.join("Library/Application Support/Earendel");
     // Lexically first: a path inside the real folder is refused without looking at it.
     if inside(&lexical(&real), &lexical(path)) {

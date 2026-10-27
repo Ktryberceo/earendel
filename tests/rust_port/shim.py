@@ -15,6 +15,7 @@ import collections
 import importlib
 import inspect
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -27,6 +28,10 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
 import bridge  # noqa: E402
 from ported import PORTED  # noqa: E402
+
+# Test isolation for the Rust code this runs (LEARNINGS 2026-10-27): Rust cannot see that a
+# unittest process drives it, so the variable is its signal; the bridge inherits it.
+os.environ.setdefault('EARENDEL_TEST_ISOLATION', '1')
 
 CALLS = collections.Counter()
 
