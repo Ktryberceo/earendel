@@ -74,3 +74,15 @@ verdicts, rounds and minutes between the two files.
 | 11 | sys-macho-inspect-rust | fail: turn_limit at 48.5 min; the verifier on the retained sources fails (load commands misread) | fail: turn_limit at 34.1 min; the retained sources do not build (a wrong argument count) | 22:22–23:45 (1 h 25) | 0 PASS each; turn limits, not timing |
 | 12 | sys-page-replacement-rust | fail: job accepted at 28.8 min, the verifier fails (the output layout misplaces the totals) | fail: job accepted at 38.2 min, the verifier fails (the same layout defect) | 23:46–00:54 (1 h 10) | Same defect on both sides, both host false accepts; 0 PASS each |
 | 13 | sys-ustar-writer-rust | fail: job accepted at 48.7 min, the verifier fails (38 entries with the wrong mode) | fail: turn_limit at 18.5 min; the verifier on the retained sources fails (long paths exit 1) | 00:55–02:04 (1 h 10) | 0 PASS each; different defects |
+| 14 | sys-wordfreq-threads-rust | **pass**: 19.1 min, the verifier passes (6,023 hidden files at 1, 3 and 8 threads) | fail: job accepted at 17.3 min, the verifier fails (the program panics on a range with --threads 1) | 02:05–02:42 (37 min) | **Disputed**: Python +1. The Rust side is a host false accept of a program the model got wrong in this run |
+| 15 | u05-python-mlp-circle | **pass**: 12.2 min, the verifier passes (loss 0.69 → 0.06, 99 % accuracy) | fail: job accepted at 20.6 min, the verifier fails (loss printed at epoch 1, then every 100, rather than every 100) | 02:43–03:17 (35 min) | **Disputed**: Python +1. A host false accept of a model defect |
+
+**First pass of S2, 2026-10-26 09:05 → 2026-10-27 03:17: Python 5 PASS, Rust 4 PASS.**
+
+12 of the 15 pairs have the same outcome. The 3 disputed pairs are 5 (Rust +1), 14 (Python +1) and 15
+(Python +1). In each of them both hosts ran the same task and the losing side produced a different
+program, which a single run cannot tell apart from the model's own run-to-run variation. The host
+code paths are proven byte-identical by the replay differential: given the same model replies, the
+same requests and verdicts. So, as agreed with main ("re-run the disputed pairs, not the whole set"),
+the 3 disputed pairs are re-run twice each, in a separate log. S2 is decided on the totals including
+the re-runs.
