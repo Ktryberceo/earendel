@@ -1,6 +1,7 @@
 python_test	kind	modules	status	rust_proof	patches	private
 test_acceptance_evidence.TestEvidence.test_a_pass_needs_a_runner_summary_with_tests_and_no_failures	pure	developer_jobs	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_acceptance_evidence.SilentTestRunIsNotAPass.test_recorded_kv_suite_that_exits_0_without_output_fails_the_host_check	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	2
+test_acceptance_evidence.RecordedProgramsAreRunBeforeAcceptance.test_a_rejected_oracle_says_which_example_it_missed	whitebox	developer_workspace	shim	jobs/run_tests.py --port developer_acceptance (3.12.14); replay_diff 300 jobs 0 differences (03743a56)	0	1
 test_acceptance_evidence.RecordedProgramsAreRunBeforeAcceptance.test_a_stated_example_blocks_at_most_three_finishes_then_the_job_goes_on	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_acceptance_evidence.RecordedProgramsAreRunBeforeAcceptance.test_an_oracle_no_stated_example_validated_never_blocks	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_acceptance_evidence.RecordedProgramsAreRunBeforeAcceptance.test_an_oracle_that_misreads_the_examples_is_discarded_and_waived_after_one_block	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
@@ -95,6 +96,13 @@ test_chat_commands.LinksNeverLeaveTheChatFolder.test_symlinks_and_hard_links_lef
 test_chat_commands.Dispatch.test_command_turn_publishes_verified_files_and_a_factual_reply	boundary	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_commands.Dispatch.test_failed_or_refused_commands_publish_nothing	boundary	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_commands.Dispatch.test_stop_cancels_the_running_command	boundary	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_claude_actor.ClaudeActorRun.test_a_clean_run_records_the_actor_the_verdict_and_the_gaps	pure		python_only		0	0
+test_claude_actor.ClaudeActorRun.test_a_tool_outside_the_allowed_set_makes_the_run_invalid	pure		python_only		0	0
+test_claude_actor.ClaudeActorRun.test_an_agent_that_stops_early_ends_the_job_as_a_failure	pure		python_only		0	0
+test_claude_actor.Restriction.test_audit	pure		python_only		0	0
+test_claude_actor.Restriction.test_the_agent_gets_no_built_in_tool_and_only_our_server	pure		python_only		0	0
+test_claude_actor.McpServer.test_protocol_and_tools	pure		python_only		0	0
+test_claude_matrix.Matrix.test_columns_commits_and_invalid_runs	pure		python_only		0	0
 test_curriculum_tasks.Curriculum.test_batch_one_is_complete	pure		python_only		0	0
 test_curriculum_tasks.Curriculum.test_good_references_pass_and_broken_ones_fail	boundary		python_only		0	0
 test_curriculum_tasks.Curriculum.test_no_curriculum_task_shares_an_id_or_request_with_the_bench	pure		python_only		0	0
@@ -108,6 +116,7 @@ test_developer_acceptance.ExamplesWithFiles.test_a_usage_name_is_the_compiled_pr
 test_developer_acceptance.ExamplesWithFiles.test_a_wrong_answer_is_still_refused	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_an_example_naming_an_input_file_gets_its_data_in_that_file	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_an_example_the_host_cannot_run_never_blocks	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_developer_acceptance.ExamplesWithFiles.test_example_values_the_spec_put_in_the_command_are_not_doubled	boundary	developer_acceptance	shim	jobs/run_tests.py --port developer_acceptance (3.12.14); developer_acceptance_diff 150,314 calls 0 differences (03743a56)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_fixed_words_after_the_program_are_kept	boundary	developer_acceptance	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); developer_acceptance_diff	0	0
 test_developer_acceptance.ExamplesWithFiles.test_oracle_cases_the_host_cannot_run_never_count_against_the_program	boundary	developer_acceptance,developer_workspace	shim	jobs/run_tests.py, shim.py --port developer_acceptance (3.12.14)	0	0
 test_developer_admission.AdmissionTests.test_cancelled_branch_result_never_returns_false_to_forward_path	whitebox	developer_runtime	shim	run_all.py, all ports (3.15.1, 3.12.14)	2	0
@@ -860,6 +869,8 @@ test_developer_workspace.StrayOutputs.test_nested_build_is_removed_and_the_listi
 test_developer_workspace.ClosedAdmission.test_failed_probe_never_executes_source_and_recovers	whitebox	developer_workspace	rust_test	workspace_tests::test_failed_probe_never_executes_source_and_recovers	2	1
 test_developer_workspace.ClosedAdmission.test_probe_cache_is_bound_to_all_actual_lease_fds_and_identity	whitebox	developer_workspace	rust_test	workspace_tests::test_probe_cache_is_bound_to_all_actual_lease_fds_and_identity	1	15
 test_developer_workspace.ClosedAdmission.test_unknown_profile_arguments_platform_and_missing_tools_fail_closed	whitebox	developer_workspace	rust_test	workspace_tests::test_unknown_profile_arguments_platform_and_missing_tools_fail_closed	1	1
+test_developer_workspace.HostExecution.test_a_command_whose_group_answers_eperm_still_reports_its_result	whitebox	developer_workspace	python_only		1	0
+test_developer_workspace.HostExecution.test_a_group_left_with_only_zombies_is_already_gone	whitebox	developer_workspace	python_only		0	2
 test_developer_workspace.HostExecution.test_actual_rust_compile_test_launch_package_zip_and_tamper	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	3
 test_developer_workspace.HostExecution.test_admission_real_denied_read_write_network_and_private_environment	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
 test_developer_workspace.HostExecution.test_appkit_foundation_ffi_links_without_crates	whitebox	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
