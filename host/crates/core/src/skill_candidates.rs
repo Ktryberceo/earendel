@@ -17,7 +17,7 @@
 //! Inputs Python can hold and the bridge cannot (lone surrogates in texts, non-str meta names
 //! or descriptions) raise a bridge error instead of reproducing Python (D4).
 
-mod unicode;
+pub(crate) mod unicode;
 
 use crate::developer_context::pyobj::{self, Detail, PyErr, PyResult};
 use crate::skill_usage::{os_error, pyval::Py};
