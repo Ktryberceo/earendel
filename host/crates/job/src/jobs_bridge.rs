@@ -1358,6 +1358,48 @@ mod attribute_tests {
         assert!(review_attempt_from(&Value::Null, &report, 7, Some(42)).is_none());
     }
 
+    /// tests/test_developer_memory.py (same name): a preferences path that is a link is neither
+    /// read nor written through (the target stays as it was), and a damaged file reads as {}.
+    #[test]
+    fn test_a_link_or_a_damaged_file_is_never_used() {
+        let directory = std::env::temp_dir().join(format!("earendel-preferences-{}-{}", std::process::id(), line!()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("preferences.json");
+        let path_text = path.to_str().unwrap();
+        // control: a plain file with the same content is read, so {} below means "refused"
+        std::fs::write(&path, r#"{"language": "English"}"#).unwrap();
+        assert_eq!(read_preferences(path_text), json!({"language": "English"}));
+        std::fs::remove_file(&path).unwrap();
+
+        let outside = directory.join("outside.json");
+        std::fs::write(&outside, r#"{"language": "English"}"#).unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        assert_eq!(read_preferences(path_text), json!({}));
+        let refused = write_preferences(path_text, &json!({"language": "Italian"}));
+        assert!(refused.as_ref().is_err_and(|e| e.is("OSError")), "{:?}", refused.map_err(|e| e.kinds()));
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), r#"{"language": "English"}"#);
+        assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(read_preferences(path_text), json!({}));
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// tests/test_developer_review_v2.py (same name): `with_review_v2(ToolLoopJob, model=...,
+    /// thinking=False)` reaches the Rust job as class attributes (tests/rust_port/jobs/proxy.py
+    /// sends `review_v2_model`, `review_v2_thinking`): both explicit values are kept, not the
+    /// defaults; without options the model is None (the job's own model reviews).
+    #[test]
+    fn test_review_model_and_thinking_are_explicit_options() {
+        let explicit = class_attrs(&json!({"tool_loop": true, "review_v2": true,
+                                           "review_v2_model": "heavy-model", "review_v2_thinking": false}));
+        assert_eq!((explicit.review_v2_model, explicit.review_v2_thinking), (json!("heavy-model"), json!(false)));
+        let defaults = class_attrs(&json!({"tool_loop": true, "review_v2": true, "review_v2_model": null, "review_v2_thinking": true}));
+        assert_eq!((defaults.review_v2_model, defaults.review_v2_thinking), (Value::Null, json!(true)));
+        let unset = class_attrs(&json!({"tool_loop": true, "review_v2": true}));
+        assert_eq!((unset.review_v2_model, unset.review_v2_thinking), (Value::Null, json!(true)));
+    }
+
     #[test]
     fn string_sets_arrive_as_python_sets_or_lists() {
         let expected: BTreeSet<String> = ["a".to_owned(), "b".to_owned()].into();
