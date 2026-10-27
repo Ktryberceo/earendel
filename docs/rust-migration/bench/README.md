@@ -99,3 +99,23 @@ output layout (12, 15), file modes (13), and a panic on a range (14).
 
 The disputed pairs are reported as k/3 per host once the re-runs end. Python's first ml-kmeans
 run counts like any other but is flagged: it ran under DISCTALE's CPU load.
+
+### Re-runs of the disputed pairs (2026-10-27 03:18–06:42, same commit, model and settings)
+
+| Task | Python, 3 runs | Rust, 3 runs |
+|---|---|---|
+| ml-kmeans-python | fail (DISCTALE-contended), pass, fail → **1/3** | pass, pass, pass → **3/3** |
+| sys-wordfreq-threads-rust | pass, fail, pass → **2/3** | fail, pass, pass → **2/3** |
+| u05-python-mlp-circle | pass, fail, pass → **2/3** | fail, pass, pass → **2/3** |
+
+Both of Python's re-run failures were host false accepts too (wordfreq: wrong totals; u05: no
+`__main__` script).
+
+**S2 result: passed.** Over all 21 runs per host (15 first-pass tasks plus 6 re-runs), Python 8 PASS
+and Rust 10 PASS.
+- The 12 undisputed tasks: 3 each.
+- The disputed ones: Python 5/9, Rust 7/9. wordfreq and u05 tie at 2/3 each, so their first-pass
+  differences were run-to-run variation; ml-kmeans favours Rust 3/3 against 1/3.
+
+Rust's PASS count is not lower than Python's, which is the S2 rule. Re-runs ran with only helper
+sessions at nice 19.
