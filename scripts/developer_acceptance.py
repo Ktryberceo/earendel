@@ -117,13 +117,21 @@ INTERPRETERS = ('python3', 'python', 'node')
 def program_argv(spec, args):
     """The person's command line in the workspace: {program} is the built executable, and so is a lone
     usage name such as "app" or "wordfreq" (2026-10-25: the spec copied it from the request's usage line)."""
-    command = list(spec['command'])
+    command, args = list(spec['command']), list(args)
+    # Words of the examples: the spec model also writes example values into the command (S2 parity, both
+    # hosts: `build/app regione regione importo`, `build/app 3 3 --trace`), so they are never fixed words.
+    example_words = {str(word) for example in spec.get('examples') or [] for word in example.get('args') or []}
     # Anything but an interpreter is the compiled program: "app", "./app", or the brief's "cargo run --"
     # (there is no Cargo here; Claude inside Earendel, runs 1 and 1b). Only the program name and a
-    # build tool's own words go: a fixed flag or subcommand after them stays (Rust session, 4cfa1a86).
+    # build tool's own words go: a fixed flag or subcommand after them stays (Rust session, 4cfa1a86),
+    # unless it is a source file or a word of an example.
     if command and command[0] not in INTERPRETERS:
-        command = ['{program}', *_program_words(command)]
-    return [('build/app' if part == '{program}' else part) for part in command] + list(args)
+        fixed = [word for word in _program_words(command) if word not in example_words
+                 and not word.lower().endswith(SOURCE_SUFFIXES)]
+        command = ['{program}', *fixed]
+    elif len(command) > 1 and args and Path(args[0]).name == Path(command[-1]).name:
+        args = args[1:]  # `python3 kmeans.py` plus an example that starts with kmeans.py itself
+    return [('build/app' if part == '{program}' else part) for part in command] + args
 
 
 def _program_words(command):
@@ -255,6 +263,10 @@ async def check(workspace, spec, cancel_event=None):
         if (answer.get('error') or normalize(answer['stdout']) != normalize(example['stdout'])
                 or answer['exit_code'] != example['exit_code']):
             report['oracle'] = 'rejected'
+            # Recorded so a rejection can be judged later (S2 analysis: 9 rejections, no reason kept).
+            report['oracle_reason'] = (f'on {_shown(example["args"], example["stdin"])} it answered '
+                                       f'{_cut(answer.get("stdout", ""))!r} exit {answer.get("exit_code")}'
+                                       + (f' ({str(answer["error"])[:120]})' if answer.get('error') else ''))
             return report
     # With no stated example nothing has validated it (M1.11: all 10 recorded chat specs had none, and
     # their oracles blocked 8 times out of 8 on correct readings of a file the oracle could not

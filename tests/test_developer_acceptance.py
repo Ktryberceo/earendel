@@ -86,6 +86,26 @@ class ExamplesWithFiles(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(acceptance.program_argv({'command': ['cargo', 'run', '--']}, ['a']), ['build/app', 'a'])
         self.assertEqual(acceptance.program_argv({'command': ['./app']}, []), ['build/app'])
 
+    def test_example_values_the_spec_put_in_the_command_are_not_doubled(self):
+        # S2 parity, 2026-10-26/27 (both hosts): the spec model wrote example values into the command, and keeping
+        # every word after the program doubled them: `build/app regione regione importo`, `build/app 3 3 --trace`,
+        # `build/app main.rs test_folder output.tar`, `python3 kmeans.py kmeans.py points.csv 2`. Correct programs
+        # were refused, refusals hit the cap of three, and wrong programs were then delivered.
+        argv = acceptance.program_argv
+        spec = lambda command, *examples: {'command': command, 'examples': [{'args': list(a)} for a in examples]}
+        self.assertEqual(argv(spec(['cargo', 'run', '--', 'regione'], ['regione', 'importo']), ['regione', 'importo']),
+                         ['build/app', 'regione', 'importo'])
+        page = spec(['cargo', 'run', '--', '3'], ['3'], ['3', '--trace'], ['1'])
+        self.assertEqual(argv(page, ['3', '--trace']), ['build/app', '3', '--trace'])
+        self.assertEqual(argv(page, ['1']), ['build/app', '1'])
+        self.assertEqual(argv(spec(['rustc', 'main.rs'], ['encode']), ['encode']), ['build/app', 'encode'])
+        self.assertEqual(argv(spec(['python3', 'kmeans.py'], ['kmeans.py', 'points.csv', '2']),
+                              ['kmeans.py', 'build/acceptance-in/points.csv', '2']),
+                         ['python3', 'kmeans.py', 'build/acceptance-in/points.csv', '2'])
+        # A fixed subcommand or flag that no example repeats stays.
+        self.assertEqual(argv(spec(['tool', 'report'], ['f.csv']), ['f.csv']), ['build/app', 'report', 'f.csv'])
+        self.assertEqual(argv(spec(['./app', '--fast'], ['x']), ['x']), ['build/app', '--fast', 'x'])
+
     def test_fixed_words_after_the_program_are_kept(self):
         # Found by the Rust session in 4cfa1a86: every word after the first was dropped, so a fixed flag or
         # subcommand of the usage line vanished and correct programs were refused.

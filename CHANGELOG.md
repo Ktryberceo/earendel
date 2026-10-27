@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Bench: what a capable model achieves inside Earendel
+
+- `bench/tools/claude_actor.py` runs a bench task with a Claude agent in Arc's place, through the app's own job, with no tool
+  but the bridge's `show`, `reply` and `write_gaps`; the hidden verifier judges the result, and an automatic audit of the
+  agent's session marks any other tool use `invalid`. `bench/tools/claude_matrix.py` sets it next to Heavy and Medium.
+
 ### Earendel and the Hermes Agent ecosystem (research, development tools)
 
 - `scripts/earendel_mcp.py`: Earendel as an MCP tool. An agent such as Hermes Agent can ask
