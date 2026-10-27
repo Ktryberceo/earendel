@@ -20,6 +20,8 @@ fn scratch(name: &str) -> String {
 
 struct ScriptedEnv {
     expire_below: f64,
+    /// Every `obj[key] = value` the runtime made, in order.
+    sets: std::cell::RefCell<Vec<(String, Value)>>,
 }
 
 impl Env for ScriptedEnv {
@@ -41,7 +43,8 @@ impl Env for ScriptedEnv {
     fn item(&self, _: &Value, key: &str, _: bool) -> R<Value> {
         Err(RtErr::key(key))
     }
-    fn set_item(&self, _: &Value, _: &str, _: Value) -> R<()> {
+    fn set_item(&self, _: &Value, key: &str, value: Value) -> R<()> {
+        self.sets.borrow_mut().push((key.to_string(), value));
         Ok(())
     }
     fn update(&self, _: &Value, _: Map<String, Value>) -> R<()> {
@@ -147,7 +150,7 @@ impl Env for ScriptedEnv {
 
 #[test]
 fn an_inner_timeout_catches_its_own_expiry() {
-    let env = ScriptedEnv { expire_below: 5.0 };
+    let env = ScriptedEnv { expire_below: 5.0, sets: Default::default() };
     let rt = Rt::new(&env);
     let inner = rt.with_timeout(10.0, || {
         let r = rt.with_timeout(3.0, || rt.awaited(&Value::Null, None, vec![], Map::new()));
@@ -161,7 +164,7 @@ fn an_inner_timeout_catches_its_own_expiry() {
 fn an_outer_deadline_passes_an_inner_except_and_becomes_timeout_at_its_own_scope() {
     // stop_owned's timeout(10) around finish_lifecycle → release_activity's timeout(3): an outer
     // expiry is a cancellation inside, not release_activity's TimeoutError.
-    let env = ScriptedEnv { expire_below: 2.0 };
+    let env = ScriptedEnv { expire_below: 2.0, sets: Default::default() };
     let rt = Rt::new(&env);
     let outer = rt.with_timeout(1.0, || {
         let inner = rt.with_timeout(3.0, || rt.awaited(&Value::Null, None, vec![], Map::new()));
@@ -172,9 +175,31 @@ fn an_outer_deadline_passes_an_inner_except_and_becomes_timeout_at_its_own_scope
     assert!(outer.is_err_and(|e| e.is("TimeoutError")));
 }
 
+/// tests/test_environment_gaps.py (same name): the owned turn's deadline is
+/// `started_at + min(limit_s, DEVELOPER_LIMIT_S) * DEADLINE_STRETCH`, room for the job's own
+/// stretched deadline (developer_runtime.run_owned, fa8607c4); an existing deadline is kept.
+#[test]
+fn test_the_runtime_turn_allows_the_stretched_deadline() {
+    assert_eq!(earendel_job::developer_tools::DEADLINE_STRETCH, 1.5);
+    let limit = di::DEVELOPER_LIMIT_S as f64;
+    let deadline = |turn: Value| {
+        let env = ScriptedEnv { expire_below: 0.0, sets: Default::default() };
+        Rt::new(&env).deadline_of(&turn).unwrap();
+        env.sets.into_inner()
+    };
+    let one = |turn: Value| match &deadline(turn)[..] {
+        [(key, value)] if key == "deadline" => value.as_f64().unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(one(json!({"started_at": 100.0, "developer_contract": {"limit_s": 60}})), 100.0 + 60.0 * 1.5);
+    assert_eq!(one(json!({"started_at": 100.0, "developer_contract": {}})), 100.0 + limit * 1.5);
+    assert_eq!(one(json!({"started_at": 100.0, "developer_contract": {"limit_s": limit * 10.0}})), 100.0 + limit * 1.5);
+    assert!(deadline(json!({"deadline": 5.0, "started_at": 100.0, "developer_contract": {}})).is_empty());
+}
+
 #[test]
 fn review_model_is_none_when_the_inventory_fails() {
-    let env = ScriptedEnv { expire_below: 0.0 };
+    let env = ScriptedEnv { expire_below: 0.0, sets: Default::default() };
     let rt = Rt::new(&env);
     assert_eq!(rt.review_model().unwrap(), Value::Null);
     let choice = rt.job_choice(&json!({"runtime": "python"})).unwrap();

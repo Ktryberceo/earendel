@@ -80,7 +80,7 @@ impl<'e> Rt<'e> {
         Ok(if py::dhas(obj, key) { py::ditem(obj, key)? } else { default })
     }
 
-    fn deadline_of(&self, turn: &Value) -> R<()> {
+    pub(super) fn deadline_of(&self, turn: &Value) -> R<()> {
         if self.contains_key(turn, "deadline")? {
             return Ok(());
         }
