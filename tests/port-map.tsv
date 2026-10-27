@@ -95,6 +95,12 @@ test_chat_commands.LinksNeverLeaveTheChatFolder.test_symlinks_and_hard_links_lef
 test_chat_commands.Dispatch.test_command_turn_publishes_verified_files_and_a_factual_reply	boundary	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_commands.Dispatch.test_failed_or_refused_commands_publish_nothing	boundary	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_commands.Dispatch.test_stop_cancels_the_running_command	boundary	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_curriculum_tasks.Curriculum.test_batch_one_is_complete	pure		python_only		0	0
+test_curriculum_tasks.Curriculum.test_good_references_pass_and_broken_ones_fail	boundary		python_only		0	0
+test_curriculum_tasks.Curriculum.test_no_curriculum_task_shares_an_id_or_request_with_the_bench	pure		python_only		0	0
+test_curriculum_tasks.Curriculum.test_requests_never_name_the_checks	pure		python_only		0	0
+test_curriculum_tasks.Curriculum.test_split_follows_the_rule_fixed_before_any_run	pure		python_only		0	0
+test_curriculum_tasks.Runner.test_runner_uses_its_own_tasks_results_and_evidence	pure		python_only		0	0
 test_developer_acceptance.ExamplesWithFiles.test_a_data_file_name_is_an_input_file_even_when_the_actor_made_one	boundary	developer_acceptance	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_acceptance.ExamplesWithFiles.test_a_failure_names_the_command_the_host_ran_and_the_errors	boundary	developer_acceptance,developer_workspace	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); developer_acceptance_diff	0	0
 test_developer_acceptance.ExamplesWithFiles.test_a_program_reading_standard_input_still_gets_the_data_there	boundary	developer_acceptance,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -434,6 +440,9 @@ test_developer_memory.ThePersonsPreferences.test_a_link_or_a_damaged_file_is_nev
 test_developer_memory.ThePersonsPreferences.test_absent_without_an_account_path	pure	developer_memory,developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_memory.ThePersonsPreferences.test_derived_from_the_request_stored_and_shown	pure	developer_memory,developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_memory.PromptsStayGeneric.test_instruction_untouched_and_finish_memory_is_optional	pure	developer_tools	python_only		0	0
+test_developer_memory.ArcsNoteHoldsFacts.test_directives_are_dropped_and_facts_kept	pure	developer_memory	python_only		0	0
+test_developer_memory.ArcsNoteHoldsFacts.test_look_alike_letters_and_unusual_spaces_do_not_hide_a_directive	pure		python_only		0	0
+test_developer_memory.ArcsNoteHoldsFacts.test_markers_and_invisible_characters_do_not_hide_a_directive	pure		python_only		0	0
 test_developer_migration_contract.MigrationContractTests.test_actual_job_context_exposes_sqlite_sampling_only_for_explicit_validated_host_binding	pure	developer_intent,developer_jobs	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_migration_contract.MigrationContractTests.test_bare_followup_never_repeats_durable_migration_from_user_ancestor	pure	developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_developer_migration_contract.MigrationContractTests.test_discussion_negation_nouns_names_and_quoted_data_never_grant_migration	pure	developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -919,6 +928,8 @@ test_environment_gaps.DeleteAndPrevious.test_previous_needs_an_earlier_change	pu
 test_environment_gaps.StaleProgram.test_input_variants_rebuild_a_stale_program_too	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
 test_environment_gaps.StaleProgram.test_running_build_app_after_an_edit_rebuilds_it_first	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
 test_environment_gaps.StaleProgram.test_the_rust_test_profile_says_build_app_is_not_rebuilt	pure		shim	shim.py --port developer_skills test_environment_gaps (3.12.14): 32/32, developer_skills.read 2 Rust calls	0	0
+test_environment_gaps.UntrustedData.test_the_persons_file_and_earlier_output_are_marked_untrusted	whitebox	developer_tools	python_only		0	1
+test_environment_gaps.UntrustedData.test_the_prompt_says_program_output_and_files_are_data	pure	developer_tools	python_only		0	0
 test_environment_gaps.TimeLimits.test_brief_limits_follow_the_slowest_measured_model	pure		shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); developer_brief_diff constants	0	0
 test_environment_gaps.DeadlineFromSpeed.test_a_fast_model_keeps_the_deadline	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
 test_environment_gaps.DeadlineFromSpeed.test_a_slow_model_gets_more_time_once	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
@@ -1345,6 +1356,7 @@ test_skill_learning.PromotionAndUsage.test_the_bench_decides_promotion_and_arc_t
 test_skill_learning.PromotionAndUsage.test_usage_is_recorded_and_unhelpful_skills_are_archived_not_deleted	whitebox	developer_skill_learning,developer_skills	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
 test_skill_learning.PersonFirst.test_a_job_that_keeps_yielding_is_set_aside_not_deleted	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
 test_skill_learning.PersonFirst.test_a_new_request_cancels_the_writer_and_the_job_is_retried	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	1
+test_skill_learning.PersonFirst.test_after_yielding_the_lease_is_free_before_the_request_goes_on	whitebox	developer_skill_learning	python_only		1	1
 test_skill_learning.PersonFirst.test_every_request_and_job_start_yields_first	whitebox	developer_runtime,developer_skill_learning,task_loop	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
 test_skill_learning.PersonFirst.test_the_writer_holds_the_job_lease_and_never_loads_a_model	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
 test_skill_learning.PersonFirst.test_the_writer_waits_while_the_person_is_active	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
@@ -1402,8 +1414,11 @@ test_training_dataset.Build.test_audit_line_demotes_a_pass	pure		python_only		0	
 test_training_dataset.Build.test_malformed_unfinished_elided_and_looping_transcripts_are_refused	pure		python_only		0	0
 test_training_dataset.Build.test_only_delivered_and_verified_runs_enter	pure		python_only		0	0
 test_training_dataset.Build.test_outside_agent_runs_never_enter	pure		python_only		0	0
+test_training_dataset.Build.test_runs_from_before_the_tool_loop_rebuild_are_left_out	pure		python_only		0	0
 test_training_dataset.Build.test_same_delivered_sources_keep_the_shortest_trajectory	pure		python_only		0	0
 test_training_dataset.Build.test_split_is_by_task_never_by_run	pure		python_only		0	0
 test_training_dataset.Build.test_verified_run_is_kept_in_the_exact_tool_format	pure		python_only		0	0
 test_training_dataset.ChatSamples.test_a_small_window_keeps_whole_exchanges_and_never_cuts_the_learned_turn	pure		python_only		0	0
 test_training_dataset.ChatSamples.test_one_sample_per_assistant_turn_ending_with_that_turn	pure		python_only		0	0
+test_training_dataset.TinkerConversion.test_tool_results_answer_their_calls_and_reasoning_is_kept	pure		python_only		0	0
+test_training_dataset.TinkerConversion.test_turn_windows_keep_the_request_and_never_start_on_a_tool_result	pure		python_only		0	0
