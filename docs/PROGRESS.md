@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-26 — M1.26: Claude dentro Earendel come misura permanente (Claude, sessione laterale B)
+
+- `bench/tools/claude_actor.py`: un agente Claude headless al posto dell'attore, tramite il bridge; nessuno strumento proprio
+  (`--tools ""`), solo `show`/`reply`/`write_gaps` via MCP; poi il verificatore nascosto e una riga in `bench/results.jsonl`.
+- Audit automatico della sessione: altri strumenti offerti o usati → esito `invalid`. Verificato sulla CLI 2.1.283; le sole
+  regole Bash non bastano (Claude Code lascia passare `echo` e redirezioni), `--safe-mode` scarta il server MCP.
+- `bench/tools/claude_matrix.py` e `docs/research/claude-in-earendel/matrix.md` (righe in attesa della GPU).
+- Prossimo: le 45 esecuzioni (Claude, Heavy, Medium sui 15 rapidi) sul main di quel momento, quando la GPU è di B.
+
 ## 2026-10-26 — Hermes Agent: ecosistema, corse misurate, integrazione (Claude, sessione laterale E)
 
 - Ecosistema da fonti primarie: 257.048 stelle, 101.955 skill nell'indice, 211 skill nel repository (202 MIT); `docs/research/hermes-agent/ecosystem.md`.

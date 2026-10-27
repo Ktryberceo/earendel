@@ -130,6 +130,36 @@ instead.
   cannot be nested, so the runner cannot wrap itself.)
 - Audited tasks are skipped: without a hidden verifier they cannot produce a bench PASS.
 
+### Claude actor: the environment limit
+
+```bash
+/opt/homebrew/bin/python3 -B bench/tools/claude_actor.py --task <id|id,id|quick> [--model claude-opus-5-5]
+```
+
+The same task, job and hidden verifier, with a capable outside model in the actor's place
+(`docs/research/claude-in-earendel/`). `bench/tools/earendel_bridge.py` runs the app's own developer
+job; every host step (brief, acceptance, review) still runs on the local Heavy model. Only the
+actor's turns come from a headless `claude -p` agent, which:
+
+- has **no built-in tool** (`--tools ""`, `--restricted`, `--strict-mcp-config`, `dontAsk`): its only
+  tools are an MCP server in `claude_actor.py` exposing `show`, `reply` and `write_gaps`. No shell, no
+  file system, no web; it never sees the task folder, verifiers, references or earlier evidence;
+- gets the situation prompt of the manual runs (`PROMPT` in `claude_actor.py`) and Arc's turn budget;
+- is **audited** after every run: if the session was offered any other tool, or used one, the line's
+  outcome is `invalid` (kept, never counted).
+
+The line carries `actor: "claude"`, `model` (the Claude model id), `host_model`, `rounds` (job turns),
+`minutes`, the verifier verdict, `audit`, `agent_turns`, `cost_usd` and `gaps` (the agent's report of
+what Earendel did not give it). Evidence adds `agent-stream.jsonl` (the agent's session),
+`agent-calls.jsonl`, `exchange/`, `audit.json` and `gaps.md`.
+
+**What the numbers mean.** A Claude-actor PASS where Heavy fails means the environment is sufficient
+and the gap is the local model's. A Claude-actor FAIL means the environment (tools, brief, host gates,
+feedback) or the task blocks even a capable model: read its `gaps.md` first. The Claude line is a
+diagnostic, never Arc's score: Earendel stays offline, and `report.py` shows it as its own model row.
+Each run uses the founder's Claude subscription: one run per task unless a run is invalid.
+Matrix: `docs/research/claude-in-earendel/matrix.md`.
+
 `tests/developer_evaluation.py` still runs single legacy cases (U01–U05) with other actors
 (`--actor goose|codex|opencode`).
 
