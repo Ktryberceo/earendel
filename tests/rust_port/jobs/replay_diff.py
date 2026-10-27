@@ -252,11 +252,16 @@ def generate(seed):
     # ACCEPTANCE_BLOCKS_PER_JOB and the override.
     extra = random.Random(seed * 7919 + 1)
     if runtime != 'rust' and extra.random() < 0.3:
-        examples = [{'args': extra.choice([['input.csv'], ['<cartella>', '--top', '2'], [], ['data.csv', '2'], ['x.py']]),
-                     'stdin': extra.choice(['a\nb\n', '', 'Data;Importo\n1;2\n']), 'stdout': extra.choice(['2', 'ok', '']),
-                     'exit_code': 0} for _ in range(extra.choice([0, 1, 1, 2]))]
-        command = extra.choice([['python3', main], ['node', main], ['app'], ['{program}'], [main]])
-        script['acceptance'] = extra.choice([{'applicable': True, 'command': command, 'examples': examples, 'oracle': ''},
+        # main b55c24ad: the spec row keeps the examples (stdin and stdout cut to 500 characters, at most ten),
+        # example values in the command are not doubled, a script repeated by the example is dropped, and a
+        # rejected oracle's reason reaches the acceptance row.
+        examples = [{'args': extra.choice([['input.csv'], ['<cartella>', '--top', '2'], [], ['data.csv', '2'], ['x.py'], [main, '2']]),
+                     'stdin': extra.choice(['a\nb\n', '', 'Data;Importo\n1;2\n', 'x' * 600]),
+                     'stdout': extra.choice(['2', 'ok', '', 'é😀' * 300]),
+                     'exit_code': 0} for _ in range(extra.choice([0, 1, 1, 2, 11]))]
+        command = extra.choice([['python3', main], ['node', main], ['app'], ['{program}'], [main], ['app', '2', 'main.rs', 'sub']])
+        oracle = extra.choice(['', '', 'def expected(args, stdin):\n    return "zz\\n", 0\ndef cases():\n    return []\n'])
+        script['acceptance'] = extra.choice([{'applicable': True, 'command': command, 'examples': examples, 'oracle': oracle},
                                              {'applicable': False, 'command': [], 'examples': [], 'oracle': ''},
                                              'raise'])
         script['turns'] = script['turns'] + [turn(call('finish', summary='Done.'))] * extra.choice([2, 5, 6])
@@ -682,6 +687,9 @@ def main():
     calls = sum(len(r['workspace']) for r in py_rows)
     gaps = sum(1 for r in py_rows if r.get('gaps'))
     print(f'{gaps} scripts with environment gaps; tools {json.dumps(TOOLS_SEEN(py_rows))}')
+    rows = [h for r in py_rows for h in r.get('history') or [] if isinstance(h, dict)]
+    print(f"acceptance: {sum(1 for h in rows if h.get('spec_examples'))} spec rows with examples, "
+          f"{sum(1 for h in rows if h.get('oracle_reason'))} rows with an oracle_reason")
     print(f'{len(py_rows)} scripts ({chats} chat requests, {calls} workspace calls) under Python '
           f'{sys.version.split()[0]}: {differences} with differences')
     return 1 if differences or len(py_rows) != len(rs_rows) else 0

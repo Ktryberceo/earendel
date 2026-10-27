@@ -1,11 +1,12 @@
 """Differential test of developer_acceptance: Python vs Rust.
 
 Constants byte for byte; on the regex corpus normalize, _shown, _cut, spec_messages; program_argv,
-validate_spec and source_fingerprint on generated values; check() (with run_program and
+validate_spec and source_fingerprint on generated values; program_argv on specs whose examples repeat
+the command's words, source files and the interpreter's script (main b55c24ad); check() (with run_program and
 run_oracle inside it) driven by scripted fake workspaces: the project's run_command answers
 (matching, differing, unrunnable, raising) and an oracle workspace that writes a scripted
 build/oracle.json (valid, rejected, erroring, malformed, not UTF-8, a list, a symlink, missing).
-Every call to either workspace and the report must match. With /usr/bin/sandbox-exec, a few
+Every call to either workspace and the report (with the rejection's oracle_reason) must match. With /usr/bin/sandbox-exec, a few
 checks also run end to end on the real Workspace (a real program and a real jailed oracle).
 
     python3 -B tests/rust_port/developer_acceptance_diff.py [--checks N] [--seed S]
@@ -85,6 +86,36 @@ def pure_cases(texts, rng):
                                      'examples': [], 'oracle': ''},), {}
 
 
+# main b55c24ad (S2 parity): example values the spec wrote into the command are not fixed words, nor are
+# source files; an interpreter example that repeats the script drops it. Its own random stream.
+ARGV_COMMANDS = [['cargo', 'run', '--', 'regione'], ['cargo', 'run', '--', '3'], ['rustc', 'main.rs'], ['tool', 'report'],
+                 ['./app', '--fast'], ['app', 'main.rs', 'x'], ['app', 'Lib.RS', 'a.Py', 'b.mjs', 'c.cjs', 'd.ts', 'e.js', 'f.c'],
+                 ['python3', 'kmeans.py'], ['python3', 'src/kmeans.py'], ['node', 'a.js', 'b.js'], ['python', '.'],
+                 ['node', 'x/'], ['python3'], ['app', '3', 'None', 'True'], ['app', 'é', 'ﬁle.PY'], ['{program}', 'regione'],
+                 ['app', 3], ['app', None], ['app', ['x']], ['app', {'a': 1}], ['node', 3], ['go', 'run', '.', 'main.rs', 'x'],
+                 ['npm', 'start', '--', 'importo', 'k.ts']]
+ARGV_ARGS = [['regione', 'importo'], ['3'], ['3', '--trace'], ['1'], ['encode'], ['kmeans.py', 'points.csv', '2'],
+             ['./kmeans.py', 'in.csv'], ['src/kmeans.py/.', 'x'], ['kmeans.py'], ['a.js'], ['b.js', 'c'], ['', 'x'], ['.'],
+             ['//', 'x'], ['x/', 'y'], [3, 'None'], [None], [True, 2.5], ['main.rs'], ['é'], ['report'], [], [['x']], [3]]
+
+
+def argv_example_cases(seed, count=4000):
+    rng = random.Random(seed)
+    for _ in range(count):
+        command = rng.choice(ARGV_COMMANDS)
+        examples = [{'args': rng.choice(ARGV_ARGS)} for _ in range(rng.choice([0, 1, 2, 3]))]
+        roll = rng.random()
+        if roll < 0.03:
+            spec = {'command': command}
+        elif roll < 0.05:
+            spec = {'command': command, 'examples': rng.choice([None, [], 'ab', [None], [{'args': None}], [{'args': 'xy'}],
+                                                                 [{}], [{'args': 5}], 7])}
+        else:
+            spec = {'command': command, 'examples': examples}
+        args = rng.choice(ARGV_ARGS + [e['args'] for e in examples] * 4)
+        yield 'program_argv', (spec, rng.choice([args, tuple(args), args])), {}
+
+
 # Arguments around the 2026-10-25 change: data files, sources, options, placeholders, odd names.
 DATA_ARGS = ['input.csv', 'points.CSV', 'data.json', 'x.py', 'App.JS', 'm.mjs', 'lib.rs', 'a.TS', '-o', '--seed', 'out',
              '2', '3.5', 'file.toolong', 'a.b.c', '.csv', 'é.txt', 'dir/in.csv', 'in put.csv', '<cartella>', '<a<b>',
@@ -102,7 +133,12 @@ def answer_for(rng, expected):
         return {'stdout': stdout + 'x', 'exit_code': code}
     if roll < 0.85:
         return {'stdout': stdout, 'exit_code': rng.choice([code + 1, 1.0 * code, True if code == 1 else None])}
-    return {'error': 'ValueError'}
+    if roll < 0.95:
+        return {'error': 'ValueError'}
+    # main b55c24ad: the rejection reason quotes the answer; odd answers the runner never writes.
+    return rng.choice([{'error': 'E' * 130 + 'é'}, {'error': 5}, {'error': ['x'], 'stdout': 'a'},
+                       {'stdout': 'x' * 250, 'exit_code': 2.0}, {'stdout': 7, 'exit_code': None},
+                       {'stdout': 'a  \r\n\n', 'exit_code': code + 3}])
 
 
 class OracleWorkspace:
@@ -228,7 +264,10 @@ def random_spec(rng, texts):
                          'stdout': rng.choice(['01', '0101', '0311220233', '', 'zz']), 'exit_code': rng.choice([0, 0, 2])})
     command = rng.choice([['{program}'], ['python3', 'app.py'], ['node', 'a.js', '{program}'], ['app'], ['kmeans.py'], ['python3'],
                           ['cargo', 'run', '--'], ['./app'], ['cargo', 'run', '--release', '--', 'count'], ['./app', 'sub'],
-                          ['npm', 'start', '--', 'x y'], ['python3', 'main py.py', "it's"]])
+                          ['npm', 'start', '--', 'x y'], ['python3', 'main py.py', "it's"],
+                          # main b55c24ad: example values, source files and the script repeated by an example.
+                          ['cargo', 'run', '--', 'encode'], ['app', 'input.csv', '2'], ['rustc', 'main.rs'], ['app', 'x.py', 'sub'],
+                          ['python3', 'input.csv'], ['python3', 'x.py'], ['node', 'dir/points.csv']])
     oracle = rng.choice(['', '  \n', 'def expected(a, s):\n    return "", 0\n'])
     return {'applicable': True, 'command': command, 'examples': examples, 'oracle': oracle}
 
@@ -322,7 +361,7 @@ def main():
     rng = random.Random(args.seed)
     differences = [('constants', key) for key in constants_differ()]
     texts = regex_diff.corpus(args.corpus_limit)
-    pure = list(pure_cases(texts, rng))
+    pure = list(pure_cases(texts, rng)) + list(argv_example_cases(args.seed + 1))
     items = [(rng.randrange(1 << 30), random_spec(rng, texts)) for _ in range(args.checks)]
     python_pure = [outcome(getattr(acc, name), *copy.deepcopy(a), **copy.deepcopy(k)) for name, a, k in pure]
     python_checks = run_checks(items, texts)
@@ -358,6 +397,9 @@ def main():
                         evidence[mark] = evidence.get(mark, 0) + 1
     print(f'failure evidence {evidence}')
     print(f'check: {len(items)} scripted runs {kinds}; real Workspace: {[(c, p[1]["oracle"] if p[0] == "ok" else p) for c, p in python_real]}')
+    reasons = sum(1 for p in python_checks if p[0][0] == 'ok' and 'oracle_reason' in p[0][1])
+    raised = sum(1 for (name, *_), p in zip(pure, python_pure) if name == 'program_argv' and p[0] == 'raise')
+    print(f'oracle_reason recorded in {reasons} checks; program_argv raised in {raised} calls')
     print(f'{len(differences)} differences')
     return 1 if differences else 0
 
