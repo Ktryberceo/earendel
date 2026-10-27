@@ -1,0 +1,47 @@
+{
+ "items": 22,
+ "items_with_both_hosts": 22,
+ "D_pp": 0.2581,
+ "D_rr": 0.2581,
+ "D_rp": 0.1468,
+ "pairs": {
+  "pp": 31,
+  "rr": 31,
+  "rp": 109
+ },
+ "p": 0.9577042295770423,
+ "consistent_flips": [],
+ "disputed": [
+  "u04-codex-heavy-20261016",
+  "u04-goose-heavy-20261016",
+  "u04-plan-medium-20261016",
+  "u04-tools-medium",
+  "u05-opencode-medium-20261016"
+ ],
+ "python_repeats": {
+  "python-r1": {
+   "correct": 15,
+   "false_accept": 3,
+   "scored": 21
+  },
+  "python-r2": {
+   "correct": 16,
+   "false_accept": 3,
+   "scored": 21
+  }
+ },
+ "rust_repeats": {
+  "rust-r1": {
+   "correct": 16,
+   "false_accept": 3,
+   "scored": 21
+  },
+  "rust-r2": {
+   "correct": 15,
+   "false_accept": 3,
+   "scored": 21
+  }
+ },
+ "score_ok": true,
+ "pass": true
+}

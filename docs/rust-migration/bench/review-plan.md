@@ -172,3 +172,30 @@ Callback regression (3 items, 0.3 s per frame):
 
 Not run yet: the lead schedules it after the bench parity run (the GPU is reserved for main's
 sessions until then).
+
+## S3 result (2026-10-27, `qwen3.6:35b-coding`, reviewer v2, parity worktree at `ab945ce8`)
+
+- **Stage A:** 22 items × repeats 1–2 × both hosts, 88 reviews, 06:43–19:01, all exit 0.
+- **Stage B**, cut by founder decision ("si 1 e poi chat"): only u04-tools-medium, the one item that
+  flipped the same way on both stage-A repeats, got repeats 3–5 on both hosts (6 reviews, 19:01–19:52).
+  Four disputed items stay unresolved: u04-codex-heavy-20261016, u04-goose-heavy-20261016,
+  u04-plan-medium-20261016, u05-opencode-medium-20261016.
+
+| Measure | Value |
+|---|---|
+| D_pp, Python against Python (the yardstick) | 0.258 (31 pairs) |
+| D_rr, Rust against Rust | 0.258 (31 pairs) |
+| D_rp, Python against Rust | 0.147 (109 pairs) |
+| permutation p | 0.96 |
+| consistent flips | none: u04-tools-medium no longer flips after repeats 3–5 |
+| correct on 21 scored items, repeats 1 / 2 | Python 15 / 16, Rust 16 / 15 |
+| false accepts per repeat | 3 on both hosts |
+
+**S3 passed** on the pre-registered rule. The Rust reviewer disagrees with Python less than Python
+disagrees with itself, with the same score. Analysis: `docs/rust-migration/bench/s3-analysis.json`.
+
+Conditions:
+- From about 18:00 the Mac's load was about 445 (ffmpeg and Blender from another project); stage B
+  ran under it, CPU-contended. No review hit a timeout or an error.
+- Homebrew Python, which runs the harness and the Python reviewer, moved from 3.15.1 to 3.15.2
+  between stages A and B. Within each pair both hosts ran on the same interpreter.
