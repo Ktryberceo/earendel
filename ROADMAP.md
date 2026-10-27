@@ -179,7 +179,7 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 
 | Item | Pass when | Value 2026-10-26 |
 |---|---|---|
-| S1 Tests | ≥ 1,161 of 1,290 (90 %) of main's suite pass with Rust reached, same commit (Open WebUI plug-ins excluded) | **met**: 1,248 of 1,384 = 90.2 % (target 1,246; strict combined run alone 82.2 %, the rest same-named native Rust tests), 2026-10-26 at main 853d545d; the bar rises ≈ 5 rows/day as main adds tests |
+| S1 Tests | ≥ 1,161 of 1,290 (90 %) of main's suite pass with Rust reached, same commit (Open WebUI plug-ins excluded) | **met** 2026-10-27: 1,271 of 1,410 = 90.1 % (target 1,269; re-measured on the switch commit itself with a scratch HOME); earlier 1,248 of 1,384 = 90.2 % on 2026-10-26 |
 | S2 Bench parity, Heavy | 15 developer tasks, Python then Rust host, same commit and model: Rust passes ≥ Python; replay differential 0 | **met** 2026-10-27 06:42: 21 runs per host (15 tasks, the 3 disputed run 3×), Python 8 PASS, Rust 10 PASS; replay differential 0; evidence `docs/rust-migration/bench/README.md` on rust/migration d773615b. Found: the host accepted a wrong program in 11 of 30 first-pass runs, on both hosts (acceptance work after the switch) |
 | S3 Review benchmark | 21 labelled items: Rust reviewer agreement ≥ Python's beyond its own repeat noise | fake-Ollama parity only; GPU run 0 % (≈ 13–17 h) |
 | S4 Native app on the Rust host | signed build, 5 unseen requests each: chat, new project, attachment, correction, restart keeps data | integration built, signed, notarized; 10/10 isolated checks; 5 model flows need a GPU block (RSS 9.7 MiB idle, 69–72 MiB after one job: leak check pending) |
