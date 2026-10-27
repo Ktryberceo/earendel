@@ -283,7 +283,7 @@ Checks:
 - isolated_check 10/10;
 - leak_check 3/3 verified_build;
 - example_value_check `--case regione` runs `build/app regione importo` once and verifies; rc2 doubled it;
-- check.sh being re-run with a scratch HOME.
+- check.sh green on 3f0b7e69, with a scratch HOME and nice 19: rust-host 562/562 with 0 retried, rust-differentials PASS, Python 1,401 + 33, Node 6.
 
 rc2 is superseded |
 | S5 safety | Sandbox at least as strict, test isolation, rollback flag `EARENDEL_HOST=python` | review 100 %; rollback flag built and checked in isolation (`open --env EARENDEL_HOST=python`, tests/test_host_selection.py 4/4) |
