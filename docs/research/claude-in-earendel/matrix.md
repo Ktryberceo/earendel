@@ -1,8 +1,9 @@
 # Claude inside Earendel: the matrix (environment limit vs model limit)
 
-**Status (2026-10-26): runner ready, runs queued.** The GPU order is set by the main session; this
-matrix runs after the Rust switch blocks and sessions A and C. Every row will run on main `fa8607c4`
-(session A's environment fixes and Medium time limits included).
+**Status (2026-10-27): runner on main, runs queued.** The GPU order is set by the main session; this
+matrix runs after the Rust switch blocks and sessions A and C. Every row of a column set runs on one
+main commit, the one current when the block starts (it includes session A's environment fixes and
+Medium time limits); the table names each row's commit.
 
 ## What each column means
 
@@ -34,7 +35,7 @@ where. The Claude column is a diagnostic, never Arc's score (Earendel stays offl
 
 ## Matrix
 
-Generated with `bench/tools/claude_matrix.py --commits fa8607c4,<branch commits>`.
+Generated with `bench/tools/claude_matrix.py --commits <commits of the block>`.
 
 | Task | Claude in Earendel | Heavy | Medium |
 |---|---|---|---|
