@@ -152,9 +152,34 @@ class ChatAgentTests(unittest.TestCase):
         body, _, _, _ = self.route('Una nota con la lista della spesa', call('create_file', format='exe'))
         self.assertEqual(files.requested_file(body)['suffix'], '.txt')
 
-    def test_unknown_runtime_makes_the_job_ask_instead_of_guessing(self):
+    def test_a_project_without_a_named_language_gets_python_or_rust_for_a_window(self):
+        # S4, 2026-10-28: a person does not say "in Python" for a small converter; refusing the
+        # request showed the input help instead of building it. A window needs Rust (macOS kit).
         body, _, _, _ = self.route('Fammi un programma per le ricette', project('unknown'))
-        self.assertEqual(developer.developer_request(body)['skill_error'], 'input_invalid')
+        contract = developer.developer_request(body)
+        self.assertNotIn('skill_error', contract)
+        self.assertEqual((contract['runtime'], contract['prerequisites']), ('python', ['python3']))
+        self.assertFalse(contract['needs_launch'])
+        body, _, _, _ = self.route('Fammi un programma con una finestra per le ricette', project('unknown', True))
+        contract = developer.developer_request(body)
+        self.assertNotIn('skill_error', contract)
+        self.assertEqual((contract['runtime'], contract['prerequisites']), ('rust', ['cargo', 'rustc']))
+        self.assertTrue(contract['needs_launch'] and contract['needs_build'])
+        for prompt in ('Fammi un convertitore in Python e in Rust', 'Fammi un convertitore in Go',
+                       'Fammi un convertitore nella cartella /Users/giuseppe/Documenti'):
+            with self.subTest(prompt=prompt):
+                body, _, _, _ = self.route(prompt, project('unknown'))
+                self.assertEqual(developer.developer_request(body)['skill_error'], 'input_invalid')
+
+    def test_a_continuation_without_a_language_keeps_its_keyword_ancestor_runtime(self):
+        first = 'Crea un progetto chiamato orto in Rust'
+        follow = {'messages': [{'role': 'user', 'content': first},
+                               {'role': 'assistant', 'content': 'Progetto pronto.'},
+                               {'role': 'user', 'content': 'procedi'}]}
+        self.route('procedi', project('unknown'), body=follow)
+        contract = developer.developer_request(follow)
+        self.assertEqual((contract['runtime'], contract['project_slug']), ('rust', 'orto'))
+        self.assertIn(first, contract['request'])
 
     def test_no_action_in_time_continues_as_chat_and_says_so(self):
         for error in (urllib.error.URLError('timed out'), TimeoutError('timed out'), ValueError('bad json')):

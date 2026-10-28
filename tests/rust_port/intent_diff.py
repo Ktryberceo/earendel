@@ -43,7 +43,8 @@ def main():
         same('migration_requested', {'text': text}, python=lambda: di.migration_requested(text))
         same('source_verification_requested', {'text': text}, python=lambda: di.source_verification_requested(text))
         same('_selection_intent', {'text': text}, python=lambda: di._selection_intent(text))
-        for runtime, graphical, desktop in (('rust', True, True), ('python', False, False), ('node', False, True), (None, False, False)):
+        for runtime, graphical, desktop in (('rust', True, True), ('python', False, False), ('node', False, True), (None, False, False),
+                                             (None, True, False)):
             route = {'route': 'develop', 'runtime': runtime, 'graphical': graphical, 'desktop': desktop,
                      'source': 'model', 'text_sha256': sha(text)}
             routed = {'user_message': text, 'earendel_route': route}

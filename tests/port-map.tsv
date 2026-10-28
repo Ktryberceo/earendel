@@ -86,7 +86,8 @@ test_chat_agent.ChatAgentTests.test_the_attachment_note_names_the_files_without_
 test_chat_agent.ChatAgentTests.test_the_chosen_model_gets_tools_and_a_generic_prompt	pure	chat_agent,developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_agent.ChatAgentTests.test_the_model_is_told_the_chat_already_has_a_project	pure	chat_agent,developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_agent.ChatAgentTests.test_the_native_app_note_comes_from_the_saved_history	pure	chat_agent,developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
-test_chat_agent.ChatAgentTests.test_unknown_runtime_makes_the_job_ask_instead_of_guessing	pure	chat_agent,developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_chat_agent.ChatAgentTests.test_a_continuation_without_a_language_keeps_its_keyword_ancestor_runtime	pure	chat_agent,developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
+test_chat_agent.ChatAgentTests.test_a_project_without_a_named_language_gets_python_or_rust_for_a_window	pure	chat_agent,developer_intent	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_commands.Naming.test_attachments_get_plain_unique_names_in_order	pure	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_commands.Naming.test_reply_is_written_from_facts	pure	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_chat_commands.RealSandbox.test_attachment_is_converted_in_the_chat_folder	boundary	chat_commands	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0

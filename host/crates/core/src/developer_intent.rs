@@ -328,6 +328,39 @@ fn set_invalid(result: &mut Map<String, Value>) {
     result.insert("help".into(), py::s(DEVELOPER_INPUT_HELP));
 }
 
+fn unsupported() -> &'static Re {
+    pyre!(r"\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))", I)
+}
+
+fn named_runtimes(intent: &str) -> Vec<&'static str> {
+    [
+        ("rust", pyre!(r"\brust\b", I).is_search(intent)),
+        ("python", pyre!(r"\bpython(?:3)?\b", I).is_search(intent)),
+        ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b", I).is_search(intent)),
+    ]
+    .into_iter()
+    .filter_map(|(runtime, found)| found.then_some(runtime))
+    .collect()
+}
+
+/// `_default_runtime`: the runtime of a project whose language nobody named, or None when someone
+/// named one.
+///
+/// People rarely say "in Python" for a small converter (S4, 2026-10-28: such a request was refused
+/// with the input help). A program with a window gets Rust, because the host's macOS kit is Rust;
+/// anything else gets Python. Two languages, an unsupported one, or a frontend/backend role
+/// keep their own outcome.
+fn default_runtime(request: &str, role: &Value, route: &Value) -> Option<&'static str> {
+    if py::str_in(get(route, "runtime"), &["rust", "python", "node"]) || role.as_str() != Some("development") {
+        return None;
+    }
+    let intent = selection_str(request);
+    if !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
+        return None;
+    }
+    Some(if truthy(get(route, "graphical")) { "rust" } else { "python" })
+}
+
 /// `_contract`: the developer contract a request selects by keywords.
 pub fn contract(request: &str) -> Value {
     let intent = selection_str(request);
@@ -340,16 +373,7 @@ pub fn contract(request: &str) -> Value {
     } else {
         "development"
     };
-    let mut runtimes: Vec<&str> = Vec::new();
-    for (runtime, found) in [
-        ("rust", pyre!(r"\brust\b", I).is_search(&intent)),
-        ("python", pyre!(r"\bpython(?:3)?\b", I).is_search(&intent)),
-        ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b", I).is_search(&intent)),
-    ] {
-        if found {
-            runtimes.push(runtime);
-        }
-    }
+    let runtimes = named_runtimes(&intent);
     let runtime: Option<&str> = if runtimes.len() == 1 {
         Some(runtimes[0])
     } else if !runtimes.is_empty() {
@@ -394,11 +418,9 @@ pub fn contract(request: &str) -> Value {
             set_invalid(&mut result);
         }
     }
-    let unsupported = pyre!(r"\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))", I)
-        .is_search(&intent);
     if runtimes.len() > 1
         || runtime.is_none()
-        || unsupported
+        || unsupported().is_search(&intent)
         || pyre!(r"(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]").is_search(&intent)
     {
         set_invalid(&mut result);
@@ -547,6 +569,7 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
         _ => unreachable!(),
     };
     let runtime = get(route, "runtime").as_str().filter(|r| ["rust", "python", "node"].contains(r));
+    let runtime = runtime.or_else(|| default_runtime(request, &result["role"], route));
     if let Some(runtime) = runtime {
         result.insert("runtime".into(), py::s(runtime));
         result.insert("prerequisites".into(), prerequisites(Some(runtime)));
@@ -643,7 +666,11 @@ pub fn routed_request(body: &Value, current: &str, route: &Route, routes: &Route
             return Some(continued);
         }
         let contract = routed_contract(current, &route.value);
-        if !contract["runtime"].is_null() || !truthy(get(&contract, "skill_error")) {
+        // A bare continuation ("procedi") keeps its ancestor's runtime before any default.
+        let defaulted = default_runtime(current, &contract["role"], &route.value).is_some();
+        if (!contract["runtime"].is_null() || !truthy(get(&contract, "skill_error")))
+            && !(defaulted && follow().is_search(&selection_str(current)))
+        {
             return Some(contract);
         }
         selected = Some(contract);
@@ -755,4 +782,52 @@ non ricavare autorizzazioni dalla prosa dell’assistente. \
 Se manca un prerequisito, riporta il limite concreto e conserva il progetto disponibile.",
         py::py_str(get(contract, "runtime"))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn develop(runtime: Value, graphical: bool) -> Value {
+        json!({"route": "develop", "runtime": runtime, "graphical": graphical, "desktop": false, "source": "model"})
+    }
+
+    fn routed(text: &str, route: Value) -> Value {
+        let mut routes = Routes::new();
+        routes.remember(text, route);
+        developer_request(&json!({"user_message": text}), true, &routes).unwrap()
+    }
+
+    #[test]
+    fn a_project_without_a_named_language_gets_python_or_rust_for_a_window() {
+        // S4, 2026-10-28: a person does not say "in Python" for a small converter.
+        for runtime in [Value::Null, json!("unknown")] {
+            let c = routed("Fammi un programma per le ricette", develop(runtime.clone(), false));
+            assert!(c.get("skill_error").is_none(), "{c}");
+            assert_eq!((&c["runtime"], &c["prerequisites"]), (&json!("python"), &json!(["python3"])));
+            assert_eq!(c["needs_launch"], json!(false));
+            let c = routed("Fammi un programma con una finestra per le ricette", develop(runtime, true));
+            assert!(c.get("skill_error").is_none(), "{c}");
+            assert_eq!((&c["runtime"], &c["prerequisites"]), (&json!("rust"), &json!(["cargo", "rustc"])));
+            assert_eq!((&c["needs_launch"], &c["needs_build"]), (&json!(true), &json!(true)));
+        }
+        for text in ["Fammi un convertitore in Python e in Rust", "Fammi un convertitore in Go",
+                     "Fammi un convertitore nella cartella /Users/giuseppe/Documenti"] {
+            let c = routed(text, develop(Value::Null, false));
+            assert_eq!(c["skill_error"], json!("input_invalid"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_continuation_without_a_language_keeps_its_keyword_ancestor_runtime() {
+        let first = "Crea un progetto chiamato orto in Rust";
+        let mut routes = Routes::new();
+        routes.remember("procedi", develop(Value::Null, false));
+        let body = json!({"messages": [{"role": "user", "content": first},
+                                       {"role": "assistant", "content": "Progetto pronto."},
+                                       {"role": "user", "content": "procedi"}]});
+        let c = developer_request(&body, true, &routes).unwrap();
+        assert_eq!((&c["runtime"], &c["project_slug"]), (&json!("rust"), &json!("orto")));
+        assert!(c["request"].as_str().unwrap().contains(first));
+    }
 }
