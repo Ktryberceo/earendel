@@ -1,6 +1,7 @@
 """The delivery message is written for a person (S4, 2026-10-28: the BPM delivery repeated the brief
 in the future tense and added remarks about windows and internal review terms to a command-line
-tool)."""
+tool). It leads with running the program where it already is, quotes only a run the job really
+made, and keeps the download as a copy."""
 import sys
 import unittest
 from pathlib import Path
@@ -12,48 +13,79 @@ import developer_tools  # noqa: E402
 CLI = {'runtime': 'rust', 'needs_launch': False}
 WINDOW = {'runtime': 'rust', 'needs_launch': True}
 JARGON = ('review statica', 'accettazione', 'avvio grafico', 'Scrivania non', 'Ecco cosa preparo', 'Verrà')
+DIR = '~/Library/Application\\ Support/Earendel/Projects/acct/bpm'
 
 
 class DeliveryText(unittest.IsolatedAsyncioTestCase):
-    def test_a_command_line_tool_says_what_it_is_and_how_to_run_it_with_a_run_from_the_job(self):
+    def test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted(self):
         text = developer_runtime.delivery_text(CLI, 'build e test superati', None, None,
-                                               {'command': 'build/app 120', 'output': '500.00'})
+                                               {'command': 'build/app 120', 'output': '500.00'}, DIR)
         self.assertEqual(text, 'Progetto verificato: build e test superati. È un programma da riga di comando in Rust. '
-                               'Per usarlo, scarica il progetto con Scarica, apri il Terminale nella cartella '
-                               'scaricata e scrivi:\n\n```\n./build/app 120\n```\n\nDurante le prove `./build/app 120` '
-                               'ha stampato `500.00`.')
+                               'Per usarlo, apri il Terminale e scrivi:\n\n```\ncd ' + DIR + '\n./build/app 120\n```\n\n'
+                               'Durante le prove `./build/app 120` ha stampato `500.00`.\n\nSe vuoi una copia, usa Scarica.')
         for word in JARGON + ('Scrivania', 'finestra'):
             self.assertNotIn(word, text)
         text = developer_runtime.delivery_text({'runtime': 'python'}, 'controlli sui sorgenti e test superati', None,
-                                               None, {'command': 'python3 main.py  a`b', 'output': 'ok `x`'})
+                                               None, {'command': 'python3 main.py  a`b', 'output': 'ok `x`'}, DIR)
         self.assertIn('È un programma da riga di comando in Python.', text)
-        self.assertIn('È un servizio in Node.', developer_runtime.delivery_text(
-            {'runtime': 'node', 'role': 'backend'}, 'controlli sui sorgenti e test superati', None, None, None))
-        self.assertIn("```\npython3 main.py a'b\n```", text)
+        self.assertIn("```\ncd " + DIR + "\npython3 main.py a'b\n```", text)
         self.assertIn("ha stampato `ok 'x'`.", text)
-        text = developer_runtime.delivery_text(CLI, 'build e test superati', None, None, None)
+        self.assertIn('È un servizio in Node.', developer_runtime.delivery_text(
+            {'runtime': 'node', 'role': 'backend'}, 'controlli sui sorgenti e test superati', None, None, None, DIR))
+
+    def test_no_output_is_claimed_when_no_run_was_recorded(self):
+        text = developer_runtime.delivery_text(CLI, 'build e test superati', None, None, None, DIR)
+        self.assertTrue(text.endswith('```\ncd ' + DIR + '\n./build/app\n```\n\nSe vuoi una copia, usa Scarica.'))
+        self.assertNotIn('ha stampato', text)
+        text = developer_runtime.delivery_text({'runtime': 'python'}, 'x', None, None, {'command': 'python3 a.py', 'output': ''}, DIR)
+        self.assertNotIn('ha stampato', text)
+        self.assertIn('```\ncd ' + DIR + '\n```', text)
+        text = developer_runtime.delivery_text(CLI, 'build e test superati', None, None, None, None)
         self.assertTrue(text.endswith('Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.'))
+        self.assertIsNone(developer_tools.example_from([]))
+        self.assertIsNone(developer_tools.example_from([{'phase': 'command', 'program': 'build/app', 'ok': True, 'exit_code': 0}]))
+
+    def test_the_example_is_the_last_clean_recorded_run_of_the_program(self):
+        history = [
+            {'phase': 'command', 'program': 'build/app', 'ok': True, 'exit_code': 0, 'command': 'build/app 60',
+             'with_stdin': False, 'stdout_head': '1000.00\n'},
+            {'phase': 'command', 'program': 'build/app', 'ok': True, 'exit_code': 0, 'command': 'build/app 120',
+             'with_stdin': False, 'stdout_head': '500.00\n'},
+            {'phase': 'command', 'program': 'build/app', 'ok': True, 'exit_code': 0, 'command': 'build/app 7',
+             'with_stdin': True, 'stdout_head': '1\n'},
+            {'phase': 'command', 'program': 'sh', 'ok': True, 'exit_code': 0, 'command': 'build/app 3 | head',
+             'with_stdin': False, 'stdout_head': '2\n'},
+            {'phase': 'command', 'program': 'build/app', 'ok': False, 'exit_code': 1, 'command': 'build/app 0',
+             'with_stdin': False, 'stdout_head': ''},
+            {'phase': 'check', 'ok': True}]
+        self.assertEqual(developer_tools.example_from(history), {'command': 'build/app 120', 'output': '500.00'})
 
     def test_a_window_app_says_where_it_is(self):
         text = developer_runtime.delivery_text(WINDOW, 'build e test superati', None, 'orto',
-                                               {'command': 'build/app', 'output': 'x'})
+                                               {'command': 'build/app', 'output': 'x'}, DIR)
         self.assertEqual(text, 'Progetto verificato: build e test superati. È un’app con finestra in Rust. '
                                'L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.')
-        text = developer_runtime.delivery_text(WINDOW, 'build e test superati', None, None, None)
+        text = developer_runtime.delivery_text(WINDOW, 'build e test superati', None, None, None, DIR)
         # Not seen opening and not on the Desktop: true for a window app, so said in plain words.
-        self.assertTrue(text.endswith('Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il '
-                                      'progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic.'))
-        for word in JARGON + ('Terminale',):
+        self.assertIn('Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania', text)
+        self.assertIn('```\nopen ' + DIR + '/build\n```', text)
+        self.assertTrue(text.endswith('Se vuoi una copia, usa Scarica.'))
+        for word in JARGON + ('ha stampato',):
             self.assertNotIn(word, text)
 
     def test_real_reservations_stay_in_plain_words(self):
         text = developer_runtime.delivery_text(CLI, 'build e test superati',
                                                'Not delivered. Verified problems: 0 BPM prints inf.', None,
-                                               {'command': 'build/app 120', 'output': '500.00'})
+                                               {'command': 'build/app 120', 'output': '500.00'}, DIR)
         self.assertTrue(text.startswith('Consegnato con riserve: build e test superati'))
         self.assertIn('0 BPM prints inf.', text)
         self.assertIn('./build/app 120', text)
         self.assertNotIn('Progetto verificato', text)
+
+    def test_the_project_folder_is_written_as_typed_in_the_terminal(self):
+        self.assertEqual(developer_runtime.shell_path('/Users/p/Library/Application Support/Earendel/Projects/a/b', '/Users/p'),
+                         DIR.replace('acct/bpm', 'a/b'))
+        self.assertEqual(developer_runtime.shell_path("/Users/px/a b'c", '/Users/p'), "/Users/px/a\\ b\\'c")
 
     def test_only_a_clean_run_of_the_program_itself_is_an_example(self):
         ok = {'ok': True, 'exit_code': 0, 'stdout': '\n500.00\nsecond line\n'}

@@ -348,9 +348,15 @@ impl<'e> Rt<'e> {
             None
         };
         let contract = self.item(turn, "developer_contract")?;
-        let example = self.attr_or_none(&job, "example")?;
+        let example = earendel_job::developer_tools::example_from(&Value::Array(rows.clone())).unwrap_or(Value::Null);
         let concerns = self.get(&result_ref, "review_concerns")?;
-        let mut text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example)?;
+        let root = self.attr_or_none(workspace, "root")?;
+        let project_dir = if py::truthy(&root) {
+            Some(super::shell_path(&self.str(&root)?, &std::env::var("HOME").unwrap_or_default()))
+        } else {
+            None
+        };
+        let mut text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref())?;
         text.push_str(&self.migration_notice(turn)?);
         let brief = self.attr_or_none(&job, "brief")?;
         let live = self.get(turn, "developer_live")?;

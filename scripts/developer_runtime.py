@@ -533,11 +533,21 @@ def delivery_headline(verification, concerns):
 _LANGUAGES = {'rust': 'Rust', 'python': 'Python', 'node': 'Node'}
 
 
-def delivery_text(contract, verification, concerns, desktop_name=None, example=None):
+def shell_path(path, home):
+    """A folder as a person types it in the Terminal: ~ for the home folder, special characters
+    escaped (~/Library/Application\\ Support/…). Shown only to the person, in their own chat."""
+    text = str(path)
+    if home and (text == home or text.startswith(home.rstrip('/') + '/')):
+        text = '~' + text[len(home.rstrip('/')):]
+    return re.sub(r'([^\w@%+=:,./~-])', r'\\\1', text)
+
+
+def delivery_text(contract, verification, concerns, desktop_name=None, example=None, project_dir=None):
     """A delivery written for a person (S4, 2026-10-28): whether it was verified, what it is, and how
-    to use it: the Terminal command with a run the job itself made, or where the app is. No remark
-    that does not apply to this kind of project, no internal terms, never "created" for a project
-    that was only checked."""
+    to use it where it already is, in Earendel's project folder: the Terminal command, with the
+    output of a run the job really made, never an invented one; the download is only a copy. No
+    remark that does not apply to this kind of project, no internal terms, never "created" for a
+    project that was only checked."""
     window = bool(contract.get('needs_launch')) and contract.get('runtime') == 'rust'
     kind = ('un’app con finestra' if window else
             {'backend': 'un servizio', 'frontend': 'un sito'}.get(contract.get('role'), 'un programma da riga di comando'))
@@ -546,14 +556,25 @@ def delivery_text(contract, verification, concerns, desktop_name=None, example=N
     if window:
         if desktop_name:
             return text + f' L’app è sulla Scrivania: {desktop_name}. Aprila con doppio clic; i sorgenti sono anche in Scarica.'
+        if project_dir:
+            return text + (' Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: è nella cartella build del '
+                           f'progetto, che apri dal Terminale con:\n\n```\nopen {project_dir}/build\n```\n\n'
+                           'Se vuoi una copia, usa Scarica.')
         return text + (' Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con '
                        'Scarica, l’app è nella cartella build, e aprila con doppio clic.')
+    command = output = None
     if isinstance(example, dict) and example.get('command') and example.get('output'):
         command = re.sub(r'^build/app\b', './build/app', ' '.join(str(example['command']).split())).replace('`', "'")
         output = ' '.join(str(example['output']).split()).replace('`', "'")
-        return (text + ' Per usarlo, scarica il progetto con Scarica, apri il Terminale nella cartella scaricata e scrivi:'
-                f'\n\n```\n{command}\n```\n\nDurante le prove `{command}` ha stampato `{output}`.')
-    return text + ' Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.'
+    elif contract.get('runtime') == 'rust':
+        command = './build/app'
+    if not project_dir:
+        return text + ' Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.'
+    lines = [f'cd {project_dir}'] + ([command] if command else [])
+    text += ' Per usarlo, apri il Terminale e scrivi:\n\n```\n' + '\n'.join(lines) + '\n```'
+    if output:
+        text += f'\n\nDurante le prove `{command}` ha stampato `{output}`.'
+    return text + '\n\nSe vuoi una copia, usa Scarica.'
 
 
 def incomplete_text(text):
@@ -908,8 +929,11 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                     and row.get('profile') in ('rust_build', 'cargo_build') for row in history)
         verification = 'build e test superati' if built else 'controlli sui sorgenti e test superati'
         desktop = desktop_copy(turn, workspace)
+        import developer_tools
         text = delivery_text(turn['developer_contract'], verification, result.get('review_concerns'),
-                             desktop.name if desktop else None, getattr(job, 'example', None)) + migration_notice(turn)
+                             desktop.name if desktop else None, developer_tools.example_from(history),
+                             shell_path(workspace.root, str(Path.home())) if getattr(workspace, 'root', None) else None
+                             ) + migration_notice(turn)
         if getattr(job, 'brief', None) and turn.get('developer_live') is not None:
             # The brief was shown in the future tense while the job started; once done it is a
             # folded step, not a promise above the result (S4, 2026-10-28).

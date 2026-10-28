@@ -486,7 +486,7 @@ JOB_FUNCTIONS = ('validate_plan', 'apply_plan_changes', 'rust_error_summary', 'p
                  'compact_actor_prerequisites', 'compact_migration_feedback', 'non_rust_context_prerequisites',
                  'actor_instruction', 'test_evidence', 'guard_test_result')
 TOOL_FUNCTIONS = ('turn_limit_for', '_excerpt', '_failure_focus', '_host_problem', '_frame_timeline', '_code',
-                  '_step_text', '_step_row', '_duration', '_example', '_closest_fragment', '_size', '_shown')
+                  '_step_text', '_step_row', '_duration', '_example', 'example_from', '_closest_fragment', '_size', '_shown')
 
 
 def _function_proxy(static, module, name):

@@ -505,26 +505,37 @@ fn a_long_reasoning_keeps_its_beginning_live_and_in_the_final_answer() {
     assert_eq!(state.reasoning.chars().count(), 12000);
 }
 
+const DIR: &str = r"~/Library/Application\ Support/Earendel/Projects/acct/bpm";
+
 #[test]
-fn test_a_command_line_tool_says_what_it_is_and_how_to_run_it_with_a_run_from_the_job() {
+fn test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted() {
     let cli = json!({"runtime": "rust", "needs_launch": false});
-    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"})).unwrap();
-    assert_eq!(text, "Progetto verificato: build e test superati. È un programma da riga di comando in Rust. Per usarlo, scarica il progetto con Scarica, apri il Terminale nella cartella scaricata e scrivi:\n\n```\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`.");
-    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("controlli sui sorgenti e test superati"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"})).unwrap();
-    assert!(text.contains("È un programma da riga di comando in Python.") && text.contains("```\npython3 main.py a'b\n```") && text.contains("ha stampato `ok 'x'`."));
-    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null).unwrap();
+    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR)).unwrap();
+    assert_eq!(text, format!("Progetto verificato: build e test superati. È un programma da riga di comando in Rust. Per usarlo, apri il Terminale e scrivi:\n\n```\ncd {DIR}\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`.\n\nSe vuoi una copia, usa Scarica."));
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"}), Some(DIR)).unwrap();
+    assert!(text.contains("È un programma da riga di comando in Python.") && text.contains(&format!("```\ncd {DIR}\npython3 main.py a'b\n```")) && text.contains("ha stampato `ok 'x'`."));
+    assert!(super::delivery_text(&json!({"runtime": "node", "role": "backend"}), &json!("x"), &Value::Null, None, &Value::Null, Some(DIR)).unwrap().contains("È un servizio in Node."));
+}
+
+#[test]
+fn test_no_output_is_claimed_when_no_run_was_recorded() {
+    let cli = json!({"runtime": "rust", "needs_launch": false});
+    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR)).unwrap();
+    assert!(text.ends_with(&format!("```\ncd {DIR}\n./build/app\n```\n\nSe vuoi una copia, usa Scarica.")) && !text.contains("ha stampato"));
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 a.py", "output": ""}), Some(DIR)).unwrap();
+    assert!(!text.contains("ha stampato") && text.contains(&format!("```\ncd {DIR}\n```")));
+    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, None).unwrap();
     assert!(text.ends_with("Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));
-    assert!(super::delivery_text(&json!({"runtime": "node", "role": "backend"}), &json!("x"), &Value::Null, None, &Value::Null).unwrap().contains("È un servizio in Node."));
 }
 
 #[test]
 fn test_a_window_app_says_where_it_is() {
     let window = json!({"runtime": "rust", "needs_launch": true});
-    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, Some("orto"), &json!({"command": "build/app", "output": "x"})).unwrap();
+    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, Some("orto"), &json!({"command": "build/app", "output": "x"}), Some(DIR)).unwrap();
     assert_eq!(text, "Progetto verificato: build e test superati. È un’app con finestra in Rust. L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.");
-    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, None, &Value::Null).unwrap();
-    assert!(text.ends_with("Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic."));
-    for word in ["review statica", "accettazione", "Terminale", "Ecco cosa preparo"] {
+    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR)).unwrap();
+    assert!(text.contains("Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania") && text.contains(&format!("```\nopen {DIR}/build\n```")) && text.ends_with("Se vuoi una copia, usa Scarica."));
+    for word in ["review statica", "accettazione", "Ecco cosa preparo", "ha stampato"] {
         assert!(!text.contains(word));
     }
 }
@@ -532,8 +543,14 @@ fn test_a_window_app_says_where_it_is() {
 #[test]
 fn test_real_reservations_stay_in_plain_words() {
     let text = super::delivery_text(&json!({"runtime": "rust", "needs_launch": false}), &json!("build e test superati"),
-        &json!("Not delivered. Verified problems: 0 BPM prints inf."), None, &json!({"command": "build/app 120", "output": "500.00"})).unwrap();
+        &json!("Not delivered. Verified problems: 0 BPM prints inf."), None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR)).unwrap();
     assert!(text.starts_with("Consegnato con riserve: build e test superati") && text.contains("0 BPM prints inf.") && text.contains("./build/app 120"));
+}
+
+#[test]
+fn test_the_project_folder_is_written_as_typed_in_the_terminal() {
+    assert_eq!(super::shell_path("/Users/p/Library/Application Support/Earendel/Projects/a/b", "/Users/p"), DIR.replace("acct/bpm", "a/b"));
+    assert_eq!(super::shell_path("/Users/px/a b'c", "/Users/p"), r"/Users/px/a\ b\'c");
 }
 
 #[test]

@@ -723,7 +723,6 @@ impl NativeEnv {
             }
             "live_sink" if tool => lock(&job.live_sink).clone(),
             "brief" if tool => st.tl.brief.clone(),
-            "example" if tool => st.tl.example.clone(),
             "review_v2_model" if tool => job.job.a().review_v2_model.clone(),
             "preferences_path" if tool => st.tl.preferences_path.clone(),
             "MAX_INPUT_FILES" if tool => json!(job.job.a().max_input_files),
@@ -1073,8 +1072,9 @@ impl Env for NativeEnv {
             Obj::Trace(_) => None,
             Obj::Job(job) => self.job_attr(job, id, name),
             Obj::Rea(rea) => rea_env::job_attr(self, rea, id, name),
-            Obj::Workspace(_) => match name {
+            Obj::Workspace(ws) => match name {
                 "export_source_zip" => Some(self.put(Obj::Bound(id, "export_source_zip"))),
+                "root" => earendel_job::jobs_host::Workspace::root(&ws.rust).ok().flatten().map(Value::String),
                 _ => None,
             },
             Obj::Live(live) => match name {

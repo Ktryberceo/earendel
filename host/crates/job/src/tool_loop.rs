@@ -42,8 +42,6 @@ pub struct ToolState {
     /// source state -> first turn it existed.
     pub states_seen: HashMap<String, i64>,
     pub brief: Value,
-    /// A run of the delivered program, for the delivery text (`self.example`).
-    pub example: Value,
     pub acceptance_spec: Value,
     pub acceptance_asked: bool,
     pub acceptance_waived: BTreeSet<String>,
@@ -1057,9 +1055,6 @@ impl Job {
             let row = dt::step_row(name, arguments, &result, monotonic() - started);
             let _ = sink.call_sync(vec![s("call"), row], Map::new());
         }
-        if let Some(example) = dt::example(name, arguments, &result) {
-            self.tl(|t| t.example = example);
-        }
         let after = self.source_state(h)?;
         if changes && after != state {
             self.tl(|t| t.previous_sources = before_change);
@@ -1609,6 +1604,7 @@ impl Job {
         let result = self.run_argv(h, &argv, timeout, stdin_bytes).await?;
         let is_shell = argv.len() >= 2 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]);
         let program = if is_shell { s("sh") } else { argv.first().cloned().unwrap_or(s("")) };
+        let root = self.root_prefix(h)?;
         let mut row = dict(vec![("step", json!(turn)), ("phase", s("command")), ("program", program)]);
         if let Some(m) = py::plain_dict(&result) {
             for (k, v) in m {
@@ -1617,6 +1613,11 @@ impl Job {
                 }
             }
         }
+        // The run as typed and the head of what it printed: the delivery quotes a real run (S4, 2026-10-28).
+        let stdout = if py::truthy(get(&result, "stdout")) { py::str_of(get(&result, "stdout")) } else { String::new() };
+        py::set(&mut row, "command", s(text::head(&text::split_ws(command).join(" "), 200)));
+        py::set(&mut row, "with_stdin", json!(!stdin.is_null()));
+        py::set(&mut row, "stdout_head", s(text::head(&stdout.replace(&root, ""), 200)));
         self.history_push(row);
         if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
             return Err(JobError::cancelled());

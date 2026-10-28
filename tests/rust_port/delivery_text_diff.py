@@ -1,5 +1,5 @@
 """Differential test of the delivery text (S4, 2026-10-28): developer_runtime.delivery_text and
-developer_tools._example, Python against the Rust port, over every combination of project kind,
+developer_tools._example and example_from, and developer_runtime.shell_path, Python against the Rust port, over every combination of project kind,
 verification, reservations, Desktop copy and example run. Exit 1 on any difference.
 
     EARENDEL_CORE_BRIDGE=<target>/release/earendel-core-bridge python3 -B tests/rust_port/delivery_text_diff.py
@@ -24,6 +24,10 @@ CONTRACTS = [{'runtime': runtime, 'needs_launch': launch, **({'role': role} if r
 VERIFICATIONS = ['build e test superati', 'controlli sui sorgenti e test superati']
 CONCERNS = [None, '', 'Not delivered. Verified problems:  0 BPM   prints inf.', 'x' * 900]
 DESKTOPS = [None, '', 'orto']
+DIRS = [None, '', '~/Library/Application\\ Support/Earendel/Projects/a/b']
+PATHS = ['/Users/p/Library/Application Support/Earendel/Projects/a/b', '/Users/p', '/Users/px/a b', "/tmp/x'y$z",
+         '/Users/p/è ok/(1)', '', '/Users/p/', 'relative/dir']
+HOMES = ['/Users/p', '/Users/p/', '', '/']
 EXAMPLES = [None, {}, {'command': 'build/app 120', 'output': '500.00'}, {'command': 'build/app  `rm`', 'output': 'a `b`\tc'},
             {'command': 'python3 main.py 60', 'output': ''}, {'command': 'node app.mjs', 'output': 'ok'}, 'not a dict']
 COMMANDS = ['build/app 120', './build/app 1 2', 'build/app', 'build/apple 3', 'python3 main.py 60', 'python main.py',
@@ -46,10 +50,13 @@ async def main():
     proxy.install()
     # rebind() points every reference to the originals at the proxies: take Python from the proxy.
     rust_delivery, rust_example = developer_runtime.delivery_text, developer_tools._example
+    rust_from, rust_path = developer_tools.example_from, developer_runtime.shell_path
     PY_DELIVERY, PY_EXAMPLE = rust_delivery.__wrapped_python__, rust_example.__wrapped_python__
+    PY_FROM, PY_PATH = rust_from.__wrapped_python__, rust_path.__wrapped_python__
     assert PY_DELIVERY is not rust_delivery and PY_EXAMPLE is not rust_example
+    assert PY_FROM is not rust_from and PY_PATH is not rust_path
     cases = differences = 0
-    for args in itertools.product(CONTRACTS, VERIFICATIONS, CONCERNS, DESKTOPS, EXAMPLES):
+    for args in itertools.product(CONTRACTS, VERIFICATIONS, CONCERNS, DESKTOPS, EXAMPLES, DIRS):
         cases += 1
         python, rust = outcome(PY_DELIVERY, *args), outcome(rust_delivery, *args)
         if python != rust:
@@ -64,7 +71,23 @@ async def main():
             differences += 1
             if differences <= 5:
                 print('DIFF _example', name, arguments, result, '\n  python:', python, '\n  rust:  ', rust)
-    print(f'delivery_text and _example: {cases} cases, {differences} differences')
+    rows = [{'phase': 'command', 'program': 'build/app', 'ok': ok, 'exit_code': code, 'command': command,
+             'with_stdin': stdin, 'stdout_head': out}
+            for ok, code, command, stdin, out in itertools.product((True, False), (0, 1), COMMANDS[:9] + ['build/app 7'],
+                                                                   (False, True), ('500.00\n', '', '  \nx'))]
+    histories = [[], [{'phase': 'check'}], rows[:7], rows[7:30], rows, list(reversed(rows)), [{'phase': 'command'}], 'x']
+    for history in histories:
+        cases += 1
+        if outcome(PY_FROM, history) != outcome(rust_from, history):
+            differences += 1
+            print('DIFF example_from', str(history)[:200])
+    for path, home in itertools.product(PATHS, HOMES):
+        cases += 1
+        python, rust = outcome(PY_PATH, path, home), outcome(rust_path, path, home)
+        if python != rust:
+            differences += 1
+            print('DIFF shell_path', path, home, python, rust)
+    print(f'delivery_text, _example, example_from and shell_path: {cases} cases, {differences} differences')
     return 1 if differences else 0
 
 sys.exit(asyncio.run(main()))

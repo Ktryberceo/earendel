@@ -668,11 +668,25 @@ pub fn delivery_headline(verification: &Value, concerns: &Value) -> R<String> {
     ))
 }
 
-/// `delivery_text(contract, verification, concerns, desktop_name, example)`: a delivery written for
-/// a person (S4, 2026-10-28): whether it was verified, what it is, and how to use it, the Terminal
-/// command with a run the job itself made, or where the app is. No remark that does not apply to
-/// this kind of project, no internal terms, never "created" for a project that was only checked.
-pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop_name: Option<&str>, example: &Value) -> R<String> {
+/// `shell_path(path, home)`: a folder as a person types it in the Terminal, `~` for the home folder
+/// and special characters escaped (`~/Library/Application\ Support/…`). Shown only to the person,
+/// in their own chat.
+pub fn shell_path(path: &str, home: &str) -> String {
+    let base = pycompat::text::rstrip_chars(home, "/");
+    let mut text = path.to_string();
+    if !home.is_empty() && (path == home || path.starts_with(&format!("{base}/"))) {
+        text = format!("~{}", &path[base.len()..]);
+    }
+    pycompat::pyre!(r"([^\w@%+=:,./~-])").sub(r"\\\1", &text, 0)
+}
+
+/// `delivery_text(contract, verification, concerns, desktop_name, example, project_dir)`: a delivery
+/// written for a person (S4, 2026-10-28): whether it was verified, what it is, and how to use it
+/// where it already is, in Earendel's project folder: the Terminal command, with the output of a run
+/// the job really made, never an invented one; the download is only a copy. No remark that does not
+/// apply to this kind of project, no internal terms, never "created" for a project that was only
+/// checked.
+pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<String> {
     let runtime = py::dget(contract, "runtime")?;
     let window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
     let kind = if window {
@@ -695,25 +709,40 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         Some(language) => format!(" in {language}."),
         None => ".".into(),
     });
+    let project_dir = project_dir.filter(|d| !d.is_empty());
     if window {
         if let Some(name) = desktop_name.filter(|n| !n.is_empty()) {
             return Ok(format!("{text} L’app è sulla Scrivania: {name}. Aprila con doppio clic; i sorgenti sono anche in Scarica."));
+        }
+        if let Some(dir) = project_dir {
+            return Ok(format!(
+                "{text} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: è nella cartella build del progetto, che apri dal Terminale con:\n\n```\nopen {dir}/build\n```\n\nSe vuoi una copia, usa Scarica."
+            ));
         }
         return Ok(format!(
             "{text} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic."
         ));
     }
     let field = |key: &str| if example.is_object() { py::dget(example, key) } else { Ok(Value::Null) };
-    let (command, output) = (field("command")?, field("output")?);
-    if py::truthy(&command) && py::truthy(&output) {
-        let joined = pycompat::text::split_ws(&py::str_of(&command)).join(" ");
-        let command = pycompat::pyre!(r"^build/app\b").sub("./build/app", &joined, 1).replace('`', "'");
-        let output = pycompat::text::split_ws(&py::str_of(&output)).join(" ").replace('`', "'");
-        return Ok(format!(
-            "{text} Per usarlo, scarica il progetto con Scarica, apri il Terminale nella cartella scaricata e scrivi:\n\n```\n{command}\n```\n\nDurante le prove `{command}` ha stampato `{output}`."
-        ));
+    let (recorded, printed) = (field("command")?, field("output")?);
+    let (mut command, mut output) = (None, None);
+    if py::truthy(&recorded) && py::truthy(&printed) {
+        let joined = pycompat::text::split_ws(&py::str_of(&recorded)).join(" ");
+        command = Some(pycompat::pyre!(r"^build/app\b").sub("./build/app", &joined, 1).replace('`', "'"));
+        output = Some(pycompat::text::split_ws(&py::str_of(&printed)).join(" ").replace('`', "'"));
+    } else if runtime.as_str() == Some("rust") {
+        command = Some("./build/app".to_string());
     }
-    Ok(format!("{text} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."))
+    let Some(dir) = project_dir else {
+        return Ok(format!("{text} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));
+    };
+    let mut lines = vec![format!("cd {dir}")];
+    lines.extend(command.clone());
+    text.push_str(&format!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")));
+    if let (Some(command), Some(output)) = (command, output) {
+        text.push_str(&format!("\n\nDurante le prove `{command}` ha stampato `{output}`."));
+    }
+    Ok(format!("{text}\n\nSe vuoi una copia, usa Scarica."))
 }
 
 /// `incomplete_text(text)`.
@@ -1275,25 +1304,18 @@ impl<'e> Rt<'e> {
     }
 
     /// `delivery_text(...)` on the turn's contract (a live dict or its JSON).
-    pub fn delivery_text(&self, contract: &Value, verification: &str, concerns: &Value, desktop_name: Option<&str>, example: &Value) -> R<String> {
+    pub fn delivery_text(&self, contract: &Value, verification: &str, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<String> {
         if let Some(f) = self.global("delivery_text") {
             let name = desktop_name.map(s).unwrap_or(Value::Null);
-            let v = self.call_global(&f, vec![contract.clone(), s(verification), concerns.clone(), name, example.clone()], Map::new(), Mode::Sync)?;
+            let dir = project_dir.map(s).unwrap_or(Value::Null);
+            let v = self.call_global(&f, vec![contract.clone(), s(verification), concerns.clone(), name, example.clone(), dir], Map::new(), Mode::Sync)?;
             return self.str(&v);
         }
         let mut plain = Map::new();
         for key in ["runtime", "needs_launch", "role"] {
             plain.insert(key.into(), self.get(contract, key)?);
         }
-        let mut example_plain = Value::Null;
-        if py::truthy(example) {
-            let mut m = Map::new();
-            for key in ["command", "output"] {
-                m.insert(key.into(), self.get(example, key)?);
-            }
-            example_plain = Value::Object(m);
-        }
-        delivery_text(&Value::Object(plain), &s(verification), concerns, desktop_name, &example_plain)
+        delivery_text(&Value::Object(plain), &s(verification), concerns, desktop_name, example, project_dir)
     }
 
     /// `live_line(turn, now)`: the turn's status line (`reasoning.status_line`), in the answer itself:

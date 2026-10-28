@@ -48,7 +48,7 @@ SYNC = ['project_request', 'is_rea', 'private_write', 'record_failure', 'desktop
         'review_receipt', 'project_continuation', 'job_receipt', 'migration_notice', 'ancestor_project',
         'publication_remaining', 'delivery_headline', 'incomplete_text', '_activity_identity', 'finish_owned',
         'review_model', 'developer_job_class', 'learn_after_job', 'yield_learning', 'live_line', 'with_steps',
-        'step_blocks', 'delivery_text']
+        'step_blocks', 'delivery_text', 'shell_path']
 ASYNC = ['pending_clarification', 'stop_owned', 'active_context', 'post_live', 'event', 'upload',
          'terminal_message', 'publish_incomplete_sources', 'release_activity', 'finish_lifecycle',
          'add_attachments', 'run_owned', 'dispatch', '_dispatch', '_admit']

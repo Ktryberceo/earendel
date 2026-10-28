@@ -457,6 +457,25 @@ pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
     Some(json!({"command": command, "output": text::head(&output, 80)}))
 }
 
+/// `example_from(history)`: the delivery's example, the last recorded clean run of the program
+/// itself, or None.
+pub fn example_from(history: &Value) -> Option<Value> {
+    for row in history.as_array()?.iter().rev() {
+        if !row.is_object() || get(row, "phase").as_str() != Some("command") || !get(row, "command").is_string() {
+            continue;
+        }
+        let mut arguments = json!({"command": get(row, "command")});
+        if py::truthy(get(row, "with_stdin")) {
+            arguments["stdin"] = json!("1");
+        }
+        let result = json!({"ok": get(row, "ok"), "exit_code": get(row, "exit_code"), "stdout": get(row, "stdout_head")});
+        if let Some(found) = example("run_command", &arguments, &result) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// `_duration(seconds)`: "41 s" under a minute, "1:15" from one minute.
 pub fn duration(seconds: f64) -> String {
     let seconds = (seconds.max(0.0)) as i64;
@@ -723,5 +742,16 @@ mod example_tests {
         ] {
             assert_eq!(example(name, &arguments, &result), None, "{arguments}");
         }
+    }
+
+    #[test]
+    fn test_the_example_is_the_last_clean_recorded_run_of_the_program() {
+        let row = |command: &str, ok: bool, code: i64, stdin: bool, out: &str| json!({"phase": "command", "program": "build/app", "ok": ok, "exit_code": code, "command": command, "with_stdin": stdin, "stdout_head": out});
+        let history = json!([row("build/app 60", true, 0, false, "1000.00\n"), row("build/app 120", true, 0, false, "500.00\n"),
+                             row("build/app 7", true, 0, true, "1\n"), row("build/app 3 | head", true, 0, false, "2\n"),
+                             row("build/app 0", false, 1, false, ""), {"phase": "check", "ok": true}]);
+        assert_eq!(example_from(&history), Some(json!({"command": "build/app 120", "output": "500.00"})));
+        assert_eq!(example_from(&json!([])), None);
+        assert_eq!(example_from(&json!([{"phase": "command", "program": "build/app", "ok": true, "exit_code": 0}])), None);
     }
 }

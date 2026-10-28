@@ -464,6 +464,17 @@ def _example(name, arguments, result):
     return {'command': command, 'output': output[:80]}
 
 
+def example_from(history):
+    """The delivery's example: the last recorded clean run of the program itself, or None."""
+    for row in reversed(history if isinstance(history, list) else []):
+        if isinstance(row, dict) and row.get('phase') == 'command' and isinstance(row.get('command'), str):
+            found = _example('run_command', {'command': row['command'], **({'stdin': '1'} if row.get('with_stdin') else {})},
+                             {'ok': row.get('ok'), 'exit_code': row.get('exit_code'), 'stdout': row.get('stdout_head')})
+            if found:
+                return found
+    return None
+
+
 def _duration(seconds):
     seconds = max(0, int(seconds))
     return f'{seconds} s' if seconds < 60 else f'{seconds // 60}:{seconds % 60:02d}'
@@ -719,7 +730,6 @@ class ToolLoopJob(DeveloperJob):
         self.plan, self._act_now = [], False
         self._data_helper = False
         self.live_sink = None         # callable(kind, text) set by the app to show the work live
-        self.example = None           # a run of the delivered program, for the delivery text
         self.generation_limit_s = ACTOR_TURN_LIMIT_S
         self._observed_state = None   # source state of the last successful observe_app
         self._failing_checks = 0
@@ -1255,7 +1265,6 @@ class ToolLoopJob(DeveloperJob):
         if result is None:
             result = {'ok': False, 'reason': final.get('reason'), 'detail': final.get('detail')}
         self.live('call', _step_row(name, arguments, result, time.monotonic() - started))
-        self.example = _example(name, arguments, result) or self.example
         after = self.source_state()
         if name in ('write_file', 'apply_edit', 'delete_file') and after != state:
             self._previous_sources = before_change
@@ -1560,9 +1569,13 @@ class ToolLoopJob(DeveloperJob):
                 return failure
         result = await self.run_argv(argv, timeout=min(120, self.remaining()),
                                      stdin=stdin.encode() if stdin is not None else None)
+        root = str(self.workspace.root).rstrip('/') + '/'
+        # The run as typed and the head of what it printed: the delivery quotes a real run (S4, 2026-10-28).
         self.history.append({'step': turn, 'phase': 'command', 'program': 'sh' if argv[:2] == SHELL_ARGV else
                              argv[0] if argv else '',
-                             **{key: value for key, value in result.items() if key not in ('artifacts', 'stdout', 'stderr')}})
+                             **{key: value for key, value in result.items() if key not in ('artifacts', 'stdout', 'stderr')},
+                             'command': ' '.join(command.split())[:200], 'with_stdin': stdin is not None,
+                             'stdout_head': str(result.get('stdout') or '').replace(root, '')[:200]})
         if self.cancel.is_set() or result.get('cancelled'):
             raise asyncio.CancelledError()
         if argv and result.get('reason') not in ('command_not_allowed', 'invalid_command', 'missing_built_program',

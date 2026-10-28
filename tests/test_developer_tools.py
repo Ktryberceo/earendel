@@ -825,6 +825,13 @@ class SandboxIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('no shell', chat.seen[0][0]['content'])
             self.assertEqual([row['program'] for row in job.history if row.get('phase') == 'command'][:3],
                              ['sh', 'sh', 'sh'])
+            # S4, 2026-10-28: each run keeps what was typed and the head of what it printed, so the
+            # delivery can quote a real run (never an invented output).
+            rows = [row for row in job.history if row.get('phase') == 'command']
+            self.assertEqual((rows[0]['command'], rows[0]['with_stdin'], rows[0]['stdout_head'].strip()),
+                             ('cat data.txt | grep a | wc -l', False, '3'))
+            self.assertEqual((rows[-1]['command'], rows[-1]['stdout_head']), ('python3 -c "print(1+1)"', '2\n'))
+            self.assertNotIn(directory, ''.join(row['stdout_head'] for row in rows))
 
     async def test_without_shell_the_job_is_unchanged(self):
         # bench/run.py --no-shell: the job exactly as before, for the with/without measurement.
