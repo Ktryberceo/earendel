@@ -136,6 +136,30 @@ class RunTask(unittest.TestCase):
         self.assertEqual(self.seen['request'], 'Scrivi un progetto Python.')
         self.assertEqual(self.seen['verified'], evidence / 'project')
 
+    def test_row_records_the_delivery_label_and_the_acceptance_state(self):
+        observed = {'state': 'observed_pass', 'reason': None, 'detail': 'ran 3 cases', 'cases': [1, 2, 3]}
+        line = self.run_task({'ok': True, 'acceptance': observed})
+        self.assertIs(line['labelled_verified'], True)
+        self.assertEqual(line['acceptance'], {'state': 'observed_pass', 'reason': None})   # no detail, no cases
+        line = self.run_task({'ok': True, 'acceptance': observed, 'review_concerns': ['output ignores input']})
+        self.assertIs(line['labelled_verified'], False)
+        line = self.run_task({'ok': True, 'acceptance': {'state': 'reserved', 'reason': 'no_contract', 'detail': ''}})
+        self.assertEqual((line['labelled_verified'], line['acceptance']), (False, {'state': 'reserved', 'reason': 'no_contract'}))
+        line = self.run_task({'ok': True})
+        self.assertEqual((line['labelled_verified'], line['acceptance']), (False, None))
+        line = self.run_task(run.HarnessError('workspace admission failed'))
+        self.assertIs(line['labelled_verified'], False)
+
+    def test_summary_counts_false_accepts_of_the_runs(self):
+        lines = [{'outcome': 'fail', 'labelled_verified': True, 'verifier': FAIL},
+                 {'outcome': 'pass', 'labelled_verified': True, 'verifier': PASS},
+                 {'outcome': 'fail', 'labelled_verified': False, 'verifier': FAIL}]
+        summary = run.summary(lines)
+        self.assertEqual(summary['outcomes'], {'pass': 1, 'fail': 2, 'error': 0})
+        self.assertEqual((summary['labelled_verified'], summary['false_accepts'], summary['false_accept_rate']),
+                         (2, 1, 0.5))
+        self.assertIsNone(run.summary([{'outcome': 'fail', 'labelled_verified': False, 'verifier': FAIL}])['false_accept_rate'])
+
     def test_a_second_run_never_overwrites_evidence(self):
         first = self.run_task({'ok': True})
         second = self.run_task({'ok': True})
@@ -210,6 +234,22 @@ class Selection(unittest.TestCase):
             self.assertFalse(run.job_class_for(contract, 'tool').delegate)
             with patch.object(run, 'DELEGATE', True):
                 self.assertTrue(run.job_class_for(contract, 'tool').delegate)
+
+    def test_no_contract_turns_the_contract_step_off_like_no_brief(self):
+        import developer_runtime
+
+        class Job:
+            contract_first = True
+        with patch.object(developer_runtime, 'developer_job_class', return_value=Job):
+            self.assertTrue(run.job_class_for({}, 'tool').contract_first)
+            with patch.object(run, 'CONTRACT', False):
+                off = run.job_class_for({}, 'tool')
+        self.assertFalse(off.contract_first)
+        self.assertTrue(issubclass(off, Job))
+        self.assertTrue(Job.contract_first)   # the app's class is never changed
+        parser_help = subprocess.run([sys.executable, '-B', str(ROOT / 'bench' / 'run.py'), '--help'],
+                                     capture_output=True, text=True, timeout=60).stdout
+        self.assertIn('--no-contract', parser_help)
 
 
 class Preflight(unittest.TestCase):
@@ -315,6 +355,37 @@ class Report(unittest.TestCase):
                 {'task': 'a', 'outcome': 'error', 'model': 'm', 'loop': 'tool', 'runner': 'audit', 'supersedes': 1},
                 {'task': 'a', 'outcome': 'note', 'model': 'm', 'loop': 'tool', 'runner': 'audit', 'supersedes': [2]}]
         self.assertEqual(self.summarize(rows)['table'][0]['passed'], 1)
+
+    def test_false_accept_is_a_delivery_labelled_verified_that_the_verifier_rejects(self):
+        rows = [line('a', 'fail', labelled_verified=True, verifier=FAIL),       # false accept
+                line('b', 'pass', labelled_verified=True, verifier=PASS),       # verified and right
+                line('c', 'fail', labelled_verified=False, verifier=FAIL),      # reserved and wrong: honest
+                line('d', 'fail', verifier=FAIL, review_false_accept=True),     # before the label existed
+                line('e', 'pass', model='heavy', labelled_verified=False, verifier=PASS)]
+        summary = self.summarize(rows)
+        accepts = summary['false_accepts']
+        self.assertEqual([r['task'] for r in accepts['rows']], ['a'])
+        self.assertEqual(accepts['models']['m'], {'labelled': 2, 'false_accepts': 1, 'false_accept_rate': 0.5,
+                                                  'unknown': 1, 'runs': 4})
+        self.assertEqual(accepts['models']['heavy'], {'labelled': 0, 'false_accepts': 0, 'false_accept_rate': None,
+                                                      'unknown': 0, 'runs': 1})
+        self.assertEqual(accepts['overall'], {'labelled': 2, 'false_accepts': 1, 'false_accept_rate': 0.5,
+                                              'unknown': 1, 'runs': 5})
+        text = report.render(summary, report.read_tasks())
+        self.assertIn('False accepts (labelled "Progetto verificato", verifier rejected): 1 of 2 labelled (50%)', text)
+        self.assertIn('1 older run without labelled_verified: unknown, excluded from the rate', text)
+
+    def test_false_accept_rate_is_null_without_labelled_runs_and_old_rows_are_never_guessed(self):
+        rows = [line('a', 'fail', verifier=FAIL, review_false_accept=True), line('b', 'pass', verifier=PASS)]
+        accepts = self.summarize(rows)['false_accepts']
+        self.assertEqual(accepts['overall'], {'labelled': 0, 'false_accepts': 0, 'false_accept_rate': None,
+                                              'unknown': 2, 'runs': 2})
+        self.assertIn('False accepts (labelled "Progetto verificato", verifier rejected): 0 of 0 labelled (rate n/a)',
+                      report.render(self.summarize(rows), {}))
+
+    def test_a_false_pass_labelled_verified_is_a_false_accept(self):
+        rows = [line('a', 'false_pass', labelled_verified=True, verifier=PASS)]
+        self.assertEqual(self.summarize(rows)['false_accepts']['overall']['false_accepts'], 1)
 
     def test_report_reads_the_real_results_file(self):
         rows = report.read_lines(report.RESULTS)

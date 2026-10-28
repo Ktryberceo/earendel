@@ -85,6 +85,8 @@ a Python one.
   off-by-one at a boundary, a wrong CRC initial value, a missing escape, a race, a state not
   persisted, an accuracy just below the bar) — not a crash or an empty file. A comment on its
   first line names the defect.
+- More defects worth rejecting go in `reference/broken-<defect>/`, each with the same first-line
+  comment; every one is proven to FAIL like `broken`.
 - Prove both: `python3 -B <verifier> reference/good` → `PASS`, exit 0;
   `python3 -B <verifier> reference/broken` → `FAIL`, exit 1. `tests/test_bench_tasks.py`
   re-proves every task in `scripts/check.sh`.

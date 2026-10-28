@@ -13,6 +13,10 @@ cause was misattributed (results stay append-only; the superseded line is kept, 
 Frontier: the highest difficulty level whose pass rate is >= 70 % (ROADMAP north-star).
 False PASS: lines with outcome `false_pass` (a PASS later found broken), plus runs where the
 job's own host checks and review accepted work that the hidden verifier rejected.
+False accept: a delivery labelled "Progetto verificato" (`labelled_verified`, written by bench/run.py
+from developer_checker.labelled_verified) that the hidden verifier rejected. false_accept_rate =
+false accepts / runs labelled verified, per model and overall, over the same runs as the pass rate;
+null when no run was labelled. Lines older than the field are unknown and never part of the rate.
 """
 import argparse
 import json
@@ -71,9 +75,32 @@ def frontier(by_level):
     return max(good) if good else None
 
 
+def false_accept(row):
+    """Labelled verified, and the hidden verifier rejected it (or it was later found broken)."""
+    rejected = (row.get('verifier') or {}).get('verdict') == 'fail' or row.get('outcome') == 'false_pass'
+    return row.get('labelled_verified') is True and rejected
+
+
+def false_accepts(runs):
+    """Per model and overall: runs, labelled verified, false accepts, rate, unknown (no label field)."""
+    def tally(group):
+        known = [row for row in group if 'labelled_verified' in row]
+        labelled = sum(1 for row in known if row['labelled_verified'] is True)
+        false = sum(1 for row in known if false_accept(row))
+        return {'labelled': labelled, 'false_accepts': false,
+                'false_accept_rate': false / labelled if labelled else None,
+                'unknown': len(group) - len(known), 'runs': len(group)}
+    models = defaultdict(list)
+    for row in runs:
+        models[row['model']].append(row)
+    return {'overall': tally(runs), 'models': {model: tally(group) for model, group in sorted(models.items())},
+            'rows': [row for row in runs if false_accept(row)]}
+
+
 def summarize(rows, tasks, all_runs=False):
     groups = defaultdict(lambda: {'pass': 0, 'total': 0, 'levels': defaultdict(lambda: [0, 0]), 'tasks': set()})
-    for row in scored(rows, all_runs):
+    runs = scored(rows, all_runs)
+    for row in runs:
         task = tasks.get(row['task'], {})
         domain = row.get('domain') or task.get('domain') or '?'
         level = row.get('difficulty') or task.get('difficulty') or 0
@@ -99,6 +126,7 @@ def summarize(rows, tasks, all_runs=False):
         'errors': [row for row in runner if row.get('outcome') == 'error'],
         'false_pass': [row for row in rows if row.get('outcome') == 'false_pass'],
         'review_false_accepts': [row for row in runner if row.get('review_false_accept')],
+        'false_accepts': false_accepts(runs),
         'legacy': sum(1 for row in rows if not row.get('runner')),
         'superseded': len(gone),
     }
@@ -118,6 +146,24 @@ def bench_inventory(tasks):
             + '; levels ' + ' '.join(f'L{k}:{v}' for k, v in sorted(levels.items())))
 
 
+def rate_text(tally):
+    rate = tally['false_accept_rate']
+    return f'{tally["false_accepts"]} of {tally["labelled"]} labelled ' + (f'({rate:.0%})' if rate is not None else '(rate n/a)')
+
+
+def render_false_accepts(accepts):
+    overall = accepts['overall']
+    out = ['False accepts (labelled "Progetto verificato", verifier rejected): ' + rate_text(overall)]
+    if overall['unknown']:
+        out.append(f'  {overall["unknown"]} older run{"s" if overall["unknown"] != 1 else ""} without '
+                   'labelled_verified: unknown, excluded from the rate')
+    if len(accepts['models']) > 1 or overall['labelled']:
+        out.extend(f'  {model}: {rate_text(tally)}' + (f', {tally["unknown"]} unknown' if tally['unknown'] else '')
+                   for model, tally in accepts['models'].items())
+    out.extend(f'  line {r["_line"]}: {r["task"]} {r["model"]} {r["loop"]}' for r in accepts['rows'])
+    return out
+
+
 def render(summary, tasks):
     out = [bench_inventory(tasks), '']
     if summary['table']:
@@ -135,6 +181,7 @@ def render(summary, tasks):
     out.append(f'Review false accepts (job accepted, verifier rejected): {len(summary["review_false_accepts"])}'
                + ''.join(f'\n  line {r["_line"]}: {r["task"]} {r["model"]} {r["loop"]}'
                          for r in summary['review_false_accepts']))
+    out.extend(render_false_accepts(summary['false_accepts']))
     out.append(f'Errors (not counted): {len(summary["errors"])}'
                + ''.join(f'\n  line {r["_line"]}: {r["task"]} {r["model"]} {r["loop"]}: {r.get("notes", "")[:140]}'
                          for r in summary['errors']))

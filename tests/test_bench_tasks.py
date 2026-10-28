@@ -43,6 +43,12 @@ def verifier(task):
     return task['dir'] / (task.get('verifier') or {'real': 'verify_real.py', 'hidden': 'verify.py'}[task['kind']])
 
 
+def references(task):
+    """good, broken, and any further broken-<defect> references (each must be rejected)."""
+    extra = sorted(p.name for p in (task['dir'] / 'reference').glob('broken-*') if p.is_dir())
+    return ('good', 'broken', *extra)
+
+
 def prove(task, which):
     reference = task['dir'] / 'reference' / which
     before = verify_lib.tree_digest(reference)
@@ -220,7 +226,7 @@ class VerifierProofs(unittest.TestCase):
         present = lambda task: all(shutil.which(tool) or Path('/opt/homebrew/bin', tool).is_file()
                                    for tool in task.get('requires', ()))
         jobs = [(task, which) for task in runnable() if not task.get('needs_screen') and present(task)
-                for which in ('good', 'broken')]
+                for which in references(task)]
         # Timing-sensitive verifiers measure parallelism or retransmit delays: the bench runs one
         # verifier at a time, so prove them alone after the parallel batch, as they will run.
         batch = [job for job in jobs if not job[0].get('timing_sensitive')]
@@ -237,6 +243,38 @@ class VerifierProofs(unittest.TestCase):
                 else:
                     self.assertEqual(result['code'], 1, result['stdout'] + result['stderr'])
                     self.assertIn('FAIL: ', result['stdout'])
+
+
+
+@unittest.skipIf(os.environ.get('EARENDEL_SKIP_BENCH_PROOFS') == '1', 'bench proofs skipped by request')
+class OutputFollowsInput(unittest.TestCase):
+    """sw-timesheet-hours-python measures the false-accept class of 2026-10-28 (a delivery whose
+    output never changed with its input): a constant program and one that only handles the
+    request's example are both rejected, with what a user would have seen."""
+    TASK = TASKS / 'sw-timesheet-hours-python'
+
+    def task(self):
+        return {**json.loads((self.TASK / 'task.json').read_text()), 'dir': self.TASK}
+
+    def test_every_extra_broken_reference_names_its_defect(self):
+        for which in references(self.task())[1:]:
+            with self.subTest(reference=which):
+                first = next((self.TASK / 'reference' / which).glob('*.py')).read_text().splitlines()[0]
+                self.assertTrue(first.startswith('# Deliberately broken: '), first)
+
+    def test_a_constant_report_fails_as_output_that_ignores_the_file(self):
+        result = prove(self.task(), 'broken')
+        self.assertEqual(result['code'], 1, result['stdout'])
+        first = result['stdout'].splitlines()[0]
+        self.assertTrue(first.startswith('FAIL: printed the same report for all '), first)
+        self.assertIn('the output does not depend on the file', first)
+        self.assertIn('a user correcting that line saw nothing change', result['stdout'])
+
+    def test_a_program_that_only_handles_the_example_fails(self):
+        result = prove(self.task(), 'broken-adjacent')
+        self.assertEqual(result['code'], 1, result['stdout'])
+        self.assertIn('a date repeated on lines far apart: report differs', result['stdout'])
+        self.assertNotIn('the request example: ', result['stdout'])   # the example itself is right
 
 
 if __name__ == '__main__':
