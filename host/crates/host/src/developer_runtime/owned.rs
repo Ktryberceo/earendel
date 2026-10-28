@@ -342,7 +342,9 @@ impl<'e> Rt<'e> {
         }
         let verification = if built { "build e test superati" } else { "controlli sui sorgenti e test superati" };
         let desktop = self.desktop_copy(turn, workspace)?;
-        let headline = self.delivery_headline(verification, &self.get(&result_ref, "review_concerns")?)?;
+        let acceptance = self.get(&result_ref, "acceptance")?;
+        let concerns = self.get(&result_ref, "review_concerns")?;
+        let headline = self.delivery_headline(verification, &concerns, &acceptance)?;
         let mut text = if py::truthy(&desktop) {
             let name = if pyobj::kind(&desktop) == Some("path") { py::name(&py::str_of(&desktop)) } else { self.str(&self.attr(&desktop, "name")?)? };
             format!("{headline} App salvata sulla Scrivania: {name}. Aprila con doppio clic; i sorgenti sono anche in Scarica.")
@@ -379,7 +381,10 @@ impl<'e> Rt<'e> {
                 ("sha256", self.item(&result_ref, "sha256")?),
                 ("launch_observed", json!(false)),
                 ("desktop_saved", json!(!desktop.is_null())),
-            ],
+            ]
+            .into_iter()
+            .chain(super::acceptance_receipt(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance})))
+            .collect(),
         )?;
         self.private_write(record, &receipt)?;
         self.publication_remaining(turn)?;

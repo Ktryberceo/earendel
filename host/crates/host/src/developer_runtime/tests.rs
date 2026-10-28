@@ -256,12 +256,26 @@ fn continuation_openers_continue_and_creations_start_new_work() {
 
 #[test]
 fn test_a_delivery_with_review_concerns_never_says_verified() {
-    let text = delivery_headline(&json!("controlli sui sorgenti e test superati"), &json!("Not delivered. Verified problems:\n- totals")).unwrap();
+    let passed = json!({"state": "observed_pass", "reason": null, "detail": ""});
+    let text = delivery_headline(&json!("controlli sui sorgenti e test superati"), &json!("Not delivered. Verified problems:\n- totals"), &passed).unwrap();
     assert!(text.contains("Consegnato con riserve"));
     assert!(text.contains("totals"));
     assert!(text.contains("scrivimelo qui"));
     assert!(!text.contains("verificato"));
-    assert_eq!(delivery_headline(&json!("build e test superati"), &Value::Null).unwrap(), "Progetto verificato: build e test superati.");
+    assert_eq!(delivery_headline(&json!("build e test superati"), &Value::Null, &passed).unwrap(), "Progetto verificato: build e test superati.");
+    // 0.3.1: without the checker's observed pass there is no "verificato" either.
+    assert!(delivery_headline(&json!("build e test superati"), &Value::Null, &Value::Null).unwrap().starts_with("Consegnato con riserve"));
+}
+
+#[test]
+fn the_receipt_keeps_the_label_and_the_checkers_reason() {
+    let receipt: Map<String, Value> = acceptance_receipt(&json!({"ok": true, "acceptance": {"state": "reserved", "reason": "input_ignored", "checks": 2, "ran": 4}}))
+        .into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    assert_eq!(receipt["labelled_verified"], json!(false));
+    assert_eq!(receipt["acceptance"], json!({"state": "reserved", "reason": "input_ignored", "checks": 2, "ran": 4}));
+    let passed: Map<String, Value> = acceptance_receipt(&json!({"ok": true, "acceptance": {"state": "observed_pass", "reason": null}}))
+        .into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    assert_eq!(passed["labelled_verified"], json!(true));
 }
 
 #[test]

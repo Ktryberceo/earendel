@@ -29,12 +29,12 @@ import adapter as ad  # noqa: E402
 
 OBJECT_ATTRS = ('workspace', 'generator', 'reviewer', 'chat', 'notify', 'briefer', 'progress_observer',
                 'live_sink', 'cancel')
-CLASS_ATTRS = ('brief_first', 'shell', 'acceptance_first', 'INPUT_DIR', 'CHECK_DIR', 'MAX_INPUT_FILES',
+CLASS_ATTRS = ('brief_first', 'shell', 'acceptance_first', 'contract_first', 'INPUT_DIR', 'CHECK_DIR', 'MAX_INPUT_FILES',
                'MAX_INPUT_BYTES', 'INPUT_PREVIEW_LINES', 'INPUT_PREVIEW_CHARS', 'REFUSALS_PER_SOURCE',
                'review_v2_thinking', 'review_v2_model')
-CLASS_CALLABLES = ('acceptance_generate', 'review_v2_generate')
+CLASS_CALLABLES = ('acceptance_generate', 'contract_generate', 'judge_generate', 'vision', 'review_v2_generate')
 LATE = ('generator', 'reviewer', 'chat', 'notify', 'briefer', 'progress_observer', 'live_sink',
-        'acceptance_generate', 'review_v2_generate')
+        'acceptance_generate', 'contract_generate', 'judge_generate', 'vision', 'review_v2_generate')
 OVERRIDABLE = ('check', 'wait_for_engine', 'context', 'mandatory_checks')
 MODULE_OVERRIDABLE = ('actor_instruction', 'compact_actor_prerequisites', 'compact_migration_feedback')
 ORIGINALS = {}

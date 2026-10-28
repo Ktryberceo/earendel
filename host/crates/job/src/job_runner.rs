@@ -191,7 +191,8 @@ impl JobClass {
             return JobClass { kind: Kind::default(), attrs: ClassAttrs::default(), name: "DeveloperJob" };
         }
         // with_review_v2(ToolLoopJob, model=review_model()); brief_first = acceptance_first = True
-        let mut attrs = ClassAttrs { brief_first: true, acceptance_first: true, ..ClassAttrs::default() };
+        // contract_first: the acceptance contract and independent checker (0.3.1).
+        let mut attrs = ClassAttrs { brief_first: true, acceptance_first: true, contract_first: true, ..ClassAttrs::default() };
         attrs.review_v2_model = review_model.map(s).unwrap_or(Value::Null);
         attrs.review_v2_thinking = json!(true);
         attrs.brief_first &= brief;
@@ -460,6 +461,9 @@ impl Workspace for RustWs {
     fn read_output(&self, path: &Value, limit: usize) -> JR<Value> {
         self.with(|ws| ws.read_output(&path_arg(path), limit)).map(Value::String)
     }
+    fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
+        Ok(self.with(|ws| ws.read_output_bytes(path, limit)).ok())
+    }
     fn parts(&self, path: &Value) -> JR<()> {
         earendel_sandbox::paths::parts(&path_arg(path), false).map(|_| ()).map_err(|e| JobError::raise("WorkspaceError", e.code()))
     }
@@ -628,6 +632,9 @@ impl Workspace for Traced<'_> {
     fn read_output(&self, path: &Value, limit: usize) -> JR<Value> {
         self.rec("read_output", path.clone(), self.inner.read_output(path, limit))
     }
+    fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
+        self.inner.read_output_bytes(path, limit)
+    }
     fn parts(&self, path: &Value) -> JR<()> {
         self.inner.parts(path)
     }
@@ -781,6 +788,9 @@ impl<'a> Observers<'a> {
             progress_observer: self.progress_observer,
             live_sink: self.live_sink,
             acceptance_generate: None,
+            contract_generate: None,
+            judge_generate: None,
+            vision: None,
             review_v2_generate: None,
             overrides: HashMap::new(),
             engine_probe: None,
@@ -1084,6 +1094,9 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         progress_observer: Some(&progress),
         live_sink: None,
         acceptance_generate: None,
+        contract_generate: None,
+        judge_generate: None,
+        vision: None,
         review_v2_generate: None,
         overrides: HashMap::new(),
         engine_probe: None,

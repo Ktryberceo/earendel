@@ -33,6 +33,8 @@ pub struct ClassAttrs {
     pub brief_first: bool,
     pub shell: bool,
     pub acceptance_first: bool,
+    /// Acceptance contract and independent checker (0.3.1, developer_checker).
+    pub contract_first: bool,
     pub input_dir: String,
     pub check_dir: String,
     pub max_input_files: usize,
@@ -50,6 +52,7 @@ impl Default for ClassAttrs {
             brief_first: false,
             shell: true,
             acceptance_first: false,
+            contract_first: false,
             input_dir: "build/in".into(),
             check_dir: "build/host-check".into(),
             max_input_files: 4,
@@ -76,6 +79,10 @@ pub struct Host<'a> {
     pub progress_observer: Option<&'a dyn Callable>,
     pub live_sink: Option<&'a dyn Callable>,
     pub acceptance_generate: Option<&'a dyn Callable>,
+    /// The checker's injected calls (tests): the contract, the judge, the vision model.
+    pub contract_generate: Option<&'a dyn Callable>,
+    pub judge_generate: Option<&'a dyn Callable>,
+    pub vision: Option<&'a dyn Callable>,
     pub review_v2_generate: Option<&'a dyn Callable>,
     /// Methods replaced on the instance (`job.wait_for_engine = f`, `patch.object(job, 'check')`).
     pub overrides: HashMap<String, &'a dyn Callable>,

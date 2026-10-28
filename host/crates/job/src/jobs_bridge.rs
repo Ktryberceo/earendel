@@ -230,6 +230,16 @@ impl Workspace for PyWorkspace {
     fn read_output(&self, path: &Value, limit: usize) -> JR<Value> {
         self.m("read_output", vec![path.clone(), json!(limit)], Map::new())
     }
+    fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
+        if !self.has("read_output_bytes") {
+            return Ok(None);
+        }
+        match self.m("read_output_bytes", vec![s(path), json!(limit)], Map::new()) {
+            Ok(value) => Ok(py::bytes_of(&value)),
+            Err(error) if error.is("ValueError") || error.is("OSError") || error.is("WorkspaceError") => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
     fn parts(&self, path: &Value) -> JR<()> {
         self.m("_parts", vec![path.clone()], Map::new()).map(|_| ())
     }
@@ -690,7 +700,7 @@ struct Parts {
     transport: NativeTransport,
 }
 
-const CALLABLES: [&str; 13] = [
+const CALLABLES: [&str; 16] = [
     "generator",
     "reviewer",
     "chat",
@@ -699,6 +709,9 @@ const CALLABLES: [&str; 13] = [
     "progress_observer",
     "live_sink",
     "acceptance_generate",
+    "contract_generate",
+    "judge_generate",
+    "vision",
     "review_v2_generate",
     "engine_probe",
     "thinking_supported",
@@ -750,6 +763,9 @@ impl Parts {
             progress_observer: c("progress_observer"),
             live_sink: c("live_sink"),
             acceptance_generate: c("acceptance_generate"),
+            contract_generate: c("contract_generate"),
+            judge_generate: c("judge_generate"),
+            vision: c("vision"),
             review_v2_generate: c("review_v2_generate"),
             overrides: self.overrides.iter().map(|(k, v)| (k.clone(), v as &dyn Callable)).collect(),
             engine_probe: c("engine_probe"),
@@ -819,6 +835,7 @@ fn class_attrs(c: &Value) -> ClassAttrs {
     a.brief_first = b("brief_first", a.brief_first);
     a.shell = b("shell", a.shell);
     a.acceptance_first = b("acceptance_first", a.acceptance_first);
+    a.contract_first = b("contract_first", a.contract_first);
     if let Some(v) = c["INPUT_DIR"].as_str() {
         a.input_dir = v.into();
     }

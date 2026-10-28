@@ -343,7 +343,7 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
         "upload" => rt.upload(&a("loop"), &a("turn"), &a("result")),
         "publication_remaining" => rt.publication_remaining(&a("turn")).map(pycompat::json::float),
         "terminal_message" => rt.terminal_message(&a("loop"), &a("turn"), &a("text")),
-        "delivery_headline" => super::delivery_headline(&a("verification"), &a("concerns")).map(|s| json!(s)),
+        "delivery_headline" => super::delivery_headline(&a("verification"), &a("concerns"), &a("acceptance")).map(|s| json!(s)),
         "incomplete_text" => text_arg(&a("text"), "replace").map(|t| json!(super::incomplete_text(&t))),
         "publish_incomplete_sources" => (|| {
             let reason = py::str_of(&a("reason"));
@@ -390,6 +390,7 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
             let class = choice.class();
             Ok(json!({"name": class.name, "tool_loop": class.kind.tool_loop, "review_v2": class.kind.review_v2,
                       "brief_first": class.attrs.brief_first, "acceptance_first": class.attrs.acceptance_first,
+                      "contract_first": class.attrs.contract_first,
                       "shell": class.attrs.shell, "review_v2_model": class.attrs.review_v2_model,
                       "review_v2_thinking": class.attrs.review_v2_thinking}))
         })(),

@@ -178,6 +178,11 @@ pub trait Workspace {
     fn delete_file(&self, path: &Value) -> JR<Value>;
     /// `workspace.read_output(path, limit)`: a text file a run wrote under build/.
     fn read_output(&self, path: &Value, limit: usize) -> JR<Value>;
+    /// `workspace.read_output_bytes(path, limit)` (the acceptance checker's image and data files);
+    /// None when this workspace has no such method or the file cannot be read.
+    fn read_output_bytes(&self, _path: &str, _limit: usize) -> JR<Option<Vec<u8>>> {
+        Ok(None)
+    }
     /// `workspace._parts(path)`.
     fn parts(&self, path: &Value) -> JR<()>;
     /// `with workspace._lock:` enter / exit, and `workspace._running`.

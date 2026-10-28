@@ -1926,6 +1926,12 @@ class Workspace:
         with self._lock:
             return self._bytes(relative, internal=True, limit=limit).decode('utf-8')
 
+    def read_output_bytes(self, relative, limit=1024 * 1024):
+        """read_output without decoding: an image or data file a run wrote (the acceptance checker)."""
+        self._output_path(relative)
+        with self._lock:
+            return self._bytes(relative, internal=True, limit=limit)
+
     def read_memory(self):
         """The project's ARC.md (M1.16), or None when missing, a link, or not a plain file."""
         from developer_memory import FILE, MAX_BYTES

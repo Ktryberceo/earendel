@@ -648,24 +648,29 @@ pub fn project_continuation(text: &Value) -> bool {
     continuation && !creation
 }
 
-/// `delivery_headline(verification, concerns)`: the first sentence of a delivery. With review
-/// concerns (delivered after two review blocks, 2026-10-24) it never says verified and asks for
-/// the person's reply in the same chat.
-pub fn delivery_headline(verification: &Value, concerns: &Value) -> R<String> {
+/// `delivery_headline(verification, concerns, acceptance)`: the first sentence of a delivery,
+/// written by the host (`developer_checker::headline`). "Progetto verificato" only when the
+/// independent checker observed the acceptance contract passing on the delivered source and no
+/// review concern is open (2026-10-28: "verificato" had meant only "no review concern").
+pub fn delivery_headline(verification: &Value, concerns: &Value, acceptance: &Value) -> R<String> {
     let verification = py::str_of(verification);
-    if !py::truthy(concerns) {
-        return Ok(format!("Progetto verificato: {verification}."));
-    }
-    let Some(concerns) = concerns.as_str() else {
+    if py::truthy(concerns) && !concerns.is_string() {
         return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'replace'", py::type_name(concerns))));
-    };
-    let words = pycompat::text::split_ws(&concerns.replace("Not delivered. Verified problems:", "")).join(" ");
-    let detail = pycompat::text::head(&words, 600);
-    Ok(format!(
-        "Consegnato con riserve: {verification}, e il programma ha funzionato sui file disponibili, \
-         ma la revisione del codice segnala ancora: {detail} Provalo e, se qualcosa non va, \
-         scrivimelo qui: continuo dallo stesso progetto."
-    ))
+    }
+    earendel_job::developer_checker::headline(&verification, concerns, acceptance).map_err(|e| RtErr::raise("ValueError", e.message().to_string()))
+}
+
+/// `acceptance_receipt(result)`: the checker's verdict as the receipt keeps it.
+pub fn acceptance_receipt(result: &Value) -> Vec<(&'static str, Value)> {
+    let acceptance = result.get("acceptance").filter(|v| v.is_object()).cloned().unwrap_or(json!({}));
+    let g = |k: &str| acceptance.get(k).cloned().unwrap_or(Value::Null);
+    let state = if py::truthy(&g("state")) { g("state") } else { json!("absent") };
+    vec![
+        ("labelled_verified", json!(earendel_job::developer_checker::labelled_verified(result))),
+        ("acceptance", json!({"state": state, "reason": g("reason"),
+                              "checks": acceptance.get("checks").cloned().unwrap_or(json!(0)),
+                              "ran": acceptance.get("ran").cloned().unwrap_or(json!(0))})),
+    ]
 }
 
 /// `incomplete_text(text)`.
@@ -1245,12 +1250,12 @@ impl<'e> Rt<'e> {
         self.item(turn, "developer_terminal_ack")
     }
 
-    fn delivery_headline(&self, verification: &str, concerns: &Value) -> R<String> {
+    fn delivery_headline(&self, verification: &str, concerns: &Value, acceptance: &Value) -> R<String> {
         if let Some(f) = self.global("delivery_headline") {
-            let v = self.call_global(&f, vec![s(verification), concerns.clone()], Map::new(), Mode::Sync)?;
+            let v = self.call_global(&f, vec![s(verification), concerns.clone(), acceptance.clone()], Map::new(), Mode::Sync)?;
             return self.str(&v);
         }
-        delivery_headline(&s(verification), concerns)
+        delivery_headline(&s(verification), concerns, acceptance)
     }
 
     fn incomplete_text(&self, text: &str) -> R<String> {
