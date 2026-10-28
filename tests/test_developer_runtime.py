@@ -230,6 +230,9 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
                 job.run.return_value['history'] = [
                     {'step': 1, 'phase': 'check', 'profile': profile, 'ok': True, 'exit_code': 0}
                     for profile in profiles]
+                # "Progetto verificato" needs the checker's observed pass (0.3.1, test_acceptance_checker).
+                job.run.return_value['acceptance'] = {'state': 'observed_pass', 'reason': None, 'detail': '',
+                                                      'checks': 2, 'ran': 4}
                 # Even an earlier failed build is not evidence of a successful build.
                 if not built:
                     job.run.return_value['history'].insert(0,
@@ -253,6 +256,8 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(loop.declare_message.await_args.kwargs['files'], [card])
                 upload.assert_awaited_once()
                 self.assertEqual(json.loads(record.read_bytes())['state'], 'verified_build')
+                self.assertTrue(json.loads(record.read_bytes())['labelled_verified'])
+                self.assertEqual(json.loads(record.read_bytes())['acceptance']['state'], 'observed_pass')
                 self.assertEqual(turn['outcome'], 'risposta')
                 self.assertTrue(turn['stop_ok'])
                 self.assertTrue(turn['stopped_event'].is_set())
@@ -1751,7 +1756,13 @@ class DeliveryWithConcerns(unittest.TestCase):
         self.assertIn('totals', text)
         self.assertIn('scrivimelo qui', text)
         self.assertNotIn('verificato', text)
-        self.assertEqual(runtime.delivery_headline('build e test superati', None), 'Progetto verificato: build e test superati.')
+        passed = {'state': 'observed_pass', 'reason': None, 'detail': ''}
+        self.assertNotIn('verificato', runtime.delivery_headline('controlli sui sorgenti e test superati',
+                                                                 'Not delivered. Verified problems:\n- totals', passed))
+        self.assertEqual(runtime.delivery_headline('build e test superati', None, passed),
+                         'Progetto verificato: build e test superati.')
+        # 0.3.1: without the checker's observed pass there is no "verificato" either.
+        self.assertIn('Consegnato con riserve', runtime.delivery_headline('build e test superati', None))
 
 
 if __name__ == '__main__':

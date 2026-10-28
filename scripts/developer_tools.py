@@ -657,6 +657,12 @@ class ToolLoopJob(DeveloperJob):
     # Acceptance by execution before the review (false accepts 2026-10-19); tests inject the spec.
     acceptance_first = False
     acceptance_generate = None
+    # Acceptance contract and independent checker (0.3.1, docs/acceptance-checks.md): the app turns it on;
+    # tests inject the contract call, the judge and the vision model; bench/run.py --no-contract turns it off.
+    contract_first = False
+    contract_generate = None
+    judge_generate = None
+    vision = None
     # The person's attached files (M1.13): copied under INPUT_DIR, at most this many and this size
     # each (Workspace.write_output's own limit), the first lines shown in the opening message.
     INPUT_DIR = 'build/in'
@@ -688,6 +694,8 @@ class ToolLoopJob(DeveloperJob):
         self._states_seen = {}      # source state -> first turn it existed
         self.brief, self.briefer = None, briefer
         self._acceptance_spec, self._acceptance_asked, self._acceptance_waived = None, False, set()
+        self.acceptance_contract, self._contract_asked = None, False
+        self._checker_verdict, self._checker_blocks = None, 0
         self.inputs = []            # the person's attached files (add_inputs)
         self._input_run = None      # the last run on one of them: source state, argv, stdin bytes
         self.preferences_path = None  # per-account preferences file, set by the app (M1.16)
@@ -1751,6 +1759,14 @@ class ToolLoopJob(DeveloperJob):
             if failures:
                 return {'ok': False, 'verified': False, 'stage': 'acceptance', 'failures': failures,
                         'note': ACCEPTANCE_NOTE}, None
+        if self.contract_first:
+            checking = time.monotonic()
+            try:
+                refusal = await self.run_checker(turn)
+            finally:
+                self.spent('checker', checking)
+            if refusal:
+                return refusal, None
         reconsideration = None
         if self.review_no_progress():
             reconsideration = self.reconsideration(summary)
@@ -1818,6 +1834,7 @@ class ToolLoopJob(DeveloperJob):
             'sha256': hashlib.sha256(payload).hexdigest(), 'bytes': len(payload),
             'history': self.history, 'model_review': self.review_report, 'host_support': self.support,
             'launch_observed': False, 'desktop_saved': False,
+            **({'acceptance': self.acceptance_verdict()} if self.contract_first else {}),
             **({'review_concerns': self.review_concerns} if getattr(self, 'review_concerns', None) else {})}
 
     def script_only(self):
@@ -1921,8 +1938,85 @@ class ToolLoopJob(DeveloperJob):
         if developer_brief.blocking_questions(self.brief) and not self.contract.get('clarified'):
             return {'ok': False, 'reason': 'needs_clarification', 'brief': self.brief, 'history': self.history,
                     'review_status': self.review_status, 'model_review': self.review_report, **self.summary_fields()}
-        await self.phase(developer_brief.understood(self.brief))
+        shown = developer_brief.understood(self.brief)
+        if self.contract_first:
+            await self.make_contract()
+            if self.acceptance_contract:
+                import developer_checker
+                shown += '\n' + developer_checker.contract_text(self.acceptance_contract)
+        await self.phase(shown)
         return None
+
+    async def make_contract(self):
+        """The acceptance contract: 2-4 checks "given this input, a person sees this", from the request
+        alone, before any code (developer_checker). A failed call never blocks: nobody then observes the
+        contract, and the delivery says so."""
+        import developer_checker as checker
+        if self._contract_asked:
+            return
+        self._contract_asked = True
+        from developer_review_v2 import ollama_generate, validator_for
+        generate = self.contract_generate or ollama_generate(getattr(self, 'review_v2_model', None) or self.model)
+        files = [(Path(path).name, lines) for path, lines in self.input_previews()] or None
+        messages = checker.contract_messages(self.contract['request'], self.contract['runtime'], files)
+        started = time.monotonic()
+        try:
+            value, metrics = await self.generation(
+                lambda model, view, timeout: generate(messages, checker.CONTRACT_SCHEMA,
+                                                      validator_for(checker.CONTRACT_SCHEMA),
+                                                      min(timeout, checker.CONTRACT_LIMIT_S), False, 'acceptance'), [])
+            self.acceptance_contract = checker.validate_contract(value)
+            self.history.append({'phase': 'contract', 'ok': self.acceptance_contract is not None,
+                                 'contract': self.acceptance_contract, 'metrics': metrics})
+        except (ValueError, OSError, TimeoutError) as error:
+            if str(error) == 'developer_deadline':
+                raise
+            self.history.append({'phase': 'contract', 'ok': False, 'reason': str(error) or type(error).__name__})
+        finally:
+            self.spent('contract', started)
+
+    async def run_checker(self, turn):
+        """The independent checker on the current source (developer_checker.check): it sees neither the
+        code nor Arc's tests. Returns a finish refusal while the checker may still block, else None."""
+        import developer_checker as checker
+        from developer_review_v2 import ollama_generate, validator_for
+        await self.phase('Progetto: provo il programma con le prove di accettazione.')
+        generate = self.judge_generate or ollama_generate(getattr(self, 'review_v2_model', None) or self.model)
+
+        async def judge(messages, schema):
+            value, _ = await self.generation(
+                lambda model, view, timeout: generate(messages, schema, validator_for(schema),
+                                                      min(timeout, checker.JUDGE_LIMIT_S), False, 'acceptance'), [])
+            return value
+        vision = self.vision or checker.ollama_vision(self.chat)
+        attachments = {item['name']: item['data'] for item in self.copied_inputs()}
+        verdict = await checker.check(self.workspace, self.acceptance_contract, attachments=attachments,
+                                      judge=judge, vision=vision, cancel_event=self.cancel,
+                                      source_state=self.source_state())
+        if self.cancel.is_set():
+            raise asyncio.CancelledError()
+        self._checker_verdict = verdict
+        self.history.append({'step': turn, 'phase': 'checker', 'state': verdict['state'], 'reason': verdict['reason'],
+                             'detail': verdict['detail'][:300], 'checks': verdict['checks'], 'ran': verdict['ran'],
+                             'observed': verdict.get('observed', [])})
+        if verdict['state'] != 'observed_pass' and verdict['reason'] in checker.BLOCKING \
+                and self._checker_blocks < checker.CHECKER_BLOCKS_PER_JOB:
+            self._checker_blocks += 1
+            return checker.feedback(verdict)
+        return None
+
+    def acceptance_verdict(self):
+        """The checker's verdict for exactly the delivered source; a verdict on older code is stale."""
+        verdict = self._checker_verdict
+        if not self.contract_first:
+            return None
+        if verdict is None:
+            return {'state': 'reserved', 'reason': 'no_contract' if self.acceptance_contract is None else 'not_executed',
+                    'detail': '', 'checks': len((self.acceptance_contract or {}).get('checks') or []), 'ran': 0}
+        if verdict.get('source_state') != self.source_state():
+            return {**{k: v for k, v in verdict.items() if k != 'observed'}, 'state': 'reserved', 'reason': 'stale',
+                    'detail': ''}
+        return {k: v for k, v in verdict.items() if k != 'observed'}
 
     # Project memory and the person's preferences (M1.16) ------------------
 
@@ -2003,6 +2097,11 @@ class ToolLoopJob(DeveloperJob):
                 stopped = await self.make_brief()
                 if stopped is not None:
                     return stopped
+            if self.contract_first and not self._contract_asked:
+                await self.make_contract()
+                if self.acceptance_contract:
+                    import developer_checker
+                    await self.phase(developer_checker.contract_text(self.acceptance_contract))
             self.messages = self.opening()
             thinks = await thinking_supported(self.model)
             generator = lambda model, messages, timeout: self.chat(
