@@ -130,5 +130,27 @@ class LiveViewTests(unittest.IsolatedAsyncioTestCase):
         loader = (Path(__file__).resolve().parents[1] / 'packaging/loader.js').read_text()
         self.assertFalse('earendel-progress' in loader)
 
+    async def test_a_long_reasoning_keeps_its_beginning_live_and_in_the_final_answer(self):
+        # S4, 2026-10-28: "vedevo lo scorrere del pensiero e perdevo la parte di prima": the live
+        # view showed only the last 3,500 characters of the reasoning.
+        view = developer_runtime.LiveView(None, {})
+        view.sink('turn', '1')
+        view.sink('thinking', 'INIZIO del ragionamento. ' + 'passo ' * 1500 + 'FINE.')
+        html = view.render()
+        self.assertIn('INIZIO del ragionamento.', html)
+        self.assertIn('FINE.', html)
+        self.assertIn('done="false"', html)
+        view.sink('step', '✓ scrive main.rs')
+        final = developer_runtime.with_steps({'developer_live': view}, 'Progetto verificato.')
+        self.assertTrue(final.startswith('<details type="reasoning" done="true"'))
+        self.assertIn('INIZIO del ragionamento.', final)
+        self.assertLess(final.index('INIZIO'), final.index('type="tool_calls"'))
+        self.assertTrue(final.endswith('\n\nProgetto verificato.'))
+        view.sink('turn', '2')
+        view.sink('thinking', 'x' * 13000 + 'ULTIMO')
+        self.assertNotIn('INIZIO', view.render())
+        self.assertEqual(len(view.reasoning), 12000)
+        view.close()
+
 if __name__ == '__main__':
     unittest.main()

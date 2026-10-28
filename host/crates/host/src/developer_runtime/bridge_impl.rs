@@ -467,6 +467,7 @@ impl BridgeObject for LiveObject {
             "flush" => self.0.flush(&rt, &view, &p["delay"]).map(|_| Value::Null),
             "render" => self.0.render(&rt, &view).map(|s| json!(s)),
             "blocks" => Ok(json!(self.0.blocks())),
+            "answer_blocks" => Ok(json!(self.0.answer_blocks())),
             other => return Err(format!("LiveView.{other} is not ported")),
         };
         Ok(reply(result))

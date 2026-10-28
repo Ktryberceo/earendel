@@ -487,3 +487,20 @@ fn the_live_view_quotes_reasoning_and_lists_the_steps_as_tool_call_rows() {
     assert_eq!(row, "<details type=\"tool_calls\" done=\"true\" id=\"step-1\" name=\"✓ esegue: cargo test · 41 s\" arguments=\"{&quot;command&quot;: &quot;cargo test &#x27;a&amp;b&#x27;&quot;}\" result=\"&quot;ok &lt;fine&gt;&quot;\">\n<summary>Tool Executed</summary>\n</details>");
     assert!(state.take(&json!("thinking"), &json!(3)).is_err_and(|e| e.is("TypeError")));
 }
+
+#[test]
+fn a_long_reasoning_keeps_its_beginning_live_and_in_the_final_answer() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("turn"), &json!("1")).unwrap();
+    state.take(&json!("thinking"), &json!(format!("INIZIO del ragionamento. {}FINE.", "passo ".repeat(1500)))).unwrap();
+    let text = state.render("").unwrap();
+    assert!(text.contains("INIZIO del ragionamento.") && text.contains("FINE.") && text.contains("done=\"false\""));
+    state.take(&json!("step"), &json!("✓ scrive main.rs")).unwrap();
+    let answer = state.answer_blocks();
+    assert!(answer.starts_with("<details type=\"reasoning\" done=\"true\""));
+    assert!(answer.find("INIZIO").unwrap() < answer.find("type=\"tool_calls\"").unwrap());
+    state.take(&json!("turn"), &json!("2")).unwrap();
+    state.take(&json!("thinking"), &json!(format!("{}ULTIMO", "x".repeat(13000)))).unwrap();
+    assert!(!state.render("").unwrap().contains("INIZIO"));
+    assert_eq!(state.reasoning.chars().count(), 12000);
+}

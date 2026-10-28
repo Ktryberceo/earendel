@@ -360,7 +360,7 @@ def step_blocks(rows, dropped=0):
 def with_steps(turn, text):
     """The final answer keeps the job's steps, folded, above the text."""
     live = turn.get('developer_live')
-    blocks = live.blocks() if live is not None else ''
+    blocks = live.answer_blocks() if live is not None else ''
     return blocks + '\n\n' + text if blocks else text
 
 
@@ -424,18 +424,28 @@ class LiveView:
         if self.turn.get('started_at') is not None:
             self.schedule()
 
+    def reasoning_block(self, finished=False):
+        """The current model turn's whole reasoning (the 12,000 characters kept; S4, 2026-10-28: the
+        live view showed only its last 3,500, so a long one lost its beginning)."""
+        if not self.reasoning.strip():
+            return ''
+        safe = self.reasoning.replace('<', '‹').replace('>', '›')
+        quoted = '\n'.join('> ' + line if line.strip() else '>' for line in safe.splitlines())
+        if self.thinking and not finished:
+            return '<details type="reasoning" done="false">\n<summary>Sta ragionando…</summary>\n' + quoted + '\n</details>'
+        seconds = max(1, int(time.monotonic() - self.turn_started))
+        return (f'<details type="reasoning" done="true" duration="{seconds}">\n'
+                '<summary>Ragionamento</summary>\n' + quoted + '\n</details>')
+
+    def answer_blocks(self):
+        """What the final answer keeps above its text: the last reasoning and the steps, folded."""
+        return '\n\n'.join(part for part in (self.reasoning_block(finished=True), self.blocks() if self.rows or self.dropped else '') if part)
+
     def render(self):
         parts = []
-        if self.reasoning.strip():
-            safe = self.reasoning[-3500:].replace('<', '‹').replace('>', '›')
-            quoted = '\n'.join('> ' + line if line.strip() else '>' for line in safe.splitlines())
-            if self.thinking:
-                parts.append('<details type="reasoning" done="false">\n<summary>Sta ragionando…</summary>\n'
-                             + quoted + '\n</details>')
-            else:
-                seconds = max(1, int(time.monotonic() - self.turn_started))
-                parts.append(f'<details type="reasoning" done="true" duration="{seconds}">\n'
-                             '<summary>Ragionamento</summary>\n' + quoted + '\n</details>')
+        reasoning = self.reasoning_block()
+        if reasoning:
+            parts.append(reasoning)
         if self.rows or self.dropped:
             parts.append(self.blocks())
         line = live_line(self.turn, time.monotonic())

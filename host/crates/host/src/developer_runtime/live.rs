@@ -127,24 +127,40 @@ impl LiveState {
         Ok(())
     }
 
+    /// `reasoning_block(finished)`: the current model turn's whole reasoning (the 12,000 characters
+    /// kept; S4, 2026-10-28: the live view showed only its last 3,500, so a long one lost its
+    /// beginning).
+    pub fn reasoning_block(&self, finished: bool) -> String {
+        if text::strip(&self.reasoning).is_empty() {
+            return String::new();
+        }
+        let safe = self.reasoning.replace('<', "\u{2039}").replace('>', "\u{203a}");
+        let quoted: Vec<String> = jp::splitlines(&safe)
+            .into_iter()
+            .map(|line| if text::strip(line).is_empty() { ">".to_string() } else { format!("> {line}") })
+            .collect();
+        let quoted = quoted.join("\n");
+        if self.thinking && !finished {
+            format!("<details type=\"reasoning\" done=\"false\">\n<summary>Sta ragionando\u{2026}</summary>\n{quoted}\n</details>")
+        } else {
+            let seconds = ((monotonic() - self.turn_started) as i64).max(1);
+            format!("<details type=\"reasoning\" done=\"true\" duration=\"{seconds}\">\n<summary>Ragionamento</summary>\n{quoted}\n</details>")
+        }
+    }
+
+    /// `answer_blocks()`: what the final answer keeps above its text, the last reasoning and the
+    /// steps, folded.
+    pub fn answer_blocks(&self) -> String {
+        let steps = if !self.rows.is_empty() || self.dropped > 0 { self.blocks() } else { String::new() };
+        [self.reasoning_block(true), steps].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
     /// `render()` with the turn's current live line.
     pub fn render(&self, line: &str) -> R<String> {
         let mut parts = Vec::new();
-        if !text::strip(&self.reasoning).is_empty() {
-            let safe = text::tail(&self.reasoning, 3500).replace('<', "\u{2039}").replace('>', "\u{203a}");
-            let quoted: Vec<String> = jp::splitlines(&safe)
-                .into_iter()
-                .map(|line| if text::strip(line).is_empty() { ">".to_string() } else { format!("> {line}") })
-                .collect();
-            let quoted = quoted.join("\n");
-            if self.thinking {
-                parts.push(format!("<details type=\"reasoning\" done=\"false\">\n<summary>Sta ragionando\u{2026}</summary>\n{quoted}\n</details>"));
-            } else {
-                let seconds = ((monotonic() - self.turn_started) as i64).max(1);
-                parts.push(format!(
-                    "<details type=\"reasoning\" done=\"true\" duration=\"{seconds}\">\n<summary>Ragionamento</summary>\n{quoted}\n</details>"
-                ));
-            }
+        let reasoning = self.reasoning_block(false);
+        if !reasoning.is_empty() {
+            parts.push(reasoning);
         }
         if !self.rows.is_empty() || self.dropped > 0 {
             parts.push(self.blocks());
@@ -267,6 +283,11 @@ impl LiveView {
     /// `blocks()`.
     pub fn blocks(&self) -> String {
         self.st().blocks()
+    }
+
+    /// `answer_blocks()`.
+    pub fn answer_blocks(&self) -> String {
+        self.st().answer_blocks()
     }
 }
 

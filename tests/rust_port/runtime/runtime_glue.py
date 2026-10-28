@@ -545,6 +545,9 @@ class LiveView:
     def blocks(self):
         return self._sync('blocks')
 
+    def answer_blocks(self):
+        return self._sync('answer_blocks')
+
     async def flush(self, delay):
         CALLS['LiveView.flush'] += 1
         loop, current = _context()

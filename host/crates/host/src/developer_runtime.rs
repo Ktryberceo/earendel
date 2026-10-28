@@ -1260,7 +1260,7 @@ impl<'e> Rt<'e> {
             return self.str(&v);
         }
         let live = self.get(turn, "developer_live")?;
-        let blocks = if live.is_null() { String::new() } else { self.str(&self.sync(&live, Some("blocks"), vec![])?)? };
+        let blocks = if live.is_null() { String::new() } else { self.str(&self.sync(&live, Some("answer_blocks"), vec![])?)? };
         Ok(if blocks.is_empty() { text.to_string() } else { format!("{blocks}\n\n{text}") })
     }
 
