@@ -5,6 +5,14 @@
     downloading: 'Download in corso', interrupted: 'Interrotto · Riprendi',
     error: 'Errore · Riprova', installed: 'Installato', ready: 'Pronto in memoria'};
   let current = {state: 'unknown'}, pending = false;
+  // A status dot beside the real selector, not a second selector (S4, 2026-10-28): green when
+  // Heavy is ready in memory, grey when installed, hollow when it can be downloaded. Words appear
+  // only while something needs attention (downloading, interrupted, error), and only states the
+  // person can act on (absent, interrupted, error) link to the Heavy page.
+  const dots = {ready: '#30d158', installed: '#8e8e93', absent: 'transparent', downloading: '#0a84ff',
+    interrupted: '#ff9f0a', error: '#ff453a'};
+  const short = {downloading: 'Download', interrupted: 'Interrotto', error: 'Errore'};
+  const linked = new Set(['absent', 'interrupted', 'error']);
   function place() {
     document.querySelectorAll('button[id^="model-selector-"][id$="-button"]').forEach(selector => {
       // The selector's own wrapper is w-full inside a capped, overflow-hidden
@@ -14,23 +22,36 @@
       if (!row) return;
       const slot = Array.from(row.children).find(child => child.contains(selector));
       if (!slot) return;
-      let link = row.querySelector('.earendel-heavy');
-      if (!link) {
-        link = document.createElement('a');
-        link.className = 'earendel-heavy';
-        link.href = '/earendel/open-heavy';
-        link.style.cssText = 'display:inline-flex;align-items:center;align-self:center;min-width:0;max-width:12rem;height:30px;padding:0 8px;border:1px solid currentColor;border-radius:8px;font:12px system-ui;line-height:1;white-space:nowrap;box-sizing:border-box;';
-        const label = document.createElement('span');
-        label.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-        link.appendChild(label);
-        slot.insertAdjacentElement('afterend', link);
+      const state = Object.prototype.hasOwnProperty.call(dots, current.state) ? current.state : 'unknown';
+      let mark = row.querySelector('.earendel-heavy');
+      const tag = linked.has(state) ? 'A' : 'SPAN';
+      if (mark && (mark.tagName !== tag || state === 'unknown')) { mark.remove(); mark = null; }
+      if (state === 'unknown') return;
+      if (!mark) {
+        mark = document.createElement(tag.toLowerCase());
+        mark.className = 'earendel-heavy';
+        if (tag === 'A') mark.href = '/earendel/open-heavy';
+        mark.style.cssText = 'display:inline-flex;align-items:center;align-self:center;gap:6px;min-width:0;max-width:12rem;padding:0 4px;font:12px system-ui;line-height:1;white-space:nowrap;text-decoration:none;color:inherit;';
+        const dot = document.createElement('span');
+        dot.setAttribute('aria-hidden', 'true');
+        const words = document.createElement('span');
+        words.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8;';
+        mark.appendChild(dot);
+        mark.appendChild(words);
+        slot.insertAdjacentElement('afterend', mark);
       }
-      const progress = current.state === 'downloading' && typeof current.percent === 'number'
+      const dot = mark.firstElementChild, words = mark.lastElementChild;
+      dot.style.cssText = 'flex:none;width:8px;height:8px;border-radius:50%;box-sizing:border-box;background:' + dots[state] +
+        ';border:' + (state === 'absent' ? '1.5px solid currentColor;opacity:.6' : '0');
+      const progress = state === 'downloading' && typeof current.percent === 'number'
         ? ' · parte ' + Math.round(current.percent) + '%' : '';
-      const text = 'Arc Heavy · ' + (labels[current.state] || labels.unknown) + progress;
-      if (link.firstElementChild.textContent !== text) link.firstElementChild.textContent = text;
-      link.title = text;
-      link.setAttribute('aria-label', text);
+      const full = 'Arc Heavy · ' + labels[state] + progress;
+      const shown = !short[state] ? '' : 'Heavy · ' + (progress ? Math.round(current.percent) + '%' : short[state]);
+      if (words.textContent !== shown) words.textContent = shown;
+      words.hidden = !shown;
+      mark.title = full;
+      mark.setAttribute('aria-label', full);
+      mark.setAttribute('role', tag === 'A' ? 'link' : 'status');
     });
   }
   async function refresh() {
