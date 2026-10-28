@@ -562,3 +562,22 @@ fn test_the_brief_becomes_a_folded_step_above_the_others() {
     assert!(blocks.find("name=\"Cosa avevo previsto\"").unwrap() < blocks.find("scrive main.rs").unwrap());
     assert!(blocks.contains("result=\"&quot;Ecco cosa preparo: un contatore BPM.&quot;\""));
 }
+
+#[test]
+fn test_the_printed_folder_is_the_project_folder_where_build_app_is() {
+    // Coordinator review, 2026-10-28: a cd to the account folder made ./build/app "no such file".
+    let home = std::env::temp_dir().join(format!("earendel-folder-{}", std::process::id())).canonicalize().unwrap_or_else(|_| {
+        let p = std::env::temp_dir().join(format!("earendel-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        p.canonicalize().unwrap()
+    });
+    let project = home.join("Library/Application Support/Earendel/Projects/acct/progetto-6d1ce2dca4f8");
+    std::fs::create_dir_all(project.join("build")).unwrap();
+    std::fs::write(project.join("build/app"), "#!/bin/sh\n").unwrap();
+    let folder = super::shell_path(&project.to_string_lossy(), &home.to_string_lossy());
+    assert!(folder.starts_with(r"~/Library/Application\ Support/Earendel/Projects/acct/progetto-"), "{folder}");
+    let expanded = std::path::PathBuf::from(folder.replacen('~', &home.to_string_lossy(), 1).replace('\\', ""));
+    assert_eq!(expanded, project);
+    assert!(expanded.join("build/app").is_file());
+    let _ = std::fs::remove_dir_all(&home);
+}

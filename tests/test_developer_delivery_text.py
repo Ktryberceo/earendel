@@ -87,6 +87,27 @@ class DeliveryText(unittest.IsolatedAsyncioTestCase):
                          DIR.replace('acct/bpm', 'a/b'))
         self.assertEqual(developer_runtime.shell_path("/Users/px/a b'c", '/Users/p'), "/Users/px/a\\ b\\'c")
 
+    def test_the_printed_folder_is_the_project_folder_where_build_app_is(self):
+        # Coordinator review, 2026-10-28: a cd to the account folder made ./build/app "no such file".
+        import os
+        import shlex
+        import tempfile
+        from unittest.mock import patch
+        from developer_workspace import Workspace
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            owner = home / 'Library/Application Support/Earendel/Projects/acct'
+            workspace = Workspace(owner / 'progetto-6d1ce2dca4f8')
+            (workspace.root / 'build').mkdir(exist_ok=True)
+            (workspace.root / 'build/app').write_text('#!/bin/sh\n')
+            with patch.dict(os.environ, {'HOME': str(home)}):
+                folder = developer_runtime.project_folder(workspace)
+            self.assertTrue(folder.startswith('~/Library/Application\\ Support/Earendel/Projects/acct/progetto-'), folder)
+            expanded = Path(shlex.split(folder.replace('~', str(home), 1))[0])
+            self.assertEqual(expanded, workspace.root)
+            self.assertTrue((expanded / 'build/app').is_file())
+            self.assertIsNone(developer_runtime.project_folder(object()))
+
     def test_only_a_clean_run_of_the_program_itself_is_an_example(self):
         ok = {'ok': True, 'exit_code': 0, 'stdout': '\n500.00\nsecond line\n'}
         self.assertEqual(developer_tools._example('run_command', {'command': 'build/app   120'}, ok),

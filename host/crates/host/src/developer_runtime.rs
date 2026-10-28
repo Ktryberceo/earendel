@@ -1303,6 +1303,16 @@ impl<'e> Rt<'e> {
         Ok(remaining)
     }
 
+    /// `project_folder(workspace)`: the delivered project's own folder (the workspace root: account
+    /// folder, then project folder) as typed in the Terminal, or None when it has no folder.
+    pub fn project_folder(&self, workspace: &Value) -> R<Option<String>> {
+        let root = self.attr_or_none(workspace, "root")?;
+        if !py::truthy(&root) {
+            return Ok(None);
+        }
+        Ok(Some(shell_path(&self.str(&root)?, &std::env::var("HOME").unwrap_or_default())))
+    }
+
     /// `delivery_text(...)` on the turn's contract (a live dict or its JSON).
     pub fn delivery_text(&self, contract: &Value, verification: &str, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<String> {
         if let Some(f) = self.global("delivery_text") {

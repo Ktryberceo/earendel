@@ -542,6 +542,13 @@ def shell_path(path, home):
     return re.sub(r'([^\w@%+=:,./~-])', r'\\\1', text)
 
 
+def project_folder(workspace):
+    """The delivered project's own folder (the workspace root: account folder, then project folder)
+    as typed in the Terminal, or None when the workspace has no folder."""
+    root = getattr(workspace, 'root', None)
+    return shell_path(root, str(Path.home())) if root else None
+
+
 def delivery_text(contract, verification, concerns, desktop_name=None, example=None, project_dir=None):
     """A delivery written for a person (S4, 2026-10-28): whether it was verified, what it is, and how
     to use it where it already is, in Earendel's project folder: the Terminal command, with the
@@ -932,8 +939,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         import developer_tools
         text = delivery_text(turn['developer_contract'], verification, result.get('review_concerns'),
                              desktop.name if desktop else None, developer_tools.example_from(history),
-                             shell_path(workspace.root, str(Path.home())) if getattr(workspace, 'root', None) else None
-                             ) + migration_notice(turn)
+                             project_folder(workspace)) + migration_notice(turn)
         if getattr(job, 'brief', None) and turn.get('developer_live') is not None:
             # The brief was shown in the future tense while the job started; once done it is a
             # folded step, not a promise above the result (S4, 2026-10-28).
