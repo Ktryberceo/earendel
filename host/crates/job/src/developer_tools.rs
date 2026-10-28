@@ -439,6 +439,24 @@ pub fn code(value: &Value, limit: usize) -> String {
 pub const STEP_TAIL_LINES: usize = 6;
 pub const STEP_TAIL_CHARS: usize = 400;
 
+/// `_example(name, arguments, result)`: a successful run of the program itself, as a person would
+/// type it, and its first output line: the delivery's example (S4, 2026-10-28). Shell lines and
+/// runs fed on stdin do not count.
+pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
+    if name != "run_command" || !py::truthy(get(result, "ok")) || get(result, "exit_code") != &json!(0) || py::truthy(get(arguments, "stdin")) {
+        return None;
+    }
+    let command = text::split_ws(&py::str_of(if get(arguments, "command").is_null() { &Value::Null } else { get(arguments, "command") })).join(" ");
+    let command = if py::truthy(get(arguments, "command")) { command } else { String::new() };
+    let stdout = if py::truthy(get(result, "stdout")) { py::str_of(get(result, "stdout")) } else { String::new() };
+    let output = py::splitlines(&stdout).into_iter().map(text::strip).find(|l| !l.is_empty()).unwrap_or("").to_string();
+    let program = pyre!(r"^(?:\./)?build/app(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)");
+    if output.is_empty() || text::len(&command) > 120 || pyre!(r"[|&;<>()$`*?\[\]{}~#\n]").is_search(&command) || !program.is_match(&command) {
+        return None;
+    }
+    Some(json!({"command": command, "output": text::head(&output, 80)}))
+}
+
 /// `_duration(seconds)`: "41 s" under a minute, "1:15" from one minute.
 pub fn duration(seconds: f64) -> String {
     let seconds = (seconds.max(0.0)) as i64;
@@ -683,5 +701,27 @@ mod step_row_tests {
         assert!(row["output"].as_str().unwrap().chars().count() <= STEP_TAIL_CHARS);
         let row = step_row("write_file", &json!({"path": "src/`main`.rs", "content": "fn main() {}"}), &json!({"ok": true}), 0.2);
         assert_eq!((row["name"].as_str().unwrap(), &row["arguments"], &row["output"]), ("✓ scrive src/'main'.rs · 0 s", &json!({"path": "src/`main`.rs"}), &json!("")));
+    }
+}
+
+#[cfg(test)]
+mod example_tests {
+    use super::*;
+
+    #[test]
+    fn test_only_a_clean_run_of_the_program_itself_is_an_example() {
+        let ok = json!({"ok": true, "exit_code": 0, "stdout": "\n500.00\nsecond line\n"});
+        assert_eq!(example("run_command", &json!({"command": "build/app   120"}), &ok), Some(json!({"command": "build/app 120", "output": "500.00"})));
+        assert_eq!(example("run_command", &json!({"command": "python3 bpm.py 60"}), &ok).unwrap()["command"], "python3 bpm.py 60");
+        for (name, arguments, result) in [
+            ("run_check", json!({"command": "build/app 120"}), ok.clone()),
+            ("run_command", json!({"command": "build/app 120 | head"}), ok.clone()),
+            ("run_command", json!({"command": "ls build"}), ok.clone()),
+            ("run_command", json!({"command": "build/app 120", "stdin": "5"}), ok.clone()),
+            ("run_command", json!({"command": "build/app 0"}), json!({"ok": false, "exit_code": 1, "stderr": "errore"})),
+            ("run_command", json!({"command": "build/app"}), json!({"ok": true, "exit_code": 0, "stdout": "  \n"})),
+        ] {
+            assert_eq!(example(name, &arguments, &result), None, "{arguments}");
+        }
     }
 }

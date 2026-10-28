@@ -449,6 +449,21 @@ _STEP_ARGUMENTS = ('path', 'command', 'profile', 'input', 'name')
 _OUTSIDE_PATH = re.compile(r'(?:(?<!\w)/(?:Users|tmp|private|home|var|etc|Volumes|opt)(?:/|\b)|\b[A-Za-z]:[\\/])\S*')
 
 
+_PROGRAM_RUN = re.compile(r'^(?:\./)?build/app(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)')
+
+
+def _example(name, arguments, result):
+    """A successful run of the program itself, as a person would type it, and its first output
+    line: the delivery's example (S4, 2026-10-28). Shell lines and runs fed on stdin do not count."""
+    if name != 'run_command' or not result.get('ok') or result.get('exit_code') != 0 or arguments.get('stdin'):
+        return None
+    command = ' '.join(str(arguments.get('command') or '').split())
+    output = next((line.strip() for line in str(result.get('stdout') or '').splitlines() if line.strip()), '')
+    if not output or len(command) > 120 or _SHELL_SYNTAX.search(command) or not _PROGRAM_RUN.match(command):
+        return None
+    return {'command': command, 'output': output[:80]}
+
+
 def _duration(seconds):
     seconds = max(0, int(seconds))
     return f'{seconds} s' if seconds < 60 else f'{seconds // 60}:{seconds % 60:02d}'
@@ -704,6 +719,7 @@ class ToolLoopJob(DeveloperJob):
         self.plan, self._act_now = [], False
         self._data_helper = False
         self.live_sink = None         # callable(kind, text) set by the app to show the work live
+        self.example = None           # a run of the delivered program, for the delivery text
         self.generation_limit_s = ACTOR_TURN_LIMIT_S
         self._observed_state = None   # source state of the last successful observe_app
         self._failing_checks = 0
@@ -1239,6 +1255,7 @@ class ToolLoopJob(DeveloperJob):
         if result is None:
             result = {'ok': False, 'reason': final.get('reason'), 'detail': final.get('detail')}
         self.live('call', _step_row(name, arguments, result, time.monotonic() - started))
+        self.example = _example(name, arguments, result) or self.example
         after = self.source_state()
         if name in ('write_file', 'apply_edit', 'delete_file') and after != state:
             self._previous_sources = before_change

@@ -18,7 +18,7 @@ SPEC = {
                           'post_live', 'event', 'upload', 'terminal_message', 'publish_incomplete_sources',
                           'release_activity', 'finish_lifecycle', 'add_attachments', 'run_owned', 'dispatch',
                           '_dispatch', '_admit', 'LiveView', 'live_line', 'with_steps',
-                          'step_blocks'],
+                          'step_blocks', 'delivery_text'],
     'runner': 'tests/rust_port/runtime/run_tests.py',
     'tests': ['test_developer_runtime', 'test_developer_admission', 'test_developer_live_view',
               'test_developer_engine_setting', 'test_developer_brief', 'test_developer_migration_runtime',

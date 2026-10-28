@@ -723,6 +723,7 @@ impl NativeEnv {
             }
             "live_sink" if tool => lock(&job.live_sink).clone(),
             "brief" if tool => st.tl.brief.clone(),
+            "example" if tool => st.tl.example.clone(),
             "review_v2_model" if tool => job.job.a().review_v2_model.clone(),
             "preferences_path" if tool => st.tl.preferences_path.clone(),
             "MAX_INPUT_FILES" if tool => json!(job.job.a().max_input_files),

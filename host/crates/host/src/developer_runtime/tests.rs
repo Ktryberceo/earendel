@@ -504,3 +504,44 @@ fn a_long_reasoning_keeps_its_beginning_live_and_in_the_final_answer() {
     assert!(!state.render("").unwrap().contains("INIZIO"));
     assert_eq!(state.reasoning.chars().count(), 12000);
 }
+
+#[test]
+fn test_a_command_line_tool_says_what_it_is_and_how_to_run_it_with_a_run_from_the_job() {
+    let cli = json!({"runtime": "rust", "needs_launch": false});
+    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"})).unwrap();
+    assert_eq!(text, "Progetto verificato: build e test superati. È un programma da riga di comando in Rust. Per usarlo, scarica il progetto con Scarica, apri il Terminale nella cartella scaricata e scrivi:\n\n```\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`.");
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("controlli sui sorgenti e test superati"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"})).unwrap();
+    assert!(text.contains("È un programma da riga di comando in Python.") && text.contains("```\npython3 main.py a'b\n```") && text.contains("ha stampato `ok 'x'`."));
+    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null).unwrap();
+    assert!(text.ends_with("Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));
+    assert!(super::delivery_text(&json!({"runtime": "node", "role": "backend"}), &json!("x"), &Value::Null, None, &Value::Null).unwrap().contains("È un servizio in Node."));
+}
+
+#[test]
+fn test_a_window_app_says_where_it_is() {
+    let window = json!({"runtime": "rust", "needs_launch": true});
+    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, Some("orto"), &json!({"command": "build/app", "output": "x"})).unwrap();
+    assert_eq!(text, "Progetto verificato: build e test superati. È un’app con finestra in Rust. L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.");
+    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, None, &Value::Null).unwrap();
+    assert!(text.ends_with("Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic."));
+    for word in ["review statica", "accettazione", "Terminale", "Ecco cosa preparo"] {
+        assert!(!text.contains(word));
+    }
+}
+
+#[test]
+fn test_real_reservations_stay_in_plain_words() {
+    let text = super::delivery_text(&json!({"runtime": "rust", "needs_launch": false}), &json!("build e test superati"),
+        &json!("Not delivered. Verified problems: 0 BPM prints inf."), None, &json!({"command": "build/app 120", "output": "500.00"})).unwrap();
+    assert!(text.starts_with("Consegnato con riserve: build e test superati") && text.contains("0 BPM prints inf.") && text.contains("./build/app 120"));
+}
+
+#[test]
+fn test_the_brief_becomes_a_folded_step_above_the_others() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("step"), &json!("✓ scrive main.rs · 3 s")).unwrap();
+    state.note(&json!("Cosa avevo previsto"), &json!("Ecco cosa preparo: un contatore BPM."));
+    let blocks = state.answer_blocks();
+    assert!(blocks.find("name=\"Cosa avevo previsto\"").unwrap() < blocks.find("scrive main.rs").unwrap());
+    assert!(blocks.contains("result=\"&quot;Ecco cosa preparo: un contatore BPM.&quot;\""));
+}

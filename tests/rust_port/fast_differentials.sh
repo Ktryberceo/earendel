@@ -17,7 +17,7 @@ for diff in "calculator_diff.py --cases 300" "csv_diff.py --count 300" "difflib_
             "developer_variants_diff.py --count 300" "developer_review_diff.py --cases 300" \
             "developer_python_diagnostics_diff.py --cases 300" "developer_skills_diff.py" \
             "frontend_prototype_diff.py --limit 200" "regex_diff.py --limit 1000" \
-            "chat_context_diff.py"; do
+            "chat_context_diff.py" "delivery_text_diff.py"; do
   read -r -a args <<< "$diff"
   if out="$("$PY" -B "tests/rust_port/${args[0]}" "${args[@]:1}" 2>&1)"; then
     echo "ok    ${args[0]}: $(echo "$out" | tail -1 | cut -c1-120)"

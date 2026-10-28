@@ -343,6 +343,8 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
         "upload" => rt.upload(&a("loop"), &a("turn"), &a("result")),
         "publication_remaining" => rt.publication_remaining(&a("turn")).map(pycompat::json::float),
         "terminal_message" => rt.terminal_message(&a("loop"), &a("turn"), &a("text")),
+        "delivery_text" => super::delivery_text(&a("contract"), &a("verification"), &a("concerns"),
+            a("desktop_name").as_str(), &a("example")).map(|s| json!(s)),
         "live_line" => rt.live_line(&a("turn"), a("now").as_f64().unwrap_or(0.0)).map(|s| json!(s)),
         "with_steps" => text_arg(&a("text"), "replace").and_then(|t| rt.with_steps(&a("turn"), &t)).map(|s| json!(s)),
         "step_blocks" => Ok(json!(super::live::step_blocks(a("rows").as_array().map(Vec::as_slice).unwrap_or(&[]), a("dropped").as_u64().unwrap_or(0) as usize))),
@@ -468,6 +470,10 @@ impl BridgeObject for LiveObject {
             "render" => self.0.render(&rt, &view).map(|s| json!(s)),
             "blocks" => Ok(json!(self.0.blocks())),
             "answer_blocks" => Ok(json!(self.0.answer_blocks())),
+            "note" => {
+                self.0.note(&p["name"], &p["text"]);
+                Ok(Value::Null)
+            }
             other => return Err(format!("LiveView.{other} is not ported")),
         };
         Ok(reply(result))

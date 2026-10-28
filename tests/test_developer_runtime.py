@@ -206,7 +206,9 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(receipt['state'], 'verified_build')
             self.assertFalse(receipt['launch_observed'])
             self.assertFalse(receipt['desktop_saved'])
-            self.assertIn('non sono ancora confermati', loop.declare_message.await_args.args[3])
+            # S4, 2026-10-28: the same fact in plain words: not seen opening, not on the Desktop.
+            self.assertIn('Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania',
+                          loop.declare_message.await_args.args[3])
 
     async def test_success_publication_describes_observed_checks_without_inventing_creation_or_build(self):
         cases = [
@@ -249,7 +251,12 @@ class Boundaries(unittest.IsolatedAsyncioTestCase):
                     self.assertIn('controlli sui sorgenti e test superati', text)
                     self.assertNotIn('build', text)
                 self.assertIn('copia SQLite è già aggiornata alla versione 2', text)
-                self.assertIn('non sono ancora confermati', text)
+                # S4, 2026-10-28: the window/Desktop remark only where it applies, in plain words.
+                if built:
+                    self.assertIn('Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania', text)
+                else:
+                    self.assertNotIn('Scrivania', text)
+                self.assertNotIn('review statica', text)
                 self.assertEqual(loop.declare_message.await_args.kwargs['files'], [card])
                 upload.assert_awaited_once()
                 self.assertEqual(json.loads(record.read_bytes())['state'], 'verified_build')

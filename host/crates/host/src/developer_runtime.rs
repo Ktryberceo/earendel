@@ -668,6 +668,54 @@ pub fn delivery_headline(verification: &Value, concerns: &Value) -> R<String> {
     ))
 }
 
+/// `delivery_text(contract, verification, concerns, desktop_name, example)`: a delivery written for
+/// a person (S4, 2026-10-28): whether it was verified, what it is, and how to use it, the Terminal
+/// command with a run the job itself made, or where the app is. No remark that does not apply to
+/// this kind of project, no internal terms, never "created" for a project that was only checked.
+pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop_name: Option<&str>, example: &Value) -> R<String> {
+    let runtime = py::dget(contract, "runtime")?;
+    let window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
+    let kind = if window {
+        "un’app con finestra"
+    } else {
+        match py::dget(contract, "role")?.as_str() {
+            Some("backend") => "un servizio",
+            Some("frontend") => "un sito",
+            _ => "un programma da riga di comando",
+        }
+    };
+    let language = match runtime.as_str() {
+        Some("rust") => Some("Rust"),
+        Some("python") => Some("Python"),
+        Some("node") => Some("Node"),
+        _ => None,
+    };
+    let mut text = format!("{} È {kind}", delivery_headline(verification, concerns)?);
+    text.push_str(&match language {
+        Some(language) => format!(" in {language}."),
+        None => ".".into(),
+    });
+    if window {
+        if let Some(name) = desktop_name.filter(|n| !n.is_empty()) {
+            return Ok(format!("{text} L’app è sulla Scrivania: {name}. Aprila con doppio clic; i sorgenti sono anche in Scarica."));
+        }
+        return Ok(format!(
+            "{text} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic."
+        ));
+    }
+    let field = |key: &str| if example.is_object() { py::dget(example, key) } else { Ok(Value::Null) };
+    let (command, output) = (field("command")?, field("output")?);
+    if py::truthy(&command) && py::truthy(&output) {
+        let joined = pycompat::text::split_ws(&py::str_of(&command)).join(" ");
+        let command = pycompat::pyre!(r"^build/app\b").sub("./build/app", &joined, 1).replace('`', "'");
+        let output = pycompat::text::split_ws(&py::str_of(&output)).join(" ").replace('`', "'");
+        return Ok(format!(
+            "{text} Per usarlo, scarica il progetto con Scarica, apri il Terminale nella cartella scaricata e scrivi:\n\n```\n{command}\n```\n\nDurante le prove `{command}` ha stampato `{output}`."
+        ));
+    }
+    Ok(format!("{text} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."))
+}
+
 /// `incomplete_text(text)`.
 pub fn incomplete_text(text: &str) -> String {
     text.replace("nessun artefatto pubblicato.", "nessun eseguibile verificato.")
@@ -1226,6 +1274,28 @@ impl<'e> Rt<'e> {
         Ok(remaining)
     }
 
+    /// `delivery_text(...)` on the turn's contract (a live dict or its JSON).
+    pub fn delivery_text(&self, contract: &Value, verification: &str, concerns: &Value, desktop_name: Option<&str>, example: &Value) -> R<String> {
+        if let Some(f) = self.global("delivery_text") {
+            let name = desktop_name.map(s).unwrap_or(Value::Null);
+            let v = self.call_global(&f, vec![contract.clone(), s(verification), concerns.clone(), name, example.clone()], Map::new(), Mode::Sync)?;
+            return self.str(&v);
+        }
+        let mut plain = Map::new();
+        for key in ["runtime", "needs_launch", "role"] {
+            plain.insert(key.into(), self.get(contract, key)?);
+        }
+        let mut example_plain = Value::Null;
+        if py::truthy(example) {
+            let mut m = Map::new();
+            for key in ["command", "output"] {
+                m.insert(key.into(), self.get(example, key)?);
+            }
+            example_plain = Value::Object(m);
+        }
+        delivery_text(&Value::Object(plain), &s(verification), concerns, desktop_name, &example_plain)
+    }
+
     /// `live_line(turn, now)`: the turn's status line (`reasoning.status_line`), in the answer itself:
     /// what the floating box over the sidebar used to show (S4, 2026-10-28: the founder could not
     /// reduce or hide it).
@@ -1282,14 +1352,6 @@ impl<'e> Rt<'e> {
             Err(e) => return Err(e),
         }
         self.item(turn, "developer_terminal_ack")
-    }
-
-    fn delivery_headline(&self, verification: &str, concerns: &Value) -> R<String> {
-        if let Some(f) = self.global("delivery_headline") {
-            let v = self.call_global(&f, vec![s(verification), concerns.clone()], Map::new(), Mode::Sync)?;
-            return self.str(&v);
-        }
-        delivery_headline(&s(verification), concerns)
     }
 
     fn incomplete_text(&self, text: &str) -> R<String> {

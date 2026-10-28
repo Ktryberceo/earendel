@@ -42,6 +42,8 @@ pub struct ToolState {
     /// source state -> first turn it existed.
     pub states_seen: HashMap<String, i64>,
     pub brief: Value,
+    /// A run of the delivered program, for the delivery text (`self.example`).
+    pub example: Value,
     pub acceptance_spec: Value,
     pub acceptance_asked: bool,
     pub acceptance_waived: BTreeSet<String>,
@@ -1054,6 +1056,9 @@ impl Job {
         if let Some(sink) = h.live_sink {
             let row = dt::step_row(name, arguments, &result, monotonic() - started);
             let _ = sink.call_sync(vec![s("call"), row], Map::new());
+        }
+        if let Some(example) = dt::example(name, arguments, &result) {
+            self.tl(|t| t.example = example);
         }
         let after = self.source_state(h)?;
         if changes && after != state {

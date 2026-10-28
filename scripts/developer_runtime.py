@@ -437,6 +437,10 @@ class LiveView:
         return (f'<details type="reasoning" done="true" duration="{seconds}">\n'
                 '<summary>Ragionamento</summary>\n' + quoted + '\n</details>')
 
+    def note(self, name, text):
+        """A folded row at the top of the steps (the brief, once the work is done)."""
+        self.rows.insert(0, {'name': name, 'output': text})
+
     def answer_blocks(self):
         """What the final answer keeps above its text: the last reasoning and the steps, folded."""
         return '\n\n'.join(part for part in (self.reasoning_block(finished=True), self.blocks() if self.rows or self.dropped else '') if part)
@@ -524,6 +528,32 @@ def delivery_headline(verification, concerns):
     return (f'Consegnato con riserve: {verification}, e il programma ha funzionato sui file disponibili, '
             f'ma la revisione del codice segnala ancora: {detail} Provalo e, se qualcosa non va, '
             'scrivimelo qui: continuo dallo stesso progetto.')
+
+
+_LANGUAGES = {'rust': 'Rust', 'python': 'Python', 'node': 'Node'}
+
+
+def delivery_text(contract, verification, concerns, desktop_name=None, example=None):
+    """A delivery written for a person (S4, 2026-10-28): whether it was verified, what it is, and how
+    to use it: the Terminal command with a run the job itself made, or where the app is. No remark
+    that does not apply to this kind of project, no internal terms, never "created" for a project
+    that was only checked."""
+    window = bool(contract.get('needs_launch')) and contract.get('runtime') == 'rust'
+    kind = ('un’app con finestra' if window else
+            {'backend': 'un servizio', 'frontend': 'un sito'}.get(contract.get('role'), 'un programma da riga di comando'))
+    language = _LANGUAGES.get(contract.get('runtime'))
+    text = delivery_headline(verification, concerns) + f' È {kind}' + (f' in {language}.' if language else '.')
+    if window:
+        if desktop_name:
+            return text + f' L’app è sulla Scrivania: {desktop_name}. Aprila con doppio clic; i sorgenti sono anche in Scarica.'
+        return text + (' Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con '
+                       'Scarica, l’app è nella cartella build, e aprila con doppio clic.')
+    if isinstance(example, dict) and example.get('command') and example.get('output'):
+        command = re.sub(r'^build/app\b', './build/app', ' '.join(str(example['command']).split())).replace('`', "'")
+        output = ' '.join(str(example['output']).split()).replace('`', "'")
+        return (text + ' Per usarlo, scarica il progetto con Scarica, apri il Terminale nella cartella scaricata e scrivi:'
+                f'\n\n```\n{command}\n```\n\nDurante le prove `{command}` ha stampato `{output}`.')
+    return text + ' Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.'
 
 
 def incomplete_text(text):
@@ -878,19 +908,13 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                     and row.get('profile') in ('rust_build', 'cargo_build') for row in history)
         verification = 'build e test superati' if built else 'controlli sui sorgenti e test superati'
         desktop = desktop_copy(turn, workspace)
-        headline = delivery_headline(verification, result.get('review_concerns'))
-        if desktop:
-            text = (f'{headline} App salvata sulla Scrivania: {desktop.name}. '
-                    'Aprila con doppio clic; i sorgenti sono anche in Scarica.')
-        else:
-            text = (f'{headline} Usa Scarica per salvarlo sul Mac. '
-                    'L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.')
-        text += migration_notice(turn)
-        if getattr(job, 'brief', None):
+        text = delivery_text(turn['developer_contract'], verification, result.get('review_concerns'),
+                             desktop.name if desktop else None, getattr(job, 'example', None)) + migration_notice(turn)
+        if getattr(job, 'brief', None) and turn.get('developer_live') is not None:
+            # The brief was shown in the future tense while the job started; once done it is a
+            # folded step, not a promise above the result (S4, 2026-10-28).
             import developer_brief
-            text = developer_brief.understood(job.brief) + '\n\n' + text
-        if review_receipt(job):
-            text += ' La review statica del modello è completata; non certifica l’accettazione comportamentale o nativa.'
+            turn['developer_live'].note('Cosa avevo previsto', developer_brief.understood(job.brief))
         async with asyncio.timeout(publication_remaining(turn)):
             ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'],
                                            with_steps(turn, text), files=[card], guard=turn, file_event=True)

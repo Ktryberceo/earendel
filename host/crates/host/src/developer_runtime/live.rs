@@ -148,6 +148,11 @@ impl LiveState {
         }
     }
 
+    /// `note(name, text)`: a folded row at the top of the steps (the brief, once the work is done).
+    pub fn note(&mut self, name: &Value, text: &Value) {
+        self.rows.insert(0, json!({"name": name, "output": text}));
+    }
+
     /// `answer_blocks()`: what the final answer keeps above its text, the last reasoning and the
     /// steps, folded.
     pub fn answer_blocks(&self) -> String {
@@ -288,6 +293,11 @@ impl LiveView {
     /// `answer_blocks()`.
     pub fn answer_blocks(&self) -> String {
         self.st().answer_blocks()
+    }
+
+    /// `note(name, text)`.
+    pub fn note(&self, name: &Value, text: &Value) {
+        self.st().note(name, text);
     }
 }
 
