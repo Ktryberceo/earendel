@@ -47,7 +47,8 @@ RUST_HTTP = None
 SYNC = ['project_request', 'is_rea', 'private_write', 'record_failure', 'desktop_copy', 'support_receipt',
         'review_receipt', 'project_continuation', 'job_receipt', 'migration_notice', 'ancestor_project',
         'publication_remaining', 'delivery_headline', 'incomplete_text', '_activity_identity', 'finish_owned',
-        'review_model', 'developer_job_class', 'learn_after_job', 'yield_learning']
+        'review_model', 'developer_job_class', 'learn_after_job', 'yield_learning', 'live_line', 'with_steps',
+        'step_blocks']
 ASYNC = ['pending_clarification', 'stop_owned', 'active_context', 'post_live', 'event', 'upload',
          'terminal_message', 'publish_incomplete_sources', 'release_activity', 'finish_lifecycle',
          'add_attachments', 'run_owned', 'dispatch', '_dispatch', '_admit']
@@ -55,7 +56,7 @@ FUNCTIONS = SYNC + ASYNC
 TURN_PARAMS = {'turn', 'claimed', 'cell'}
 NATIVE_CONSTANTS = {'SOURCE_FINALIZATION_SECONDS': 10}
 GLOBALS = FUNCTIONS + ['LiveView', 'DeveloperJob', 'ADMISSION', 'SOURCE_FINALIZATION_SECONDS']
-LIVE_ATTRS = ('reasoning', 'steps', 'thinking', 'turn_started', 'last_post', 'closed')
+LIVE_ATTRS = ('reasoning', 'rows', 'dropped', 'thinking', 'turn_started', 'last_post', 'closed', 'posted')
 PROXIES = {}
 ORIGINALS = []
 MODULE = None
@@ -540,6 +541,9 @@ class LiveView:
 
     def render(self):
         return self._sync('render')
+
+    def blocks(self):
+        return self._sync('blocks')
 
     async def flush(self, delay):
         CALLS['LiveView.flush'] += 1

@@ -1042,6 +1042,7 @@ impl Job {
         });
         let changes = ["write_file", "apply_edit", "delete_file"].contains(&name);
         let before_change = if changes { Some(self.source_snapshot(h)?) } else { None };
+        let started = monotonic();
         let (result, final_) = self.call_tool(h, name, arguments, turn).await?;
         let mut result = match result {
             Some(result) => result,
@@ -1050,7 +1051,10 @@ impl Job {
                 dict(vec![("ok", json!(false)), ("reason", get(&f, "reason").clone()), ("detail", get(&f, "detail").clone())])
             }
         };
-        self.live(h, "step", &dt::step_text(name, arguments, &result));
+        if let Some(sink) = h.live_sink {
+            let row = dt::step_row(name, arguments, &result, monotonic() - started);
+            let _ = sink.call_sync(vec![s("call"), row], Map::new());
+        }
         let after = self.source_state(h)?;
         if changes && after != state {
             self.tl(|t| t.previous_sources = before_change);

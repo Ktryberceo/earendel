@@ -443,6 +443,29 @@ def _step_text(name, arguments, result):
     return f'{ok} {what}' + (f' ({detail})' if detail else '')
 
 
+
+STEP_TAIL_LINES, STEP_TAIL_CHARS = 6, 400
+_STEP_ARGUMENTS = ('path', 'command', 'profile', 'input', 'name')
+_OUTSIDE_PATH = re.compile(r'(?:(?<!\w)/(?:Users|tmp|private|home|var|etc|Volumes|opt)(?:/|\b)|\b[A-Za-z]:[\\/])\S*')
+
+
+def _duration(seconds):
+    seconds = max(0, int(seconds))
+    return f'{seconds} s' if seconds < 60 else f'{seconds // 60}:{seconds % 60:02d}'
+
+
+def _step_row(name, arguments, result, seconds):
+    """One finished call as the chat shows it: a collapsed row (what, how it went, how long) that
+    opens on what was run and a short tail of its output (S4, 2026-10-28). Paths outside the
+    project never appear: the tail drops them and the row shows only the call's own arguments."""
+    shown = {key: str(arguments[key])[:200] for key in _STEP_ARGUMENTS if arguments.get(key) not in (None, '')}
+    streams = [str(result[key]) for key in ('stdout', 'stderr') if result.get(key)]
+    text = '\n'.join(streams or [str(result[key]) for key in ('detail', 'reason') if result.get(key)])
+    tail = '\n'.join(_OUTSIDE_PATH.sub('…', text).strip().splitlines()[-STEP_TAIL_LINES:])[-STEP_TAIL_CHARS:]
+    return {'name': _step_text(name, arguments, result).replace('`', '') + ' · ' + _duration(seconds),
+            'arguments': shown, 'output': tail}
+
+
 _ELIDED = re.compile(r'\[\d+ bytes elided\]')
 SHELL_ARGV = ['/bin/sh', '-c']
 # Text only a shell interprets: pipes, redirects, lists, substitutions, globs, comments.
@@ -1211,10 +1234,11 @@ class ToolLoopJob(DeveloperJob):
         self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
         if name in ('write_file', 'apply_edit', 'delete_file'):
             before_change = self.source_snapshot()
+        started = time.monotonic()
         result, final = await self.call_tool(name, arguments, turn)
         if result is None:
             result = {'ok': False, 'reason': final.get('reason'), 'detail': final.get('detail')}
-        self.live('step', _step_text(name, arguments, result))
+        self.live('call', _step_row(name, arguments, result, time.monotonic() - started))
         after = self.source_state()
         if name in ('write_file', 'apply_edit', 'delete_file') and after != state:
             self._previous_sources = before_change

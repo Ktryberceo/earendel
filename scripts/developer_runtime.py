@@ -1,6 +1,7 @@
 """Authenticated host integration for developer.project jobs and real artifacts."""
 import asyncio
 import hashlib
+import html
 import json
 import os
 import re
@@ -328,16 +329,78 @@ async def active_context(loop, body, headers):
     return {**body, 'messages': list(reversed(branch)) + [direct]}
 
 
+LIVE_ROWS = 60
+_JOB_PHASES = {'preparing': 'Progetto: preparo gli strumenti', 'generation': 'Progetto: genero le modifiche',
+               'check': 'Progetto: eseguo build e test', 'review': 'Progetto: eseguo la review statica',
+               'export': 'Progetto: verifico gli artefatti'}
+
+
+def _clock(ms):
+    seconds = ms // 1000
+    return f'{seconds // 60}:{seconds % 60:02d}'
+
+
+def live_line(turn, now):
+    """The phase and its clocks, in the answer itself: what the floating box over the sidebar
+    used to show (S4, 2026-10-28: the founder could not reduce or hide it)."""
+    snapshot = getattr(turn.get('developer_job'), 'progress_snapshot', None)
+    progress = clean_job_progress(snapshot(now=now)) if callable(snapshot) else {}
+    parts = []
+    if progress.get('phase') in _JOB_PHASES:
+        parts.append(_JOB_PHASES[progress['phase']])
+        round_, limit = progress.get('round'), progress.get('round_limit')
+        if round_ and limit and round_ <= limit:
+            parts.append(f'tentativo {round_} di {limit}')
+    elif turn.get('notice'):
+        parts.append(turn['notice'])
+    if not parts:
+        return ''
+    if turn.get('started_at') is not None:
+        parts.append('Tempo trascorso ' + _clock(max(0, int((now - turn['started_at']) * 1000))))
+    if progress.get('phase_elapsed_ms') is not None:
+        parts.append('Fase ' + _clock(progress['phase_elapsed_ms']))
+    received = (progress.get('output_bytes') or 0) + (progress.get('thinking_bytes') or 0)
+    if received:
+        parts.append('Dati ricevuti ' + f'{received:,}'.replace(',', '.') + ' B')
+    return ' · '.join(parts)
+
+
+def _attribute(value):
+    return html.escape(value, quote=True)
+
+
+def step_blocks(rows, dropped=0):
+    """Rows as Open WebUI tool-call blocks: consecutive ones fold into one "N steps" line that opens
+    on a row per step, and each row on its command and output tail (checked in Open WebUI 0.11.4;
+    nested <details> are not: the first inner close ends the outer block)."""
+    if dropped:
+        rows = [{'name': f'{dropped} passaggi precedenti'}] + rows
+    return '\n'.join(
+        f'<details type="tool_calls" done="true" id="step-{index}" name="{_attribute(row["name"])}" '
+        f'arguments="{_attribute(json.dumps(row.get("arguments") or {}, ensure_ascii=False))}" '
+        f'result="{_attribute(json.dumps(row.get("output") or "", ensure_ascii=False))}">\n'
+        '<summary>Tool Executed</summary>\n</details>'
+        for index, row in enumerate(rows, start=1))
+
+
+def with_steps(turn, text):
+    """The final answer keeps the job's steps, folded, above the text."""
+    live = turn.get('developer_live')
+    blocks = live.blocks() if live is not None else ''
+    return blocks + '\n\n' + text if blocks else text
+
+
 class LiveView:
     """What the person sees while a project job works (founder, 2026-10-20): the actor's
     reasoning streaming in a reasoning block (animated while it thinks), the actions it took,
-    and the current phase. Posted at most once a second; failures never touch the job."""
+    and the current phase with its clocks. Posted at most once a second, and only when it
+    changed; failures never touch the job."""
 
     def __init__(self, loop, turn):
         self.loop, self.turn = loop, turn
-        self.reasoning, self.steps = '', []
+        self.reasoning, self.rows, self.dropped = '', [], 0
         self.thinking, self.turn_started = False, time.monotonic()
-        self.last_post, self.pending, self.closed = 0.0, None, False
+        self.last_post, self.pending, self.closed, self.posted = 0.0, None, False, None
 
     def close(self):
         """The job ended: no live update may land after (and overwrite) the final message."""
@@ -353,10 +416,16 @@ class LiveView:
             self.thinking = True
         elif kind == 'text':
             self.thinking = False
-        elif kind == 'step':
-            self.steps = (self.steps + [text])[-10:]
+        elif kind in ('step', 'call'):
+            self.rows.append(text if kind == 'call' else {'name': str(text)})
+            if len(self.rows) > LIVE_ROWS:
+                self.dropped += len(self.rows) - LIVE_ROWS
+                self.rows = self.rows[-LIVE_ROWS:]
             self.thinking = False
         self.schedule()
+
+    def blocks(self):
+        return step_blocks(self.rows, self.dropped)
 
     def schedule(self):
         if self.closed or self.turn.get('cancelled') or (self.pending is not None and not self.pending.done()):
@@ -369,10 +438,17 @@ class LiveView:
         if self.closed:
             return
         self.last_post = time.monotonic()
-        try:
-            await post_live(self.loop, self.turn, self.render())
-        except (OSError, ValueError, TimeoutError):
-            pass
+        content = self.render()
+        if content != self.posted:
+            try:
+                await post_live(self.loop, self.turn, content)
+                self.posted = content
+            except (OSError, ValueError, TimeoutError):
+                pass
+        # The clock keeps moving between steps.
+        self.pending = None
+        if self.turn.get('started_at') is not None:
+            self.schedule()
 
     def render(self):
         parts = []
@@ -386,10 +462,11 @@ class LiveView:
                 seconds = max(1, int(time.monotonic() - self.turn_started))
                 parts.append(f'<details type="reasoning" done="true" duration="{seconds}">\n'
                              '<summary>Ragionamento</summary>\n' + quoted + '\n</details>')
-        if self.steps:
-            parts.append('\n'.join('- ' + step for step in self.steps))
-        if self.turn.get('notice'):
-            parts.append('*' + self.turn['notice'] + '*')
+        if self.rows or self.dropped:
+            parts.append(self.blocks())
+        line = live_line(self.turn, time.monotonic())
+        if line:
+            parts.append('*' + line + '*')
         return '\n\n'.join(parts)
 
 
@@ -448,7 +525,7 @@ async def terminal_message(loop, turn, text):
     try:
         async with asyncio.timeout(3):
             turn['developer_terminal_ack'] = bool(await loop.declare_message(
-                turn['chat_id'], turn['message_id'], turn['auth'], text, files=[], file_event=True))
+                turn['chat_id'], turn['message_id'], turn['auth'], with_steps(turn, text), files=[], file_event=True))
     except (OSError, ValueError, TimeoutError):
         turn['developer_terminal_ack'] = False
     return turn['developer_terminal_ack']
@@ -513,7 +590,7 @@ async def publish_incomplete_sources(loop, turn, workspace, record, identity, re
             partial = {'kind': 'source_snapshot', 'incomplete': True, 'file': card,
                        'sha256': snapshot['sha256'], 'sources': sources}
             acknowledged = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'],
-                incomplete_text(text), files=[card], guard=turn, file_event=True)
+                with_steps(turn, incomplete_text(text)), files=[card], guard=turn, file_event=True)
             remaining()
             if turn.get('cancelled'):
                 raise asyncio.CancelledError()
@@ -756,8 +833,8 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                 runtime=contract['runtime'], graphical=bool(contract.get('needs_launch')),
                 desktop=bool(contract.get('export_desktop')), brief=result['brief']))
             async with asyncio.timeout(publication_remaining(turn)):
-                ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'], text,
-                                               files=[], guard=turn, file_event=True)
+                ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'],
+                                               with_steps(turn, text), files=[], guard=turn, file_event=True)
             turn['developer_terminal_ack'] = bool(ok)
             turn.update(outcome='risposta', phase='risposta', notice='', settled=True)
             return
@@ -831,8 +908,8 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         if review_receipt(job):
             text += ' La review statica del modello è completata; non certifica l’accettazione comportamentale o nativa.'
         async with asyncio.timeout(publication_remaining(turn)):
-            ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'], text,
-                                           files=[card], guard=turn, file_event=True)
+            ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'],
+                                           with_steps(turn, text), files=[card], guard=turn, file_event=True)
         if turn.get('cancelled'):
             raise asyncio.CancelledError()
         publication_remaining(turn)

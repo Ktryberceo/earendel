@@ -1226,6 +1226,82 @@ impl<'e> Rt<'e> {
         Ok(remaining)
     }
 
+    /// `live_line(turn, now)`: the phase and its clocks, in the answer itself: what the floating box
+    /// over the sidebar used to show (S4, 2026-10-28: the founder could not reduce or hide it).
+    pub fn live_line(&self, turn: &Value, now: f64) -> R<String> {
+        if let Some(f) = self.global("live_line") {
+            let v = self.call_global(&f, vec![turn.clone(), pycompat::json::float(now)], Map::new(), Mode::Sync)?;
+            return self.str(&v);
+        }
+        let job = self.get(turn, "developer_job")?;
+        let snapshot = self.attr_or_none(&job, "progress_snapshot")?;
+        let progress = if py::is_ref(&snapshot) && self.env.callable(&snapshot)? {
+            let mut kwargs = Map::new();
+            kwargs.insert("now".into(), pycompat::json::float(now));
+            clean_progress(&self.sync_kw(&snapshot, None, vec![], kwargs)?)
+        } else {
+            json!({})
+        };
+        let clock = |ms: i64| format!("{}:{:02}", ms / 1000 / 60, ms / 1000 % 60);
+        let phases = [
+            ("preparing", "Progetto: preparo gli strumenti"),
+            ("generation", "Progetto: genero le modifiche"),
+            ("check", "Progetto: eseguo build e test"),
+            ("review", "Progetto: eseguo la review statica"),
+            ("export", "Progetto: verifico gli artefatti"),
+        ];
+        let mut parts: Vec<String> = Vec::new();
+        let phase = progress.get("phase").and_then(Value::as_str).unwrap_or("");
+        if let Some((_, label)) = phases.iter().find(|(name, _)| *name == phase) {
+            parts.push(label.to_string());
+            let round = progress.get("round").and_then(Value::as_i64).unwrap_or(0);
+            let limit = progress.get("round_limit").and_then(Value::as_i64).unwrap_or(0);
+            if round != 0 && limit != 0 && round <= limit {
+                parts.push(format!("tentativo {round} di {limit}"));
+            }
+        } else {
+            let notice = self.get(turn, "notice")?;
+            if py::truthy(&notice) {
+                parts.push(self.str(&notice)?);
+            }
+        }
+        if parts.is_empty() {
+            return Ok(String::new());
+        }
+        let started = self.get(turn, "started_at")?;
+        if let Some(started) = started.as_f64() {
+            parts.push(format!("Tempo trascorso {}", clock((((now - started) * 1000.0) as i64).max(0))));
+        }
+        if let Some(ms) = progress.get("phase_elapsed_ms").and_then(Value::as_i64) {
+            parts.push(format!("Fase {}", clock(ms)));
+        }
+        let bytes = |key: &str| progress.get(key).and_then(Value::as_i64).unwrap_or(0);
+        let received = bytes("output_bytes") + bytes("thinking_bytes");
+        if received != 0 {
+            let digits = received.to_string();
+            let mut grouped = String::new();
+            for (i, c) in digits.chars().enumerate() {
+                if i > 0 && (digits.len() - i) % 3 == 0 {
+                    grouped.push('.');
+                }
+                grouped.push(c);
+            }
+            parts.push(format!("Dati ricevuti {grouped} B"));
+        }
+        Ok(parts.join(" \u{b7} "))
+    }
+
+    /// `with_steps(turn, text)`: the final answer keeps the job's steps, folded, above the text.
+    pub fn with_steps(&self, turn: &Value, text: &str) -> R<String> {
+        if let Some(f) = self.global("with_steps") {
+            let v = self.call_global(&f, vec![turn.clone(), s(text)], Map::new(), Mode::Sync)?;
+            return self.str(&v);
+        }
+        let live = self.get(turn, "developer_live")?;
+        let blocks = if live.is_null() { String::new() } else { self.str(&self.sync(&live, Some("blocks"), vec![])?)? };
+        Ok(if blocks.is_empty() { text.to_string() } else { format!("{blocks}\n\n{text}") })
+    }
+
     /// `terminal_message(loop, turn, text)`. Cleanup/error reporting needs a short independent
     /// allowance after expiry. It must not turn the failed publication into another unbounded task.
     pub fn terminal_message(&self, lp: &Value, turn: &Value, text: &Value) -> R<Value> {
@@ -1233,7 +1309,8 @@ impl<'e> Rt<'e> {
             return self.call_global(&f, vec![lp.clone(), turn.clone(), text.clone()], Map::new(), Mode::Await);
         }
         let attempt = self.with_timeout(3.0, || {
-            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, text.clone()];
+            let text = s(&self.with_steps(turn, &self.str(text)?)?);
+            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, text];
             let ack = self.declare(lp, args, vec![("files", json!([])), ("file_event", json!(true))])?;
             self.set(turn, "developer_terminal_ack", json!(py::truthy(&ack)))
         });
@@ -1333,7 +1410,7 @@ impl<'e> Rt<'e> {
             cancelled()?;
             let partial = json!({"kind": "source_snapshot", "incomplete": true, "file": card,
                                  "sha256": py::dget(&snapshot, "sha256")?, "sources": sources});
-            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.incomplete_text(text)?)];
+            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &self.incomplete_text(text)?)?)];
             let acknowledged = self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])?;
             remaining()?;
             cancelled()?;

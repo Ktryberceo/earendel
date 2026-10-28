@@ -1268,6 +1268,8 @@ fn module_function(function: &str, p: &Value) -> Option<JR<Value>> {
         "_frame_timeline" => dt::frame_timeline(py::list(a("frames")), usize_of(a("samples"), 8)).map(Value::Array),
         "_code" => Ok(s(&dt::code(a("value"), usize_of(a("limit"), 80)))),
         "_step_text" => Ok(s(&dt::step_text(&py::str_of(a("name")), a("arguments"), a("result")))),
+        "_step_row" => Ok(dt::step_row(&py::str_of(a("name")), a("arguments"), a("result"), py::num(a("seconds")).unwrap_or(0.0))),
+        "_duration" => Ok(s(&dt::duration(py::num(a("seconds")).unwrap_or(0.0)))),
         "_closest_fragment" => Ok(s(&dt::closest_fragment(&py::str_of(a("text")), &py::str_of(a("old")), usize_of(a("context"), 1)))),
         "_size" => dt::size(a("messages")).map(|n| json!(n)),
         "_shown" => Ok(s(&dt::shown(py::list(a("argv"))))),

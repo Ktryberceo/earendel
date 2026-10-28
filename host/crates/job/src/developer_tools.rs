@@ -436,6 +436,47 @@ pub fn code(value: &Value, limit: usize) -> String {
     }
 }
 
+pub const STEP_TAIL_LINES: usize = 6;
+pub const STEP_TAIL_CHARS: usize = 400;
+
+/// `_duration(seconds)`: "41 s" under a minute, "1:15" from one minute.
+pub fn duration(seconds: f64) -> String {
+    let seconds = (seconds.max(0.0)) as i64;
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+/// `_step_row(name, arguments, result, seconds)`: one finished call as the chat shows it, a
+/// collapsed row (what, how it went, how long) that opens on what was run and a short tail of its
+/// output (S4, 2026-10-28). Paths outside the project never appear: the tail drops them and the
+/// row shows only the call's own arguments.
+pub fn step_row(name: &str, arguments: &Value, result: &Value, seconds: f64) -> Value {
+    let mut shown = Map::new();
+    for key in ["path", "command", "profile", "input", "name"] {
+        let value = get(arguments, key);
+        if !value.is_null() && value.as_str() != Some("") && py::has(arguments, key) {
+            shown.insert(key.into(), s(text::head(&py::str_of(value), 200)));
+        }
+    }
+    let mut parts: Vec<String> = ["stdout", "stderr"].iter().filter(|k| py::truthy(get(result, k))).map(|k| py::str_of(get(result, k))).collect();
+    if parts.is_empty() {
+        parts = ["detail", "reason"].iter().filter(|k| py::truthy(get(result, k))).map(|k| py::str_of(get(result, k))).collect();
+    }
+    let joined = parts.join("\n");
+    let outside = pyre!(r"(?:(?<!\w)/(?:Users|tmp|private|home|var|etc|Volumes|opt)(?:/|\b)|\b[A-Za-z]:[\\/])\S*");
+    let cleaned = outside.sub("\u{2026}", &joined, 0);
+    let lines = py::splitlines(text::strip(&cleaned));
+    let kept = lines[lines.len().saturating_sub(STEP_TAIL_LINES)..].join("\n");
+    json!({
+        "name": format!("{} \u{b7} {}", step_text(name, arguments, result).replace('`', ""), duration(seconds)),
+        "arguments": Value::Object(shown),
+        "output": text::tail(&kept, STEP_TAIL_CHARS),
+    })
+}
+
 /// One line a person can read: what Arc did and how it went.
 pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let ok = if py::truthy(get(result, "ok")) { "\u{2713}" } else { "\u{2717}" };
@@ -621,5 +662,26 @@ mod environment_gap_tests {
         assert!(runs_app("cat x | build/app"));
         assert!(!runs_app("ls build/apps"));
         assert!(!runs_app("mybuild/app"));
+    }
+}
+
+#[cfg(test)]
+mod step_row_tests {
+    use super::*;
+
+    #[test]
+    fn each_tool_call_is_a_row_with_duration_command_and_a_short_output_tail() {
+        let out = (0..20).map(|i| format!("riga {i}")).collect::<Vec<_>>().join("\n") + "\nerrore in /Users/persona/segreto/x.rs:3";
+        let row = step_row("run_command", &json!({"command": "cargo test", "stdin": ""}), &json!({"ok": true, "stdout": out, "exit_code": 0}), 41.4);
+        assert_eq!(row["name"], "✓ esegue: cargo test · 41 s");
+        assert_eq!(row["arguments"], json!({"command": "cargo test"}));
+        let output = row["output"].as_str().unwrap();
+        assert_eq!(output.lines().next(), Some("riga 15"));
+        assert!(output.lines().count() <= STEP_TAIL_LINES && !output.contains("/Users"));
+        let row = step_row("run_check", &json!({"profile": "rust_test"}), &json!({"ok": false, "stderr": "x".repeat(2000)}), 75.0);
+        assert_eq!(row["name"], "✗ controlla: rust_test (non riuscito) · 1:15");
+        assert!(row["output"].as_str().unwrap().chars().count() <= STEP_TAIL_CHARS);
+        let row = step_row("write_file", &json!({"path": "src/`main`.rs", "content": "fn main() {}"}), &json!({"ok": true}), 0.2);
+        assert_eq!((row["name"].as_str().unwrap(), &row["arguments"], &row["output"]), ("✓ scrive src/'main'.rs · 0 s", &json!({"path": "src/`main`.rs"}), &json!("")));
     }
 }

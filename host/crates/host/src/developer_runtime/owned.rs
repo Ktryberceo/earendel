@@ -289,7 +289,7 @@ impl<'e> Rt<'e> {
             self.private_write(record, &receipt)?;
             let remaining = self.publication_remaining(turn)?;
             let ok = self.with_timeout(remaining, || {
-                let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&text)];
+                let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &text)?)];
                 self.declare(lp, args, vec![("files", json!([])), ("guard", turn.clone()), ("file_event", json!(true))])
             })?;
             self.set(turn, "developer_terminal_ack", json!(py::truthy(&ok)))?;
@@ -360,7 +360,7 @@ impl<'e> Rt<'e> {
         }
         let remaining = self.publication_remaining(turn)?;
         let ok = self.with_timeout(remaining, || {
-            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&text)];
+            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &text)?)];
             self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])
         })?;
         self.cancelled_check(turn)?;

@@ -466,18 +466,24 @@ fn the_engine_choice_builds_the_classes_python_builds() {
 }
 
 #[test]
-fn the_live_view_quotes_reasoning_and_lists_the_last_steps() {
+fn the_live_view_quotes_reasoning_and_lists_the_steps_as_tool_call_rows() {
     let mut state = live::LiveState::new();
     state.take(&json!("turn"), &json!("1")).unwrap();
     state.take(&json!("thinking"), &json!("Devo leggere la cartella <foto>.\n\nPoi rinomino.")).unwrap();
-    let text = state.render(&json!("Progetto: genero le modifiche.")).unwrap();
+    let text = state.render("Progetto: genero le modifiche.").unwrap();
     assert!(text.starts_with("<details type=\"reasoning\" done=\"false\">\n<summary>Sta ragionando…</summary>\n> Devo leggere la cartella ‹foto›.\n>\n> Poi rinomino.\n</details>"));
     assert!(text.ends_with("\n\n*Progetto: genero le modifiche.*"));
-    for i in 0..12 {
+    state.take(&json!("call"), &json!({"name": "✓ esegue: cargo test · 41 s", "arguments": {"command": "cargo test 'a&b'"}, "output": "ok <fine>"})).unwrap();
+    for i in 0..live::LIVE_ROWS + 1 {
         state.take(&json!("step"), &json!(format!("✓ passo {i}"))).unwrap();
     }
-    assert_eq!(state.steps.len(), 10);
-    let text = state.render(&Value::Null).unwrap();
-    assert!(text.contains("done=\"true\" duration=\"1\"") && text.ends_with("- ✓ passo 11") && !text.contains("passo 1\n"));
+    assert_eq!((state.rows.len(), state.dropped), (live::LIVE_ROWS, 2));
+    let text = state.render("").unwrap();
+    assert!(text.contains("done=\"true\" duration=\"1\""));
+    assert!(text.contains("id=\"step-1\" name=\"2 passaggi precedenti\" arguments=\"{}\" result=\"&quot;&quot;\""));
+    assert!(text.ends_with(&format!("name=\"✓ passo {}\" arguments=\"{{}}\" result=\"&quot;&quot;\">\n<summary>Tool Executed</summary>\n</details>", live::LIVE_ROWS)));
+    assert!(!text.contains("passo 0\"") && !text.contains("*"));
+    let row = live::step_blocks(&[json!({"name": "✓ esegue: cargo test · 41 s", "arguments": {"command": "cargo test 'a&b'"}, "output": "ok <fine>"})], 0);
+    assert_eq!(row, "<details type=\"tool_calls\" done=\"true\" id=\"step-1\" name=\"✓ esegue: cargo test · 41 s\" arguments=\"{&quot;command&quot;: &quot;cargo test &#x27;a&amp;b&#x27;&quot;}\" result=\"&quot;ok &lt;fine&gt;&quot;\">\n<summary>Tool Executed</summary>\n</details>");
     assert!(state.take(&json!("thinking"), &json!(3)).is_err_and(|e| e.is("TypeError")));
 }
