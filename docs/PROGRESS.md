@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
+
+- Causa: «Progetto verificato» voleva dire solo «nessuna riserva della revisione»; un programma che ignorava i dati è stato consegnato così.
+- Ora, prima del codice, 2-4 prove «dato questo, vedi questo» dalla sola richiesta, mostrate con «Ecco cosa preparo».
+- A fine lavoro un verificatore che non vede né codice né test di Arc esegue il programma come la persona, più controlli universali (uscita non vuota, segue i dati, regge un piccolo cambiamento).
+- La parola la scrive l'host: «verificato» solo se le prove sono passate, altrimenti «Consegnato con riserve» con il motivo. Python e Rust, differenziale 0 differenze.
+- Bench: `labelled_verified`, tasso di falsi accettati, task `sw-timesheet-hours-python`.
+- Prossimo: misura su GPU (giro rapido con e senza `--no-contract`).
+
 ## 2026-10-26 — M1.26: Claude dentro Earendel come misura permanente (Claude, sessione laterale B)
 
 - `bench/tools/claude_actor.py`: un agente Claude headless al posto dell'attore, tramite il bridge; nessuno strumento proprio
