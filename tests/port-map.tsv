@@ -967,6 +967,8 @@ test_extended_verification.ExtendedTests.test_idle_timeout_retains_samples_and_r
 test_extended_verification.ExtendedTests.test_repetitions_partial_export_and_quick_after_extended	whitebox	portable_verification,runtime_diagnostics	shim	run_all.py, all ports (3.15.1, 3.12.14)	1	0
 test_extended_verification.ExtendedTests.test_schedule_fits_budget_and_keeps_dependencies_ordered	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_stop_and_user_activity_during_idle_and_recovery	whitebox	portable_verification,runtime_diagnostics,task_loop	rust_test	earendel-verify native::tests::test_stop_and_user_activity_during_idle_and_recovery	3	0
+test_fast_differentials.FastDifferentialsTimeoutTests.test_a_hung_diff_is_ended_and_reported_as_a_failure	pure		python_only		0	0
+test_fast_differentials.FastDifferentialsTimeoutTests.test_diffs_within_the_limit_pass	pure		python_only		0	0
 test_file_actions.IntentTests.test_action_variants_and_followup	pure	file_contract	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_file_actions.IntentTests.test_discussion_negation_quoted_and_existing_file_are_not_actions	pure	file_contract	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_file_actions.IntentTests.test_output_format_is_not_taken_from_explicit_document_content	pure	file_contract,reasoning	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
