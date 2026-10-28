@@ -553,6 +553,9 @@ impl Host {
             routing.remove(at);
         }
     }
+    pub fn routing_items(&self) -> Vec<(RouteKey, Value)> {
+        lock(&self.routing).clone()
+    }
     pub fn routing_values(&self) -> Vec<Value> {
         lock(&self.routing).iter().map(|(_, v)| v.clone()).collect()
     }

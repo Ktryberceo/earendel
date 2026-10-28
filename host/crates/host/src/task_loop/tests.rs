@@ -822,3 +822,129 @@ fn test_skill_turn_sample_event_carries_the_skill_identity() {
     assert!(matches!(&skill, Some(earendel_data::pyjson::Val::Str(s)) if s == "document.text.export"), "{:?}", samples[0]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// The status line inside a pending answer (tests/test_turn_status.py).
+
+fn job_live(progress: Value, elapsed: i64) -> Value {
+    json!({"kind": "developer", "elapsed_ms": elapsed, "notice": "Progetto: correggo e verifico.", "developer_progress": progress})
+}
+
+fn base_progress() -> Value {
+    json!({"phase": "generation", "round": 2, "round_limit": 12, "output_bytes": 0, "thinking_bytes": 0,
+           "checks_started": 0, "checks_completed": 0, "checks_passed": 0, "checks_failed": 0,
+           "phase_elapsed_ms": 3000, "last_event_age_ms": 3000, "last_fragment_age_ms": null})
+}
+
+fn with(mut value: Value, extra: Value) -> Value {
+    for (k, v) in extra.as_object().unwrap() {
+        value[k] = v.clone();
+    }
+    value
+}
+
+#[test]
+fn test_job_progress_is_truthful_and_a_silent_wait_says_so() {
+    use super::handle::status_line;
+    let line = status_line(&job_live(base_progress(), 65000));
+    assert!(line.starts_with("Progetto: genero le modifiche · tentativo 2 di 12 · Tempo trascorso 1:05"), "{line}");
+    assert!(line.contains("Fase 0:03 · Attendo i primi dati dal modello") && !line.contains("correggo") && !line.contains("Dati ricevuti"));
+    let line = status_line(&job_live(with(base_progress(), json!({"output_bytes": 64, "thinking_bytes": 192, "last_fragment_age_ms": 21000, "thinking": "SECRET"})), 65000));
+    assert!(line.contains("Dati ricevuti 256 B · Ultimo dato dal modello 21 s fa") && !line.contains("SECRET"), "{line}");
+    assert!(status_line(&job_live(with(base_progress(), json!({"output_bytes": 1834})), 65000)).contains("Dati ricevuti 1.834 B"));
+}
+
+#[test]
+fn test_check_outcomes_appear_only_when_consistent() {
+    let line = super::handle::status_line(&job_live(
+        with(base_progress(), json!({"phase": "check", "checks_started": 3, "checks_completed": 2, "checks_passed": 1, "checks_failed": 1})),
+        65000,
+    ));
+    assert!(line.contains("build e test · tentativo 2 di 12 · verifiche totali concluse 2/3 (1 riuscite, 1 fallite)") && !line.contains("Attendo"), "{line}");
+}
+
+#[test]
+fn test_invalid_metadata_invents_no_count_check_or_phase() {
+    use super::handle::status_line;
+    let line = status_line(&job_live(
+        with(base_progress(), json!({"round": true, "phase_elapsed_ms": 1.5, "output_bytes": -1, "thinking_bytes": "SECRET",
+                                     "last_fragment_age_ms": "<img src=x>", "checks_started": 1, "checks_completed": 2,
+                                     "checks_passed": 2, "checks_failed": 0})),
+        65000,
+    ));
+    for word in ["tentativo", "verifiche", "SECRET", "img", "Dati ricevuti", "Fase"] {
+        assert!(!line.contains(word), "{word} in {line}");
+    }
+    assert!(status_line(&job_live(with(base_progress(), json!({"phase": "__proto__"})), 65000)).starts_with("Progetto: correggo e verifico."));
+}
+
+#[test]
+fn test_terminal_outcomes_show_their_notice_and_an_answer_shows_nothing() {
+    use super::handle::status_line;
+    let line = status_line(&with(job_live(base_progress(), 65000), json!({"outcome": "annullata", "phase": "annullata", "notice": "Richiesta annullata."})));
+    assert!(line.starts_with("Richiesta annullata.") && !line.contains("Attendo") && !line.contains("Dati"));
+    assert_eq!(status_line(&with(job_live(base_progress(), 65000), json!({"outcome": "risposta", "phase": "risposta", "notice": ""}))), "");
+    assert_eq!(status_line(&json!({"label": "Rispondo.", "elapsed_ms": 9000})), "Rispondo. · Tempo trascorso 0:09");
+}
+
+#[test]
+fn test_the_route_and_who_chose_it_are_named() {
+    use super::handle::status_line;
+    assert_eq!(
+        status_line(&json!({"kind": "tool", "phase": "attesa", "label": "File: il modello scrive il contenuto dell'allegato.",
+                            "elapsed_ms": 45000, "route": "file", "route_source": "model"})),
+        "File: il modello scrive il contenuto dell'allegato. · Tempo trascorso 0:45 · Percorso: file (scelto dal modello)"
+    );
+    assert_eq!(
+        status_line(&json!({"kind": "routing", "phase": "instradamento", "label": "Arc legge la richiesta e sceglie cosa fare.",
+                            "elapsed_ms": 2000, "route": "bogus", "route_source": "x"})),
+        "Arc legge la richiesta e sceglie cosa fare. · Tempo trascorso 0:02"
+    );
+}
+
+#[test]
+fn test_a_waiting_answer_shows_its_line_once_per_change_and_loses_it_when_text_arrives() {
+    use super::handle::status_tick;
+    use super::state::RouteKey;
+    let (host, calls, _dir) = fixture(|_| ok(200, b"{}"));
+    let auth = json!({"authorization": "Bearer t"});
+    host.routing_set(RouteKey::Message("m1".into()), json!({"kind": "routing", "phase": "instradamento", "started_at": 100.0, "limit_s": 30, "chat_id": "c1", "auth": auth}));
+    host.routing_set(RouteKey::Object(7), json!({"kind": "routing", "phase": "instradamento", "started_at": 100.0}));
+    let mut shown = Vec::new();
+    run(&host, async {
+        status_tick(&host, &mut shown, 102.0).await;
+        status_tick(&host, &mut shown, 102.4).await;
+    });
+    assert_eq!(paths(&calls), vec!["/api/v1/chats/c1/messages/m1/event"]);
+    assert_eq!(body_json(&lock(&calls)[0]), json!({"type": "status", "data": {"description": "Arc legge la richiesta e sceglie cosa fare. · Tempo trascorso 0:02", "done": false}}));
+    host.routing_pop(&RouteKey::Message("m1".into()));
+    let turn = Turn::new(json!({"chat_id": "c1", "auth": auth, "started_at": 100.0, "phase": "attesa", "kind": "chat", "notice": "", "route": "chat", "route_source": "model"}), true);
+    host.active_set("m1", turn.clone());
+    run(&host, status_tick(&host, &mut shown, 141.0));
+    assert_eq!(body_json(lock(&calls).last().unwrap())["data"]["description"], json!("In attesa della risposta. · Tempo trascorso 0:41 · Percorso: chat (scelto dal modello)"));
+    turn.set("shown_chars", json!(12));
+    run(&host, status_tick(&host, &mut shown, 142.0));
+    assert_eq!(body_json(lock(&calls).last().unwrap())["data"], json!({"description": "", "done": true, "hidden": true}));
+    let count = lock(&calls).len();
+    run(&host, status_tick(&host, &mut shown, 143.0));
+    assert_eq!(lock(&calls).len(), count);
+}
+
+#[test]
+fn test_a_project_live_view_and_a_finished_turn_take_the_line_away() {
+    use super::handle::status_tick;
+    let (host, calls, _dir) = fixture(|_| ok(200, b"{}"));
+    let auth = json!({"authorization": "Bearer t"});
+    let m2 = Turn::new(json!({"chat_id": "c2", "auth": auth, "started_at": 0.0, "phase": "inoltro", "notice": ""}), true);
+    let m3 = Turn::new(json!({"chat_id": "c3", "auth": auth, "started_at": 0.0, "phase": "inoltro", "notice": ""}), true);
+    host.active_set("m2", m2.clone());
+    host.active_set("m3", m3);
+    let mut shown = Vec::new();
+    run(&host, status_tick(&host, &mut shown, 1.0));
+    assert_eq!(lock(&calls).len(), 2);
+    m2.set("developer_live", json!({"\u{0}obj": 1}));
+    host.active_pop("m3");
+    run(&host, status_tick(&host, &mut shown, 2.0));
+    let hidden: std::collections::BTreeSet<String> =
+        lock(&calls)[2..].iter().filter(|c| body_json(c)["data"]["hidden"] == json!(true)).map(|c| c.path.clone()).collect();
+    assert_eq!(hidden, ["/api/v1/chats/c2/messages/m2/event".to_string(), "/api/v1/chats/c3/messages/m3/event".to_string()].into());
+}

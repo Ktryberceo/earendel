@@ -1226,8 +1226,9 @@ impl<'e> Rt<'e> {
         Ok(remaining)
     }
 
-    /// `live_line(turn, now)`: the phase and its clocks, in the answer itself: what the floating box
-    /// over the sidebar used to show (S4, 2026-10-28: the founder could not reduce or hide it).
+    /// `live_line(turn, now)`: the turn's status line (`reasoning.status_line`), in the answer itself:
+    /// what the floating box over the sidebar used to show (S4, 2026-10-28: the founder could not
+    /// reduce or hide it).
     pub fn live_line(&self, turn: &Value, now: f64) -> R<String> {
         if let Some(f) = self.global("live_line") {
             let v = self.call_global(&f, vec![turn.clone(), pycompat::json::float(now)], Map::new(), Mode::Sync)?;
@@ -1242,53 +1243,14 @@ impl<'e> Rt<'e> {
         } else {
             json!({})
         };
-        let clock = |ms: i64| format!("{}:{:02}", ms / 1000 / 60, ms / 1000 % 60);
-        let phases = [
-            ("preparing", "Progetto: preparo gli strumenti"),
-            ("generation", "Progetto: genero le modifiche"),
-            ("check", "Progetto: eseguo build e test"),
-            ("review", "Progetto: eseguo la review statica"),
-            ("export", "Progetto: verifico gli artefatti"),
-        ];
-        let mut parts: Vec<String> = Vec::new();
-        let phase = progress.get("phase").and_then(Value::as_str).unwrap_or("");
-        if let Some((_, label)) = phases.iter().find(|(name, _)| *name == phase) {
-            parts.push(label.to_string());
-            let round = progress.get("round").and_then(Value::as_i64).unwrap_or(0);
-            let limit = progress.get("round_limit").and_then(Value::as_i64).unwrap_or(0);
-            if round != 0 && limit != 0 && round <= limit {
-                parts.push(format!("tentativo {round} di {limit}"));
-            }
-        } else {
-            let notice = self.get(turn, "notice")?;
-            if py::truthy(&notice) {
-                parts.push(self.str(&notice)?);
-            }
+        let mut values = Map::new();
+        for key in ["started_at", "phase", "notice", "file_contract", "limit_s", "kind", "outcome", "route", "route_source"] {
+            let value = self.get(turn, key)?;
+            // progress_of reads only whether a file contract exists, never its content.
+            values.insert(key.into(), if key == "file_contract" { json!(py::truthy(&value)) } else { value });
         }
-        if parts.is_empty() {
-            return Ok(String::new());
-        }
-        let started = self.get(turn, "started_at")?;
-        if let Some(started) = started.as_f64() {
-            parts.push(format!("Tempo trascorso {}", clock((((now - started) * 1000.0) as i64).max(0))));
-        }
-        if let Some(ms) = progress.get("phase_elapsed_ms").and_then(Value::as_i64) {
-            parts.push(format!("Fase {}", clock(ms)));
-        }
-        let bytes = |key: &str| progress.get(key).and_then(Value::as_i64).unwrap_or(0);
-        let received = bytes("output_bytes") + bytes("thinking_bytes");
-        if received != 0 {
-            let digits = received.to_string();
-            let mut grouped = String::new();
-            for (i, c) in digits.chars().enumerate() {
-                if i > 0 && (digits.len() - i) % 3 == 0 {
-                    grouped.push('.');
-                }
-                grouped.push(c);
-            }
-            parts.push(format!("Dati ricevuti {grouped} B"));
-        }
-        Ok(parts.join(" \u{b7} "))
+        let live = crate::task_loop::handle::progress_of(&Value::Object(values), now, Some(progress));
+        Ok(crate::task_loop::handle::status_line(&live))
     }
 
     /// `with_steps(turn, text)`: the final answer keeps the job's steps, folded, above the text.

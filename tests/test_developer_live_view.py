@@ -27,7 +27,7 @@ class LiveViewTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(1.1)
             self.assertIn('done="true"', posted[-1])
             self.assertIn('<details type="tool_calls" done="true" id="step-1" name="✓ scrive rename.py"', posted[-1])
-            self.assertIn('*Progetto: genero le modifiche.*', posted[-1])
+            self.assertIn('*Progetto: genero le modifiche. · Tempo trascorso 0:00*', posted[-1])
         finally:
             developer_runtime.post_live = original
 
@@ -94,7 +94,7 @@ class LiveViewTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('arguments="{&quot;command&quot;: &quot;cargo test \\&quot;a&amp;b\\&quot;&quot;}"', html)
         self.assertIn('result="&quot;test result: ok. 9 passed &lt;fine&gt;&quot;"', html)
         self.assertIn('name="Delego (verifica): controlla gli input" arguments="{}" result="&quot;&quot;"', html)
-        self.assertTrue(html.rstrip().endswith('*Progetto: genero le modifiche.*'))
+        self.assertTrue(html.rstrip().endswith('*Progetto: genero le modifiche. · Tempo trascorso 0:00*'))
         final = developer_runtime.with_steps({'developer_live': view}, 'Progetto verificato.')
         self.assertTrue(final.endswith('\n\nProgetto verificato.'))
         self.assertEqual(final.count('type="tool_calls"'), 2)

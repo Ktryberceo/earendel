@@ -330,39 +330,13 @@ async def active_context(loop, body, headers):
 
 
 LIVE_ROWS = 60
-_JOB_PHASES = {'preparing': 'Progetto: preparo gli strumenti', 'generation': 'Progetto: genero le modifiche',
-               'check': 'Progetto: eseguo build e test', 'review': 'Progetto: eseguo la review statica',
-               'export': 'Progetto: verifico gli artefatti'}
-
-
-def _clock(ms):
-    seconds = ms // 1000
-    return f'{seconds // 60}:{seconds % 60:02d}'
 
 
 def live_line(turn, now):
-    """The phase and its clocks, in the answer itself: what the floating box over the sidebar
-    used to show (S4, 2026-10-28: the founder could not reduce or hide it)."""
-    snapshot = getattr(turn.get('developer_job'), 'progress_snapshot', None)
-    progress = clean_job_progress(snapshot(now=now)) if callable(snapshot) else {}
-    parts = []
-    if progress.get('phase') in _JOB_PHASES:
-        parts.append(_JOB_PHASES[progress['phase']])
-        round_, limit = progress.get('round'), progress.get('round_limit')
-        if round_ and limit and round_ <= limit:
-            parts.append(f'tentativo {round_} di {limit}')
-    elif turn.get('notice'):
-        parts.append(turn['notice'])
-    if not parts:
-        return ''
-    if turn.get('started_at') is not None:
-        parts.append('Tempo trascorso ' + _clock(max(0, int((now - turn['started_at']) * 1000))))
-    if progress.get('phase_elapsed_ms') is not None:
-        parts.append('Fase ' + _clock(progress['phase_elapsed_ms']))
-    received = (progress.get('output_bytes') or 0) + (progress.get('thinking_bytes') or 0)
-    if received:
-        parts.append('Dati ricevuti ' + f'{received:,}'.replace(',', '.') + ' B')
-    return ' · '.join(parts)
+    """The turn's status line (reasoning.status_line), in the answer itself: what the floating box
+    over the sidebar used to show (S4, 2026-10-28: the founder could not reduce or hide it)."""
+    import reasoning
+    return reasoning.status_line(reasoning.progress_of(turn, now))
 
 
 def _attribute(value):

@@ -67,29 +67,7 @@ assert.equal(button.attributes['aria-pressed'], 'false');
   timers[0]();
   assert.equal(container.children[0], row);
 
-  // The progress line names the route and who chose it.
-  const progressStart = source.indexOf('(function () {\n  var node = null;');
-  const progress = source.slice(progressStart, source.indexOf('\n})();', progressStart) + 6);
-  let rendered = null;
-  const ticks = [];
-  const replies = [];
-  vm.runInNewContext(progress, {
-    document: {createElement: element, body: {appendChild(node) { rendered = node; }}, getElementById: () => null},
-    window: {innerHeight: 800},
-    setInterval(callback) { ticks.push(callback); },
-    fetch() { return new Promise((resolve) => replies.push(resolve)); },
-  });
-  ticks[0]();
-  replies[0]({json: async () => ({turns: [{kind: 'tool', phase: 'attesa', label: "File: il modello scrive il contenuto dell'allegato.",
-    elapsed_ms: 45000, route: 'file', route_source: 'model'}]})});
-  await new Promise(setImmediate);
-  assert.match(rendered.children[0].textContent, /^File: il modello scrive/);
-  assert.match(rendered.children[1].textContent, /0:45 · Percorso: file \(scelto dal modello\)/);
-  ticks[0]();
-  replies[1]({json: async () => ({turns: [{kind: 'routing', phase: 'instradamento',
-    label: 'Arc legge la richiesta e sceglie cosa fare.', elapsed_ms: 2000, route: 'bogus', route_source: 'x'}]})});
-  await new Promise(setImmediate);
-  assert.match(rendered.children[0].textContent, /Arc legge la richiesta/);
-  assert.equal(rendered.children[1].textContent, 'Tempo trascorso 0:02');
+  // Progress is no longer drawn here: the route line lives in the answer (tests/test_turn_status.py).
+  assert.equal(source.indexOf('earendel-progress'), -1);
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });
