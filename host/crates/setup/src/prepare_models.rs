@@ -58,6 +58,22 @@ pub fn download_detail(label: &str, done: f64, total: f64) -> String {
     format!("{label}: {:.0} / {:.0} MB", (done / 1e6).floor(), (total / 1e6).ceil())
 }
 
+/// One `downloading` progress line: the window's usual fields plus `model`, `label`,
+/// `done_bytes` and `total_bytes` (whole model, bytes), from which it shows speed and time left.
+pub fn download_line(model: &str, label: &str, done: f64, total: f64, percent: Val) -> String {
+    let body = py::dict(vec![
+        ("phase", py::s("downloading")),
+        ("message", py::s(&format!("Scarico {label}…"))),
+        ("detail", py::s(&download_detail(label, done, total))),
+        ("percent", percent),
+        ("model", py::s(model)),
+        ("label", py::s(label)),
+        ("done_bytes", Val::Int((done as i128).into())),
+        ("total_bytes", Val::Int((total as i128).into())),
+    ]);
+    format!("EARENDEL_MODEL {}", py::dumps(&body, false, None))
+}
+
 /// Rounded-up sizes of the current weights, plus a separate working-space reserve.
 pub fn size(model: &str) -> Option<f64> {
     Some(match model {
@@ -334,6 +350,14 @@ pub trait Prepare {
         Ok(Box::new(held))
     }
 
+    /// A `downloading` line with the whole model's bytes ([`download_line`]).
+    fn report_download(&self, model: &str, label: &str, done: f64, total: f64, percent: Val) {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{}", download_line(model, label, done, total, percent));
+        let _ = out.flush();
+    }
+
     fn write_state(&self, phase: &str, detail: &str, percent: Val) -> PyResult<()> {
         let percent = earendel_host::resident_model::io::val_to_value(&percent);
         self.heavy().write_state(&phase.into(), &"".into(), &detail.into(), &percent)
@@ -445,10 +469,12 @@ pub trait Prepare {
             let completed = event.get("completed").cloned().unwrap_or(Val::int(0));
             let now = self.monotonic();
             if now - last >= 0.5 || success {
+                let mut bytes = None;
                 let (percent, detail) = if total.truthy() {
                     let (c, t) = progress_numbers(&completed, &total)?;
                     let digest = event.get("digest").and_then(|d| if let Val::Str(s) = d { Some(s.as_str()) } else { None });
                     let (done, all) = model_progress(&mut layers, digest, c, t);
+                    bytes = Some((done, all));
                     (clamp_percent(100.0 * done / all), download_detail(label, done, all))
                 } else {
                     (Val::Null, "Verifica e installazione dei file scaricati…".to_string())
@@ -456,7 +482,10 @@ pub trait Prepare {
                 if model == HEAVY {
                     self.write_state("downloading", &detail, percent.clone())?;
                 }
-                self.report("downloading", &format!("Scarico {label}…"), &detail, percent);
+                match bytes {
+                    Some((done, all)) => self.report_download(model, label, done, all, percent),
+                    None => self.report("downloading", &format!("Scarico {label}…"), &detail, percent),
+                }
                 last = now;
             }
         }

@@ -78,6 +78,10 @@ impl Prepare for Fake {
         self.reports.borrow_mut().push((phase.into(), message.into(), detail.into(), percent));
     }
 
+    fn report_download(&self, _model: &str, label: &str, done: f64, total: f64, percent: Val) {
+        self.report("downloading", &format!("Scarico {label}…"), &download_detail(label, done, total), percent);
+    }
+
     fn installed(&self) -> PyResult<Models> {
         if let Some(m) = &self.installed_fixed {
             return Ok(m.clone());
@@ -668,4 +672,14 @@ fn test_download_progress_is_for_the_whole_model_in_mb() {
     let (done, total) = model_progress(&mut layers, Some("sha256:b"), 600.0 * mb, 1200.0 * mb);
     assert_eq!((done, total), (5600.0 * mb, 6200.0 * mb));
     assert_eq!(download_detail("Immagini", done, total), "Immagini: 5600 / 6200 MB");
+}
+
+#[test]
+fn test_download_line_carries_model_and_bytes_for_speed_and_time_left() {
+    // The setup window derives speed and time left from done_bytes between two lines.
+    let line = download_line(LIGHT, "Arc Light", 3_200_000_000.0, 6_550_000_000.0, Val::Float(48.9));
+    assert_eq!(
+        line,
+        r#"EARENDEL_MODEL {"phase": "downloading", "message": "Scarico Arc Light…", "detail": "Arc Light: 3200 / 6550 MB", "percent": 48.9, "model": "qwen3.5:9b", "label": "Arc Light", "done_bytes": 3200000000, "total_bytes": 6550000000}"#
+    );
 }
