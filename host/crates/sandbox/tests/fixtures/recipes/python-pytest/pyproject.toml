@@ -1,0 +1,10 @@
+[project]
+name = "tally"
+version = "0.1.0"
+dependencies = ["requests>=2", "PyYAML"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+tally = "tally.cli:main"

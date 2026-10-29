@@ -4,7 +4,7 @@
 //! Every child goes through [`Sandbox::execute`] (`ffi::spawn`). Python's coroutines become
 //! blocking calls: where Python awaited `_probe`/`_execute`, these block the calling thread.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -570,11 +570,23 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
     /// workspace (the chat sandbox runs in build/); argument paths are relative to it and still
     /// may not leave the workspace. `file_limit` `None` is a non-integer argument.
     pub fn run_command(&mut self, argv: &Argv, cancel: Option<&Event>, timeout: f64, cwd: &str, file_limit: Option<i128>, stdin: &Input) -> Result<Report> {
-        self.run_command_as(argv, cancel, timeout, cwd, file_limit, stdin, false)
+        self.run_command_as(argv, cancel, timeout, cwd, file_limit, stdin, false, &BTreeMap::new())
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_command_as(&mut self, argv: &Argv, cancel: Option<&Event>, timeout: f64, cwd: &str, file_limit: Option<i128>, stdin: &Input, shell: bool) -> Result<Report> {
+    /// `extra`: programs added to the shell's PATH (name -> path) with exec and reads of their
+    /// install folders (`recipe::exec_roots`); only the host's recipe runs pass any.
+    pub(crate) fn run_command_as(
+        &mut self,
+        argv: &Argv,
+        cancel: Option<&Event>,
+        timeout: f64,
+        cwd: &str,
+        file_limit: Option<i128>,
+        stdin: &Input,
+        shell: bool,
+        extra: &BTreeMap<String, String>,
+    ) -> Result<Report> {
         let base = Report::base(true);
         if !valid_timeout(timeout) {
             return Ok(base.with_reason("invalid_timeout"));
@@ -623,7 +635,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
         let shell_bin = shell.then(|| PathBuf::from(self.path_of(&format!(".earendel/bin-{}", uuid4_hex()))));
         let mut ports: Option<TestPorts> = None;
         let rustc = matches!(argv, Argv::Strings(a) if a.first().is_some_and(|n| COMMAND_TOOLS.iter().any(|(name, kind)| name == n && *kind == "rustc")));
-        let result = self.command_steps(&command, cancel, timeout, cwd, file_limit, stdin, &private_name, &private, shell_bin.as_deref(), rustc, &mut ports);
+        let result = self.command_steps(&command, cancel, timeout, cwd, file_limit, stdin, &private_name, &private, shell_bin.as_deref(), rustc, &mut ports, extra);
         if let Some(ports) = ports.as_mut() {
             ports.close();
         }
@@ -654,6 +666,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
         shell_bin: Option<&Path>,
         rustc: bool,
         ports: &mut Option<TestPorts>,
+        extra: &BTreeMap<String, String>,
     ) -> Result<Report> {
         let base = Report::base(true);
         self.root.mkdir(&format!(".earendel-tmp/{private_name}"))?;
@@ -669,7 +682,8 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
         *ports = Some(lease);
         let (sweep, policy) = match shell_bin {
             Some(shell_bin) => {
-                let programs = self.shell_programs();
+                let mut programs = self.shell_programs();
+                programs.extend(extra.iter().map(|(name, path)| (name.clone(), path.clone())));
                 {
                     use std::os::unix::fs::DirBuilderExt;
                     std::fs::DirBuilder::new().mode(0o700).create(shell_bin)?;
@@ -680,7 +694,10 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                 let real: BTreeSet<String> = programs.values().map(|path| py_realpath(path)).collect();
                 let host = self.sandbox().host;
                 let listed: Vec<&String> = real.iter().collect();
-                let policy = policy::shell_policy(&host, &crate::policy::PyPath::new(&step.to_string_lossy()).as_string(), &listed, &test_ports)?;
+                let mut policy = policy::shell_policy(&host, &crate::policy::PyPath::new(&step.to_string_lossy()).as_string(), &listed, &test_ports)?;
+                for root in crate::recipe::exec_roots(extra.values()) {
+                    policy.push_str(&format!("\n(allow process-exec (subpath {0}))\n(allow file-read* (subpath {0}))", policy::quote(&root)));
+                }
                 (Sweep::Programs(real), policy)
             }
             None => {
@@ -716,7 +733,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
         };
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
         argv.push(script.to_owned());
-        let result = self.run_command_as(&Argv::Strings(argv), cancel, timeout, "", Some(MAX_ARCHIVE_BYTES as i128), stdin, true)?;
+        let result = self.run_command_as(&Argv::Strings(argv), cancel, timeout, "", Some(MAX_ARCHIVE_BYTES as i128), stdin, true, &BTreeMap::new())?;
         // The shell's own report of a program it could not find (127) or was not allowed to start (126).
         let refused = !pycompat::pyre!(r"^zsh:\d+: (?:command not found|operation not permitted): (.+)$", pycompat::re::M)
             .finditer(&result.stderr)

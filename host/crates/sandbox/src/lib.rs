@@ -35,6 +35,7 @@ pub mod paths;
 pub mod policy;
 pub mod ports;
 pub mod probe;
+pub mod recipe;
 pub mod runs;
 pub mod sessions;
 pub mod staging;
