@@ -43,6 +43,7 @@ pub mod testing;
 pub mod turns;
 pub mod view;
 pub mod web;
+pub mod workspace;
 
 #[cfg(test)]
 mod tests;

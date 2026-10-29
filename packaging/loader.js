@@ -346,3 +346,179 @@
   if (document.readyState !== "loading") ensure();
   else document.addEventListener("DOMContentLoaded", ensure);
 })();
+
+// Status stack above the composer (design docs/design/journal-and-workspace-ui.md §3.3): only while
+// this chat's turn runs, docked in the page flow (never floating), with the goal, the requirements
+// ticked by the host's checks, and the current step. The host computes it all
+// (/earendel/sessions/<chat>/stack); this only draws. A thin ridge folds it; the choice is per chat.
+// Also: a long reasoning or step block scrolls inside itself (S4 defect 4).
+(function () {
+  var FOLD = "earendel-stack-folded:";
+  var box = null;
+  var shown = "";
+  var pending = false;
+
+  function chatId() {
+    var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
+    return match ? match[1] : "";
+  }
+  function stored(key) {
+    try { return localStorage.getItem(key); } catch (error) { return null; }
+  }
+  function folded(id) { return stored(FOLD + id) === "1"; }
+  function advanced() { return stored("earendel-view-mode") === "advanced"; }
+
+  function style() {
+    if (!document.head && !document.documentElement) return;
+    if (document.getElementById("earendel-stack-style")) return;
+    var css = document.createElement("style");
+    css.id = "earendel-stack-style";
+    css.textContent = [
+      "[id^='message-'] button[aria-expanded='true'] + div{max-height:min(45vh,32rem);overflow-y:auto;overscroll-behavior:contain}",
+      "#earendel-stack{--fg:#1d1d1f;--muted:rgba(60,60,67,.62);--line:rgba(0,0,0,.09);--surface:rgba(246,246,248,.92);--ok:#248a3d;--bad:#d70015;--accent:#0a7aff;",
+      "margin:0 6px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--fg);font:13px/1.4 system-ui,sans-serif;overflow:hidden}",
+      "html.dark #earendel-stack{--fg:#f2f2f7;--muted:rgba(235,235,245,.6);--line:rgba(255,255,255,.1);--surface:rgba(28,28,30,.92);--ok:#30d158;--bad:#ff453a;--accent:#0a84ff}",
+      "#earendel-stack .ridge{display:block;width:100%;height:12px;border:0;padding:0;background:transparent;cursor:pointer}",
+      "#earendel-stack .ridge::after{content:'';display:block;width:36px;height:3px;margin:4px auto 0;border-radius:2px;background:var(--line)}",
+      "#earendel-stack .section{padding:2px 14px 8px}",
+      "#earendel-stack .label{font:600 10px/1.6 system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}",
+      "#earendel-stack .goal{font-weight:500}",
+      "#earendel-stack ul{list-style:none;margin:2px 0 0;padding:0;max-height:24vh;overflow-y:auto}",
+      "#earendel-stack li{display:flex;gap:8px;align-items:flex-start;padding:2px 0}",
+      "#earendel-stack li svg{flex:none;margin-top:3px}",
+      "#earendel-stack .now{display:flex;gap:8px;align-items:baseline}",
+      "#earendel-stack .detail{color:var(--muted);font-size:12px}",
+    ].join("\n");
+    var parent = document.head || document.documentElement;
+    if (parent) parent.appendChild(css);
+  }
+
+  // Marks drawn as shapes, not characters: pending ring, ok tick, failed cross, plain bullet.
+  function mark(state) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("width", "12");
+    svg.setAttribute("height", "12");
+    svg.setAttribute("viewBox", "0 0 12 12");
+    svg.setAttribute("aria-hidden", "true");
+    function add(tag, attributes) {
+      var shape = document.createElementNS(ns, tag);
+      Object.keys(attributes).forEach(function (key) { shape.setAttribute(key, attributes[key]); });
+      svg.appendChild(shape);
+    }
+    if (state === "ok") {
+      add("circle", { cx: 6, cy: 6, r: 6, fill: "var(--ok)" });
+      add("path", { d: "M3.2 6.2l1.9 1.9 3.7-4", stroke: "#fff", "stroke-width": 1.6, fill: "none", "stroke-linecap": "round" });
+    } else if (state === "failed") {
+      add("circle", { cx: 6, cy: 6, r: 6, fill: "var(--bad)" });
+      add("path", { d: "M4 4l4 4M8 4l-4 4", stroke: "#fff", "stroke-width": 1.6, "stroke-linecap": "round" });
+    } else if (state === "none") {
+      add("circle", { cx: 6, cy: 6, r: 2, fill: "var(--muted)" });
+    } else {
+      add("circle", { cx: 6, cy: 6, r: 5, stroke: "var(--muted)", "stroke-width": 1.4, fill: "none" });
+    }
+    return svg;
+  }
+
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  var WORDS = { ok: "verificato", failed: "non verificato", pending: "da verificare", none: "" };
+
+  function build(id, data) {
+    var root = element("div");
+    root.id = "earendel-stack";
+    root.setAttribute("role", "status");
+    root.setAttribute("aria-label", "Lavoro in corso");
+    var ridge = element("button", "ridge");
+    ridge.type = "button";
+    ridge.title = folded(id) ? "Mostra il lavoro in corso" : "Riduci";
+    ridge.setAttribute("aria-label", ridge.title);
+    ridge.addEventListener("click", function (event) {
+      event.preventDefault();
+      try { localStorage.setItem(FOLD + id, folded(id) ? "0" : "1"); } catch (error) { /* stays */ }
+      shown = "";
+      tick();
+    });
+    root.appendChild(ridge);
+    var now = element("div", "section now");
+    now.appendChild(element("span", "label", "ADESSO"));
+    now.appendChild(element("span", "", data.step || "Arc sta lavorando"));
+    if (folded(id)) {
+      root.appendChild(now);
+      return root;
+    }
+    if (data.goal) {
+      var goal = element("div", "section");
+      goal.appendChild(element("div", "label", "OBIETTIVO"));
+      goal.appendChild(element("div", "goal", data.goal));
+      root.appendChild(goal);
+    }
+    var requirements = data.requirements || [];
+    if (requirements.length) {
+      var section = element("div", "section");
+      section.appendChild(element("div", "label", "REQUISITI"));
+      var list = element("ul");
+      requirements.forEach(function (row) {
+        var item = element("li");
+        item.appendChild(mark(row.state));
+        var text = element("span", "", row.text || "");
+        if (WORDS[row.state]) item.title = WORDS[row.state];
+        item.setAttribute("aria-label", (row.text || "") + (WORDS[row.state] ? ", " + WORDS[row.state] : ""));
+        item.appendChild(text);
+        list.appendChild(item);
+      });
+      section.appendChild(list);
+      root.appendChild(section);
+    }
+    root.appendChild(now);
+    if (advanced()) {
+      var parts = [];
+      if (data.detail) parts.push(data.detail);
+      if (data.checks) parts.push("Verifiche: " + data.checks.passed + " riuscite, " + data.checks.failed + " fallite");
+      if (parts.length) root.appendChild(element("div", "section detail", parts.join(" · ")));
+    }
+    return root;
+  }
+
+  function remove() {
+    if (box) box.remove();
+    box = null;
+    shown = "";
+  }
+
+  function render(id, data) {
+    var composer = document.getElementById("message-input-container");
+    if (!composer || !composer.parentElement || !data || !data.active) return remove();
+    var key = JSON.stringify([id, data, folded(id), advanced()]);
+    if (key !== shown || !box || !box.isConnected) {
+      var next = build(id, data);
+      if (box && box.parentElement) box.replaceWith(next);
+      box = next;
+      shown = key;
+    }
+    if (box.nextElementSibling !== composer) composer.parentElement.insertBefore(box, composer);
+  }
+
+  function tick() {
+    style();
+    var id = chatId();
+    if (!id) return remove();
+    if (pending) return;
+    pending = true;
+    var token = stored("token") || "";
+    fetch("/earendel/sessions/" + id + "/stack", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (data) { if (chatId() === id) render(id, data); })
+      .catch(function () { remove(); })
+      .then(function () { pending = false; });
+  }
+
+  setInterval(tick, 1000);
+  if (document.readyState !== "loading") tick();
+  else document.addEventListener("DOMContentLoaded", tick);
+})();

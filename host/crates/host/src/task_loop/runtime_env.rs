@@ -1484,6 +1484,13 @@ impl DeveloperRuntime for NativeRuntime {
         let cleaned = crate::runtime_diagnostics::clean_job_progress(&crate::resident_model::io::value_to_val(&snapshot));
         Some(crate::resident_model::io::val_to_value(&cleaned))
     }
+
+    fn job_view(&self, turn: &TurnRef) -> Option<Value> {
+        let env = self.env.get()?;
+        let job = env.job_of(turn)?;
+        let st = job.job.st();
+        Some(json!({"brief": st.tl.brief, "plan": st.tl.plan, "acceptance_contract": st.tl.acceptance_contract, "checker_verdict": st.tl.checker_verdict}))
+    }
 }
 
 /// `Trace` and `Turn` re-exported for the tests of this module.

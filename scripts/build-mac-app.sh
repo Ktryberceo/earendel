@@ -120,6 +120,8 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/SetupView.swift \
   packaging/VerificationWindow.swift \
   packaging/DeveloperWindow.swift \
+  packaging/Workspace.swift \
+  packaging/WorkspaceViews.swift \
   packaging/EarendelWindow.swift \
   -framework Cocoa -framework WebKit -framework UserNotifications
 

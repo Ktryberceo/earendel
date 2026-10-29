@@ -96,6 +96,22 @@
   file by file with its differences, and bring the project back to before it. It refuses, touching
   nothing, when one of those files was changed afterwards outside Arc. Endpoints only: the window
   that shows them comes next. `earendel-host journal inspect <file>` reads a journal.
+### A workspace around the chat: conversations, status bar, work in progress
+
+- A sidebar lists your conversations with a dot computed by Earendel: working, waiting for your
+  answer, not successful, something new to read, delivered. Pinned ones first (⇧-click to pin),
+  then by day; "Cerca…" filters titles and project names. Open WebUI's own sidebar is hidden
+  (Vista > Usa la barra laterale di Open WebUI brings it back).
+- A status bar says "Arc pronto · Heavy" when a model is in memory, "Arc · modello non caricato" or
+  "Motore non raggiungibile" otherwise, and shows loading or download text only while it happens.
+  It replaces the Heavy mark beside the model selector (S4 defect 3).
+- While Arc works, a stack right above the composer shows the goal, the checks it will use to judge
+  the result with their outcome, and the current step; a ridge folds it, per chat. It disappears
+  when the work ends. Long reasoning and step blocks now scroll inside themselves (S4 defect 4).
+- Vista > Semplice / Avanzata changes what you see, not what Arc can do. Avanzata adds the project
+  under each conversation, the check counts and a timer, and a right column (File, Revisione,
+  Terminale) closed until you open it; its contents arrive with the action journal. Vista > Aspetto:
+  Sistema, Chiaro, Scuro.
 
 ### Fixes found while merging 0.3.1
 

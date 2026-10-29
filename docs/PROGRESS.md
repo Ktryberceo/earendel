@@ -49,6 +49,12 @@ cambiato, risultato misurato, prossimo passo.
 - Test: SIGKILL tra intento ed esito (intento aperto, giornale leggibile), sonda 200 intenti con SIGKILL, ripristino dopo uno e due lavori, rifiuto per modifica esterna, isolamento tra account.
 - Misura: append con fsync 6,2 ms di mediana, ma con load ≈ 330 (altre sessioni): da rimisurare a Mac scarico.
 - Prossimo: prova L3 nell'app con una richiesta CSV reale quando la GPU è libera; poi la finestra Revisione (U3).
+## 2026-10-29 — U1/U2/U5: area di lavoro attorno alla chat (Claude, sessione laterale)
+
+- Ramo `ai/workspace-ui`. Host: `/earendel/status`, `/earendel/sessions` (stati calcolati dall'host: lavora, aspetta te, non riuscito, da leggere, consegnato), `.../seen`, `.../stack`.
+- App: barra laterale delle conversazioni con pallini, barra di stato «Arc pronto · Heavy» (sostituisce il segno Heavy, difetto S4 n. 3), riquadro sopra il campo di scrittura solo mentre Arc lavora (obiettivo, requisiti con spunta dal verificatore, passo attuale), «Pensiero» scorrevole (difetto 4), modalità Semplice/Avanzata, colonna destra segnaposto, Aspetto chiaro/scuro.
+- Test: 11 Rust, 2 Node, controllo Swift; check.sh verde (1465 Python, 622 Rust, differenziali).
+- Prossimo: build con `EARENDEL_DIST_DIR` nuovo, una richiesta breve e una di progetto nell'app vera, screenshot chiaro/scuro (attende il via: GPU occupata). Poi collegare File/Revisione/Terminale al giornale (interfaccia in docs/architecture.md).
 
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
