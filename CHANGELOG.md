@@ -13,8 +13,9 @@
   images are described, never dumped. Local and private addresses are never read.
 - Searches and pages are kept in a local cache: repeating one is instant, and without a network the
   cached answer is given with its date. Without a network and without a cache, the answer says so.
-- The chat can use the same search at `/earendel/web/search` (SearXNG-compatible), so the SearXNG
-  container is no longer needed.
+- The chat can use the same search: `POST /earendel/web/search` speaks Open WebUI's "external" engine
+  contract, with a key the host makes and keeps on this Mac, so the SearXNG container is no longer
+  needed. Without a network the chat gets no results instead of an error, and the host's log says why.
 
 ### Fixes found while merging 0.3.1
 

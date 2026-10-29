@@ -319,12 +319,20 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             host: header(&headers, "host").to_string(),
             origin: header(&headers, "origin").to_string(),
             fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
         };
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
         let (method, route) = (method.to_string(), route.to_string());
-        let (code, body) = tokio::task::spawn_blocking(move || crate::web_search::answer(crate::web_search::shared(), &method, &route, &query, &caller))
-            .await
-            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
-        writer.write(&reply_json(code, &body)).await?;
+        let answer = tokio::task::spawn_blocking(move || {
+            crate::web_search::answer(crate::web_search::shared(), &method, &route, &query, &body, &caller, crate::web_search::local_key())
+        })
+        .await
+        .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        if let Some(line) = answer.log {
+            // The host's log (stderr), not the diagnostics store, which keeps no free text.
+            eprintln!("[earendel-host] {line}");
+        }
+        writer.write(&reply_json(answer.code, &answer.body)).await?;
         return Ok(());
     }
     if method == "GET" && route == "/earendel/models/heavy" {

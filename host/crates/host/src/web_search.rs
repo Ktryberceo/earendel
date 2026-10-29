@@ -5,6 +5,11 @@
 //!   `url`, `title`, `content`), so a chat that speaks to SearXNG (Open WebUI's `searxng` engine)
 //!   can use it unchanged; `earendel` adds which provider answered, the cache state, every
 //!   attempt and the message to show when there is no network.
+//! - `POST /earendel/web/search` is Open WebUI's "external" web search engine contract
+//!   (`retrieval/web/external.py`): body `{"query": str, "count": int}`, header
+//!   `Authorization: Bearer <key>`, answer a JSON list of `{"link", "title", "snippet"}`. The key is
+//!   [`local_key`], made by the host; when no provider answers the list is empty (Open WebUI treats
+//!   any error as no results) and the reason goes to the host's log.
 //! - `GET /earendel/web/page?url=…[&from=N][&chars=N]` returns the page's readable text with its
 //!   source URL.
 //!
@@ -24,6 +29,52 @@ pub const PAGE_PATH: &str = "/earendel/web/page";
 pub fn shared() -> Option<&'static Web> {
     static WEB: OnceLock<Option<Web>> = OnceLock::new();
     WEB.get_or_init(|| (std::env::var("EARENDEL_WEB").as_deref() != Ok("off")).then(|| Web::new(Config::load()))).as_ref()
+}
+
+/// The key Open WebUI sends to `POST /earendel/web/search`: `EARENDEL_WEB_SEARCH_KEY` when set,
+/// else the one in `~/Library/Application Support/Earendel/web-search-key` (or
+/// `EARENDEL_WEB_KEY_FILE`), made at first use from 32 random bytes, mode 0600. The chat server
+/// passes it to its child as `EXTERNAL_WEB_SEARCH_API_KEY`.
+pub fn local_key() -> Option<&'static str> {
+    static KEY: OnceLock<Option<String>> = OnceLock::new();
+    KEY.get_or_init(|| {
+        if let Some(k) = std::env::var("EARENDEL_WEB_SEARCH_KEY").ok().map(|k| k.trim().to_string()).filter(|k| k.len() >= 16) {
+            return Some(k);
+        }
+        let path = std::env::var("EARENDEL_WEB_KEY_FILE").map(std::path::PathBuf::from).unwrap_or_else(|_| {
+            std::path::PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel/web-search-key")
+        });
+        key_in(&path)
+    })
+    .as_deref()
+}
+
+/// Reads the key in `path`, or writes a new one there (created 0600, never replaced).
+pub fn key_in(path: &std::path::Path) -> Option<String> {
+    use std::io::{Read, Write};
+    if let Ok(text) = std::fs::read_to_string(path) {
+        let key = text.trim().to_string();
+        if key.len() >= 32 && key.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(key);
+        }
+    }
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut bytes).ok()?;
+    let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let mut file = std::os::unix::fs::OpenOptionsExt::mode(std::fs::OpenOptions::new().write(true).create_new(true), 0o600).open(path).ok()?;
+    file.write_all(key.as_bytes()).ok()?;
+    Some(key)
+}
+
+/// Equal in constant time (the comparison does not reveal where a guess differs).
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Open WebUI's external engine answer.
+pub fn external_json(out: &SearchOutcome) -> Value {
+    Value::Array(out.results.iter().map(|h| json!({"link": h.url, "title": h.title, "snippet": h.snippet})).collect())
 }
 
 /// The search in SearXNG's shape, plus Earendel's own fields.
@@ -56,6 +107,15 @@ pub struct Caller {
     pub host: String,
     pub origin: String,
     pub fetch_site: String,
+    pub authorization: String,
+}
+
+/// What the task module writes back, and a line for its log when there is something to say.
+#[derive(Debug)]
+pub struct Answer {
+    pub code: i64,
+    pub body: String,
+    pub log: Option<String>,
 }
 
 fn local_host(host: &str) -> bool {
@@ -63,14 +123,42 @@ fn local_host(host: &str) -> bool {
     ["127.0.0.1", "localhost", "[::1]", "host.docker.internal"].contains(&name.to_ascii_lowercase().as_str())
 }
 
-/// (status, JSON body) for one request under `/earendel/web/`. Blocking: run it off the loop.
-pub fn answer(web: Option<&Web>, method: &str, route: &str, query: &str, caller: &Caller) -> (i64, String) {
-    let reply = |code: i64, v: Value| (code, v.to_string());
+/// One request under `/earendel/web/`. Blocking: run it off the loop.
+pub fn answer(web: Option<&Web>, method: &str, route: &str, query: &str, body: &[u8], caller: &Caller, key: Option<&str>) -> Answer {
+    let reply = |code: i64, v: Value| Answer { code, body: v.to_string(), log: None };
     if !local_host(&caller.host) {
         return reply(403, json!({"reason": "host"}));
     }
     if !caller.origin.is_empty() || !(caller.fetch_site.is_empty() || caller.fetch_site == "none") {
         return reply(403, json!({"reason": "browser_origin"}));
+    }
+    if method == "POST" && route == SEARCH_PATH {
+        let given = caller.authorization.strip_prefix("Bearer ").unwrap_or("").trim();
+        if !key.is_some_and(|k| same(k, given)) {
+            return reply(401, json!({"detail": "unauthorized"}));
+        }
+        let Ok(request) = serde_json::from_slice::<Value>(body) else { return reply(400, json!({"detail": "invalid JSON"})) };
+        let q = request.get("query").and_then(Value::as_str).unwrap_or("").to_string();
+        let count = request.get("count").and_then(Value::as_u64).unwrap_or(5) as usize;
+        let Some(web) = web else {
+            return Answer { code: 200, body: "[]".into(), log: Some("web search: off (EARENDEL_WEB=off), empty list to the chat".into()) };
+        };
+        if q.trim().is_empty() {
+            return Answer { code: 200, body: "[]".into(), log: Some("web search: empty query from the chat".into()) };
+        }
+        let out = web.search(&q, count);
+        let tried: Vec<String> = out.attempts.iter().map(|a| format!("{}={} {}ms", a.provider, a.outcome, a.ms)).collect();
+        let log = Some(format!(
+            "web search (chat): status={:?} provider={} results={} cached={} stale={} [{}]{}",
+            out.status,
+            out.provider.as_deref().unwrap_or("-"),
+            out.results.len(),
+            out.cached,
+            out.stale,
+            tried.join(", "),
+            if out.results.is_empty() { format!(" - {}", out.message) } else { String::new() },
+        ));
+        return Answer { code: 200, body: external_json(&out).to_string(), log };
     }
     if method != "GET" {
         return reply(405, json!({"reason": "method"}));
@@ -130,6 +218,97 @@ mod tests {
         assert_eq!(v["earendel"]["status"], "ok");
     }
 
+    fn get(web: Option<&Web>, route: &str, query: &str, caller: &Caller) -> i64 {
+        answer(web, "GET", route, query, b"", caller, None).code
+    }
+
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+    fn post(web: Option<&Web>, body: &str, bearer: &str) -> Answer {
+        let caller = Caller { authorization: format!("Bearer {bearer}"), ..local() };
+        answer(web, "POST", SEARCH_PATH, "", body.as_bytes(), &caller, Some(KEY))
+    }
+
+    /// One local HTTP server answering every request with `body` as HTML, after reading it whole.
+    fn html_server(body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut seen = Vec::new();
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = stream.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    seen.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&seen).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                            .unwrap_or(0);
+                        if seen.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body.as_bytes());
+            }
+        });
+        base
+    }
+
+    #[test]
+    fn open_webui_external_engine_gets_links_titles_and_snippets() {
+        let base = html_server(r#"<div class="result"><a class="result__a" href="https://docs.rs/serde_json/">serde_json - Rust</a><a class="result__snippet">A JSON serialization file format.</a></div>"#);
+        let mut cfg = Config::new(vec![Provider::new(Kind::DuckDuckGo).at(&base)]);
+        cfg.allow_private = true;
+        let web = Web::new(cfg);
+        let a = post(Some(&web), r#"{"query": "serde_json", "count": 3}"#, KEY);
+        assert_eq!(a.code, 200);
+        let v: Value = serde_json::from_str(&a.body).unwrap();
+        assert_eq!(v, json!([{"link": "https://docs.rs/serde_json/", "title": "serde_json - Rust", "snippet": "A JSON serialization file format."}]));
+        assert!(a.log.unwrap().contains("provider=duckduckgo"));
+    }
+
+    #[test]
+    fn open_webui_gets_an_empty_list_and_the_log_the_reason_when_nothing_answers() {
+        let web = Web::new(Config::new(vec![Provider::new(Kind::DuckDuckGo).at("http://127.0.0.1:9")]));
+        let a = post(Some(&web), r#"{"query": "rust release", "count": 5}"#, KEY);
+        assert_eq!((a.code, a.body.as_str()), (200, "[]"));
+        let log = a.log.unwrap();
+        assert!(log.contains("Offline") && log.contains("No internet connection"), "{log}");
+        assert_eq!(post(None, r#"{"query": "x", "count": 5}"#, KEY).body, "[]");
+    }
+
+    #[test]
+    fn only_the_holder_of_the_local_key_may_post() {
+        let web = Web::new(Config::new(vec![Provider::new(Kind::DuckDuckGo).at("http://127.0.0.1:9")]));
+        assert_eq!(post(Some(&web), r#"{"query": "x"}"#, "wrong").code, 401);
+        assert_eq!(post(Some(&web), r#"{"query": "x"}"#, "").code, 401);
+        let no_key = answer(Some(&web), "POST", SEARCH_PATH, "", br#"{"query": "x"}"#, &Caller { authorization: format!("Bearer {KEY}"), ..local() }, None);
+        assert_eq!(no_key.code, 401);
+        assert_eq!(post(Some(&web), "not json", KEY).code, 400);
+    }
+
+    #[test]
+    fn the_key_is_made_once_private_and_kept() {
+        let dir = std::env::temp_dir().join(format!("earendel-web-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("web-search-key");
+        let first = key_in(&path).unwrap();
+        assert_eq!(first.len(), 64);
+        assert_eq!(key_in(&path).unwrap(), first);
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn local() -> Caller {
         Caller { host: "127.0.0.1:47321".into(), ..Caller::default() }
     }
@@ -139,16 +318,16 @@ mod tests {
         // A provider at a closed address: had the request gone out, the answer would be offline.
         let web = Web::new(Config::new(vec![Provider::new(Kind::DuckDuckGo).at("http://127.0.0.1:9")]));
         let page = Caller { origin: "https://evil.example".into(), ..local() };
-        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=x", &page).0, 403);
+        assert_eq!(get(Some(&web), SEARCH_PATH, "q=x", &page), 403);
         let img = Caller { fetch_site: "cross-site".into(), ..local() };
-        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=x", &img).0, 403);
+        assert_eq!(get(Some(&web), SEARCH_PATH, "q=x", &img), 403);
         let rebound = Caller { host: "attacker.example:47321".into(), ..Caller::default() };
-        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=x", &rebound).0, 403);
-        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=x", &Caller::default()).0, 403);
-        assert_eq!(answer(Some(&web), "POST", SEARCH_PATH, "q=x", &local()).0, 405);
-        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=+", &local()).0, 400);
-        assert_eq!(answer(None, "GET", SEARCH_PATH, "q=x", &local()).0, 503);
-        assert_eq!(answer(Some(&web), "GET", PAGE_PATH, "url=http%3A%2F%2F127.0.0.1%3A47321%2F", &local()).0, 400);
+        assert_eq!(get(Some(&web), SEARCH_PATH, "q=x", &rebound), 403);
+        assert_eq!(get(Some(&web), SEARCH_PATH, "q=x", &Caller::default()), 403);
+        assert_eq!(answer(Some(&web), "PUT", PAGE_PATH, "", b"", &local(), None).code, 405);
+        assert_eq!(get(Some(&web), SEARCH_PATH, "q=+", &local()), 400);
+        assert_eq!(get(None, SEARCH_PATH, "q=x", &local()), 503);
+        assert_eq!(get(Some(&web), PAGE_PATH, "url=http%3A%2F%2F127.0.0.1%3A47321%2F", &local()), 400);
     }
 
     #[test]
@@ -164,7 +343,7 @@ mod tests {
     #[test]
     fn without_network_the_search_answers_200_with_the_message() {
         let web = Web::new(Config::new(vec![Provider::new(Kind::DuckDuckGo).at("http://127.0.0.1:9")]));
-        let (code, body) = answer(Some(&web), "GET", SEARCH_PATH, "q=rust+release", &local());
+        let Answer { code, body, .. } = answer(Some(&web), "GET", SEARCH_PATH, "q=rust+release", b"", &local(), None);
         assert_eq!(code, 200);
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["earendel"]["status"], "offline");

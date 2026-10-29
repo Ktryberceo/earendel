@@ -24,9 +24,21 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
 **Web search** (Rust host, `host/crates/web`, 2026-10-29): `earendel-web` asks DuckDuckGo (html,
 then lite) without a key, SearXNG when configured, Brave/Tavily only with the person's key, falling
 back on any failure; reads pages as bounded text with their source; caches both in
-`web-cache.sqlite3` under the support folder. The task module serves it at `/earendel/web/search`
-(SearXNG's JSON shape) and `/earendel/web/page`; the app's developer jobs get `web_search` and
-`read_web_page`. Details: `docs/research/web-search/`.
+`web-cache.sqlite3` under the support folder. The app's developer jobs get `web_search` and
+`read_web_page`. Details: `docs/research/web-search/`. Endpoints of the task module (`host/src/web_search.rs`):
+
+| Endpoint | For | Contract |
+|---|---|---|
+| `POST /earendel/web/search` | Open WebUI's chat (`WEB_SEARCH_ENGINE=external`, `EXTERNAL_WEB_SEARCH_URL=http://127.0.0.1:47321/earendel/web/search`) | Open WebUI's "external" engine (`retrieval/web/external.py`): body `{"query": str, "count": int}`, `Authorization: Bearer <key>`; answers a JSON list of `{"link", "title", "snippet"}`. When no provider answers (no network, every provider failed) the list is empty, as Open WebUI treats errors as no results; the reason goes to the host's stderr log as `[earendel-host] web search (chat): status=… [provider=outcome ms, …]`, never the query text. Wrong or missing key: 401. |
+| `GET /earendel/web/search?q=…&limit=N` | other local programs | SearXNG's JSON shape plus an `earendel` object (provider, cache state, attempts, message) |
+| `GET /earendel/web/page?url=…&from=N&chars=N` | other local programs | readable text with the source URL, bounded |
+
+The key is made by the host: `web_search::local_key()` returns `EARENDEL_WEB_SEARCH_KEY` when set,
+else reads `~/Library/Application Support/Earendel/web-search-key` (64 hex characters, mode 0600),
+creating it at first use. The chat server, in the same process, passes it to Open WebUI as
+`EXTERNAL_WEB_SEARCH_API_KEY`. All three endpoints also require a `Host` header naming this Mac
+(127.0.0.1, localhost, [::1], host.docker.internal) and refuse requests with a browser `Origin` or a
+`Sec-Fetch-Site` other than `none`. `EARENDEL_WEB=off` turns the web off (the POST then answers `[]`).
 
 ## The developer job (request → verified program)
 
