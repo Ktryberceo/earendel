@@ -105,6 +105,16 @@ fn calc_intent() -> &'static Re {
     pyre!(r"(?i)\b(?:calcola|calculate|compute|quanto\s+fa|quanto\s+vale)\b")
 }
 
+/// Asking for a calculation in more words ("…e fammi vedere i passaggi") still names one
+/// expression; a date is not one (2026-12-25 would compute 1989).
+fn calc_words() -> &'static Re {
+    pyre!(r"(?i)\b(?:calcol\w*|calculat\w*|comput\w*|quanto\s+(?:fa|fanno|vale|viene))\b")
+}
+
+fn date() -> &'static Re {
+    pyre!(r"\d{1,4}([-/.])\d{1,2}\1\d{1,4}")
+}
+
 fn question() -> &'static Re {
     pyre!(r"(?i)\?|\b(?:perch[eé]|come\s+mai|why|how|quale|qual\s+[eè]|what|which)\b")
 }
@@ -114,14 +124,19 @@ pub struct Decision {
     pub kind: &'static str,
     pub verified: String,
     pub expression: String,
+    /// What the chat shows for a verified calculation (its steps); the value otherwise.
+    pub shown: String,
 }
 
 impl Decision {
     pub fn new(kind: &'static str) -> Self {
-        Decision { kind, verified: String::new(), expression: String::new() }
+        Decision { kind, verified: String::new(), expression: String::new(), shown: String::new() }
     }
     pub fn with(kind: &'static str, verified: &str, expression: &str) -> Self {
-        Decision { kind, verified: verified.to_string(), expression: expression.to_string() }
+        Decision { kind, verified: verified.to_string(), expression: expression.to_string(), shown: verified.to_string() }
+    }
+    fn calculation(found: &crate::calculator::CalcResult) -> Self {
+        Decision { kind: CALCULATION, verified: found.text.clone(), expression: found.expression.clone(), shown: found.shown.clone() }
     }
     pub fn think(&self) -> bool {
         think(self.kind)
@@ -162,11 +177,12 @@ pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Dec
         return Decision::with(TOOL, verified, expression);
     }
     if let Some(found) = found {
-        return if found.ok {
-            Decision::with(CALCULATION, &found.text, &found.expression)
-        } else {
-            Decision::with(CALCULATION, "", &found.expression)
-        };
+        return if found.ok { Decision::calculation(&found) } else { Decision::with(CALCULATION, "", &found.expression) };
+    }
+    if let Some(e) = embedded.as_ref() {
+        if e.ok && calc_words().is_search(text) && !date().is_search(text) {
+            return Decision::calculation(e);
+        }
     }
     if calc_intent().is_search(text) {
         return Decision::new(CALCULATION);
@@ -474,6 +490,8 @@ pub fn resolution(turn: &Value, prose: &str, finished: bool, now: f64) -> Value 
     let late = !deadline.is_null() && num(deadline).map(|d| now >= d).unwrap_or(false);
     let verified_value = get(turn, "verified");
     let verified = if truthy(verified_value) { py::py_str(verified_value) } else { String::new() };
+    let shown_value = get(turn, "verified_text");
+    let shown = if truthy(shown_value) { py::py_str(shown_value) } else { verified.clone() };
 
     if kind == Some(DEVELOPER) {
         if late || truthy(get(turn, "error")) {
@@ -490,11 +508,11 @@ pub fn resolution(turn: &Value, prose: &str, finished: bool, now: f64) -> Value 
             return outcome("fallita", UNVERIFIED, false, false, true);
         }
         if answer_matches(prose, &verified) {
-            return outcome("risposta", &verified, true, false, false);
+            return outcome("risposta", &shown, true, false, false);
         }
         // Never cancel the provider during first-chat initialization. Once it
         // finishes (or the deadline expires), publish the authoritative result.
-        return outcome("risposta", &verified, false, false, true);
+        return outcome("risposta", &shown, false, false, true);
     }
     if truthy(get(turn, "file_contract")) {
         if late || truthy(get(turn, "error")) {
@@ -537,6 +555,7 @@ pub fn attach_decision(turn: &mut Value, body: &Value, now: f64, routes: &Routes
     turn["started_at"] = pycompat::json::float(now);
     turn["phase"] = json!(if decision.kind == CALCULATION { "calcolo" } else { "inoltro" });
     turn["verified"] = json!(decision.verified);
+    turn["verified_text"] = json!(decision.shown);
     turn["outcome"] = json!("");
     turn["notice"] = json!("");
     turn["settled"] = json!(false);
@@ -590,4 +609,35 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
         }
         _ => return Err(format!("reasoning.{function} is not ported")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // S4 row 7 (2026-10-29): a calculation asked with words and "show me the steps" was refused
+    // as unverified because the extra words were not wrapper words.
+    #[test]
+    fn worded_calculation_with_other_words_is_verified_with_its_steps() {
+        let routes = Routes::default();
+        let text = "Calcola 12 per 4 meno 30 diviso 5 e spiegami ogni passaggio, grazie";
+        let decided = choose(text, false, false, &routes);
+        assert_eq!((decided.kind, decided.verified.as_str()), (CALCULATION, "42"));
+        let mut turn = json!({});
+        attach_decision(&mut turn, &json!({"messages": [{"role": "user", "content": text}]}), 0.0, &routes);
+        let shown = resolution(&turn, "", true, 1.0)["text"].as_str().unwrap().to_string();
+        for line in ["12 × 4 = 48", "30 ÷ 5 = 6", "48 − 6 = 42"] {
+            assert!(shown.contains(line), "{shown}");
+        }
+        assert!(shown.ends_with("42"));
+        assert_eq!(choose("Quanto fa 6 × 7?", false, false, &routes).shown, "42");
+    }
+
+    #[test]
+    fn words_around_a_number_that_is_not_arithmetic_stay_unverified() {
+        let routes = Routes::default();
+        for text in ["Calcola quanti giorni mancano al 2026-12-25", "Come si calcola l'IVA su 100 euro?", "Calcola 3 per 4 e poi 5 per 6"] {
+            assert_eq!(choose(text, false, false, &routes).verified, "", "{text}");
+        }
+    }
 }

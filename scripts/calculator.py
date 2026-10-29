@@ -81,12 +81,14 @@ WRAPPER = {
 
 
 class Result:
-    def __init__(self, ok, expression, value, text, reason):
+    def __init__(self, ok, expression, value, text, reason, shown=""):
         self.ok = ok
         self.expression = expression
         self.value = value
         self.text = text
         self.reason = reason
+        # What the chat shows: the steps, one operation per line, when there is more than one.
+        self.shown = shown or text
 
     def __repr__(self):
         return f"Result(ok={self.ok}, text={self.text!r}, reason={self.reason})"
@@ -153,6 +155,32 @@ def _power(left, right):
     return value
 
 
+SYMBOLS = {ast.Add: "+", ast.Sub: "−", ast.Mult: "×", ast.Div: "÷", ast.FloorDiv: "//", ast.Mod: "mod", ast.Pow: "^"}
+
+
+def _operand(node):
+    text = format_value(_eval_node(node))
+    return f"({text})" if text.startswith("-") else text
+
+
+def _steps(node, lines):
+    """One line per operation, in the order the result is computed."""
+    if isinstance(node, ast.BinOp):
+        _steps(node.left, lines)
+        _steps(node.right, lines)
+        lines.append(f"{_operand(node.left)} {SYMBOLS[type(node.op)]} {_operand(node.right)} = {format_value(_eval_node(node))}")
+    elif isinstance(node, ast.UnaryOp):
+        _steps(node.operand, lines)
+
+
+def _explain(body, text):
+    lines = []
+    _steps(body, lines)
+    if len(lines) < 2:
+        return text
+    return "Passaggi:\n" + "\n".join(f"- {line}" for line in lines) + f"\n\nRisultato: {text}"
+
+
 def _safe(tree):
     count = 0
     for node in ast.walk(tree):
@@ -190,7 +218,8 @@ def verify(expression):
         return _fail(raw, "overflow")
     if first != second or not first.is_finite():
         return _fail(raw, "overflow")
-    return Result(True, raw, first, format_value(first), "ok")
+    text = format_value(first)
+    return Result(True, raw, first, text, "ok", _explain(tree.body, text))
 
 
 def _prepare(text):
