@@ -37,10 +37,20 @@ fn no_child_inherits_a_descriptor_outside_pass_fds() {
     for directory in [".earendel", ".earendel-tmp", "build"] {
         root.mkdir(directory).unwrap();
     }
-    let python = std::fs::canonicalize("/opt/homebrew/bin/python3").or_else(|_| std::fs::canonicalize("/usr/bin/python3")).unwrap();
-    let tools = Tools { python: python.to_string_lossy().into_owned(), sandbox_exec: Some("/usr/bin/sandbox-exec".into()), ..Tools::default() };
+    let python = std::fs::canonicalize("/opt/homebrew/bin/python3")
+        .or_else(|_| std::fs::canonicalize("/usr/bin/python3"))
+        .unwrap();
+    let tools = Tools {
+        python: python.to_string_lossy().into_owned(),
+        sandbox_exec: Some("/usr/bin/sandbox-exec".into()),
+        ..Tools::default()
+    };
     let sandbox = Arc::new(Sandbox {
-        host: Host { root: root.path().to_string_lossy().into_owned(), tools, lease_ports: vec![] },
+        host: Host {
+            root: root.path().to_string_lossy().into_owned(),
+            tools,
+            lease_ports: vec![],
+        },
         root,
         sdk: None,
         arm64: cfg!(target_arch = "aarch64"),
@@ -73,11 +83,22 @@ fn no_child_inherits_a_descriptor_outside_pass_fds() {
                     let private = sandbox.root.path().join(".earendel-tmp").join(uuid4_hex());
                     std::fs::create_dir(&private).unwrap();
                     let policy = sandbox.policy(&private, &Options::default()).unwrap();
-                    let argv = vec![sandbox.host.tools.python.clone(), "-I".into(), "-S".into(), "-B".into(), "-c".into(), code.into()];
+                    let argv = vec![
+                        sandbox.host.tools.python.clone(),
+                        "-I".into(),
+                        "-S".into(),
+                        "-B".into(),
+                        "-c".into(),
+                        code.into(),
+                    ];
                     let mut request = Request::new(argv, policy, &private, 30.0);
                     request.inherited_fds = vec![passed];
                     let result = sandbox.execute(request).unwrap();
-                    assert!(result.ok, "{result:?} cause {:?}", earendel_sandbox::exec::unavailable_cause());
+                    assert!(
+                        result.ok,
+                        "{result:?} cause {:?}",
+                        earendel_sandbox::exec::unavailable_cause()
+                    );
                     if result.stdout.trim() != expected {
                         leaks.fetch_add(1, Ordering::Relaxed);
                         eprintln!("leak: {} (expected {expected})", result.stdout.trim());
@@ -94,7 +115,11 @@ fn no_child_inherits_a_descriptor_outside_pass_fds() {
     for churner in churners {
         churner.join().unwrap();
     }
-    eprintln!("spawns {runs}, descriptors created concurrently {}, leaks {}", made.load(Ordering::Relaxed), leaks.load(Ordering::Relaxed));
+    eprintln!(
+        "spawns {runs}, descriptors created concurrently {}, leaks {}",
+        made.load(Ordering::Relaxed),
+        leaks.load(Ordering::Relaxed)
+    );
     assert_eq!(runs, SPAWNS);
     assert_eq!(leaks.load(Ordering::Relaxed), 0);
     assert!(made.load(Ordering::Relaxed) > 10_000);

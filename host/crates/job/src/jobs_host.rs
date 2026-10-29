@@ -206,6 +206,14 @@ pub trait Workspace {
     fn export_zip(&self) -> JR<Value>;
     fn read_memory(&self) -> JR<Value>;
     fn write_memory(&self, text: &str) -> JR<()>;
+    /// The imported project's recipe (`.earendel/recipe.json`), None when it has none.
+    fn read_recipe(&self) -> JR<Option<Value>> {
+        Ok(None)
+    }
+    /// `workspace.run_recipe(step, cancel, timeout)`: one recipe step in the sandbox.
+    fn run_recipe<'a>(&'a self, _step: Value, _cancel: Value, _timeout: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async { Ok(serde_json::json!({"ok": false, "reason": "recipe_missing"})) })
+    }
     /// `workspace.data_store().inspect(data_id)`.
     fn data_inspect(&self, data_id: &Value) -> JR<Value>;
     fn discard_migration(&self, stage: &Value) -> JR<()>;

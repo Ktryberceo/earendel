@@ -64,6 +64,14 @@ cambiato, risultato misurato, prossimo passo.
 - Tempi nel sandbox con il bench GPU in corso: Rust 0,1-0,8 s, Python 0,2-0,8 s, C 0,2-1 s, C++ 4-14 s, Swift 1,7-4 s; limite 15 s.
 - Test: fixture con errori noti e file puliti per i cinque compilatori, parser, tool loop; rossi prima, verdi dopo. Nessun modello eseguito.
 - Prossimo: confronto bench con e senza (`EARENDEL_WRITE_DIAGNOSTICS=off`) quando il coordinatore libera la GPU.
+## 2026-10-29 — M1.29: ricette dei progetti importati (Claude, sessione laterale)
+
+- All'importazione l'host Rust ricava senza modello come si compila, si prova e si avvia la copia (Cargo, pyproject/requirements,
+  package.json, Makefile, CMake, SwiftPM, go.mod, `scripts/check.sh`, README/AGENTS/CLAUDE) e scrive `.earendel/recipe.json` e `RECIPE.md`.
+- Uno strumento mancante è nominato («non è installato su questo Mac»), mai sostituito; Progetti → «Ricetta…» la mostra e la modifica.
+- I controlli obbligatori del lavoro sono build e test della ricetta, eseguiti offline nella sandbox su una copia in `build/recipe-src`.
+- Test: 19 di rilevazione su fixture per ecosistema, esecuzioni reali in sandbox (cargo, go, python), job e sessioni; nessuna corsa di modelli.
+- Prossimo: con la GPU libera, due progetti open source reali importati nell'app, una piccola modifica chiesta ad Arc in ciascuno.
 
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 

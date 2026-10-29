@@ -118,6 +118,19 @@
   already on the Mac (Rust, Python, C/C++, Swift) and returns the errors with the write, so a
   type error costs no extra build. Offline, sandboxed, at most 15 seconds; a slower check is
   skipped and named. `EARENDEL_WRITE_DIAGNOSTICS=off` turns it off.
+### Imported projects get a recipe
+
+- When you import a folder in Progetti, Earendel reads its own files (Cargo.toml, pyproject.toml or
+  requirements.txt, package.json, Makefile, CMakeLists.txt, Package.swift, go.mod, `scripts/check.sh`,
+  README, AGENTS.md, CLAUDE.md) and writes how to build, test and run it into the copy:
+  `.earendel/recipe.json` and a readable `.earendel/RECIPE.md`. No model is involved.
+- When a needed tool is not installed, the recipe says so by name; it never swaps in a command that
+  merely runs. Declared Rust and Python dependencies that are not in this Mac's cargo cache or
+  installed Python are named too, since offline build and test cannot succeed without them.
+- Arc's mandatory checks on an imported project are the recipe's build and test commands, run offline
+  in the sandbox on a fresh copy of the sources; Arc can also run them while it works.
+- Progetti → Ricetta… shows the recipe and lets you change the commands.
+- Rust host only: with `EARENDEL_HOST=python` imported projects keep the previous checks.
 
 ### Fixes found while merging 0.3.1
 

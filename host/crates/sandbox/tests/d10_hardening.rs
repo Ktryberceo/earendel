@@ -20,12 +20,16 @@ use socket2::{Domain, Socket, Type};
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 fn resolved(path: &str) -> Option<String> {
-    std::fs::canonicalize(path).ok().map(|p| p.to_string_lossy().into_owned())
+    std::fs::canonicalize(path)
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 fn tools() -> Tools {
     Tools {
-        python: resolved("/opt/homebrew/bin/python3").or_else(|| resolved("/usr/bin/python3")).expect("python3"),
+        python: resolved("/opt/homebrew/bin/python3")
+            .or_else(|| resolved("/usr/bin/python3"))
+            .expect("python3"),
         sandbox_exec: Some(SANDBOX_EXEC.into()),
         ..Tools::default()
     }
@@ -49,8 +53,20 @@ impl Project {
         for directory in [".earendel", ".earendel/history", ".earendel-tmp", "build"] {
             root.mkdir(directory).unwrap();
         }
-        let host = Host { root: root.path().to_string_lossy().into_owned(), tools: tools(), lease_ports };
-        Project { temp, sandbox: Sandbox { root, host, sdk: None, arm64: cfg!(target_arch = "aarch64") } }
+        let host = Host {
+            root: root.path().to_string_lossy().into_owned(),
+            tools: tools(),
+            lease_ports,
+        };
+        Project {
+            temp,
+            sandbox: Sandbox {
+                root,
+                host,
+                sdk: None,
+                arm64: cfg!(target_arch = "aarch64"),
+            },
+        }
     }
 
     fn root(&self) -> &Path {
@@ -64,7 +80,13 @@ impl Project {
     }
 
     fn argv(&self, code: &str) -> Vec<String> {
-        vec![self.sandbox.host.tools.python.clone(), "-I".into(), "-B".into(), "-c".into(), code.into()]
+        vec![
+            self.sandbox.host.tools.python.clone(),
+            "-I".into(),
+            "-B".into(),
+            "-c".into(),
+            code.into(),
+        ]
     }
 
     fn run_with(&self, code: &str, options: &Options, sweep: Sweep) -> Outcome {
@@ -81,7 +103,11 @@ impl Project {
 
     /// A host-owned retained stage, as `stage_data` leaves it after promote or discard.
     fn retained_stage(&self, name: &str) -> PathBuf {
-        let stage = self.root().join(".earendel-tmp/data-stages").join(name).join(format!("data-stage-{name}"));
+        let stage = self
+            .root()
+            .join(".earendel-tmp/data-stages")
+            .join(name)
+            .join(format!("data-stage-{name}"));
         std::fs::create_dir_all(&stage).unwrap();
         std::fs::write(stage.join("candidate.sqlite"), "STAGED COPY\n").unwrap();
         stage
@@ -128,9 +154,19 @@ step('new in stages', lambda: open('.earendel-tmp/data-stages/new', 'w').write('
     );
     for options in [
         Options::default(),
-        Options { children: true, ..Options::default() },
-        Options { compiler: true, ..Options::default() },
-        Options { writes: Writes::Build, children: true, ..Options::default() },
+        Options {
+            children: true,
+            ..Options::default()
+        },
+        Options {
+            compiler: true,
+            ..Options::default()
+        },
+        Options {
+            writes: Writes::Build,
+            children: true,
+            ..Options::default()
+        },
     ] {
         let result = project.run(&code, &options);
         assert!(result.ok, "{result:?}");
@@ -139,7 +175,10 @@ step('new in stages', lambda: open('.earendel-tmp/data-stages/new', 'w').write('
             assert!(line.contains(" ERR "), "{options:?}: {line} (all: {out:?})");
         }
         assert_eq!(out.len(), 9, "{out:?}");
-        assert_eq!(std::fs::read_to_string(stage.join("candidate.sqlite")).unwrap(), "STAGED COPY\n");
+        assert_eq!(
+            std::fs::read_to_string(stage.join("candidate.sqlite")).unwrap(),
+            "STAGED COPY\n"
+        );
     }
     // Ordinary work in the workspace and in `.earendel-tmp` is unchanged.
     let ok = project.run(
@@ -161,7 +200,10 @@ step('symlink stages', lambda: os.symlink('/private/tmp', '.earendel-tmp/data-st
     );
     let result = project.run(&code, &Options::default());
     let out = lines(&result);
-    assert!(out.len() == 2 && out.iter().all(|l| l.contains(" ERR ")), "{result:?}");
+    assert!(
+        out.len() == 2 && out.iter().all(|l| l.contains(" ERR ")),
+        "{result:?}"
+    );
     assert!(std::fs::symlink_metadata(project.root().join(".earendel-tmp/data-stages")).is_err());
 }
 
@@ -174,7 +216,12 @@ fn h1_migration_still_writes_its_own_stage_only() {
     let directory = project.root().join(".earendel-tmp/data-stages/new");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("migration.sql"), "select 1;").unwrap();
-    let text = policy::migration_policy(&project.sandbox.host, directory.to_str().unwrap(), directory.join("migration.sql").to_str().unwrap()).unwrap();
+    let text = policy::migration_policy(
+        &project.sandbox.host,
+        directory.to_str().unwrap(),
+        directory.join("migration.sql").to_str().unwrap(),
+    )
+    .unwrap();
     let code = format!(
         "{STEP}\
 d='{dir}'\n\
@@ -189,8 +236,14 @@ step('read old', lambda: open('.earendel-tmp/data-stages/old/data-stage-old/cand
     let result = project.sandbox.execute(request).unwrap();
     let out = lines(&result);
     assert_eq!(out.len(), 4, "{result:?}");
-    assert!(out[0].contains(" OK ") && out[1].contains(" OK "), "{out:?}");
-    assert!(out[2].contains(" ERR ") && out[3].contains(" ERR "), "{out:?}");
+    assert!(
+        out[0].contains(" OK ") && out[1].contains(" OK "),
+        "{out:?}"
+    );
+    assert!(
+        out[2].contains(" ERR ") && out[3].contains(" ERR "),
+        "{out:?}"
+    );
 }
 
 // --- M1 -------------------------------------------------------------------------------------
@@ -213,7 +266,11 @@ os.wait()\ntime.sleep(0.3)\nprint('parent done',flush=True)\n"
 }
 
 fn escapee(project: &Project) -> i32 {
-    std::fs::read_to_string(project.root().join("build/escapee")).unwrap().trim().parse().unwrap()
+    std::fs::read_to_string(project.root().join("build/escapee"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
 }
 
 fn reap_wait(pid: i32) {
@@ -229,9 +286,21 @@ fn reap_wait(pid: i32) {
 #[test]
 fn m1_session_and_directory_escape_is_swept() {
     for (options, sweep) in [
-        (Options { children: true, ..Options::default() }, Sweep::Homes),
+        (
+            Options {
+                children: true,
+                ..Options::default()
+            },
+            Sweep::Homes,
+        ),
         // A compiler profile (build scripts, proc macros) may fork and has no Python sweep.
-        (Options { compiler: true, ..Options::default() }, Sweep::No),
+        (
+            Options {
+                compiler: true,
+                ..Options::default()
+            },
+            Sweep::No,
+        ),
     ] {
         let project = Project::new();
         let marker = format!("earendel-d10-escape-{}", &uuid4_hex()[..8]);
@@ -254,7 +323,11 @@ impl Helper {
     fn start(argv: &[&str], cwd: &Path) -> Helper {
         let args: Vec<CString> = argv.iter().map(|a| CString::new(*a).unwrap()).collect();
         let envp = [CString::new("PATH=/usr/bin:/bin").unwrap()];
-        let null: OwnedFd = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap().into();
+        let null: OwnedFd = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/null")
+            .unwrap()
+            .into();
         let cwd = CString::new(cwd.to_str().unwrap()).unwrap();
         let pid = ffi::spawn(&ffi::Spawn {
             path: &args[0],
@@ -277,7 +350,10 @@ impl Helper {
     }
 
     fn running(&self) -> bool {
-        matches!(rustix::process::waitpid(Some(self.0), WaitOptions::NOHANG), Ok(None))
+        matches!(
+            rustix::process::waitpid(Some(self.0), WaitOptions::NOHANG),
+            Ok(None)
+        )
     }
 }
 
@@ -300,20 +376,73 @@ fn m1_marker_matches_only_this_runs_sandbox() {
     let sleep = "import time; time.sleep(30)";
     let this_private = project.private();
     let other_private = project.private();
-    let this_policy = project.sandbox.policy(&this_private, &Options::default()).unwrap();
-    let other_policy = project.sandbox.policy(&other_private, &Options::default()).unwrap();
+    let this_policy = project
+        .sandbox
+        .policy(&this_private, &Options::default())
+        .unwrap();
+    let other_policy = project
+        .sandbox
+        .policy(&other_private, &Options::default())
+        .unwrap();
     let write = |name: &str, text: &str| {
         let path = project.root().join(".earendel").join(name);
         std::fs::write(&path, text).unwrap();
         path.to_string_lossy().into_owned()
     };
-    let (this_file, other_file) = (write("policy-this", &this_policy), write("policy-other", &other_policy));
+    let (this_file, other_file) = (
+        write("policy-this", &this_policy),
+        write("policy-other", &other_policy),
+    );
     let root = project.root().to_path_buf();
     let person = Helper::start(&[&python, "-c", sleep], &root);
-    let broad = Helper::start(&[SANDBOX_EXEC, "-p", "(version 1)(allow default)", &python, "-c", sleep], &root);
-    let no_lookup = Helper::start(&[SANDBOX_EXEC, "-p", "(version 1)(allow default)(deny mach-lookup)", &python, "-c", sleep], &root);
-    let other = Helper::start(&[SANDBOX_EXEC, "-f", &other_file, &python, "-I", "-B", "-c", sleep], &root);
-    let this = Helper::start(&[SANDBOX_EXEC, "-f", &this_file, &python, "-I", "-B", "-c", sleep], Path::new("/"));
+    let broad = Helper::start(
+        &[
+            SANDBOX_EXEC,
+            "-p",
+            "(version 1)(allow default)",
+            &python,
+            "-c",
+            sleep,
+        ],
+        &root,
+    );
+    let no_lookup = Helper::start(
+        &[
+            SANDBOX_EXEC,
+            "-p",
+            "(version 1)(allow default)(deny mach-lookup)",
+            &python,
+            "-c",
+            sleep,
+        ],
+        &root,
+    );
+    let other = Helper::start(
+        &[
+            SANDBOX_EXEC,
+            "-f",
+            &other_file,
+            &python,
+            "-I",
+            "-B",
+            "-c",
+            sleep,
+        ],
+        &root,
+    );
+    let this = Helper::start(
+        &[
+            SANDBOX_EXEC,
+            "-f",
+            &this_file,
+            &python,
+            "-I",
+            "-B",
+            "-c",
+            sleep,
+        ],
+        Path::new("/"),
+    );
     std::thread::sleep(Duration::from_millis(700));
     for helper in [&person, &broad, &no_lookup, &other, &this] {
         assert!(helper.running(), "helper {} did not start", helper.pid());
@@ -321,7 +450,11 @@ fn m1_marker_matches_only_this_runs_sandbox() {
     let marker = policy::run_marker(this_private.to_str().unwrap());
     let killed = sweep::sweep_marker(&marker);
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(killed, vec![this.pid()], "only this run's process may match");
+    assert_eq!(
+        killed,
+        vec![this.pid()],
+        "only this run's process may match"
+    );
     assert!(!this.running());
     for helper in [&person, &broad, &no_lookup, &other] {
         assert!(helper.running(), "{} was killed", helper.pid());
@@ -333,9 +466,14 @@ fn m1_marker_matches_only_this_runs_sandbox() {
 /// The other addresses a sandboxed program could bind `port` on: the wildcards and every local
 /// address but loopback.
 fn other_addresses(port: u16) -> Vec<SocketAddr> {
-    let mut found: Vec<SocketAddr> = vec![(Ipv4Addr::UNSPECIFIED, port).into(), (Ipv6Addr::UNSPECIFIED, port).into()];
+    let mut found: Vec<SocketAddr> = vec![
+        (Ipv4Addr::UNSPECIFIED, port).into(),
+        (Ipv6Addr::UNSPECIFIED, port).into(),
+    ];
     for address in local_addresses().unwrap() {
-        if matches!(address, LocalAddress::V4(ip) if ip.is_loopback()) || matches!(address, LocalAddress::V6(ip, _) if ip.is_loopback()) {
+        if matches!(address, LocalAddress::V4(ip) if ip.is_loopback())
+            || matches!(address, LocalAddress::V6(ip, _) if ip.is_loopback())
+        {
             continue;
         }
         found.push(address.with_port(port));
@@ -362,7 +500,10 @@ try:\n        s.bind(addr); s.listen(1); print(host,'OK',flush=True)\n    \
 except OSError as e:\n        print(host,'ERR',errno.errorcode.get(e.errno,e.errno),flush=True)\n",
         targets.join(",")
     );
-    let options = Options { loopback: true, ..Options::default() };
+    let options = Options {
+        loopback: true,
+        ..Options::default()
+    };
     lines(&project.run(&code, &options))
 }
 
@@ -377,7 +518,10 @@ fn m2_lease_port_cannot_be_bound_on_the_lan_from_the_sandbox() {
     let root = root.canonicalize().unwrap();
     let mut workspace = earendel_sandbox::workspace::Workspace::new(
         &root,
-        &earendel_sandbox::workspace::HostConfig { python: tools().python, support_dir: None },
+        &earendel_sandbox::workspace::HostConfig {
+            python: tools().python,
+            support_dir: None,
+        },
     )
     .unwrap();
     let lease = workspace.lease_loopback_listener(false).unwrap();
@@ -386,7 +530,10 @@ fn m2_lease_port_cannot_be_bound_on_the_lan_from_the_sandbox() {
     let guarded = bind_everywhere(&project, port);
     assert!(guarded.len() >= 2, "{guarded:?}");
     for line in &guarded {
-        assert!(line.contains(" ERR "), "leased port {port} bindable from the sandbox: {line} ({guarded:?})");
+        assert!(
+            line.contains(" ERR "),
+            "leased port {port} bindable from the sandbox: {line} ({guarded:?})"
+        );
     }
     lease.close();
     drop(workspace);
@@ -394,16 +541,21 @@ fn m2_lease_port_cannot_be_bound_on_the_lan_from_the_sandbox() {
 
     // Control (Python's lease): 127.0.0.1:P and [::1]:P only.
     let v4 = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-    v4.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into()).unwrap();
+    v4.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())
+        .unwrap();
     v4.listen(8).unwrap();
     let port = v4.local_addr().unwrap().as_socket().unwrap().port();
     let v6 = Socket::new(Domain::IPV6, Type::STREAM, None).unwrap();
     v6.set_only_v6(true).unwrap();
-    v6.bind(&SocketAddr::from((Ipv6Addr::LOCALHOST, port)).into()).unwrap();
+    v6.bind(&SocketAddr::from((Ipv6Addr::LOCALHOST, port)).into())
+        .unwrap();
     v6.listen(8).unwrap();
     let project = Project::with_ports(vec![port]);
     let open = bind_everywhere(&project, port);
-    assert!(open.first().is_some_and(|l| l.ends_with(" OK")), "control: the unguarded wildcard must be bindable: {open:?}");
+    assert!(
+        open.first().is_some_and(|l| l.ends_with(" OK")),
+        "control: the unguarded wildcard must be bindable: {open:?}"
+    );
 }
 
 // --- L2 -------------------------------------------------------------------------------------
@@ -425,7 +577,14 @@ fn l2_stray_output_removal_never_leaves_the_project() {
     let outside = temp.join("outside");
     std::fs::create_dir_all(outside.join("build")).unwrap();
     std::fs::write(outside.join("build/keep.txt"), "person's file").unwrap();
-    let mut workspace = earendel_sandbox::workspace::Workspace::new(&root, &earendel_sandbox::workspace::HostConfig { python: tools().python, support_dir: None }).unwrap();
+    let mut workspace = earendel_sandbox::workspace::Workspace::new(
+        &root,
+        &earendel_sandbox::workspace::HostConfig {
+            python: tools().python,
+            support_dir: None,
+        },
+    )
+    .unwrap();
     let pkg = root.join("pkg");
     std::fs::create_dir_all(&pkg).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
@@ -453,6 +612,9 @@ fn l2_stray_output_removal_never_leaves_the_project() {
     attacker.join().unwrap();
     let kept = outside.join("build/keep.txt").exists();
     let _ = std::fs::remove_dir_all(&temp);
-    assert!(kept, "the host removed a build folder outside the project after {rounds} rounds");
+    assert!(
+        kept,
+        "the host removed a build folder outside the project after {rounds} rounds"
+    );
     assert!(rounds > 100, "{rounds}");
 }

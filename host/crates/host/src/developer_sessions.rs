@@ -736,7 +736,10 @@ impl ProjectSessions {
             &Probes::default(),
         )
         .map_err(import_error)?;
-        self.workspace(&destination)?;
+        let mut workspace = self.workspace(&destination)?;
+        // How to build, test and run the copy, from its own files. Best effort: without a recipe
+        // the job keeps its default checks, and Ricetta detects it again on demand.
+        let _ = workspace.write_recipe();
         let name = paths::name(&selected);
         let name = pycompat::text::head(&name, 128);
         let name = if name.is_empty() { "Progetto locale" } else { name };
@@ -754,6 +757,28 @@ impl ProjectSessions {
         private_json(&destination.join(".earendel/import.json"), &value)?;
         Ok(json!({"project_id": value["project_id"], "name": value["name"], "file_count": value["file_count"],
                   "excluded_count": value["excluded_count"]}))
+    }
+
+    /// The copy's recipe and its readable text (detected now when the copy has none yet).
+    pub fn recipe(&self, user: &Value, project_id: &Value) -> Res<Value> {
+        let _state = self.lock();
+        let (mut workspace, _) = self.project(user, project_id)?;
+        let recipe = match workspace.read_recipe()? {
+            Some(recipe) => recipe,
+            None => workspace.write_recipe()?,
+        };
+        let text = earendel_sandbox::recipe::render(&recipe);
+        Ok(json!({"project_id": project_id, "recipe": recipe, "text": text}))
+    }
+
+    /// The person's edit of the recipe commands (`{step: line}`, an empty line removes a step).
+    pub fn edit_recipe(&self, resources: &dyn Resources, user: &Value, _window: &Value, project_id: &Value, commands: &Value) -> Res<Value> {
+        let mut state = self.lock();
+        let (mut workspace, _) = self.project(user, project_id)?;
+        self.stop_project_locked(&mut state, resources, &workspace.root().to_string_lossy())?;
+        let recipe = workspace.edit_recipe(commands)?.map_err(SessError::session)?;
+        let text = earendel_sandbox::recipe::render(&recipe);
+        Ok(json!({"project_id": project_id, "recipe": recipe, "text": text}))
     }
 
     pub fn start_preview(&self, resources: &dyn Resources, user: &Value, window: &Value, project_id: &Value) -> Res<Value> {

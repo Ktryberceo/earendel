@@ -1031,6 +1031,9 @@ impl Job {
                 py::fstr(&memory)
             ));
         }
+        if let Some(recipe) = h.workspace.read_recipe()? {
+            parts.push(earendel_sandbox::recipe::prompt_block(&recipe));
+        }
         parts.push(format!("<files>\n{}\n</files>", py::dumps_utf8(&Value::Array(files))?));
         parts.push(format!("<mandatory_checks>{}</mandatory_checks>", checks.join(", ")));
         if py::truthy(&language) {
@@ -1568,7 +1571,10 @@ impl Job {
             }
             "run_check" => {
                 let check = dict(vec![("profile", arg("profile")), ("path", if py::has(arguments, "path") { arg("path") } else { s("") })]);
-                if !arg("profile").as_str().is_some_and(|p| dt::TOOL_PROFILES.contains(&p)) {
+                // An imported project's recipe steps (build, test) run through the same tool.
+                let recipe_step = arg("profile").as_str() == Some(crate::developer_job::RECIPE_PROFILE)
+                    && h.workspace.read_recipe()?.is_some_and(|r| r["commands"].get(py::str_of(&check["path"])).is_some());
+                if !recipe_step && !arg("profile").as_str().is_some_and(|p| dt::TOOL_PROFILES.contains(&p)) {
                     return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("unsupported_profile")), ("allowed", json!(dt::TOOL_PROFILES))])), None));
                 }
                 if on == "previous" {

@@ -12,7 +12,9 @@ use earendel_sandbox::policy::{self, Host, Tools};
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 fn resolved(path: &str) -> Option<String> {
-    std::fs::canonicalize(path).ok().map(|p| p.to_string_lossy().into_owned())
+    std::fs::canonicalize(path)
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 struct Fixture {
@@ -24,22 +26,44 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Fixture {
-        let temp = std::env::temp_dir().join(format!("earendel-migrate-exec-{}", &uuid4_hex()[..12]));
+        let temp =
+            std::env::temp_dir().join(format!("earendel-migrate-exec-{}", &uuid4_hex()[..12]));
         std::fs::create_dir(&temp).unwrap();
         let temp = temp.canonicalize().unwrap();
         let root = Root::create(&temp.join("project")).unwrap();
-        for directory in [".earendel", ".earendel/data", ".earendel-tmp", ".earendel-tmp/data-stages", "build"] {
+        for directory in [
+            ".earendel",
+            ".earendel/data",
+            ".earendel-tmp",
+            ".earendel-tmp/data-stages",
+            "build",
+        ] {
             root.mkdir(directory).unwrap();
         }
         let tools = Tools {
-            python: resolved("/opt/homebrew/bin/python3").or_else(|| resolved("/usr/bin/python3")).expect("python3"),
+            python: resolved("/opt/homebrew/bin/python3")
+                .or_else(|| resolved("/usr/bin/python3"))
+                .expect("python3"),
             sandbox_exec: Some(SANDBOX_EXEC.into()),
             ..Tools::default()
         };
-        let host = Host { root: root.path().to_string_lossy().into_owned(), tools, lease_ports: vec![] };
+        let host = Host {
+            root: root.path().to_string_lossy().into_owned(),
+            tools,
+            lease_ports: vec![],
+        };
         let resources = temp.join("Earendel.app/Contents/Resources");
         std::fs::create_dir_all(&resources).unwrap();
-        Fixture { temp, sandbox: Sandbox { root, host, sdk: None, arm64: cfg!(target_arch = "aarch64") }, resources }
+        Fixture {
+            temp,
+            sandbox: Sandbox {
+                root,
+                host,
+                sdk: None,
+                arm64: cfg!(target_arch = "aarch64"),
+            },
+            resources,
+        }
     }
 
     /// A runner binary at `path` (a copy of `/bin/echo`).
@@ -50,7 +74,12 @@ impl Fixture {
 
     /// A fresh stage directory (each run creates its private `home`/`tmp` there exclusively).
     fn stage(&self) -> PathBuf {
-        let stage = self.sandbox.root.path().join(".earendel-tmp/data-stages").join(uuid4_hex());
+        let stage = self
+            .sandbox
+            .root
+            .path()
+            .join(".earendel-tmp/data-stages")
+            .join(uuid4_hex());
         std::fs::create_dir(&stage).unwrap();
         std::fs::write(stage.join("migration.sql"), "select 1;").unwrap();
         stage
@@ -60,7 +89,13 @@ impl Fixture {
     fn policy(&self, stage: &Path, runner: Option<&Path>) -> String {
         let text = |p: &Path| p.to_string_lossy().into_owned();
         let runner = runner.map(text);
-        policy::migration_policy_with_runner(&self.sandbox.host, &text(stage), &text(&stage.join("migration.sql")), runner.as_deref()).unwrap()
+        policy::migration_policy_with_runner(
+            &self.sandbox.host,
+            &text(stage),
+            &text(&stage.join("migration.sql")),
+            runner.as_deref(),
+        )
+        .unwrap()
     }
 
     /// Run `program marker` in a fresh stage whose profile names `runner`.
@@ -86,7 +121,10 @@ fn ran(outcome: &Outcome) -> bool {
 /// `sandbox-exec` started inside the profile and the exec of the program was refused (EPERM),
 /// not some other failure.
 fn denied(outcome: &Outcome) -> bool {
-    !outcome.ok && outcome.reason.is_none() && !outcome.stdout.contains("runner-ran") && outcome.stderr.contains("Operation not permitted")
+    !outcome.ok
+        && outcome.reason.is_none()
+        && !outcome.stdout.contains("runner-ran")
+        && outcome.stderr.contains("Operation not permitted")
 }
 
 /// The exact runner runs; without the allowance the same file is refused (the measured S4
@@ -141,7 +179,16 @@ fn the_allowance_is_two_literal_lines_and_never_inside_the_workspace() {
         with,
         format!("{base}\n(allow process-exec (literal {quoted}))\n(allow file-read* (literal {quoted}))")
     );
-    for inside in [f.sandbox.root.path().join("build/earendel-migrate"), f.sandbox.root.path().to_path_buf(), PathBuf::from("earendel-migrate")] {
-        assert_eq!(f.policy(&stage, Some(&inside)), base, "{}", inside.display());
+    for inside in [
+        f.sandbox.root.path().join("build/earendel-migrate"),
+        f.sandbox.root.path().to_path_buf(),
+        PathBuf::from("earendel-migrate"),
+    ] {
+        assert_eq!(
+            f.policy(&stage, Some(&inside)),
+            base,
+            "{}",
+            inside.display()
+        );
     }
 }

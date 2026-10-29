@@ -322,6 +322,12 @@ impl Controller for NativeController {
     fn restore_last_job(&self, user: &Value, window: &Value, project_id: &Value, job_id: &Value) -> ds::Res<Value> {
         self.sessions.restore_last_job(self.resources, user, window, project_id, job_id)
     }
+    fn recipe(&self, user: &Value, project_id: &Value) -> ds::Res<Value> {
+        self.sessions.recipe(user, project_id)
+    }
+    fn edit_recipe(&self, user: &Value, window: &Value, project_id: &Value, commands: &Value) -> ds::Res<Value> {
+        self.sessions.edit_recipe(self.resources, user, window, project_id, commands)
+    }
 }
 
 /// `developer_sessions.sessions()` with the native preview/API resources.

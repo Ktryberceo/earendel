@@ -15,7 +15,11 @@ use crate::workspace::{digest, executable_file, Error, Kind, Marker, Result, Row
 use crate::{WorkspaceError, MAX_ARCHIVE_BYTES};
 
 /// The Mach-O magics `_record_artifact` and `package_app` accept.
-const MACHO: &[[u8; 4]] = &[[0xcf, 0xfa, 0xed, 0xfe], [0xfe, 0xed, 0xfa, 0xcf], [0xca, 0xfe, 0xba, 0xbe]];
+const MACHO: &[[u8; 4]] = &[
+    [0xcf, 0xfa, 0xed, 0xfe],
+    [0xfe, 0xed, 0xfa, 0xcf],
+    [0xca, 0xfe, 0xba, 0xbe],
+];
 
 fn is_macho(payload: &[u8]) -> bool {
     payload.len() >= 4 && MACHO.iter().any(|magic| payload[..4] == magic[..])
@@ -28,7 +32,11 @@ fn valid_app_name(name: &str) -> bool {
 
 /// `json.dumps(value, sort_keys=True, separators=(',', ':')).encode()`
 fn compact_sorted(value: &Value) -> Vec<u8> {
-    pycompat::json::Dumps::new().sorted(true).compact().dumps(value).into_bytes()
+    pycompat::json::Dumps::new()
+        .sorted(true)
+        .compact()
+        .dumps(value)
+        .into_bytes()
 }
 
 /// What `package_app` returns: `{'path', 'executable', 'bytes', 'sha256', 'files'}`.
@@ -66,12 +74,16 @@ impl Workspace {
             None if retired => self.retired_app_files.get(relative).cloned(),
             None => None,
         };
-        let Some(previous) = previous else { return Err(WorkspaceError::UnverifiedArtifact.into()) };
+        let Some(previous) = previous else {
+            return Err(WorkspaceError::UnverifiedArtifact.into());
+        };
         let payload = self.root.bytes(relative, true, MAX_ARCHIVE_BYTES)?;
         let info = self.root.path().join(relative).symlink_metadata()?;
         if digest(&payload) != previous.sha256
             || (previous.executable && info.mode() & 0o100 == 0)
-            || previous.mode.is_some_and(|mode| info.mode() & 0o7777 != mode)
+            || previous
+                .mode
+                .is_some_and(|mode| info.mode() & 0o7777 != mode)
         {
             return Err(WorkspaceError::ArtifactChanged.into());
         }
@@ -89,15 +101,26 @@ impl Workspace {
         }
         self.verified.insert(
             relative.to_owned(),
-            Row { path: relative.to_owned(), bytes: payload.len() as u64, sha256: digest(&payload), kind: Kind::Artifact, executable: true, mode: None },
+            Row {
+                path: relative.to_owned(),
+                bytes: payload.len() as u64,
+                sha256: digest(&payload),
+                kind: Kind::Artifact,
+                executable: true,
+                mode: None,
+            },
         );
         Ok(())
     }
 
     /// `_invalidate_artifacts()`: sealed app files move to the retired set; nothing stays verified.
     pub(crate) fn invalidate_artifacts(&mut self) {
-        let sealed: Vec<(String, Row)> =
-            self.verified.iter().filter(|(path, row)| path.contains(".app/Contents/") && row.mode.is_some()).map(|(p, r)| (p.clone(), r.clone())).collect();
+        let sealed: Vec<(String, Row)> = self
+            .verified
+            .iter()
+            .filter(|(path, row)| path.contains(".app/Contents/") && row.mode.is_some())
+            .map(|(p, r)| (p.clone(), r.clone()))
+            .collect();
         for (path, row) in sealed {
             self.retired_app_files.insert(path, row);
         }
@@ -106,7 +129,8 @@ impl Workspace {
 
     /// `_check_app(relative, retired)`: the bundle holds exactly its three sealed files.
     pub(crate) fn check_app(&self, relative: &str, retired: bool) -> Result<Vec<String>> {
-        let name = crate::paths::py_stem(relative.rsplit('/').next().unwrap_or(relative)).to_owned();
+        let name =
+            crate::paths::py_stem(relative.rsplit('/').next().unwrap_or(relative)).to_owned();
         let files = vec![
             format!("{relative}/Contents/MacOS/{name}"),
             format!("{relative}/Contents/Info.plist"),
@@ -125,14 +149,20 @@ impl Workspace {
         // os.walk(app, followlinks=False): every entry below must be one of the allowed ones.
         let mut pending = vec![app];
         while let Some(directory) = pending.pop() {
-            let Ok(entries) = std::fs::read_dir(&directory) else { continue };
+            let Ok(entries) = std::fs::read_dir(&directory) else {
+                continue;
+            };
             let mut children = Vec::new();
             for entry in entries {
                 let Ok(entry) = entry else { break };
                 let candidate = entry.path();
-                let Ok(inside) = candidate.strip_prefix(self.root.path()) else { return Err(WorkspaceError::UnverifiedAppContent.into()) };
+                let Ok(inside) = candidate.strip_prefix(self.root.path()) else {
+                    return Err(WorkspaceError::UnverifiedAppContent.into());
+                };
                 let inside = inside.to_string_lossy().into_owned();
-                if is_symlink(&candidate) || !(directories.contains(&inside) || files.contains(&inside)) {
+                if is_symlink(&candidate)
+                    || !(directories.contains(&inside) || files.contains(&inside))
+                {
                     return Err(WorkspaceError::UnverifiedAppContent.into());
                 }
                 if candidate.is_dir() {
@@ -175,7 +205,10 @@ impl Workspace {
             ("CFBundleName", Plist::Text(name)),
             ("CFBundleDisplayName", Plist::Text(name)),
             ("CFBundleExecutable", Plist::Text(name)),
-            ("CFBundleIdentifier", Plist::Text(&format!("org.earendel.project.{}", &identifier[..16]))),
+            (
+                "CFBundleIdentifier",
+                Plist::Text(&format!("org.earendel.project.{}", &identifier[..16])),
+            ),
             ("CFBundlePackageType", Plist::Text("APPL")),
             ("CFBundleVersion", Plist::Text("1")),
             ("CFBundleShortVersionString", Plist::Text("1.0")),
@@ -192,31 +225,73 @@ impl Workspace {
         let mut promoted = false;
         let mut marker = None;
         let attempt = (|| -> Result<()> {
-            self.root.atomic(&format!("{staged_relative}/Contents/MacOS/{name}"), &payload, true, 0o755)?;
-            self.root.atomic(&format!("{staged_relative}/Contents/Info.plist"), &plist, true, 0o644)?;
+            self.root.atomic(
+                &format!("{staged_relative}/Contents/MacOS/{name}"),
+                &payload,
+                true,
+                0o755,
+            )?;
+            self.root.atomic(
+                &format!("{staged_relative}/Contents/Info.plist"),
+                &plist,
+                true,
+                0o644,
+            )?;
             let home = private.to_string_lossy().into_owned();
-            let environment = [("PATH", "/usr/bin:/bin"), ("HOME", home.as_str()), ("TMPDIR", home.as_str())];
+            let environment = [
+                ("PATH", "/usr/bin:/bin"),
+                ("HOME", home.as_str()),
+                ("TMPDIR", home.as_str()),
+            ];
             let staged_text = staged.to_string_lossy().into_owned();
             for argv in [
-                vec!["/usr/bin/codesign", "--force", "--sign", "-", staged_text.as_str()],
-                vec!["/usr/bin/codesign", "--verify", "--strict", staged_text.as_str()],
+                vec![
+                    "/usr/bin/codesign",
+                    "--force",
+                    "--sign",
+                    "-",
+                    staged_text.as_str(),
+                ],
+                vec![
+                    "/usr/bin/codesign",
+                    "--verify",
+                    "--strict",
+                    staged_text.as_str(),
+                ],
             ] {
-                let result = self.host_run(&argv, Some(&environment), Duration::from_secs(15)).map_err(host_error)?;
+                let result = self
+                    .host_run(&argv, Some(&environment), Duration::from_secs(15))
+                    .map_err(host_error)?;
                 if result.code != 0 {
                     return Err(WorkspaceError::AppSigningFailed.into());
                 }
             }
             let mut sealed = Vec::new();
             for (final_path, local, mode) in [
-                (&binary, format!("{staged_relative}/Contents/MacOS/{name}"), 0o755u32),
-                (&info, format!("{staged_relative}/Contents/Info.plist"), 0o644),
-                (&resources, format!("{staged_relative}/Contents/_CodeSignature/CodeResources"), 0o644),
+                (
+                    &binary,
+                    format!("{staged_relative}/Contents/MacOS/{name}"),
+                    0o755u32,
+                ),
+                (
+                    &info,
+                    format!("{staged_relative}/Contents/Info.plist"),
+                    0o644,
+                ),
+                (
+                    &resources,
+                    format!("{staged_relative}/Contents/_CodeSignature/CodeResources"),
+                    0o644,
+                ),
             ] {
                 let content = self.root.bytes(&local, true, MAX_ARCHIVE_BYTES)?;
                 if *final_path == binary && !is_macho(&content) {
                     return Err(WorkspaceError::InvalidExecutable.into());
                 }
-                std::fs::set_permissions(self.root.path().join(&local), std::fs::Permissions::from_mode(mode))?;
+                std::fs::set_permissions(
+                    self.root.path().join(&local),
+                    std::fs::Permissions::from_mode(mode),
+                )?;
                 sealed.push(Row {
                     path: final_path.clone(),
                     bytes: content.len() as u64,
@@ -229,7 +304,12 @@ impl Workspace {
             if self.check_artifact("build/app", false)? != payload {
                 return Err(WorkspaceError::ArtifactChanged.into());
             }
-            let packaged = Marker { executable: binary.clone(), info: info.clone(), path: relative.clone(), build_sha256: digest(&payload) };
+            let packaged = Marker {
+                executable: binary.clone(),
+                info: info.clone(),
+                path: relative.clone(),
+                build_sha256: digest(&payload),
+            };
             let mut receipt_files = self.retired_app_files.clone();
             for (path, row) in self.verified.iter() {
                 if path.contains(".app/Contents/") && row.mode.is_some() {
@@ -241,8 +321,14 @@ impl Workspace {
             }
             let mut keys: Vec<&String> = receipt_files.keys().collect();
             keys.sort();
-            let files: Vec<Value> = keys.iter().filter_map(|k| receipt_files.get(k)).map(Row::to_json).collect();
-            let receipt = compact_sorted(&json!({"version": 1, "root": self.root_text, "files": files, "packaged": packaged.to_json()}));
+            let files: Vec<Value> = keys
+                .iter()
+                .filter_map(|k| receipt_files.get(k))
+                .map(Row::to_json)
+                .collect();
+            let receipt = compact_sorted(
+                &json!({"version": 1, "root": self.root_text, "files": files, "packaged": packaged.to_json()}),
+            );
             self.validate_seal_receipt(&receipt)?;
             // Persist before replacing old bytes. Interrupted promotion fails closed.
             self.atomic_checked(".earendel/app-seals.json", &receipt, true, 0o600)?;
@@ -279,9 +365,20 @@ impl Workspace {
         }
         attempt?;
         self.packaged_app = marker;
-        let rows: Vec<Row> = [&binary, &info, &resources].iter().filter_map(|path| self.verified.get(path).cloned()).collect();
-        let sha256 = digest(&compact_sorted(&Value::Array(rows.iter().map(Row::to_json).collect())));
-        Ok(Packaged { path: relative, executable: binary, bytes: rows.iter().map(|r| r.bytes).sum(), sha256, files: rows })
+        let rows: Vec<Row> = [&binary, &info, &resources]
+            .iter()
+            .filter_map(|path| self.verified.get(path).cloned())
+            .collect();
+        let sha256 = digest(&compact_sorted(&Value::Array(
+            rows.iter().map(Row::to_json).collect(),
+        )));
+        Ok(Packaged {
+            path: relative,
+            executable: binary,
+            bytes: rows.iter().map(|r| r.bytes).sum(),
+            sha256,
+            files: rows,
+        })
     }
 
     /// `copy_app_to(directory, name)`: copy the sealed app bundle to a user folder (the Desktop)
@@ -293,14 +390,26 @@ impl Workspace {
         if self.busy() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
-        let Some(packaged) = self.packaged_app.clone() else { return Err(WorkspaceError::AppNotPackaged.into()) };
+        let Some(packaged) = self.packaged_app.clone() else {
+            return Err(WorkspaceError::AppNotPackaged.into());
+        };
         let files = self.check_app(&packaged.path, false)?;
         if is_symlink(directory) || !directory.is_dir() {
             return Err(WorkspaceError::UnsafePath.into());
         }
         let folder = crate::policy::PyPath::new(&directory.to_string_lossy());
         let target = (1..100)
-            .map(|index| PathBuf::from(folder.join(&if index == 1 { format!("{name}.app") } else { format!("{name} {index}.app") }).as_string()))
+            .map(|index| {
+                PathBuf::from(
+                    folder
+                        .join(&if index == 1 {
+                            format!("{name}.app")
+                        } else {
+                            format!("{name} {index}.app")
+                        })
+                        .as_string(),
+                )
+            })
             .find(|candidate| !candidate.exists() && !is_symlink(candidate))
             .ok_or(Error::Workspace(WorkspaceError::AppNameUnavailable))?;
         // D10 (security review L2, stricter than Python): `ditto` copies by path, and `build/` is
@@ -310,18 +419,39 @@ impl Workspace {
         // against the seal, staged in `.earendel/` (write-denied to every profile) with the sealed
         // modes, and copied from there.
         let stage_relative = format!(".earendel/app-copy-{}", uuid4_hex());
-        let bundle = packaged.path.rsplit('/').next().unwrap_or(&packaged.path).to_owned();
+        let bundle = packaged
+            .path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&packaged.path)
+            .to_owned();
         let staged = (|| -> Result<()> {
             for file in &files {
-                let row = self.verified.get(file).cloned().ok_or(Error::Workspace(WorkspaceError::UnverifiedArtifact))?;
+                let row = self
+                    .verified
+                    .get(file)
+                    .cloned()
+                    .ok_or(Error::Workspace(WorkspaceError::UnverifiedArtifact))?;
                 let content = self.root.bytes(file, true, MAX_ARCHIVE_BYTES)?;
                 if digest(&content) != row.sha256 {
                     return Err(WorkspaceError::ArtifactChanged.into());
                 }
                 let inside = &file[packaged.path.len()..];
-                let mode = row.mode.unwrap_or(if row.executable { 0o755 } else { 0o644 });
-                self.root.atomic(&format!("{stage_relative}/{bundle}{inside}"), &content, true, mode)?;
-                std::fs::set_permissions(self.root.path().join(format!("{stage_relative}/{bundle}{inside}")), std::fs::Permissions::from_mode(mode))?;
+                let mode = row
+                    .mode
+                    .unwrap_or(if row.executable { 0o755 } else { 0o644 });
+                self.root.atomic(
+                    &format!("{stage_relative}/{bundle}{inside}"),
+                    &content,
+                    true,
+                    mode,
+                )?;
+                std::fs::set_permissions(
+                    self.root
+                        .path()
+                        .join(format!("{stage_relative}/{bundle}{inside}")),
+                    std::fs::Permissions::from_mode(mode),
+                )?;
             }
             Ok(())
         })();
@@ -332,7 +462,15 @@ impl Workspace {
         }
         let source = self.path_of(&format!("{stage_relative}/{bundle}"));
         let target_text = target.to_string_lossy().into_owned();
-        for argv in [vec!["/usr/bin/ditto", source.as_str(), target_text.as_str()], vec!["/usr/bin/codesign", "--verify", "--strict", target_text.as_str()]] {
+        for argv in [
+            vec!["/usr/bin/ditto", source.as_str(), target_text.as_str()],
+            vec![
+                "/usr/bin/codesign",
+                "--verify",
+                "--strict",
+                target_text.as_str(),
+            ],
+        ] {
             let ok = matches!(self.host_run(&argv, Some(&[("PATH", "/usr/bin:/bin")]), Duration::from_secs(30)), Ok(result) if result.code == 0);
             if !ok {
                 let _ = std::fs::remove_dir_all(&target);
@@ -368,11 +506,17 @@ impl Workspace {
         }
         let mut archive = ZipWriter::default();
         for row in &rows {
-            let payload = self.root.bytes(&row.path, row.kind == Kind::Artifact, MAX_ARCHIVE_BYTES)?;
+            let payload =
+                self.root
+                    .bytes(&row.path, row.kind == Kind::Artifact, MAX_ARCHIVE_BYTES)?;
             if digest(&payload) != row.sha256 {
                 return Err(WorkspaceError::ArtifactChanged.into());
             }
-            archive.add(&row.path, &payload, if row.executable { 0o755 } else { 0o644 })?;
+            archive.add(
+                &row.path,
+                &payload,
+                if row.executable { 0o755 } else { 0o644 },
+            )?;
         }
         let value = archive.finish();
         if value.len() > max_archive {
@@ -395,12 +539,21 @@ impl Workspace {
         let mut contents = Vec::new();
         let (_, _, max_archive) = self.limits();
         for row in &before {
-            if row.path.split('/').any(|part| pycompat::text::lower(part).ends_with(".app")) {
+            if row
+                .path
+                .split('/')
+                .any(|part| pycompat::text::lower(part).ends_with(".app"))
+            {
                 continue;
             }
             #[cfg(test)]
             {
-                let hook = self.hooks.lock().unwrap_or_else(|e| e.into_inner()).read.take();
+                let hook = self
+                    .hooks
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .read
+                    .take();
                 if let Some(mut hook) = hook {
                     hook(&row.path);
                     self.hooks.lock().unwrap_or_else(|e| e.into_inner()).read = Some(hook);
@@ -416,13 +569,23 @@ impl Workspace {
         let has_source = sources
             .iter()
             .zip(&contents)
-            .any(|((path, _, _), payload)| path != "earendel_macos.rs" && !pycompat::text::strip(&String::from_utf8_lossy(payload)).is_empty());
+            .any(|((path, _, _), payload)| {
+                path != "earendel_macos.rs"
+                    && !pycompat::text::strip(&String::from_utf8_lossy(payload)).is_empty()
+            });
         if !has_source {
             return Err(WorkspaceError::SourceCreationRequired.into());
         }
-        let listed: Vec<Value> = sources.iter().map(|(path, bytes, sha)| json!({"path": path, "bytes": bytes, "sha256": sha})).collect();
-        let report = compact_sorted(&json!({"incomplete": true, "reason": reason, "verification": "incomplete", "verified_build": false, "sources": listed}));
-        if sources.iter().map(|(_, b, _)| *b).sum::<u64>() + report.len() as u64 > max_archive as u64 {
+        let listed: Vec<Value> = sources
+            .iter()
+            .map(|(path, bytes, sha)| json!({"path": path, "bytes": bytes, "sha256": sha}))
+            .collect();
+        let report = compact_sorted(
+            &json!({"incomplete": true, "reason": reason, "verification": "incomplete", "verified_build": false, "sources": listed}),
+        );
+        if sources.iter().map(|(_, b, _)| *b).sum::<u64>() + report.len() as u64
+            > max_archive as u64
+        {
             return Err(WorkspaceError::ArchiveLimit.into());
         }
         let mut archive = ZipWriter::default();
@@ -437,7 +600,11 @@ impl Workspace {
         if self.sources()? != before {
             return Err(WorkspaceError::SourcesChanged.into());
         }
-        Ok(SourceExport { sha256: digest(&value), payload: value, sources })
+        Ok(SourceExport {
+            sha256: digest(&value),
+            payload: value,
+            sources,
+        })
     }
 }
 
@@ -461,7 +628,11 @@ pub enum Plist<'a> {
 /// `xml.sax.saxutils`-style escaping plistlib applies to strings (`&`, `<`, `>`); `\r\n` and
 /// `\r` become `\n`.
 fn plist_escape(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n").replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// `plistlib.dumps(dict)` (FMT_XML, sort_keys=True) for a flat dict of strings and booleans.
@@ -474,7 +645,9 @@ pub fn plist_xml(entries: &[(&str, Plist<'_>)]) -> Vec<u8> {
     for (key, value) in sorted {
         out.push_str(&format!("\t<key>{}</key>\n", plist_escape(key)));
         match value {
-            Plist::Text(text) => out.push_str(&format!("\t<string>{}</string>\n", plist_escape(text))),
+            Plist::Text(text) => {
+                out.push_str(&format!("\t<string>{}</string>\n", plist_escape(text)))
+            }
             Plist::Bool(true) => out.push_str("\t<true/>\n"),
             Plist::Bool(false) => out.push_str("\t<false/>\n"),
         }
@@ -493,7 +666,11 @@ pub fn crc32(data: &[u8]) -> u32 {
         for (index, slot) in table.iter_mut().enumerate() {
             let mut value = index as u32;
             for _ in 0..8 {
-                value = if value & 1 != 0 { 0xedb8_8320 ^ (value >> 1) } else { value >> 1 };
+                value = if value & 1 != 0 {
+                    0xedb8_8320 ^ (value >> 1)
+                } else {
+                    value >> 1
+                };
             }
             *slot = value;
         }

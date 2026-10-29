@@ -19,7 +19,8 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new() -> Temp {
-        let path = std::env::temp_dir().join(format!("earendel-workspace-test-{}", &uuid4_hex()[..12]));
+        let path =
+            std::env::temp_dir().join(format!("earendel-workspace-test-{}", &uuid4_hex()[..12]));
         std::fs::create_dir_all(&path).unwrap();
         Temp(path.canonicalize().unwrap())
     }
@@ -32,11 +33,22 @@ impl Drop for Temp {
 }
 
 fn python() -> String {
-    ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).expect("python3").to_string()
+    ["/opt/homebrew/bin/python3", "/usr/bin/python3"]
+        .iter()
+        .find(|p| Path::new(p).exists())
+        .expect("python3")
+        .to_string()
 }
 
 fn open(root: &Path) -> Workspace {
-    Workspace::new(root, &HostConfig { python: python(), support_dir: None }).expect("workspace")
+    Workspace::new(
+        root,
+        &HostConfig {
+            python: python(),
+            support_dir: None,
+        },
+    )
+    .expect("workspace")
 }
 
 fn code(result: crate::workspace::Result<impl std::fmt::Debug>) -> String {
@@ -54,7 +66,9 @@ fn make_test_source(workspace: &mut Workspace, body: &str) {
 }
 
 fn rustc_available(workspace: &Workspace) -> bool {
-    let available = workspace.tools.rustc.is_some() && workspace.tools.clang.is_some() && workspace.sdk.is_some();
+    let available = workspace.tools.rustc.is_some()
+        && workspace.tools.clang.is_some()
+        && workspace.sdk.is_some();
     if !available {
         eprintln!("SKIPPED: rustc, clang or the macOS SDK unavailable");
     }
@@ -70,7 +84,11 @@ fn zip_rows(payload: &[u8]) -> Vec<(String, u32, u32)> {
             let name_len = u16::from_le_bytes([payload[at + 28], payload[at + 29]]) as usize;
             let size = u32::from_le_bytes(payload[at + 24..at + 28].try_into().unwrap());
             let external = u32::from_le_bytes(payload[at + 38..at + 42].try_into().unwrap());
-            entries.push((String::from_utf8_lossy(&payload[at + 46..at + 46 + name_len]).into_owned(), external >> 16, size));
+            entries.push((
+                String::from_utf8_lossy(&payload[at + 46..at + 46 + name_len]).into_owned(),
+                external >> 16,
+                size,
+            ));
             at += 46 + name_len;
         } else {
             at += 1;
@@ -80,7 +98,10 @@ fn zip_rows(payload: &[u8]) -> Vec<(String, u32, u32)> {
 }
 
 fn zip_entries(payload: &[u8]) -> Vec<(String, u32)> {
-    zip_rows(payload).into_iter().map(|(name, mode, _)| (name, mode)).collect()
+    zip_rows(payload)
+        .into_iter()
+        .map(|(name, mode, _)| (name, mode))
+        .collect()
 }
 
 // ------------------------------------------------------------------------------------- FileSafety
@@ -89,7 +110,9 @@ fn zip_entries(payload: &[u8]) -> Vec<(String, u32)> {
 fn test_incomplete_source_zip_detects_mutation_between_snapshot_and_read() {
     let temp = Temp::new();
     let mut workspace = open(&temp.0.join("project"));
-    workspace.write_file("app.mjs", "export const value = 1;").unwrap();
+    workspace
+        .write_file("app.mjs", "export const value = 1;")
+        .unwrap();
     let root = workspace.root().to_path_buf();
     let reads = Arc::new(Mutex::new(0));
     let counter = reads.clone();
@@ -99,7 +122,10 @@ fn test_incomplete_source_zip_detects_mutation_between_snapshot_and_read() {
             std::fs::write(root.join(relative), "export const value = 2;").unwrap();
         }
     }));
-    assert_eq!(code(workspace.export_source_zip("test_failed")), "sources_changed");
+    assert_eq!(
+        code(workspace.export_source_zip("test_failed")),
+        "sources_changed"
+    );
     assert_eq!(*reads.lock().unwrap(), 1);
 }
 
@@ -108,7 +134,9 @@ fn test_incomplete_source_zip_resnapshot_rejects_changes_additions_and_removals(
     let temp = Temp::new();
     for change in ["change", "add", "remove"] {
         let mut workspace = open(&temp.0.join(change));
-        workspace.write_file("app.mjs", "export const value = 1;").unwrap();
+        workspace
+            .write_file("app.mjs", "export const value = 1;")
+            .unwrap();
         let root = workspace.root().to_path_buf();
         let snapshots = Arc::new(Mutex::new(0));
         let seen = snapshots.clone();
@@ -119,14 +147,20 @@ fn test_incomplete_source_zip_resnapshot_rejects_changes_additions_and_removals(
                 *seen.lock().unwrap() = calls;
                 if calls == 2 {
                     match change {
-                        "change" => std::fs::write(root.join("app.mjs"), "export const value = 2;").unwrap(),
+                        "change" => {
+                            std::fs::write(root.join("app.mjs"), "export const value = 2;").unwrap()
+                        }
                         "add" => std::fs::write(root.join("new.txt"), "new source").unwrap(),
                         _ => std::fs::remove_file(root.join("app.mjs")).unwrap(),
                     }
                 }
             }));
         }
-        assert_eq!(code(workspace.export_source_zip("test_failed")), "sources_changed", "{change}");
+        assert_eq!(
+            code(workspace.export_source_zip("test_failed")),
+            "sources_changed",
+            "{change}"
+        );
         assert_eq!(*snapshots.lock().unwrap(), 2, "{change}");
     }
 }
@@ -138,22 +172,36 @@ fn test_incomplete_source_zip_resnapshot_rejects_changes_additions_and_removals(
 fn test_incomplete_source_zip_holds_lock_against_host_write() {
     let temp = Temp::new();
     let mut workspace = open(&temp.0.join("project"));
-    workspace.write_file("app.mjs", "export const value = 1;").unwrap();
+    workspace
+        .write_file("app.mjs", "export const value = 1;")
+        .unwrap();
     let shared = Arc::new(Mutex::new(workspace));
     let started = Arc::new(Event::new());
     let done = Arc::new(Event::new());
     let worker: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
     {
         let guard = shared.lock().unwrap();
-        let (writer_shared, writer_started, writer_done, slot) = (shared.clone(), started.clone(), done.clone(), worker.clone());
+        let (writer_shared, writer_started, writer_done, slot) = (
+            shared.clone(),
+            started.clone(),
+            done.clone(),
+            worker.clone(),
+        );
         let mut hooks = guard.hooks.lock().unwrap();
         hooks.sources_calls = 0;
         hooks.sources = Some(Box::new(move |calls: usize| {
             if calls == 1 {
-                let (s, st, d) = (writer_shared.clone(), writer_started.clone(), writer_done.clone());
+                let (s, st, d) = (
+                    writer_shared.clone(),
+                    writer_started.clone(),
+                    writer_done.clone(),
+                );
                 *slot.lock().unwrap() = Some(std::thread::spawn(move || {
                     st.set();
-                    s.lock().unwrap().write_file("app.mjs", "export const value = 2;").unwrap();
+                    s.lock()
+                        .unwrap()
+                        .write_file("app.mjs", "export const value = 2;")
+                        .unwrap();
                     d.set();
                 }));
                 let deadline = Instant::now() + Duration::from_secs(2);
@@ -175,8 +223,14 @@ fn test_incomplete_source_zip_holds_lock_against_host_write() {
     worker.lock().unwrap().take().unwrap().join().unwrap();
     assert!(done.is_set());
     // The archive holds the bytes of the export's own snapshot (its listed digest).
-    assert_eq!(exported.sources[0].2, crate::workspace::digest(b"export const value = 1;"));
-    assert_eq!(shared.lock().unwrap().read_file("app.mjs").unwrap(), "export const value = 2;");
+    assert_eq!(
+        exported.sources[0].2,
+        crate::workspace::digest(b"export const value = 1;")
+    );
+    assert_eq!(
+        shared.lock().unwrap().read_file("app.mjs").unwrap(),
+        "export const value = 2;"
+    );
 }
 
 #[test]
@@ -185,23 +239,47 @@ fn test_incomplete_source_zip_enforces_source_and_both_archive_limits() {
     let mut workspace = open(&temp.0.join("project"));
     let root = workspace.root().to_path_buf();
     std::fs::write(root.join("large.txt"), vec![b'x'; MAX_FILE_BYTES + 1]).unwrap();
-    assert_eq!(code(workspace.export_source_zip("test_failed")), "file_too_large");
+    assert_eq!(
+        code(workspace.export_source_zip("test_failed")),
+        "file_too_large"
+    );
     std::fs::remove_file(root.join("large.txt")).unwrap();
     for name in ["one.txt", "two.txt", "three.txt"] {
         workspace.write_file(name, "x").unwrap();
     }
-    for limits in [(2, crate::workspace::MAX_SOURCE_BYTES, crate::MAX_ARCHIVE_BYTES), (MAX_FILES, 2, crate::MAX_ARCHIVE_BYTES)] {
+    for limits in [
+        (
+            2,
+            crate::workspace::MAX_SOURCE_BYTES,
+            crate::MAX_ARCHIVE_BYTES,
+        ),
+        (MAX_FILES, 2, crate::MAX_ARCHIVE_BYTES),
+    ] {
         workspace.hooks.lock().unwrap().limits = Some(limits);
-        assert_eq!(code(workspace.export_source_zip("test_failed")), "source_limit");
+        assert_eq!(
+            code(workspace.export_source_zip("test_failed")),
+            "source_limit"
+        );
     }
     workspace.hooks.lock().unwrap().limits = None;
     let exported = workspace.export_source_zip("test_failed").unwrap();
-    let report = zip_rows(&exported.payload).into_iter().find(|(name, _, _)| name == "earendel-report.json").unwrap().2;
+    let report = zip_rows(&exported.payload)
+        .into_iter()
+        .find(|(name, _, _)| name == "earendel-report.json")
+        .unwrap()
+        .2;
     let raw: u64 = exported.sources.iter().map(|(_, b, _)| *b).sum::<u64>() + u64::from(report);
     assert!(exported.payload.len() as u64 > raw);
     for bound in [raw - 1, raw] {
-        workspace.hooks.lock().unwrap().limits = Some((MAX_FILES, crate::workspace::MAX_SOURCE_BYTES, bound as usize));
-        assert_eq!(code(workspace.export_source_zip("test_failed")), "archive_limit");
+        workspace.hooks.lock().unwrap().limits = Some((
+            MAX_FILES,
+            crate::workspace::MAX_SOURCE_BYTES,
+            bound as usize,
+        ));
+        assert_eq!(
+            code(workspace.export_source_zip("test_failed")),
+            "archive_limit"
+        );
     }
 }
 
@@ -212,10 +290,22 @@ fn test_fake_executable_and_unsafe_app_names_are_rejected() {
     let app = workspace.root().join("build/app");
     std::fs::write(&app, "fn main() {}").unwrap();
     std::fs::set_permissions(&app, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    assert_eq!(code(workspace.record_artifact("build/app")), "invalid_executable");
-    assert_eq!(code(workspace.package_app("Progetto")), "unverified_artifact");
-    for name in ["../other", "/outside", ".Hidden", "App.app", "", "A/B", "A\nB"] {
-        assert_eq!(code(workspace.package_app(name)), "invalid_app_name", "{name:?}");
+    assert_eq!(
+        code(workspace.record_artifact("build/app")),
+        "invalid_executable"
+    );
+    assert_eq!(
+        code(workspace.package_app("Progetto")),
+        "unverified_artifact"
+    );
+    for name in [
+        "../other", "/outside", ".Hidden", "App.app", "", "A/B", "A\nB",
+    ] {
+        assert_eq!(
+            code(workspace.package_app(name)),
+            "invalid_app_name",
+            "{name:?}"
+        );
     }
     for value in ["sh", "/bin/sh", "../rustc", "rustc --version", ""] {
         assert_eq!(tool(value), None, "{value}");
@@ -227,16 +317,45 @@ fn test_gui_services_do_not_grant_cross_app_access_or_other_profiles() {
     let temp = Temp::new();
     let workspace = open(&temp.0.join("project"));
     let private = workspace.root().join(".earendel-tmp/test");
-    let gui = workspace.policy_text(&private, &Options { gui: true, ..Options::default() }).unwrap();
-    let plain = workspace.policy_text(&private, &Options::default()).unwrap();
-    let compiler = workspace.policy_text(&private, &Options { compiler: true, ..Options::default() }).unwrap();
-    for service in ["com.apple.coreservices.launchservicesd", "com.apple.CARenderServer", "com.apple.windowmanager.server", "com.apple.tccd.system"] {
+    let gui = workspace
+        .policy_text(
+            &private,
+            &Options {
+                gui: true,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+    let plain = workspace
+        .policy_text(&private, &Options::default())
+        .unwrap();
+    let compiler = workspace
+        .policy_text(
+            &private,
+            &Options {
+                compiler: true,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+    for service in [
+        "com.apple.coreservices.launchservicesd",
+        "com.apple.CARenderServer",
+        "com.apple.windowmanager.server",
+        "com.apple.tccd.system",
+    ] {
         assert!(gui.contains(&format!("(global-name \"{service}\")")));
         assert!(!plain.contains(service) && !compiler.contains(service));
     }
     assert!(gui.contains("(allow mach-register (local-name \"com.apple.axserver\"))"));
     assert!(gui.contains("(deny appleevent-send)"));
-    for absent in ["(global-name \"com.apple.axserver\")", "com.apple.coreservices.appleevents", "com.apple.hiservices-xpcservice", "(allow process-info-setcontrol", "(allow process-fork)"] {
+    for absent in [
+        "(global-name \"com.apple.axserver\")",
+        "com.apple.coreservices.appleevents",
+        "com.apple.hiservices-xpcservice",
+        "(allow process-info-setcontrol",
+        "(allow process-fork)",
+    ] {
         assert!(!gui.contains(absent), "{absent}");
     }
 }
@@ -246,8 +365,14 @@ fn test_loopback_capability_is_listener_bound_not_a_port_list_or_receipt() {
     let temp = Temp::new();
     let mut workspace = open(&temp.0.join("project"));
     let private = workspace.root().join(".earendel-tmp/test");
-    let loopback = Options { loopback: true, ..Options::default() };
-    assert!(!workspace.policy_text(&private, &loopback).unwrap().contains("network-"));
+    let loopback = Options {
+        loopback: true,
+        ..Options::default()
+    };
+    assert!(!workspace
+        .policy_text(&private, &loopback)
+        .unwrap()
+        .contains("network-"));
     // `_lease_loopback_listener(ipv6=11434)`: the Rust argument is a bool; the JSON boundary
     // refuses anything else with invalid_loopback_lease (helper binary).
     let lease = workspace.lease_loopback_listener(false).unwrap();
@@ -258,21 +383,33 @@ fn test_loopback_capability_is_listener_bound_not_a_port_list_or_receipt() {
     let policy = workspace.policy_text(&private, &loopback).unwrap();
     assert!(policy.contains(&format!("localhost:{port}")));
     assert!(!policy.contains("localhost:*"));
-    assert!(!workspace.policy_text(&private, &Options::default()).unwrap().contains("network-"));
+    assert!(!workspace
+        .policy_text(&private, &Options::default())
+        .unwrap()
+        .contains("network-"));
     // The guard holds the other family on the same port.
-    let alternate = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, None).unwrap();
+    let alternate =
+        socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, None).unwrap();
     alternate.set_only_v6(true).unwrap();
-    assert!(alternate.bind(&std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)).into()).is_err());
+    assert!(alternate
+        .bind(&std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)).into())
+        .is_err());
     // Another workspace never sees this lease (Python had to insert it into the other's dict;
     // in Rust the lease belongs to its workspace's state), and releasing it closes nothing here.
     let other = open(&temp.0.join("other"));
-    assert!(!other.policy_text(&private, &loopback).unwrap().contains("network-"));
+    assert!(!other
+        .policy_text(&private, &loopback)
+        .unwrap()
+        .contains("network-"));
     other.release_loopback_leases();
     assert!(lease.fileno() >= 0);
     lease.close_listener_only();
     // A closed/reused FD must not revive an old capability.
     let replacement = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    assert!(!workspace.policy_text(&private, &loopback).unwrap().contains("network-"));
+    assert!(!workspace
+        .policy_text(&private, &loopback)
+        .unwrap()
+        .contains("network-"));
     drop(replacement);
     lease.close();
     let next_lease = workspace.lease_loopback_listener(false).unwrap();
@@ -301,7 +438,13 @@ fn test_unknown_profile_arguments_platform_and_missing_tools_fail_closed() {
     let mut workspace = open(&temp.0.join("project"));
     // `([], 1)` and `('rust_build', True)` arrive as a non-string profile / NaN timeout at the
     // JSON boundary; the typed equivalents:
-    for (profile, timeout) in [("sh", 1.0), ("", 1.0), ("rust_build", f64::NAN), ("rust_build", 0.0), ("rust_build", 601.0)] {
+    for (profile, timeout) in [
+        ("sh", 1.0),
+        ("", 1.0),
+        ("rust_build", f64::NAN),
+        ("rust_build", 0.0),
+        ("rust_build", 601.0),
+    ] {
         let value = workspace.run(profile, "", None, timeout).unwrap();
         assert!(!value.ok);
         assert_eq!(value.reason.as_deref(), Some("invalid_profile_or_timeout"));
@@ -309,18 +452,30 @@ fn test_unknown_profile_arguments_platform_and_missing_tools_fail_closed() {
     // `platform.system() != 'Darwin'`: this crate is macOS only; the same answer comes from a
     // host without sandbox-exec.
     let saved = workspace.tools.sandbox_exec.take();
-    assert_eq!(workspace.admission().unwrap()["reason"], "sandbox_unavailable");
+    assert_eq!(
+        workspace.admission().unwrap()["reason"],
+        "sandbox_unavailable"
+    );
     workspace.tools.sandbox_exec = saved;
     workspace.write_file("main.js", "1+1").unwrap();
     workspace.tools.node = None;
-    assert_eq!(workspace.run("node_check", "", None, 120.0).unwrap().reason.as_deref(), Some("missing_node"));
+    assert_eq!(
+        workspace
+            .run("node_check", "", None, 120.0)
+            .unwrap()
+            .reason
+            .as_deref(),
+        Some("missing_node")
+    );
 }
 
 #[test]
 fn test_failed_probe_never_executes_source_and_recovers() {
     let temp = Temp::new();
     let mut workspace = open(&temp.0.join("project"));
-    workspace.write_file("main.py", "raise RuntimeError(\"must not execute\")").unwrap();
+    workspace
+        .write_file("main.py", "raise RuntimeError(\"must not execute\")")
+        .unwrap();
     {
         let mut hooks = workspace.hooks.lock().unwrap();
         hooks.probe = Some(false);
@@ -350,26 +505,38 @@ fn test_probe_cache_is_bound_to_all_actual_lease_fds_and_identity() {
     let calls = |w: &Workspace| w.hooks.lock().unwrap().execute_calls;
     let key = |w: &Workspace| w.shared().probe_cache.iter().next().cloned().unwrap();
     let first = workspace.lease_loopback_listener(false).unwrap();
-    assert!(workspace.probe(&private, true, false, false, false).unwrap());
+    assert!(workspace
+        .probe(&private, true, false, false, false)
+        .unwrap());
     let first_key = key(&workspace);
     assert_eq!(first_key.4, workspace.lease_snapshot());
-    assert!(workspace.probe(&private, true, false, false, false).unwrap());
+    assert!(workspace
+        .probe(&private, true, false, false, false)
+        .unwrap());
     assert_eq!(calls(&workspace), 1);
     first.close_listener_only();
-    assert!(workspace.probe(&private, true, false, false, false).unwrap());
+    assert!(workspace
+        .probe(&private, true, false, false, false)
+        .unwrap());
     assert_eq!(calls(&workspace), 2);
     first.close();
     assert_eq!(workspace.probe_cache_len(), 0);
     let second = workspace.lease_loopback_listener(false).unwrap();
-    assert!(workspace.probe(&private, true, false, false, false).unwrap());
+    assert!(workspace
+        .probe(&private, true, false, false, false)
+        .unwrap());
     assert_eq!(calls(&workspace), 3);
     assert_ne!(key(&workspace), first_key);
     let third = workspace.lease_loopback_listener(true).unwrap();
-    assert!(workspace.probe(&private, true, false, false, false).unwrap());
+    assert!(workspace
+        .probe(&private, true, false, false, false)
+        .unwrap());
     assert_eq!(calls(&workspace), 4);
     assert_eq!(key(&workspace).4.len(), 2);
     third.close();
-    assert!(workspace.probe(&private, true, false, false, false).unwrap());
+    assert!(workspace
+        .probe(&private, true, false, false, false)
+        .unwrap());
     assert_eq!(calls(&workspace), 5);
     assert_eq!(key(&workspace).4.len(), 1);
     second.close();
@@ -385,7 +552,10 @@ fn test_compiler_setcontrol_does_not_block_setsid_and_cargo_is_closed() {
     for profile in ["cargo_build", "cargo_test"] {
         let result = workspace.run(profile, "", None, 120.0).unwrap();
         assert!(!result.ok);
-        assert_eq!(result.reason.as_deref(), Some("cargo_disabled_untrusted_build_scripts"));
+        assert_eq!(
+            result.reason.as_deref(),
+            Some("cargo_disabled_untrusted_build_scripts")
+        );
     }
 }
 
@@ -417,21 +587,44 @@ fn test_actual_rust_compile_test_launch_package_zip_and_tamper() {
         return;
     }
     let root = workspace.root().to_path_buf();
-    built(&mut workspace, "fn main(){println!(\"real executable\");}\n");
+    built(
+        &mut workspace,
+        "fn main(){println!(\"real executable\");}\n",
+    );
     let launched = workspace.run("launch_cli", "", None, 120.0).unwrap();
-    assert!(launched.ok && launched.stdout.contains("real executable"), "{launched:?}");
+    assert!(
+        launched.ok && launched.stdout.contains("real executable"),
+        "{launched:?}"
+    );
     let packaged = workspace.package_app("Progetto").unwrap();
     assert!(packaged.bytes > 10000);
     assert_eq!(workspace.package_app("Progetto").unwrap(), packaged);
-    assert_eq!(workspace.commands_for("launch_gui", "").unwrap().0, vec![vec![root.join(&packaged.executable).to_string_lossy().into_owned()]]);
+    assert_eq!(
+        workspace.commands_for("launch_gui", "").unwrap().0,
+        vec![vec![root
+            .join(&packaged.executable)
+            .to_string_lossy()
+            .into_owned()]]
+    );
     let entries = zip_entries(&workspace.export_zip().unwrap());
-    let mode = |name: &str| entries.iter().find(|(n, _)| n == name).map(|(_, m)| m & 0o777);
+    let mode = |name: &str| {
+        entries
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, m)| m & 0o777)
+    };
     assert_eq!(mode(&packaged.executable), Some(0o755));
     assert_eq!(mode("build/Progetto.app/Contents/Info.plist"), Some(0o644));
-    assert_eq!(mode("build/Progetto.app/Contents/_CodeSignature/CodeResources"), Some(0o644));
+    assert_eq!(
+        mode("build/Progetto.app/Contents/_CodeSignature/CodeResources"),
+        Some(0o644)
+    );
     let extra = root.join("build/Progetto.app/Contents/unverified");
     std::fs::write(&extra, "unverified").unwrap();
-    assert_eq!(code(workspace.package_app("Progetto")), "unverified_app_content");
+    assert_eq!(
+        code(workspace.package_app("Progetto")),
+        "unverified_app_content"
+    );
     std::fs::remove_file(&extra).unwrap();
     let info = root.join("build/Progetto.app/Contents/Info.plist");
     let previous = std::fs::read(&info).unwrap();
@@ -458,26 +651,49 @@ fn test_bundle_seal_tamper_modes_extras_and_stale_build_are_denied_before_launch
         let path = root.join(&row.path);
         let before = std::fs::read(&path).unwrap();
         std::fs::write(&path, "tampered").unwrap();
-        assert_eq!(launch_gui_without_execution(&mut workspace).reason.as_deref(), Some("artifact_changed"));
+        assert_eq!(
+            launch_gui_without_execution(&mut workspace)
+                .reason
+                .as_deref(),
+            Some("artifact_changed")
+        );
         assert_eq!(code(workspace.package_app("Progetto")), "artifact_changed");
         std::fs::write(&path, before).unwrap();
         let original = std::fs::metadata(&path).unwrap().permissions();
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o777)).unwrap();
-        assert_eq!(code(workspace.commands_for("launch_gui", "")), "artifact_changed");
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o777))
+            .unwrap();
+        assert_eq!(
+            code(workspace.commands_for("launch_gui", "")),
+            "artifact_changed"
+        );
         std::fs::set_permissions(&path, original).unwrap();
     }
-    let extra = root.join(&package.path).join("Contents/_CodeSignature/unverified");
+    let extra = root
+        .join(&package.path)
+        .join("Contents/_CodeSignature/unverified");
     std::fs::write(&extra, "unverified").unwrap();
-    assert_eq!(code(workspace.commands_for("launch_gui", "")), "unverified_app_content");
+    assert_eq!(
+        code(workspace.commands_for("launch_gui", "")),
+        "unverified_app_content"
+    );
     std::fs::remove_file(&extra).unwrap();
     built(&mut workspace, "fn main(){println!(\"new build\");}");
-    assert!(!workspace.artifacts().unwrap().iter().any(|row| row.path.contains(".app/")));
+    assert!(!workspace
+        .artifacts()
+        .unwrap()
+        .iter()
+        .any(|row| row.path.contains(".app/")));
     let stale = code(workspace.commands_for("launch_gui", ""));
-    assert!(stale == "unverified_artifact" || stale == "stale_app_bundle", "{stale}");
+    assert!(
+        stale == "unverified_artifact" || stale == "stale_app_bundle",
+        "{stale}"
+    );
     let updated = workspace.package_app("Progetto").unwrap();
     assert_ne!(package.sha256, updated.sha256);
     built(&mut workspace, "fn main(){println!(\"third build\");}");
-    let resources = root.join(&package.path).join("Contents/_CodeSignature/CodeResources");
+    let resources = root
+        .join(&package.path)
+        .join("Contents/_CodeSignature/CodeResources");
     std::fs::write(&resources, "retired seal tampered").unwrap();
     assert_eq!(code(workspace.package_app("Progetto")), "artifact_changed");
     assert_eq!(std::fs::read(&resources).unwrap(), b"retired seal tampered");
@@ -502,7 +718,10 @@ fn test_failed_signing_or_verification_keeps_previous_sealed_bundle() {
             seen.push(argv.iter().map(|a| (*a).to_owned()).collect());
             (seen.len() == failing_call).then_some(1)
         }));
-        assert_eq!(code(workspace.package_app("Progetto")), "app_signing_failed");
+        assert_eq!(
+            code(workspace.package_app("Progetto")),
+            "app_signing_failed"
+        );
         workspace.hooks.lock().unwrap().host = None;
         assert_eq!(workspace.artifacts().unwrap(), previous);
         assert_eq!(calls.lock().unwrap().len(), failing_call);
@@ -524,7 +743,9 @@ fn test_receipt_schema_paths_links_and_persistence_failure_are_closed() {
     let original = std::fs::read(&receipt).unwrap();
     let data: serde_json::Value = serde_json::from_slice(&original).unwrap();
     let mut mutations: Vec<Vec<u8>> = vec![b"not json".to_vec(), vec![b'x'; MAX_FILE_BYTES + 1]];
-    for change in ["root", "path", "mode", "count", "sha", "marker", "bool", "extra"] {
+    for change in [
+        "root", "path", "mode", "count", "sha", "marker", "bool", "extra",
+    ] {
         let mut value = data.clone();
         match change {
             "root" => value["root"] = format!("{}/..", root.display()).into(),
@@ -532,7 +753,14 @@ fn test_receipt_schema_paths_links_and_persistence_failure_are_closed() {
             "mode" => value["files"][0]["mode"] = 0o777.into(),
             "count" => {
                 let files = value["files"].as_array().unwrap().clone();
-                value["files"] = serde_json::Value::Array(files.iter().cycle().take(files.len() * MAX_FILES).cloned().collect());
+                value["files"] = serde_json::Value::Array(
+                    files
+                        .iter()
+                        .cycle()
+                        .take(files.len() * MAX_FILES)
+                        .cloned()
+                        .collect(),
+                );
             }
             "sha" => value["files"][0]["sha256"] = "g".repeat(64).into(),
             "marker" => value["packaged"]["path"] = "build/Other.app".into(),
@@ -541,7 +769,10 @@ fn test_receipt_schema_paths_links_and_persistence_failure_are_closed() {
         }
         mutations.push(serde_json::to_vec(&value).unwrap());
     }
-    let config = HostConfig { python: python(), support_dir: None };
+    let config = HostConfig {
+        python: python(),
+        support_dir: None,
+    };
     for content in mutations {
         std::fs::write(&receipt, &content).unwrap();
         assert_eq!(code(Workspace::new(&root, &config)), "invalid_app_receipt");
@@ -558,9 +789,16 @@ fn test_receipt_schema_paths_links_and_persistence_failure_are_closed() {
     std::fs::write(&receipt, &original).unwrap();
     let mut reopened = Workspace::new(&root, &config).unwrap();
     built(&mut reopened, "fn main(){println!(\"changed\");}");
-    let snapshot = |files: &[crate::workspace::Row]| -> Vec<Vec<u8>> { files.iter().map(|row| std::fs::read(root.join(&row.path)).unwrap()).collect() };
+    let snapshot = |files: &[crate::workspace::Row]| -> Vec<Vec<u8>> {
+        files
+            .iter()
+            .map(|row| std::fs::read(root.join(&row.path)).unwrap())
+            .collect()
+    };
     let before = snapshot(&old.files);
-    reopened.hooks.lock().unwrap().atomic_fails = Some(Box::new(|relative: &str| relative == ".earendel/app-seals.json"));
+    reopened.hooks.lock().unwrap().atomic_fails = Some(Box::new(|relative: &str| {
+        relative == ".earendel/app-seals.json"
+    }));
     assert_eq!(code(reopened.package_app("Progetto")), "app_signing_failed");
     reopened.hooks.lock().unwrap().atomic_fails = None;
     assert_eq!(std::fs::read(&receipt).unwrap(), original);
@@ -568,16 +806,34 @@ fn test_receipt_schema_paths_links_and_persistence_failure_are_closed() {
     // A later failed promotion restores both the protected receipt and old bundle.
     reopened.hooks.lock().unwrap().rename_fails = Some(Box::new(|source: &Path| {
         source.file_name().is_some_and(|n| n == "Progetto.app")
-            && source.parent().and_then(Path::file_name).is_some_and(|n| n.to_string_lossy().starts_with("package-"))
+            && source
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|n| n.to_string_lossy().starts_with("package-"))
     }));
     assert_eq!(code(reopened.package_app("Progetto")), "app_signing_failed");
     reopened.hooks.lock().unwrap().rename_fails = None;
     assert_eq!(std::fs::read(&receipt).unwrap(), original);
     assert_eq!(snapshot(&old.files), before);
-    assert_eq!(reopened.verified_rows().iter().map(|r| r.path.clone()).collect::<Vec<_>>(), vec!["build/app".to_owned()]);
-    assert_eq!(std::fs::read_dir(root.join(".earendel-tmp")).unwrap().count(), 0);
+    assert_eq!(
+        reopened
+            .verified_rows()
+            .iter()
+            .map(|r| r.path.clone())
+            .collect::<Vec<_>>(),
+        vec!["build/app".to_owned()]
+    );
+    assert_eq!(
+        std::fs::read_dir(root.join(".earendel-tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
     std::fs::write(&receipt, "{}").unwrap();
-    assert_eq!(code(reopened.package_app("Progetto")), "app_receipt_changed");
+    assert_eq!(
+        code(reopened.package_app("Progetto")),
+        "app_receipt_changed"
+    );
 }
 
 /// Python wraps `asyncio.create_subprocess_exec` to learn the compiler's pid. Here the compiler
@@ -589,7 +845,11 @@ fn test_stop_observed_real_rustc_group_then_first_build_test_export_succeeds() {
     if !rustc_available(&workspace) {
         return;
     }
-    let functions: String = (0..1000).map(|i| format!("#[inline(never)]fn f{i}(v:u64)->u64{{v.rotate_left(7).wrapping_add({i})}}\n")).collect();
+    let functions: String = (0..1000)
+        .map(|i| {
+            format!("#[inline(never)]fn f{i}(v:u64)->u64{{v.rotate_left(7).wrapping_add({i})}}\n")
+        })
+        .collect();
     let calls: String = (0..1000).map(|i| format!("v=f{i}(v);")).collect();
     let heavy = format!("{functions}fn main(){{let mut v=1u64;{calls}println!(\"{{}}\",v);}}");
     assert!(heavy.len() < MAX_FILE_BYTES);
@@ -601,7 +861,13 @@ fn test_stop_observed_real_rustc_group_then_first_build_test_export_succeeds() {
     let shared = Arc::new(Mutex::new(workspace));
     let runner = {
         let (shared, cancel) = (shared.clone(), cancel.clone());
-        std::thread::spawn(move || shared.lock().unwrap().run("rust_build", "", Some(&cancel), 30.0).unwrap())
+        std::thread::spawn(move || {
+            shared
+                .lock()
+                .unwrap()
+                .run("rust_build", "", Some(&cancel), 30.0)
+                .unwrap()
+        })
     };
     // libproc (as the sweep reads it): a process whose current directory is the workspace and
     // whose program is rustc; fast enough to see it while it compiles.
@@ -612,8 +878,13 @@ fn test_stop_observed_real_rustc_group_then_first_build_test_export_succeeds() {
     while observed.is_none() && Instant::now() < deadline && !runner.is_finished() {
         if let Some(directories) = crate::sweep::working_directories() {
             for (pid, cwd) in directories.rows() {
-                if *cwd == root && crate::ffi::program_path(*pid).is_some_and(|p| String::from_utf8_lossy(&p) == rustc) {
-                    let pgid = rustix::process::getpgid(rustix::process::Pid::from_raw(*pid)).map(|p| p.as_raw_nonzero().get()).unwrap_or(0);
+                if *cwd == root
+                    && crate::ffi::program_path(*pid)
+                        .is_some_and(|p| String::from_utf8_lossy(&p) == rustc)
+                {
+                    let pgid = rustix::process::getpgid(rustix::process::Pid::from_raw(*pid))
+                        .map(|p| p.as_raw_nonzero().get())
+                        .unwrap_or(0);
                     observed = Some((*pid, pgid));
                 }
             }
@@ -625,13 +896,25 @@ fn test_stop_observed_real_rustc_group_then_first_build_test_export_succeeds() {
     cancel.set();
     let result = runner.join().unwrap();
     assert!(result.cancelled, "{result:?}");
-    assert!(rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_err());
+    assert!(
+        rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_err()
+    );
     let mut workspace = Arc::try_unwrap(shared).ok().unwrap().into_inner().unwrap();
-    workspace.write_file("main.rs", "fn main(){println!(\"after stop\");}\n#[test] fn t(){}\n").unwrap();
+    workspace
+        .write_file(
+            "main.rs",
+            "fn main(){println!(\"after stop\");}\n#[test] fn t(){}\n",
+        )
+        .unwrap();
     assert!(workspace.run("rust_build", "", None, 120.0).unwrap().ok);
     assert!(workspace.run("rust_test", "", None, 120.0).unwrap().ok);
     assert!(!workspace.export_zip().unwrap().is_empty());
-    assert_eq!(std::fs::read_dir(workspace.root().join(".earendel-tmp")).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_dir(workspace.root().join(".earendel-tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 /// The sandboxed program talks to the host's own listener through the lease and is denied any
@@ -642,7 +925,11 @@ fn test_host_leased_api_only_python_and_node_ipv4_ipv6() {
     let mut workspace = open(&temp.0.join("project"));
     for ipv6 in [false, true] {
         let address = if ipv6 { "::1" } else { "127.0.0.1" };
-        let family = if ipv6 { "socket.AF_INET6" } else { "socket.AF_INET" };
+        let family = if ipv6 {
+            "socket.AF_INET6"
+        } else {
+            "socket.AF_INET"
+        };
         let foreign = std::net::TcpListener::bind((address, 0)).unwrap();
         let foreign_port = foreign.local_addr().unwrap().port();
         make_test_source(&mut workspace, &format!(
@@ -683,7 +970,9 @@ fn test_host_leased_api_only_python_and_node_ipv4_ipv6() {
 // ------------------------------------------------------- tests/test_developer_check_identity.py
 
 fn never_execute(workspace: &Workspace) {
-    workspace.hooks.lock().unwrap().execute = Some(Box::new(|argv: &[String]| panic!("identity never executes: {argv:?}")));
+    workspace.hooks.lock().unwrap().execute = Some(Box::new(|argv: &[String]| {
+        panic!("identity never executes: {argv:?}")
+    }));
 }
 
 #[test]
@@ -705,10 +994,20 @@ fn test_rust_check_identity_uses_entire_admitted_command_sequence() {
         assert_eq!(identity, workspace.check_identity(profile, "main.rs"));
         assert_ne!(identity, workspace.check_identity(profile, "other.rs"));
     }
-    assert_ne!(workspace.check_identity("rust_build", ""), workspace.check_identity("rust_test", "main.rs"));
+    assert_ne!(
+        workspace.check_identity("rust_build", ""),
+        workspace.check_identity("rust_test", "main.rs")
+    );
     let (test_commands, _) = workspace.commands_for("rust_test", "").unwrap();
     assert_eq!(test_commands.len(), 2);
-    assert_eq!(test_commands[1], vec![workspace.root().join("build/tests").to_string_lossy().into_owned()]);
+    assert_eq!(
+        test_commands[1],
+        vec![workspace
+            .root()
+            .join("build/tests")
+            .to_string_lossy()
+            .into_owned()]
+    );
     workspace.check_identity("rust_test", "");
     assert!(!workspace.running());
     assert!(workspace.verified_rows().is_empty());
@@ -722,12 +1021,25 @@ fn test_read_only_identity_retains_sources_and_workspace_state() {
     workspace.tools.node = Some("/fixture/node".into());
     workspace.write_file("a.test.mjs", "// source\n").unwrap();
     let before_files = workspace.list_files().unwrap();
-    let before = (workspace.verified_rows(), workspace.packaged_app().cloned(), workspace.running(), workspace.has_api_sessions());
+    let before = (
+        workspace.verified_rows(),
+        workspace.packaged_app().cloned(),
+        workspace.running(),
+        workspace.has_api_sessions(),
+    );
     never_execute(&workspace);
     workspace.check_identity("node_test", "");
     workspace.check_identity("node_test", "a.test.mjs");
     assert_eq!(workspace.list_files().unwrap(), before_files);
-    assert_eq!((workspace.verified_rows(), workspace.packaged_app().cloned(), workspace.running(), workspace.has_api_sessions()), before);
+    assert_eq!(
+        (
+            workspace.verified_rows(),
+            workspace.packaged_app().cloned(),
+            workspace.running(),
+            workspace.has_api_sessions()
+        ),
+        before
+    );
 }
 
 /// D10 (security review L2): a leftover that swaps the sealed bundle for another ad-hoc signed
@@ -749,9 +1061,20 @@ fn d10_copy_app_to_copies_the_sealed_bytes_only() {
     // The impostor: the same bundle with another program, re-signed ad hoc (valid signature).
     let app = root.join("build/Progetto.app");
     let evil = root.join("build/evil.app");
-    assert!(std::process::Command::new("/usr/bin/ditto").arg(&app).arg(&evil).status().unwrap().success());
+    assert!(std::process::Command::new("/usr/bin/ditto")
+        .arg(&app)
+        .arg(&evil)
+        .status()
+        .unwrap()
+        .success());
     std::fs::copy("/bin/echo", evil.join("Contents/MacOS/Progetto")).unwrap();
-    assert!(std::process::Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&evil).output().unwrap().status.success());
+    assert!(std::process::Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(&evil)
+        .output()
+        .unwrap()
+        .status
+        .success());
     let impostor = std::fs::read(evil.join("Contents/MacOS/Progetto")).unwrap();
     assert_ne!(impostor, sealed);
     let desktop = temp.0.join("Desktop");
@@ -775,7 +1098,9 @@ fn d10_copy_app_to_copies_the_sealed_bytes_only() {
     let deadline = Instant::now() + Duration::from_secs(20);
     let (mut copies, mut impostors) = (0, 0);
     while Instant::now() < deadline && copies < 25 {
-        let Ok(copied) = workspace.copy_app_to(&desktop, "Copia") else { continue };
+        let Ok(copied) = workspace.copy_app_to(&desktop, "Copia") else {
+            continue;
+        };
         copies += 1;
         if std::fs::read(copied.join("Contents/MacOS/Progetto")).unwrap() != sealed {
             impostors += 1;
@@ -784,9 +1109,18 @@ fn d10_copy_app_to_copies_the_sealed_bytes_only() {
     }
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     attacker.join().unwrap();
-    assert_eq!(impostors, 0, "{impostors} of {copies} copies were the impostor bundle");
+    assert_eq!(
+        impostors, 0,
+        "{impostors} of {copies} copies were the impostor bundle"
+    );
     assert!(copies >= 5, "{copies}");
-    assert!(std::fs::read_dir(root.join(".earendel")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("app-copy-")));
+    assert!(std::fs::read_dir(root.join(".earendel"))
+        .unwrap()
+        .all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("app-copy-")));
 }
 
 // Environment gaps (main 613fd807): delete_file, read_output, probe_lines and the shell's `sh`.
@@ -799,8 +1133,16 @@ fn test_delete_removes_one_source_only_and_can_be_rolled_back() {
     let mut workspace = open(&root);
     workspace.write_file("main.rs", "fn main() {}\n").unwrap();
     workspace.write_file("esempio.csv", "a,b\n1,2\n").unwrap();
-    assert_eq!(workspace.delete_file("esempio.csv").unwrap(), serde_json::json!({"path": "esempio.csv", "deleted": true}));
-    let paths: Vec<String> = workspace.list_files().unwrap().into_iter().map(|row| row.path).collect();
+    assert_eq!(
+        workspace.delete_file("esempio.csv").unwrap(),
+        serde_json::json!({"path": "esempio.csv", "deleted": true})
+    );
+    let paths: Vec<String> = workspace
+        .list_files()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.path)
+        .collect();
     assert_eq!(paths, ["main.rs"]);
     workspace.rollback_file("esempio.csv").unwrap();
     assert_eq!(workspace.read_file("esempio.csv").unwrap(), "a,b\n1,2\n");
@@ -809,8 +1151,14 @@ fn test_delete_removes_one_source_only_and_can_be_rolled_back() {
     let outside = temp.0.join("outside");
     std::fs::write(&outside, "unchanged").unwrap();
     let absolute = outside.to_string_lossy().into_owned();
-    for (path, expected) in [("missing.csv", "file_missing"), ("build/out.txt", "restricted_file"), ("../outside", "unsafe_path"),
-                             (absolute.as_str(), "unsafe_path"), (".earendel/history", "restricted_file"), ("a/../main.rs", "unsafe_path")] {
+    for (path, expected) in [
+        ("missing.csv", "file_missing"),
+        ("build/out.txt", "restricted_file"),
+        ("../outside", "unsafe_path"),
+        (absolute.as_str(), "unsafe_path"),
+        (".earendel/history", "restricted_file"),
+        ("a/../main.rs", "unsafe_path"),
+    ] {
         assert_eq!(code(workspace.delete_file(path)), expected, "{path}");
     }
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "unchanged");
@@ -824,19 +1172,45 @@ fn test_build_outputs_are_read_without_following_links() {
     std::fs::create_dir_all(root.join("build/v")).unwrap();
     let workspace = open(&root);
     std::fs::write(root.join("build/v/sample.csv"), "a,b\n1,2\n").unwrap();
-    assert_eq!(workspace.read_output("build/v/sample.csv", crate::files::READ_OUTPUT_LIMIT).unwrap(), "a,b\n1,2\n");
+    assert_eq!(
+        workspace
+            .read_output("build/v/sample.csv", crate::files::READ_OUTPUT_LIMIT)
+            .unwrap(),
+        "a,b\n1,2\n"
+    );
     let outside = temp.0.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("secret.csv"), "secret").unwrap();
     std::os::unix::fs::symlink(&outside, root.join("build/link")).unwrap();
-    std::os::unix::fs::symlink(outside.join("secret.csv"), root.join("build/file-link.csv")).unwrap();
-    for path in ["build/link/secret.csv", "build/file-link.csv", "main.rs", "build/../x"] {
-        assert_eq!(code(workspace.read_output(path, crate::files::READ_OUTPUT_LIMIT)), "unsafe_path", "{path}");
+    std::os::unix::fs::symlink(outside.join("secret.csv"), root.join("build/file-link.csv"))
+        .unwrap();
+    for path in [
+        "build/link/secret.csv",
+        "build/file-link.csv",
+        "main.rs",
+        "build/../x",
+    ] {
+        assert_eq!(
+            code(workspace.read_output(path, crate::files::READ_OUTPUT_LIMIT)),
+            "unsafe_path",
+            "{path}"
+        );
     }
     std::fs::write(root.join("build/v/latin1.csv"), b"caf\xe9\n").unwrap();
-    assert!(matches!(workspace.read_output("build/v/latin1.csv", 100), Err(crate::workspace::Error::Value)));
-    assert_eq!(workspace.read_output_bytes("build/v/latin1.csv", 100).unwrap(), b"caf\xe9\n");
-    assert_eq!(code(workspace.read_output("build/v/sample.csv", 3)), "file_too_large");
+    assert!(matches!(
+        workspace.read_output("build/v/latin1.csv", 100),
+        Err(crate::workspace::Error::Value)
+    ));
+    assert_eq!(
+        workspace
+            .read_output_bytes("build/v/latin1.csv", 100)
+            .unwrap(),
+        b"caf\xe9\n"
+    );
+    assert_eq!(
+        code(workspace.read_output("build/v/sample.csv", 3)),
+        "file_too_large"
+    );
 }
 
 #[test]
@@ -846,23 +1220,47 @@ fn test_the_workspace_reads_capture_lines_from_the_probe() {
                  not json\n[1]\n{\"capture\":{\"colors\":\"x\"}}\n{\"items\":[],\"capture\":{\"colors\":[]}}\n";
     let (frames, captures) = crate::observe::probe_lines(lines);
     assert_eq!(frames.len(), 2);
-    assert_eq!(serde_json::Value::Array(captures),
-               serde_json::json!([{"t": 0.4, "width": 256, "height": 160, "colors": [["#ff0000", 50.0]]}]));
-    let many: String = (0..250).map(|i| format!("{{\"t\":{i},\"capture\":{{\"colors\":[]}}}}\n")).collect();
+    assert_eq!(
+        serde_json::Value::Array(captures),
+        serde_json::json!([{"t": 0.4, "width": 256, "height": 160, "colors": [["#ff0000", 50.0]]}])
+    );
+    let many: String = (0..250)
+        .map(|i| format!("{{\"t\":{i},\"capture\":{{\"colors\":[]}}}}\n"))
+        .collect();
     let (_, captures) = crate::observe::probe_lines(&many);
     assert_eq!(captures.len(), 200);
-    assert_eq!(serde_json::to_string(&crate::observe::probe_lines("{\"t\":-0,\"capture\":{\"width\":1e2,\"colors\":[0.10]}}").1).unwrap(),
-               "[{\"t\":0,\"width\":100.0,\"height\":null,\"colors\":[0.1]}]");
-    assert_eq!(captures[0], serde_json::json!({"t": 0, "width": null, "height": null, "colors": []}));
+    assert_eq!(
+        serde_json::to_string(
+            &crate::observe::probe_lines(
+                "{\"t\":-0,\"capture\":{\"width\":1e2,\"colors\":[0.10]}}"
+            )
+            .1
+        )
+        .unwrap(),
+        "[{\"t\":0,\"width\":100.0,\"height\":null,\"colors\":[0.1]}]"
+    );
+    assert_eq!(
+        captures[0],
+        serde_json::json!({"t": 0, "width": null, "height": null, "colors": []})
+    );
 }
 
 #[test]
 fn test_sh_is_the_same_shell_and_globbing_is_on() {
     let temp = Temp::new();
     let workspace = open(&temp.0);
-    assert_eq!(workspace.shell_programs().get("sh").map(String::as_str), Some("/bin/zsh"));
-    assert_eq!(crate::workspace::SHELL_COMMAND, ["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c"]);
-    assert_eq!(crate::workspace::SHELL_COMMAND[0], crate::policy::SHELL_INTERPRETER);
+    assert_eq!(
+        workspace.shell_programs().get("sh").map(String::as_str),
+        Some("/bin/zsh")
+    );
+    assert_eq!(
+        crate::workspace::SHELL_COMMAND,
+        ["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c"]
+    );
+    assert_eq!(
+        crate::workspace::SHELL_COMMAND[0],
+        crate::policy::SHELL_INTERPRETER
+    );
 }
 
 /// 2026-10-29 S4: an expenses app and its tests used `spese.dat` and `build/test_*.dat`. The tests
@@ -913,11 +1311,22 @@ fn rust_tests_that_leave_files_in_the_working_directory_fail_and_name_them() {
     let result = workspace.run("rust_test", "", None, 120.0).unwrap();
     assert!(!result.ok, "{result:?}");
     assert_eq!(result.reason.as_deref(), Some("working_directory_writes"));
-    assert_eq!(result.working_directory_writes, Some(vec!["spese.dat".to_string()]));
-    assert_eq!(result.to_json()["working_directory_writes"], serde_json::json!(["spese.dat"]));
+    assert_eq!(
+        result.working_directory_writes,
+        Some(vec!["spese.dat".to_string()])
+    );
+    assert_eq!(
+        result.to_json()["working_directory_writes"],
+        serde_json::json!(["spese.dat"])
+    );
     assert!(result.stdout.contains("test result: ok"), "{result:?}");
     assert!(!root.join("spese.dat").exists());
-    assert_eq!(std::fs::read_dir(root.join(".earendel-tmp")).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_dir(root.join(".earendel-tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 /// The acceptance run of a window app (launch_gui, observe_app) starts outside the project too: a
@@ -934,15 +1343,47 @@ fn window_app_runs_report_data_saved_relative_to_the_working_directory() {
     let launched = workspace.run("launch_gui", "", None, 120.0).unwrap();
     assert!(!launched.ok, "{launched:?}");
     assert_eq!(launched.reason.as_deref(), Some("working_directory_writes"));
-    assert_eq!(launched.working_directory_writes, Some(vec!["build/".to_string(), "spese.dat".to_string()]));
-    let observed = workspace.observe_app(Some(crate::observe::Number::Int(2)), Some(""), None, Some(""), Some("")).unwrap();
-    assert_eq!(observed["working_directory_writes"], serde_json::json!(["build/", "spese.dat"]), "{observed}");
+    assert_eq!(
+        launched.working_directory_writes,
+        Some(vec!["build/".to_string(), "spese.dat".to_string()])
+    );
+    let observed = workspace
+        .observe_app(
+            Some(crate::observe::Number::Int(2)),
+            Some(""),
+            None,
+            Some(""),
+            Some(""),
+        )
+        .unwrap();
+    assert_eq!(
+        observed["working_directory_writes"],
+        serde_json::json!(["build/", "spese.dat"]),
+        "{observed}"
+    );
     assert!(!root.join("spese.dat").exists());
-    built(&mut workspace, "fn main(){ let _ = std::env::temp_dir(); }\n");
+    built(
+        &mut workspace,
+        "fn main(){ let _ = std::env::temp_dir(); }\n",
+    );
     let clean = workspace.run("launch_gui", "", None, 120.0).unwrap();
-    assert!(clean.ok && clean.working_directory_writes.is_none(), "{clean:?}");
-    let observed = workspace.observe_app(Some(crate::observe::Number::Int(2)), Some(""), None, Some(""), Some("")).unwrap();
-    assert!(observed.get("working_directory_writes").is_none(), "{observed}");
+    assert!(
+        clean.ok && clean.working_directory_writes.is_none(),
+        "{clean:?}"
+    );
+    let observed = workspace
+        .observe_app(
+            Some(crate::observe::Number::Int(2)),
+            Some(""),
+            None,
+            Some(""),
+            Some(""),
+        )
+        .unwrap();
+    assert!(
+        observed.get("working_directory_writes").is_none(),
+        "{observed}"
+    );
 }
 
 // ------------------------------------------------------------------------------- Write diagnostics

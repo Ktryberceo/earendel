@@ -47,7 +47,9 @@ fn base(reason: &str) -> Value {
 pub fn probe_lines(text: &str) -> (Vec<Value>, Vec<Value>) {
     let (mut frames, mut captures) = (Vec::new(), Vec::new());
     for line in crate::sweep::py_splitlines(text) {
-        let Ok(Value::Object(value)) = serde_json::from_str::<Value>(line).map(py_numbers) else { continue };
+        let Ok(Value::Object(value)) = serde_json::from_str::<Value>(line).map(py_numbers) else {
+            continue;
+        };
         if value.get("items").is_some_and(Value::is_array) {
             frames.push(Value::Object(value));
         } else if let Some(Value::Object(capture)) = value.get("capture") {
@@ -77,7 +79,11 @@ fn py_numbers(value: Value) -> Value {
             }
         }
         Value::Array(items) => Value::Array(items.into_iter().map(py_numbers).collect()),
-        Value::Object(map) => Value::Object(map.into_iter().map(|(key, item)| (key, py_numbers(item))).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, item)| (key, py_numbers(item)))
+                .collect(),
+        ),
         other => other,
     }
 }
@@ -86,12 +92,18 @@ fn py_numbers(value: Value) -> Value {
 /// without following a link, decoded with `'replace'` (empty when it cannot be opened).
 fn probe_log(log: &Path) -> String {
     use rustix::fs::{Mode, OFlags};
-    let Ok(descriptor) = rustix::fs::open(log, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty()) else {
+    let Ok(descriptor) = rustix::fs::open(
+        log,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) else {
         return String::new();
     };
     let mut raw = Vec::new();
     if let Ok(info) = rustix::fs::fstat(&descriptor) {
-        if rustix::fs::FileType::from_raw_mode(info.st_mode as _) == rustix::fs::FileType::RegularFile {
+        if rustix::fs::FileType::from_raw_mode(info.st_mode as _)
+            == rustix::fs::FileType::RegularFile
+        {
             let mut buffer = vec![0u8; 4 * 1024 * 1024];
             if let Ok(count) = rustix::io::read(&descriptor, &mut buffer) {
                 buffer.truncate(count);
@@ -106,17 +118,38 @@ impl Workspace {
     /// `_screen_pattern_tool()`: the host's screen fixture (developer-support/screen_pattern.swift),
     /// compiled once into `~/Library/Caches/Earendel`.
     pub fn screen_pattern_tool(&self) -> Result<PathBuf> {
-        let source = self.support_dir.as_ref().map(|dir| dir.join("screen_pattern.swift"));
-        let swiftc = which("swiftc").or_else(|| Path::new("/usr/bin/swiftc").exists().then(|| "/usr/bin/swiftc".to_owned()));
+        let source = self
+            .support_dir
+            .as_ref()
+            .map(|dir| dir.join("screen_pattern.swift"));
+        let swiftc = which("swiftc").or_else(|| {
+            Path::new("/usr/bin/swiftc")
+                .exists()
+                .then(|| "/usr/bin/swiftc".to_owned())
+        });
         let (Some(source), Some(swiftc)) = (source.filter(|s| s.is_file()), swiftc) else {
             return Err(WorkspaceError::ScreenPatternUnavailable.into());
         };
         let tag = digest(&std::fs::read(&source)?)[..16].to_owned();
-        let cache = PathBuf::from(PyPath::new(&home()).join("Library/Caches/Earendel").as_string());
+        let cache = PathBuf::from(
+            PyPath::new(&home())
+                .join("Library/Caches/Earendel")
+                .as_string(),
+        );
         let binary = cache.join(format!("screen_pattern-{tag}"));
         if !binary.is_file() {
             std::fs::create_dir_all(&cache)?;
-            let built = host::run(&[&swiftc, "-O", &source.to_string_lossy(), "-o", &binary.to_string_lossy()], None, Duration::from_secs(300));
+            let built = host::run(
+                &[
+                    &swiftc,
+                    "-O",
+                    &source.to_string_lossy(),
+                    "-o",
+                    &binary.to_string_lossy(),
+                ],
+                None,
+                Duration::from_secs(300),
+            );
             match built {
                 Ok(output) if output.code == 0 && binary.is_file() => {}
                 Ok(_) => return Err(WorkspaceError::ScreenPatternUnavailable.into()),
@@ -133,15 +166,32 @@ impl Workspace {
     /// draws (texts, rectangles) and delivers `keys` at given times. Returns the recorded frames so
     /// the developer can see its own window (2026-10-20: an app showed a constant 100 and nothing
     /// in the loop could notice). `None` arguments are values of the wrong type.
-    pub fn observe_app(&mut self, seconds: Option<Number>, keys: Option<&str>, cancel: Option<&Event>, screen: Option<&str>, screen_after: Option<&str>) -> Result<Value> {
-        let Some(seconds) = seconds.filter(|s| (2.0..=20.0).contains(&s.value())) else { return Ok(base("invalid_seconds")) };
-        let key_pattern = pycompat::pyre!(r"(|[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?(,[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?){0,9})");
-        let Some(keys) = keys.filter(|k| key_pattern.is_fullmatch(k)) else { return Ok(base("invalid_keys")) };
+    pub fn observe_app(
+        &mut self,
+        seconds: Option<Number>,
+        keys: Option<&str>,
+        cancel: Option<&Event>,
+        screen: Option<&str>,
+        screen_after: Option<&str>,
+    ) -> Result<Value> {
+        let Some(seconds) = seconds.filter(|s| (2.0..=20.0).contains(&s.value())) else {
+            return Ok(base("invalid_seconds"));
+        };
+        let key_pattern = pycompat::pyre!(
+            r"(|[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?(,[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?){0,9})"
+        );
+        let Some(keys) = keys.filter(|k| key_pattern.is_fullmatch(k)) else {
+            return Ok(base("invalid_keys"));
+        };
         const COLORS: &str = r"[0-9A-Fa-f]{6}(,[0-9A-Fa-f]{6}){0,11}";
         let screen_pattern = pycompat::pyre!(&format!("(|{COLORS})"));
-        let Some(screen) = screen.filter(|s| screen_pattern.is_fullmatch(s)) else { return Ok(base("invalid_screen")) };
+        let Some(screen) = screen.filter(|s| screen_pattern.is_fullmatch(s)) else {
+            return Ok(base("invalid_screen"));
+        };
         let after_pattern = pycompat::pyre!(&format!(r"(|\d{{1,2}}(\.\d)?:{COLORS})"));
-        let Some(screen_after) = screen_after.filter(|s| after_pattern.is_fullmatch(s) && (s.is_empty() || !screen.is_empty())) else {
+        let Some(screen_after) = screen_after
+            .filter(|s| after_pattern.is_fullmatch(s) && (s.is_empty() || !screen.is_empty()))
+        else {
             return Ok(base("invalid_screen_after"));
         };
         if self.tool_path("sandbox-exec").is_none() {
@@ -164,7 +214,16 @@ impl Workspace {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn observe(&mut self, name: &str, private: &Path, seconds: Number, keys: &str, cancel: Option<&Event>, screen: &str, screen_after: &str) -> Result<Value> {
+    fn observe(
+        &mut self,
+        name: &str,
+        private: &Path,
+        seconds: Number,
+        keys: &str,
+        cancel: Option<&Event>,
+        screen: &str,
+        screen_after: &str,
+    ) -> Result<Value> {
         self.root.mkdir(&format!(".earendel-tmp/{name}"))?;
         let before = self.source_hashes()?;
         let (commands, _) = self.commands_for("launch_gui", "")?;
@@ -195,7 +254,15 @@ impl Workspace {
             // `await asyncio.sleep(1.5)`
             std::thread::sleep(Duration::from_millis(1500));
         }
-        let policy = self.policy_text(&step, &Options { gui: true, writes: Writes::Private, screen_capture: true, ..Options::default() })?;
+        let policy = self.policy_text(
+            &step,
+            &Options {
+                gui: true,
+                writes: Writes::Private,
+                screen_capture: true,
+                ..Options::default()
+            },
+        )?;
         let mut request = Request::new(commands[0].clone(), policy, &step, seconds.value() + 15.0);
         request.cancel = self.stop_events(cancel);
         request.cwd = Some(working.clone());

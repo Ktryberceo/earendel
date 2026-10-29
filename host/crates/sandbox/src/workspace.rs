@@ -49,8 +49,14 @@ pub const LOOPBACK_PROFILES: &[&str] = &["python_test", "node_test"];
 /// ffmpeg and ffprobe; leftovers that leave the process group are swept after the run (_sweep).
 pub const CHILD_PROFILES: &[&str] = &["python_test", "node_test", "launch_cli"];
 /// `COMMAND_TOOLS`: run_command: the only programs a job may start by name, in Python's order.
-pub const COMMAND_TOOLS: &[(&str, &str)] =
-    &[("python3", "python"), ("python", "python"), ("node", "node"), ("rustc", "rustc"), ("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe")];
+pub const COMMAND_TOOLS: &[(&str, &str)] = &[
+    ("python3", "python"),
+    ("python", "python"),
+    ("node", "node"),
+    ("rustc", "rustc"),
+    ("ffmpeg", "ffmpeg"),
+    ("ffprobe", "ffprobe"),
+];
 /// `MAX_COMMAND_ARGS = 64`
 pub const MAX_COMMAND_ARGS: usize = 64;
 /// `SHELL_TOOLS`: the Unix tools a model reaches for in a terminal (28 refused in 32 saved jobs,
@@ -58,12 +64,13 @@ pub const MAX_COMMAND_ARGS: usize = 64;
 /// none reaches the network, the person's folders, the clipboard or another app; programs that
 /// exist only to act on the Mac (pbcopy, osascript, open, say) are not on the PATH at all.
 pub const SHELL_TOOLS: &[&str] = &[
-    "awk", "base64", "basename", "bc", "cat", "chmod", "cksum", "cmp", "column", "comm", "cp", "cut", "date", "diff",
-    "dirname", "du", "echo", "egrep", "env", "expand", "expr", "false", "fgrep", "file", "find", "fold", "grep", "gunzip",
-    "gzip", "head", "hexdump", "iconv", "jq", "join", "ln", "ls", "mkdir", "mv", "nl", "od", "paste", "patch", "printf",
-    "pwd", "readlink", "realpath", "rev", "rm", "rmdir", "sed", "seq", "sleep", "sort", "split", "sqlite3", "stat", "tail",
-    "tar", "tee", "test", "time", "touch", "tr", "true", "tsort", "unexpand", "uniq", "unzip", "wc", "xargs", "xxd", "yes",
-    "zcat", "zip",
+    "awk", "base64", "basename", "bc", "cat", "chmod", "cksum", "cmp", "column", "comm", "cp",
+    "cut", "date", "diff", "dirname", "du", "echo", "egrep", "env", "expand", "expr", "false",
+    "fgrep", "file", "find", "fold", "grep", "gunzip", "gzip", "head", "hexdump", "iconv", "jq",
+    "join", "ln", "ls", "mkdir", "mv", "nl", "od", "paste", "patch", "printf", "pwd", "readlink",
+    "realpath", "rev", "rm", "rmdir", "sed", "seq", "sleep", "sort", "split", "sqlite3", "stat",
+    "tail", "tar", "tee", "test", "time", "touch", "tr", "true", "tsort", "unexpand", "uniq",
+    "unzip", "wc", "xargs", "xxd", "yes", "zcat", "zip",
 ];
 /// `MAX_SHELL_CHARS = 8192`
 pub const MAX_SHELL_CHARS: usize = 8192;
@@ -145,7 +152,10 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// `_digest(payload)`: SHA-256 hex.
 pub fn digest(payload: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(payload).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(payload)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// `'source'` or `'artifact'`.
@@ -284,7 +294,11 @@ impl StateHandle {
     }
     /// The tokens of `self._api_sessions`.
     pub fn api_sessions(&self) -> Vec<String> {
-        self.lock().api_sessions.iter().map(|(t, _)| t.clone()).collect()
+        self.lock()
+            .api_sessions
+            .iter()
+            .map(|(t, _)| t.clone())
+            .collect()
     }
     /// Replace `self._api_sessions` (tests that patch it): each token with a cancel callback.
     pub fn set_api_sessions(&self, sessions: Vec<(String, Arc<dyn Fn() + Send + Sync>)>) {
@@ -378,13 +392,21 @@ impl Workspace {
     }
 
     /// `subprocess.run` of a host tool (codesign, ditto) for package_app and copy_app_to.
-    pub(crate) fn host_run(&self, argv: &[&str], env: Option<&[(&str, &str)]>, timeout: Duration) -> Result<host::HostOutput, host::HostError> {
+    pub(crate) fn host_run(
+        &self,
+        argv: &[&str],
+        env: Option<&[(&str, &str)]>,
+        timeout: Duration,
+    ) -> Result<host::HostOutput, host::HostError> {
         #[cfg(test)]
         {
             let mut hooks = self.hooks.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(hook) = hooks.host.as_mut() {
                 if let Some(code) = hook(argv) {
-                    return Ok(host::HostOutput { code, ..host::HostOutput::default() });
+                    return Ok(host::HostOutput {
+                        code,
+                        ..host::HostOutput::default()
+                    });
                 }
             }
         }
@@ -392,9 +414,22 @@ impl Workspace {
     }
 
     /// `_atomic` for the receipt and bundle files of package_app.
-    pub(crate) fn atomic_checked(&self, relative: &str, payload: &[u8], internal: bool, mode: u32) -> Result<()> {
+    pub(crate) fn atomic_checked(
+        &self,
+        relative: &str,
+        payload: &[u8],
+        internal: bool,
+        mode: u32,
+    ) -> Result<()> {
         #[cfg(test)]
-        if self.hooks.lock().unwrap_or_else(|e| e.into_inner()).atomic_fails.as_ref().is_some_and(|fails| fails(relative)) {
+        if self
+            .hooks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .atomic_fails
+            .as_ref()
+            .is_some_and(|fails| fails(relative))
+        {
             return Err(Error::Os(libc::EIO));
         }
         Ok(self.root.atomic(relative, payload, internal, mode)?)
@@ -403,7 +438,14 @@ impl Workspace {
     /// `os.rename` in package_app.
     pub(crate) fn rename(&self, source: &Path, destination: &Path) -> Result<()> {
         #[cfg(test)]
-        if self.hooks.lock().unwrap_or_else(|e| e.into_inner()).rename_fails.as_ref().is_some_and(|fails| fails(source)) {
+        if self
+            .hooks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .rename_fails
+            .as_ref()
+            .is_some_and(|fails| fails(source))
+        {
             return Err(Error::Os(libc::EIO));
         }
         Ok(std::fs::rename(source, destination)?)
@@ -412,7 +454,10 @@ impl Workspace {
 
 impl fmt::Debug for Workspace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Workspace").field("root", &self.root_text).field("tools", &self.tools).finish_non_exhaustive()
+        f.debug_struct("Workspace")
+            .field("root", &self.root_text)
+            .field("tools", &self.tools)
+            .finish_non_exhaustive()
     }
 }
 
@@ -436,7 +481,9 @@ pub fn home() -> String {
 
 /// `shutil.which(name)` (CPython 3.12) for a name without `/`, with the host's `PATH`.
 pub fn which(name: &str) -> Option<String> {
-    let path = std::env::var("PATH").ok().unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".to_owned());
+    let path = std::env::var("PATH")
+        .ok()
+        .unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".to_owned());
     if path.is_empty() {
         return None;
     }
@@ -445,9 +492,18 @@ pub fn which(name: &str) -> Option<String> {
         if !seen.insert(dir) {
             continue;
         }
-        let candidate = if dir.is_empty() { name.to_owned() } else if dir.ends_with('/') { format!("{dir}{name}") } else { format!("{dir}/{name}") };
+        let candidate = if dir.is_empty() {
+            name.to_owned()
+        } else if dir.ends_with('/') {
+            format!("{dir}{name}")
+        } else {
+            format!("{dir}/{name}")
+        };
         let path = Path::new(&candidate);
-        if path.exists() && rustix::fs::access(candidate.as_str(), rustix::fs::Access::EXEC_OK).is_ok() && !path.is_dir() {
+        if path.exists()
+            && rustix::fs::access(candidate.as_str(), rustix::fs::Access::EXEC_OK).is_ok()
+            && !path.is_dir()
+        {
             return Some(candidate);
         }
     }
@@ -457,25 +513,52 @@ pub fn which(name: &str) -> Option<String> {
 /// `_tool(name)`: an installed host tool, resolved; rustup proxies resolved to the toolchain
 /// binary they select.
 pub fn tool(name: &str) -> Option<String> {
-    if !["rustc", "cargo", "rustup", "node", "sandbox-exec", "ffmpeg", "ffprobe"].contains(&name) {
+    if ![
+        "rustc",
+        "cargo",
+        "rustup",
+        "node",
+        "sandbox-exec",
+        "ffmpeg",
+        "ffprobe",
+    ]
+    .contains(&name)
+    {
         return None;
     }
     let found = match which(name) {
         Some(found) => found,
         None => {
-            let mut prefixes: Vec<String> = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into(), "/bin".into()];
+            let mut prefixes: Vec<String> = vec![
+                "/opt/homebrew/bin".into(),
+                "/usr/local/bin".into(),
+                "/usr/bin".into(),
+                "/bin".into(),
+            ];
             if ["rustc", "cargo", "rustup"].contains(&name) {
                 prefixes.insert(0, PyPath::new(&home()).join(".cargo/bin").as_string());
             }
-            prefixes.into_iter().map(|prefix| PyPath::new(&prefix).join(name).as_string()).find(|candidate| executable_file(candidate))?
+            prefixes
+                .into_iter()
+                .map(|prefix| PyPath::new(&prefix).join(name).as_string())
+                .find(|candidate| executable_file(candidate))?
         }
     };
     let resolved = py_realpath(&found);
     if (name == "rustc" || name == "cargo") && resolved.rsplit('/').next() == Some("rustup") {
         // Resolve the selected launcher itself; its directory need not be on PATH.
         let home = home();
-        let env = [("PATH", "/usr/bin:/bin"), ("HOME", home.as_str()), ("RUSTUP_AUTO_INSTALL", "0")];
-        let output = host::run(&[&resolved, "which", name], Some(&env), Duration::from_secs(5)).ok()?;
+        let env = [
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", home.as_str()),
+            ("RUSTUP_AUTO_INSTALL", "0"),
+        ];
+        let output = host::run(
+            &[&resolved, "which", name],
+            Some(&env),
+            Duration::from_secs(5),
+        )
+        .ok()?;
         let text = String::from_utf8(output.stdout).ok()?;
         let selected = PyPath::new(py_strip(&text)).as_string();
         return (output.code == 0 && executable_file(&selected)).then(|| py_realpath(&selected));
@@ -486,7 +569,12 @@ pub fn tool(name: &str) -> Option<String> {
 /// `subprocess.run([...], capture_output=True, timeout=5, env={'PATH': '/usr/bin:/bin'})` and the
 /// stripped UTF-8 stdout, when it succeeded.
 fn xcrun(arguments: &[&str]) -> Option<(i32, String)> {
-    let output = host::run(arguments, Some(&[("PATH", "/usr/bin:/bin")]), Duration::from_secs(5)).ok()?;
+    let output = host::run(
+        arguments,
+        Some(&[("PATH", "/usr/bin:/bin")]),
+        Duration::from_secs(5),
+    )
+    .ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
     Some((output.code, PyPath::new(py_strip(&text)).as_string()))
 }
@@ -497,7 +585,9 @@ impl Workspace {
         let root = Root::create(root)?;
         let root_text = root.path().to_string_lossy().into_owned();
         let mut sdk = None;
-        if let Some((code, candidate)) = xcrun(&["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"]) {
+        if let Some((code, candidate)) =
+            xcrun(&["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"])
+        {
             if code == 0 && Path::new(&candidate).is_dir() {
                 sdk = Some(py_realpath(&candidate));
             }
@@ -514,8 +604,15 @@ impl Workspace {
         };
         let mut node_isolation_supported = false;
         if let Some(node) = tools.node.clone().filter(|n| !n.is_empty()) {
-            if let Ok(help) = host::run(&[&node, "--help"], Some(&[("PATH", "/usr/bin:/bin")]), Duration::from_secs(5)) {
-                node_isolation_supported = help.stdout.windows(b"--test-isolation".len()).any(|w| w == b"--test-isolation");
+            if let Ok(help) = host::run(
+                &[&node, "--help"],
+                Some(&[("PATH", "/usr/bin:/bin")]),
+                Duration::from_secs(5),
+            ) {
+                node_isolation_supported = help
+                    .stdout
+                    .windows(b"--test-isolation".len())
+                    .any(|w| w == b"--test-isolation");
             }
         }
         if let Some((code, candidate)) = xcrun(&["/usr/bin/xcrun", "--find", "clang"]) {
@@ -608,10 +705,18 @@ impl Workspace {
 
     /// The sandbox state `_execute`, `_policy` and `_sweep` read, with the live lease ports.
     pub(crate) fn sandbox(&self) -> Sandbox {
-        let lease_ports = self.lease_snapshot().into_iter().map(|row| row.port).collect();
+        let lease_ports = self
+            .lease_snapshot()
+            .into_iter()
+            .map(|row| row.port)
+            .collect();
         Sandbox {
             root: self.root.clone(),
-            host: Host { root: self.root_text.clone(), tools: self.tools.clone(), lease_ports },
+            host: Host {
+                root: self.root_text.clone(),
+                tools: self.tools.clone(),
+                lease_ports,
+            },
             sdk: self.sdk.clone(),
             arm64: cfg!(target_arch = "aarch64"),
         }
@@ -626,7 +731,10 @@ impl Workspace {
     // Seal receipts
 
     pub(crate) fn read_seal_receipt(&self) -> Result<Option<Vec<u8>>> {
-        match self.root.bytes(".earendel/app-seals.json", true, MAX_FILE_BYTES) {
+        match self
+            .root
+            .bytes(".earendel/app-seals.json", true, MAX_FILE_BYTES)
+        {
             Ok(payload) => Ok(Some(payload)),
             Err(FsError::Workspace(WorkspaceError::FileNotFound)) => Ok(None),
             Err(FsError::Workspace(_)) => Err(WorkspaceError::InvalidAppReceipt.into()),
@@ -636,16 +744,21 @@ impl Workspace {
 
     /// `_validate_seal_receipt(payload)`: the receipt, or `invalid_app_receipt`.
     pub(crate) fn validate_seal_receipt(&self, payload: &[u8]) -> Result<Receipt> {
-        validate_seal_receipt(payload, &self.root_text).ok_or(Error::Workspace(WorkspaceError::InvalidAppReceipt))
+        validate_seal_receipt(payload, &self.root_text)
+            .ok_or(Error::Workspace(WorkspaceError::InvalidAppReceipt))
     }
 
     pub(crate) fn restore_seal_receipt(&self, previous: Option<&[u8]>) -> Result<()> {
         match previous {
-            None => self.root.parent(".earendel/app-seals.json", false, true, |parent, name| {
-                rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::empty())?;
-                Ok(())
-            })?,
-            Some(payload) => self.root.atomic(".earendel/app-seals.json", payload, true, 0o600)?,
+            None => self
+                .root
+                .parent(".earendel/app-seals.json", false, true, |parent, name| {
+                    rustix::fs::unlinkat(parent, name, rustix::fs::AtFlags::empty())?;
+                    Ok(())
+                })?,
+            Some(payload) => self
+                .root
+                .atomic(".earendel/app-seals.json", payload, true, 0o600)?,
         }
         Ok(())
     }
@@ -658,7 +771,11 @@ impl Workspace {
     pub fn prerequisites(&self) -> Prerequisites {
         Prerequisites {
             tools: self.tools.clone(),
-            sandbox_available: self.tools.sandbox_exec.as_deref().is_some_and(|p| !p.is_empty()),
+            sandbox_available: self
+                .tools
+                .sandbox_exec
+                .as_deref()
+                .is_some_and(|p| !p.is_empty()),
             app_signing_available: executable_file("/usr/bin/codesign"),
             sdk: self.sdk.clone(),
             node_test_isolation_none: self.node_isolation_supported,
@@ -667,17 +784,28 @@ impl Workspace {
 
     /// `self._tools[name]` with Python truthiness.
     pub(crate) fn tool_path(&self, name: &str) -> Option<String> {
-        self.tools.items().into_iter().find(|(key, _)| *key == name).and_then(|(_, path)| path.map(str::to_owned))
+        self.tools
+            .items()
+            .into_iter()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, path)| path.map(str::to_owned))
     }
 
     /// `commands()['commands']`: which run_command programs are installed.
     pub fn command_availability(&self) -> BTreeMap<String, bool> {
-        COMMAND_TOOLS.iter().map(|(name, tool)| ((*name).to_owned(), self.tool_path(tool).is_some())).collect()
+        COMMAND_TOOLS
+            .iter()
+            .map(|(name, tool)| ((*name).to_owned(), self.tool_path(tool).is_some()))
+            .collect()
     }
 
     /// `commands()`: which run_command programs are installed, and the package-install state (M2).
     pub fn commands(&self) -> Value {
-        let commands: Map<String, Value> = self.command_availability().into_iter().map(|(k, v)| (k, Value::Bool(v))).collect();
+        let commands: Map<String, Value> = self
+            .command_availability()
+            .into_iter()
+            .map(|(k, v)| (k, Value::Bool(v)))
+            .collect();
         json!({"commands": commands, "package_install": "unavailable_until_local_mirror"})
     }
 
@@ -693,7 +821,10 @@ impl Workspace {
         // `sh` is the same shell: zsh started under that name emulates sh (run 1b: `sh -c "$c"` found no sh).
         programs.insert("sh".to_owned(), SHELL_COMMAND[0].to_owned());
         for name in SHELL_TOOLS {
-            if let Some(found) = [format!("/bin/{name}"), format!("/usr/bin/{name}")].into_iter().find(|path| executable_file(path)) {
+            if let Some(found) = [format!("/bin/{name}"), format!("/usr/bin/{name}")]
+                .into_iter()
+                .find(|path| executable_file(path))
+            {
                 programs.insert((*name).to_owned(), found);
             }
         }
@@ -773,7 +904,9 @@ pub struct Receipt {
 
 /// `type(value) is int` for a JSON number: written without fraction or exponent.
 fn json_int(value: &Value) -> Option<i128> {
-    let Value::Number(number) = value else { return None };
+    let Value::Number(number) = value else {
+        return None;
+    };
     let text = number.to_string();
     if text.contains(['.', 'e', 'E']) {
         return None;
@@ -815,7 +948,10 @@ pub fn validate_seal_receipt(payload: &[u8], root: &str) -> Option<Receipt> {
     let mut total: i128 = 0;
     for row in files {
         let row = row.as_object()?;
-        if !keys_are(row, &["path", "bytes", "sha256", "kind", "executable", "mode"]) {
+        if !keys_are(
+            row,
+            &["path", "bytes", "sha256", "kind", "executable", "mode"],
+        ) {
             return None;
         }
         let path = row["path"].as_str()?;
@@ -838,12 +974,26 @@ pub fn validate_seal_receipt(payload: &[u8], root: &str) -> Option<Receipt> {
         let found = file_path.fullmatch(path)?;
         let (name, inner) = (found.group(1)?, found.group(2)?);
         let binary = format!("MacOS/{name}");
-        if ![binary.as_str(), "Info.plist", "_CodeSignature/CodeResources"].contains(&inner) || executable != (inner == binary) {
+        if ![
+            binary.as_str(),
+            "Info.plist",
+            "_CodeSignature/CodeResources",
+        ]
+        .contains(&inner)
+            || executable != (inner == binary)
+        {
             return None;
         }
         paths.insert(path.to_owned());
         total += bytes;
-        rows.push(Row { path: path.to_owned(), bytes: bytes as u64, sha256: sha256.to_owned(), kind: Kind::Artifact, executable, mode: Some(mode as u32) });
+        rows.push(Row {
+            path: path.to_owned(),
+            bytes: bytes as u64,
+            sha256: sha256.to_owned(),
+            kind: Kind::Artifact,
+            executable,
+            mode: Some(mode as u32),
+        });
     }
     if total > MAX_ARCHIVE_BYTES as i128 {
         return None;
@@ -882,6 +1032,11 @@ pub fn validate_seal_receipt(payload: &[u8], root: &str) -> Option<Receipt> {
     }
     Some(Receipt {
         files: rows,
-        packaged: Marker { path: path.to_owned(), executable, info, build_sha256: build_sha256.to_owned() },
+        packaged: Marker {
+            path: path.to_owned(),
+            executable,
+            info,
+            build_sha256: build_sha256.to_owned(),
+        },
     })
 }

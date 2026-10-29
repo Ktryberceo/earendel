@@ -32,11 +32,16 @@ pub fn getifaddrs() -> Result<Vec<RawInterfaceAddress>, std::io::Error> {
         if !item.ifa_addr.is_null() {
             // SAFETY: a non-NULL `ifa_addr` points to a sockaddr whose first two bytes are `sa_len`
             // and `sa_family` (BSD layout), valid until freeifaddrs.
-            let (length, family) = unsafe { ((*item.ifa_addr).sa_len as usize, (*item.ifa_addr).sa_family) };
+            let (length, family) =
+                unsafe { ((*item.ifa_addr).sa_len as usize, (*item.ifa_addr).sa_family) };
             // SAFETY: the kernel guarantees `sa_len` readable bytes at `ifa_addr` (`ctypes.string_at`
             // reads the same span in Python); copied before the list is freed.
-            let bytes = unsafe { std::slice::from_raw_parts(item.ifa_addr as *const u8, length) }.to_vec();
-            found.push(RawInterfaceAddress { family, sockaddr: bytes });
+            let bytes =
+                unsafe { std::slice::from_raw_parts(item.ifa_addr as *const u8, length) }.to_vec();
+            found.push(RawInterfaceAddress {
+                family,
+                sockaddr: bytes,
+            });
         }
         node = item.ifa_next;
     }
@@ -47,7 +52,6 @@ pub fn getifaddrs() -> Result<Vec<RawInterfaceAddress>, std::io::Error> {
 
 // ---------------------------------------------------------------------------------------------
 // Process inspection for the leftover sweep (`_sandboxed`, `_program_path`, `_working_directories`).
-
 
 extern "C" {
     /// libsystem_sandbox, re-exported by libSystem: `int sandbox_check(pid_t, const char *op,
@@ -76,7 +80,14 @@ pub fn sandbox_allows_lookup(pid: i32, name: &str) -> Option<bool> {
     // SAFETY: both strings are live NUL-terminated buffers for the duration of the call; with
     // SANDBOX_FILTER_GLOBAL_NAME libsandbox reads exactly one variadic `const char *`, which is
     // passed (variadic, as the real prototype requires on arm64).
-    let answer = unsafe { sandbox_check(pid, c"mach-lookup".as_ptr(), SANDBOX_FILTER_GLOBAL_NAME, name.as_ptr()) };
+    let answer = unsafe {
+        sandbox_check(
+            pid,
+            c"mach-lookup".as_ptr(),
+            SANDBOX_FILTER_GLOBAL_NAME,
+            name.as_ptr(),
+        )
+    };
     match answer {
         0 => Some(true),
         1 => Some(false),
@@ -89,7 +100,8 @@ pub fn group_members(pgid: i32) -> Option<Vec<i32>> {
     let mut pids = vec![0 as c_int; 512];
     let bytes = (pids.len() * std::mem::size_of::<c_int>()) as c_int;
     // SAFETY: `pids` is a live, writable buffer of exactly `bytes` bytes.
-    let written = unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast::<c_void>(), bytes) };
+    let written =
+        unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast::<c_void>(), bytes) };
     if written < 0 {
         return None;
     }
@@ -105,7 +117,13 @@ const PATH_MAX_SIZE: usize = 4096;
 pub fn program_path(pid: i32) -> Option<Vec<u8>> {
     let mut buffer = vec![0u8; PATH_MAX_SIZE];
     // SAFETY: `buffer` is a live, writable allocation of exactly PATH_MAX_SIZE bytes, the size passed.
-    let size = unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast::<c_void>(), PATH_MAX_SIZE as u32) };
+    let size = unsafe {
+        libc::proc_pidpath(
+            pid,
+            buffer.as_mut_ptr().cast::<c_void>(),
+            PATH_MAX_SIZE as u32,
+        )
+    };
     if size <= 0 {
         return None;
     }
@@ -128,7 +146,14 @@ pub fn list_user_pids(uid: u32) -> Option<Vec<i32>> {
     let mut pids = vec![0 as c_int; size as usize / int + 256];
     let bytes = (pids.len() * int) as c_int;
     // SAFETY: `pids` is a live, writable buffer of `bytes` bytes; the kernel writes at most that.
-    let written = unsafe { libc::proc_listpids(PROC_UID_ONLY, uid, pids.as_mut_ptr().cast::<c_void>(), bytes) };
+    let written = unsafe {
+        libc::proc_listpids(
+            PROC_UID_ONLY,
+            uid,
+            pids.as_mut_ptr().cast::<c_void>(),
+            bytes,
+        )
+    };
     let count = written / int as c_int;
     if count <= 0 {
         return None;
@@ -145,13 +170,25 @@ pub fn current_directory(pid: i32) -> Option<Vec<u8>> {
     let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
     // SAFETY: `info` is a live, writable structure of exactly `size` bytes, the size passed.
     let written = unsafe {
-        libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&mut info as *mut libc::proc_vnodepathinfo).cast::<c_void>(), size as c_int)
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&mut info as *mut libc::proc_vnodepathinfo).cast::<c_void>(),
+            size as c_int,
+        )
     };
     if written != size as c_int {
         return None;
     }
     // `vip_path` is declared as [[c_char; 32]; 32] (MAXPATHLEN = 1024 contiguous bytes).
-    let path: Vec<u8> = info.pvi_cdir.vip_path.iter().flatten().map(|c| *c as u8).collect();
+    let path: Vec<u8> = info
+        .pvi_cdir
+        .vip_path
+        .iter()
+        .flatten()
+        .map(|c| *c as u8)
+        .collect();
     let end = path.iter().position(|b| *b == 0).unwrap_or(path.len());
     Some(path[..end].to_vec())
 }
@@ -227,7 +264,10 @@ impl Drop for Actions {
 
 extern "C" {
     /// spawn.h (macOS 10.7+): keep `fd` open, same number, under POSIX_SPAWN_CLOEXEC_DEFAULT.
-    fn posix_spawn_file_actions_addinherit_np(actions: *mut libc::posix_spawn_file_actions_t, fd: c_int) -> c_int;
+    fn posix_spawn_file_actions_addinherit_np(
+        actions: *mut libc::posix_spawn_file_actions_t,
+        fd: c_int,
+    ) -> c_int;
 }
 
 /// Attributes and file actions, all allocated in the parent before any fork.
@@ -235,7 +275,9 @@ fn prepare(spec: &Spawn<'_>, exec_in_place: bool) -> io::Result<(Attributes, Act
     let mut attributes = Attributes(std::ptr::null_mut());
     // SAFETY: `attributes.0` is a valid out-pointer; on success it owns an allocation freed by Drop.
     check(unsafe { libc::posix_spawnattr_init(&mut attributes.0) })?;
-    let mut flags = libc::POSIX_SPAWN_CLOEXEC_DEFAULT | libc::POSIX_SPAWN_SETSIGDEF | libc::POSIX_SPAWN_SETSIGMASK;
+    let mut flags = libc::POSIX_SPAWN_CLOEXEC_DEFAULT
+        | libc::POSIX_SPAWN_SETSIGDEF
+        | libc::POSIX_SPAWN_SETSIGMASK;
     if exec_in_place {
         flags |= libc::POSIX_SPAWN_SETEXEC;
     }
@@ -251,11 +293,17 @@ fn prepare(spec: &Spawn<'_>, exec_in_place: bool) -> io::Result<(Attributes, Act
         // SIG_DFL in the child. A Rust host ignores SIGPIPE too.
         libc::sigaddset(&mut defaults, libc::SIGPIPE);
         libc::sigaddset(&mut defaults, libc::SIGXFSZ);
-        check(libc::posix_spawnattr_setsigdefault(&mut attributes.0, &defaults))?;
+        check(libc::posix_spawnattr_setsigdefault(
+            &mut attributes.0,
+            &defaults,
+        ))?;
         let mut mask: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut mask);
         check(libc::posix_spawnattr_setsigmask(&mut attributes.0, &mask))?;
-        check(libc::posix_spawnattr_setflags(&mut attributes.0, flags as libc::c_short))?;
+        check(libc::posix_spawnattr_setflags(
+            &mut attributes.0,
+            flags as libc::c_short,
+        ))?;
     }
     let mut actions = Actions(std::ptr::null_mut());
     // SAFETY: valid out-pointer; on success Drop frees it.
@@ -264,23 +312,48 @@ fn prepare(spec: &Spawn<'_>, exec_in_place: bool) -> io::Result<(Attributes, Act
     // NUL-terminated path that outlive this function's caller (the actions copy the path).
     unsafe {
         match spec.stdin {
-            Stdin::DevNull => check(libc::posix_spawn_file_actions_addopen(&mut actions.0, 0, c"/dev/null".as_ptr(), libc::O_RDWR, 0))?,
-            Stdin::Fd(fd) => check(libc::posix_spawn_file_actions_adddup2(&mut actions.0, fd.as_raw_fd(), 0))?,
+            Stdin::DevNull => check(libc::posix_spawn_file_actions_addopen(
+                &mut actions.0,
+                0,
+                c"/dev/null".as_ptr(),
+                libc::O_RDWR,
+                0,
+            ))?,
+            Stdin::Fd(fd) => check(libc::posix_spawn_file_actions_adddup2(
+                &mut actions.0,
+                fd.as_raw_fd(),
+                0,
+            ))?,
         }
-        check(libc::posix_spawn_file_actions_adddup2(&mut actions.0, spec.stdout.as_raw_fd(), 1))?;
-        check(libc::posix_spawn_file_actions_adddup2(&mut actions.0, spec.stderr.as_raw_fd(), 2))?;
+        check(libc::posix_spawn_file_actions_adddup2(
+            &mut actions.0,
+            spec.stdout.as_raw_fd(),
+            1,
+        ))?;
+        check(libc::posix_spawn_file_actions_adddup2(
+            &mut actions.0,
+            spec.stderr.as_raw_fd(),
+            2,
+        ))?;
         for fd in spec.inherit {
             check(posix_spawn_file_actions_addinherit_np(&mut actions.0, *fd))?;
         }
         if let Some(cwd) = spec.cwd {
-            check(libc::posix_spawn_file_actions_addchdir_np(&mut actions.0, cwd.as_ptr()))?;
+            check(libc::posix_spawn_file_actions_addchdir_np(
+                &mut actions.0,
+                cwd.as_ptr(),
+            ))?;
         }
     }
     Ok((attributes, actions))
 }
 
 fn pointers(strings: &[CString]) -> Vec<*mut c_char> {
-    strings.iter().map(|s| s.as_ptr() as *mut c_char).chain(std::iter::once(std::ptr::null_mut())).collect()
+    strings
+        .iter()
+        .map(|s| s.as_ptr() as *mut c_char)
+        .chain(std::iter::once(std::ptr::null_mut()))
+        .collect()
 }
 
 /// Start `spec` and return the child's pid. Errors are the spawn's `errno` (the parent sees the
@@ -293,7 +366,16 @@ pub fn spawn(spec: &Spawn<'_>) -> io::Result<i32> {
         let mut pid: libc::pid_t = 0;
         // SAFETY: path, argv and envp are NUL-terminated and NULL-terminated arrays that live for
         // the call; attributes and actions are initialised.
-        check(unsafe { libc::posix_spawn(&mut pid, spec.path.as_ptr(), &actions.0, &attributes.0, argv.as_ptr(), envp.as_ptr()) })?;
+        check(unsafe {
+            libc::posix_spawn(
+                &mut pid,
+                spec.path.as_ptr(),
+                &actions.0,
+                &attributes.0,
+                argv.as_ptr(),
+                envp.as_ptr(),
+            )
+        })?;
         return Ok(pid);
     };
     let (attributes, actions) = prepare(spec, true)?;
@@ -338,13 +420,23 @@ pub fn spawn(spec: &Spawn<'_>) -> io::Result<i32> {
                 }
             }
             for (resource, value) in resources {
-                let limit = libc::rlimit { rlim_cur: value, rlim_max: value };
+                let limit = libc::rlimit {
+                    rlim_cur: value,
+                    rlim_max: value,
+                };
                 if libc::setrlimit(resource, &limit) != 0 {
                     fail(*libc::__error());
                 }
             }
             let mut ignored: libc::pid_t = 0;
-            let code = libc::posix_spawn(&mut ignored, spec.path.as_ptr(), &actions.0, &attributes.0, argv.as_ptr(), envp.as_ptr());
+            let code = libc::posix_spawn(
+                &mut ignored,
+                spec.path.as_ptr(),
+                &actions.0,
+                &attributes.0,
+                argv.as_ptr(),
+                envp.as_ptr(),
+            );
             fail(if code == 0 { libc::EINVAL } else { code });
         }
     }
@@ -363,9 +455,15 @@ pub fn spawn(spec: &Spawn<'_>) -> io::Result<i32> {
         return Ok(pid);
     }
     // The child failed before exec: reap it, report its errno.
-    let code = if got == bytes.len() { c_int::from_ne_bytes(bytes) } else { libc::EIO };
+    let code = if got == bytes.len() {
+        c_int::from_ne_bytes(bytes)
+    } else {
+        libc::EIO
+    };
     if let Some(child) = rustix::process::Pid::from_raw(pid) {
-        while let Err(rustix::io::Errno::INTR) = rustix::process::waitpid(Some(child), rustix::process::WaitOptions::empty()) {}
+        while let Err(rustix::io::Errno::INTR) =
+            rustix::process::waitpid(Some(child), rustix::process::WaitOptions::empty())
+        {}
     }
     Err(io::Error::from_raw_os_error(code))
 }
@@ -387,12 +485,24 @@ pub fn password_home() -> Option<String> {
     let mut buffer = vec![0 as c_char; 16 * 1024];
     let mut found: *mut libc::passwd = std::ptr::null_mut();
     // SAFETY: entry, buffer and found are valid for the call; buffer outlives the read of pw_dir.
-    let code = unsafe { libc::getpwuid_r(libc::getuid(), &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found) };
+    let code = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &mut entry,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        )
+    };
     if code != 0 || found.is_null() || entry.pw_dir.is_null() {
         return None;
     }
     // SAFETY: pw_dir points into `buffer`, NUL-terminated by getpwuid_r.
-    Some(unsafe { CStr::from_ptr(entry.pw_dir) }.to_string_lossy().into_owned())
+    Some(
+        unsafe { CStr::from_ptr(entry.pw_dir) }
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 fn unsafe_zeroed_passwd() -> libc::passwd {
@@ -425,7 +535,16 @@ struct ZStream {
 #[link(name = "z")]
 extern "C" {
     fn zlibVersion() -> *const c_char;
-    fn deflateInit2_(strm: *mut ZStream, level: c_int, method: c_int, window_bits: c_int, mem_level: c_int, strategy: c_int, version: *const c_char, stream_size: c_int) -> c_int;
+    fn deflateInit2_(
+        strm: *mut ZStream,
+        level: c_int,
+        method: c_int,
+        window_bits: c_int,
+        mem_level: c_int,
+        strategy: c_int,
+        version: *const c_char,
+        stream_size: c_int,
+    ) -> c_int;
     fn deflate(strm: *mut ZStream, flush: c_int) -> c_int;
     fn deflateEnd(strm: *mut ZStream) -> c_int;
 }
@@ -456,7 +575,18 @@ pub fn raw_deflate(data: &[u8]) -> io::Result<Vec<u8>> {
         reserved: 0,
     };
     // SAFETY: stream is a zeroed z_stream (default allocators); the version string is libz's own.
-    let code = unsafe { deflateInit2_(&mut stream, -1, 8, -15, 8, 0, zlibVersion(), std::mem::size_of::<ZStream>() as c_int) };
+    let code = unsafe {
+        deflateInit2_(
+            &mut stream,
+            -1,
+            8,
+            -15,
+            8,
+            0,
+            zlibVersion(),
+            std::mem::size_of::<ZStream>() as c_int,
+        )
+    };
     if code != Z_OK {
         return Err(io::Error::other("deflateInit2"));
     }
@@ -465,7 +595,8 @@ pub fn raw_deflate(data: &[u8]) -> io::Result<Vec<u8>> {
     let mut run = |stream: &mut ZStream, input: &[u8], flush: c_int| -> io::Result<()> {
         // Python feeds at most UINT_MAX bytes per call; members here are below 64 MiB.
         stream.next_in = input.as_ptr();
-        stream.avail_in = u32::try_from(input.len()).map_err(|_| io::Error::other("input too large"))?;
+        stream.avail_in =
+            u32::try_from(input.len()).map_err(|_| io::Error::other("input too large"))?;
         loop {
             stream.next_out = chunk.as_mut_ptr();
             stream.avail_out = chunk.len() as u32;

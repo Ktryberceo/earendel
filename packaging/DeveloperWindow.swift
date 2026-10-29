@@ -80,6 +80,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private let importButton = NSButton(title: "Importa cartella…", target: nil, action: nil)
     private let refreshButton = NSButton(title: "Aggiorna", target: nil, action: nil)
     private let copyButton = NSButton(title: "Copia nome per la chat", target: nil, action: nil)
+    private let recipeButton = NSButton(title: "Ricetta…", target: nil, action: nil)
     private let analyzeButton = NSButton(title: "Analizza staticamente…", target: nil, action: nil)
     private let previewButton = NSButton(title: "Avvia anteprima", target: nil, action: nil)
     private let stopButton = NSButton(title: "Stop anteprima", target: nil, action: nil)
@@ -135,7 +136,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su copie locali: gli originali restano invariati. REA è sperimentale: le spiegazioni possono contenere errori o citazioni insufficienti; verifica le affermazioni sui sorgenti. Per analizzare una caratteristica JavaScript/Electron, prepara una richiesta statica e incollala in chat. L’anteprima è un’azione separata per frontend e API locale.")
         let projectRow = NSStackView(views: [projectsMenu, refreshButton, importButton])
         projectRow.orientation = .horizontal; projectRow.spacing = 10
-        let actionRow = NSStackView(views: [copyButton, previewButton, stopButton, activity])
+        let actionRow = NSStackView(views: [copyButton, recipeButton, previewButton, stopButton, activity])
         actionRow.orientation = .horizontal; actionRow.spacing = 10
         let analysisHelp = NSTextField(wrappingLabelWithString: "Prepara una domanda sui sorgenti, senza avviare il progetto.")
         let analysisRow = NSStackView(views: [analyzeButton, analysisHelp])
@@ -162,11 +163,13 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             projectsMenu.widthAnchor.constraint(greaterThanOrEqualToConstant: 320)
         ])
         projectsMenu.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for button in [importButton, refreshButton, copyButton, analyzeButton, previewButton, stopButton,
+        for button in [importButton, refreshButton, copyButton, recipeButton, analyzeButton, previewButton, stopButton,
                        importDataButton, inspectDataButton, rollbackDataButton] { button.target = self }
         importButton.action = #selector(importProject)
         refreshButton.action = #selector(refreshProjects)
         copyButton.action = #selector(copyProjectName)
+        recipeButton.action = #selector(showRecipe)
+        recipeButton.setAccessibilityLabel("Mostra e modifica come Earendel costruisce e controlla il progetto")
         analyzeButton.action = #selector(copyStaticAnalysisRequest)
         analyzeButton.setAccessibilityLabel("Prepara richiesta di analisi statica del progetto selezionato")
         previewButton.action = #selector(startPreview)
@@ -220,6 +223,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         refreshButton.isEnabled = available
         projectsMenu.isEnabled = available && !previewActive
         copyButton.isEnabled = available && selectedProject != nil
+        recipeButton.isEnabled = available && selectedProject != nil && !previewActive
         analyzeButton.isEnabled = available && selectedProject != nil && !previewActive
         previewButton.isEnabled = available && selectedProject != nil && !previewActive
         importDataButton.isEnabled = available && selectedProject != nil && !previewActive
@@ -373,6 +377,70 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 self.dataAction("/data/import", projectID: project.id,
                     body: ["project_id": project.id, "path": file.path, "closed_confirmed": true],
                     progress: "Creazione della copia SQLite…", success: "Copia SQLite pronta.")
+            }
+        }
+    }
+
+    /// The recipe the host detected on import (build, test, run commands), shown and editable.
+    @objc private func showRecipe() {
+        guard !busy, !pickerOpen, !previewActive, !stopRequested, let project = selectedProject else { return }
+        begin("Lettura della ricetta…")
+        request("/recipe", method: "POST", body: ["project_id": project.id]) { [weak self] code, value in
+            guard let self = self else { return }
+            self.endAction()
+            guard code == 200, value["project_id"] as? String == project.id,
+                  let recipe = value["recipe"] as? [String: Any], let text = value["text"] as? String else {
+                self.status.stringValue = self.failure(code, value); return
+            }
+            self.presentRecipe(project: project, recipe: recipe, text: text)
+        }
+    }
+
+    private func presentRecipe(project: Project, recipe: [String: Any], text: String) {
+        guard !busy, !pickerOpen, !previewActive, !stopRequested, !closeRequested, selectedProject?.id == project.id else { return }
+        let commands = recipe["commands"] as? [String: Any] ?? [:]
+        let steps = [("build", "Build"), ("test", "Test"), ("run", "Avvio")]
+        var fields: [String: NSTextField] = [:]
+        let document = NSTextView(frame: NSRect(x: 0, y: 0, width: 560, height: 220))
+        document.isEditable = false; document.string = text
+        document.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 560, height: 220))
+        scroll.documentView = document; scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
+        let form = NSStackView(views: [scroll])
+        form.orientation = .vertical; form.alignment = .leading; form.spacing = 8
+        for (step, label) in steps {
+            let field = NSTextField(string: (commands[step] as? [String: Any])?["line"] as? String ?? "")
+            field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            field.placeholderString = "nessun comando"
+            field.setAccessibilityLabel("Comando \(label)")
+            field.widthAnchor.constraint(equalToConstant: 480).isActive = true
+            let row = NSStackView(views: [NSTextField(labelWithString: label), field])
+            row.orientation = .horizontal; row.spacing = 8
+            form.addArrangedSubview(row); fields[step] = field
+        }
+        form.frame = NSRect(x: 0, y: 0, width: 560, height: 330)
+        let alert = NSAlert()
+        alert.messageText = "Ricetta di \(project.name)"
+        alert.informativeText = "Comandi che Earendel usa per costruire e controllare questa copia, ricavati dai suoi file. Modificali se servono altri comandi; lascia vuoto un campo per toglierlo."
+        alert.accessoryView = form
+        alert.addButton(withTitle: "Salva"); alert.addButton(withTitle: "Chiudi")
+        confirmationAlert = alert; pickerOpen = true
+        let generation = dialogGeneration
+        updateControls()
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self = self, self.dialogGeneration == generation else { return }
+            self.confirmationAlert = nil; self.pickerOpen = false
+            guard response == .alertFirstButtonReturn, !self.stopRequested, !self.closeRequested,
+                  self.selectedProject?.id == project.id else { self.updateControls(); return }
+            var changes: [String: String] = [:]
+            for (step, _) in steps { changes[step] = fields[step]?.stringValue ?? "" }
+            self.begin("Salvataggio della ricetta…")
+            self.request("/recipe/edit", method: "POST", body: ["project_id": project.id, "commands": changes]) { [weak self] code, value in
+                guard let self = self else { return }
+                self.status.stringValue = code == 200 && value["project_id"] as? String == project.id
+                    ? "Ricetta salvata. Le prossime richieste su questo progetto usano questi comandi."
+                    : self.failure(code, value)
+                self.endAction()
             }
         }
     }
@@ -583,6 +651,9 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                        "selected_data_required": "Seleziona prima una copia SQLite con Copia database.",
                        "invalid_selected_data": "La selezione SQLite non è più valida. Aggiorna Stato dati prima di riprovare.",
                        "invalid_receipt": "Il runtime non ha confermato l’integrità dello stato dati. Nessun ripristino confermato.",
+                       "invalid_recipe_line": "Comando non valido: una sola riga, al massimo 500 caratteri.",
+                       "invalid_recipe_step": "Passo della ricetta non riconosciuto.",
+                       "invalid_recipe_edit": "Modifica della ricetta non valida.",
                        "previous_unavailable": "La copia SQLite non ha ancora una versione precedente da ripristinare.",
                        "receipt_publication_failed": "Aggiornamento dello stato dati non confermato. Usa Stato dati per verificare la versione effettiva."]
         return reasons[value["reason"] as? String ?? ""] ?? "Operazione non riuscita (HTTP \(code)). Il runtime non ha confermato il risultato."

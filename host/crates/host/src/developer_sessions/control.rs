@@ -61,6 +61,13 @@ pub trait Controller {
     /// Review and undo of the last Arc job (Rust host only: earendel_job::journal).
     fn review_last_job(&self, user: &Value, project_id: &Value) -> Res<Value>;
     fn restore_last_job(&self, user: &Value, window: &Value, project_id: &Value, job_id: &Value) -> Res<Value>;
+    /// The project recipe (Rust host only; the frozen Python host has none).
+    fn recipe(&self, _user: &Value, _project_id: &Value) -> Res<Value> {
+        Err(SessError::session("invalid_project_request"))
+    }
+    fn edit_recipe(&self, _user: &Value, _window: &Value, _project_id: &Value, _commands: &Value) -> Res<Value> {
+        Err(SessError::session("invalid_project_request"))
+    }
 }
 
 const ROUTES: [&str; 9] = [
@@ -328,6 +335,17 @@ fn routes(cl: &dyn ControlLoop, method: &str, route: &str, headers: &Value) -> R
         } else {
             controller.rollback_selected_data(&user, &window, &body_get(&body, "project_id"))
         };
+        cl.release()?;
+        awaited(cl, outcome)?
+    } else if method == "POST" && route == "/earendel/projects/recipe" && keys_are(&body, &["project_id"]) {
+        awaited(cl, controller.recipe(&user, &body_get(&body, "project_id")))?
+    } else if method == "POST" && route == "/earendel/projects/recipe/edit" && keys_are(&body, &["project_id", "commands"]) {
+        if busy(cl)? {
+            return Err(SessError::session("project_busy").into());
+        }
+        // A running job reads the recipe for its checks: never change it underneath.
+        cl.acquire()?;
+        let outcome = controller.edit_recipe(&user, &window, &body_get(&body, "project_id"), &body_get(&body, "commands"));
         cl.release()?;
         awaited(cl, outcome)?
     } else {

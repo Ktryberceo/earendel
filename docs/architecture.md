@@ -178,6 +178,15 @@ terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` al
    `promoted/`, which `developer_skills` lists after the hand-written skills, only when the bench with it
    (`EARENDEL_CANDIDATE_SKILLS`) did not score lower; `curate` archives unhelpful or idle ones, never
    deleting. Bench runs never learn; `skill_learning: false` turns it off for the human test gate.
+   **Project recipes** (2026-10-29, Rust host) — `host/crates/sandbox/src/recipe.rs`: importing a
+   folder (`developer_sessions::import_selected`) detects from the copy's manifests, check script
+   and README/AGENTS/CLAUDE how it builds, tests and runs, and writes `.earendel/recipe.json` +
+   `RECIPE.md` (host-owned, not sources). `DeveloperJob::mandatory_checks` then uses the profile
+   `recipe` (path `build`/`test`), run by `Workspace::run_recipe` through `run_shell`'s sandbox on a
+   fresh copy `build/recipe-src`, with the step's tools added to the PATH and exec of their install
+   folders; a missing tool is reported by name. `/earendel/projects/recipe` and `/recipe/edit` back
+   Progetti → Ricetta…. Try a folder without the app:
+   `cargo run -p earendel-sandbox --example recipe -- <copy> build test`.
 8. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
    drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics through
    the Objective-C runtime (no crates).

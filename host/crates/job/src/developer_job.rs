@@ -947,7 +947,13 @@ impl Job {
         let contract = self.contract();
         let runtime = py::idx(&contract, "runtime")?.clone();
         let mut checks = Vec::new();
-        if runtime.as_str() == Some("rust") {
+        // An imported project is built and tested the way its own files say (its recipe), not
+        // with the profiles of a project Arc writes from scratch.
+        let recipe = h.workspace.read_recipe()?;
+        let steps: Vec<&str> = ["build", "test"].into_iter().filter(|step| recipe.as_ref().is_some_and(|r| r["commands"].get(*step).is_some())).collect();
+        if !steps.is_empty() {
+            checks.extend(steps.into_iter().map(|step| json!({"profile": RECIPE_PROFILE, "path": step})));
+        } else if runtime.as_str() == Some("rust") {
             let files = h.workspace.list_files()?;
             let paths: Vec<Value> = py::items(&files)
                 .cloned()
@@ -996,6 +1002,11 @@ impl Job {
     pub async fn check(&self, h: &Host<'_>, check: &Value, remaining: f64) -> JR<Value> {
         if let Some(f) = h.overrides.get("check") {
             return f.call(vec![check.clone(), py::float(remaining)], Map::new(), Scope::default()).await;
+        }
+        if get(check, "profile").as_str() == Some(RECIPE_PROFILE) {
+            // Real builds of imported projects take longer than a single-file check.
+            let timeout = py_min(json!(600), py::float(remaining));
+            return h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout).await;
         }
         if get(check, "profile").as_str() != Some("sqlite_migrate") {
             let timeout = py_min(json!(120), py::float(remaining));
@@ -1079,6 +1090,9 @@ impl Job {
         crate::plan_context::context(self, h)
     }
 }
+
+/// The check profile of an imported project's recipe step (`path` is the step: build or test).
+pub const RECIPE_PROFILE: &str = "recipe";
 
 /// `re.fullmatch(r'edits\[\d+\]\.path', field)`.
 pub fn edit_path_field(field: &str) -> bool {

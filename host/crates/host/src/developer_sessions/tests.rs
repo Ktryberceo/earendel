@@ -355,3 +355,52 @@ fn review_and_restore_of_the_last_job_belong_to_the_account_and_refuse_outside_c
     assert_eq!(restored["restored"], json!([{"path": "app.mjs", "op": "reverted"}]));
     assert_eq!(std::fs::read_to_string(root.join("app.mjs")).unwrap(), "export const original = true;");
 }
+
+#[test]
+fn import_writes_the_recipe_into_the_copy_and_the_person_can_view_and_edit_it() {
+    let f = fixture();
+    let root = workspace_root(&f);
+    // The fixture has only index.html and app.mjs: no manifest, so no commands, but a recipe.
+    assert!(root.join(".earendel/recipe.json").is_file());
+    assert!(root.join(".earendel/RECIPE.md").is_file());
+    let shown = f.controller.recipe(&s("account"), &f.project_id).unwrap();
+    assert_eq!(shown["project_id"], f.project_id);
+    assert_eq!(shown["recipe"]["commands"], json!({}));
+    assert!(shown["text"].as_str().unwrap().starts_with("# Ricetta del progetto"));
+
+    let edited = f
+        .controller
+        .edit_recipe(&Recorder::default(), &s("account"), &s(WINDOW), &f.project_id, &json!({"test": "node --test"}))
+        .unwrap();
+    assert_eq!(edited["recipe"]["commands"]["test"]["line"], "node --test");
+    assert_eq!(edited["recipe"]["commands"]["test"]["source"], "persona");
+    assert!(edited["text"].as_str().unwrap().contains("`node --test`"));
+    let stored = std::fs::read_to_string(root.join(".earendel/recipe.json")).unwrap();
+    assert!(stored.contains("node --test"));
+    // Another account never sees or edits it; a bad edit changes nothing.
+    assert!(f.controller.recipe(&s("other-account"), &f.project_id).is_err());
+    let refused = f.controller.edit_recipe(&Recorder::default(), &s("account"), &s(WINDOW), &f.project_id, &json!({"deploy": "x"}));
+    assert_eq!(refused.unwrap_err().message, "invalid_recipe_step");
+    assert_eq!(std::fs::read_to_string(root.join(".earendel/recipe.json")).unwrap(), stored);
+}
+
+#[test]
+fn imported_cargo_project_gets_its_cargo_commands() {
+    let base = std::env::temp_dir().join(format!("earendel-sessions-recipe-{}", crate::resident_model::io::uuid4_hex()));
+    let original = base.join("crate");
+    std::fs::create_dir_all(original.join("src")).unwrap();
+    std::fs::write(original.join("Cargo.toml"), "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    std::fs::write(original.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let base = base.canonicalize().unwrap();
+    let host = HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host, PathBuf::from("earendel-migrate"));
+    controller.prepare().unwrap();
+    let project = controller.import_selected(&s("account"), &s(WINDOW), &s(&base.join("crate").to_string_lossy())).unwrap();
+    // The import reply keeps its shape (the native window and the Python host read it).
+    let mut keys: Vec<&String> = project.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["excluded_count", "file_count", "name", "project_id"]);
+    let shown = controller.recipe(&s("account"), &project["project_id"]).unwrap();
+    assert_eq!(shown["recipe"]["commands"]["test"]["line"], "cargo test --offline");
+    let _ = std::fs::remove_dir_all(&base);
+}

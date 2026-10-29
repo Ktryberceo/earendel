@@ -31,6 +31,8 @@ struct MemWs {
     observed: Mutex<Option<Value>>,
     /// The workspace offers the `diagnose` profile (the Rust sandbox does, Python's does not).
     diagnose: AtomicBool,
+    /// An imported project's recipe; None: the project has none.
+    recipe: Mutex<Option<Value>>,
 }
 
 impl MemWs {
@@ -138,6 +140,16 @@ impl Workspace for MemWs {
     fn export_zip(&self) -> JR<Value> {
         *self.exports.lock().unwrap() += 1;
         Ok(py::bytes_value(py::dumps_default(&json!(*self.files.lock().unwrap())).unwrap().as_bytes()))
+    }
+    fn read_recipe(&self) -> JR<Option<Value>> {
+        Ok(self.recipe.lock().unwrap().clone())
+    }
+    fn run_recipe<'a>(&'a self, step: Value, _cancel: Value, _timeout: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            self.runs.lock().unwrap().push(("recipe".into(), py::str_of(&step)));
+            let fixed = self.results.lock().unwrap().get("recipe").cloned();
+            Ok(fixed.unwrap_or_else(|| json!({"ok": true, "exit_code": 0, "stdout": "2 passed", "stderr": ""})))
+        })
     }
     fn read_memory(&self) -> JR<Value> {
         not_here("read_memory")
@@ -1073,4 +1085,61 @@ fn a_preview_cannot_close_the_untrusted_block() {
     // The brief frames the same previews in <attached_files>, after <request>.
     let previews: String = job.input_previews().into_iter().map(|(_, p)| p).collect();
     assert!(!previews.to_lowercase().contains("</person_files") && previews.contains("&lt;/PERSON_FILES>"), "{previews}");
+}
+
+fn imported_recipe() -> Value {
+    json!({"format": 1, "ecosystems": ["python"], "edited": false, "missing": [], "dependencies": [], "documented": [],
+           "instructions": ["README.md"],
+           "commands": {"build": {"line": "python3 -m compileall -q .", "tool": "python3", "source": "pyproject.toml", "available": true},
+                        "test": {"line": "python3 -m pytest -q -p no:cacheprovider", "tool": "python3", "source": "pyproject.toml", "available": true}}})
+}
+
+#[test]
+fn imported_project_is_checked_with_its_recipe_commands() {
+    let ws = MemWs::with(&[("app.py", "print(1)\n"), ("tests/test_app.py", "def test_a():\n    pass\n")]);
+    *ws.recipe.lock().unwrap() = Some(imported_recipe());
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "app.py", "content": "print(2)\n"}))]),
+        turn(vec![call("run_check", json!({"profile": "recipe", "path": "test"}))]),
+        turn(vec![call("finish", json!({"summary": "Prints 2; tests pass."}))]),
+    ]);
+    let reviewer = Script::new(vec![verdict(true, "Matches the request.")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("python"));
+    assert_eq!(block(async { job.mandatory_checks(&h) }).unwrap(), [json!({"profile": "recipe", "path": "build"}), json!({"profile": "recipe", "path": "test"})]);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    let runs: Vec<(String, String)> = ws.runs.lock().unwrap().clone();
+    let expected: Vec<(String, String)> = [("recipe", "test"), ("recipe", "build"), ("recipe", "test")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    assert_eq!(runs, expected, "the person's own commands, never the default python profiles");
+    let seen = chat.seen.lock().unwrap();
+    let first = py::dumps_default(&seen[0]).unwrap();
+    assert!(first.contains("<project_recipe"), "the job's prompt names the recipe");
+    assert!(first.contains("python3 -m pytest -q -p no:cacheprovider"));
+}
+
+#[test]
+fn recipe_without_build_or_test_keeps_the_default_checks_and_unknown_steps_are_refused() {
+    let ws = MemWs::with(&[("app.py", "print(1)\n")]);
+    let mut recipe = imported_recipe();
+    recipe["commands"] = json!({"run": {"line": "python3 app.py", "tool": "python3", "source": "README.md", "available": true}});
+    *ws.recipe.lock().unwrap() = Some(recipe);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("run_check", json!({"profile": "recipe", "path": "test"}))])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    let profiles: Vec<Value> = block(async { job.mandatory_checks(&h) }).unwrap().iter().map(|c| c["profile"].clone()).collect();
+    assert_eq!(profiles[0], json!("python_check"), "{profiles:?}");
+    assert!(!profiles.contains(&json!("recipe")), "{profiles:?}");
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = chat.seen.lock().unwrap();
+    if let Some(messages) = seen.get(1) {
+        assert_eq!(tool_results(messages)[0]["reason"], "unsupported_profile");
+    }
+    assert!(ws.runs.lock().unwrap().iter().all(|r| r.0 != "recipe"));
 }

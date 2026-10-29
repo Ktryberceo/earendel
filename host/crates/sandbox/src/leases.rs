@@ -44,14 +44,30 @@ pub struct LeaseSockets {
 
 impl LeaseSockets {
     fn open(ipv6: bool) -> std::io::Result<LeaseSockets> {
-        let (domain, other) = if ipv6 { (Domain::IPV6, Domain::IPV4) } else { (Domain::IPV4, Domain::IPV6) };
+        let (domain, other) = if ipv6 {
+            (Domain::IPV6, Domain::IPV4)
+        } else {
+            (Domain::IPV4, Domain::IPV6)
+        };
         let listener = Socket::new(domain, Type::STREAM, None)?;
         let guard = Socket::new(other, Type::STREAM, None)?;
         if ipv6 { &listener } else { &guard }.set_only_v6(true)?;
-        let local: SocketAddr = if ipv6 { (Ipv6Addr::LOCALHOST, 0).into() } else { (Ipv4Addr::LOCALHOST, 0).into() };
+        let local: SocketAddr = if ipv6 {
+            (Ipv6Addr::LOCALHOST, 0).into()
+        } else {
+            (Ipv4Addr::LOCALHOST, 0).into()
+        };
         listener.bind(&local.into())?;
-        let port = listener.local_addr()?.as_socket().map(|a| a.port()).ok_or(std::io::ErrorKind::InvalidData)?;
-        let other_address: SocketAddr = if ipv6 { (Ipv4Addr::LOCALHOST, port).into() } else { (Ipv6Addr::LOCALHOST, port).into() };
+        let port = listener
+            .local_addr()?
+            .as_socket()
+            .map(|a| a.port())
+            .ok_or(std::io::ErrorKind::InvalidData)?;
+        let other_address: SocketAddr = if ipv6 {
+            (Ipv4Addr::LOCALHOST, port).into()
+        } else {
+            (Ipv6Addr::LOCALHOST, port).into()
+        };
         guard.bind(&other_address.into())?;
         listener.listen(8)?;
         guard.listen(8)?;
@@ -67,13 +83,22 @@ impl LeaseSockets {
     }
 
     fn close_sockets(&self) {
-        self.listener.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.listener
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         self.guard.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.address_guards.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.address_guards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     fn fd(slot: &Mutex<Option<Socket>>) -> i32 {
-        slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(-1, |s| s.as_raw_fd())
+        slot.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or(-1, |s| s.as_raw_fd())
     }
 
     fn name(slot: &Mutex<Option<Socket>>) -> Option<(String, u16)> {
@@ -120,28 +145,47 @@ impl LoopbackLease {
     /// The body gets a duplicate descriptor of it, so a blocking `accept` never holds the lease's
     /// state (the snapshot and `close` stay immediate); the duplicate closes when the body ends.
     pub fn with_listener<T>(&self, body: impl FnOnce(&Socket) -> T) -> Option<T> {
-        let duplicate = self.inner.listener.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.try_clone().ok()?;
+        let duplicate = self
+            .inner
+            .listener
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()?
+            .try_clone()
+            .ok()?;
         Some(body(&duplicate))
     }
 
     /// `lease.listener.close()` alone (tests: a closed descriptor must not keep the capability).
     #[cfg(test)]
     pub(crate) fn close_listener_only(&self) {
-        self.inner.listener.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.inner
+            .listener
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
     }
 
     /// `close()`: keep the port reserved until a running sandbox has been terminated.
     pub fn close(&self) {
-        let Some(shared) = self.shared.upgrade() else { return };
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
         let api_cancel = {
             let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
-            let current = state.loopback_leases.iter().any(|(token, lease)| *token == self.inner.token && Arc::ptr_eq(lease, &self.inner));
+            let current = state.loopback_leases.iter().any(|(token, lease)| {
+                *token == self.inner.token && Arc::ptr_eq(lease, &self.inner)
+            });
             if !current || self.revoked() {
                 return;
             }
             self.inner.revoked.store(true, Ordering::SeqCst);
             state.probe_cache.clear();
-            let api_cancel = state.api_sessions.iter().find(|(token, _)| *token == self.inner.token).map(|(_, cancel)| cancel.clone());
+            let api_cancel = state
+                .api_sessions
+                .iter()
+                .find(|(token, _)| *token == self.inner.token)
+                .map(|(_, cancel)| cancel.clone());
             if api_cancel.is_none() {
                 if state.running {
                     if let Some(cancel) = &state.lease_cancel {
@@ -149,7 +193,9 @@ impl LoopbackLease {
                     }
                 } else {
                     self.inner.close_sockets();
-                    state.loopback_leases.retain(|(token, _)| *token != self.inner.token);
+                    state
+                        .loopback_leases
+                        .retain(|(token, _)| *token != self.inner.token);
                 }
             }
             api_cancel
@@ -179,10 +225,16 @@ impl Workspace {
                 break;
             }
         }
-        let sockets = Arc::new(opened.ok_or(Error::Workspace(WorkspaceError::LoopbackLeaseUnavailable))?);
-        state.loopback_leases.push((sockets.token.clone(), sockets.clone()));
+        let sockets =
+            Arc::new(opened.ok_or(Error::Workspace(WorkspaceError::LoopbackLeaseUnavailable))?);
+        state
+            .loopback_leases
+            .push((sockets.token.clone(), sockets.clone()));
         state.probe_cache.clear();
-        Ok(LoopbackLease { inner: sockets, shared: Arc::downgrade(&self.shared) })
+        Ok(LoopbackLease {
+            inner: sockets,
+            shared: Arc::downgrade(&self.shared),
+        })
     }
 
     /// `_lease_snapshot()`: the live, unrevoked leases whose sockets still have their endpoints.
@@ -193,8 +245,15 @@ impl Workspace {
             if lease.revoked.load(Ordering::SeqCst) {
                 continue;
             }
-            let other = if lease.endpoint.0 == "127.0.0.1" { "::1" } else { "127.0.0.1" };
-            let (listener_fd, guard_fd) = (LeaseSockets::fd(&lease.listener), LeaseSockets::fd(&lease.guard));
+            let other = if lease.endpoint.0 == "127.0.0.1" {
+                "::1"
+            } else {
+                "127.0.0.1"
+            };
+            let (listener_fd, guard_fd) = (
+                LeaseSockets::fd(&lease.listener),
+                LeaseSockets::fd(&lease.guard),
+            );
             if listener_fd < 0
                 || guard_fd < 0
                 || LeaseSockets::name(&lease.listener) != Some(lease.endpoint.clone())
@@ -202,7 +261,13 @@ impl Workspace {
             {
                 continue;
             }
-            rows.push(SnapshotRow { token: token.clone(), listener_fd, guard_fd, host: lease.endpoint.0.clone(), port: lease.endpoint.1 });
+            rows.push(SnapshotRow {
+                token: token.clone(),
+                listener_fd,
+                guard_fd,
+                host: lease.endpoint.0.clone(),
+                port: lease.endpoint.1,
+            });
         }
         rows.sort();
         rows
@@ -223,7 +288,9 @@ impl Workspace {
                 lease.close_sockets();
             }
             let sessions: Vec<String> = state.api_sessions.iter().map(|(t, _)| t.clone()).collect();
-            state.loopback_leases.retain(|(token, _)| sessions.contains(token));
+            state
+                .loopback_leases
+                .retain(|(token, _)| sessions.contains(token));
             if had_leases {
                 state.probe_cache.clear();
             }
@@ -248,7 +315,11 @@ impl Workspace {
 
     /// The tokens of `self._loopback_leases`, in insertion order.
     pub fn lease_tokens(&self) -> Vec<String> {
-        self.shared().loopback_leases.iter().map(|(token, _)| token.clone()).collect()
+        self.shared()
+            .loopback_leases
+            .iter()
+            .map(|(token, _)| token.clone())
+            .collect()
     }
 
     /// `bool(self._api_sessions)`
@@ -300,19 +371,31 @@ impl LoopbackLease {
     /// `lease.listener.close()` alone, without revoking (Python callers may close the socket
     /// directly; the capability must then be refused). The M2 guards go with the last socket.
     pub fn close_listener(&self) {
-        self.inner.listener.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.inner
+            .listener
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         self.drop_guards_when_closed();
     }
 
     /// `lease._guard.close()` alone, without revoking.
     pub fn close_guard(&self) {
-        self.inner.guard.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.inner
+            .guard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         self.drop_guards_when_closed();
     }
 
     fn drop_guards_when_closed(&self) {
         if self.fileno() < 0 && self.guard_fileno() < 0 {
-            self.inner.address_guards.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.inner
+                .address_guards
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
         }
     }
 }

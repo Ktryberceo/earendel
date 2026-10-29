@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(calc C)
+add_executable(calc main.c)
+enable_testing()
+add_test(NAME calc_runs COMMAND calc)

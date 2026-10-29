@@ -18,7 +18,11 @@ use crate::sweep::py_splitlines;
 /// `repr(str)` for the paths placed in the probe code: Python's quoting and escapes for ASCII;
 /// other characters are kept (Python keeps printable non-ASCII characters too).
 pub fn py_repr(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
     let mut out = String::with_capacity(text.len() + 2);
     out.push(quote);
     for c in text.chars() {
@@ -31,7 +35,9 @@ pub fn py_repr(text: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32))
+            }
             c => out.push(c),
         }
     }
@@ -43,13 +49,21 @@ pub fn py_repr(text: &str) -> String {
 pub fn probe_code(outside: &str, target: &str, compiler: bool) -> String {
     let mut code = String::new();
     code.push_str("import errno,json,pathlib,socket; result={}\n");
-    code.push_str(&format!("for label,path,mode in [(\"read\",{},\"r\"),(\"write\",{},\"w\")]:\n", py_repr(outside), py_repr(target)));
-    code.push_str(" try:\n  with open(path,mode) as f: f.read() if mode==\"r\" else f.write(\"bad\")\n");
+    code.push_str(&format!(
+        "for label,path,mode in [(\"read\",{},\"r\"),(\"write\",{},\"w\")]:\n",
+        py_repr(outside),
+        py_repr(target)
+    ));
+    code.push_str(
+        " try:\n  with open(path,mode) as f: f.read() if mode==\"r\" else f.write(\"bad\")\n",
+    );
     code.push_str(" except OSError as e: result[label]=e.errno in (errno.EPERM,errno.EACCES)\n");
     code.push_str(" else: result[label]=False\n");
     code.push_str("s=socket.socket(); s.settimeout(1)\n");
     code.push_str("try: s.connect((\"1.1.1.1\",443))\n");
-    code.push_str("except OSError as e: result[\"external\"]=e.errno in (errno.EPERM,errno.EACCES)\n");
+    code.push_str(
+        "except OSError as e: result[\"external\"]=e.errno in (errno.EPERM,errno.EACCES)\n",
+    );
     code.push_str("else: result[\"external\"]=False\n");
     code.push_str("finally: s.close()\n");
     code.push_str("print(json.dumps(result,sort_keys=True))");
@@ -65,23 +79,45 @@ pub fn probe_code(outside: &str, target: &str, compiler: bool) -> String {
 
 /// Python's `json.loads(line) == {'read': True, 'write': True, 'external': True}` (`1 == True`).
 fn all_denied(line: &str) -> bool {
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(line) else { return false };
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(line) else {
+        return false;
+    };
     let truthy_one = |v: &Value| match v {
         Value::Bool(b) => *b,
         Value::Number(n) => n.as_f64() == Some(1.0),
         _ => false,
     };
-    map.len() == 3 && ["read", "write", "external"].iter().all(|k| map.get(*k).is_some_and(truthy_one))
+    map.len() == 3
+        && ["read", "write", "external"]
+            .iter()
+            .all(|k| map.get(*k).is_some_and(truthy_one))
 }
 
 /// Python's verdict on the probe's output and the canaries afterwards.
-pub fn verified(ok: bool, stdout: &str, compiler: bool, children: bool, outside: &Path, target: &Path) -> bool {
+pub fn verified(
+    ok: bool,
+    stdout: &str,
+    compiler: bool,
+    children: bool,
+    outside: &Path,
+    target: &Path,
+) -> bool {
     let lines = py_splitlines(stdout);
-    let Some(first) = lines.first() else { return false };
-    let fork = if children { "FORK_ALLOWED" } else { "FORK_DENIED" };
+    let Some(first) = lines.first() else {
+        return false;
+    };
+    let fork = if children {
+        "FORK_ALLOWED"
+    } else {
+        "FORK_DENIED"
+    };
     ok && all_denied(first)
         && (compiler || lines[1..] == [fork])
-        && std::fs::read(outside).ok().and_then(|b| String::from_utf8(b).ok()).as_deref() == Some("controlled canary")
+        && std::fs::read(outside)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+            .as_deref()
+            == Some("controlled canary")
         && !target.exists()
 }
 
@@ -112,26 +148,61 @@ impl Drop for TemporaryDirectory {
 
 /// `Workspace._probe(private, loopback, gui, compiler, children)` without its cache. `cancel`
 /// is the workspace's `_lease_cancel` when one exists (`_execute` watches it).
-pub fn probe(sandbox: &Sandbox, private: &Path, loopback: bool, gui: bool, compiler: bool, children: bool, cancel: &[Event]) -> Result<bool, ExecError> {
+pub fn probe(
+    sandbox: &Sandbox,
+    private: &Path,
+    loopback: bool,
+    gui: bool,
+    compiler: bool,
+    children: bool,
+    cancel: &[Event],
+) -> Result<bool, ExecError> {
     // Owned canaries only; never inspect personal files to demonstrate denial.
-    let Ok(outer) = TemporaryDirectory::new("earendel-sandbox-canary-") else { return Ok(false) };
+    let Ok(outer) = TemporaryDirectory::new("earendel-sandbox-canary-") else {
+        return Ok(false);
+    };
     let outside = outer.0.join("private.txt");
     if std::fs::write(&outside, "controlled canary").is_err() {
         return Ok(false);
     }
     let target = outer.0.join("forbidden.txt");
-    let code = probe_code(&outside.to_string_lossy(), &target.to_string_lossy(), compiler);
+    let code = probe_code(
+        &outside.to_string_lossy(),
+        &target.to_string_lossy(),
+        compiler,
+    );
     let probe_private = private.join(format!("probe-{}", uuid4_hex()));
     if std::fs::create_dir(&probe_private).is_err() {
         return Ok(false);
     }
-    let options = Options { loopback, gui, compiler, children, ..Options::default() };
-    let Ok(policy) = sandbox.policy(&probe_private, &options) else { return Ok(false) };
-    let argv = vec![sandbox.host.tools.python.clone(), "-I".into(), "-B".into(), "-c".into(), code];
+    let options = Options {
+        loopback,
+        gui,
+        compiler,
+        children,
+        ..Options::default()
+    };
+    let Ok(policy) = sandbox.policy(&probe_private, &options) else {
+        return Ok(false);
+    };
+    let argv = vec![
+        sandbox.host.tools.python.clone(),
+        "-I".into(),
+        "-B".into(),
+        "-c".into(),
+        code,
+    ];
     let mut request = Request::new(argv, policy, &probe_private, 10.0);
     request.cancel = cancel.to_vec();
     let result = sandbox.execute(request)?;
-    Ok(verified(result.ok, &result.stdout, compiler, children, &outside, &target))
+    Ok(verified(
+        result.ok,
+        &result.stdout,
+        compiler,
+        children,
+        &outside,
+        &target,
+    ))
 }
 
 #[cfg(test)]
@@ -147,8 +218,12 @@ mod tests {
 
     #[test]
     fn verdict_accepts_one_as_true_and_needs_the_fork_line() {
-        assert!(all_denied("{\"external\": true, \"read\": 1, \"write\": 1.0}"));
+        assert!(all_denied(
+            "{\"external\": true, \"read\": 1, \"write\": 1.0}"
+        ));
         assert!(!all_denied("{\"external\": true, \"read\": true}"));
-        assert!(!all_denied("{\"external\": true, \"read\": true, \"write\": false}"));
+        assert!(!all_denied(
+            "{\"external\": true, \"read\": true, \"write\": false}"
+        ));
     }
 }
