@@ -63,6 +63,12 @@ pub const THINK_MODELS: [&str; 1] = ["qwen3.5:9b"];
 pub const HISTORY_MESSAGES: usize = 6;
 pub const HISTORY_CHARS: usize = 1500;
 pub const ROUTE_KEY: &str = "earendel_route";
+/// The program this chat's nearest host receipt delivered (`{"root", "files"}`), set by the task
+/// loop before routing; a client copy is discarded like a client route.
+pub const DELIVERED_KEY: &str = "earendel_delivered";
+/// The first lines of this turn's text attachments (`{file id: lines}`), set by the task loop
+/// before routing; a client copy is discarded like a client route.
+pub const PREVIEW_KEY: &str = "earendel_previews";
 pub const PROJECT_HEADER: &str = "x-earendel-project";
 pub const RUNTIMES: [&str; 3] = ["rust", "python", "node"];
 pub const FILE_FORMATS: [&str; 18] =
@@ -75,10 +81,11 @@ pub const SYSTEM: &str = concat!(
     "(an app, program, tool, game, service, library or script, new or an existing project);\n",
     "- run_command: the user wants a job done now on their files or data with an installed ",
     "program (media conversion, cutting, extracting, inspecting, counting, a quick computation), ",
-    "not a program written for them;\n",
+    "not a program written for them, and not to read an attached document or look at an attached image;\n",
     "- create_file: the user explicitly asks for a file (a document, spreadsheet, PDF, CSV ",
     "or similar to keep or download);\n",
     "- reply: everything else, answered in the chat: questions, explanations, how-to, advice, ",
+    "what an attached document says or an attached image shows (the chat reads attachments and sees images), ",
     "discussion, searches, translations, texts written in the chat (messages, stories, poems), ",
     "code examples shown in the chat; also when the user ",
     "tells you not to create or change anything yet, and when the request is too unclear to act ",
@@ -121,7 +128,8 @@ pub fn run_command_tool() -> Value {
         "description": concat!("Run one installed program (ffmpeg, ffprobe, python3, node) once, in a private ",
                                "folder of this chat without network. The attached files are in in/; write every ",
                                "result file into out/, which is returned to the user as attachments; what the ",
-                               "program prints is shown too. One program and its arguments: no shell, no pipes."),
+                               "program prints is shown too. One program and its arguments: no shell, no pipes. ",
+                               "Not for reading a PDF or text file or looking at an image: reply already sees them."),
         "parameters": {"type": "object", "properties": {
             "command": {"type": "string", "description": "Program and arguments, with paths in in/ and out/."}
         }, "required": ["command"]}}})
@@ -434,7 +442,11 @@ pub fn conversation(body: &Value, history: Option<&Value>, routes: &Routes) -> R
         turns.pop();
     }
     let mut parts = vec![current.clone()];
-    for note in [project_note(body, &current, Some(&Value::Array(history.clone())), routes)?, crate::chat_commands::attachment_note(body)?] {
+    for note in [
+        project_note(body, &current, Some(&Value::Array(history.clone())), routes)?,
+        crate::chat_commands::attachment_note(body)?,
+        crate::chat_commands::delivered_note(body)?,
+    ] {
         if !note.is_empty() {
             parts.push(note);
         }
@@ -462,18 +474,49 @@ pub fn project_note(body: &Value, current: &str, history: Option<&Value>, routes
             .map(|m| di::text(get(m, "content")))
             .collect();
     }
+    let Some(route) = nearest_route(&priors, routes).filter(|r| get(r, "route") == &json!("develop")) else { return Ok(String::new()) };
+    let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
+    // Naming start_project here made Light deliberate past its output cap on plain questions.
+    Ok(format!("[Il progetto {runtime} di questa chat è già scritto, verificato e consegnato.]"))
+}
+
+/// The route of the latest earlier request this host remembers.
+fn nearest_route(priors: &[String], routes: &Routes) -> Option<Value> {
     let empty = json!({});
-    for prior in priors.iter().rev() {
-        let Some(route) = di::route_of(&empty, Some(prior), routes) else { continue };
-        let route = route.value;
-        if get(&route, "route") != &json!("develop") {
-            return Ok(String::new());
-        }
-        let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
-        // Naming start_project here made Light deliberate past its output cap on plain questions.
-        return Ok(format!("[Il progetto {runtime} di questa chat è già scritto, verificato e consegnato.]"));
+    priors.iter().rev().find_map(|prior| di::route_of(&empty, Some(prior), routes)).map(|r| r.value)
+}
+
+/// A command whose program the chat sandbox refuses (rc1 trial rows 39 and 43: `cat progetto/main.py`
+/// for a correction, `cd /tmp && python3 -c …` to rewrite a delivered program) only ever showed
+/// "Non ho eseguito". In a chat whose project was delivered, a request that is not a question
+/// continues that project; anything else is answered in the chat.
+pub fn rescue_refused_command(action: &mut Map<String, Value>, body: &Value, current: &str, routes: &Routes) {
+    if action.get("route") != Some(&json!("command")) {
+        return;
     }
-    Ok(String::new())
+    let command = action.get("command").and_then(Value::as_str).unwrap_or("");
+    let allowed = match pycompat::shlex::split(command, false) {
+        Ok(argv) => argv.first().is_some_and(|p| earendel_sandbox::workspace::COMMAND_TOOLS.iter().any(|(n, _)| n == p)),
+        Err(_) => false,
+    };
+    if allowed {
+        return;
+    }
+    let prior = nearest_route(&di::branch_users(body, current), routes).filter(|r| get(r, "route") == &json!("develop"));
+    let question = text::strip(current).ends_with('?');
+    action.remove("command");
+    match prior {
+        Some(prior) if truthy(get(body, DELIVERED_KEY)) && !question => {
+            action.insert("route".into(), json!("develop"));
+            for key in ["runtime", "graphical", "desktop"] {
+                action.insert(key.into(), get(&prior, key).clone());
+            }
+        }
+        _ => {
+            action.insert("route".into(), json!("chat"));
+        }
+    }
+    action.insert("rescued".into(), json!("command_not_allowed"));
 }
 
 /// Which model takes the first action for each chat model. Heavy (a coding model) started
@@ -528,9 +571,10 @@ pub fn route_request(
     let mut reason = String::new();
     let messages = conversation(body, history, routes)?;
     let decided = match decide {
-        Some(decide) => decide(messages, project_mode),
+        Some(decide) => decide(messages.clone(), project_mode),
         None => first_action(&messages, &json!(model), project_mode, agent_timeout_s(), stream),
     };
+    capture_routing(&messages, &decided);
     let (mut action, source) = match decided {
         Ok(action) => (action, if project_mode { "project" } else { "model" }),
         Err(AgentError::Unavailable(why)) => {
@@ -547,6 +591,7 @@ pub fn route_request(
         map.insert("route".into(), json!("develop"));
     }
     let Value::Object(mut route) = action.clone() else { return Err(not_mapping(&action)) };
+    rescue_refused_command(&mut route, body, &current, routes);
     route.insert("source".into(), json!(source));
     route.insert("model".into(), json!(model));
     route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
@@ -566,6 +611,23 @@ pub fn route_request(
         Some(_) => {}
     }
     Ok(Some(route))
+}
+
+/// With `EARENDEL_ROUTER_CAPTURE=<file>` (a debugging launch only, never set by the app), each
+/// routing call appends the exact messages the router read and what it chose, one JSON line. The
+/// rc1 trial's misroutes did not reproduce from the saved chat (2026-10-29), so the input is
+/// captured instead of reconstructed.
+fn capture_routing(messages: &Value, decided: &Result<Value, AgentError>) {
+    let Some(path) = std::env::var_os("EARENDEL_ROUTER_CAPTURE").filter(|p| !p.is_empty()) else { return };
+    let chose = match decided {
+        Ok(action) => action.clone(),
+        Err(error) => json!({"error": format!("{error:?}")}),
+    };
+    let line = json!({"at": monotonic(), "messages": messages, "chose": chose}).to_string() + "\n";
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+    if let Ok(mut file) = file {
+        let _ = std::io::Write::write_all(&mut file, line.as_bytes());
+    }
 }
 
 /// `Path.is_symlink()`: errors other than "not there" propagate (EACCES).
@@ -620,6 +682,16 @@ pub fn save_routes(routes: &Routes, routes_file: Option<&Path>) -> Result<(), Ra
         std::fs::rename(&temporary, file)
     })(); // memory still holds the route for this run
     Ok(())
+}
+
+/// The message names exactly one Arc project id and that project exists (`exists`): the person
+/// chose the project, as with the Progetto switch (rc1 trial, row 38).
+pub fn names_existing_project(current: &str, exists: &dyn Fn(&str) -> bool) -> bool {
+    let named = di::named_project_ids(current);
+    match named.as_slice() {
+        [first, rest @ ..] => rest.iter().all(|n| n == first) && exists(first),
+        [] => false,
+    }
 }
 
 pub fn project_mode_requested(headers: &Value) -> Result<bool, Raise> {

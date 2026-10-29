@@ -40,8 +40,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         body['messages'].append({'role': 'assistant', 'content': '999', 'output': []})
         await filt.outlet(body, __event_emitter__=events.append)
         answer = body['messages'][-1]
-        self.assertEqual(answer['content'], '24')
-        self.assertEqual(answer['output'][0]['content'][0]['text'], '24')
+        # Several operations are shown with their steps (S4 row 7, 2026-10-29).
+        shown = 'Passaggi:\n- 3 + 9 = 12\n- 12 × 4 = 48\n- 48 ÷ 2 = 24\n\nRisultato: 24'
+        self.assertEqual(answer['content'], shown)
+        self.assertEqual(answer['output'][0]['content'][0]['text'], shown)
         self.assertEqual(events[-1]['data']['output'], answer['output'])
         self.assertTrue(events[-1]['data']['done'])
 
@@ -191,6 +193,18 @@ class FirstLaunchTests(unittest.TestCase):
             exec(compile(pin.budget_source(), 'bundle-filter', 'exec'), namespace)
         with self.assertRaises(ValueError):
             namespace['fit_messages']([{'role': 'user', 'content': 'x' * 6000}])
+
+    def test_heavy_chats_at_its_measured_context(self):
+        # 2026-10-29: Heavy chats at 131072 so Light (the router) stays loaded beside it (rc1 trial);
+        # Light and Medium keep the profile until measured.
+        self.assertEqual(pin.model_body('qwen3.6:35b-coding', True, False)['params']['num_ctx'], 131072)
+        self.assertEqual(pin.model_body('qwen3.5:9b', True, False)['params']['num_ctx'], pin.CHAT_NUM_CTX)
+        namespace = {}
+        exec(compile(pin.budget_source(), 'bundle-filter', 'exec'), namespace)
+        long = [{'role': 'user', 'content': ' '.join(f'w{i}' for i in range(15000))}]
+        with self.assertRaises(ValueError):
+            namespace['fit_messages'](long, 0, namespace['prompt_budget']('qwen3.5:9b'))
+        self.assertEqual(namespace['fit_messages'](long, 0, namespace['prompt_budget']('qwen3.6:35b-coding'))[0], long)
 
     def test_cancel_setup_stops_its_child_processes(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -40,6 +40,7 @@ vm.runInNewContext(src, context);
     assert.equal(node.parentElement.inserted.length,1);
     assert.equal(node.parentElement.inserted[0].dataset.fileId,id);
     assert.equal(node.parentElement.inserted[0].href,'/api/v1/files/'+id+'/content?attachment=true');
+    assert.match(node.parentElement.inserted[0].style.cssText,/align-self:flex-start;width:max-content/);
     assert.equal(node.dataset.earendelPreviewId,id);
   });
   let prevented=false,stopped=false;

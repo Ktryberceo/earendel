@@ -1,0 +1,254 @@
+{
+ "summary": {
+  "date": "2026-10-29",
+  "git": "3ecc8617-dirty",
+  "model": "qwen3.5:9b",
+  "set": "attachments-a1.json",
+  "set_version": null,
+  "set_sha256": "b1a7ff9bdb765d8f3d0250357641e9aea6b7201bdc649cdbb8a4e0e5572c96e8",
+  "prompt_sha256": "d595c83f09cd391308a8fb6aadfbeebf5429514a66c03621a6931a0ab9761275",
+  "requests": 8,
+  "repeats": 1,
+  "first_action_accuracy": 1.0,
+  "keyword_accuracy": 0.0,
+  "flag_accuracy": 1.0,
+  "by_category": {
+   "develop": {
+    "n": 8,
+    "model": 8,
+    "keyword": 0
+   }
+  },
+  "seconds_median": 13.28,
+  "seconds_p90": 14.92,
+  "seconds_max": 14.92,
+  "warmup_seconds": 5.11,
+  "failures": []
+ },
+ "rows": [
+  {
+   "id": "a01",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Python script per raggruppare spese bancarie per categoria e analisi mensile"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 12.95,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "a02",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Programma Node che calcola medie studenti e segnala chi ha meno di 6 in due materie"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 13.82,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "a03",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Rust terminal app to find best and worst week from steps CSV"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 14.92,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "a04",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Python script to analyze gym attendance and flag inactive members"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 10.18,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "file",
+   "keyword_correct": false
+  },
+  {
+   "id": "a05",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Tool Node che conta errori per ora e top 5 URL falliti"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 13.35,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "a06",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Programma Python per stimare consumo gas e avvisare se superi la media dell'anno scorso"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 12.17,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "a07",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Programma Rust per elencare doppioni e valore totale per genere di vinili"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 13.28,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "a08",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Script Node per controllare turni ospedalieri e rilevare notti consecutive"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 11.09,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  }
+ ]
+}

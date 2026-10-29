@@ -11,6 +11,7 @@ import asyncio
 import contextvars
 import hashlib
 import json
+import math
 import stat
 import os
 import urllib.request
@@ -50,6 +51,15 @@ def _context_tokens(value):
 
 
 ACTOR_NUM_CTX = _context_tokens(os.environ.get('EARENDEL_ACTOR_NUM_CTX'))
+# Models whose actor context is measured on this Mac. Heavy at 262144 (2026-10-29): n_ctx 262144 with a KV
+# cache of 5,120 MiB plus 512 MiB for the MTP layer, all on the GPU, loaded in 12.6 s, no swap growth; the
+# needle was found at about 19K and 107K tokens (session C). Light and Medium keep ACTOR_NUM_CTX until measured.
+# A bench A/B (EARENDEL_ACTOR_NUM_CTX) sets one context for every model.
+MODEL_NUM_CTX = {} if os.environ.get('EARENDEL_ACTOR_NUM_CTX') is not None else {'qwen3.6:35b-coding': 262144}
+
+
+def num_ctx_for(model):
+    return MODEL_NUM_CTX.get(model, ACTOR_NUM_CTX)
 REVIEW_BLOCKS_PER_JOB = 2  # then deliver with the concerns written in the message
 # Acceptance by execution likewise: a stated example can be unreliable (cluster numbers in another order,
 # a file the spec could not describe) and once took all 80 turns of a correct program (2026-10-25 bench).
@@ -74,11 +84,36 @@ SLOW_ACTOR_TOKENS_PER_S = 15
 DEADLINE_STRETCH = 1.5
 
 
-def turn_limit_for(tokens_per_second):
+# Prompt reading slows with depth: Heavy read 19,135 tokens at 501 tokens/s and 107,565 at 197 (server.log,
+# 2026-10-29). The turn limits were measured with views up to 144 KiB; a larger view adds the time to read
+# the rest at PREFILL_TOKENS_PER_S, counting PREFILL_BYTES_PER_TOKEN (fewer bytes than real text, so more time).
+PREFILL_TOKENS_PER_S = 150
+PREFILL_BYTES_PER_TOKEN = 3
+
+
+def prefill_allowance_s(context_bytes):
+    return math.ceil(max(0, context_bytes - 144 * 1024) / PREFILL_BYTES_PER_TOKEN / PREFILL_TOKENS_PER_S)
+
+
+def _turn_limit_for_speed(tokens_per_second):
     if not tokens_per_second or tokens_per_second <= 0:
         return ACTOR_TURN_LIMIT_S
     return int(max(ACTOR_TURN_FLOOR_S, min(ACTOR_TURN_LIMIT_S, ACTOR_OUTPUT_TOKENS / tokens_per_second * 1.25 + 90)))
+
+
+def turn_limit_for(tokens_per_second, context_bytes=0):
+    return _turn_limit_for_speed(tokens_per_second) + prefill_allowance_s(context_bytes)
+
+
 TOOL_CONTEXT_BYTES = 144 * 1024 * ACTOR_NUM_CTX // 65536  # the view grows with the context: 288 KiB at 131072
+
+
+def view_bytes_for(model):
+    """TOOL_CONTEXT_BYTES grown with the model's context as it grows with ACTOR_NUM_CTX."""
+    context = num_ctx_for(model)
+    if context == ACTOR_NUM_CTX or ACTOR_NUM_CTX <= 0:
+        return TOOL_CONTEXT_BYTES
+    return TOOL_CONTEXT_BYTES * context // ACTOR_NUM_CTX
 ELIDE_TARGET = 0.6
 KEEP_RECENT_EXCHANGES = 6
 READ_LIMIT_BYTES = 32 * 1024
@@ -1119,9 +1154,10 @@ class ToolLoopJob(DeveloperJob):
     def view(self):
         """Sticky elision: shorten the oldest exchanges in one batch so the prefix stays stable."""
         view = self.render()
-        if _size(view) <= TOOL_CONTEXT_BYTES:
+        budget = view_bytes_for(getattr(self, 'model', None))  # the view grows with this model's context (MODEL_NUM_CTX)
+        if _size(view) <= budget:
             return view
-        target = int(TOOL_CONTEXT_BYTES * ELIDE_TARGET)
+        target = int(budget * ELIDE_TARGET)
         old = range(self._dropped, max(self._dropped, len(self._exchanges) - KEEP_RECENT_EXCHANGES))
         for index in old:
             if index not in self._elided:
@@ -1129,11 +1165,11 @@ class ToolLoopJob(DeveloperJob):
                 if _size(self.render()) <= target:
                     break
         # Dropping shifts the prefix, so it is only a last resort over the hard budget.
-        while (_size(self.render()) > TOOL_CONTEXT_BYTES
+        while (_size(self.render()) > budget
                and self._dropped < len(self._exchanges) - KEEP_RECENT_EXCHANGES):
             self._dropped += 1
         view = self.render()
-        if _size(view) > TOOL_CONTEXT_BYTES:
+        if _size(view) > budget:
             raise ValueError('project_context_too_large')
         return view
 
@@ -2162,7 +2198,7 @@ class ToolLoopJob(DeveloperJob):
                 model, messages, (TOOLS if self.shell else NO_SHELL_TOOLS)
                 + ([developer_subagent.TOOL] if self.delegate else []), timeout=timeout,
                 think=ACTOR_THINK and not self._act_now and thinks,
-                num_predict=ACTOR_OUTPUT_TOKENS, num_ctx=ACTOR_NUM_CTX, model_sampling=True,
+                num_predict=ACTOR_OUTPUT_TOKENS, num_ctx=num_ctx_for(model), model_sampling=True,
                 think_budget=ACTOR_THINK_BUDGET_BYTES)
             no_tool_streak = 0
             for turn in range(1, self.max_turns + 1):
@@ -2223,7 +2259,7 @@ class ToolLoopJob(DeveloperJob):
                 if metrics.get('eval_count') and metrics.get('eval_duration'):
                     speed = metrics['eval_count'] / (metrics['eval_duration'] / 1e9)
                     self._speeds = (getattr(self, '_speeds', []) + [speed])[-5:]
-                    self.generation_limit_s = turn_limit_for(min(self._speeds))
+                    self.generation_limit_s = turn_limit_for(min(self._speeds), _size(view))
                     self.stretch_deadline()
                 calls = reply['tool_calls']
                 truncated = reply.get('done_reason') == 'length'

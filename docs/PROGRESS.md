@@ -11,6 +11,14 @@ cambiato, risultato misurato, prossimo passo.
 - Misure su porte di prova: 15,6 s al primo avvio, 8,1 s a caldo, crash recuperato in 10,4 s, ~750 MB; provisioning identico a Docker per id.
 - Aperto: prova nell'app con Docker Desktop chiuso (slot GPU e schermo del coordinatore); decisione sul nome "earendel (Open WebUI)" riscritto dal task module.
 
+## 2026-10-29 sera — prova di 0.3.1-rc1 nella finestra vera e correzioni (ai/031-rc1-fixes)
+
+- 20 richieste nuove nella finestra (righe 26–45 di output/S4-registro.md): 13 PASS, 6 FAIL, 1 non eseguita; copia di sicurezza prima su M2 990 PRO.
+- Corretti: comando sui CSV scritto conoscendo le prime righe (33, 42); quadre e $ non più formule (42); tempo di lettura degli allegati lunghi (44); il controllo d'accettazione lancia il file consegnato (37); id di progetto scritto in chat = quel progetto (38); comandi rifiutati → progetto o risposta in chat (39, 43).
+- Note: titoli delle chat dei progetti, Scarica della sua misura, comando e "Cosa ho fatto" nella consegna, leggi_dati usato o tolto, niente commenti in cinese.
+- Velocità: Heavy in chat a 131072 così Light resta caricato (prima ogni messaggio li scambiava: 25–62 s alla prima parola); router su Heavy misurato e scartato (97/104).
+- check.sh verde; build in output/dist-031-rc1-fixes. Prova dal vivo rinviata alla prova senza Docker. Aperto: doppia data se lo script si rilancia (37).
+
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
 - Causa: «Progetto verificato» voleva dire solo «nessuna riserva della revisione»; un programma che ignorava i dati è stato consegnato così.
@@ -28,6 +36,25 @@ cambiato, risultato misurato, prossimo passo.
   check o rifiuta il finish (al massimo due volte). Modulo `earendel_macos`: `data_dir` e `test_dir`, documentati nell'API.
 - Test: sandbox, job e SDK, rossi prima e verdi dopo; nessuna corsa di modelli (GPU riservata).
 - Prossimo: misura sul bench quick e un'app a finestra reale riaperta dal Finder; poi decidere per i test Python e Node.
+## 2026-10-29 — 0.3.1: calcoli, allegati, risposta dei comandi, backup (Claude, ramo ai/031-chat-attachments)
+
+- Cause: il calcolo a parole con "fammi vedere i passaggi" veniva rifiutato dall'elenco di parole ammesse; il router non sapeva che la chat legge PDF e vede le immagini; il comando riuscito mostrava prima il comando; `backup.sh` cercava gli allegati in `$EARENDEL_ROOT` invece che dove il container li monta, e senza `VERSION` si fermava.
+- Router: set nuovo `attachments-r1` 7/14 → 14/14; a1 8/8, c1 30/30, h1 52/52 invariati (Light).
+- `scripts/check.sh` verde (1413 + 33 Python, Node, rust-host 582, differenziali). App in `output/dist-031-chat-attachments/`.
+- Prova reale su stack isolato (host della build, Open WebUI separato, HOME di prova), richieste nuove: calcolo 116,5 con passaggi PASS; ricevuta PDF PASS; disegno PASS (vista diretta del modello); lettera PDF in inglese PASS; conteggio righe CSV PASS con il comando come dettaglio; totale bollette FAIL: il comando indovina la colonna senza vedere il file (nuova causa, LEARNINGS).
+- Backup dal repo con HOME di prova: 61 chat, 70 allegati = 70 reali. Dati di Giuseppe invariati.
+- Prossimo: mostrare le prime righe degli allegati di testo a chi scrive il comando, misurato sui set di routing.
+## 2026-10-29 — 0.3.1: le correzioni modificano il progetto giusto (Claude, sessione laterale)
+
+- Causa (righe S4 20, 23–25, lette dalle chat salvate e dai job): l'host cercava il progetto solo se
+  ogni messaggio in mezzo era di sviluppo; una domanda o un comando in mezzo faceva partire un progetto
+  nuovo da zero. Il nome copiato da Progetti locali non era riconosciuto, e Arc non vi compariva.
+- Corretto in Rust: conta la ricevuta più vicina, si ferma solo un annullamento esplicito; lingua dai
+  sorgenti; nome `progetto-…` riconosciuto; Progetti locali elenca i progetti di Arc; un comando in
+  chat riceve il programma consegnato in `progetto/`.
+- Test nuovi che falliscono senza la correzione: intent, runtime, sessioni, comandi; check.sh verde.
+- Prova isolata sui modelli veri (Open WebUI e HOME di prova, `isolated_stack.py`): 5 correzioni nuove, una dopo il riavvio dell'host e una da chat nuova col nome incollato, tutte sullo stesso progetto e senza perdere niente; il comando esegue `progetto/main.py` (6, l'allegato dà 7). Dati di Giuseppe invariati.
+- Prossimo: la parte nella finestra Swift (chat, Progetti locali, «Copia nome»), che richiede l'app sulla 47321.
 
 ## 2026-10-29 — Passaggio al motore Rust, release 0.3.0 (Claude, sessione laterale R1)
 

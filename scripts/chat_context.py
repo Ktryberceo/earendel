@@ -21,6 +21,14 @@ if CHAT_NUM_CTX not in (8192, 32768):
 COMPACT_AT = min(24000, CHAT_NUM_CTX - 4096)
 COMPACT_CAP = min(28000, CHAT_NUM_CTX - 1024)
 CHAT_MODELS = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
+# Heavy chats at 131072 (rc1 trial 2026-10-29): at 262144 Heavy and Light, the router, did not fit together
+# in free memory and every message swapped them (25-62 s to the first word). Projects keep 262144
+# (developer_tools.MODEL_NUM_CTX). Light and Medium keep the profile; the 8192 profile keeps all at 8192.
+MODEL_NUM_CTX = {"qwen3.6:35b-coding": 131072} if CHAT_NUM_CTX == 32768 else {}
+
+
+def chat_num_ctx_for(model_id):
+    return MODEL_NUM_CTX.get(model_id, CHAT_NUM_CTX)
 
 SUMMARY_PROMPT = """### Task:
 Condense the older part of this conversation so the assistant can continue.
@@ -100,7 +108,7 @@ def apply_chat_context() -> None:
     for model_id in CHAT_MODELS:
         statements.append(
             "UPDATE model SET params = (params::jsonb || "
-            f"'{json.dumps({'num_ctx': CHAT_NUM_CTX, 'compact_token_threshold': COMPACT_AT})}'::jsonb)::text "
+            f"'{json.dumps({'num_ctx': chat_num_ctx_for(model_id), 'compact_token_threshold': COMPACT_AT})}'::jsonb)::text "
             f"WHERE id = '{model_id}';"
         )
     completed = subprocess.run(

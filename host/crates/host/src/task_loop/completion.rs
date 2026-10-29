@@ -149,6 +149,94 @@ pub async fn saved_branch(host: &Host, body: &Value, headers: &Headers) -> Res<O
     Ok(Some(Value::Array(branch.into_iter().rev().collect())))
 }
 
+/// The first lines of this turn's text attachments, `{file id: lines}`, so the chat agent writes
+/// a command for the file's real separator and columns (rc1, 2026-10-29). Unreadable files are left
+/// out; the turn goes on without them.
+pub async fn attachment_previews(host: &Host, body: &Value, headers: &Headers) -> Res<Option<Value>> {
+    let Ok(files) = crate::chat_commands::attachments(body) else { return Ok(None) };
+    let mut found = Map::new();
+    for file in &files {
+        let (Some(id), Some(name)) = (get(file, "id").as_str(), get(file, "sandbox_name").as_str()) else { continue };
+        if crate::chat_commands::attachment_preview(name, b"x").is_none() {
+            continue;
+        }
+        let path = format!("/api/v1/files/{}/content", web::quote(id));
+        match host.exchange("GET", &path, headers, None, 5.0).await {
+            Ok(ex) if ex.status == 200 => {
+                if let Some(lines) = crate::chat_commands::attachment_preview(name, &ex.payload) {
+                    found.insert(id.to_string(), json!(lines));
+                }
+            }
+            Ok(_) => {}
+            Err(e) if e.is_any(&["OSError", "ValueError", "TimeoutError"]) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((!found.is_empty()).then(|| Value::Object(found)))
+}
+
+/// The message names one existing project of this user by its id (rc1 trial row 38): the turn
+/// goes to that project as with the Progetto switch.
+pub async fn names_owned_project(host: &Host, body: &Value, headers: &Headers) -> Res<bool> {
+    let current = di::current(body);
+    if di::named_project_ids(&current).is_empty() {
+        return Ok(false);
+    }
+    let who = match host.exchange("GET", "/api/v1/auths/", headers, None, 3.0).await {
+        Ok(ex) if ex.status == 200 => loads_bytes(&ex.payload)?,
+        Ok(_) => return Ok(false),
+        Err(e) if e.is_any(&["OSError", "ValueError", "TimeoutError"]) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let Some(user) = get(&who, "id").as_str().filter(|u| !u.is_empty()) else { return Ok(false) };
+    let owner = super::services::projects_dir().join(&pycompat::text::sha256_hex(user.as_bytes())[..24]);
+    Ok(crate::chat_agent::names_existing_project(&current, &|id| owner.join(id).is_dir()))
+}
+
+/// The program delivered on this chat's saved branch, by the nearest host receipt:
+/// `{"root": project folder, "files": its sources}`, or None. A question about "the script you
+/// fixed" must run that version, not the original attachment (S4 row 20, 2026-10-29).
+pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> Res<Option<Value>> {
+    let direct = get(body, "user_message");
+    let chat_id = get(body, "chat_id");
+    if !is_dict(direct) || !truthy(chat_id) || !truthy(get(direct, "parentId")) || !truthy(get(direct, "id")) {
+        return Ok(None);
+    }
+    let attempt = async {
+        let who = host.exchange("GET", "/api/v1/auths/", headers, None, 3.0).await?;
+        let user = if who.status == 200 { loads_bytes(&who.payload)? } else { return Ok(None) };
+        let Some(user) = get(&user, "id").as_str().filter(|u| !u.is_empty()).map(str::to_string) else { return Ok(None) };
+        let chat = host.exchange("GET", &format!("/api/v1/chats/{}", web::quote(&py_str(chat_id))), headers, None, 3.0).await?;
+        if chat.status != 200 {
+            return Ok(None);
+        }
+        Ok::<_, Fail>(Some((user, messages_of(&loads_bytes(&chat.payload)?))))
+    };
+    let (user, messages) = match attempt.await {
+        Ok(Some(found)) => found,
+        Ok(None) => return Ok(None),
+        Err(e) if e.is_any(&["OSError", "ValueError", "TimeoutError"]) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !is_dict(&messages) {
+        return Ok(None);
+    }
+    let owner = super::services::projects_dir().join(&pycompat::text::sha256_hex(user.as_bytes())[..24]);
+    let records = crate::developer_runtime::py::path_value(&owner.join(".earendel-jobs").to_string_lossy());
+    let support = |v: &Value| Ok(crate::developer_runtime::support_receipt(v));
+    // An invalid or forged receipt names nothing: the turn goes on without a delivered program.
+    let Ok(found) = crate::developer_runtime::ancestor_project(&records, chat_id, &messages, direct, &host.routes(), &support) else {
+        return Ok(None);
+    };
+    let Some(slug) = get(&found, "workspace_slug").as_str() else { return Ok(None) };
+    let root = owner.join(slug);
+    let files = crate::chat_commands::delivered_sources(&root);
+    if files.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(json!({"root": root.to_string_lossy(), "files": files})))
+}
+
 /// The answer to a project's open questions continues that project (M1.8), by host receipt.
 pub fn clarification_route(host: &Host, body: &mut Value, receipt: &Value) -> Res<Value> {
     let current = di::current(body);
@@ -180,6 +268,8 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
     let Some(mut body) = body else { return Ok(raw.to_vec()) };
     if let Value::Object(m) = &mut body {
         m.shift_remove(crate::chat_agent::ROUTE_KEY);
+        m.shift_remove(crate::chat_agent::DELIVERED_KEY);
+        m.shift_remove(crate::chat_agent::PREVIEW_KEY);
     }
     // No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
     let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
@@ -203,7 +293,14 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             if !has_turns {
                 history = saved_branch(host, &body, headers).await?;
             }
-            let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?;
+            if let Some(delivered) = delivered_program(host, &body, headers).await? {
+                body[crate::chat_agent::DELIVERED_KEY] = delivered;
+            }
+            if let Some(previews) = attachment_previews(host, &body, headers).await? {
+                body[crate::chat_agent::PREVIEW_KEY] = previews;
+            }
+            let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?
+                || names_owned_project(host, &body, headers).await?;
             let moved = std::mem::take(&mut body);
             let host2 = host.clone();
             let (back, route) = tokio::task::spawn_blocking(move || {

@@ -5,6 +5,31 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-29 — In the app, every chat message swaps Heavy and Light.** rc1 trial in the real window
+  (S4 rows 26–44): the first word took 25–62 s even for one-line answers. `~/.ollama/logs/server.log`
+  shows, for each message, "predicted to exceed available memory, evicting": Light (9.2 GiB, the
+  router) evicts Heavy (30.5 GiB at 262144), then Heavy evicts Light, usually reloaded with mmap
+  disabled (`load_mode = none`, a full read from disk). The limit is `system_free` (≈26 GB with the
+  Docker VM and the apps running), not the GPU (45 GB free). It already happened at 32768 (14:16,
+  21.5 + 9.2 GiB). A project also loaded Heavy at 65536 (20:47, 21:10), so some part of the job still
+  asks for less than the chat. The chat's own limits also count silence only: a 212 KB attachment
+  (≈76K tokens, 2.8 bytes per token) was still being read at 52K tokens when the 120 s analysis limit
+  stopped it; the limit now adds the attachments' reading time at 80 tokens/s (`reasoning::read_s`).
+  Fix: Heavy chats at 131072 (projects keep 262144): ≈25 GiB predicted, which leaves room for Light's
+  9.2 GiB. After a project has loaded Heavy at 262144 the next chat message swaps once, then both stay.
+  Rejected: routing with Heavy itself (97/104 on h1, c1, a1, r1 against Light's 104/104; its misses
+  read attachments with cat, head or PyPDF2).
+
+- **2026-10-29 — Heavy at 262144, and what a larger context costs in time.** Heavy loads at n_ctx 262144
+  on the M2 Max (KV 5,120 MiB + 512 MiB MTP, all on the GPU, 12.6 s, no swap growth; needle found at
+  ~19K and ~107K tokens, session C). Prompt reading slows with depth: 19,135 tokens at 501 tokens/s,
+  107,565 tokens at 197 tokens/s (`~/.ollama/logs/server.log`, "prompt eval time"). The turn limits
+  were derived from output speed only, so a 576 KiB view read cold (≈150K tokens) would have hit them:
+  turns now get `prefill_allowance_s` for the part of the view above 144 KiB. Ollama does not reload a
+  model for a request asking a *smaller* window (bench 15:04–17:06: one load at 65536 although spec and
+  review ask 32768), but does for a larger one (17:06: the 65536 Heavy still loaded, a 262144 request
+  loaded it again): so the chat, the warm-up and the job all ask Heavy for 262144. Evidence: `developer_tools::MODEL_NUM_CTX`, `chat_context::HEAVY_CHAT`, their tests.
+
 - **2026-10-26 — Medium's limit is time, not the tools.** With the environment fixes, Medium lost two
   of four bench tasks to the 60-minute deadline, one with a program the hidden verifier passes
   (ml-kmeans, 41 turns) and one after its brief alone timed out at 240 s (csv, 13 turns); Heavy ran
@@ -469,6 +494,30 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-29 — Anything written before the code guesses names; resolve it against what was
+  delivered.** rc1 trial row 37: the acceptance contract (written from the request alone, by design)
+  ran `python3 rename_photos.py`; Arc delivered `main.py`, so the checker saw "can't open file" and the
+  delivery said "con riserve" for a working script. The same error is in seven job evidences since
+  28/10 (`.earendel-jobs/*-evidence.json`, phase `checker`). The checker now runs `main` with the same
+  suffix, or the only top-level source, when the named script does not exist
+  (`developer_checker::delivered_command`). The same root as the command path's `KeyError: 'data'`
+  (rows 33, 42, V4): a command written from a file name guesses the separator and the columns; the
+  router's note now carries the first three lines of a text attachment (`attachment_preview`).
+- **2026-10-29 — The router's misses in the real app did not reproduce outside it.** Rows 39 and 43
+  (correction and "cosa stampa?" in a project chat) went to `command` in the app; the same saved
+  chat (read from Postgres, assistant turns with their `<details>` blocks) replayed through
+  `first_action` on Light gave develop 3/3 and chat 3/3. Row 38 (a new chat opening with
+  "progetto-<id>:") went to chat 12 times out of 12, also with a note saying the id names a
+  delivered project (four wordings): notes do not move Light there, so that note was not kept.
+  Before changing the router for these, capture the exact messages the host sends
+  (`EARENDEL_ROUTER_CAPTURE=<file>`, a debugging launch with `open --env`). Meanwhile the host acts on
+  what is certain: a command the sandbox would refuse is never run (a project chat's change goes to
+  the project, a question to the chat), and a message naming one existing project id selects it
+  like the Progetto switch.
+- **2026-10-29 — Backslash escapes are formulas in the chat.** `plain_output` escaped `[` as `\[`;
+  Open WebUI renders `\[ … \]` (and `$…$`) as math, so `['data;km;minuti', None]` showed in italics
+  (row 42). Brackets and dollars are HTML entities now.
+
 - **2026-10-28 — "Verificato" meant "no review concern", not "someone saw it work".** A native chat
   delivery whose output never changed with its input was labelled "Progetto verificato": the receipt
   said `verified_build`, reviewer v2 saw no problem, `acceptance_verified` and `execution_observed`
@@ -482,6 +531,57 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   word the person reads as a guarantee must be tied to an observation of the delivered artifact, and
   the input-sensitivity check needs no oracle at all. Tests: `tests/test_acceptance_checker.py`,
   `developer_checker::tests`; design `docs/acceptance-checks.md`. Not yet measured with a model.
+- **2026-10-29 — The router did not know the chat can read attachments.** S4 rows 12-13: a PDF and
+  a drawn PNG went to `run_command` (PyPDF2 missing; ffprobe/PIL failed) while a screenshot went to
+  the chat and was read correctly. Replayed on Light with the exact texts: PDF, drawing and CSV 3/3
+  `run_command`, screenshot 3/3 `reply`; the difference was only wording ("quante forme" reads as
+  counting, which the prompt listed under run_command with "extracting, inspecting"). The prompt never
+  said the reply path reads attached documents and sees images. One sentence in the reply line and one
+  in the run_command tool fixed it: new held-out set `bench/routing/attachments-r1.json` (written
+  before the change) 7/14 → 14/14; a1 8/8, c1 30/30, h1 52/52 unchanged. A capability the model
+  is not told about is a capability it will route around.
+- **2026-10-29 — run_command writes its command without seeing the file.** In the isolated native
+  run of the 0.3.1 fixes, "il mese con la bolletta più cara e il totale" on a `;`-separated CSV with
+  the column `importo_euro` failed with `KeyError: 'importo'`: Light writes the one-shot command from
+  the file's name alone and guessed the header. S4 row 11 passed only because the guess matched. The
+  project job already gets the first lines of attached files (M1.13); the command path does not.
+  Showing them must be measured on the routing sets first (the attachment note once pulled Light
+  into long reasoning, 2026-10-24). Evidence: the run's notes in `docs/PROGRESS.md` 2026-10-29.
+- **2026-10-29 — An allow-list of words around an expression refuses ordinary requests.** S4 row 7
+  "quanto fa 17 per 23 più 144 diviso 12? fammi vedere i passaggi" got "Non ho un calcolo
+  verificato": `_is_request` accepts only wrapper words, so "fammi vedere i passaggi" made the one
+  valid expression not count, and "quanto fa" then forced an unverified calculation. Now a
+  calculation word plus exactly one verified expression is the calculation (a date like 2026-12-25 is
+  not), and several operations are shown as steps. The Open WebUI filter carries its own copy of
+  `calculator.py`/`reasoning.py`, so a fix in the Rust host alone would have been overwritten by the
+  filter's "non verificato" (outlet replaces the answer): change both and run the differentials.
+  The turn key `shown` is already the streamed text; a new key needs a grep first.
+- **2026-10-29 — `EARENDEL_ROOT` is the code, not the data.** `backup.sh` read
+  `$EARENDEL_ROOT/data/open-webui`; from the repository that is not where the app's chat keeps its
+  files (the support folder, mounted into the container), and with the support folder as root the
+  `VERSION` file is missing, so the app's own copy menu failed too. The data's location is a fact of
+  the running container (`docker inspect` mount of `/app/backend/data`). Verified from the repo with a
+  scratch HOME: 61 chats, 70 uploads, equal to the live 70. Also: `gpg` cannot start its agent under
+  a HOME whose path is too long (socket name); set `GNUPGHOME` when testing with a scratch HOME.
+- **2026-10-29 — Which project a correction changes is a host receipt, not the router's memory.**
+  S4 rows 23–25 (rc4, also on the Python engine): three corrections in the app each made a new
+  `progetto-*` with a `main.py` written from scratch, losing what worked (the 4/4 measure, km/l, €/km,
+  anomalies) and leaving the delivered project untouched. Read from the saved chats (one SELECT) and
+  the job records: row 25 had the row-20 question "che numero stampa adesso?" (routed `command`)
+  between delivery and correction; row 24 a timed-out turn, and its first request was no longer in
+  `.earendel-routes.json` (17 entries left); row 23 started a new chat with the bare id that "Copia
+  nome per la chat" gives, which only "progetto chiamato X" selected. `ancestor_project` and
+  `continued_project` stopped at the first user turn that was not a development request, and the
+  admission consulted the receipt only for "modifica/aggiungi…" openers. Rows 21–22 worked because
+  their chats had nothing in between. Now only an explicit cancellation ends a project; a develop
+  message that does not ask for a new program continues the project of the nearest receipt, with
+  `continues` and the language of its sources. Row 20 had the same root: the command sandbox only
+  knew the chat's attachments, so "lo script che mi hai sistemato" ran `in/media.py` (6.67, not 8.0);
+  the delivered sources are now copied to `progetto/` and named in the agent's note. Progetti locali
+  listed only imported folders (`import.json`); Arc projects are listed too. Evidence: `.earendel-jobs/`
+  of `74feeeec2876`, `d55a44f9fb3c`, `494a572495f2` (no `memory` phase) against `2fe73d83021b`,
+  `11600359daa0` (`memory: correction`). Lesson: a rule that walks a chat must say what it does with
+  the turns a person puts in between.
 
 - **2026-10-27 — On macOS, killpg answers EPERM when nothing in the group can be signalled.**
   `test_shell_commands_through_the_tool_loop` and `test_generated_python_cannot_read_canonical_database_or_receipt`

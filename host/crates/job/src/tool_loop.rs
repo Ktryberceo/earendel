@@ -35,6 +35,10 @@ pub struct ToolState {
     pub act_now: bool,
     /// False, or the helper's file name.
     pub data_helper: Value,
+    /// Finishes refused because the program parses numbers by hand next to an unused data helper.
+    pub helper_blocks: i64,
+    /// Finishes refused because a source carries Chinese, Japanese or Korean text.
+    pub script_blocks: i64,
     pub observed_state: Option<String>,
     pub failing_checks: i64,
     /// (tool, arguments) -> (source state, turn, short result).
@@ -113,7 +117,7 @@ impl Generator for ActorGenerator<'_> {
             kwargs.insert("timeout".into(), timeout);
             kwargs.insert("think".into(), think);
             kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens));
-            kwargs.insert("num_ctx".into(), json!(cfg.actor_num_ctx));
+            kwargs.insert("num_ctx".into(), json!(cfg.num_ctx_for(model.as_str().unwrap_or(""))));
             kwargs.insert("model_sampling".into(), json!(true));
             kwargs.insert("think_budget".into(), json!(cfg.actor_think_budget_bytes));
             match self.h.chat {
@@ -938,8 +942,10 @@ impl Job {
     /// Sticky elision: shorten the oldest exchanges in one batch so the prefix stays stable.
     pub fn view(&self) -> JR<Value> {
         let mut st = self.st();
+        // The view grows with this model's context (MODEL_NUM_CTX), the rest of the config as set.
+        let mut cfg = st.tl.cfg.clone();
+        cfg.tool_context_bytes = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
         let t = &mut st.tl;
-        let cfg = t.cfg.clone();
         let view = Value::Array(render_state(t));
         if dt::size(&view)? <= cfg.tool_context_bytes {
             return Ok(view);
@@ -2135,6 +2141,49 @@ impl Job {
             }
             return Ok((Some(dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks))])), None));
         }
+        // Qwen sometimes writes a comment in Chinese (rc1 trial row 37: "# Se il nuovo nome è uguale
+        // al vecchio,跳过"): the person's language is the request's.
+        let request = py::str_of(&self.contract_get("request"));
+        if self.st().tl.script_blocks < 1 {
+            let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
+            let foreign = foreign_script_files(&sources, &request);
+            if !foreign.is_empty() {
+                self.tl(|t| t.script_blocks += 1);
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("foreign_script")), ("ok", json!(false)), ("files", json!(foreign))]));
+                return Ok((Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("verified", json!(false)),
+                    ("stage", s("foreign_script")),
+                    ("files", json!(foreign)),
+                    ("note", s("These files contain Chinese, Japanese or Korean text the request does not have. Write comments and messages in the request's language, then finish.")),
+                ])), None));
+            }
+        }
+        // The data helper (rc1 trial rows 34-35): "5,5" was dropped by a hand-written float(), and
+        // the unused leggi_dati.py was delivered anyway.
+        let helper = self.st().tl.data_helper.clone();
+        if let Some(name) = helper.as_str().map(str::to_string) {
+            let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
+            let blocks = self.st().tl.helper_blocks;
+            match helper_verdict(&name, &sources, blocks) {
+                HelperVerdict::Keep => {}
+                HelperVerdict::Block => {
+                    self.tl(|t| t.helper_blocks += 1);
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("data_helper")), ("ok", json!(false))]));
+                    return Ok((Some(dict(vec![
+                        ("ok", json!(false)),
+                        ("verified", json!(false)),
+                        ("stage", s("data_helper")),
+                        ("note", s(&format!("{name} is in the project and unused, while the program converts numbers itself: people write decimals with a comma (5,5) and thousands with a dot. Read numbers with parse_number (and the files with load_table), then finish."))),
+                    ])), None));
+                }
+                HelperVerdict::Remove => {
+                    if h.workspace.delete_file(&s(&name)).is_ok() {
+                        self.tl(|t| t.data_helper = json!(false));
+                    }
+                }
+            }
+        }
         let observed = self.st().tl.observed_state.clone();
         if py::truthy(&self.contract_get("needs_launch")) && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
             // A window app is seen running before it is delivered (2026-10-20: two colour apps
@@ -2338,6 +2387,10 @@ impl Job {
         let st = self.st();
         if py::truthy(&st.tl.review_concerns) {
             py::set(&mut final_, "review_concerns", st.tl.review_concerns.clone());
+        }
+        // What Arc says it changed (rc1 row 34: the chat never said what the error was).
+        if py::truthy(&st.tl.finish_summary) {
+            py::set(&mut final_, "finish_summary", st.tl.finish_summary.clone());
         }
         Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(true))])), Some(final_)))
     }
@@ -2911,6 +2964,7 @@ impl Job {
             if py::truthy(&eval_count) && py::truthy(&eval_duration) {
                 let speed = py::num(&eval_count).unwrap_or(0.0) / (py::num(&eval_duration).unwrap_or(0.0) / 1e9);
                 let cfg = self.tcfg();
+                let context_bytes = dt::size(&view)?;
                 let limit = self.tl(|t| {
                     t.speeds.push(speed);
                     if t.speeds.len() > 5 {
@@ -2918,7 +2972,7 @@ impl Job {
                         t.speeds.drain(..cut);
                     }
                     let lowest = t.speeds.iter().copied().skip(1).fold(t.speeds[0], |a, b| if b < a { b } else { a });
-                    dt::turn_limit_for(Some(lowest), &cfg)
+                    dt::turn_limit_for(Some(lowest), context_bytes, &cfg)
                 });
                 self.st().generation_limit_s = Some(json!(limit));
                 self.stretch_deadline();
@@ -3135,6 +3189,70 @@ fn today() -> String {
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&now, &mut tm);
         format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+    }
+}
+
+fn cjk(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xac00..=0xd7af | 0xf900..=0xfaff)
+}
+
+/// Sources with Chinese, Japanese or Korean characters when the request has none.
+pub fn foreign_script_files(sources: &[(String, String)], request: &str) -> Vec<String> {
+    if request.chars().any(cjk) {
+        return Vec::new();
+    }
+    sources.iter().filter(|(_, t)| t.chars().any(cjk)).map(|(p, _)| p.clone()).collect()
+}
+
+/// What finish does with the seeded data helper.
+#[derive(Debug, PartialEq, Eq)]
+pub enum HelperVerdict {
+    /// A source uses it.
+    Keep,
+    /// Unused while a source converts numbers by hand: refuse finish once.
+    Block,
+    /// Unused: not delivered.
+    Remove,
+}
+
+pub fn helper_verdict(name: &str, sources: &[(String, String)], blocks: i64) -> HelperVerdict {
+    let module = name.trim_end_matches(".py").trim_end_matches(".js");
+    let others: Vec<&String> = sources.iter().filter(|(p, _)| p != name).map(|(_, t)| t).collect();
+    if others.iter().any(|t| t.contains(module)) {
+        return HelperVerdict::Keep;
+    }
+    let by_hand = if name.ends_with(".js") { ["parseFloat(", "Number("] } else { ["float(", "Decimal("] };
+    if blocks < 1 && others.iter().any(|t| by_hand.iter().any(|f| t.contains(f))) {
+        HelperVerdict::Block
+    } else {
+        HelperVerdict::Remove
+    }
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+
+    #[test]
+    fn a_comment_in_another_script_is_found() {
+        let sources = vec![("main.py".to_string(), "# Se il nuovo nome è uguale al vecchio,跳过\n".to_string()),
+                           ("ok.py".to_string(), "# città, perché, € — ü\n".to_string())];
+        assert_eq!(foreign_script_files(&sources, "rinomina le foto"), vec!["main.py".to_string()]);
+        assert!(foreign_script_files(&sources, "traduci 你好 in italiano").is_empty());
+    }
+
+    #[test]
+    fn an_unused_data_helper_is_used_or_not_delivered() {
+        let helper = ("leggi_dati.py".to_string(), "def parse_number(t): ...".to_string());
+        let uses = ("main.py".to_string(), "from leggi_dati import parse_number".to_string());
+        let by_hand = ("main.py".to_string(), "voto = float(riga)".to_string());
+        let plain = ("main.py".to_string(), "print(len(open(p).read().split()))".to_string());
+        assert_eq!(helper_verdict("leggi_dati.py", &[helper.clone(), uses], 0), HelperVerdict::Keep);
+        assert_eq!(helper_verdict("leggi_dati.py", &[helper.clone(), by_hand.clone()], 0), HelperVerdict::Block);
+        assert_eq!(helper_verdict("leggi_dati.py", &[helper.clone(), by_hand], 1), HelperVerdict::Remove, "refused once only");
+        assert_eq!(helper_verdict("leggi_dati.py", &[helper, plain], 0), HelperVerdict::Remove);
+        let js = ("main.js".to_string(), "const v = parseFloat(x)".to_string());
+        assert_eq!(helper_verdict("leggi_dati.js", &[js], 0), HelperVerdict::Block);
     }
 }
 

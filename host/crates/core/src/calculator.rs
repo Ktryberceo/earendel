@@ -65,6 +65,8 @@ pub struct CalcResult {
     pub value: Option<Decimal>,
     pub text: String,
     pub reason: String,
+    /// What the chat shows: the steps, one operation per line, when there is more than one.
+    pub shown: String,
 }
 
 impl CalcResult {
@@ -75,12 +77,20 @@ impl CalcResult {
             "value": self.value.as_ref().map(|v| v.to_sci()),
             "text": self.text,
             "reason": self.reason,
+            "shown": self.shown,
         })
     }
 }
 
 fn fail(expression: &str, reason: &str) -> CalcResult {
-    CalcResult { ok: false, expression: expression.to_string(), value: None, text: String::new(), reason: reason.into() }
+    CalcResult {
+        ok: false,
+        expression: expression.to_string(),
+        value: None,
+        text: String::new(),
+        reason: reason.into(),
+        shown: String::new(),
+    }
 }
 
 pub fn format_value(value: &Decimal) -> String {
@@ -916,6 +926,49 @@ fn power(left: &Decimal, right: &Decimal) -> Result<Decimal, EvalError> {
     Ok(value)
 }
 
+fn symbol(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+",
+        BinOp::Sub => "−",
+        BinOp::Mult => "×",
+        BinOp::Div => "÷",
+        BinOp::FloorDiv => "//",
+        BinOp::Mod => "mod",
+        BinOp::Pow => "^",
+    }
+}
+
+/// `_operand`: a verified node's value, in parentheses when negative.
+fn operand(node: &Node) -> String {
+    let text = eval_node(node, 0).map(|v| format_value(&v)).unwrap_or_default();
+    if text.starts_with('-') { format!("({text})") } else { text }
+}
+
+/// `_steps`: one line per operation, in the order the result is computed.
+fn steps(node: &Node, lines: &mut Vec<String>) {
+    match node {
+        Node::Bin(op, left, right) => {
+            steps(left, lines);
+            steps(right, lines);
+            let value = eval_node(node, 0).map(|v| format_value(&v)).unwrap_or_default();
+            lines.push(format!("{} {} {} = {value}", operand(left), symbol(*op), operand(right)));
+        }
+        Node::Unary(_, inner) => steps(inner, lines),
+        _ => {}
+    }
+}
+
+/// `_explain`.
+fn explain(body: &Node, text: &str) -> String {
+    let mut lines = Vec::new();
+    steps(body, &mut lines);
+    if lines.len() < 2 {
+        return text.to_string();
+    }
+    let listed: Vec<String> = lines.iter().map(|line| format!("- {line}")).collect();
+    format!("Passaggi:\n{}\n\nRisultato: {text}", listed.join("\n"))
+}
+
 /// Parse and evaluate. The second pass must match the first.
 pub fn verify(expression: &str) -> CalcResult {
     let raw = text::strip(expression);
@@ -942,7 +995,9 @@ pub fn verify(expression: &str) -> CalcResult {
         Err(EvalError::Zero) => return fail(raw, "zero"),
         Err(EvalError::Overflow) => return fail(raw, "overflow"),
     };
-    CalcResult { ok: true, expression: raw.to_string(), text: format_value(&first), value: Some(first), reason: "ok".into() }
+    let text = format_value(&first);
+    let shown = explain(&body, &text);
+    CalcResult { ok: true, expression: raw.to_string(), text, value: Some(first), reason: "ok".into(), shown }
 }
 
 pub fn _prepare(text_in: &str) -> String {
@@ -1136,6 +1191,15 @@ mod tests {
         assert!(answer_matches("Il valore è 24.", "24"));
         assert!(!answer_matches("48", "24"));
         assert!(!answer_matches("", "24"));
+    }
+
+    #[test]
+    fn several_operations_show_their_steps() {
+        let r = verify("12 * 4 - 30 / 5");
+        assert_eq!(r.text, "42");
+        assert_eq!(r.shown, "Passaggi:\n- 12 × 4 = 48\n- 30 ÷ 5 = 6\n- 48 − 6 = 42\n\nRisultato: 42");
+        assert_eq!(verify("6 * 7").shown, "42");
+        assert_eq!(verify("2 - 5 * 3").shown, "Passaggi:\n- 5 × 3 = 15\n- 2 − 15 = -13\n\nRisultato: -13");
     }
 
     #[test]

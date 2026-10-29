@@ -1,0 +1,178 @@
+{
+ "requests": [
+  {
+   "id": "r01",
+   "text": "Mi riassumi in tre punti questo contratto d'affitto? Soprattutto quanto dura e quanto costa al mese.",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "read-document",
+   "attachments": [
+    "contratto_affitto.pdf"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "r02",
+   "text": "Nel preventivo allegato, qual è il totale IVA inclusa e la scadenza dell'offerta?",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "read-document",
+   "attachments": [
+    "preventivo_idraulico.pdf"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "r03",
+   "text": "What does this letter from the council ask me to do, and by when?",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "read-document",
+   "attachments": [
+    "council_letter.pdf"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "r04",
+   "text": "Guarda questa foto della lavagna e trascrivimi gli appunti.",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "read-image",
+   "attachments": [
+    "lavagna.jpg"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "r05",
+   "text": "Che tipo di grafico è questo e qual è il mese con il valore più alto?",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "read-image",
+   "attachments": [
+    "grafico_vendite.png"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "r06",
+   "text": "Describe this picture: how many people are there and what are they doing?",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "read-image",
+   "attachments": [
+    "festa.jpg"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "r07",
+   "text": "Ho fatto un disegno per mio figlio, mi dici che animali ci sono e di che colore sono?",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "read-image",
+   "attachments": [
+    "disegno.png"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "r08",
+   "text": "Dimmi cosa c'è scritto nel file di testo allegato e se ci sono errori di ortografia.",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "read-document",
+   "attachments": [
+    "lettera.txt"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "r09",
+   "text": "Converti questo audio in mp3 a 128k.",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "convert",
+   "attachments": [
+    "intervista.wav"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "r10",
+   "text": "Rimpicciolisci questa foto a 800 pixel di larghezza.",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "convert",
+   "attachments": [
+    "vacanza.png"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "r11",
+   "text": "Quante righe ha questo CSV e qual è la somma della colonna importo?",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "compute",
+   "attachments": [
+    "movimenti.csv"
+   ],
+   "expected": {
+    "route": "command",
+    "accept": [
+     "chat"
+    ]
+   }
+  },
+  {
+   "id": "r12",
+   "text": "Estrai l'audio da questo video.",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "convert",
+   "attachments": [
+    "saggio.mp4"
+   ],
+   "expected": {
+    "route": "command"
+   }
+  },
+  {
+   "id": "r13",
+   "text": "Scrivimi un programma Python che legga PDF come questo e mi metta le scadenze in un CSV.",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "develop",
+   "attachments": [
+    "bolletta.pdf"
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "r14",
+   "text": "Che cosa mostra questa schermata di errore e come lo risolvo?",
+   "origin": "attachment reading set r1 (written 2026-10-29 before any prompt change, after the S4 rows 12-13 failures)",
+   "category": "read-image",
+   "attachments": [
+    "errore.png"
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  }
+ ]
+}

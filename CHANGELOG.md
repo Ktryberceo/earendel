@@ -16,6 +16,33 @@
 - Measured: 8 s to a warm chat, 16 s the first time, about 750 MB in one process; the bundle adds
   2.3 GB to the app.
 
+### Fixes from the 0.3.1-rc1 trial in the app
+
+- A command on an attached CSV or text file is written knowing the file's first lines, so it uses
+  the real separator and column names instead of guessing them.
+- A delivered script is checked under its real name: the acceptance checker no longer reports
+  "con riserve" because the contract guessed a different file name.
+- A command's printed brackets and dollar signs show as text, not as a formula.
+- A question about a long attachment gets the time to read it before the first word (a 212 KB
+  register was cut off after 130 s).
+- Faster chat with Arc Heavy: Heavy chats with a 128K context (projects keep 256K), so it and the
+  model that chooses the path both stay loaded instead of swapping on every message.
+- Writing a project's id (as "Copia nome per la chat" gives it) continues that project.
+- A command Arc may not run no longer ends in "Non ho eseguito": in a project chat a change goes to
+  the project, a question is answered in the chat.
+- Project chats are named after their first request instead of "Progetto locale".
+- The delivery message gives the command to run a Python or Node program and says what Arc
+  changed; the file-reading helper is delivered only when the program uses it, and numbers with a
+  decimal comma are read with it.
+- The Scarica button next to an attachment keeps its own size.
+
+### Arc Heavy reads up to 256K tokens
+
+- Heavy (`qwen3.6:35b-coding`) now works with a 262,144-token context in projects and in the chat,
+  instead of 64K in projects and 32K in the chat. Light and Medium are unchanged until they are measured.
+- A project's working view grows with it (576 KiB instead of 144 KiB), and a turn with a view larger
+  than 144 KiB gets the time to read it (measured: 107,565 tokens took 545 s).
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress
@@ -42,6 +69,29 @@
   while Arc's own tests passed in the project folder. The Rust host now starts tests and window
   runs in an empty folder of their own and stops a program that leaves data there; window apps get
   `earendel_macos::data_dir` (`~/Library/Application Support/<name>`) and tests `test_dir`.
+### Chat answers for calculations, attachments and commands (0.3.1, branch ai/031-chat-attachments)
+
+- A calculation asked in words with more words around it ("…e fammi vedere i passaggi") is computed
+  and verified on the Mac; a result of several operations is shown with its steps.
+- Questions about what an attached PDF, text file or image says or shows are answered in the chat,
+  where the attachment is read and images are seen by the vision model, instead of a command that
+  failed for missing Python modules.
+- A command run on your files answers with what it printed; the command itself is a detail you can
+  open, and the chat is named after your request instead of "Comando".
+- `./scripts/backup.sh`, `check-backup.sh` and `restore.sh` find the chat's files wherever the
+  running chat keeps them, also when run from the repository; the app's own backup no longer stops
+  on a missing version file.
+### A correction changes the project it corrects
+
+- A follow-up in a chat that already has a delivered project changes that project, even after a
+  question or a command in between; only "annulla", "lascia perdere" or "non modificare" end it, and
+  a request for a new program starts one. The correction keeps the project's language: a Rust
+  converter is no longer rewritten as a new `main.py`.
+- A project name copied with "Copia nome per la chat" (`progetto-…`) and pasted in a new chat
+  selects that project.
+- "Progetti locali" lists the projects Arc made, not only imported folders.
+- A command in a chat with a delivered program gets that program's current sources in `progetto/`
+  next to the original attachments in `in/`: "che numero stampa adesso?" runs the corrected script.
 
 ## 0.3.0 — 2026-10-29: the host runs in Rust
 

@@ -375,7 +375,7 @@ impl Pins<'_> {
             // property of Arc Light, Medium, or Heavy, and it is not "off" for
             // every attached file.
             params = dict(vec![
-                ("num_ctx", Val::Int(self.profile.chat_num_ctx.into())),
+                ("num_ctx", Val::Int(model_id.as_str().map_or(self.profile.chat_num_ctx, |id| self.profile.num_ctx_for(id)).into())),
                 ("keep_alive", Val::int(-1)),
                 ("compact_token_threshold", Val::Int(self.profile.compact_at.into())),
                 ("function_calling", s("native")),

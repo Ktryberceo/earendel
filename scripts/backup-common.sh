@@ -56,6 +56,29 @@ earendel_unlock() {
   rm -rf "$(earendel_support)/backup.lock"
 }
 
+# The chat's files are in the host folder mounted as Open WebUI's data, wherever the scripts run
+# from: run from the repository, EARENDEL_ROOT is the code, not the app's data (S4, 2026-10-29).
+earendel_files_root() {
+  local mounted
+  mounted="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/backend/data"}}{{.Source}}{{end}}{{end}}' \
+    earendel-open-webui 2>/dev/null || true)"
+  if [[ -n "$mounted" && -d "$mounted" ]]; then
+    printf '%s\n' "$mounted"
+  else
+    printf '%s/data/open-webui\n' "${EARENDEL_ROOT}"
+  fi
+}
+
+# The app's support folder has no VERSION file; the archive then records "unknown".
+earendel_version() {
+  if [[ -f "${EARENDEL_ROOT}/VERSION" ]]; then
+    tr -d '[:space:]' <"${EARENDEL_ROOT}/VERSION"
+    printf '\n'
+  else
+    printf 'unknown\n'
+  fi
+}
+
 earendel_make_work() {
   local parent dir
   parent="${EARENDEL_ROOT}/data/.backup-work"

@@ -541,11 +541,11 @@ fn validate_plan_reports_bounded_field_errors() {
 fn turn_limit_follows_the_measured_speed() {
     let cfg = crate::developer_tools::ToolsConfig::default();
     use crate::developer_tools::{turn_limit_for, ACTOR_TURN_FLOOR_S, ACTOR_TURN_LIMIT_S};
-    assert_eq!(turn_limit_for(None, &cfg), ACTOR_TURN_LIMIT_S);
-    assert!(turn_limit_for(Some(40.0), &cfg) < 700);
-    assert_eq!(turn_limit_for(Some(8.0), &cfg), ACTOR_TURN_LIMIT_S);
-    assert_eq!(turn_limit_for(Some(1000.0), &cfg), ACTOR_TURN_FLOOR_S);
-    assert_eq!(turn_limit_for(Some(f64::NAN), &cfg), ACTOR_TURN_LIMIT_S);
+    assert_eq!(turn_limit_for(None, 0, &cfg), ACTOR_TURN_LIMIT_S);
+    assert!(turn_limit_for(Some(40.0), 0, &cfg) < 700);
+    assert_eq!(turn_limit_for(Some(8.0), 0, &cfg), ACTOR_TURN_LIMIT_S);
+    assert_eq!(turn_limit_for(Some(1000.0), 0, &cfg), ACTOR_TURN_FLOOR_S);
+    assert_eq!(turn_limit_for(Some(f64::NAN), 0, &cfg), ACTOR_TURN_LIMIT_S);
 }
 
 /// test_developer_migration_jobs.MigrationJobs.test_failed_recovery_records_observed_pointer_without_claiming_durability,
