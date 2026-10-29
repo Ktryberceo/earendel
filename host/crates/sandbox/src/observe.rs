@@ -173,6 +173,10 @@ impl Workspace {
         }
         let step = private.join("observe");
         mkdir(&step)?;
+        // Opened from the Finder the app starts in "/": here it starts in an empty folder of its
+        // own, and what it leaves there is data no later run can find (2026-10-29 S4).
+        let working = step.join("cwd");
+        mkdir(&working)?;
         let log = step.join("probe.jsonl");
         let mut fixture = None;
         if !screen.is_empty() {
@@ -194,6 +198,7 @@ impl Workspace {
         let policy = self.policy_text(&step, &Options { gui: true, writes: Writes::Private, screen_capture: true, ..Options::default() })?;
         let mut request = Request::new(commands[0].clone(), policy, &step, seconds.value() + 15.0);
         request.cancel = self.stop_events(cancel);
+        request.cwd = Some(working.clone());
         request.probe_env = vec![
             ("EARENDEL_PROBE".into(), log.to_string_lossy().into_owned()),
             ("EARENDEL_PROBE_SECONDS".into(), seconds.plus(0)),
@@ -216,6 +221,9 @@ impl Workspace {
             "timed_out": result.timed_out, "stderr": pycompat::text::tail(&result.stderr, 2000)});
         if answer["frames"].as_array().is_some_and(Vec::is_empty) {
             answer["reason"] = json!("no_frames");
+        }
+        if let Some(names) = crate::runs::left_behind(&working) {
+            answer["working_directory_writes"] = json!(names);
         }
         Ok(answer)
     }

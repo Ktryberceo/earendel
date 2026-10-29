@@ -37,6 +37,9 @@ pub struct Report {
     pub prerequisites: Option<Prerequisites>,
     /// `commands()['commands']` (a name → installed map) or, for run_shell, the sorted names.
     pub commands: Option<Value>,
+    /// What a program that starts outside the project (Rust tests, a window app) left in its
+    /// working directory; set only when something was left.
+    pub working_directory_writes: Option<Vec<String>>,
 }
 
 impl Report {
@@ -82,6 +85,9 @@ impl Report {
         }
         if let Some(commands) = &self.commands {
             map.insert("commands".into(), commands.clone());
+        }
+        if let Some(names) = &self.working_directory_writes {
+            map.insert("working_directory_writes".into(), json!(names));
         }
         Value::Object(map)
     }
@@ -460,14 +466,30 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             let step_private = private.join(format!("step-{index}"));
             mkdir(&step_private)?;
             let compiler = rust && index == 0;
+            // A program the person double-clicks starts in "/", and the job's own checks must not
+            // pass only because they ran from the project folder (2026-10-29 S4, LEARNINGS): the
+            // Rust test binary and a window app start in an empty folder of their own. It stays
+            // inside the workspace, where the leftover sweep recognises the run's processes.
+            let outside = (profile == "rust_test" && index == 1) || profile == "launch_gui";
+            let working = outside.then(|| step_private.join("cwd"));
+            if let Some(working) = &working {
+                mkdir(working)?;
+            }
             let test_ports: Vec<i64> = ports.as_ref().map(|p| p.ports.iter().map(|&port| i64::from(port)).collect()).unwrap_or_default();
             let policy = self.policy_text(&step_private, &Options { loopback, gui, compiler, children, test_ports, ..Options::default() })?;
             let mut request = Request::new(command, policy, &step_private, remaining);
             request.cancel = self.stop_events(cancel);
             request.sweep = if children { Sweep::Homes } else { Sweep::No };
             request.test_ports = ports.as_mut();
+            request.cwd = working.clone();
             let outcome = self.execute(request)?;
             result = Report { artifacts: Some(Vec::new()), ..Report::from_outcome(&outcome) };
+            if let Some(names) = working.as_deref().and_then(left_behind) {
+                if result.ok {
+                    result = Report { ok: false, ..result.with_reason("working_directory_writes") };
+                }
+                result.working_directory_writes = Some(names);
+            }
             if !outcome.ok {
                 break;
             }
@@ -740,4 +762,20 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             Err(error) => Err(error),
         }
     }
+}
+
+/// The entries a run left in its own working directory (sorted, at most 10, folders with a
+/// trailing "/"), or None when it left nothing.
+pub(crate) fn left_behind(working: &Path) -> Option<Vec<String>> {
+    let mut names: Vec<String> = std::fs::read_dir(working)
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) { format!("{name}/") } else { name }
+        })
+        .collect();
+    names.sort();
+    names.truncate(10);
+    (!names.is_empty()).then_some(names)
 }
