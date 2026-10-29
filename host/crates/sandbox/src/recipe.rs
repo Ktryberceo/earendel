@@ -572,12 +572,23 @@ fn strings(value: &Value) -> Vec<String> {
 }
 
 /// The readable `RECIPE.md` (Italian: the person reads it).
+const MAX_UNCACHED: usize = 20;
+
 /// Adds `uncached`: the declared names the host knows are not available offline.
 fn with_uncached(project: &dyn Project, mut item: Value) -> Value {
     let ecosystem = item["ecosystem"].as_str().unwrap_or("").to_string();
+    // Names come from the project's files and reach the prompt: plain package names only, a few.
+    let plain = |name: &String| {
+        (1..=64).contains(&name.len())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
     let uncached: Vec<String> = strings(&item["names"])
         .into_iter()
+        .filter(plain)
         .filter(|name| project.package(&ecosystem, name) == Some(false))
+        .take(MAX_UNCACHED)
         .collect();
     if !uncached.is_empty() {
         item["uncached"] = json!(uncached);
@@ -711,6 +722,11 @@ pub fn prompt_block(recipe: &Value) -> String {
             instructions.join(", ")
         ));
     }
+    // Command lines can come from the project's README: no tag of theirs may close this block.
+    let lines: Vec<String> = lines
+        .into_iter()
+        .map(|l| l.replace(['<', '>'], ""))
+        .collect();
     format!(
         "<project_recipe note=\"How this project builds and tests, from its own files. The host runs build and test as the mandatory checks; run_check with profile recipe and path build or test runs one.\">\n{}\n</project_recipe>",
         lines.join("\n")
