@@ -106,6 +106,16 @@ fn the_chat_downloads_nothing_and_uses_the_local_engine() {
     assert_eq!(get(&env, "ENABLE_OPENAI_API"), Some("false"));
 }
 
+/// Open WebUI puts an attachment's text into the last user message by default, so at every new
+/// question the document moves: the earlier question loses it and the engine rereads it all.
+/// In the system message it stays at the start of the prompt, the same at every turn.
+#[test]
+fn attached_documents_stay_in_the_system_message() {
+    let temp = Temp::new();
+    let env = config(&temp.0, Search::Off).child_env(&[]);
+    assert_eq!(get(&env, "RAG_SYSTEM_CONTEXT"), Some("true"));
+}
+
 #[test]
 fn web_search_goes_to_the_built_in_search_searxng_or_nowhere() {
     let temp = Temp::new();

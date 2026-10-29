@@ -164,6 +164,9 @@ impl Config {
         set("RAG_EMBEDDING_MODEL", "qwen3-embedding:4b");
         set("RAG_OLLAMA_BASE_URL", &self.ollama);
         set("RAG_EMBEDDING_MODEL_AUTO_UPDATE", "false");
+        // An attachment's text goes into the system message (Open WebUI's default is the last
+        // user message): it stays at the start of every turn's prompt, so the engine reuses it.
+        set("RAG_SYSTEM_CONTEXT", "true");
         set("ENABLE_OPENAI_API", "false");
         set("WEBUI_NAME", "Earendel");
         set("WEBUI_AUTH", "true");

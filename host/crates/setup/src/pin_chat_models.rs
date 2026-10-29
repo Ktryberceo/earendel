@@ -20,6 +20,7 @@ pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-co
 pub const VISIBLE_NAMES: [(&str, &str); 3] = [("qwen3.5:9b", "Arc Light"), ("qwen3.8:27b", "Arc Medium"), ("qwen3.6:35b-coding", "Arc Heavy")];
 pub const RETIRED_MODELS: [&str; 1] = ["qwen3.5:4b"];
 pub const DEFAULT_MODEL: &str = CHAT_MODELS[0];
+pub const TASK_MODEL: &str = CHAT_MODELS[0];
 pub const FILE_TOOL_ID: &str = "write_file";
 pub const SEE_IMAGE_ID: &str = "see_image";
 pub const BUDGET_ID: &str = "context_budget";
@@ -528,6 +529,9 @@ impl Pins<'_> {
         let mut current = current.clone();
         current.set("TITLE_GENERATION_PROMPT_TEMPLATE", s(TITLE_PROMPT));
         current.set("ENABLE_TITLE_GENERATION", Val::Bool(true));
+        // Titles, tags and follow-ups on Light: on Heavy they would take its only slot after every
+        // answer and replace the cached prompt of a long chat (a whole document reread).
+        current.set("TASK_MODEL", s(TASK_MODEL));
         let (status, _) = self.post("/api/v1/tasks/config/update", &current, token)?;
         if status != 200 {
             self.say("Non sono riuscito a scrivere i titoli.");
@@ -857,5 +861,37 @@ mod tests {
             py::dumps(&body, true, None),
             "{\"id\": \"qwen3.5:4b\", \"name\": \"qwen3.5:4b\", \"base_model_id\": null, \"meta\": {}, \"params\": {}, \"is_active\": false, \"access_grants\": []}"
         );
+    }
+
+    /// `test_chat_task_model`: titles, tags and follow-ups run on Light, not on Heavy's only slot;
+    /// the rest of the tasks config is sent back as it was.
+    #[test]
+    fn tasks_run_on_light() {
+        use crate::testing::{respond, FakeServer};
+        let server = FakeServer::start(|seen, stream| {
+            let body: &[u8] = match seen.path.as_str() {
+                "/api/v1/tasks/config" => b"{\"TASK_MODEL\": \"\", \"ENABLE_FOLLOW_UP_GENERATION\": true}",
+                _ => b"{}",
+            };
+            respond(stream, 200, body);
+        });
+        let docker = OkDocker;
+        let pins = Pins {
+            chat_url: server.url.clone(),
+            ollama_url: server.url.clone(),
+            email: String::new(),
+            password: String::new(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+        };
+        pins.ensure_titles("t").unwrap();
+        let requests = server.requests();
+        let sent = requests.iter().find(|r| r.path == "/api/v1/tasks/config/update").unwrap().json();
+        assert_eq!(sent["TASK_MODEL"], "qwen3.5:9b");
+        assert_eq!(sent["ENABLE_TITLE_GENERATION"], true);
+        assert_eq!(sent["ENABLE_FOLLOW_UP_GENERATION"], true);
     }
 }

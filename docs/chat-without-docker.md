@@ -41,6 +41,10 @@ Earendel.app → mac-setup.sh (CHAT_MODE=native) → earendel-host :47321
   the local engine. Documents are answered from their full text (`RAG_FULL_CONTEXT`,
   `BYPASS_EMBEDDING_AND_RETRIEVAL`, set by pin-chat-models), so the embedding model is configured
   but not on the document path.
+- **Follow-up questions.** The document goes into the system message (`RAG_SYSTEM_CONTEXT=true`),
+  the engine keeps earlier reasoning (`preserve_thinking`), and Open WebUI's background tasks run on
+  Light (`TASK_MODEL`, written by pin-chat-models): each turn's prompt starts with the previous one,
+  so llama-server reuses its cache (docs/LEARNINGS.md, 2026-10-30).
 - **Web search.** `chat_server::Search`: with `EARENDEL_WEB_SEARCH_URL` and `EARENDEL_WEB_SEARCH_KEY`
   Open WebUI uses its "external" engine (`WEB_SEARCH_ENGINE=external`, `EXTERNAL_WEB_SEARCH_URL`,
   `EXTERNAL_WEB_SEARCH_API_KEY`; POST `{query, count}` with a Bearer key, answered by

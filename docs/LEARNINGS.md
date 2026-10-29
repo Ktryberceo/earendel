@@ -5,6 +5,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-30 — A second question in a chat with a long document started over.** Three links, all
+  read in code (Open WebUI 0.11.4, llama.cpp b11960, the Heavy GGUF's own template):
+  (a) the frontend sends the chat's files again (`Chat.svelte` `sendMessageSocket`), the full text
+  is fetched again (`RAG_FULL_CONTEXT`) and, with `RAG_SYSTEM_CONTEXT` off (`env.py:372`), goes into
+  the **last** user message (`middleware.py` `apply_source_context_to_messages`); the first question
+  is loaded from the database without it, so the document moved and the prompt diverged at the first
+  user message: 76K tokens reread at every turn. (b) Open WebUI does send the first answer's thinking
+  (`get_reasoning_format` → `thinking`), translate.rs maps it to `reasoning_content`, and the Qwen
+  template drops it for every assistant turn before the last user message unless `preserve_thinking`
+  is true. (c) llama-server reuses the slot's prefix (`cache_prompt`, checkpoints at user-message
+  starts and near the prompt end for hybrid models), but only up to the first differing token; and
+  Open WebUI's title/tag/follow-up tasks ran on Heavy's only slot (`TASK_MODEL` empty = the chat's
+  model). Rendering the template (jinja2) for turn 1 + its answer and for turn 2: shared prefix
+  338/429 characters without `preserve_thinking`, 429/429 with it. Not yet measured in the app.
+
 - **2026-10-29 — In the app, every chat message swaps Heavy and Light.** rc1 trial in the real window
   (S4 rows 26–44): the first word took 25–62 s even for one-line answers. `~/.ollama/logs/server.log`
   shows, for each message, "predicted to exceed available memory, evicting": Light (9.2 GiB, the

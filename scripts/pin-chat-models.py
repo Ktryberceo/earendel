@@ -16,6 +16,7 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 EMAIL = os.environ.get("EARENDEL_EMAIL", "")
 PASSWORD = os.environ.get("EARENDEL_PASSWORD", "")
 CHAT_MODELS = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
+TASK_MODEL = "qwen3.5:9b"
 # Menu labels. The id stays the Ollama model, so the weights stay recognizable.
 VISIBLE_NAMES = {
     "qwen3.5:9b": "Arc Light",
@@ -379,6 +380,9 @@ def ensure_titles(token):
         return
     current["TITLE_GENERATION_PROMPT_TEMPLATE"] = TITLE_PROMPT
     current["ENABLE_TITLE_GENERATION"] = True
+    # Titles, tags and follow-ups on Light: on Heavy they would take its only slot after every
+    # answer and replace the cached prompt of a long chat (a whole document reread).
+    current["TASK_MODEL"] = TASK_MODEL
     status, _payload = request(
         "POST",
         f"{CHAT_URL}/api/v1/tasks/config/update",
