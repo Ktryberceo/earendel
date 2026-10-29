@@ -75,10 +75,11 @@ pub const SYSTEM: &str = concat!(
     "(an app, program, tool, game, service, library or script, new or an existing project);\n",
     "- run_command: the user wants a job done now on their files or data with an installed ",
     "program (media conversion, cutting, extracting, inspecting, counting, a quick computation), ",
-    "not a program written for them;\n",
+    "not a program written for them, and not to read an attached document or look at an attached image;\n",
     "- create_file: the user explicitly asks for a file (a document, spreadsheet, PDF, CSV ",
     "or similar to keep or download);\n",
     "- reply: everything else, answered in the chat: questions, explanations, how-to, advice, ",
+    "what an attached document says or an attached image shows (the chat reads attachments and sees images), ",
     "discussion, searches, translations, texts written in the chat (messages, stories, poems), ",
     "code examples shown in the chat; also when the user ",
     "tells you not to create or change anything yet, and when the request is too unclear to act ",
@@ -121,7 +122,8 @@ pub fn run_command_tool() -> Value {
         "description": concat!("Run one installed program (ffmpeg, ffprobe, python3, node) once, in a private ",
                                "folder of this chat without network. The attached files are in in/; write every ",
                                "result file into out/, which is returned to the user as attachments; what the ",
-                               "program prints is shown too. One program and its arguments: no shell, no pipes."),
+                               "program prints is shown too. One program and its arguments: no shell, no pipes. ",
+                               "Not for reading a PDF or text file or looking at an image: reply already sees them."),
         "parameters": {"type": "object", "properties": {
             "command": {"type": "string", "description": "Program and arguments, with paths in in/ and out/."}
         }, "required": ["command"]}}})

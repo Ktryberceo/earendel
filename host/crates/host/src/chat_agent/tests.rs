@@ -51,18 +51,20 @@ fn text_reply(reply: &str) -> Vec<Value> {
 }
 
 #[test]
+/// Reading an attachment is a reply, not run_command (S4 rows 12-13; bench/routing/attachments-r1
+/// 7/14 -> 14/14, a1 8/8 and c1 30/30 unchanged, Light, 2026-10-29).
 fn chat_agent_prompt_and_tools_are_pinned() {
-    assert_eq!(sha(SYSTEM), "ce4604f6276ea9e6ed04670cd7d68e24e084226b6506d709aa34a93c526885de");
-    assert_eq!(text::len(SYSTEM), 1112);
+    assert_eq!(sha(SYSTEM), "22788f09ffa69e2512b82fbaf27f7ccdc74fdd29bdd34334595adfdce43790f8");
+    assert_eq!(text::len(SYSTEM), 1283);
     assert_eq!(sha(PROJECT_SYSTEM), "98849d9fb872129ccee38570611af9f0f0cf65264f9a07045e48af844a5a8c54");
     let dumps = |v: &Value| sha(&pycompat::json::dumps(v));
     assert_eq!(dumps(&start_project_tool()), "65760162c7342f2569d28c122cfafffa02596a17dfd3fa3c9179240b364f1327");
     assert_eq!(dumps(&create_file_tool()), "3d2c681337dc7399e8e8a4b6af300f4ad5f986f10ac17dccd4d136a14b541dc8");
-    assert_eq!(dumps(&run_command_tool()), "a0d1d2c21ee9976e7b3e1accb81814a2f1825069a6363acdb5c7b513cd4eca22");
+    assert_eq!(dumps(&run_command_tool()), "f6b34428c837fda7120e45bb642b07f58dfe99e483d40b6a1da9c1c3c3e3f219");
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
     assert_eq!(OUTPUT_TOKENS, 600);
     let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
-    assert_eq!(dumps(&body), "a29ea8e3628330cd17ba9c3598aa8025ca1821fa1b05ef0d9c84a23c56d05fec");
+    assert_eq!(dumps(&body), "26d77ffdb3fcc81e05254c8262187a784d031a1e12ce1cf85986c8b8d94b27ec");
     assert_eq!(body["options"]["num_predict"], json!(600));
 }
 

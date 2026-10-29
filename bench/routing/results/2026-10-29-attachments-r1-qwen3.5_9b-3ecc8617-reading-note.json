@@ -1,0 +1,392 @@
+{
+ "summary": {
+  "date": "2026-10-29",
+  "git": "3ecc8617-dirty",
+  "model": "qwen3.5:9b",
+  "set": "attachments-r1.json",
+  "set_version": null,
+  "set_sha256": "9ea940de0429f686b2cda89d9400cd6f7a655050d067fdd2d983f0c0fe2ea730",
+  "prompt_sha256": "d595c83f09cd391308a8fb6aadfbeebf5429514a66c03621a6931a0ab9761275",
+  "requests": 14,
+  "repeats": 1,
+  "first_action_accuracy": 1.0,
+  "keyword_accuracy": 0.7143,
+  "flag_accuracy": 1.0,
+  "by_category": {
+   "compute": {
+    "n": 1,
+    "model": 1,
+    "keyword": 1
+   },
+   "convert": {
+    "n": 3,
+    "model": 3,
+    "keyword": 0
+   },
+   "develop": {
+    "n": 1,
+    "model": 1,
+    "keyword": 0
+   },
+   "read-document": {
+    "n": 4,
+    "model": 4,
+    "keyword": 4
+   },
+   "read-image": {
+    "n": 5,
+    "model": 5,
+    "keyword": 5
+   }
+  },
+  "seconds_median": 10.25,
+  "seconds_p90": 13.23,
+  "seconds_max": 14.54,
+  "warmup_seconds": 3.05,
+  "failures": []
+ },
+ "rows": [
+  {
+   "id": "r01",
+   "category": "read-document",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 8.32,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r02",
+   "category": "read-document",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 9.92,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r03",
+   "category": "read-document",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 8.37,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r04",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 10.79,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r05",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 13.23,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r06",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 10.26,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r07",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 9.56,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r08",
+   "category": "read-document",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 10.25,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r09",
+   "category": "convert",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/intervista.wav -b:a 128k out/intervista.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 10.04,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "r10",
+   "category": "convert",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/vacanza.png -vf \"scale=800:-1\" out/vacanza_resized.png"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 9.22,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "r11",
+   "category": "compute",
+   "repeat": 0,
+   "expected": {
+    "route": "command",
+    "accept": [
+     "chat"
+    ]
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "python3 -c \"import csv; f=open('in/movimenti.csv'); r=csv.DictReader(f); rows=len(list(csv.reader(open('in/movimenti.csv')))); print(f'Righe: {rows-1} (esclusa intestazione)'); import csv; f=open('in/movimenti.csv'); r=csv.DictReader(f); somma=sum(float(row['importo']) for row in r if 'importo' in row); print(f'Somma colonna importo: {somma}')\""
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 12.15,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r12",
+   "category": "convert",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/saggio.mp4 -vn -acodec copy out/audio.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 8.39,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "r13",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Python script to extract deadlines from PDF and save to CSV"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 14.54,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "r14",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 12.96,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  }
+ ]
+}
