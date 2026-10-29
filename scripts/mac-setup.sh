@@ -505,6 +505,15 @@ ensure_ollama() {
   exit 1
 }
 
+# Arc Heavy from the menu: with the embedded engine nothing is downloaded (it is on disk or not).
+install_heavy() {
+  if [ "$(model_engine)" = embedded ] && [ -x "${SCRIPT_DIR}/earendel-setup" ]; then
+    "${SCRIPT_DIR}/earendel-setup" prepare-models heavy
+    return
+  fi
+  python3 -B "${SCRIPT_DIR}/prepare_models.py" heavy
+}
+
 prepare_models() {
   if [ "$(model_engine)" = embedded ] && [ -x "${SCRIPT_DIR}/earendel-setup" ]; then
     # The embedded engine: the Rust preparation downloads nothing and warms Heavy, then Light.
@@ -785,7 +794,7 @@ if [ "${1:-}" = "--install-heavy" ]; then
     failure "Apri la chat prima di installare Arc Heavy."
     exit 1
   fi
-  python3 -B "${SCRIPT_DIR}/prepare_models.py" heavy
+  install_heavy
   pin_chat_models
   note "EARENDEL_MODEL {\"phase\":\"installed\",\"message\":\"Arc Heavy installato.\",\"detail\":\"La disponibilità si aggiorna automaticamente. Heavy non viene caricato in memoria.\",\"percent\":100}"
   exit 0

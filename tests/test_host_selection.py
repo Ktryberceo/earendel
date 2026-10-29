@@ -308,7 +308,7 @@ class PreparationUnderTheEngine(unittest.TestCase):
     """prepare_models: with the embedded engine the Rust preparation (earendel-setup) runs, which
     downloads nothing and warms Heavy and Light; with Ollama the Python one, as before."""
 
-    def run_prepare(self, engine):
+    def run_prepare(self, engine, step='prepare_models'):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             scripts = temp / 'Resources'
@@ -320,7 +320,7 @@ class PreparationUnderTheEngine(unittest.TestCase):
             for name in ('earendel-engine', 'earendel-setup'):
                 (scripts / name).chmod(0o755)
             script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('phase'), function('model_engine'),
-                                 function('prepare_models'), 'prepare_models'])
+                                 function(step), step])
             env = {'PATH': f'{Path(sys.executable).parent}:/usr/bin:/bin', 'HOME': str(temp)}
             subprocess.run(['/bin/bash', '-c', script], env=env, capture_output=True, text=True, check=True)
             return log.read_text().splitlines()
@@ -330,4 +330,8 @@ class PreparationUnderTheEngine(unittest.TestCase):
 
     def test_ollama_keeps_the_python_preparation(self):
         self.assertEqual(self.run_prepare('ollama'), ['python startup'])
+
+    def test_heavy_from_the_menu_follows_the_engine(self):
+        self.assertEqual(self.run_prepare('embedded', 'install_heavy'), ['setup prepare-models heavy'])
+        self.assertEqual(self.run_prepare('ollama', 'install_heavy'), ['python heavy'])
 
