@@ -1,0 +1,1 @@
+{"type": "function", "function": {"name": "report", "description": "Give your answer and end your work. Facts with evidence: paths, line numbers, exact output.", "parameters": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]}}}

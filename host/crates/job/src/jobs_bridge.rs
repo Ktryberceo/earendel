@@ -836,6 +836,7 @@ fn class_attrs(c: &Value) -> ClassAttrs {
     a.shell = b("shell", a.shell);
     a.acceptance_first = b("acceptance_first", a.acceptance_first);
     a.contract_first = b("contract_first", a.contract_first);
+    a.delegate = b("delegate", a.delegate);
     if let Some(v) = c["INPUT_DIR"].as_str() {
         a.input_dir = v.into();
     }
@@ -1324,6 +1325,7 @@ fn module_function(function: &str, p: &Value) -> Option<JR<Value>> {
             ("TOOL_CONTEXT_BYTES", json!(dt::tool_context_bytes())),
             ("COMMAND_TOOLS", json!(dt::COMMAND_TOOLS)),
             ("CONTEXT_BYTES", json!(cfg.context_bytes)),
+            ("SUBAGENT", crate::developer_subagent::constants()),
         ])),
         _ => return None,
     })

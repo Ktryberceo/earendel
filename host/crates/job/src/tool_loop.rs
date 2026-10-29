@@ -85,6 +85,8 @@ pub struct ToolState {
     pub phase_seconds: std::collections::BTreeMap<String, f64>,
     /// `_stretched`: the deadline was stretched once.
     pub stretched: bool,
+    /// `_delegations`: delegate calls this job made (developer_subagent).
+    pub delegations: i64,
 }
 
 /// `json.dumps(arguments, sort_keys=True, ensure_ascii=False)`.
@@ -108,7 +110,13 @@ impl Generator for ActorGenerator<'_> {
             };
             // ACTOR_THINK and not self._act_now and thinks
             let think = if !cfg.actor_think || act_now { json!(false) } else { self.thinks.clone() };
-            let tools = if self.job.a().shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+            let attrs = self.job.a();
+            let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+            if attrs.delegate {
+                if let Value::Array(list) = &mut tools {
+                    list.push(crate::developer_subagent::tool().clone());
+                }
+            }
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             kwargs.insert("think".into(), think);
@@ -970,7 +978,7 @@ impl Job {
     // Tools --------------------------------------------------------------
 
     pub fn tool_arguments(&self, name: &str, arguments: &Value) -> JR<Value> {
-        let Some((required, optional)) = dt::tool_contract(name) else {
+        let Some((required, optional)) = dt::tool_contract(name).filter(|_| name != "delegate" || self.a().delegate) else {
             return Err(JobError::value("unknown_tool"));
         };
         let mut arguments = arguments.clone();
@@ -1454,6 +1462,11 @@ impl Job {
             "install_package" => {
                 let ecosystem = if py::has(arguments, "ecosystem") { arg("ecosystem") } else { s("") };
                 Ok((Some(h.workspace.install_package(&arg("name"), &ecosystem)?), None))
+            }
+            "delegate" => {
+                // Boxed: the subagent runs its tools through this method again.
+                let run: Fut<'_, JR<Value>> = Box::pin(crate::developer_subagent::delegate(self, h, arguments, turn));
+                Ok((Some(run.await?), None))
             }
             _ => {
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
@@ -3000,8 +3013,9 @@ impl Job {
                     let raw_arguments = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
                     match self.tool_arguments(&name, &raw_arguments) {
                         Err(error) if error.is("ValueError") => {
-                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names())]);
-                            if let Some((required, optional)) = dt::tool_contract(&name) {
+                            let delegate = self.a().delegate;
+                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names(delegate))]);
+                            if let Some((required, optional)) = dt::tool_contract(&name).filter(|_| name != "delegate" || delegate) {
                                 py::set(&mut result, "expected", json!({"required": required, "optional": optional}));
                             }
                             result

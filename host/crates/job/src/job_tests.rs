@@ -713,3 +713,57 @@ fn a_window_app_that_saves_into_its_working_directory_is_not_finished_unseen() {
     assert!(phases.contains(&json!("working_directory_overridden")), "{phases:?}");
     assert_ne!(result["stage"], json!("working_directory"), "{result}");
 }
+
+/// delegate on the native host objects, without the bridge: the bridge's tests cannot see a
+/// collaborator call the native host lacks (R1, 2026-10-29). An experiment's subagent changes and
+/// creates sources; Arc gets the bounded result and the project as it was.
+#[test]
+fn delegate_experiment_runs_natively_and_restores_the_sources() {
+    let ws = MemWs::with(&[("main.rs", "fn main() { let x = 1; }")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("delegate", json!({"task": "Does the build pass with x = 2?", "kind": "experiment"}))]),
+        turn(vec![
+            call("apply_edit", json!({"path": "main.rs", "old": "x = 1", "new": "x = 2"})),
+            call("write_file", json!({"path": "probe.rs", "content": "fn main() {}"})),
+            call("run_check", json!({"profile": "rust_build", "path": "main.rs"})),
+        ]),
+        turn(vec![call("report", json!({"result": "Yes, rust_build passes with x = 2."}))]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() }, cfg(),
+                       contract("rust"), s("fixture-model"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let opening = py::list(&seen[1]);
+    assert_eq!(opening.len(), 2);
+    assert!(opening[1]["content"].as_str().unwrap().contains("Does the build pass with x = 2?"));
+    let report = tool_results(&seen[3]).into_iter().filter(|r| py::has(r, "kind")).last().unwrap();
+    assert_eq!(report, json!({"ok": true, "result": "Yes, rust_build passes with x = 2.", "kind": "experiment", "turns": 2,
+                              "restored": ["main.rs", "probe.rs"]}));
+    assert_eq!(*ws.files.lock().unwrap(), BTreeMap::from([("main.rs".to_string(), "fn main() { let x = 1; }".to_string())]));
+    assert!(job.history().iter().any(|row| row["phase"] == "delegate" && row["ok"] == json!(true)));
+}
+
+/// Off (the default), delegate is an unknown tool and no subagent turn runs.
+#[test]
+fn delegate_off_is_refused_as_an_unknown_tool() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("delegate", json!({"task": "Look around."}))])]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let refused = tool_results(&seen[1]).pop().unwrap();
+    assert_eq!(refused["reason"], json!("unknown_tool"));
+    assert!(!py::list(&refused["tools"]).contains(&s("delegate")));
+    assert!(!py::has(&refused, "expected"));
+    assert!(!job.history().iter().any(|row| row["phase"] == "delegate"));
+}

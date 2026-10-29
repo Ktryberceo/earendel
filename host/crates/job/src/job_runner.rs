@@ -114,6 +114,8 @@ pub struct Spec {
     pub brief: bool,
     pub acceptance: bool,
     pub shell: bool,
+    /// `bench/run.py --delegate`: Arc may hand focused questions to subagents (off by default).
+    pub delegate: bool,
     /// `earendel-migrate` (default: next to this binary).
     pub migrate: Option<PathBuf>,
     /// `EARENDEL_BRIEF_LANGUAGE` is read by the brief itself, from the environment.
@@ -144,6 +146,7 @@ impl Spec {
             brief: flag("brief"),
             acceptance: flag("acceptance"),
             shell: flag("shell"),
+            delegate: v.get("delegate").map(py::truthy).unwrap_or(false),
             migrate: v["migrate"].as_str().map(PathBuf::from),
             max_turns: v["max_turns"].as_i64().unwrap_or(crate::developer_tools::MAX_TURNS),
             trace: v["trace"].as_str().map(PathBuf::from),
@@ -1027,7 +1030,8 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         Some(model) => Some(model.clone()),
         None => review_model(&spec.endpoint),
     };
-    let class = JobClass::select(&contract, &spec.loop_name, review.as_deref(), spec.brief, spec.acceptance, spec.shell);
+    let mut class = JobClass::select(&contract, &spec.loop_name, review.as_deref(), spec.brief, spec.acceptance, spec.shell);
+    class.attrs.delegate = spec.delegate;
     let cancel_event = Event::new();
     let config = HostConfig { python: spec.python.clone(), support_dir: Some(spec.scripts_dir.join("developer-support")) };
     let trace = match &spec.trace {

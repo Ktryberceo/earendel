@@ -35,6 +35,9 @@ pub struct ClassAttrs {
     pub acceptance_first: bool,
     /// Acceptance contract and independent checker (0.3.1, developer_checker).
     pub contract_first: bool,
+    /// `delegate` (developer_subagent, 2026-10-26): Arc may hand a focused question to a
+    /// fresh-context subagent; off until measured.
+    pub delegate: bool,
     pub input_dir: String,
     pub check_dir: String,
     pub max_input_files: usize,
@@ -53,6 +56,7 @@ impl Default for ClassAttrs {
             shell: true,
             acceptance_first: false,
             contract_first: false,
+            delegate: false,
             input_dir: "build/in".into(),
             check_dir: "build/host-check".into(),
             max_input_files: 4,

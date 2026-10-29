@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Subagents on the Rust host
+
+- `delegate` (Arc hands one focused question to a helper with a fresh, short context) now runs on
+  the Rust host too. It stays off by default, as in Python; `bench/run.py --delegate` turns it on
+  for measurements on either host.
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress

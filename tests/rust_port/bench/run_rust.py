@@ -74,7 +74,7 @@ def make_job_runner(bench, binary, options):
         spec = {'request': request, 'task': {key: task.get(key) for key in ('language', 'graphical', 'desktop')},
                 'model': model, 'loop': loop, 'project': str(project), 'python': str(Path(sys.executable).resolve()),
                 'scripts_dir': str(ROOT / 'scripts'), 'review_model': bench.REVIEW_MODEL, 'brief': bench.BRIEF,
-                'acceptance': bench.ACCEPTANCE, 'shell': bench.SHELL, 'ollama_url': bench.ollama_url(),
+                'acceptance': bench.ACCEPTANCE, 'shell': bench.SHELL, 'delegate': bench.DELEGATE, 'ollama_url': bench.ollama_url(),
                 **options}
         stderr = open(evidence / 'runner-stderr.log', 'wb')
         try:
