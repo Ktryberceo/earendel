@@ -84,9 +84,11 @@ done
 if command -v rustc >/dev/null 2>&1; then
   run rust-sdk "$LOG_DIR" bash -c "rustc --edition=2021 --test -o sdk-tests '$PWD/scripts/developer-support/earendel_macos.rs' && ./sdk-tests"
 fi
-# Rust host (branch rust/migration): the workspace's tests, then the fast differentials under the
-# interpreter the app ships (D6), when a built app is found. EARENDEL_APP_PYTHON overrides it.
-if [ -f host/Cargo.toml ] && command -v cargo >/dev/null 2>&1; then
+# Rust host (the app's task module since 0.3.0): the workspace's tests, then the fast differentials
+# under the interpreter the app ships (D6), when a built app is found. EARENDEL_APP_PYTHON overrides it.
+if [ -f host/Cargo.toml ] && ! command -v cargo >/dev/null 2>&1; then
+  echo "FAIL  rust-host  (cargo not found: the app's host cannot be tested)"; FAILED=1
+elif [ -f host/Cargo.toml ]; then
   # Failures of the parallel run are retried alone and named (tests/rust_port/cargo_tests.py).
   run rust-host . "$PYTHON" -B tests/rust_port/cargo_tests.py
   APP_PYTHON="${EARENDEL_APP_PYTHON:-}"

@@ -1,0 +1,3 @@
+denominator 1415 proven 1229 86.9% target 1274 strict 1150 81.3%
+port-map rows not in results: 33
+pass python / fail ports: 46 {'rust_test': 32, 'python_only': 14}

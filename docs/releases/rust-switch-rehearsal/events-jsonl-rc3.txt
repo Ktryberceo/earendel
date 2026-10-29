@@ -1,0 +1,10 @@
+before 07:49:18 birth=Oct 27 07:48:50 2026 inode=407252704 lines=316 sha=faeb0b39693b6d0a
+before (sha faeb0b39 unchanged since 07:49:18): lines=316 newest=1793083158.310338 (2026-10-27 07:39:18, event step) pythons=3.15.1/None
+after 08:00:22 birth=Oct 27 07:59:51 2026 inode=407390087 lines=316 sha=faeb0b39693b6d0a
+scratch HOME=/private/tmp/rcx-iso/h-IJYZ; contents: /private/tmp/rcx-iso/h-IJYZ /private/tmp/rcx-iso/h-IJYZ/Library /private/tmp/rcx-iso/h-IJYZ/.rustup /private/tmp/rcx-iso/h-IJYZ/Library/Application Support /private/tmp/rcx-iso/h-IJYZ/Library/Application Support/Earendel 
+before 08:00:53 birth=Oct 27 08:00:51 2026 lines=316 newest=1793083158.310338 newest_event=step newest_python=None pythons=['3.15.1', 'None'] sha=faeb0b39693b6d0a
+after 08:09:48 birth=Oct 27 08:08:51 2026 lines=316 newest=1793083158.310338 newest_event=step newest_python=None pythons=['3.15.1', 'None'] sha=faeb0b39693b6d0a
+scratch HOME=/private/tmp/rcx-iso/h2-AmED; Library tree: /private/tmp/rcx-iso/h2-AmED/Library /private/tmp/rcx-iso/h2-AmED/Library/Application Support /private/tmp/rcx-iso/h2-AmED/Library/Application Support/Earendel /private/tmp/rcx-iso/h2-AmED/Library/Application Support/Earendel/RuntimeDiagnostics /private/tmp/rcx-iso/h2-AmED/Library/Application Support/Earendel/RuntimeDiagnostics/events.jsonl /private/tmp/rcx-iso/h2-AmED/Library/Application Support/Earendel/RuntimeDiagnostics/store.lock 
+before 08:10:13 birth=Oct 27 08:09:51 2026 lines=316 newest=1793083158.310338 newest_event=step newest_python=None pythons=['3.15.1', 'None'] sha=faeb0b39693b6d0a
+after 08:19:48 birth=Oct 27 08:18:51 2026 lines=316 newest=1793083158.310338 newest_event=step newest_python=None pythons=['3.15.1', 'None'] sha=faeb0b39693b6d0a
+scratch HOME=/private/tmp/rcx-iso/h3-ZUUw

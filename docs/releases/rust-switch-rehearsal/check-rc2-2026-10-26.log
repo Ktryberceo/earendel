@@ -1,0 +1,15 @@
+python: /opt/homebrew/bin/python3 (Python 3.15.1), node: /opt/homebrew/bin/node (v26.12.1)
+FAIL  python-suites  (log: /var/folders/1b/fcbg654s1bg8cpg3h73k_6bc0000gn/T/tmp.ASUVQHwkQu/python-suites.log)
+      FAIL: test_session_escape_does_not_survive_the_run (test_developer_workspace.HostExecution.test_session_escape_does_not_survive_the_run)
+PASS  python-root  Ran 33 tests in 1.218s
+PASS  node-test_download_links  
+PASS  node-test_leggi_dati  
+PASS  node-test_literal_input  
+PASS  node-test_progress  
+PASS  node-test_project_mode  
+PASS  node-test_window_identity  
+PASS  rust-sdk  
+PASS  rust-host  Ran 555 tests: 554 passed in parallel, 1 retried alone, 0 failed alone
+PASS  rust-differentials  
+nice -n 19 bash scripts/check.sh  923.45s user 282.57s system 148% cpu 13:29.49 total
+exit=1

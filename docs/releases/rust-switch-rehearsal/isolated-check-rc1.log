@@ -1,0 +1,13 @@
+PASS  start: earendel-host pid 76609, first answer 39 ms, RSS 9392 KiB, /earendel/task-loop 200, revision = mac-setup
+PASS  health: projects without login refused: 403
+PASS  health: projects list (empty): 200 {'projects': []}
+PASS  health: project import: 200 {'project_id': 'progetto-a25c5caa74f4', 'name': 'demo', 'file_count': 1, 'excluded_count': 0}
+PASS  health: projects list (one): 200 {"projects": [{"project_id": "progetto-a25c5caa74f4", "name": "demo", "file_count": 1, "excluded_count": 0}]}
+PASS  health: /earendel/models/heavy: 403 {}
+PASS  health: /earendel/stop: 200 {'stopped': True, 'turns': 0}
+PASS  restart: same projects and key: 200, list equal, key kept
+PASS  rollback: Python host on the same data: task_loop.py pid 76649, revision = mac-setup, list equal
+PASS  back to Rust after Python: 200, list equal
+10/10 checks passed (logs in /private/tmp/rcx-iso/s)
+TMPDIR=/private/tmp/rcx-iso/tmp nice -n 19  -B  $APP /private/tmp/rcx-iso/s  0.66s user 0.19s system 81% cpu 1.045 total
+exit=0

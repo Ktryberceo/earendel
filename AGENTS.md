@@ -1,9 +1,12 @@
 # Earendel — operating manual for any AI working on this project
 
 Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs open-weight
-models through Ollama on the founder's Mac. The one-year goal (by 2027-10) is a companion
-that completes software, systems/kernel, neural-network and hardware-interface tasks
-**offline**, with results verified by real builds, tests and simulators.
+models through Ollama on the founder's Mac. Since 0.3.0 its host (task module, developer job,
+tools, acceptance, review) is the Rust binary `earendel-host` built from `host/`; the Python host
+in `scripts/` is kept frozen as the rollback (`EARENDEL_HOST=python`).
+
+The one-year goal (by 2027-10) is a companion that completes software, systems/kernel,
+neural-network and hardware-interface tasks **offline**, with results verified by real builds, tests and simulators.
 
 This manual exists so that every session — by Claude, Codex or any other AI — leaves
 Earendel measurably better **without asking the founder to decide in between**. The
@@ -22,7 +25,8 @@ Bench results decide everything in between.
    and `curl -s localhost:11434/api/ps`. Another session's inference run means: do
    non-inference work, or wait for it in the background — never run two model jobs at once,
    because timings and memory become meaningless.
-5. Run `scripts/check.sh`. If it is red on `main`, making it green is your task.
+5. Run `scripts/check.sh` (Python, Node and the Rust host). If it is red on `main`, making it
+   green is your task.
 
 ## 2. Choosing what to do (never idle)
 
@@ -134,15 +138,19 @@ release builds; cleaning artifacts your own sessions created.
 | [docs/architecture.md](docs/architecture.md) | How Earendel works: components, ports, the developer job |
 | [docs/prompts/](docs/prompts/) | Session prompts: `continue.md` plus one per milestone |
 | [bench/](bench/) | Arc Bench: tasks, hidden verifiers, results |
-| `scripts/` | Product code (task module, developer jobs, setup) and build/release scripts |
+| `host/` | Rust host (cargo workspace): `earendel-host` serves 47321, `earendel-migrate` runs data migrations; tests via `cargo test --workspace` (in `check.sh`) |
+| `scripts/` | Setup, build/release scripts, and the **frozen** Python host (`task_loop.py` and its modules): rollback only, change only for security or rollback fixes, with a message to the Rust lead |
+| [docs/rust-migration/](docs/rust-migration/) | How the host was ported: state, syncs, test classes, parity evidence |
+| [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md) | Switch and rollback procedure |
 | `packaging/` | Native macOS app (Swift) and web loader |
-| `tests/` | Test suite (`scripts/check.sh` runs all of it) |
+| `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` holds the differentials and shims that run the Python tests against Rust |
 | [docs/releases/](docs/releases/) | Release notes per version |
 | [docs/archive/](docs/archive/) | Superseded process and evidence, read-only history |
 
 ## 9. Runtime facts
 
-- Ollama is native at `127.0.0.1:11434`; task module `47321`; Open WebUI `47322` (Docker);
+- Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust; `open --env
+  EARENDEL_HOST=python Earendel.app` brings back `task_loop.py` for one launch); Open WebUI `47322` (Docker);
   Postgres, Qdrant and SearXNG run in Docker and hold real user data.
 - Models: Light `qwen3.5:9b` and Medium `qwen3.8:27b` as GGUF q4_K_M (MLX builds of these
   crash or stall on M1/M2, see LEARNINGS); Heavy `qwen3.6:35b-coding` as GGUF q4_K_M from the
@@ -151,4 +159,9 @@ release builds; cleaning artifacts your own sessions created.
 - Development Mac: MacBook Pro M2 Max, 64 GB, macOS 27. Signing identity
   `Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)`, notary profile `aegis-notary`.
 - Release: `bash scripts/build-mac-app.sh` then `bash scripts/notarize-mac-app.sh <dist-dir>`
-  (use `EARENDEL_DIST_DIR` for a fresh output directory).
+  (use `EARENDEL_DIST_DIR` for a fresh output directory). The build compiles the Rust host with
+  `cargo build --release --locked` (or takes it from `EARENDEL_HOST_BIN_DIR`) and signs
+  `earendel-host` and `earendel-migrate` with hardened runtime.
+- Checks need Rust (`cargo`), Python ≥ 3.11 and Node ≥ 22; `check.sh` fails if `cargo` is missing.
+  `rust-differentials` needs a built app's interpreter (`output/dist-*/Earendel.app` or
+  `EARENDEL_APP_PYTHON`); without it the line says SKIP, which is not a pass on switch or release day.

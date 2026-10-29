@@ -1,0 +1,25 @@
+FAIL: test_session_escape_does_not_survive_the_run (test_developer_workspace.HostExecution.test_session_escape_does_not_survive_the_run)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/opt/homebrew/Cellar/python@3.15/3.15.1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/asyncio/runners.py", line 128, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.1/Frameworks/Python.framework/Versions/3.15/lib/python3.15/asyncio/base_events.py", line 724, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "/Users/user/Repos/Formray/earendel/.claude/worktrees/agitated-germain-d061de/tests/test_developer_workspace.py", line 804, in test_session_escape_does_not_survive_the_run
+    self.assertEqual(survivors, [])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['56124'] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+'56124'
+
+- ['56124']
++ []
+
+----------------------------------------------------------------------
+Ran 1384 tests in 574.949s
+
+FAILED (failures=1, skipped=6)

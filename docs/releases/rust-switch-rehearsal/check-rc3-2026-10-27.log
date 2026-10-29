@@ -1,0 +1,14 @@
+python: /opt/homebrew/bin/python3 (Python 3.15.1), node: /opt/homebrew/bin/node (v26.12.1)
+PASS  python-suites  Ran 1401 tests in 452.507s
+PASS  python-root  Ran 33 tests in 0.971s
+PASS  node-test_download_links  
+PASS  node-test_leggi_dati  
+PASS  node-test_literal_input  
+PASS  node-test_progress  
+PASS  node-test_project_mode  
+PASS  node-test_window_identity  
+PASS  rust-sdk  
+PASS  rust-host  Ran 562 tests: 562 passed in parallel, 0 retried alone, 0 failed alone
+PASS  rust-differentials  
+env HOME=$H CARGO_HOME=/Users/user/.cargo   nice -n 19 bash   472.34s user 217.88s system 120% cpu 9:34.91 total
+exit=0

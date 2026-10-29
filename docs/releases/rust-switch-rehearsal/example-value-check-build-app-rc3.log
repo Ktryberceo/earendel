@@ -1,0 +1,3 @@
+state=verified_build idle=True ollama_chats=10
+acceptance {"step": 4, "ok": true, "ran": 1, "oracle": "absent", "example_failures": []}
+PASS  build-app: example value in the command ran once

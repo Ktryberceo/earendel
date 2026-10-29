@@ -1,0 +1,6 @@
+row,kind,job,seconds,job_seconds,ok,rss_kib,footprint_kib,fds,threads,children,tmp_entries,ollama_chats
+0,start,0,2.1,,,10416,6416,10,2,0,0,0
+1,job,1,9.1,5.3,verified_build,69104,61440,14,4,0,0,10
+2,job,2,13.3,3.1,verified_build,39008,65536,14,4,0,0,20
+3,job,3,19.6,3.5,verified_build,42064,68608,14,4,0,0,30
+4,idle,3,21.2,,,42064,68608,14,4,0,0,30
