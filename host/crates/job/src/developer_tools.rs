@@ -134,7 +134,7 @@ pub fn no_shell_tools() -> &'static Value {
 /// `delegate` (developer_subagent, off by default) is not ported: with it off the job never offers it.
 pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 13] = [
     ("list_files", &[], &[]),
-    ("read_file", &["path"], &[]),
+    ("read_file", &["path"], &["page"]),
     ("write_file", &["path", "content"], &[]),
     ("apply_edit", &["path", "old", "new"], &[]),
     ("delete_file", &["path"], &[]),

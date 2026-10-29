@@ -623,3 +623,139 @@ fn context_calls_replaced_module_functions_where_python_does() {
     assert_eq!(messages[0]["content"], json!("REPLACED INSTRUCTION"));
     assert_eq!(instruction.seen.lock().unwrap()[0], vec![json!("python")]);
 }
+
+// Attached documents (2026-10-29): read_file returns the text of a PDF, Office file or notebook
+// the person attached, page by page; a reference document is not the program's input.
+
+fn document(name: &str) -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../documents/tests/fixtures").join(name)).expect("fixture")
+}
+
+fn attach(job: &Job, h: &Host<'_>, files: Vec<(&str, Vec<u8>)>) {
+    let files: Vec<Value> = files.into_iter().map(|(name, data)| py::tuple(vec![s(name), py::bytes_value(&data)])).collect();
+    job.add_inputs(h, &Value::Array(files)).unwrap();
+}
+
+fn read(job: &Job, h: &Host<'_>, arguments: Value) -> Value {
+    block(job.call_tool(h, "read_file", &arguments, 1)).unwrap().0.unwrap()
+}
+
+#[test]
+fn read_file_returns_an_attached_document_page_by_page() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    attach(&job, &h, vec![("datasheet.pdf", document("datasheet.pdf")), ("misure.xlsx", document("misure.xlsx")), ("dati.csv", b"a;b\n1;2\n".to_vec())]);
+
+    let all = read(&job, &h, json!({"path": "build/in/datasheet.pdf"}));
+    assert_eq!((all["ok"].clone(), all["document"].clone(), all["pages"].clone(), all["first_page"].clone(), all["last_page"].clone()), (json!(true), json!("PDF"), json!(3), json!(1), json!(3)), "{all}");
+    let content = all["content"].as_str().unwrap();
+    assert!(content.starts_with("--- page 1 of 3 ---\n") && content.contains("Supply voltage 2.7 3.3 5.5 V"), "{content}");
+    assert!(all.get("next_page").is_none() && all.get("truncated").is_none());
+
+    let second = read(&job, &h, json!({"path": "build/in/datasheet.pdf", "page": "3"}));
+    assert_eq!((second["first_page"].clone(), second["last_page"].clone()), (json!(3), json!(3)));
+    assert!(second["content"].as_str().unwrap().contains("SOT-23"));
+
+    let sheet = read(&job, &h, json!({"path": "build/in/misure.xlsx"}));
+    assert!(sheet["content"].as_str().unwrap().contains("--- page 2 of 2: sheet Taratura ---\nGuadagno\t1.0125"), "{sheet}");
+
+    let csv = read(&job, &h, json!({"path": "build/in/dati.csv"}));
+    assert_eq!((csv["ok"].clone(), csv["content"].clone()), (json!(true), json!("a;b\n1;2\n")));
+    assert!(csv.get("document").is_none());
+
+    let past = read(&job, &h, json!({"path": "build/in/datasheet.pdf", "page": "9"}));
+    assert_eq!((past["ok"].clone(), past["reason"].clone(), past["pages"].clone()), (json!(false), json!("page_out_of_range"), json!(3)));
+    let bad = read(&job, &h, json!({"path": "build/in/datasheet.pdf", "page": "two"}));
+    assert_eq!(bad["reason"], json!("invalid_page"));
+    let missing = read(&job, &h, json!({"path": "build/in/other.pdf"}));
+    assert_eq!(missing["reason"], json!("file_missing"));
+    // Sources read as before.
+    assert_eq!(read(&job, &h, json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
+}
+
+#[test]
+fn a_long_document_says_where_the_next_read_starts() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let cells: Vec<Value> = (0..12).map(|i| json!({"cell_type": "markdown", "source": format!("{i} {}", "y".repeat(3_000))})).collect();
+    attach(&job, &h, vec![("lungo.ipynb", json!({"nbformat": 4, "cells": cells}).to_string().into_bytes())]);
+    let first = read(&job, &h, json!({"path": "build/in/lungo.ipynb"}));
+    let last = first["last_page"].as_u64().unwrap();
+    assert!(last < 12 && first["next_page"] == json!(last + 1), "{first}");
+    assert!(first["content"].as_str().unwrap().chars().count() <= earendel_documents::READ_CHARS + 50 * last as usize);
+}
+
+#[test]
+fn the_opening_names_documents_and_their_first_lines() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    attach(&job, &h, vec![("datasheet.pdf", document("datasheet.pdf")), ("scan.pdf", document("scan.pdf")), ("dati.csv", b"a;b\n1;2\n".to_vec()), ("foto.png", vec![0x89, b'P', b'N', b'G', 0, 1, 2, 3])]);
+    let block_text = job.person_files_block();
+    assert!(block_text.contains("- build/in/datasheet.pdf (36987 bytes): PDF, 3 pages, a document to read with read_file (by page), not the program's input. Page 1 begins:\nTS-42 temperature sensor"), "{block_text}");
+    assert!(block_text.contains("- build/in/scan.pdf (1091 bytes): PDF, 1 page, no text found (scanned images?)"), "{block_text}");
+    assert!(block_text.contains("- build/in/dati.csv (8 bytes), first lines:\na;b\n1;2"), "{block_text}");
+    assert!(block_text.contains("- build/in/foto.png (8 bytes): binary"), "{block_text}");
+    // The brief sees the document's first lines too.
+    assert!(job.input_previews().iter().any(|(path, preview)| path == "build/in/datasheet.pdf" && preview.contains("TS-42")));
+}
+
+#[test]
+fn only_documents_attached_need_no_run_on_them() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    attach(&job, &h, vec![("datasheet.pdf", document("datasheet.pdf")), ("notes.docx", document("notes.docx"))]);
+    assert!(job.real_input_gate(&h).unwrap().is_none());
+    let opening = job.person_files_block();
+    assert!(opening.contains("read them with read_file") && !opening.contains("run the program on at least one of them"), "{opening}");
+
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    attach(&job, &h, vec![("datasheet.pdf", document("datasheet.pdf")), ("misure.xlsx", document("misure.xlsx"))]);
+    let gate = job.real_input_gate(&h).unwrap().expect("the workbook is data");
+    assert_eq!(gate["files"], json!(["build/in/misure.xlsx"]));
+}
+
+#[test]
+fn a_document_over_the_copy_limit_is_read_from_memory() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let attrs = ClassAttrs { max_input_bytes: 1_000, ..ClassAttrs::default() };
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), contract("python"), s("fixture-model"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    attach(&job, &h, vec![("datasheet.pdf", document("datasheet.pdf")), ("misure.xlsx", document("misure.xlsx"))]);
+    assert!(job.person_files_block().contains("- misure.xlsx: not copied (larger than 0 KB)"));
+    assert!(job.copied_inputs().is_empty(), "nothing over the copy limit is written to build/in/");
+    let read_back = read(&job, &h, json!({"path": "build/in/datasheet.pdf", "page": "2"}));
+    assert!(read_back["content"].as_str().unwrap().contains("0x4A"), "{read_back}");
+}
+
+#[test]
+fn read_file_takes_an_optional_page() {
+    assert_eq!(crate::developer_tools::tool_contract("read_file"), Some((&["path"][..], &["page"][..])));
+    let table = crate::developer_tools::tools();
+    let read_file = table.as_array().unwrap().iter().find(|t| t["function"]["name"] == "read_file").unwrap();
+    assert_eq!(read_file["function"]["parameters"]["required"], json!(["path"]));
+    assert!(read_file["function"]["parameters"]["properties"]["page"].is_object());
+    let job = tool_job(contract("python"));
+    let numeric = job.tool_arguments("read_file", &json!({"path": "build/in/a.pdf", "page": 2})).unwrap();
+    assert_eq!(numeric["page"], json!("2"));
+}
