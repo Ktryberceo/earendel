@@ -406,3 +406,15 @@ cambiato, risultato misurato, prossimo passo.
 - Misurato: 37 test del motore verdi; il router reale accetta il preset generato (nessun modello caricato).
 - Prossimo: turno GPU (carico di ogni ruolo, tool call, thinking, immagine), poi l'app con Ollama chiuso.
 
+
+## 2026-10-30 — 0.3.1: l'app senza Docker, Ollama né gpg a runtime (Claude, sessione laterale)
+
+- Ramo `ai/031-offline-runtime` da `ai/chat-without-docker` (a16b040e).
+- La chat è sempre nativa, senza chiedere a Docker. Il setup non installa più Docker Desktop né Ollama.
+- La porta 47322 occupata da un altro programma viene riconosciuta e segnalata, mai usata.
+- Il backup dal menu è nativo: snapshot SQLite e Chroma, progetti e impostazioni, AES-256-GCM. Provato con il binario vero e `PATH` vuoto.
+- Il pannello Heavy con il motore integrato non contatta il registro di Ollama.
+- pin-chat-models in Rust scrive sul SQLite.
+- La condivisione community è spenta.
+- Whisper: c'è il modello fissato, ma il PyAV 19 del pacchetto rompe faster-whisper. Microfono nascosto finché non si fissa `av==18.1.0`.
+- Prossimo: verificare `av==18.1.0` (eseguire la wheel richiede l'ok), poi la prova nell'app costruita.

@@ -5,6 +5,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-30 — Open WebUI's speech input is broken in the bundle by PyAV 19, and saved settings beat
+  the environment.**
+  - Transcribing a `say` recording offline with the bundled faster-whisper 1.2.1 and the pinned "base"
+    model failed with `TypeError: open() got an unexpected keyword argument 'metadata_errors'`.
+    PyAV 19 removed that argument; faster-whisper's main branch already passes it only below 19.
+  - Proposed fix: pin `av==18.1.0` in packaging/open-webui/requirements.txt. Not verified here: running
+    the downloaded wheel was refused in this environment. Until it is verified, chat_server.rs hides
+    the microphone whenever the bundled `av-*.dist-info` is 19 or later.
+  - Open WebUI reads a value saved in its `config` table before the environment. Changing an
+    environment variable does not change an existing chat, so the host writes the few pinned
+    settings into `webui.db` before starting it (`chat_server::pin_saved_settings`).
+  - The `config.value` column is declared `JSON`, which gives SQLite NUMERIC affinity: `'5'` is stored
+    as the integer 5. Open WebUI writes it the same way and reads it back, so this is correct and
+    must not be "fixed".
+
 - **2026-10-29 — In the app, every chat message swaps Heavy and Light.** rc1 trial in the real window
   (S4 rows 26–44): the first word took 25–62 s even for one-line answers. `~/.ollama/logs/server.log`
   shows, for each message, "predicted to exceed available memory, evicting": Light (9.2 GiB, the
