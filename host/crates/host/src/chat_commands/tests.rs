@@ -345,15 +345,16 @@ fn chat_commands_a_delivered_program_is_copied_next_to_the_attachments_and_named
     std::fs::write(project.join(".earendel/ARC.md"), "memory").unwrap();
     std::fs::write(base.join("secret.txt"), "private").unwrap();
     symlink(base.join("secret.txt"), project.join("link.py")).unwrap();
+    std::fs::hard_link(base.join("secret.txt"), project.join("hard.py")).unwrap();
     let files = delivered_sources(&project);
-    assert_eq!(files, vec!["media.py", "src/lib.rs"], "links, dot entries and build/ are not sources");
+    assert_eq!(files, vec!["hard.py", "media.py", "src/lib.rs"], "symlinks, dot entries and build/ are not sources");
     let sandbox = ChatSandbox::open(base.join("chat").to_str().unwrap(), open_rooted).unwrap();
-    let listed: Vec<String> = ["link.py", "media.py", "src/lib.rs", "../secret.txt"].iter().map(|f| f.to_string()).collect();
+    let listed: Vec<String> = ["hard.py", "link.py", "media.py", "src/lib.rs", "../secret.txt"].iter().map(|f| f.to_string()).collect();
     let copied = sandbox.add_delivered(&project, &listed).unwrap();
     assert_eq!(copied, vec!["progetto/media.py", "progetto/src/lib.rs"], "a link is never followed");
     let delivered = sandbox.inputs.parent().unwrap().join("progetto");
     assert_eq!(std::fs::read(delivered.join("media.py")).unwrap(), b"print(8.0)\n");
-    assert!(!delivered.join("link.py").exists());
+    assert!(!delivered.join("link.py").exists() && !delivered.join("hard.py").exists());
     // Each run starts from a fresh copy.
     sandbox.reset().unwrap();
     assert!(std::fs::read_dir(&delivered).unwrap().next().is_none());
@@ -369,7 +370,7 @@ fn chat_commands_a_delivered_program_is_copied_next_to_the_attachments_and_named
     let mut owned = body.clone();
     owned["earendel_delivered"]["root"] = json!(projects.join("0123/progetto-0123456789ab").to_string_lossy());
     let (root, named) = delivered_project(&owned, base.join("ChatSandboxes/0123").to_str().unwrap(), &projects).unwrap();
-    assert_eq!((root, named.len()), (projects.join("0123/progetto-0123456789ab"), 2));
+    assert_eq!((root, named.len()), (projects.join("0123/progetto-0123456789ab"), 3));
     assert!(delivered_project(&owned, base.join("ChatSandboxes/4567").to_str().unwrap(), &projects).is_none(), "another account");
     std::fs::remove_dir_all(&base).unwrap();
 }

@@ -223,8 +223,8 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
         self.inputs.parent().map(Path::to_path_buf).unwrap_or_default().join(DELIVERED_DIR)
     }
 
-    /// Copy the delivered program's `files` from `project` into build/progetto/: read without
-    /// following a link, written through no-follow descriptors like the inputs.
+    /// Copy the delivered program's `files` from `project` into build/progetto/: regular files with
+    /// one link, read without following a link, written through no-follow descriptors like the inputs.
     pub fn add_delivered(&self, project: &Path, files: &[String]) -> Result<Vec<String>, ChatError> {
         let errno = |e: rustix::io::Errno| os(std::io::Error::from(e));
         let read_flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -251,7 +251,11 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
             }
             let Some(handle) = ok.then(|| rustix::fs::openat(&source, *name, read_flags, Mode::empty()).ok()).flatten() else { continue };
             let info = rustix::fs::fstat(&handle).map_err(errno)?;
-            if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile || total + info.st_size as u64 > DELIVERED_MAX_BYTES {
+            // One link only, as for out/: a hard link in the project would copy a file from outside it.
+            if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile
+                || info.st_nlink != 1
+                || total + info.st_size as u64 > DELIVERED_MAX_BYTES
+            {
                 continue;
             }
             let mut data = Vec::new();
