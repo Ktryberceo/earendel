@@ -143,6 +143,8 @@ pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
     };
     *lock(&host.runtime) = Some(runtime.handle().clone());
     let port = std::env::var("EARENDEL_TEST_TASK_LOOP_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(LISTEN.1);
+    // Before listening: the chat server (started by the app once this port answers) reads the key.
+    crate::web_search::prepare();
     let local = tokio::task::LocalSet::new();
     match local.block_on(&runtime, super::handle::serve(host, (LISTEN.0, port))) {
         Ok(()) => 0,

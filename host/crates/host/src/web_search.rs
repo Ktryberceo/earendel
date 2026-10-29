@@ -33,7 +33,8 @@ pub fn shared() -> Option<&'static Web> {
 
 /// The key Open WebUI sends to `POST /earendel/web/search`: `EARENDEL_WEB_SEARCH_KEY` when set,
 /// else the one in `~/Library/Application Support/Earendel/web-search-key` (or
-/// `EARENDEL_WEB_KEY_FILE`), made at first use from 32 random bytes, mode 0600. The chat server
+/// `EARENDEL_WEB_KEY_FILE`), made from 32 random bytes, mode 0600. The host makes it at startup,
+/// before it listens ([`prepare`]), so the chat server finds it on a fresh Mac; the chat server
 /// passes it to its child as `EXTERNAL_WEB_SEARCH_API_KEY`.
 pub fn local_key() -> Option<&'static str> {
     static KEY: OnceLock<Option<String>> = OnceLock::new();
@@ -41,12 +42,28 @@ pub fn local_key() -> Option<&'static str> {
         if let Some(k) = std::env::var("EARENDEL_WEB_SEARCH_KEY").ok().map(|k| k.trim().to_string()).filter(|k| k.len() >= 16) {
             return Some(k);
         }
-        let path = std::env::var("EARENDEL_WEB_KEY_FILE").map(std::path::PathBuf::from).unwrap_or_else(|_| {
-            std::path::PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel/web-search-key")
-        });
+        let path = std::env::var("EARENDEL_WEB_KEY_FILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| key_path(std::path::Path::new(&earendel_sandbox::workspace::home())));
         key_in(&path)
     })
     .as_deref()
+}
+
+/// Where the key lives for the account whose home is `home`.
+pub fn key_path(home: &std::path::Path) -> std::path::PathBuf {
+    home.join("Library/Application Support/Earendel/web-search-key")
+}
+
+/// Startup: make the key before the host listens, unless the web is off. A failure is logged and
+/// leaves the chat without web search; the host still starts.
+pub fn prepare() {
+    if std::env::var("EARENDEL_WEB").as_deref() == Ok("off") {
+        return;
+    }
+    if local_key().is_none() {
+        eprintln!("[earendel-host] web search: the local key could not be made; the chat will have no web search");
+    }
 }
 
 /// Reads the key in `path`, or writes a new one there (created 0600, never replaced).
@@ -294,6 +311,21 @@ mod tests {
         let no_key = answer(Some(&web), "POST", SEARCH_PATH, "", br#"{"query": "x"}"#, &Caller { authorization: format!("Bearer {KEY}"), ..local() }, None);
         assert_eq!(no_key.code, 401);
         assert_eq!(post(Some(&web), "not json", KEY).code, 400);
+    }
+
+    #[test]
+    fn a_fresh_account_gets_its_key_before_anything_asks() {
+        // An empty home, as on a new Mac: no Library, no support folder.
+        let home = std::env::temp_dir().join(format!("earendel-web-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let path = key_path(&home);
+        assert!(!path.exists());
+        let key = key_in(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), key);
+        assert!(key.len() == 64 && key.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(path, home.join("Library/Application Support/Earendel/web-search-key"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

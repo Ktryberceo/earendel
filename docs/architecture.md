@@ -34,9 +34,11 @@ back on any failure; reads pages as bounded text with their source; caches both 
 | `GET /earendel/web/page?url=…&from=N&chars=N` | other local programs | readable text with the source URL, bounded |
 
 The key is made by the host: `web_search::local_key()` returns `EARENDEL_WEB_SEARCH_KEY` when set,
-else reads `~/Library/Application Support/Earendel/web-search-key` (64 hex characters, mode 0600),
-creating it at first use. The chat server, in the same process, passes it to Open WebUI as
-`EXTERNAL_WEB_SEARCH_API_KEY`. All three endpoints also require a `Host` header naming this Mac
+else reads `~/Library/Application Support/Earendel/web-search-key` (64 hex characters, mode 0600).
+The host creates that file at startup, before it listens on 47321 (`web_search::prepare`, test
+`host/crates/verify/tests/web_key_at_startup.rs` from an empty home), so on a fresh Mac it exists
+before the chat server starts; with `EARENDEL_WEB=off` no key is made. The chat server, in the same
+process, passes it to Open WebUI as `EXTERNAL_WEB_SEARCH_API_KEY`. All three endpoints also require a `Host` header naming this Mac
 (127.0.0.1, localhost, [::1], host.docker.internal) and refuse requests with a browser `Origin` or a
 `Sec-Fetch-Site` other than `none`. `EARENDEL_WEB=off` turns the web off (the POST then answers `[]`).
 
