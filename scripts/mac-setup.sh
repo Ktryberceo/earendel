@@ -464,10 +464,16 @@ ensure_database() {
 }
 
 wait_for_chat() {
-  local i=0
+  local i=0 taken
   while [ "$i" -lt 90 ]; do
     if chat_is_up; then
       return 0
+    fi
+    # The host refuses to use a chat port another program holds (chat_server.rs owner).
+    taken="$(curl -s --max-time 3 -D - -o /dev/null "${CHAT_URL}/" | tr -d '\r' | grep -i '^x-earendel-chat: port-taken' || true)"
+    if [ -n "$taken" ]; then
+      failure "$(curl -s --max-time 3 "${CHAT_URL}/" || true)"
+      exit 1
     fi
     i=$((i + 1))
     if [ $((i % 5)) -eq 0 ]; then

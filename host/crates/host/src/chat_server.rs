@@ -19,7 +19,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The launcher inside the bundled folder; also the marker of a leftover child's command line.
@@ -324,11 +324,64 @@ struct State {
     stopping: bool,
     pid: Option<i32>,
     starts: u32,
+    /// Why the chat is not started: another program holds its port.
+    foreign: Option<String>,
 }
 
 pub struct Supervisor {
     state: Mutex<State>,
     changed: Condvar,
+    port: u16,
+}
+
+/// Who listens on the chat's port.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Owner {
+    Nobody,
+    /// Every listener is in the chat's process group (the supervised child's pid).
+    Ours,
+    /// Some other program (pid 0 when `lsof` cannot name it).
+    Other { pid: i32, name: String },
+}
+
+fn command_of(pid: i32) -> String {
+    Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "command="])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// The owner of `port`'s listening sockets: `group` is the chat's process group, `None` when no
+/// chat runs (then any listener is another program's).
+pub fn owner(port: u16, group: Option<i32>) -> Owner {
+    let listed = Command::new("/usr/sbin/lsof").args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).output();
+    let pids: Vec<i32> = listed
+        .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect())
+        .unwrap_or_default();
+    if pids.is_empty() {
+        return if port_in_use(port) { Owner::Other { pid: 0, name: "un programma che non vedo".into() } } else { Owner::Nobody };
+    }
+    for pid in pids {
+        let pgid = unsafe { libc::getpgid(pid) };
+        if group.is_none() || pgid < 0 || Some(pgid) != group {
+            let command = command_of(pid);
+            let name = command.split_whitespace().next().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
+            return Owner::Other { pid, name: if name.is_empty() { "un programma".into() } else { name } };
+        }
+    }
+    Owner::Ours
+}
+
+/// What the person reads when another program holds the chat's port.
+pub fn refusal(port: u16, owner: &Owner) -> Option<String> {
+    match owner {
+        Owner::Other { pid, name } => Some(format!(
+            "La porta {port} della chat è occupata da {name} (pid {pid}), non dalla chat di Earendel. \
+             Di solito è il vecchio contenitore Docker earendel-open-webui: fermalo in Docker Desktop, poi riapri Earendel."
+        )),
+        _ => None,
+    }
 }
 
 fn kill_group(pid: i32, signal: i32) {
@@ -386,7 +439,7 @@ fn rotate(log: &Path) {
 impl Supervisor {
     /// Start supervising `spec` on a thread of its own.
     pub fn start(spec: Spec) -> Arc<Supervisor> {
-        let supervisor = Arc::new(Supervisor { state: Mutex::new(State::default()), changed: Condvar::new() });
+        let supervisor = Arc::new(Supervisor { state: Mutex::new(State::default()), changed: Condvar::new(), port: spec.port });
         let worker = supervisor.clone();
         std::thread::Builder::new()
             .name("chat-server".into())
@@ -423,6 +476,33 @@ impl Supervisor {
             if self.lock().stopping {
                 return;
             }
+            // Still taken: never start onto a port another program holds (the old Docker chat has
+            // restart: unless-stopped on 47322); a leftover chat of ours is stopped instead.
+            if port_in_use(spec.port) {
+                let held = owner(spec.port, None);
+                if let Owner::Other { pid, .. } = &held {
+                    if *pid > 1 && command_of(*pid).contains(&spec.marker) {
+                        note(&spec.log, &format!("stopping a chat left on port {} (pid {pid})", spec.port));
+                        kill_group(*pid, libc::SIGTERM);
+                        if self.pause(Duration::from_secs(1)) {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+                if let Some(message) = refusal(spec.port, &held) {
+                    let changed = self.lock().foreign.as_ref() != Some(&message);
+                    if changed {
+                        note(&spec.log, &message);
+                        self.lock().foreign = Some(message);
+                    }
+                    if self.pause(Duration::from_secs(1)) {
+                        return;
+                    }
+                    continue;
+                }
+            }
+            self.lock().foreign = None;
             rotate(&spec.log);
             let log = std::fs::OpenOptions::new().create(true).append(true).open(&spec.log);
             let spawned = log.and_then(|out| {
@@ -474,6 +554,26 @@ impl Supervisor {
     /// The running child's pid.
     pub fn pid(&self) -> Option<i32> {
         self.lock().pid
+    }
+
+    /// Why the chat is not running: another program holds its port.
+    pub fn foreign(&self) -> Option<String> {
+        self.lock().foreign.clone()
+    }
+
+    /// Whether the proxy may use the chat port now: `Some(message)` when another program holds
+    /// it. Asked at most every two seconds (`lsof`).
+    pub fn upstream_refusal(&self) -> Option<String> {
+        static CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, answer)) = cache.as_ref() {
+            if at.elapsed() < Duration::from_secs(2) {
+                return answer.clone();
+            }
+        }
+        let answer = self.foreign().or_else(|| refusal(self.port, &owner(self.port, self.pid())));
+        *cache = Some((Instant::now(), answer.clone()));
+        answer
     }
 
     /// How many times the child was started.
@@ -552,6 +652,14 @@ pub fn native() -> bool {
     std::env::var_os("EARENDEL_OPENWEBUI_DIR").is_some_and(|v| !v.is_empty())
 }
 
+static RUNNING: OnceLock<Arc<Supervisor>> = OnceLock::new();
+
+/// The proxy's check before it talks to the chat port: `Some(message)` when this host runs the
+/// chat and another program holds the port. `None` when the chat is not this host's (Docker).
+pub fn upstream_refusal() -> Option<String> {
+    RUNNING.get()?.upstream_refusal()
+}
+
 /// Called by the host's `main_with`: start the chat when this host owns it.
 pub fn start_from_env() -> Option<Arc<Supervisor>> {
     let config = match Config::from_env()? {
@@ -572,6 +680,7 @@ pub fn start_from_env() -> Option<Arc<Supervisor>> {
         note(&config.log(), &format!("the chat's saved settings were not updated: {message}"));
     }
     let supervisor = Supervisor::start(spec);
+    let _ = RUNNING.set(supervisor.clone());
     stop_with_host(supervisor.clone());
     Some(supervisor)
 }

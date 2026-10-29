@@ -279,6 +279,41 @@ class NothingIsInstalled(unittest.TestCase):
             self.assertNotIn(text, SETUP)
 
 
+class ChatPortTaken(unittest.TestCase):
+    """When another program holds the chat port the host answers 503 with X-Earendel-Chat:
+    port-taken and the reason (chat_server.rs owner); setup shows it at once instead of waiting."""
+
+    def test_setup_stops_with_the_hosts_message(self):
+        import http.server
+        import threading
+
+        class Taken(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = 'La porta 47322 della chat è occupata da com.docker.backend (pid 1).'.encode()
+                self.send_response(503)
+                self.send_header('X-Earendel-Chat', 'port-taken')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Taken)
+        self.assertNotIn(server.server_address[1], LIVE_PORTS)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        script = '\n'.join(['set -euo pipefail', f'CHAT_URL=http://127.0.0.1:{server.server_address[1]}',
+                             function('note'), function('failure'), function('chat_is_up'),
+                             function('wait_for_chat'), 'wait_for_chat'])
+        started = time.monotonic()
+        result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin'},
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('occupata da com.docker.backend', result.stderr)
+        self.assertLess(time.monotonic() - started, 15)
+
+
 if __name__ == '__main__':
     unittest.main()
 

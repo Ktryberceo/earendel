@@ -386,3 +386,75 @@ fn a_database_without_the_config_table_is_left_alone() {
     let tables: i64 = db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0)).unwrap();
     assert_eq!(tables, 1);
 }
+
+fn own_group() -> i32 {
+    unsafe { libc::getpgid(0) }
+}
+
+#[test]
+fn the_owner_of_the_chat_port_is_told_apart() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    assert_eq!(owner(port, None), Owner::Nobody);
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    // This test process listens: ours only when the chat's process group is this one.
+    assert_eq!(owner(port, Some(own_group())), Owner::Ours);
+    match owner(port, None) {
+        Owner::Other { pid, name } => {
+            assert_eq!(pid, std::process::id() as i32);
+            assert!(!name.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    match owner(port, Some(own_group() + 1_000_000)) {
+        Owner::Other { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    drop(listener);
+}
+
+#[test]
+fn the_refusal_names_the_port_and_the_program() {
+    let text = refusal(47322, &Owner::Other { pid: 4242, name: "com.docker.backend".into() }).unwrap();
+    assert!(text.contains("47322") && text.contains("com.docker.backend") && text.contains("4242"), "{text}");
+    assert!(text.contains("earendel-open-webui"), "{text}");
+    assert_eq!(refusal(47322, &Owner::Ours), None);
+    assert_eq!(refusal(47322, &Owner::Nobody), None);
+}
+
+/// The old Docker container (restart: unless-stopped on 127.0.0.1:47322) can hold the chat port:
+/// the supervisor never starts the chat onto it and says who holds it; once the port is free the
+/// chat starts.
+#[test]
+fn a_foreign_program_on_the_chat_port_is_never_used() {
+    let temp = Temp::new();
+    let mut spec = shell(&temp.0, "sleep 30");
+    let stranger = std::net::TcpListener::bind(("127.0.0.1", spec.port)).unwrap();
+    spec.port_wait = Duration::from_millis(50);
+    let supervisor = Supervisor::start(spec.clone());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while supervisor.foreign().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let foreign = supervisor.foreign().expect("the stranger is reported");
+    assert!(foreign.contains(&std::process::id().to_string()), "{foreign}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(supervisor.starts(), 0, "nothing is started onto a port another program holds");
+    let log = std::fs::read_to_string(&spec.log).unwrap_or_default();
+    assert!(log.contains(&spec.port.to_string()), "{log}");
+    drop(stranger);
+    assert!(supervisor.wait_starts(1, Duration::from_secs(10)), "the chat starts once the port is free");
+    assert_eq!(supervisor.foreign(), None);
+    assert!(supervisor.stop(Duration::from_secs(5)));
+}
+
+#[test]
+fn the_proxy_answers_503_with_the_message_instead_of_another_programs_chat() {
+    let answer = crate::task_loop::http::port_taken("occupata");
+    assert_eq!(answer.status, 503);
+    assert_eq!(answer.headers["x-earendel-chat"], "port-taken");
+    assert_eq!(answer.payload, b"occupata");
+    // A host that does not run the chat (Docker) never refuses.
+    assert_eq!(upstream_refusal(), None);
+}

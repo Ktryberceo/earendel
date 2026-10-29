@@ -298,6 +298,9 @@ async fn connect(host: &str, port: u16) -> Res<TcpStream> {
 /// reached or a phase exceeds `timeout`, 502 when it closes without answering.
 pub async fn exchange_tcp(method: &str, path: &str, headers: &Headers, body: Option<&[u8]>, timeout: f64) -> Res<Exchanged> {
     let (host, port) = upstream()?;
+    if let Some(message) = crate::chat_server::upstream_refusal() {
+        return Ok(port_taken(&message));
+    }
     let stream = match within(CONNECT_TIMEOUT, connect(&host, port)).await {
         Ok(s) => s,
         Err(e) if e.is_any(&["TimeoutError", "OSError"]) => return Ok(Exchanged::bare(504)),
@@ -329,6 +332,15 @@ async fn exchange_on(stream: &mut TcpStream, method: &str, path: &str, headers: 
     Ok(Exchanged { status, headers: response_headers, payload })
 }
 
+/// 503 instead of the chat when another program holds the chat port (`chat_server::owner`): the
+/// header lets `mac-setup.sh` show the message instead of waiting.
+pub fn port_taken(message: &str) -> Exchanged {
+    let mut headers = Headers::new();
+    headers.insert("content-type".into(), Value::from("text/plain; charset=utf-8"));
+    headers.insert("x-earendel-chat".into(), Value::from("port-taken"));
+    Exchanged { status: 503, headers, payload: message.as_bytes().to_vec() }
+}
+
 /// The upgrade request with `Host` pointed at the chat server.
 pub fn rewrite_host(head: &str, host: &str, port: u16) -> String {
     head.split("\r\n")
@@ -344,6 +356,9 @@ where
     C: AsyncRead + AsyncWrite + Unpin,
 {
     let (host, port) = upstream()?;
+    if let Some(message) = crate::chat_server::upstream_refusal() {
+        return Err(Fail::new("OSError", message));
+    }
     let mut up = connect(&host, port).await?;
     let mut first = encode_latin1(&rewrite_host(head, &host, port))?;
     first.extend_from_slice(b"\r\n\r\n");
