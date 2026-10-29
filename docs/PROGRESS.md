@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — M1.27: i job di progetto leggono PDF, Office e notebook allegati (Claude, ramo ai/031-document-reading)
+
+- Prima il job vedeva un PDF allegato solo come "binary": `read_file` leggeva i sorgenti UTF-8, non `build/in/`; l'estrattore della chat è quello di Open WebUI nel container, non riusabile dal job.
+- Nuovo crate `earendel-documents` (pdf-extract 0.12.1, calamine 0.36.1, zip 8.6.0, quick-xml 0.41.0, flate2; tutte MIT/Apache, checksum in `docs/third-party/documents.md`): PDF per pagina con le righe delle tabelle, .docx, .xlsx per foglio (valori delle formule, date ISO), .pptx per slide, .ipynb celle e output.
+- Limiti: 12.000 caratteri per lettura (20–80 s di prompt su Medium), pagine da 4.000, 16 MiB, 64 MiB decompressi contati davvero, processo separato con limite CPU ucciso a 30 s (due review di sicurezza recepite).
+- Il PDF/Word/PowerPoint allegato è materiale da leggere: niente obbligo di eseguire il programma su di esso; l'.xlsx resta un dato.
+- Test: 13 del crate e 6 del job, falliti prima; `scripts/check.sh` verde.
+- Prossimo, con la GPU libera: nell'app vera una richiesta che usa un valore del datasheet PDF e uno dell'.xlsx allegati, controllando il programma consegnato.
+
 ## 2026-10-29 — 0.3.1: calcoli, allegati, risposta dei comandi, backup (Claude, ramo ai/031-chat-attachments)
 
 - Cause: il calcolo a parole con "fammi vedere i passaggi" veniva rifiutato dall'elenco di parole ammesse; il router non sapeva che la chat legge PDF e vede le immagini; il comando riuscito mostrava prima il comando; `backup.sh` cercava gli allegati in `$EARENDEL_ROOT` invece che dove il container li monta, e senza `VERSION` si fermava.

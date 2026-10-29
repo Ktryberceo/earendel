@@ -180,6 +180,14 @@ In this session: the task-loop agent (task_loop + `earendel-host`), the GPU benc
   refuses above a fixed 9,997. The `developer_context` differential's 9 cases at ~10,000 levels
   differ run to run in Python itself; no real context nests that deep.
 
+- **D13 — attached documents are read in Rust only (2026-10-29, after the switch).** `read_file`
+  gains an optional `page` and returns PDF/Office/notebook attachments as text
+  (`host/crates/documents`); `tools_tools.json` and `tools_no_shell_tools.json` now differ from the
+  frozen Python `TOOLS` in the read_file entry only, so `tests/rust_port/jobs/extract_texts.py --check`
+  and `texts_diff.py` report that one difference, by design: the Python rollback cannot read
+  documents and must not advertise it. Opening rows for documents, the reference-document exception
+  to `real_input_required` and `max_document_bytes` are Rust-only too.
+
 ## Done
 
 | Item | Commit |

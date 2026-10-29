@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Projects read attached documents (branch ai/031-document-reading)
+
+- A project request can come with a PDF datasheet, a Word or PowerPoint file, an Excel workbook or
+  a Jupyter notebook: Arc reads its text page by page (sheets, slides and cells with their outputs)
+  and uses the values in the program, offline. Before, a PDF was only "a binary file" for Arc.
+- A datasheet or manual is something to read, so Arc no longer has to run the program on it; a
+  workbook is still treated as the program's data.
+- Documents up to 16 MB are read (copies in the project stay limited to 1 MB). A damaged or
+  hostile file is read in a separate process that is stopped after 30 seconds.
+
 ### Chat answers for calculations, attachments and commands (0.3.1, branch ai/031-chat-attachments)
 
 - A calculation asked in words with more words around it ("…e fammi vedere i passaggi") is computed

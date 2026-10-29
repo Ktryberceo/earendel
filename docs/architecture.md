@@ -36,7 +36,10 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
 4. **Job** — by default (M1.3) `developer_tools.py` `ToolLoopJob` with reviewer v2
    (`developer_review_v2.py`, Arc Heavy reviewing when installed): the model works in small
    tool calls (list/read/write/edit files, `run_check`, `run_command`, `finish`); the host runs
-   the mandatory checks and the review at `finish`. The previous engine, `developer_jobs.py`
+   the mandatory checks and the review at `finish`. `read_file` also returns the person's attached
+   documents in `build/in/` as text by page (PDF, .docx, .xlsx, .pptx, .ipynb; 12,000 characters per
+   read), parsed offline by `host/crates/documents` in the helper process `earendel-documents`
+   (beside `earendel-host`, CPU-limited, killed at 30 s); Rust host only. The previous engine, `developer_jobs.py`
    `DeveloperJob.run()` (one constrained JSON plan per round, review v1), stays behind the menu
    item "Usa il motore di sviluppo precedente" and always runs migrations and read-only
    verification (`developer_runtime.developer_job_class`).
