@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Arc keeps a journal of each job, and its last job can be undone
+
+- Every project job of the Rust host writes a journal in the project's host folder: what Arc is about
+  to do before each change or command (saved to disk first), then what happened, file fingerprints,
+  each command with its exit code and output, and each check.
+- The files of the project before each job are kept, so the host can show what the last job changed,
+  file by file with its differences, and bring the project back to before it. It refuses, touching
+  nothing, when one of those files was changed afterwards outside Arc. Endpoints only: the window
+  that shows them comes next. `earendel-host journal inspect <file>` reads a journal.
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress

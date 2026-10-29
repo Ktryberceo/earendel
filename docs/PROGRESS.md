@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — J1: giornale delle azioni e «annulla l'ultimo lavoro» (Claude, sessione laterale)
+
+- Host Rust: ogni lavoro scrive `.earendel/journal/<job>.jsonl` nel progetto; l'intento di ogni strumento con effetti è salvato (fsync) prima di eseguirlo, l'esito subito dopo; impronte dei file, comandi con cartella, codice d'uscita e output, verifiche con le prove. Nomi, schemi e risultati degli strumenti invariati.
+- All'avvio del lavoro i file del progetto sono copiati per impronta: `POST /earendel/projects/review` mostra i file cambiati dall'ultimo lavoro con le differenze, `/review/restore` riporta il progetto a prima di quel lavoro e rifiuta se un file è stato cambiato fuori da Arc.
+- Test: SIGKILL tra intento ed esito (intento aperto, giornale leggibile), sonda 200 intenti con SIGKILL, ripristino dopo uno e due lavori, rifiuto per modifica esterna, isolamento tra account.
+- Misura: append con fsync 6,2 ms di mediana, ma con load ≈ 330 (altre sessioni): da rimisurare a Mac scarico.
+- Prossimo: prova L3 nell'app con una richiesta CSV reale quando la GPU è libera; poi la finestra Revisione (U3).
+
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
 - Causa: «Progetto verificato» voleva dire solo «nessuna riserva della revisione»; un programma che ignorava i dati è stato consegnato così.
