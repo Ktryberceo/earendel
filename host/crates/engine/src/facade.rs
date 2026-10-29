@@ -10,6 +10,7 @@
 
 use crate::catalog::{Catalog, Entry, Role};
 use crate::http::{self, Request, Response};
+use crate::slots::{self, SlotCache};
 use crate::store::{Resolved, Store};
 use crate::translate::{self, Mode, Stream};
 use serde_json::{json, Map, Value};
@@ -41,6 +42,8 @@ pub struct FacadeConfig {
     pub status: Option<StatusFn>,
     /// Called after a pull added a model (the router's preset is rewritten and reloaded).
     pub on_models_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Chats' slots saved after each answer and restored for their next question (`slots`).
+    pub slots: Option<Arc<SlotCache>>,
 }
 
 impl FacadeConfig {
@@ -56,6 +59,7 @@ impl FacadeConfig {
             load_timeout: Duration::from_secs(900),
             status: None,
             on_models_changed: None,
+            slots: None,
         }
     }
 }
@@ -213,6 +217,9 @@ fn router_models(inner: &Inner) -> Result<Vec<(String, String)>, String> {
 }
 
 fn unload(inner: &Inner, id: &str) {
+    if let Some(c) = &inner.cfg.slots {
+        c.forget(id);
+    }
     let _ = router_post(inner, "/models/unload", &json!({"model": id}));
 }
 
@@ -408,6 +415,9 @@ fn show(inner: &Inner, body: &Value) -> Response {
 
 /// Waits until the router reports `id` loaded (Ollama's preload answers after the load).
 fn load(inner: &Inner, id: &str) -> Result<(), String> {
+    if let Some(c) = &inner.cfg.slots {
+        c.forget(id);
+    }
     let (status, body) = router_post(inner, "/models/load", &json!({"model": id}))?;
     if status != 200 {
         let text = String::from_utf8_lossy(&body).to_string();
@@ -480,6 +490,16 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
     };
     let streaming = request["stream"] == true;
     let guard = InFlight::new(inner, &id, &body["keep_alive"]);
+    // The chat this request continues; its saved slot is restored if the model holds another one.
+    let chat = match (&inner.cfg.slots, mode) {
+        (Some(c), Mode::Chat) => slots::prefix_key(&id, &request).map(|k| (c.clone(), k)),
+        _ => None,
+    };
+    if let Some((c, key)) = &chat {
+        if let Some(what) = c.before(inner.cfg.router_port, &id, key) {
+            eprintln!("[earendel-engine] {what}");
+        }
+    }
     let mut up = match http::call(inner.cfg.router_port, "POST", "/v1/chat/completions", Some(request.to_string().as_bytes()), None) {
         Ok(u) => u,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
@@ -501,6 +521,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         };
         let mut s = Stream::new(&name, mode);
         s.push(&v);
+        save_slot(&inner.cfg, &id, &chat, prompt_tokens(&v));
         return Response::json(200, &s.response());
     }
     let inner = inner.clone();
@@ -510,6 +531,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         Box::new(move |out| {
             let _guard = InFlight::new(&inner, &id, &body["keep_alive"]);
             let mut s = Stream::new(&name, mode);
+            let mut prompt = 0;
             loop {
                 let line = match up.line() {
                     Ok(Some(l)) => l,
@@ -523,6 +545,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
                     break;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                prompt = prompt_tokens(&v).max(prompt);
                 if let Some(err) = v.get("error") {
                     let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
                     return out.send(format!("{}\n", json!({"error": msg})).as_bytes());
@@ -531,9 +554,29 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
                     out.send(format!("{f}\n").as_bytes())?;
                 }
             }
-            out.send(format!("{}\n", s.finish()).as_bytes())
+            out.send(format!("{}\n", s.finish()).as_bytes())?;
+            // After the last frame: the caller has the answer while the slot is written.
+            save_slot(&inner.cfg, &id, &chat, prompt);
+            Ok(())
         }),
     )
+}
+
+/// The whole prompt of an answer: tokens processed plus tokens taken from the cache.
+fn prompt_tokens(v: &Value) -> i64 {
+    let t = &v["timings"];
+    match (t["prompt_n"].as_i64(), t["cache_n"].as_i64()) {
+        (None, None) => v["usage"]["prompt_tokens"].as_i64().unwrap_or(0),
+        (p, c) => p.unwrap_or(0) + c.unwrap_or(0),
+    }
+}
+
+fn save_slot(cfg: &FacadeConfig, id: &str, chat: &Option<(Arc<SlotCache>, String)>, prompt: i64) {
+    if let Some((c, key)) = chat {
+        if let Some(what) = c.after(cfg.router_port, id, key, prompt) {
+            eprintln!("[earendel-engine] {what}");
+        }
+    }
 }
 
 fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {

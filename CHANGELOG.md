@@ -25,6 +25,9 @@
   previous one and llama-server reuses its cache instead of rereading the whole document.
 - Titles, tags and follow-up suggestions run on Arc Light (`TASK_MODEL`), so they no longer take
   Heavy's only slot after every answer.
+- The engine saves a chat's slot after each answer (`--slot-save-path`, one file per chat start,
+  16 GiB at most) and restores it before that chat's next question when the model served another
+  chat in between or the engine restarted.
 
 ### Fixes from the 0.3.1-rc1 trial in the app
 

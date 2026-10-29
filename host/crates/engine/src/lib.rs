@@ -13,6 +13,7 @@
 //! - [`preset`]: the router's model presets and command line.
 //! - [`supervisor`]: start, health, restart after a crash, clean shutdown.
 //! - [`translate`] and [`facade`]: Ollama's API over llama-server's OpenAI-compatible one.
+//! - [`slots`]: a chat's cache saved after each answer and restored for its next question.
 
 pub mod catalog;
 pub mod facade;
@@ -21,6 +22,7 @@ pub mod http;
 pub mod preset;
 pub mod pull;
 pub mod settings;
+pub mod slots;
 pub mod store;
 pub mod supervisor;
 pub mod translate;

@@ -11,6 +11,7 @@ use earendel_engine::catalog::Catalog;
 use earendel_engine::facade::{Facade, FacadeConfig};
 use earendel_engine::preset::{preset_ini, router_args, RouterConfig};
 use earendel_engine::settings::{self, Settings};
+use earendel_engine::slots::SlotCache;
 use earendel_engine::store::{verify_file, Resolved, Store};
 use earendel_engine::supervisor::{ProcessSpec, Supervisor};
 use serde_json::{json, Value};
@@ -154,6 +155,9 @@ fn serve() -> i32 {
 
     // The API first: if the port is taken (Ollama is open), stop before starting llama-server.
     let mut cfg = FacadeConfig::new(c.clone(), store.clone(), router_port);
+    // A chat's cache saved after each answer: 16 GiB at most, prompts of 4096 tokens or more.
+    let slot_dir = dir.join("slots");
+    cfg.slots = Some(Arc::new(SlotCache::new(slot_dir.clone(), 16 << 30, 4096)));
     cfg.listen_port = env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT);
     cfg.keep_alive_default = keep_default;
     if !s.allow_pull {
@@ -185,7 +189,7 @@ fn serve() -> i32 {
         }
     };
     let mut spec = ProcessSpec::new(program, router_port, dir.join("llama-server.log"), dir.join("llama-server.pid"));
-    spec.args = router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin });
+    spec.args = router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin, slot_save_path: Some(slot_dir) });
     spec.env = vec![("LLAMA_CACHE".into(), dir.join("cache").display().to_string())];
     let sup = Arc::new(Supervisor::start(spec));
     *status_slot.lock().unwrap() = Some(sup.clone());
