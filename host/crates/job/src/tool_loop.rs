@@ -439,7 +439,7 @@ impl Job {
     }
 
     pub fn person_files_block(&self) -> String {
-        let previews: HashMap<String, String> = self.input_previews().into_iter().collect();
+        let previews: HashMap<String, String> = self.input_previews().into_iter().map(|(path, preview)| (path, unframed(&preview))).collect();
         let mut rows = Vec::new();
         let inputs = self.st().tl.inputs.clone();
         for item in inputs {
@@ -2914,6 +2914,31 @@ pub(crate) fn parse_float(raw: &str) -> Option<f64> {
 }
 
 /// A regular file's bytes (never through a link), or None.
+/// A preview cannot open or close the `<person_files untrusted>` block it is shown in (a file's
+/// own text saying `</person_files>` would read as the host's words): any such tag, in any case,
+/// loses its `<`.
+fn unframed(preview: &str) -> String {
+    let lower = preview.to_ascii_lowercase();
+    let mut out = String::with_capacity(preview.len());
+    let mut at = 0;
+    while let Some(found) = lower[at..].find("person_files").map(|i| i + at) {
+        let tag = [found.checked_sub(1), found.checked_sub(2)]
+            .into_iter()
+            .flatten()
+            .find(|&start| lower.is_char_boundary(start) && matches!(&lower[start..found], "<" | "</"));
+        let cut = tag.unwrap_or(found);
+        out.push_str(&preview[at..cut]);
+        if tag.is_some() {
+            out.push_str("&lt;");
+            out.push_str(&preview[cut + 1..found]);
+        }
+        out.push_str(&preview[found..found + "person_files".len()]);
+        at = found + "person_files".len();
+    }
+    out.push_str(&preview[at..]);
+    out
+}
+
 /// An attached document's summary for the opening (M1.13 rows): its kind and size in pages,
 /// whether it has text, and the first lines of its first page. Returns the text, for read_file.
 fn describe_document(item: &mut Value, kind: Option<earendel_documents::Kind>, bytes: &[u8], lines: usize, chars: usize) -> Option<earendel_documents::Document> {
