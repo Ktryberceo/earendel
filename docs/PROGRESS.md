@@ -3,6 +3,16 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — M1.29: errori del compilatore a ogni scrittura (Claude, sessione laterale)
+
+- Dopo ogni `write_file`/`apply_edit` l'host Rust controlla il file con il compilatore già sul Mac (profilo sandbox `diagnose`,
+  offline, solo la cartella privata) e allega `diagnostics` al risultato: al massimo 6 errori con riga, o il motivo del salto.
+- Strumenti: Rust `rustc --test --emit=metadata` (via `main.rs`), Python `compile()` (solo sintassi), C/C++ `clang -fsyntax-only`,
+  Swift `swiftc -typecheck` con cache dei moduli persistente. Niente rust-analyzer/clangd/pyright (vedi LEARNINGS).
+- Tempi nel sandbox con il bench GPU in corso: Rust 0,1-0,8 s, Python 0,2-0,8 s, C 0,2-1 s, C++ 4-14 s, Swift 1,7-4 s; limite 15 s.
+- Test: fixture con errori noti e file puliti per i cinque compilatori, parser, tool loop; rossi prima, verdi dopo. Nessun modello eseguito.
+- Prossimo: confronto bench con e senza (`EARENDEL_WRITE_DIAGNOSTICS=off`) quando il coordinatore libera la GPU.
+
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
 - Causa: «Progetto verificato» voleva dire solo «nessuna riserva della revisione»; un programma che ignorava i dati è stato consegnato così.

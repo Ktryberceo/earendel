@@ -22,6 +22,44 @@ use crate::workspace::{
 };
 use crate::{WorkspaceError, MAX_ARCHIVE_BYTES};
 
+/// Stands for the run's private folder in the `diagnose` command; replaced at run time.
+const DIAGNOSE_PRIVATE: &str = "@private@";
+
+/// The language `diagnose` checks a file in, by its suffix.
+pub fn diagnose_language(path: &str) -> Option<&'static str> {
+    let suffix = path.rsplit_once('.').map(|(_, s)| s)?;
+    Some(match suffix {
+        "rs" => "rust",
+        "py" => "python",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
+        "swift" => "swift",
+        _ => return None,
+    })
+}
+
+/// Xcode's `swiftc`, inside /Applications/Xcode.app where the profile allows exec (the
+/// /usr/bin shim is not allowed); looked up once. Not resolved: `swiftc` is a link to
+/// `swift-frontend`, which acts as the driver only under its own name.
+fn swiftc() -> Option<String> {
+    static CELL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| {
+        let output = crate::host::run(&["/usr/bin/xcrun", "--find", "swiftc"], Some(&[("PATH", "/usr/bin:/bin")]), std::time::Duration::from_secs(5)).ok()?;
+        let found = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+        (output.code == 0 && found.starts_with('/') && Path::new(&found).is_file()).then_some(found)
+    })
+    .clone()
+}
+
+/// Swift's module cache, kept between runs: a cold cache costs 15 s for Foundation and 97 s for
+/// SwiftUI, a warm one about 1 s (measured 2026-10-29). Only compilers write it (diagnose runs
+/// no project code), and only the system SDK's modules are built into it.
+fn diagnose_module_cache() -> Option<String> {
+    let directory = std::env::temp_dir().join("earendel-diagnose-module-cache");
+    std::fs::create_dir_all(&directory).ok()?;
+    Some(py_realpath(&directory.to_string_lossy()))
+}
+
 /// The dict a run returns: `{'ok', 'exit_code', 'stdout', 'stderr', 'timed_out', 'cancelled'}`
 /// plus, depending on the path, `'artifacts'`, `'reason'`, `'prerequisites'`, `'commands'`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -296,6 +334,7 @@ impl Workspace {
                 }
                 Ok((vec![command], vec!["build/app"]))
             }
+            "diagnose" => Ok((self.diagnose_commands(path)?, vec![])),
             // Cargo build.rs/procedural macros execute arbitrary source at build time.
             // Process groups cannot contain setsid children on macOS; fail closed.
             "cargo_build" | "cargo_test" => Err(WorkspaceError::CargoDisabledUntrustedBuildScripts.into()),
@@ -370,6 +409,73 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             }
             _ => Err(WorkspaceError::UnknownProfile.into()),
         }
+    }
+
+    /// The `diagnose` profile: the compiler's own fast check of one written source file, which
+    /// writes nothing in the project. Errors only; no language server stays running.
+    /// Rust: the crate through `main.rs` when it exists (as rust_build compiles it), type-checked
+    /// with its tests and no code generation. Python: `compile()` (syntax only; no pyflakes is
+    /// bundled). C/C++: `clang -fsyntax-only` with the project root on the include path. Swift:
+    /// `swiftc -typecheck` of every Swift file of the project, as `swiftc *.swift` builds them.
+    fn diagnose_commands(&self, path: &str) -> Result<Vec<Vec<String>>> {
+        let language = diagnose_language(path).ok_or(WorkspaceError::UnknownProfile)?;
+        let file = self.input(path, path)?;
+        let sdk = || self.sdk.clone().filter(|s| !s.is_empty()).ok_or(WorkspaceError::MissingMacosSdk);
+        let clang = || self.tool_path("clang").ok_or(WorkspaceError::MissingMacosSdk);
+        let sources = || -> Result<Vec<String>> { Ok(self.sources()?.into_iter().map(|row| row.path).collect()) };
+        let command = match language {
+            "rust" => {
+                let rustc = self.tool_path("rustc").ok_or(WorkspaceError::MissingRustc)?;
+                let root = if path != "main.rs" && sources()?.iter().any(|p| p == "main.rs") { self.input("main.rs", "main.rs")? } else { file };
+                vec![
+                    rustc,
+                    "--edition=2021".into(),
+                    "--test".into(),
+                    "--error-format=short".into(),
+                    "--cap-lints=allow".into(),
+                    format!("--emit=metadata={DIAGNOSE_PRIVATE}/check.rmeta"),
+                    root,
+                ]
+            }
+            "python" => {
+                let code = r#"import sys
+source = sys.argv[1]
+try:
+    compile(open(source, encoding="utf-8").read(), source, "exec")
+except (SyntaxError, ValueError) as e:
+    where = f"{getattr(e, 'filename', None) or source}:{getattr(e, 'lineno', None) or 1}:{getattr(e, 'offset', None) or 1}"
+    print(f"{where}: error: {getattr(e, 'msg', None) or e}", file=sys.stderr)
+    sys.exit(1)"#;
+                vec![self.tools.python.clone(), "-I".into(), "-B".into(), "-c".into(), code.into(), file]
+            }
+            "c" | "cpp" => {
+                let cpp = language == "cpp"
+                    || (path.ends_with(".h") && sources()?.iter().any(|p| [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"].iter().any(|s| p.ends_with(s))));
+                let mut command = vec![clang()?, "-x".into(), if cpp { "c++" } else { "c" }.into()];
+                if cpp {
+                    command.push("-std=gnu++20".into());
+                }
+                command.extend([
+                    "-fsyntax-only".into(),
+                    "-fno-color-diagnostics".into(),
+                    "-fno-caret-diagnostics".into(),
+                    "-isysroot".into(),
+                    sdk()?,
+                    "-I".into(),
+                    self.root_text.clone(),
+                    file,
+                ]);
+                command
+            }
+            _ => {
+                let swiftc = swiftc().ok_or(WorkspaceError::MissingMacosSdk)?;
+                let cache = diagnose_module_cache().ok_or(WorkspaceError::MissingMacosSdk)?;
+                let mut command = vec![swiftc, "-typecheck".into(), "-sdk".into(), sdk()?, "-module-cache-path".into(), cache];
+                command.extend(sources()?.into_iter().filter(|p| p.ends_with(".swift")).map(|p| self.path_of(&p)));
+                command
+            }
+        };
+        Ok(vec![command])
     }
 
     /// Mark the workspace running with a fresh lease-cancel event (`self._running = True;
@@ -448,7 +554,8 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
         let rust = profile == "rust_build" || profile == "rust_test";
-        if rust && !self.probe(private, false, false, true, false)? {
+        let diagnose = profile == "diagnose";
+        if (rust || diagnose) && !self.probe(private, false, false, true, false)? {
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
         let mut result = base.clone();
@@ -465,7 +572,9 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             }
             let step_private = private.join(format!("step-{index}"));
             mkdir(&step_private)?;
-            let compiler = rust && index == 0;
+            let compiler = (rust && index == 0) || diagnose;
+            let step_text = step_private.to_string_lossy().into_owned();
+            let command: Vec<String> = if diagnose { command.into_iter().map(|arg| arg.replace(DIAGNOSE_PRIVATE, &step_text)).collect() } else { command };
             // A program the person double-clicks starts in "/", and the job's own checks must not
             // pass only because they ran from the project folder (2026-10-29 S4, LEARNINGS): the
             // Rust test binary and a window app start in an empty folder of their own. It stays
@@ -476,7 +585,11 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                 mkdir(working)?;
             }
             let test_ports: Vec<i64> = ports.as_ref().map(|p| p.ports.iter().map(|&port| i64::from(port)).collect()).unwrap_or_default();
-            let policy = self.policy_text(&step_private, &Options { loopback, gui, compiler, children, test_ports, ..Options::default() })?;
+            let writes = if diagnose { Writes::Private } else { Writes::Workspace };
+            let mut policy = self.policy_text(&step_private, &Options { loopback, gui, compiler, children, test_ports, writes, ..Options::default() })?;
+            if let Some(cache) = command.iter().position(|arg| arg == "-module-cache-path").and_then(|at| command.get(at + 1)).filter(|_| diagnose) {
+                policy.push_str(&format!("\n(allow file-read* file-write* (subpath {}))", policy::quote(cache)));
+            }
             let mut request = Request::new(command, policy, &step_private, remaining);
             request.cancel = self.stop_events(cancel);
             request.sweep = if children { Sweep::Homes } else { Sweep::No };

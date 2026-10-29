@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Arc sees compiler errors as soon as it writes a file
+
+- After each file Arc writes or edits in a project, the Rust host checks it with the compiler
+  already on the Mac (Rust, Python, C/C++, Swift) and returns the errors with the write, so a
+  type error costs no extra build. Offline, sandboxed, at most 15 seconds; a slower check is
+  skipped and named. `EARENDEL_WRITE_DIAGNOSTICS=off` turns it off.
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress

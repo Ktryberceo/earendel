@@ -40,7 +40,7 @@ pub const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
 /// `PROFILES`
 pub const PROFILES: &[&str] = &[
     "rust_build", "rust_test", "cargo_build", "cargo_test", "python_check", "python_test", "node_check", "node_test",
-    "launch_gui", "launch_cli",
+    "launch_gui", "launch_cli", "diagnose",
 ];
 /// `LOOPBACK_PROFILES`
 pub const LOOPBACK_PROFILES: &[&str] = &["python_test", "node_test"];

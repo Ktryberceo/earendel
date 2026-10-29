@@ -23,5 +23,6 @@ pub mod plan_engine;
 pub mod rea_job;
 pub mod review_v2_job;
 pub mod tool_loop;
+pub mod write_diagnostics;
 #[cfg(test)]
 mod job_tests;
