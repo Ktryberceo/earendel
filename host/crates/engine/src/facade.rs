@@ -29,6 +29,9 @@ pub struct FacadeConfig {
     pub catalog: Catalog,
     pub store: Store,
     pub router_port: u16,
+    /// How long a request waits for a router that refuses connections (starting, or restarted
+    /// by the supervisor after a crash) before it fails.
+    pub router_wait: Duration,
     pub listen_port: u16,
     /// For requests that set no `keep_alive`; `None` keeps the model loaded until evicted.
     pub keep_alive_default: Option<Duration>,
@@ -49,6 +52,7 @@ impl FacadeConfig {
             catalog,
             store,
             router_port,
+            router_wait: Duration::from_secs(90),
             listen_port: crate::OLLAMA_PORT,
             keep_alive_default: Some(Duration::from_secs(300)),
             reaper_interval: Duration::from_secs(5),
@@ -176,8 +180,20 @@ pub fn keep_alive(v: &Value) -> Option<Option<Duration>> {
 
 const MAX_KEEP_S: f64 = 10.0 * 365.0 * 86_400.0;
 
+/// One request to the router; "connection refused" (not listening yet) is retried until
+/// `router_wait` has passed.
+fn router_call(inner: &Inner, method: &str, target: &str, body: Option<&[u8]>, timeout: Option<Duration>) -> std::io::Result<http::Upstream> {
+    let until = Instant::now() + inner.cfg.router_wait;
+    loop {
+        match http::call(inner.cfg.router_port, method, target, body, timeout) {
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused && Instant::now() < until => std::thread::sleep(Duration::from_millis(250)),
+            other => return other,
+        }
+    }
+}
+
 fn router_get(inner: &Inner, path: &str) -> Result<Value, String> {
-    let r = http::call(inner.cfg.router_port, "GET", path, None, Some(Duration::from_secs(10))).map_err(|e| format!("llama-server: {e}"))?;
+    let r = router_call(inner, "GET", path, None, Some(Duration::from_secs(10))).map_err(|e| format!("llama-server: {e}"))?;
     let status = r.status;
     let body = r.read_all().map_err(|e| e.to_string())?;
     if status != 200 {
@@ -187,7 +203,7 @@ fn router_get(inner: &Inner, path: &str) -> Result<Value, String> {
 }
 
 fn router_post(inner: &Inner, path: &str, body: &Value) -> Result<(u16, Vec<u8>), String> {
-    let r = http::call(inner.cfg.router_port, "POST", path, Some(body.to_string().as_bytes()), Some(Duration::from_secs(30))).map_err(|e| format!("llama-server: {e}"))?;
+    let r = router_call(inner, "POST", path, Some(body.to_string().as_bytes()), Some(Duration::from_secs(30))).map_err(|e| format!("llama-server: {e}"))?;
     let status = r.status;
     Ok((status, r.read_all().map_err(|e| e.to_string())?))
 }
@@ -480,7 +496,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
     };
     let streaming = request["stream"] == true;
     let guard = InFlight::new(inner, &id, &body["keep_alive"]);
-    let mut up = match http::call(inner.cfg.router_port, "POST", "/v1/chat/completions", Some(request.to_string().as_bytes()), None) {
+    let mut up = match router_call(inner, "POST", "/v1/chat/completions", Some(request.to_string().as_bytes()), None) {
         Ok(u) => u,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
     };
@@ -634,7 +650,7 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
         }
     }
     let guard = id.as_ref().map(|i| InFlight::new(inner, i, &Value::Null));
-    let mut up = match http::call(inner.cfg.router_port, &req.method, &req.target, (!body.is_empty()).then_some(&body[..]), None) {
+    let mut up = match router_call(inner, &req.method, &req.target, (!body.is_empty()).then_some(&body[..]), None) {
         Ok(u) => u,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
     };

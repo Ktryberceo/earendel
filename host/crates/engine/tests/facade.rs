@@ -18,8 +18,11 @@ type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 /// A llama-server router stand-in: `/models` (loaded ones change with `/models/load|unload`),
 /// `/v1/chat/completions` (SSE, chunked, like cpp-httplib) and `/v1/embeddings`.
 fn fake_router(loaded: Vec<&'static str>) -> (u16, Seen) {
+    fake_router_on(TcpListener::bind("127.0.0.1:0").unwrap(), loaded)
+}
+
+fn fake_router_on(listener: TcpListener, loaded: Vec<&'static str>) -> (u16, Seen) {
     let loaded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(loaded.into_iter().map(String::from).collect()));
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::new(Mutex::new(vec![]));
     let log = seen.clone();
@@ -374,4 +377,36 @@ fn default_keep_alive_can_be_forever() {
     std::thread::sleep(Duration::from_millis(1200));
     assert_eq!(unloads(&forever), 0);
     assert!(unloads(&short) >= 1);
+}
+
+#[test]
+fn requests_wait_for_a_router_that_is_still_starting() {
+    // The facade answers /api/version before llama-server listens; setup's first preload must
+    // wait for the router, not fail with "Connection refused" (kind-pike, 2026-10-29 23:17).
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    let late = probe.local_addr().unwrap().port();
+    drop(probe);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        let (_, _seen) = fake_router_on(TcpListener::bind(("127.0.0.1", late)).unwrap(), vec!["qwen3.5-9b"]);
+        std::thread::sleep(Duration::from_secs(30));
+    });
+    let w = world_with(vec![], |c| {
+        c.router_port = late;
+        c.router_wait = Duration::from_secs(10);
+    });
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    // Nothing listening for longer than router_wait is still an error, not a hang.
+    let gone = world_with(vec![], |c| {
+        c.router_port = closed_port();
+        c.router_wait = Duration::from_millis(300);
+    });
+    let (status, _) = request(gone.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    assert_ne!(status, 200);
+}
+
+fn closed_port() -> u16 {
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    probe.local_addr().unwrap().port()
 }
