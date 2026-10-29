@@ -1,0 +1,4 @@
+{"type": "search", "query": {"original": "serde_json latest version"}, "web": {"type": "search", "results": [
+ {"title": "serde_json - crates.io: Rust Package Registry", "url": "https://crates.io/crates/serde_json", "description": "A JSON serialization file format", "age": "2 weeks ago"},
+ {"title": "Releases · serde-rs/json", "url": "https://github.com/serde-rs/json/releases", "description": "Strongly typed JSON library for Rust."}
+]}}

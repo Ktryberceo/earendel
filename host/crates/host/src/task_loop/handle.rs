@@ -313,6 +313,16 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         let io = ControlIo { reader: shared.clone(), writer: writer.clone(), method, route, headers, rest };
         return host.services.sessions.handle_control(host, io).await;
     }
+    if route.starts_with("/earendel/web/") {
+        let query = web::urlparse(&path)?.query;
+        let origin = header(&headers, "origin").to_string();
+        let (method, route) = (method.to_string(), route.to_string());
+        let (code, body) = tokio::task::spawn_blocking(move || crate::web_search::answer(crate::web_search::shared(), &method, &route, &query, &origin))
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        writer.write(&reply_json(code, &body)).await?;
+        return Ok(());
+    }
     if method == "GET" && route == "/earendel/models/heavy" {
         if !authenticated(host, &headers).await? {
             writer.write(&reply_json(403, "{}")).await?;

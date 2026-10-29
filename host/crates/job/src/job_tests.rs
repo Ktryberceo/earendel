@@ -195,13 +195,15 @@ impl Cancel for Flag {
 struct Script {
     replies: Mutex<VecDeque<Value>>,
     seen: Mutex<Vec<Value>>,
+    /// The tools offered with each call.
+    tools: Mutex<Vec<Value>>,
     delay: Option<f64>,
     dropped: Arc<AtomicBool>,
 }
 
 impl Script {
     fn new(replies: Vec<Value>) -> Script {
-        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), delay: None, dropped: Arc::default() }
+        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), tools: Mutex::default(), delay: None, dropped: Arc::default() }
     }
 }
 
@@ -221,6 +223,7 @@ impl Callable for Script {
         Box::pin(async move {
             let _guard = SetOnDrop(self.dropped.clone());
             self.seen.lock().unwrap().push(args.get(1).cloned().unwrap_or(Value::Null));
+            self.tools.lock().unwrap().push(args.get(2).cloned().unwrap_or(Value::Null));
             if let Some(seconds) = self.delay {
                 tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
             }
@@ -266,6 +269,7 @@ fn host<'a>(ws: &'a MemWs, cancel: &'a Flag, chat: Option<&'a dyn Callable>, rev
         chat_turn_module: None,
         chat_turn_default: None,
         transport: &NoTransport,
+        web: None,
     }
 }
 
@@ -712,4 +716,99 @@ fn a_window_app_that_saves_into_its_working_directory_is_not_finished_unseen() {
     let phases: Vec<Value> = py::list(&result["history"]).iter().map(|row| row["phase"].clone()).collect();
     assert!(phases.contains(&json!("working_directory_overridden")), "{phases:?}");
     assert_ne!(result["stage"], json!("working_directory"), "{result}");
+}
+
+/// One local HTTP server answering every request with `body` as HTML (a search page or a page).
+fn html_server(body: &'static str) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            // Read the whole request (head, then Content-Length bytes) before answering.
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let Ok(n) = stream.read(&mut buf) else { break };
+                if n == 0 {
+                    break;
+                }
+                seen.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&seen).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text[..end]
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .unwrap_or(0);
+                    if seen.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+        }
+    });
+    base
+}
+
+fn tool_names_offered(tools: &Value) -> Vec<String> {
+    py::list(tools).iter().map(|t| t["function"]["name"].as_str().unwrap_or("").to_string()).collect()
+}
+
+/// The app's jobs can search the web and read pages; what they read is named in the summary.
+#[test]
+fn a_job_with_the_web_searches_reads_and_names_its_sources() {
+    let search = html_server(r#"<div class="result"><a class="result__a" href="https://docs.example.org/serde">Serde docs</a><a class="result__snippet">Serialization.</a></div>"#);
+    let page = html_server("<html><head><title>Serde</title></head><body><main><p>Use serde_json 1.0.</p></main></body></html>");
+    let mut cfg = earendel_web::Config::new(vec![earendel_web::providers::Provider::new(earendel_web::providers::Kind::DuckDuckGo).at(&search)]);
+    cfg.allow_private = true;
+    let web: &'static earendel_web::Web = Box::leak(Box::new(earendel_web::Web::new(cfg)));
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let page_url = format!("{page}/serde");
+    let chat = Script::new(vec![
+        turn(vec![call("web_search", json!({"query": "serde json crate"}))]),
+        turn(vec![call("read_web_page", json!({"url": page_url}))]),
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Uses serde_json."}))]),
+    ]);
+    let reviewer = Script::new(vec![verdict(true, "Checked.")]);
+    let mut h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    h.web = Some(web);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(5);
+    let _ = block(job.run_tool_loop(&h));
+    let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
+    assert!(offered.contains(&"web_search".to_string()) && offered.contains(&"read_web_page".to_string()), "{offered:?}");
+    let seen = chat.seen.lock().unwrap();
+    let found = leading_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(found["ok"], json!(true), "{found}");
+    assert_eq!(found["provider"], json!("duckduckgo"));
+    assert_eq!(found["results"][0]["url"], json!("https://docs.example.org/serde"));
+    let read = leading_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(read["source"], json!(page_url), "{read}");
+    assert!(read["text"].as_str().unwrap().contains("Use serde_json 1.0."));
+    assert_eq!(job.st().tl.finish_summary, json!(format!("Uses serde_json.\n\nFonti web: {page_url}")));
+}
+
+/// Without the host's Web (bench, bridge) the tools are not offered and a call is refused.
+#[test]
+fn a_job_without_the_web_is_not_offered_it() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("web_search", json!({"query": "anything"}))])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let _ = block(job.run_tool_loop(&h));
+    let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
+    assert!(!offered.iter().any(|n| n == "web_search" || n == "read_web_page"), "{offered:?}");
+    let seen = chat.seen.lock().unwrap();
+    let refused = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("unknown_tool"), "{refused}");
 }

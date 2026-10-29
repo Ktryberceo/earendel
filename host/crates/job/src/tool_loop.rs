@@ -73,6 +73,8 @@ pub struct ToolState {
     /// The source state of the last observation and what that run left in its working
     /// directory, when it left something (Rust host only).
     pub working_directory_writes: Option<(String, Value)>,
+    /// Pages read with read_web_page (final URLs, in order): the sources added to the summary.
+    pub web_sources: Vec<String>,
     /// Finishes refused for working_directory_writes.
     pub working_directory_blocks: i64,
     /// `_review_unavailable`: the source state on which the review model broke down.
@@ -108,7 +110,12 @@ impl Generator for ActorGenerator<'_> {
             };
             // ACTOR_THINK and not self._act_now and thinks
             let think = if !cfg.actor_think || act_now { json!(false) } else { self.thinks.clone() };
-            let tools = if self.job.a().shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+            let mut tools = if self.job.a().shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+            if self.h.web.is_some() {
+                if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
+                    list.extend(web.iter().cloned());
+                }
+            }
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             kwargs.insert("think".into(), think);
@@ -1248,6 +1255,9 @@ impl Job {
 
     /// Returns (result, final_job_result_or_None).
     pub async fn call_tool(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        if dt::is_web_tool(name) {
+            return Ok((Some(self.web_tool(h, name, arguments).await?), None));
+        }
         let rows = h.workspace.list_files()?;
         let mut paths: Vec<(String, Value)> = Vec::new();
         for row in py::list(&rows) {
@@ -1457,13 +1467,85 @@ impl Job {
             }
             _ => {
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
+                let summary = self.with_web_sources(&arg("summary"));
                 self.tl(|t| {
                     t.memory_note = memory;
-                    t.finish_summary = arg("summary");
+                    t.finish_summary = summary.clone();
                 });
-                self.finish(h, &arg("summary"), turn).await
+                self.finish(h, &summary, turn).await
             }
         }
+    }
+
+    /// web_search and read_web_page, run off the job's loop (blocking HTTP, bounded by earendel-web).
+    async fn web_tool(&self, h: &Host<'_>, name: &str, arguments: &Value) -> JR<Value> {
+        let Some(web) = h.web else {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names())]));
+        };
+        let arg = |k: &str| py::str_of(get(arguments, k));
+        let (query, url, from) = (arg("query"), arg("url"), arg("from").trim().parse::<usize>().unwrap_or(0));
+        let search = name == "web_search";
+        let joined = tokio::task::spawn_blocking(move || {
+            if search {
+                Err(web.search(&query, 6))
+            } else {
+                Ok(web.page(&url, from, earendel_web::DEFAULT_PAGE_CHARS))
+            }
+        })
+        .await
+        .map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
+        Ok(match joined {
+            Err(out) => {
+                let ok = matches!(out.status, earendel_web::Status::Ok | earendel_web::Status::NoResults);
+                let mut result = dict(vec![("ok", json!(ok)), ("status", json!(out.status)), ("provider", json!(out.provider))]);
+                if ok {
+                    py::set(&mut result, "results", json!(out.results));
+                    if out.cached {
+                        py::set(&mut result, "cached", json!(out.fetched_at.map(earendel_web::utc)));
+                    }
+                }
+                if !ok || out.stale || out.status == earendel_web::Status::NoResults {
+                    py::set(&mut result, if ok { "note" } else { "detail" }, s(&out.message));
+                }
+                if !ok {
+                    py::set(&mut result, "reason", s(if out.status == earendel_web::Status::Offline { "offline" } else { "search_failed" }));
+                }
+                result
+            }
+            Ok(page) if page.status == earendel_web::PageStatus::Ok => {
+                let source = page.final_url.clone();
+                self.tl(|t| {
+                    if !t.web_sources.contains(&source) {
+                        t.web_sources.push(source.clone());
+                    }
+                });
+                let mut result = dict(vec![("ok", json!(true)), ("source", s(&source)), ("title", s(&page.title)), ("text", s(&page.text))]);
+                if page.truncated || page.from > 0 {
+                    py::set(&mut result, "part", json!({"from": page.from, "next_from": page.next_from, "total_chars": page.total_chars}));
+                }
+                if page.stale {
+                    py::set(&mut result, "note", s(&page.message));
+                }
+                result
+            }
+            Ok(page) => dict(vec![("ok", json!(false)), ("reason", json!(page.status)), ("detail", s(&page.message))]),
+        })
+    }
+
+    /// The summary with the web pages the job read, so every delivered answer names its sources.
+    /// Only when they fit the summary limit and the summary does not already cite them.
+    pub fn with_web_sources(&self, summary: &Value) -> Value {
+        let sources = self.st().tl.web_sources.clone();
+        let Some(text) = summary.as_str() else { return summary.clone() };
+        let missing: Vec<&String> = sources.iter().filter(|u| !text.contains(u.as_str())).collect();
+        if missing.is_empty() {
+            return summary.clone();
+        }
+        let extended = format!("{}\n\nFonti web: {}", text.trim_end(), missing.iter().map(|u| u.as_str()).collect::<Vec<_>>().join(", "));
+        if extended.encode_utf16().count() > dt::SUMMARY_MAX_CHARS {
+            return summary.clone();
+        }
+        s(&extended)
     }
 
     /// Remove one project source (run 1b: a sample written for try_input_variants shipped in the zip).

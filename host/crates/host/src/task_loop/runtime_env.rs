@@ -644,6 +644,7 @@ impl NativeEnv {
             chat_turn_module: Some(&chat),
             chat_turn_default: Some(&chat),
             transport: &transport,
+            web: crate::web_search::shared(),
         };
         f(&job.job, &host).await
     }
@@ -827,6 +828,7 @@ fn bare_host<'a>(ws: &'a RustWs, cancel: &'a RunnerCancel, transport: &'a PortTr
         chat_turn_module: None,
         chat_turn_default: None,
         transport,
+        web: None,
     }
 }
 

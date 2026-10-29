@@ -1,0 +1,24 @@
+[package]
+name = "earendel-web"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Web search and page reading for Arc: provider cascade with fallback, bounded page extraction, local cache"
+
+# Licenses (all AGPL-3.0 compatible): ureq MIT/Apache-2.0; rustls and rustls-platform-verifier
+# (via ureq) Apache-2.0/ISC/MIT; scraper ISC (html5ever MIT/Apache-2.0); url MIT/Apache-2.0;
+# encoding_rs (Apache-2.0 OR MIT) AND BSD-3-Clause; rusqlite MIT (bundled SQLite: public domain).
+[dependencies]
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
+rustls = { version = "=0.23.43", default-features = false, features = ["ring", "std", "tls12"] }
+scraper = { version = "=0.27.0", default-features = false }
+url = "=2.5.8"
+encoding_rs = "=0.8.35"
+rusqlite = { version = "=0.40.0", default-features = false, features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "earendel-web"
+path = "src/bin/earendel-web.rs"

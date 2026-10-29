@@ -95,6 +95,9 @@ pub struct Host<'a> {
     pub chat_turn_module: Option<&'a dyn Callable>,
     pub chat_turn_default: Option<&'a dyn Callable>,
     pub transport: &'a dyn Transport,
+    /// Web search and page reading (earendel-web). `None` (bench runner, bridge, tests): the job
+    /// is not offered the web tools, as before 0.3.1.
+    pub web: Option<&'static earendel_web::Web>,
 }
 
 /// The default model transport when no callable replaces it (production host).

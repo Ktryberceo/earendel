@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Web search without Docker, for the chat and for Arc's projects
+
+- The host searches the web itself: DuckDuckGo by default (no key), your SearXNG when you configure
+  one, Brave or Tavily only if you add your own key in `web-search.json`. When one provider fails or
+  is rate-limited the next one answers, and the result says which one did.
+- Arc's projects can now search and read web pages (documentation, versions, error messages,
+  datasheets); the pages read are listed as "Fonti web" in the delivery.
+- Pages come back as readable text with their source address, after redirects, bounded; PDFs and
+  images are described, never dumped. Local and private addresses are never read.
+- Searches and pages are kept in a local cache: repeating one is instant, and without a network the
+  cached answer is given with its date. Without a network and without a cache, the answer says so.
+- The chat can use the same search at `/earendel/web/search` (SearXNG-compatible), so the SearXNG
+  container is no longer needed.
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress

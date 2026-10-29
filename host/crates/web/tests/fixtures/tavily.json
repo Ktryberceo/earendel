@@ -1,0 +1,4 @@
+{"query": "serde_json latest version", "response_time": 1.2, "results": [
+ {"title": "serde_json - Rust", "url": "https://docs.rs/serde_json/latest/serde_json/", "content": "Serde JSON. JSON is a ubiquitous open-standard format.", "score": 0.91},
+ {"title": "serde_json on crates.io", "url": "https://crates.io/crates/serde_json", "content": "A JSON serialization file format", "score": 0.85}
+]}
