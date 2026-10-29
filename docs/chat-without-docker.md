@@ -149,6 +149,24 @@ DISCTALE's Postgres, a Kubernetes cluster); the rc1 real-app test finished; no o
    d. project: "Scrivimi un programma Python che conta le parole di un file di testo"; the
       developer job runs and delivers as with Docker.
    e. the name "Earendel · Open WebUI" is visible in the page title.
+   f. the seven rc1 failures (output/S4-registro.md rows 33, 38, 39, 42, 43, 44, 45), on a build
+      that includes ai/031-rc1-fixes (commit from the coordinator), with new wordings. The chat is
+      fresh, so the projects and chats they continue are made again first. Files, with answers
+      computed when they were written (session scratchpad `run-files/`):
+      - `passeggiate_novembre.csv` (separator `;`, decimal comma): most km 11/11/2026, 9,4 km;
+        total 36,7 km; minutes per km 12,34 (total over total; 12,35 as the mean of the six ratios);
+      - `registro-assemblee.txt` (210 KB, about 70K tokens): administrator since 1 March 2024 the
+        geometra Ettore Bassani, 3.150 euro a year (before: ragioniera Lidia Ferraro); roof:
+        Coperture Lariane srl, 41.800 euro plus VAT; "Falegnameria Brenna & Figli" 37 times.
+      | rc1 row | New wording (after the preparation shown) |
+      |---|---|
+      | 33 | attach the CSV: "Dal file allegato: quale giorno ho fatto più strada e quanti chilometri in tutto?" |
+      | 38 | after a project "programma Python che rinomina le foto di una cartella mettendo la data davanti al nome", in a new chat: "Per il progetto <id>: prima di cambiare i nomi mostrami la lista dei cambiamenti e aspetta un sì o un no." |
+      | 39 | after a project "programma Python che legge un file con un voto per riga e stampa la media", in its chat: "Con un file senza voti il programma non deve fermarsi con un errore: deve dire che non ci sono voti." |
+      | 42 | quit, reopen, the CSV chat: "In media quanti minuti mi servono per un chilometro?" |
+      | 43 | quit, reopen, the grades chat: "Se gli passo un file con 5, 6, 10 e 7, che cosa stampa?" (expected the program's output for mean 7) |
+      | 44 | attach `registro-assemblee.txt`: "Chi amministra il condominio adesso, da quando e quanto prende? E a chi è andato il tetto, per quanto?" |
+      | 45 | same chat: "Quante volte compare la Falegnameria Brenna & Figli nel registro?" |
 5. Measure memory (`ps -o rss` and `footprint` of the host and its chat child) and record
    everything in this file, ROADMAP E1 and PROGRESS.
 6. Leave Docker Desktop for Giuseppe to start again; delete nothing.
