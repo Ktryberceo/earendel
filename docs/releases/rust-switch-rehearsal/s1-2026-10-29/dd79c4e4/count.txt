@@ -1,0 +1,6 @@
+status {'shim': 1080, 'python_only': 139, 'rust_test': 130, 'scenario': 66} denominator 1415 target 1274
+rule (native proofs count): 1276 = 90.2%
+snippet (no credit when failing with ports): 1244 = 87.9%
+strict (Rust reached in this run): 1150 = 81.3%
+rule rows not proven: {'python_only': 138, 'shim': 1}
+shim not reached: ['test_developer_tools.NoLiveOllama.test_no_test_in_this_module_can_reach_the_live_engine']

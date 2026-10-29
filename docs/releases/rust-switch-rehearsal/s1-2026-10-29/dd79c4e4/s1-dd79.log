@@ -1,0 +1,12 @@
+== 11:47:41 build
+nice -n 19 cargo build --release --locked --workspace -q  172.16s user 3.41s system 563% cpu 31.136 total
+== 11:48:13 cargo_tests
+Ran 578 tests: 578 passed in parallel, 0 retried alone, 0 failed alone
+== rust_proofs_check
+130 rust_test rows, 579 Rust tests listed, 0 names not found
+== 11:49:47 run_all
+  DIFF test_developer_workspace.HostExecution.test_sweep_reads_working_directories_without_lsof
+  DIFF test_skill_learning.PersonFirst.test_after_yielding_the_lease_is_free_before_the_request_goes_on
+WARNING: /Users/user/Library/Application Support/Earendel changed during the run (by this run or by another process that writes there, such as a running Earendel app: check which before going on)
+tests passing on Python but not with all ports: 46  (/private/tmp/rcx-iso/s1/out2)
+== 11:52:52 done

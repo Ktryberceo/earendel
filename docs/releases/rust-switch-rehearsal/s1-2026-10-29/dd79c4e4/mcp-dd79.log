@@ -1,0 +1,4 @@
+Ran 9 tests in 0.181s
+
+OK
+counts: {"rust_servers": 11, "rust_exchanges": 22, "jobs_via_rust": 4, "stdio_rewrites": 2}
