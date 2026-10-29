@@ -142,7 +142,7 @@ pub fn keep_alive(v: &Value) -> Option<Option<Duration>> {
                     match c {
                         '0'..='9' | '.' => num.push(c),
                         'h' | 'm' | 's' => {
-                            let n: f64 = num.parse().ok()?;
+                            let n: f64 = num.parse().ok().filter(|n: &f64| n.is_finite())?;
                             num.clear();
                             total += n * match c {
                                 'h' => 3600.0,
@@ -165,8 +165,14 @@ pub fn keep_alive(v: &Value) -> Option<Option<Duration>> {
         }
         _ => return None,
     };
-    Some(if secs < 0.0 { None } else { Some(Duration::from_secs_f64(secs)) })
+    if secs.is_nan() {
+        return None;
+    }
+    // Negative means forever; so does anything beyond ten years (no overflow on Instant).
+    Some(if secs < 0.0 || secs > MAX_KEEP_S { None } else { Duration::try_from_secs_f64(secs).ok() })
 }
+
+const MAX_KEEP_S: f64 = 10.0 * 365.0 * 86_400.0;
 
 fn router_get(inner: &Inner, path: &str) -> Result<Value, String> {
     let r = http::call(inner.cfg.router_port, "GET", path, None, Some(Duration::from_secs(10))).map_err(|e| format!("llama-server: {e}"))?;
@@ -211,7 +217,7 @@ fn unload(inner: &Inner, id: &str) {
 fn reap(inner: &Inner) {
     let now = Instant::now();
     let due: Vec<String> = {
-        let mut keep = inner.keep.lock().unwrap();
+        let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
         let due: Vec<String> = keep.iter().filter(|(_, k)| !k.forever && k.inflight == 0 && k.deadline.is_some_and(|d| d <= now)).map(|(id, _)| id.clone()).collect();
         for id in &due {
             keep.remove(id);
@@ -232,7 +238,7 @@ struct InFlight<'a> {
 
 impl<'a> InFlight<'a> {
     fn new(inner: &'a Inner, id: &str, requested: &Value) -> InFlight<'a> {
-        inner.keep.lock().unwrap().entry(id.into()).or_default().inflight += 1;
+        inner.keep.lock().unwrap_or_else(|e| e.into_inner()).entry(id.into()).or_default().inflight += 1;
         InFlight { inner, id: id.into(), keep: keep_alive(requested) }
     }
 }
@@ -241,7 +247,7 @@ impl Drop for InFlight<'_> {
     fn drop(&mut self) {
         let default = self.inner.cfg.keep_alive_default;
         let unload_now = {
-            let mut keep = self.inner.keep.lock().unwrap();
+            let mut keep = self.inner.keep.lock().unwrap_or_else(|e| e.into_inner());
             let k = keep.entry(self.id.clone()).or_default();
             k.inflight = k.inflight.saturating_sub(1);
             match self.keep {
@@ -250,12 +256,12 @@ impl Drop for InFlight<'_> {
                     k.deadline = None;
                 }
                 Some(Some(d)) => {
-                    k.forever = false;
-                    k.deadline = Some(Instant::now() + d);
+                    k.deadline = Instant::now().checked_add(d);
+                    k.forever = k.deadline.is_none();
                 }
                 None => {
                     if !k.forever {
-                        k.deadline = Some(Instant::now() + default);
+                        k.deadline = Instant::now().checked_add(default);
                     }
                 }
             }
@@ -289,7 +295,7 @@ fn model(inner: &Inner, name: &str) -> Result<Resolved, Response> {
 }
 
 fn metadata(inner: &Inner, r: &Resolved) -> Option<Map<String, Value>> {
-    let mut cache = inner.meta.lock().unwrap();
+    let mut cache = inner.meta.lock().unwrap_or_else(|e| e.into_inner());
     cache.entry(r.model.clone()).or_insert_with(|| crate::gguf::metadata(&r.model).ok()).clone()
 }
 
@@ -347,7 +353,7 @@ fn ps(inner: &Inner) -> Response {
         Ok(m) => m,
         Err(e) => return Response::error(500, &e),
     };
-    let keep = inner.keep.lock().unwrap().clone();
+    let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut models = vec![];
     for (id, status) in loaded {
         if status != "loaded" && status != "sleeping" {
@@ -442,7 +448,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         // A preload, or with keep_alive 0 an unload (Ollama's own conventions).
         let unloading = matches!(keep_alive(&body["keep_alive"]), Some(Some(d)) if d.is_zero());
         let reason = if unloading {
-            inner.keep.lock().unwrap().remove(&id);
+            inner.keep.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             unload(inner, &id);
             "unload"
         } else {
@@ -669,7 +675,48 @@ fn engine_status(inner: &Inner) -> Response {
     Response::json(200, &json!({"engine": "embedded", "llama_cpp": crate::LLAMA_CPP_RELEASE, "router_port": inner.cfg.router_port, "supervisor": supervisor, "models": models}))
 }
 
+/// The host part of a `Host` header or an origin's authority, without port or brackets.
+fn host_name(authority: &str) -> String {
+    let a = authority.trim().to_ascii_lowercase();
+    if let Some(rest) = a.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or("").to_string();
+    }
+    a.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map(|(h, _)| h.to_string()).unwrap_or(a)
+}
+
+fn local_name(h: &str) -> bool {
+    matches!(h, "127.0.0.1" | "localhost" | "::1" | "0.0.0.0")
+}
+
+/// Ollama's own protection against web pages (DNS rebinding, cross-site requests): the `Host`
+/// must be a loopback name (or Docker's `host.docker.internal`, how Open WebUI reaches it), and
+/// an `Origin`, when a browser sends one, must be a loopback page or an app scheme.
+fn allowed(req: &Request) -> bool {
+    if let Some(host) = req.header("host") {
+        let h = host_name(host);
+        if !local_name(&h) && h != "host.docker.internal" {
+            return false;
+        }
+    }
+    match req.header("origin") {
+        None => true,
+        Some(o) => {
+            let o = o.trim().to_ascii_lowercase();
+            if ["app://", "file://", "tauri://", "vscode-webview://"].iter().any(|p| o.starts_with(p)) {
+                return true;
+            }
+            match o.strip_prefix("http://").or_else(|| o.strip_prefix("https://")) {
+                Some(authority) => local_name(&host_name(authority.split('/').next().unwrap_or(""))),
+                None => false,
+            }
+        }
+    }
+}
+
 fn handle(inner: &Arc<Inner>, req: Request) -> Response {
+    if !allowed(&req) {
+        return Response::error(403, "forbidden: this address serves only Earendel on this Mac");
+    }
     let body = match (req.method.as_str(), req.path()) {
         ("POST", _) | ("DELETE", _) => match parse(&req) {
             Ok(v) => v,

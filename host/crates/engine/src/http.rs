@@ -82,6 +82,7 @@ fn reason(status: u16) -> &'static str {
         200 => "OK",
         206 => "Partial Content",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         500 => "Internal Server Error",
@@ -91,16 +92,27 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
+/// One line of at most `budget` bytes (the rest of the head's allowance); a longer one or one
+/// without its newline is an error, never buffered further.
+fn bounded_line(r: &mut impl BufRead, budget: usize) -> io::Result<String> {
+    let mut buf = vec![];
+    let n = r.take(budget as u64).read_until(b'\n', &mut buf)?;
+    if n > 0 && buf.last() != Some(&b'\n') {
+        return Err(io::Error::other("HTTP line too long or cut off"));
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
 fn read_head(r: &mut impl BufRead) -> io::Result<Option<(String, Vec<(String, String)>)>> {
-    let mut first = String::new();
-    if r.read_line(&mut first)? == 0 {
+    let first = bounded_line(r, MAX_HEAD)?;
+    if first.is_empty() {
         return Ok(None);
     }
     let mut headers = vec![];
     let mut total = first.len();
     loop {
-        let mut line = String::new();
-        let n = r.read_line(&mut line)?;
+        let line = bounded_line(r, MAX_HEAD.saturating_sub(total))?;
+        let n = line.len();
         total += n;
         if n == 0 || total > MAX_HEAD {
             return Err(io::Error::other("bad HTTP head"));
@@ -167,20 +179,18 @@ impl<R: BufRead> Read for BodyReader<R> {
                     return Ok(0);
                 }
                 if *left == 0 {
-                    let mut line = String::new();
-                    self.inner.read_line(&mut line)?;
+                    let mut line = bounded_line(&mut self.inner, 1024)?;
                     if line.trim().is_empty() {
                         // The CRLF after the previous chunk.
-                        line.clear();
-                        self.inner.read_line(&mut line)?;
+                        line = bounded_line(&mut self.inner, 1024)?;
                     }
                     let size = u64::from_str_radix(line.trim().split(';').next().unwrap_or("").trim(), 16).map_err(|_| io::Error::other(format!("bad chunk size {line:?}")))?;
                     if size == 0 {
                         *done = true;
                         // Trailers end with an empty line.
-                        loop {
-                            let mut t = String::new();
-                            if self.inner.read_line(&mut t)? == 0 || t.trim().is_empty() {
+                        for _ in 0..64 {
+                            let t = bounded_line(&mut self.inner, MAX_HEAD)?;
+                            if t.trim().is_empty() {
                                 break;
                             }
                         }

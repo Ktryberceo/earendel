@@ -312,3 +312,46 @@ fn openai_paths_pass_through_with_the_canonical_name() {
     let (_, _, sent) = seen.iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").unwrap();
     assert_eq!(sent["model"], "qwen3.5-9b");
 }
+
+fn raw(port: u16, head: &str) -> u16 {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.write_all(head.as_bytes()).unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0)
+}
+
+#[test]
+fn foreign_hosts_and_origins_are_refused_like_ollama() {
+    let w = world(vec![]);
+    // DNS rebinding: a page on evil.example resolved to 127.0.0.1.
+    assert_eq!(raw(w.port, "GET /api/tags HTTP/1.1\r\nHost: evil.example:11434\r\nConnection: close\r\n\r\n"), 403);
+    // A web page's request carries its Origin.
+    assert_eq!(raw(w.port, "POST /api/copy HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"), 403);
+    // Earendel's own callers: loopback, Open WebUI in Docker, the app's pages on 47321.
+    for host in ["127.0.0.1:11434", "localhost", "host.docker.internal:11434", "[::1]:11434"] {
+        assert_eq!(raw(w.port, &format!("GET /api/version HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")), 200, "{host}");
+    }
+    assert_eq!(raw(w.port, "GET /api/version HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:47321\r\nConnection: close\r\n\r\n"), 200);
+}
+
+#[test]
+fn absurd_keep_alive_and_huge_heads_do_not_break_the_service() {
+    let w = world(vec![]);
+    for ka in [json!(1e300), json!("99999999999999999h"), json!(f64::MAX)] {
+        let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "x"}], "keep_alive": ka})));
+        assert_eq!(status, 200);
+    }
+    // A head line with no end is cut off, not buffered forever.
+    let mut s = TcpStream::connect(("127.0.0.1", w.port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let junk = vec![b'a'; 200 * 1024];
+    let _ = s.write_all(b"GET /");
+    let _ = s.write_all(&junk);
+    let mut out = vec![];
+    let _ = s.read_to_end(&mut out);
+    // Still serving afterwards.
+    let (status, _) = request(w.port, "GET", "/api/version", None);
+    assert_eq!(status, 200);
+}
