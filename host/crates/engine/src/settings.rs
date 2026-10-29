@@ -70,6 +70,10 @@ pub struct Settings {
     /// KV cache type (`--cache-type-k/v`) by model name, `*` for every chat model: `"kv_cache":
     /// "q8_0"` or `{"*": "q8_0", "qwen3.6:35b-coding": "f16"}`. Unset is llama-server's f16.
     pub kv_cache: BTreeMap<String, String>,
+    /// Where Earendel keeps its models (default `<support>/models`).
+    pub models_dir: Option<PathBuf>,
+    /// Ollama's store to reuse read-only: a path or `true` (`~/.ollama/models`); default none.
+    pub ollama_models: Option<Value>,
 }
 
 /// Heavy 2.7 GiB and Light 4.2 GiB of KV at 262144 instead of 5.0 and 8.0 (f16).
@@ -88,6 +92,8 @@ impl Default for Settings {
             keep_alive: None,
             allow_pull: true,
             kv_cache: BTreeMap::new(),
+            models_dir: None,
+            ollama_models: None,
         }
     }
 }
@@ -114,6 +120,8 @@ impl Settings {
             .into_iter()
             .filter(|(_, t)| KV_CACHE_TYPES.contains(&t.as_str()))
             .collect(),
+            models_dir: value["models_dir"].as_str().filter(|p| !p.is_empty()).map(PathBuf::from),
+            ollama_models: Some(value["ollama_models"].clone()).filter(|v| v.is_string() || v.is_boolean()),
         }
     }
 

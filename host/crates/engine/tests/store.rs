@@ -175,3 +175,33 @@ fn preset_sets_the_kv_cache_type_per_model() {
     let ini = preset_ini(&[store.resolve(&e).unwrap()]);
     assert!(ini.contains("cache-type-k = q8_0\ncache-type-v = q8_0\n"), "{ini}");
 }
+
+#[test]
+fn models_folder_is_earendels_own_unless_configured() {
+    use earendel_engine::settings::Settings;
+    let dir = scratch("store-paths");
+    let support = dir.join("support");
+    let none = |_: &str| None;
+    // Default: Earendel's folder only; Ollama's store is not read.
+    let s = Store::for_settings(&Settings::default(), &support, &none);
+    assert_eq!(s.own, support.join("models"));
+    assert_eq!(s.ollama, None);
+    // model-engine.json: another folder (an empty one for a first-start test), and Ollama's
+    // store reused read-only only when asked.
+    let file = dir.join("model-engine.json");
+    fs::write(&file, format!(r#"{{"models_dir": "{}", "ollama_models": "{}"}}"#, dir.join("empty").display(), dir.join("ollama").display())).unwrap();
+    let s = Store::for_settings(&Settings::read(&file), &support, &none);
+    assert_eq!(s.own, dir.join("empty"));
+    assert_eq!(s.ollama, Some(dir.join("ollama")));
+    fs::write(&file, r#"{"ollama_models": true}"#).unwrap();
+    let home = |k: &str| (k == "HOME").then(|| "/Users/x".to_string());
+    assert_eq!(Store::for_settings(&Settings::read(&file), &support, &home).ollama, Some(std::path::PathBuf::from("/Users/x/.ollama/models")));
+    // The environment wins for one launch.
+    let env = |k: &str| match k {
+        "EARENDEL_MODELS_DIR" => Some("/tmp/m".to_string()),
+        "OLLAMA_MODELS" => Some("/tmp/o".to_string()),
+        _ => None,
+    };
+    let s = Store::for_settings(&Settings::default(), &support, &env);
+    assert_eq!((s.own, s.ollama), (std::path::PathBuf::from("/tmp/m"), Some(std::path::PathBuf::from("/tmp/o"))));
+}

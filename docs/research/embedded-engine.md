@@ -109,6 +109,12 @@ Adding the embedding model (used only by Open WebUI's document search) fits only
 42.1 GiB. `model-engine.json` sets the KV type: `"kv_cache": "q8_0"` for every chat model, or
 `{"*": "q8_0", "qwen3.6:35b-coding": "f16"}` per model.
 
+Models folder: `EARENDEL_MODELS_DIR`, else `"models_dir"` in `model-engine.json`, else
+`~/Library/Application Support/Earendel/models`. Ollama's `~/.ollama/models` is no longer read
+by default. `"ollama_models": true` (or a path, or `OLLAMA_MODELS`) reuses it read-only. First
+start downloads 55.6 GB (Light 6.55, Heavy 22.62, embedding 2.50, Vision 6.19, Medium 17.74);
+each model needs its size plus 5 GB free when its turn comes, so about 61 GB in all.
+
 Defaults with no `model-engine.json`: KV `q8_0` for the chat models, `--models-max 3`, and
 keep_alive forever (the router still evicts by count and measured memory). Downloads are on
 (`"allow_pull": false` turns them off). With the embedded engine, `earendel-setup prepare-models
