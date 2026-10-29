@@ -68,6 +68,25 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-29 — Checks that run in the project folder hide programs that depend on the working
+  directory.** S4 test, project `progetto-fdbb519e1aa1` (Heavy, Rust window app that saves expenses):
+  the app saved `spese.dat` and its tests `build/test_*.dat`, both relative. The host ran the test
+  binary with the project as working directory, so the paths resolved there; the 34 tests shared one
+  `spese.dat` across the test harness's threads, each test loading what another had just saved
+  (`left: 2, right: 1`), and the failures moved from run to run (6, then 1, then 0) while Arc chased
+  them; the job ended at
+  the turn limit after 18.8 minutes (`reason: turn_limit`). A double-clicked app starts in `/`, where
+  that save fails silently (`let _ = fs::write`): the delivered app would never have kept an expense.
+  Fix (Rust host, 0.3.1): the Rust test binary, `launch_gui` and `observe_app` start in a new empty
+  folder inside the run's private folder (inside the workspace, so the leftover sweep still sees the
+  run's processes); anything left there fails the check (`working_directory_writes`, with the
+  names) or is reported by `observe_app` and refuses finish at most twice; `earendel_macos::data_dir`
+  and `test_dir` give the model the right folders, documented in the support API. Python and Node
+  tests still start in the project: model-written tests often start `main.py` by a relative path, and
+  changing that needs a bench measurement first. Evidence (read only):
+  `~/Library/Application Support/Earendel/Projects/2bd7dfd1a3d1f57f014c5ed6/.earendel-jobs/fdbb519e1aa1…-evidence.json`
+  (history rows 40, 55, 64), its `main.rs`, `RuntimeDiagnostics/events.jsonl` request `a395e060…`.
+
 - **2026-10-29 — Recovery needs explicit unknown effects, and promotion needs provenance.** In the
   Hermes deep probes, a real DB plus SIGKILL between a simulated fsynced tool effect and result commit
   preserves the canonical transcript and exposes UNKNOWN; the canonical admission queue also stops

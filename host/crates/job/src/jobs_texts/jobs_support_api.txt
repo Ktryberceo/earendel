@@ -18,6 +18,10 @@ Key enum Up,Down,Left,Right,W,A,S,D,Space,R,Escape,Enter,Tab,Backspace,Digit(u8)
 earendel_macos::local_time()->LocalTime{year:i32,month,day,hour,minute,second,weekday:u32}
 is the Mac's local time (time zone applied); SystemTime alone is UTC.
 earendel_macos::random_seed()->u64 differs on every call and run: seed random choices with it.
+earendel_macos::data_dir(app_name:&str)->Result<PathBuf,String> is ~/Library/Application
+Support/<app_name>, created: keep saved data there. Opened from the Finder the app starts
+in "/", so relative paths never save. Pass the data path into state; tests pass
+earendel_macos::test_dir(label)->PathBuf, a new empty folder per call, never data_dir.
 earendel_macos::run(title:&str,width:f64,height:f64,state:impl Application+'static)
 ->Result<(),String>. Timer ~60Hz; window resizable; Escape/close ends the loop.
 Screen reading (main display, needs macOS Screen Recording permission):

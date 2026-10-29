@@ -123,6 +123,37 @@ pub fn local_time() -> LocalTime {
                 minute: tm.tm_min as u32, second: tm.tm_sec as u32, weekday: tm.tm_wday as u32 }
 }
 
+/// The folder where this app keeps the person's data between runs:
+/// ~/Library/Application Support/<app_name>, created when missing. Opened from the Finder an app
+/// starts in "/", so a relative path such as "data.txt" can never be saved or found there.
+/// app_name is one folder name (not empty, no '/', not "." or "..").
+pub fn data_dir(app_name: &str) -> Result<std::path::PathBuf, String> {
+    let name = app_name.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\0') || name == "." || name == ".." {
+        return Err(format!("invalid app name {app_name:?}"));
+    }
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).ok_or("HOME is not set")?;
+    let folder = std::path::Path::new(&home).join("Library/Application Support").join(name);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    Ok(folder)
+}
+
+/// A new empty folder under the system temporary folder, different on every call: give each
+/// test its own, so tests running in parallel never read or overwrite each other's files.
+pub fn test_dir(label: &str) -> std::path::PathBuf {
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    let label: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    loop {
+        let folder = std::env::temp_dir().join(format!("earendel-test-{label}-{}-{}-{:x}",
+            std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed), random_seed() & 0xffff_ffff));
+        match std::fs::create_dir_all(folder.parent().unwrap()).and_then(|_| std::fs::create_dir(&folder)) {
+            Ok(()) => return folder,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("cannot create {}: {e}", folder.display()),
+        }
+    }
+}
+
 /// Captures the main display, downscaled to at most max_width x max_height (each 1..=1024).
 /// Costs several milliseconds: call it from tick a few times per second, not every frame.
 /// Without macOS Screen Recording permission it asks once and returns Err.
@@ -634,6 +665,26 @@ mod tests {
     #[test] fn recording_is_inert_without_an_open_frame() {
         record("{}".into());
         assert!(FRAME.with(|frame| frame.borrow().is_none()));
+    }
+    #[test] fn data_dir_is_the_per_user_application_support_folder() {
+        // 2026-10-29 S4: an expenses app saved "spese.dat" relative to its working directory;
+        // opened from the Finder it starts in "/", so nothing was ever saved.
+        let home = test_dir("home");
+        std::env::set_var("HOME", &home);
+        let folder = data_dir("Spese Mensili").unwrap();
+        assert_eq!(folder, home.join("Library/Application Support/Spese Mensili"));
+        assert!(folder.is_absolute() && folder.is_dir());
+        assert_eq!(data_dir("Spese Mensili").unwrap(), folder);
+        for bad in ["", "  ", "a/b", "..", "."] { assert!(data_dir(bad).is_err(), "{bad:?}"); }
+    }
+    #[test] fn test_dirs_are_new_empty_and_distinct() {
+        let (a, b) = (test_dir("save"), test_dir("save"));
+        assert_ne!(a, b);
+        for folder in [&a, &b] {
+            assert!(folder.is_absolute() && folder.starts_with(std::env::temp_dir()));
+            assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+        }
+        assert!(test_dir("a/../b").starts_with(std::env::temp_dir()));
     }
     #[test] fn sample_get_is_bounded() {
         let sample = ScreenSample { width: 2, height: 1, pixels: vec![[1, 2, 3], [4, 5, 6]] };

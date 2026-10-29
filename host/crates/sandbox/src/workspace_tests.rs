@@ -864,3 +864,83 @@ fn test_sh_is_the_same_shell_and_globbing_is_on() {
     assert_eq!(crate::workspace::SHELL_COMMAND, ["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c"]);
     assert_eq!(crate::workspace::SHELL_COMMAND[0], crate::policy::SHELL_INTERPRETER);
 }
+
+/// 2026-10-29 S4: an expenses app and its tests used `spese.dat` and `build/test_*.dat`. The tests
+/// passed from the project folder (racing each other on one shared file) while the delivered app,
+/// opened from the Finder, starts in "/" and never saved. Rust tests now start in an empty folder
+/// of their own outside the project, so a path that depends on the working directory fails here.
+#[test]
+fn rust_tests_start_in_an_empty_folder_outside_the_project() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    if !rustc_available(&workspace) {
+        return;
+    }
+    let root = workspace.root().to_path_buf();
+    workspace.write_file("data.txt", "project data\n").unwrap();
+    let source = format!(
+        "fn main(){{}}\n#[test] fn starts_elsewhere(){{\n\
+         let here = std::env::current_dir().unwrap();\n\
+         assert_ne!(here, std::path::PathBuf::from({root:?}));\n\
+         assert!(!std::path::Path::new(\"main.rs\").exists() && !std::path::Path::new(\"data.txt\").exists());\n\
+         assert_eq!(std::fs::read_dir(\".\").unwrap().count(), 0);\n\
+         let own = std::env::temp_dir().join(\"own.dat\"); std::fs::write(&own, \"x\").unwrap();\n\
+         assert_eq!(std::fs::read_to_string(&own).unwrap(), \"x\");\n}}\n"
+    );
+    workspace.write_file("main.rs", &source).unwrap();
+    let result = workspace.run("rust_test", "", None, 120.0).unwrap();
+    assert!(result.ok, "{result:?}");
+    assert_eq!(result.working_directory_writes, None);
+}
+
+/// Data a run leaves in its working directory is invisible to a run started anywhere else (the
+/// Finder starts an app in "/"): the check fails and names what was written.
+#[test]
+fn rust_tests_that_leave_files_in_the_working_directory_fail_and_name_them() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    if !rustc_available(&workspace) {
+        return;
+    }
+    let root = workspace.root().to_path_buf();
+    workspace
+        .write_file(
+            "main.rs",
+            "fn save(path:&str){ std::fs::write(path, \"12.50|Cibo\\n\").unwrap(); }\nfn main(){ save(\"spese.dat\"); }\n\
+             #[test] fn saves(){ save(\"spese.dat\"); assert!(std::fs::read_to_string(\"spese.dat\").unwrap().contains(\"Cibo\")); }\n",
+        )
+        .unwrap();
+    let result = workspace.run("rust_test", "", None, 120.0).unwrap();
+    assert!(!result.ok, "{result:?}");
+    assert_eq!(result.reason.as_deref(), Some("working_directory_writes"));
+    assert_eq!(result.working_directory_writes, Some(vec!["spese.dat".to_string()]));
+    assert_eq!(result.to_json()["working_directory_writes"], serde_json::json!(["spese.dat"]));
+    assert!(result.stdout.contains("test result: ok"), "{result:?}");
+    assert!(!root.join("spese.dat").exists());
+    assert_eq!(std::fs::read_dir(root.join(".earendel-tmp")).unwrap().count(), 0);
+}
+
+/// The acceptance run of a window app (launch_gui, observe_app) starts outside the project too: a
+/// program that saves to a relative path is reported, and the project folder stays untouched.
+#[test]
+fn window_app_runs_report_data_saved_relative_to_the_working_directory() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    if !rustc_available(&workspace) {
+        return;
+    }
+    let root = workspace.root().to_path_buf();
+    built(&mut workspace, "fn main(){ std::fs::write(\"spese.dat\", \"12.50|Cibo\\n\").unwrap(); std::fs::create_dir_all(\"build\").unwrap(); }\n");
+    let launched = workspace.run("launch_gui", "", None, 120.0).unwrap();
+    assert!(!launched.ok, "{launched:?}");
+    assert_eq!(launched.reason.as_deref(), Some("working_directory_writes"));
+    assert_eq!(launched.working_directory_writes, Some(vec!["build/".to_string(), "spese.dat".to_string()]));
+    let observed = workspace.observe_app(Some(crate::observe::Number::Int(2)), Some(""), None, Some(""), Some("")).unwrap();
+    assert_eq!(observed["working_directory_writes"], serde_json::json!(["build/", "spese.dat"]), "{observed}");
+    assert!(!root.join("spese.dat").exists());
+    built(&mut workspace, "fn main(){ let _ = std::env::temp_dir(); }\n");
+    let clean = workspace.run("launch_gui", "", None, 120.0).unwrap();
+    assert!(clean.ok && clean.working_directory_writes.is_none(), "{clean:?}");
+    let observed = workspace.observe_app(Some(crate::observe::Number::Int(2)), Some(""), None, Some(""), Some("")).unwrap();
+    assert!(observed.get("working_directory_writes").is_none(), "{observed}");
+}
