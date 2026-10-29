@@ -474,18 +474,49 @@ pub fn project_note(body: &Value, current: &str, history: Option<&Value>, routes
             .map(|m| di::text(get(m, "content")))
             .collect();
     }
+    let Some(route) = nearest_route(&priors, routes).filter(|r| get(r, "route") == &json!("develop")) else { return Ok(String::new()) };
+    let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
+    // Naming start_project here made Light deliberate past its output cap on plain questions.
+    Ok(format!("[Il progetto {runtime} di questa chat è già scritto, verificato e consegnato.]"))
+}
+
+/// The route of the latest earlier request this host remembers.
+fn nearest_route(priors: &[String], routes: &Routes) -> Option<Value> {
     let empty = json!({});
-    for prior in priors.iter().rev() {
-        let Some(route) = di::route_of(&empty, Some(prior), routes) else { continue };
-        let route = route.value;
-        if get(&route, "route") != &json!("develop") {
-            return Ok(String::new());
-        }
-        let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
-        // Naming start_project here made Light deliberate past its output cap on plain questions.
-        return Ok(format!("[Il progetto {runtime} di questa chat è già scritto, verificato e consegnato.]"));
+    priors.iter().rev().find_map(|prior| di::route_of(&empty, Some(prior), routes)).map(|r| r.value)
+}
+
+/// A command whose program the chat sandbox refuses (rc1 trial rows 39 and 43: `cat progetto/main.py`
+/// for a correction, `cd /tmp && python3 -c …` to rewrite a delivered program) only ever showed
+/// "Non ho eseguito". In a chat whose project was delivered, a request that is not a question
+/// continues that project; anything else is answered in the chat.
+pub fn rescue_refused_command(action: &mut Map<String, Value>, body: &Value, current: &str, routes: &Routes) {
+    if action.get("route") != Some(&json!("command")) {
+        return;
     }
-    Ok(String::new())
+    let command = action.get("command").and_then(Value::as_str).unwrap_or("");
+    let allowed = match pycompat::shlex::split(command, false) {
+        Ok(argv) => argv.first().is_some_and(|p| earendel_sandbox::workspace::COMMAND_TOOLS.iter().any(|(n, _)| n == p)),
+        Err(_) => false,
+    };
+    if allowed {
+        return;
+    }
+    let prior = nearest_route(&di::branch_users(body, current), routes).filter(|r| get(r, "route") == &json!("develop"));
+    let question = text::strip(current).ends_with('?');
+    action.remove("command");
+    match prior {
+        Some(prior) if truthy(get(body, DELIVERED_KEY)) && !question => {
+            action.insert("route".into(), json!("develop"));
+            for key in ["runtime", "graphical", "desktop"] {
+                action.insert(key.into(), get(&prior, key).clone());
+            }
+        }
+        _ => {
+            action.insert("route".into(), json!("chat"));
+        }
+    }
+    action.insert("rescued".into(), json!("command_not_allowed"));
 }
 
 /// Which model takes the first action for each chat model. Heavy (a coding model) started
@@ -540,7 +571,7 @@ pub fn route_request(
     let mut reason = String::new();
     let messages = conversation(body, history, routes)?;
     let decided = match decide {
-        Some(decide) => decide(messages, project_mode),
+        Some(decide) => decide(messages.clone(), project_mode),
         None => first_action(&messages, &json!(model), project_mode, agent_timeout_s(), stream),
     };
     capture_routing(&messages, &decided);
@@ -560,6 +591,7 @@ pub fn route_request(
         map.insert("route".into(), json!("develop"));
     }
     let Value::Object(mut route) = action.clone() else { return Err(not_mapping(&action)) };
+    rescue_refused_command(&mut route, body, &current, routes);
     route.insert("source".into(), json!(source));
     route.insert("model".into(), json!(model));
     route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
@@ -650,6 +682,16 @@ pub fn save_routes(routes: &Routes, routes_file: Option<&Path>) -> Result<(), Ra
         std::fs::rename(&temporary, file)
     })(); // memory still holds the route for this run
     Ok(())
+}
+
+/// The message names exactly one Arc project id and that project exists (`exists`): the person
+/// chose the project, as with the Progetto switch (rc1 trial, row 38).
+pub fn names_existing_project(current: &str, exists: &dyn Fn(&str) -> bool) -> bool {
+    let named = di::named_project_ids(current);
+    match named.as_slice() {
+        [first, rest @ ..] => rest.iter().all(|n| n == first) && exists(first),
+        [] => false,
+    }
 }
 
 pub fn project_mode_requested(headers: &Value) -> Result<bool, Raise> {

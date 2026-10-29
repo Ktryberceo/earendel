@@ -102,6 +102,11 @@ fn project_id() -> &'static Re {
     pyre!(r"(?<![\w-])progetto-[0-9a-f]{12}(?![\w-])")
 }
 
+/// The Arc project ids a message names, in order.
+pub fn named_project_ids(text: &str) -> Vec<String> {
+    project_id().findall(text).iter().map(|n| n.one().to_string()).collect()
+}
+
 fn slug() -> &'static Re {
     pyre!(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 }

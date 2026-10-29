@@ -719,7 +719,9 @@ impl<'e> Rt<'e> {
         if !py::truthy(&chat_id) {
             let mut messages = Map::new();
             messages.insert(user_key.clone(), user.clone());
-            let chat = json!({"title": "Progetto locale", "models": [py::ditem(body, "model")?], "messages": [],
+            let request = py::dget(&user, "content")?;
+            let title = crate::chat_commands::titled(request.as_str().unwrap_or(""), "Progetto locale");
+            let chat = json!({"title": title, "models": [py::ditem(body, "model")?], "messages": [],
                               "history": {"currentId": user_key, "messages": messages}, "tags": []});
             let request = py::dumps(&json!({"chat": chat}), &Dumps::default())?.into_bytes();
             let (status, raw) = self.exchange(lp, "POST", "/api/v1/chats/new", &json_headers, Some(request), None)?;

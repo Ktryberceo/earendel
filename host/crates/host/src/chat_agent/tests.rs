@@ -217,3 +217,43 @@ fn chat_agent_http_transport_against_a_fake_ollama() {
     let mut http = OllamaHttp::new(&format!("http://127.0.0.1:{port}"));
     assert_eq!(first_action(&messages, &json!("x"), false, 10.0, &mut http), Err(AgentError::Unavailable("unreachable".into())));
 }
+
+/// rc1 trial 2026-10-29 (row 38): a new chat opening with the id "Copia nome per la chat" gives was
+/// answered in the chat 12 times out of 12, whatever note the router got. Naming one existing Arc
+/// project selects it like the Progetto switch.
+#[test]
+fn chat_agent_naming_an_existing_project_selects_it() {
+    let exists = |id: &str| id == "progetto-f6d9b68301d9";
+    assert!(names_existing_project("progetto-f6d9b68301d9: prima di rinominare chiedimi conferma", &exists));
+    assert!(names_existing_project("nel progetto-f6d9b68301d9 e nel progetto-f6d9b68301d9 aggiungi un log", &exists));
+    assert!(!names_existing_project("progetto-aaaaaaaaaaaa: aggiungi un log", &exists), "unknown id");
+    assert!(!names_existing_project("progetto-f6d9b68301d9 e progetto-aaaaaaaaaaaa: uniscili", &exists), "two projects");
+    assert!(!names_existing_project("fammi un progetto nuovo", &exists));
+}
+
+/// rc1 trial 2026-10-29 rows 39 and 43: refused commands in a project chat.
+#[test]
+fn chat_agent_a_refused_command_continues_the_project_or_answers() {
+    let first = "Fammi un programma che legge un file di voti e stampa la media.";
+    let mut routes = Routes::new();
+    routes.remember(first, json!({"route": "develop", "runtime": "python", "graphical": false, "desktop": false, "source": "model"}));
+    let body_for = |current: &str| json!({"messages": [{"role": "user", "content": first}, {"role": "assistant", "content": "Progetto verificato."},
+                                                       {"role": "user", "content": current}],
+                                          DELIVERED_KEY: {"root": "/x/progetto-a", "files": ["main.py"]}});
+    let command = |c: &str| -> Map<String, Value> { json!({"route": "command", "command": c}).as_object().unwrap().clone() };
+    let change = "Se il file è vuoto non deve dare errore, deve scrivere che non ci sono voti.";
+    let mut action = command("cat progetto/main.py");
+    rescue_refused_command(&mut action, &body_for(change), change, &routes);
+    assert_eq!((action["route"].clone(), action["runtime"].clone()), (json!("develop"), json!("python")), "{action:?}");
+    assert!(!action.contains_key("command"));
+    let question = "Se lo lancio su un file con 4, 7, 8 e 9, cosa mi stampa?";
+    let mut action = command("cd /tmp && python3 -c 'print(7)'");
+    rescue_refused_command(&mut action, &body_for(question), question, &routes);
+    assert_eq!(action["route"], json!("chat"), "{action:?}");
+    let mut fine = command("python3 progetto/main.py in/voti.txt");
+    rescue_refused_command(&mut fine, &body_for(question), question, &routes);
+    assert_eq!(fine["route"], json!("command"), "allowed commands stay");
+    let mut plain = command("ls in/");
+    rescue_refused_command(&mut plain, &json!({"messages": [{"role": "user", "content": "che file ho?"}]}), "che file ho?", &Routes::new());
+    assert_eq!(plain["route"], json!("chat"), "no project: answered in the chat");
+}

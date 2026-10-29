@@ -149,9 +149,6 @@ pub async fn saved_branch(host: &Host, body: &Value, headers: &Headers) -> Res<O
     Ok(Some(Value::Array(branch.into_iter().rev().collect())))
 }
 
-/// The program delivered on this chat's saved branch, by the nearest host receipt:
-/// `{"root": project folder, "files": its sources}`, or None. A question about "the script you
-/// fixed" must run that version, not the original attachment (S4 row 20, 2026-10-29).
 /// The first lines of this turn's text attachments, `{file id: lines}`, so the chat agent writes
 /// a command for the file's real separator and columns (rc1, 2026-10-29). Unreadable files are left
 /// out; the turn goes on without them.
@@ -178,6 +175,27 @@ pub async fn attachment_previews(host: &Host, body: &Value, headers: &Headers) -
     Ok((!found.is_empty()).then(|| Value::Object(found)))
 }
 
+/// The message names one existing project of this user by its id (rc1 trial row 38): the turn
+/// goes to that project as with the Progetto switch.
+pub async fn names_owned_project(host: &Host, body: &Value, headers: &Headers) -> Res<bool> {
+    let current = di::current(body);
+    if di::named_project_ids(&current).is_empty() {
+        return Ok(false);
+    }
+    let who = match host.exchange("GET", "/api/v1/auths/", headers, None, 3.0).await {
+        Ok(ex) if ex.status == 200 => loads_bytes(&ex.payload)?,
+        Ok(_) => return Ok(false),
+        Err(e) if e.is_any(&["OSError", "ValueError", "TimeoutError"]) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let Some(user) = get(&who, "id").as_str().filter(|u| !u.is_empty()) else { return Ok(false) };
+    let owner = super::services::projects_dir().join(&pycompat::text::sha256_hex(user.as_bytes())[..24]);
+    Ok(crate::chat_agent::names_existing_project(&current, &|id| owner.join(id).is_dir()))
+}
+
+/// The program delivered on this chat's saved branch, by the nearest host receipt:
+/// `{"root": project folder, "files": its sources}`, or None. A question about "the script you
+/// fixed" must run that version, not the original attachment (S4 row 20, 2026-10-29).
 pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> Res<Option<Value>> {
     let direct = get(body, "user_message");
     let chat_id = get(body, "chat_id");
@@ -281,7 +299,8 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             if let Some(previews) = attachment_previews(host, &body, headers).await? {
                 body[crate::chat_agent::PREVIEW_KEY] = previews;
             }
-            let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?;
+            let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?
+                || names_owned_project(host, &body, headers).await?;
             let moved = std::mem::take(&mut body);
             let host2 = host.clone();
             let (back, route) = tokio::task::spawn_blocking(move || {
