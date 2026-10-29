@@ -1,0 +1,444 @@
+// Host-owned browser for check_web: opens one local page in the system WebKit, off screen, with
+// every request outside the page's own origin blocked, runs scripted steps the way a person
+// would (click a control by its accessible name, type into a field, press a key) and reports
+// what the page showed, its console errors and a screenshot.
+//
+//   web_check request.json > result.json      (or the request on standard input)
+//
+// request: {"url": "http://127.0.0.1:PORT/", "steps": [{"action": "click|type|press",
+//           "target": "accessible name", "text": "..."}], "screenshot": "/path.png",
+//           "width": 1024, "height": 768, "timeout": 20}
+// The window is never ordered on screen and the app never activates: no Dock icon, no focus.
+import AppKit
+import Network
+import WebKit
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
+    exit(2)
+}
+
+let MAX_TEXT = 8000
+let MAX_CONSOLE = 20
+
+// The page's console, its uncaught errors and failed resource loads, posted to the host. Installed
+// before any page script runs; the hooks live in the page world so they see what the page logs.
+let consoleHook = """
+(() => {
+  const post = (kind, text) => { try { window.webkit.messageHandlers.earendel.postMessage({kind, text: String(text).slice(0, 500)}); } catch (_) {} };
+  const show = (v) => { try { return typeof v === 'string' ? v : (v instanceof Error ? (v.name + ': ' + v.message) : JSON.stringify(v)); } catch (_) { return String(v); } };
+  const original = console.error.bind(console);
+  console.error = (...args) => { post('console', args.map(show).join(' ')); original(...args); };
+  window.addEventListener('error', (e) => {
+    if (e.target && e.target !== window && (e.target.src || e.target.href)) { post('resource', 'failed to load ' + (e.target.src || e.target.href)); return; }
+    post('exception', (e.message || 'error') + (e.lineno ? ' (line ' + e.lineno + ')' : ''));
+  }, true);
+  window.addEventListener('unhandledrejection', (e) => post('rejection', show(e.reason)));
+  // A link or form to another origin never starts: WebKit opens the connection of a navigation
+  // before its policy can cancel it (measured), so it is stopped here, in the page.
+  const outside = (url) => { try { return new URL(url, location.href).origin !== location.origin; } catch (_) { return true; } };
+  window.addEventListener('click', (e) => {
+    const link = e.target && e.target.closest && e.target.closest('a[href],area[href]');
+    if (link && outside(link.href)) { e.preventDefault(); post('blocked', link.href); }
+  }, true);
+  window.addEventListener('submit', (e) => {
+    const action = (e.submitter && e.submitter.formAction) || e.target.action;
+    if (action && outside(action)) { e.preventDefault(); post('blocked', action); }
+  }, true);
+})();
+"""
+
+// One step, run in the host's own content world (the page cannot replace these functions).
+let stepScript = """
+const norm = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+const low = (t) => norm(t).toLocaleLowerCase();
+const visible = (el) => {
+  if (!el.isConnected || el.closest('[hidden],[aria-hidden="true"]')) return false;
+  const style = getComputedStyle(el);
+  return style.visibility !== 'hidden' && style.display !== 'none' && el.getClientRects().length > 0;
+};
+const textOf = (el) => norm(el.innerText || el.textContent);
+const nameOf = (el) => {
+  const by = el.getAttribute('aria-labelledby');
+  if (by) { const t = by.split(/\\s+/).map(id => document.getElementById(id)).filter(Boolean).map(textOf).join(' '); if (t) return t; }
+  if (el.getAttribute('aria-label')) return norm(el.getAttribute('aria-label'));
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (['button', 'submit', 'reset'].includes(type)) return norm(el.value || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : ''));
+    if (type === 'image') return norm(el.alt);
+    if (el.labels && el.labels.length) return norm(Array.from(el.labels).map(textOf).join(' '));
+    return norm(el.getAttribute('placeholder') || el.title);
+  }
+  if (tag === 'img') return norm(el.alt);
+  return textOf(el) || norm(el.title);
+};
+const CLICKABLE = 'button,a[href],summary,label,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=switch],[role=option],input[type=button],input[type=submit],input[type=reset],input[type=checkbox],input[type=radio],input[type=image]';
+const FIELDS = 'input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=image]),textarea,select,[contenteditable=""],[contenteditable=true],[role=textbox],[role=searchbox],[role=combobox]';
+const roleOf = (el) => el.getAttribute('role') || ({a: 'link', button: 'button', summary: 'button', select: 'combobox', textarea: 'textbox', label: 'label'})[el.tagName.toLowerCase()]
+  || (el.tagName.toLowerCase() === 'input' ? ({button: 'button', submit: 'button', reset: 'button', checkbox: 'checkbox', radio: 'radio', image: 'button'})[(el.type || '').toLowerCase()] || 'textbox' : 'textbox');
+const controls = () => Array.from(document.querySelectorAll(CLICKABLE + ',' + FIELDS)).filter(visible)
+  .map(el => ({role: roleOf(el), name: nameOf(el).slice(0, 80)})).filter(c => c.role !== 'label').slice(0, 40);
+const find = (selector, target) => {
+  const all = Array.from(document.querySelectorAll(selector)).filter(visible);
+  const want = low(target);
+  const exact = all.filter(el => low(nameOf(el)) === want);
+  if (exact.length) return {el: exact[0]};
+  const part = all.filter(el => want && low(nameOf(el)).includes(want));
+  if (part.length === 1) return {el: part[0]};
+  if (part.length > 1) return {error: 'ambiguous', detail: part.slice(0, 6).map(nameOf).join(' | ')};
+  return {error: 'not_found', detail: all.slice(0, 12).map(nameOf).filter(Boolean).join(' | ')};
+};
+const settle = () => new Promise(done => {
+  let last = Date.now();
+  const watcher = new MutationObserver(() => { last = Date.now(); });
+  watcher.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+  const started = Date.now();
+  const tick = () => {
+    if (Date.now() - last >= 150 || Date.now() - started >= 2000) { watcher.disconnect(); done(); } else setTimeout(tick, 50);
+  };
+  setTimeout(tick, 100);
+});
+const mouse = (el, type) => {
+  const r = el.getBoundingClientRect();
+  el.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, view: window, button: 0,
+    clientX: r.left + r.width / 2, clientY: r.top + r.height / 2}));
+};
+const key = (el, name) => {
+  for (const type of ['keydown', 'keypress', 'keyup']) {
+    if (type === 'keypress' && name.length !== 1 && name !== 'Enter') continue;
+    el.dispatchEvent(new KeyboardEvent(type, {key: name, code: name.length === 1 ? 'Key' + name.toUpperCase() : name, bubbles: true, cancelable: true}));
+  }
+};
+const run = async (step) => {
+  const action = step.action, target = step.target || '', text = step.text || '';
+  if (action === 'click') {
+    const found = find(CLICKABLE, target);
+    if (!found.el) return {ok: false, error: found.error, detail: found.detail};
+    const el = found.el;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return {ok: false, error: 'disabled', detail: nameOf(el)};
+    el.scrollIntoView({block: 'center', inline: 'center'});
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (top && top !== el && !el.contains(top) && !(top.control === el) && !(el.control === top)) {
+      return {ok: false, error: 'covered', detail: (top.tagName || '').toLowerCase() + ' ' + nameOf(top).slice(0, 60)};
+    }
+    mouse(el, 'pointerdown'); mouse(el, 'mousedown');
+    if (el.focus) el.focus();
+    mouse(el, 'pointerup'); mouse(el, 'mouseup');
+    el.click();
+    await settle();
+    return {ok: true, role: roleOf(el)};
+  }
+  if (action === 'type') {
+    const found = find(FIELDS, target);
+    if (!found.el) return {ok: false, error: found.error, detail: found.detail};
+    const el = found.el;
+    if (el.disabled || el.readOnly) return {ok: false, error: 'disabled', detail: nameOf(el)};
+    el.scrollIntoView({block: 'center'});
+    el.focus();
+    if (el.tagName.toLowerCase() === 'select') {
+      const option = Array.from(el.options).find(o => low(o.text) === low(text) || low(o.value) === low(text));
+      if (!option) return {ok: false, error: 'no_option', detail: Array.from(el.options).map(o => norm(o.text)).join(' | ')};
+      el.value = option.value;
+      el.dispatchEvent(new Event('input', {bubbles: true}));
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+    } else if (el.isContentEditable) {
+      el.textContent = '';
+      for (const ch of text) { key(el, ch); el.textContent += ch; el.dispatchEvent(new InputEvent('input', {bubbles: true, data: ch, inputType: 'insertText'})); }
+    } else {
+      const proto = el.tagName.toLowerCase() === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const set = Object.getOwnPropertyDescriptor(proto, 'value').set;
+      set.call(el, '');
+      for (const ch of text) {
+        key(el, ch);
+        set.call(el, el.value + ch);
+        el.dispatchEvent(new InputEvent('input', {bubbles: true, data: ch, inputType: 'insertText'}));
+      }
+      el.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+    await settle();
+    return {ok: true, role: roleOf(el)};
+  }
+  if (action === 'press') {
+    const name = text || 'Enter';
+    if (!['Enter', 'Tab', 'Escape', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(name)) return {ok: false, error: 'bad_key', detail: name};
+    let el = document.activeElement || document.body;
+    if (target) {
+      const found = find(FIELDS + ',' + CLICKABLE, target);
+      if (!found.el) return {ok: false, error: found.error, detail: found.detail};
+      el = found.el; el.focus();
+    }
+    key(el, name === 'Space' ? ' ' : name);
+    // A real Enter in a form field submits the form; a synthetic key event does not.
+    if (name === 'Enter' && el.form && el.tagName.toLowerCase() === 'input') el.form.requestSubmit();
+    await settle();
+    return {ok: true};
+  }
+  return {ok: false, error: 'bad_action', detail: String(action)};
+};
+"""
+
+/// The proxy's address: accepts every connection, records the first request line, sends nothing.
+final class Sink {
+    let port: UInt16
+    private let socket: Int32
+    private let lock = NSLock()
+    private var seen: [String] = []
+    var targets: [String] { lock.lock(); defer { lock.unlock() }; return seen }
+
+    init() {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = 0
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0 }
+        }
+        guard fd >= 0, bound, listen(fd, 16) == 0 else { fail("proxy sink: cannot listen") }
+        socket = fd
+        port = UInt16(bigEndian: address.sin_port)
+        Thread.detachNewThread { [self] in
+            while true {
+                let client = accept(socket, nil, nil)
+                if client < 0 { return }
+                var wait = timeval(tv_sec: 1, tv_usec: 0)
+                setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+                var buffer = [UInt8](repeating: 0, count: 512)
+                let count = read(client, &buffer, buffer.count)
+                close(client)
+                let line = count > 0 ? String(decoding: buffer[0..<count], as: UTF8.self).components(separatedBy: "\r\n")[0] : "connection"
+                lock.lock(); if seen.count < MAX_CONSOLE { seen.append(String(line.prefix(200))) }; lock.unlock()
+            }
+        }
+    }
+}
+
+let sink = Sink()
+
+final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate {
+    let request: [String: Any]
+    let origin: String
+    let webView: WKWebView
+    let window: NSWindow
+    var console: [[String: String]] = []
+    var blocked: [String] = []
+    var status: Int? = nil
+    var loading = 0
+    var loadError: String? = nil
+    var loaded = false
+
+    init(request: [String: Any], origin: String, rules: WKContentRuleList) {
+        self.request = request
+        self.origin = origin
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        // Second wall: every connection WebKit opens goes to the sink below, except the page's own
+        // address. A navigation the policy cancels can still open its connection first (measured).
+        var proxy = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: sink.port)!), tlsOptions: nil)
+        proxy.allowFailover = false
+        proxy.excludedDomains = ["127.0.0.1"]
+        config.websiteDataStore.proxyConfigurations = [proxy]
+        config.userContentController.add(rules)
+        config.userContentController.addUserScript(WKUserScript(source: consoleHook, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // Off screen the page counts as hidden: without this its timers run once a second at most.
+        config.preferences.inactiveSchedulingPolicy = .none
+        let width = (request["width"] as? Int) ?? 1024, height = (request["height"] as? Int) ?? 768
+        let frame = NSRect(x: 0, y: 0, width: width, height: height)
+        webView = WKWebView(frame: frame, configuration: config)
+        window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = webView
+        super.init()
+        config.userContentController.add(self, name: "earendel")
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+    }
+
+    func allowed(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        let text = url.absoluteString
+        return text == "about:blank" || text.hasPrefix(origin + "/") || text == origin
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        if (body["kind"] as? String) == "blocked" {
+            if blocked.count < MAX_CONSOLE { blocked.append((body["text"] as? String) ?? "?") }
+            return
+        }
+        guard console.count < MAX_CONSOLE else { return }
+        console.append(["kind": (body["kind"] as? String) ?? "console", "text": (body["text"] as? String) ?? ""])
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if allowed(action.request.url) { decisionHandler(.allow); return }
+        if blocked.count < MAX_CONSOLE { blocked.append(action.request.url?.absoluteString ?? "?") }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse { status = http.statusCode }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if blocked.count < MAX_CONSOLE { blocked.append("window: " + (action.request.url?.absoluteString ?? "?")) }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { loading += 1 }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loading = max(0, loading - 1); loaded = true }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        loading = max(0, loading - 1); loadError = error.localizedDescription
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loading = max(0, loading - 1); loadError = error.localizedDescription
+    }
+
+    // Alerts and confirms answer at once (a person would press OK); their text is reported.
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        if console.count < MAX_CONSOLE { console.append(["kind": "alert", "text": String(message.prefix(500))]) }
+        completionHandler()
+    }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        if console.count < MAX_CONSOLE { console.append(["kind": "alert", "text": String(message.prefix(500))]) }
+        completionHandler(true)
+    }
+}
+
+/// Spin the main run loop until `done()` or the deadline.
+func wait(until deadline: Date, _ done: () -> Bool) -> Bool {
+    while !done() {
+        if Date() >= deadline { return false }
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+    }
+    return true
+}
+
+func call(_ check: Check, _ body: String, _ arguments: [String: Any], until deadline: Date) -> Result<Any, Error>? {
+    var answer: Result<Any, Error>? = nil
+    check.webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .defaultClient) { answer = $0 }
+    _ = wait(until: deadline) { answer != nil }
+    return answer
+}
+
+func emit(_ value: [String: Any]) -> Never {
+    let data = (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])) ?? Data("{}".utf8)
+    FileHandle.standardOutput.write(data)
+    FileHandle.standardOutput.write(Data("\n".utf8))
+    exit(0)
+}
+
+let input: Data
+if CommandLine.arguments.count == 2 {
+    guard let data = FileManager.default.contents(atPath: CommandLine.arguments[1]) else { fail("cannot read \(CommandLine.arguments[1])") }
+    input = data
+} else {
+    input = FileHandle.standardInput.readDataToEndOfFile()
+}
+guard let request = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
+      let address = request["url"] as? String, let url = URL(string: address),
+      url.scheme == "http", url.host == "127.0.0.1", let port = url.port else { fail("request needs url http://127.0.0.1:PORT/...") }
+let origin = "http://127.0.0.1:\(port)"
+let steps = (request["steps"] as? [[String: Any]]) ?? []
+let timeout = min(max((request["timeout"] as? Double) ?? 20, 2), 120)
+let started = Date()
+let deadline = started.addingTimeInterval(timeout)
+
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+
+// Every load is blocked except the page's own origin (and inline data/blob URLs): no network.
+let escaped = NSRegularExpression.escapedPattern(for: origin + "/")
+let rulesJSON = """
+[{"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+ {"trigger": {"url-filter": "^\(escaped.replacingOccurrences(of: "\\", with: "\\\\"))"}, "action": {"type": "ignore-previous-rules"}},
+ {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
+ {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}},
+ {"trigger": {"url-filter": "^about:"}, "action": {"type": "ignore-previous-rules"}}]
+"""
+let ruleStoreDir = FileManager.default.temporaryDirectory.appendingPathComponent("earendel-web-check-\(getpid())")
+try? FileManager.default.createDirectory(at: ruleStoreDir, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: ruleStoreDir) }
+guard let store = WKContentRuleListStore(url: ruleStoreDir) else { fail("no content rule store") }
+var compiled: WKContentRuleList? = nil
+var compileError: Error? = nil
+var compiling = true
+store.compileContentRuleList(forIdentifier: "earendel-local-only", encodedContentRuleList: rulesJSON) { list, error in
+    compiled = list; compileError = error; compiling = false
+}
+_ = wait(until: Date().addingTimeInterval(20)) { !compiling }
+guard let rules = compiled else { fail("content rules: \(compileError.map { "\($0)" } ?? "timeout")") }
+
+let check = Check(request: request, origin: origin, rules: rules)
+var result: [String: Any] = ["url": address, "ok": false]
+func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
+    result["steps"] = stepRows
+    result["reason"] = reason ?? NSNull()
+    result["ok"] = reason == nil
+    result["status"] = check.status ?? NSNull()
+    result["console"] = check.console
+    result["blocked"] = check.blocked + sink.targets.map { "proxy: " + $0 }
+    let read = """
+    \(stepScript)
+    return {title: document.title, text: (document.body ? document.body.innerText : '').slice(0, \(MAX_TEXT)), controls: controls()};
+    """
+    if case .success(let value)? = call(check, read, [:], until: Date().addingTimeInterval(5)), let page = value as? [String: Any] {
+        result["title"] = page["title"] ?? ""
+        result["text"] = page["text"] ?? ""
+        result["controls"] = page["controls"] ?? []
+    }
+    if let path = request["screenshot"] as? String, !path.isEmpty {
+        var shot: NSImage? = nil
+        var shooting = true
+        check.webView.takeSnapshot(with: nil) { image, _ in shot = image; shooting = false }
+        _ = wait(until: Date().addingTimeInterval(5)) { !shooting }
+        // One pixel per point: a Retina capture of a busy page can pass the host's 1 MiB limit.
+        let size = check.webView.bounds.size
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
+                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        if let shot, let bitmap, let context = NSGraphicsContext(bitmapImageRep: bitmap) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            shot.draw(in: NSRect(origin: .zero, size: size))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        if shot != nil, let png = bitmap?.representation(using: .png, properties: [:]), (try? png.write(to: URL(fileURLWithPath: path))) != nil {
+            result["screenshot"] = true
+        } else {
+            result["screenshot"] = false
+        }
+    }
+    result["elapsed_ms"] = Int(Date().timeIntervalSince(started) * 1000)
+    emit(result)
+}
+
+check.webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout))
+if !wait(until: deadline, { (check.loaded && check.loading == 0) || check.loadError != nil }) { finish("timeout", []) }
+if !check.loaded { result["error"] = check.loadError ?? ""; finish("load_failed", []) }
+if let code = check.status, code >= 400 { finish("http_\(code)", []) }
+// Let scripts that run after load (timers, fetches of local data) settle.
+_ = wait(until: min(deadline, Date().addingTimeInterval(0.4))) { false }
+
+var rows: [[String: Any]] = []
+for (index, step) in steps.prefix(20).enumerated() {
+    var row: [String: Any] = ["step": index + 1, "action": step["action"] ?? "", "target": step["target"] ?? "", "text": step["text"] ?? ""]
+    let body = stepScript + "\nreturn await run(step);"
+    guard let answer = call(check, body, ["step": step], until: deadline) else { rows.append(row.merging(["ok": false, "error": "timeout"]) { $1 }); finish("timeout", rows) }
+    switch answer {
+    case .success(let value):
+        let outcome = (value as? [String: Any]) ?? ["ok": false, "error": "no_answer"]
+        row.merge(outcome) { $1 }
+    case .failure:
+        // The page navigated away while the step ran (a link, a form submission): wait for it.
+        row["ok"] = true
+        row["navigated"] = true
+    }
+    _ = wait(until: deadline) { check.loading == 0 }
+    rows.append(row)
+    if (row["ok"] as? Bool) != true { finish("step_failed", rows) }
+}
+finish(nil, rows)

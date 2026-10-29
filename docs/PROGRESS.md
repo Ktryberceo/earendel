@@ -72,6 +72,14 @@ cambiato, risultato misurato, prossimo passo.
 - I controlli obbligatori del lavoro sono build e test della ricetta, eseguiti offline nella sandbox su una copia in `build/recipe-src`.
 - Test: 19 di rilevazione su fixture per ecosistema, esecuzioni reali in sandbox (cargo, go, python), job e sessioni; nessuna corsa di modelli.
 - Prossimo: con la GPU libera, due progetti open source reali importati nell'app, una piccola modifica chiesta ad Arc in ciascuno.
+## 2026-10-29 — M1.29: verifica delle pagine web con il browser dell'host (Claude, sessione laterale)
+
+- Motore: WebKit di sistema tramite un piccolo helper Swift (`web_check.swift`), nessun Chromium da scaricare; finestra mai mostrata, dati non persistenti.
+- L'host serve i sorgenti del progetto su una porta privata di 127.0.0.1; ogni altra origine è bloccata (regole di contenuto, link e moduli fermati nella pagina, navigazioni e popup rifiutati).
+- Passi: clic per nome accessibile, scrittura in un campo per etichetta, tasto; risultato: testo, controlli, errori di console, file mancanti, screenshot.
+- Arc ha `check_web` solo nei progetti web; il verificatore di accettazione ha il tipo `web` (errore in pagina = programma fallito).
+- Test: 7 sandbox (pulsante funzionante e rotto, trappola di rete: 0 connessioni), 5 checker, 1 tool loop. Nessun modello eseguito.
+- Prossimo: una richiesta reale di pagina web, verificata da capo a fondo, quando GPU e schermo sono liberi.
 
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 

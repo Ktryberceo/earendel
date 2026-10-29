@@ -164,6 +164,17 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `rustc` (`exec_roots_never_open_the_home_folder_or_cargo_home`). Compare resolved paths only:
   `check.sh` links `~/.cargo` into its fresh HOME and `/var` is itself a link, so a string test on
   HOME let the real `~/.cargo` through; that test caught it.
+- **2026-10-29 — WebKit opens a link's connection before its navigation policy can cancel it.** Host
+  browser (`web_check.swift`): with a content rule list blocking everything outside the page's origin
+  and `decidePolicyFor` cancelling, a click on `<a href="http://127.0.0.1:OTHER/">` (or `localhost`)
+  still reached a trap listener on that port (an empty TCP connection, no request line). `location.href`,
+  `form.submit()`, meta refresh, `fetch`, `WebSocket`, images, iframes and `window.open` did not.
+  A `ProxyConfiguration` sink did not catch it either (loopback bypasses the proxy). Fix: the page's
+  own capture-phase `click`/`submit` listeners stop links and forms to another origin before WebKit
+  starts them; the Rust test `nothing_leaves_the_page_origin` asserts zero connections on a trap for
+  all those paths. Two more traps: content-rule `url-filter` rejects disjunctions (`^(data|blob):` fails
+  to compile: one rule per scheme), and an off-screen WKWebView is a hidden page whose timers fire at
+  most once a second (a 6-step check took 12 s) until `inactiveSchedulingPolicy = .none`.
 
 - **2026-10-29 — Checks that run in the project folder hide programs that depend on the working
   directory.** S4 test, project `progetto-fdbb519e1aa1` (Heavy, Rust window app that saves expenses):

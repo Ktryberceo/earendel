@@ -42,6 +42,12 @@ Arc writes code, runs its checks ──► finish ──► host checks ──�
    - `file`: same run, then the named file under `build/` is read and parsed as text.
    - `image`: the written image goes to the vision model (`qwen3-vl:8b`), which answers whether it
      shows what `sees` says, with a description.
+   - `web` (Rust host only, 2026-10-29): `check_web` with the check's `steps` (click a control by its
+     accessible name, type into a labelled field, press a key); observed = the text the page shows
+     afterwards. A console error, a missing file, a step that cannot be done or a page that does not
+     load is `program_failed` with what happened (sanity, before any comparison). No perturbations.
+     The Python host has no browser: its contract schema has no `web` kind, and
+     `extract_job_texts.py --check` reports the two checker texts as different on purpose.
    - `window`: `observe_app` with the check's keys; observed = every text the window's last frame drew
      (the SDK probe records them, which is more exact than reading a screenshot).
    - `none`: nothing to run; the delivery is always reserved.

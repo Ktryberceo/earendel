@@ -6,14 +6,17 @@ user would, and compares what it shows with your checks.
 
 <task>
 - kind: cli (prints in the terminal), file (writes a text or data file), image (writes an image),
-  window (a Mac window app), none (nothing the user can run).
+  window (a Mac window app), web (a page the user opens in a browser), none (nothing the user can
+  run).
 - command: how the user runs it: ["{program}"] for a compiled program, or the interpreter and the
-  script file (for example ["python3", "main.py"]).
+  script file (for example ["python3", "main.py"]); [] for window and web.
 - output: for file and image, the file name it writes; otherwise "".
 - checks: 2 to 4, each "given this input, the user sees this". given: the arguments, the standard
   input, small text files the check creates (name and content, named in the arguments), and for a
-  window the keys as KEY@SECONDS separated by commas. Give the checks inputs whose correct results
-  differ, so a program that ignores its input cannot pass them all. When the user attached a file,
+  window the keys as KEY@SECONDS separated by commas. For web, steps: what the user does on the
+  page, in order: click (target: the visible name of a button or link), type (target: the field's
+  label, text: what is typed), press (text: Enter); otherwise []. Give the checks inputs whose
+  correct results differ, so a program that ignores its input cannot pass them all. When the user attached a file,
   one check uses its name as given.
 - sees: one sentence, in the request's language, of what the user sees.
 - shows: short exact texts (a number, a word, a line) the output must contain, only when they follow

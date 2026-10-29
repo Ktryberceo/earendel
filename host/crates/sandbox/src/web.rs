@@ -1,0 +1,295 @@
+//! `check_web`: open the project's web page in the system WebKit as a person would, off screen and
+//! offline, and report what it showed.
+//!
+//! The host owns both ends. It serves a snapshot of the project's admitted sources on a private
+//! 127.0.0.1 port (never the project's own server, never a file outside the listing), and runs
+//! `developer-support/web_check.swift`, compiled once like the screen fixture, which loads the
+//! page with every request outside that origin blocked, runs the scripted steps (click a control
+//! by its accessible name, type into a field, press a key), and returns the page text, the
+//! controls, the console errors and a screenshot. Network denial is measured in `web_tests`:
+//! links, forms, scripts, sockets and frames toward another port never reach it.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use serde_json::{json, Map, Value};
+use socket2::{Domain, Socket, Type};
+
+use crate::exec::{uuid4_hex, Event};
+use crate::host::{self, HostError};
+use crate::workspace::{Error, Result, Workspace};
+use crate::{WorkspaceError, MAX_FILE_BYTES};
+
+/// Where the screenshot of the last check is written (build/ is the host's output area).
+pub const WEB_CHECK_DIR: &str = "build/web-check";
+pub const MAX_STEPS: usize = 10;
+pub const ACTIONS: [&str; 3] = ["click", "type", "press"];
+pub const MAX_TARGET_CHARS: usize = 120;
+pub const MAX_STEP_TEXT_CHARS: usize = 400;
+pub const MAX_PAGE_TEXT_CHARS: usize = 4000;
+/// The page's time: load plus the steps, each settling within 2 s in the helper.
+const BASE_SECONDS: u64 = 20;
+const STEP_SECONDS: u64 = 4;
+
+fn base(reason: &str) -> Value {
+    json!({"ok": false, "reason": reason, "steps": [], "console": [], "text": ""})
+}
+
+/// `resolve(target, files)`: the listed source a request line names, or None. Only absolute
+/// paths, no empty, `.` or `..` segment after decoding, nothing hidden; `/dir/` is `dir/index.html`.
+pub fn resolve(target: &str, files: &[String]) -> Option<String> {
+    if !target.starts_with('/') || target.starts_with("//") {
+        return None;
+    }
+    let raw = target.split(['?', '#']).next().unwrap_or("");
+    let mut bytes = Vec::with_capacity(raw.len());
+    let source = raw.as_bytes();
+    let mut i = 0;
+    while i < source.len() {
+        if source[i] == b'%' {
+            let hex = std::str::from_utf8(source.get(i + 1..i + 3)?).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            bytes.push(source[i]);
+            i += 1;
+        }
+    }
+    let mut path = String::from_utf8(bytes).ok()?;
+    if path.ends_with('/') {
+        path.push_str("index.html");
+    }
+    let path = path[1..].to_owned();
+    if path.split('/').any(|segment| segment.is_empty() || segment.starts_with('.') || segment.contains('\\')) {
+        return None;
+    }
+    files.contains(&path).then_some(path)
+}
+
+fn content_type(path: &str) -> &'static str {
+    let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match extension.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "csv" => "text/csv; charset=utf-8",
+        "xml" => "application/xml; charset=utf-8",
+        _ => "text/plain; charset=utf-8",
+    }
+}
+
+#[derive(Default)]
+struct Log {
+    served: Vec<String>,
+    missing: Vec<String>,
+}
+
+/// The snapshot server: one thread, one request per connection, GET and HEAD only.
+struct Server {
+    port: u16,
+    stop: Arc<AtomicBool>,
+    log: Arc<Mutex<Log>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    fn start(files: HashMap<String, Vec<u8>>) -> std::io::Result<Server> {
+        // socket2 without SO_REUSEADDR (std sets it, LEARNINGS 2026-10-25): nothing else may share
+        // the port, and only the loopback address is bound.
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+        socket.bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())?;
+        socket.listen(32)?;
+        let listener: TcpListener = socket.into();
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let (stop, log) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Log::default())));
+        let (stopped, record) = (stop.clone(), log.clone());
+        let thread = std::thread::spawn(move || {
+            let names: Vec<String> = files.keys().cloned().collect();
+            while !stopped.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => answer(stream, &files, &names, &record),
+                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+        });
+        Ok(Server { port, stop, log, thread: Some(thread) })
+    }
+
+    fn finish(mut self) -> Log {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        std::mem::take(&mut *self.log.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, names: &[String], log: &Mutex<Log>) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let mut head = Vec::new();
+    let mut buffer = [0u8; 4096];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < 16 * 1024 {
+        match stream.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => head.extend_from_slice(&buffer[..count]),
+        }
+    }
+    let line = String::from_utf8_lossy(&head).lines().next().unwrap_or("").to_owned();
+    let mut parts = line.split(' ');
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let (status, kind, body): (&str, &str, &[u8]) = if method != "GET" && method != "HEAD" {
+        ("405 Method Not Allowed", "text/plain; charset=utf-8", b"")
+    } else if let Some(path) = resolve(target, names) {
+        let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+        if log.served.len() < 40 && !log.served.contains(&format!("/{path}")) {
+            log.served.push(format!("/{path}"));
+        }
+        ("200 OK", content_type(&path), files[&path].as_slice())
+    } else {
+        let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+        let shown: String = target.split(['?', '#']).next().unwrap_or("").chars().take(200).collect();
+        if shown != "/favicon.ico" && log.missing.len() < 20 && !log.missing.contains(&shown) {
+            log.missing.push(shown);
+        }
+        ("404 Not Found", "text/plain; charset=utf-8", b"")
+    };
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    if method != "HEAD" {
+        let _ = stream.write_all(body);
+    }
+}
+
+/// The steps as the helper takes them, or None when one cannot be run as given.
+fn valid_steps(steps: &Value) -> Option<Vec<Value>> {
+    let list = steps.as_array().filter(|l| l.len() <= MAX_STEPS)?;
+    list.iter()
+        .map(|step| {
+            let action = step.get("action")?.as_str().filter(|a| ACTIONS.contains(a))?;
+            let target = step.get("target")?.as_str().filter(|t| t.chars().count() <= MAX_TARGET_CHARS)?;
+            let text = match step.get("text") {
+                None | Some(Value::Null) => "",
+                Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_STEP_TEXT_CHARS)?,
+            };
+            if action != "press" && target.trim().is_empty() {
+                return None;
+            }
+            Some(json!({"action": action, "target": target, "text": text}))
+        })
+        .collect()
+}
+
+fn head(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
+}
+
+impl Workspace {
+    /// The host's browser (developer-support/web_check.swift), compiled once into
+    /// `~/Library/Caches/Earendel`.
+    pub fn web_check_tool(&self) -> Result<PathBuf> {
+        self.swift_tool("web_check", WorkspaceError::WebCheckUnavailable)
+    }
+
+    /// `check_web(path, steps, cancel)`: serve the project's page (`path`, default index.html),
+    /// open it, run `steps` and report. Never fails for the page's own faults: those are
+    /// `ok: false` with a reason (`step_failed`, `page_errors`, `load_failed`, `http_404`,
+    /// `timeout`); refusals are `no_page`, `invalid_steps`, `workspace_busy`, `web_check_unavailable`.
+    pub fn check_web(&mut self, path: &str, steps: &Value, cancel: Option<&Event>) -> Result<Value> {
+        let Some(steps) = valid_steps(steps) else { return Ok(base("invalid_steps")) };
+        let page = if path.is_empty() { "index.html".to_owned() } else { path.trim_start_matches('/').to_owned() };
+        if cancel.is_some_and(Event::is_set) {
+            return Ok(base("cancelled"));
+        }
+        if self.begin(true).is_none() {
+            return Ok(base("workspace_busy"));
+        }
+        let name = uuid4_hex();
+        let private = PathBuf::from(self.path_of(&format!(".earendel-tmp/{name}")));
+        let result = self.browse(&name, &private, &page, &steps);
+        let _ = std::fs::remove_dir_all(&private);
+        self.end();
+        let (mut answer, shot) = match result {
+            Ok(pair) => pair,
+            Err(Error::Workspace(error)) => return Ok(base(error.code())),
+            Err(Error::Os(_)) => return Ok(base("workspace_io_error")),
+            Err(error) => return Err(error),
+        };
+        let relative = format!("{WEB_CHECK_DIR}/screenshot.png");
+        let _ = self.remove_output(&relative);
+        answer["screenshot"] = match shot {
+            Some(png) if self.write_output(&relative, Some(&png)).is_ok() => json!(relative),
+            _ => Value::Null,
+        };
+        Ok(answer)
+    }
+
+    fn browse(&mut self, name: &str, private: &std::path::Path, page: &str, steps: &[Value]) -> Result<(Value, Option<Vec<u8>>)> {
+        let mut files = HashMap::new();
+        for row in self.sources()? {
+            files.insert(row.path.clone(), self.bytes(&row.path, false, MAX_FILE_BYTES)?);
+        }
+        let lower = page.to_ascii_lowercase();
+        if !(lower.ends_with(".html") || lower.ends_with(".htm")) || resolve(&format!("/{page}"), &files.keys().cloned().collect::<Vec<_>>()).is_none() {
+            return Ok((base("no_page"), None));
+        }
+        let tool = self.web_check_tool()?;
+        self.root.mkdir(&format!(".earendel-tmp/{name}"))?;
+        let server = Server::start(files)?;
+        let seconds = BASE_SECONDS + STEP_SECONDS * steps.len() as u64;
+        let shot_path = private.join("screenshot.png");
+        let request = json!({"url": format!("http://127.0.0.1:{}/{page}", server.port), "steps": steps,
+                             "screenshot": shot_path.to_string_lossy(), "width": 1024, "height": 768, "timeout": seconds});
+        let request_path = private.join("request.json");
+        std::fs::write(&request_path, request.to_string())?;
+        let ran = host::run(&[&tool.to_string_lossy(), &request_path.to_string_lossy()], None, Duration::from_secs(seconds + 15));
+        let log = server.finish();
+        let output = match ran {
+            Ok(output) => output,
+            Err(HostError::Timeout) => return Ok((base("timeout"), None)),
+            Err(HostError::Os(errno)) => return Err(Error::Os(errno)),
+            Err(HostError::Value) => return Err(Error::Value),
+        };
+        let Ok(Value::Object(mut helper)) = serde_json::from_slice::<Value>(&output.stdout) else {
+            let mut failed = base("web_check_failed");
+            failed["stderr"] = json!(pycompat::text::tail(&String::from_utf8_lossy(&output.stderr), 1000));
+            return Ok((failed, None));
+        };
+        let text = head(helper.get("text").and_then(Value::as_str).unwrap_or(""), MAX_PAGE_TEXT_CHARS);
+        let console = helper.remove("console").unwrap_or_else(|| json!([]));
+        let errors = console.as_array().is_some_and(|c| c.iter().any(|e| e["kind"] != "alert"));
+        let mut answer = Map::new();
+        let mut ok = helper.get("ok") == Some(&json!(true));
+        let mut reason = helper.get("reason").cloned().unwrap_or(Value::Null);
+        if ok && (errors || !log.missing.is_empty()) {
+            ok = false;
+            reason = json!("page_errors");
+        }
+        answer.insert("ok".into(), json!(ok));
+        answer.insert("reason".into(), reason);
+        answer.insert("page".into(), json!(page));
+        for key in ["status", "title", "steps", "controls", "blocked"] {
+            answer.insert(key.into(), helper.remove(key).unwrap_or(Value::Null));
+        }
+        answer.insert("text".into(), json!(text));
+        answer.insert("console".into(), console);
+        answer.insert("missing".into(), json!(log.missing));
+        answer.insert("served".into(), json!(log.served));
+        let shot = std::fs::read(&shot_path).ok().filter(|png| png.starts_with(b"\x89PNG"));
+        Ok((Value::Object(answer), shot))
+    }
+}

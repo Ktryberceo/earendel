@@ -198,6 +198,11 @@ pub trait Workspace {
     fn run_command<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>) -> Fut<'a, JR<Value>>;
     fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>>;
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>>;
+    /// `check_web(path, steps, cancel)`: open the project's page in the host's browser and run
+    /// the steps (Rust workspace only; `has("check_web")` is false elsewhere).
+    fn check_web<'a>(&'a self, _path: Value, _steps: Value, _cancel: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async { Ok(serde_json::json!({"ok": false, "reason": "web_check_unavailable", "steps": [], "console": [], "text": ""})) })
+    }
     fn remove_output(&self, path: &str) -> JR<()>;
     fn write_output(&self, path: &str, data: &Value) -> JR<()>;
     fn remove_stray_outputs(&self) -> JR<Value>;

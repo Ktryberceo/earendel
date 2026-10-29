@@ -125,6 +125,11 @@ impl Generator for ActorGenerator<'_> {
                     list.extend(web.iter().cloned());
                 }
             }
+            if self.job.web_job(self.h) {
+                if let Some(list) = tools.as_array_mut() {
+                    list.push(dt::web_tool());
+                }
+            }
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             kwargs.insert("think".into(), think);
@@ -1615,6 +1620,11 @@ impl Job {
                 let how = if py::has(arguments, "how") { py::str_of(&arg("how")) } else { "file".into() };
                 Ok((Some(self.try_input_variants(h, &py::str_of(&arg("command")), &arg("input"), &how, turn).await?), None))
             }
+            "check_web" => {
+                let steps = if py::has(arguments, "steps") { arg("steps") } else { json!([]) };
+                let path = if py::has(arguments, "path") { arg("path") } else { s("") };
+                Ok((Some(self.check_web(h, &steps, &path).await?), None))
+            }
             "observe_app" => {
                 let opt = |k: &str| if py::has(arguments, k) { arg(k) } else { s("") };
                 Ok((Some(self.observe_app(h, &opt("seconds"), &opt("keys"), &opt("screen"), &opt("screen_after"), turn).await?), None))
@@ -1851,6 +1861,50 @@ impl Job {
             Err(error) if error.is("OSError") || error.is("ValueError") || error.is("UnicodeError") => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// A web job: the request is a frontend, or the acceptance contract expects a page.
+    pub fn web_job(&self, h: &Host<'_>) -> bool {
+        h.workspace.has("check_web")
+            && (self.contract_get("role").as_str() == Some("frontend")
+                || get(&self.st().tl.acceptance_contract, "kind").as_str() == Some("web"))
+    }
+
+    /// `check_web`: the host serves the project's page and drives it in its browser; Arc reads what
+    /// a person would have seen (text, controls, console errors, missing files).
+    pub async fn check_web(&self, h: &Host<'_>, steps: &Value, path: &Value) -> JR<Value> {
+        if !self.web_job(h) {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_web_page"))]));
+        }
+        // A model may send the list as JSON text.
+        let steps = match steps.as_str() {
+            Some(t) => serde_json::from_str::<Value>(t).unwrap_or(Value::Null),
+            None => steps.clone(),
+        };
+        let path = s(&py::str_of(path));
+        let started = monotonic();
+        let result = h.workspace.check_web(path, steps, h.cancel.as_value()).await?;
+        self.spent("web", started);
+        self.history_push(dict(vec![
+            ("phase", s("web")),
+            ("ok", get(&result, "ok").clone()),
+            ("reason", get(&result, "reason").clone()),
+            ("console", json!(py::list(get(&result, "console")).len())),
+        ]));
+        let mut feedback = dict(vec![("ok", json!(py::truthy(get(&result, "ok"))))]);
+        for key in ["reason", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
+            let v = get(&result, key);
+            if !(v.is_null() || py::eq(v, &json!(false)) || v.as_array().is_some_and(Vec::is_empty)) {
+                py::set(&mut feedback, key, v.clone());
+            }
+        }
+        let failed: Vec<Value> = py::list(get(&result, "steps")).iter().filter(|r| !py::truthy(get(r, "ok"))).cloned().collect();
+        if !failed.is_empty() {
+            py::set(&mut feedback, "failed_step", failed[0].clone());
+        }
+        py::set(&mut feedback, "steps_done", json!(py::list(get(&result, "steps")).iter().filter(|r| py::truthy(get(r, "ok"))).count()));
+        py::set(&mut feedback, "text", s(text::head(&py::str_or_empty(get(&result, "text")), 1500)));
+        Ok(feedback)
     }
 
     pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {

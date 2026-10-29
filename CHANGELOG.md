@@ -131,6 +131,14 @@
   in the sandbox on a fresh copy of the sources; Arc can also run them while it works.
 - Progetti → Ricetta… shows the recipe and lets you change the commands.
 - Rust host only: with `EARENDEL_HOST=python` imported projects keep the previous checks.
+### Earendel opens the web pages Arc builds
+
+- A web page Arc writes (index.html with its CSS and JavaScript) is opened by Earendel in the Mac's
+  own WebKit, off screen and offline: nothing outside the page's local address can load. Earendel clicks
+  buttons by their name, types into fields, and reads what the page shows, its errors and a screenshot.
+- Arc can do the same while working (`check_web`, only in web projects), and the final check before
+  "Progetto verificato" uses it: a page whose button throws an error or does nothing is delivered with
+  reservations. Rust host only.
 
 ### Fixes found while merging 0.3.1
 

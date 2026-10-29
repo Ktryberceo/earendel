@@ -1,0 +1,195 @@
+//! `check_web` against the fixture page `tests/fixtures/web_check/` (one working and one broken
+//! button, a named field) in the real system WebKit, and against pages that try to leave the
+//! machine. Skipped (with a SKIPPED line) when swiftc is not installed.
+
+use std::io::Read;
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::exec::uuid4_hex;
+use crate::web::{resolve, WEB_CHECK_DIR};
+use crate::workspace::{which, HostConfig, Workspace};
+
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new() -> Temp {
+        let path = std::env::temp_dir().join(format!("earendel-web-test-{}", &uuid4_hex()[..12]));
+        std::fs::create_dir_all(&path).unwrap();
+        Temp(path.canonicalize().unwrap())
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
+}
+
+fn open(root: &Path) -> Option<Workspace> {
+    if which("swiftc").is_none() && !Path::new("/usr/bin/swiftc").exists() {
+        eprintln!("SKIPPED: swiftc unavailable");
+        return None;
+    }
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).unwrap().to_string();
+    let config = HostConfig { python, support_dir: Some(repo().join("scripts/developer-support")) };
+    Some(Workspace::new(root, &config).expect("workspace"))
+}
+
+fn fixture(root: &Path) {
+    for name in ["index.html", "app.js", "style.css"] {
+        std::fs::copy(repo().join("tests/fixtures/web_check").join(name), root.join(name)).unwrap();
+    }
+}
+
+fn step(action: &str, target: &str, text: &str) -> Value {
+    json!({"action": action, "target": target, "text": text})
+}
+
+fn page_text(result: &Value) -> String {
+    result["text"].as_str().unwrap_or("").to_owned()
+}
+
+#[test]
+fn working_button_and_field_show_their_result() {
+    let temp = Temp::new();
+    fixture(&temp.0);
+    let Some(mut ws) = open(&temp.0) else { return };
+    let steps = json!([step("click", "Aggiungi", ""), step("click", "aggiungi", ""), step("type", "Nome", "Mario"), step("click", "Saluta", "")]);
+    let result = ws.check_web("", &steps, None).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(result["reason"], Value::Null);
+    assert!(page_text(&result).contains("Clic: 2"), "{result}");
+    assert!(page_text(&result).contains("Ciao Mario!"), "{result}");
+    assert_eq!(result["console"], json!([]));
+    assert_eq!(result["status"], json!(200));
+    let names: Vec<&str> = result["controls"].as_array().unwrap().iter().filter_map(|c| c["name"].as_str()).collect();
+    assert_eq!(names, ["Aggiungi", "Azzera", "Nome", "Saluta"]);
+    // The screenshot is a PNG under build/, read back through the no-follow reader.
+    assert_eq!(result["screenshot"], json!(format!("{WEB_CHECK_DIR}/screenshot.png")));
+    let png = ws.read_output_bytes(&format!("{WEB_CHECK_DIR}/screenshot.png"), 16 * 1024 * 1024).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let served: Vec<&str> = result["served"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(served.contains(&"/app.js") && served.contains(&"/style.css"), "{result}");
+}
+
+#[test]
+fn broken_button_is_a_page_error_and_changes_nothing() {
+    let temp = Temp::new();
+    fixture(&temp.0);
+    let Some(mut ws) = open(&temp.0) else { return };
+    let steps = json!([step("click", "Aggiungi", ""), step("click", "Azzera", "")]);
+    let result = ws.check_web("", &steps, None).unwrap();
+    assert_eq!(result["ok"], json!(false), "{result}");
+    assert_eq!(result["reason"], json!("page_errors"));
+    assert!(result["console"].to_string().contains("resetCounter"), "{result}");
+    // Every step was done; the broken handler left the count where it was.
+    assert_eq!(result["steps"].as_array().unwrap().len(), 2);
+    assert!(page_text(&result).contains("Clic: 1"), "{result}");
+}
+
+#[test]
+fn a_missing_control_stops_the_script_and_names_what_is_there() {
+    let temp = Temp::new();
+    fixture(&temp.0);
+    let Some(mut ws) = open(&temp.0) else { return };
+    let steps = json!([step("click", "Elimina", ""), step("click", "Aggiungi", "")]);
+    let result = ws.check_web("", &steps, None).unwrap();
+    assert_eq!(result["reason"], json!("step_failed"), "{result}");
+    let rows = result["steps"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["error"], json!("not_found"));
+    assert!(rows[0]["detail"].as_str().unwrap().contains("Aggiungi"));
+    assert!(page_text(&result).contains("Clic: 0"));
+}
+
+#[test]
+fn a_missing_script_file_is_reported() {
+    let temp = Temp::new();
+    fixture(&temp.0);
+    std::fs::remove_file(temp.0.join("app.js")).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    assert_eq!(result["reason"], json!("page_errors"), "{result}");
+    assert_eq!(result["missing"], json!(["/app.js"]));
+}
+
+#[test]
+fn nothing_leaves_the_page_origin() {
+    // A second local listener stands for the network: no request of the page may reach it.
+    let trap = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = trap.local_addr().unwrap().port();
+    trap.set_nonblocking(true).unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let (counter, stop) = (hits.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let stopped = stop.clone();
+    let watcher = std::thread::spawn(move || {
+        while !stopped.load(Ordering::SeqCst) {
+            if let Ok((mut stream, _)) = trap.accept() {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                let _ = stream.read(&mut [0u8; 64]);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Fuori</title><p id=o>start</p>\
+        <img src=\"http://127.0.0.1:TRAP/i.png\"><img src=\"http://localhost:TRAP/j.png\"><iframe src=\"http://127.0.0.1:TRAP/f\"></iframe>\
+        <button onclick=\"fetch('http://127.0.0.1:TRAP/x').then(()=>o.textContent='LEAKED').catch(()=>o.textContent='fermato')\">Scarica</button>\
+        <button onclick=\"new WebSocket('ws://127.0.0.1:TRAP/w')\">Collega</button>\
+        <button onclick=\"location.href='http://127.0.0.1:TRAP/js'\">Vai</button>\
+        <a href=\"http://localhost:TRAP/nav\">Esci</a>\
+        <form action=\"http://127.0.0.1:TRAP/f\" method=post><input name=q aria-label=Cerca><button>Invia</button></form>\
+        <form id=g action=\"http://127.0.0.1:TRAP/g\"></form><button onclick=\"g.submit()\">Manda</button>";
+    std::fs::write(temp.0.join("index.html"), page.replace("TRAP", &port.to_string())).unwrap();
+    let Some(mut ws) = open(&temp.0) else {
+        stop.store(true, Ordering::SeqCst);
+        return;
+    };
+    let steps = json!([step("click", "Scarica", ""), step("click", "Collega", ""), step("click", "Vai", ""),
+                       step("click", "Esci", ""), step("type", "Cerca", "x"), step("press", "Cerca", "Enter"), step("click", "Manda", "")]);
+    let result = ws.check_web("", &steps, None).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    stop.store(true, Ordering::SeqCst);
+    watcher.join().unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "a request reached the trap: {result}");
+    assert!(page_text(&result).contains("fermato"), "{result}");
+    assert!(!result["blocked"].as_array().unwrap().is_empty(), "{result}");
+}
+
+#[test]
+fn refuses_what_it_cannot_run() {
+    let temp = Temp::new();
+    std::fs::write(temp.0.join("main.py"), "print(1)\n").unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    assert_eq!(ws.check_web("", &json!([]), None).unwrap()["reason"], json!("no_page"));
+    std::fs::write(temp.0.join("index.html"), "<p>x</p>").unwrap();
+    for steps in [json!("click"), json!([{"action": "drag", "target": "x", "text": ""}]), json!([{"action": "click"}]),
+                  Value::Array(vec![step("click", "a", ""); 11])] {
+        assert_eq!(ws.check_web("", &steps, None).unwrap()["reason"], json!("invalid_steps"), "{steps}");
+    }
+    assert_eq!(ws.check_web("../x.html", &json!([]), None).unwrap()["reason"], json!("no_page"));
+    assert_eq!(ws.check_web("missing.html", &json!([]), None).unwrap()["reason"], json!("no_page"));
+}
+
+#[test]
+fn the_server_serves_only_listed_sources() {
+    let files = vec!["index.html".to_owned(), "css/site.css".to_owned(), "docs/index.html".to_owned()];
+    assert_eq!(resolve("/", &files).as_deref(), Some("index.html"));
+    assert_eq!(resolve("/css/site.css?v=2#x", &files).as_deref(), Some("css/site.css"));
+    assert_eq!(resolve("/docs/", &files).as_deref(), Some("docs/index.html"));
+    assert_eq!(resolve("/%63ss/site.css", &files).as_deref(), Some("css/site.css"));
+    for refused in ["/../index.html", "/css/../index.html", "/%2e%2e/index.html", "//etc/passwd", "/.earendel/ARC.md", "index.html", "/missing.js"] {
+        assert_eq!(resolve(refused, &files), None, "{refused}");
+    }
+}
