@@ -1,0 +1,54 @@
+"""The window's offline behaviour (packaging/EarendelWindow.swift): no Docker probe, no Ollama download
+offer under the embedded engine, a backup made by earendel-setup without Docker or gpg.
+
+The Swift sources are read as text for what they must or must not say, and type-checked with swiftc
+when it is there (the build compiles the same files). The app is never launched.
+"""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+WINDOW = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+SOURCES = ['ChatPolicy.swift', 'SetupView.swift', 'VerificationWindow.swift', 'DeveloperWindow.swift', 'EarendelWindow.swift']
+
+
+def function(name):
+    match = re.search(r'^(?:private )?func ' + name + r'\(.*?^\}\n', WINDOW, re.M | re.S)
+    if not match:
+        raise AssertionError(f'{name} not found in EarendelWindow.swift')
+    return match.group(0)
+
+
+class Window(unittest.TestCase):
+    def test_docker_is_asked_only_when_setup_chose_the_chat_in_docker(self):
+        body = function('localAccount')
+        self.assertIn('mode == "docker"', body)
+        self.assertNotIn('mode != "native"', body)
+
+    def test_the_heavy_panel_under_the_embedded_engine_offers_no_ollama_download(self):
+        self.assertIn('snapshot["engine"] as? String == "embedded"', WINDOW)
+        self.assertIn('"Prepara"', WINDOW)
+        self.assertIn('Non ancora su questo Mac', WINDOW)
+
+    def test_the_backup_runs_earendel_setup_without_docker_or_gpg(self):
+        body = function('runBackup')
+        self.assertIn('earendel-setup', body)
+        self.assertIn('"backup"', body)
+        self.assertNotIn('stackRoot', body)
+        self.assertNotIn('backup.sh', body)
+        self.assertNotIn('/opt/homebrew', body)
+
+    @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
+    def test_the_window_type_checks(self):
+        result = subprocess.run(['swiftc', '-typecheck', '-parse-as-library', '-target', 'arm64-apple-macosx13.0',
+                                 *[str(ROOT / 'packaging' / s) for s in SOURCES]],
+                                capture_output=True, text=True, timeout=600)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+
+
+if __name__ == '__main__':
+    unittest.main()

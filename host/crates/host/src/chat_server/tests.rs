@@ -30,6 +30,7 @@ fn config(temp: &Path, search: Search) -> Config {
         port: 47322,
         ollama: "http://127.0.0.1:11434".into(),
         search,
+        whisper: None,
     }
 }
 
@@ -123,14 +124,6 @@ fn a_chat_answer_makes_at_most_six_tool_calls() {
     let temp = Temp::new();
     let env = config(&temp.0, Search::Off).child_env(&[]);
     assert_eq!(get(&env, "CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS"), Some("6"));
-}
-
-/// Nothing of a chat is offered for sharing outside this Mac (deps-audit 2026-10-29, item 9).
-#[test]
-fn chats_are_not_offered_to_the_community() {
-    let temp = Temp::new();
-    let env = config(&temp.0, Search::Off).child_env(&[]);
-    assert_eq!(get(&env, "ENABLE_COMMUNITY_SHARING"), Some("false"));
 }
 
 #[test]
@@ -318,4 +311,169 @@ fn the_built_in_search_is_used_when_its_key_file_exists() {
     std::fs::write(&file, format!("{key}\n")).unwrap();
     assert_eq!(Search::built_in(&file, 47321),
         Search::External { url: "http://127.0.0.1:47321/earendel/web/search".into(), key });
+}
+
+
+#[test]
+fn community_sharing_is_off() {
+    let temp = Temp::new();
+    let env = config(&temp.0, Search::Off).child_env(&[]);
+    assert_eq!(get(&env, "ENABLE_COMMUNITY_SHARING"), Some("false"));
+}
+
+#[test]
+fn speech_uses_the_bundled_whisper_model_or_is_hidden() {
+    let temp = Temp::new();
+    let model = temp.0.join("whisper/faster-whisper-base");
+    let with = Config { whisper: Some(model.clone()), ..config(&temp.0, Search::Off) }.child_env(&[]);
+    assert_eq!(get(&with, "WHISPER_MODEL"), Some(model.display().to_string().as_str()));
+    assert_eq!(get(&with, "WHISPER_MODEL_AUTO_UPDATE"), Some("false"));
+    assert_eq!(get(&with, "AUDIO_STT_ENGINE"), Some(""));
+    assert_eq!(get(&with, "USER_PERMISSIONS_CHAT_STT"), None);
+    let without = config(&temp.0, Search::Off).child_env(&[]);
+    assert_eq!(get(&without, "WHISPER_MODEL"), None);
+    assert_eq!(get(&without, "USER_PERMISSIONS_CHAT_STT"), Some("false"));
+}
+
+#[test]
+fn the_bundled_whisper_model_is_found_beside_the_chat() {
+    let temp = Temp::new();
+    let bundle = temp.0.join("Resources/open-webui");
+    std::fs::create_dir_all(bundle.join("site-packages/av-18.1.0.dist-info")).unwrap();
+    assert_eq!(whisper_model(&bundle), None);
+    let model = temp.0.join("Resources/whisper/faster-whisper-base");
+    std::fs::create_dir_all(&model).unwrap();
+    assert_eq!(whisper_model(&bundle), None, "a folder without model.bin is not a model");
+    std::fs::write(model.join("model.bin"), b"weights").unwrap();
+    assert_eq!(whisper_model(&bundle), Some(model));
+}
+
+/// faster-whisper 1.2.1 opens audio with `av.open(..., metadata_errors=...)`, which PyAV 19 removed
+/// (TypeError on every transcription, seen 2026-10-29 with the bundled av 19.0.2): the microphone
+/// stays hidden until the bundle pins an older PyAV.
+#[test]
+fn whisper_is_used_only_with_a_pyav_that_faster_whisper_can_call() {
+    let temp = Temp::new();
+    let bundle = temp.0.join("Resources/open-webui");
+    let model = temp.0.join("Resources/whisper/faster-whisper-base");
+    std::fs::create_dir_all(&model).unwrap();
+    std::fs::write(model.join("model.bin"), b"weights").unwrap();
+    std::fs::create_dir_all(bundle.join("site-packages/av-19.0.2.dist-info")).unwrap();
+    assert_eq!(whisper_model(&bundle), None);
+    std::fs::remove_dir(bundle.join("site-packages/av-19.0.2.dist-info")).unwrap();
+    assert_eq!(whisper_model(&bundle), None, "no PyAV at all");
+    std::fs::create_dir_all(bundle.join("site-packages/av-18.1.0.dist-info")).unwrap();
+    assert_eq!(whisper_model(&bundle), Some(model));
+}
+
+fn chat_db(path: &Path) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch("CREATE TABLE config (key TEXT PRIMARY KEY, value JSON NOT NULL, updated_at BIGINT);").unwrap();
+    db
+}
+
+fn saved(db: &rusqlite::Connection, key: &str) -> Option<String> {
+    db.query_row("SELECT value FROM config WHERE key = ?1", [key], |r| r.get(0)).ok()
+}
+
+/// Open WebUI reads a saved value before the environment: a chat created earlier keeps
+/// community sharing on and the downloadable "base" whisper unless its database says otherwise.
+#[test]
+fn saved_settings_follow_the_environment_in_an_existing_chat() {
+    let temp = Temp::new();
+    let model = temp.0.join("whisper/faster-whisper-base");
+    let cfg = Config { whisper: Some(model.clone()), ..config(&temp.0, Search::Off) };
+    std::fs::create_dir_all(&cfg.data).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(false), "no database yet: the environment applies");
+    let db = chat_db(&cfg.data.join("webui.db"));
+    db.execute("INSERT INTO config (key, value, updated_at) VALUES ('ui.enable_community_sharing', 'true', 1), ('audio.stt.whisper_model', '\"base\"', 1), ('memories.enable', 'true', 1)", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ui.enable_community_sharing").as_deref(), Some("false"));
+    assert_eq!(saved(&db, "audio.stt.whisper_model"), Some(serde_json::to_string(&model.display().to_string()).unwrap()));
+    assert_eq!(saved(&db, "audio.stt.engine").as_deref(), Some("\"\""));
+    assert_eq!(saved(&db, "memories.enable").as_deref(), Some("true"), "other settings are left alone");
+}
+
+#[test]
+fn a_database_without_the_config_table_is_left_alone() {
+    let temp = Temp::new();
+    let cfg = config(&temp.0, Search::Off);
+    std::fs::create_dir_all(&cfg.data).unwrap();
+    let db = rusqlite::Connection::open(cfg.data.join("webui.db")).unwrap();
+    db.execute_batch("CREATE TABLE other (x);").unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(false));
+    let tables: i64 = db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0)).unwrap();
+    assert_eq!(tables, 1);
+}
+
+fn own_group() -> i32 {
+    unsafe { libc::getpgid(0) }
+}
+
+#[test]
+fn the_owner_of_the_chat_port_is_told_apart() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    assert_eq!(owner(port, None), Owner::Nobody);
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    // This test process listens: ours only when the chat's process group is this one.
+    assert_eq!(owner(port, Some(own_group())), Owner::Ours);
+    match owner(port, None) {
+        Owner::Other { pid, name } => {
+            assert_eq!(pid, std::process::id() as i32);
+            assert!(!name.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    match owner(port, Some(own_group() + 1_000_000)) {
+        Owner::Other { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    drop(listener);
+}
+
+#[test]
+fn the_refusal_names_the_port_and_the_program() {
+    let text = refusal(47322, &Owner::Other { pid: 4242, name: "com.docker.backend".into() }).unwrap();
+    assert!(text.contains("47322") && text.contains("com.docker.backend") && text.contains("4242"), "{text}");
+    assert!(text.contains("earendel-open-webui"), "{text}");
+    assert_eq!(refusal(47322, &Owner::Ours), None);
+    assert_eq!(refusal(47322, &Owner::Nobody), None);
+}
+
+/// The old Docker container (restart: unless-stopped on 127.0.0.1:47322) can hold the chat port:
+/// the supervisor never starts the chat onto it and says who holds it; once the port is free the
+/// chat starts.
+#[test]
+fn a_foreign_program_on_the_chat_port_is_never_used() {
+    let temp = Temp::new();
+    let mut spec = shell(&temp.0, "sleep 30");
+    let stranger = std::net::TcpListener::bind(("127.0.0.1", spec.port)).unwrap();
+    spec.port_wait = Duration::from_millis(50);
+    let supervisor = Supervisor::start(spec.clone());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while supervisor.foreign().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let foreign = supervisor.foreign().expect("the stranger is reported");
+    assert!(foreign.contains(&std::process::id().to_string()), "{foreign}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(supervisor.starts(), 0, "nothing is started onto a port another program holds");
+    let log = std::fs::read_to_string(&spec.log).unwrap_or_default();
+    assert!(log.contains(&spec.port.to_string()), "{log}");
+    drop(stranger);
+    assert!(supervisor.wait_starts(1, Duration::from_secs(10)), "the chat starts once the port is free");
+    assert_eq!(supervisor.foreign(), None);
+    assert!(supervisor.stop(Duration::from_secs(5)));
+}
+
+#[test]
+fn the_proxy_answers_503_with_the_message_instead_of_another_programs_chat() {
+    let answer = crate::task_loop::http::port_taken("occupata");
+    assert_eq!(answer.status, 503);
+    assert_eq!(answer.headers["x-earendel-chat"], "port-taken");
+    assert_eq!(answer.payload, b"occupata");
+    // A host that does not run the chat (Docker) never refuses.
+    assert_eq!(upstream_refusal(), None);
 }

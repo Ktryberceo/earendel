@@ -24,11 +24,16 @@ pycompat = { path = "../pycompat" }
 serde_json.workspace = true
 libc.workspace = true
 sha2.workspace = true
+# The native chat's SQLite file (pin-chat-models with EARENDEL_CHAT_DB, the native backup): the
+# same pin as earendel-data.
+rusqlite = { version = "=0.40.0", default-features = false, features = ["bundled"] }
 num-bigint.workspace = true
 num-traits.workspace = true
 # HTTPS for installer downloads and the Ollama registry manifest (decision S4-TLS in
 # docs/rust-migration/S4-setup-plan.md): rustls with the ring provider, no default features
 # (no aws-lc-rs, no C build beyond ring's own), roots from the same PEM bundle CPython's ssl reads.
+# AES-256-GCM and HKDF for the native backup (native_backup.rs): the ring rustls already uses.
+ring = "=0.17.14"
 rustls = { version = "=0.23.43", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "=1.15.1", features = ["std"] }
 

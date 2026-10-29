@@ -95,6 +95,49 @@ UPDATE \"user\"
  WHERE settings::jsonb #>> '{ui,models,0}' = 'qwen3.5:4b';
 ";
 
+// SQLite (the chat without Docker, EARENDEL_CHAT_DB): the same rows as scripts/pin-chat-models.py
+// writes there. A settings value that is not an object starts again from {}; "ui" is made first
+// where missing (json_set would skip the user otherwise).
+const SQLITE_SETTINGS: &str =
+    "CASE WHEN settings IS NULL OR json_valid(settings) = 0 OR json_type(settings) <> 'object' THEN '{}' ELSE settings END";
+
+fn enable_memory_sqlite() -> String {
+    format!(
+        "
+UPDATE config SET value = 'true' WHERE key = 'memories.enable';
+UPDATE config SET value = 'false' WHERE key = 'memories.background_review.enable';
+UPDATE config SET value = 5 WHERE key = 'memories.review_interval_turns';
+UPDATE \"user\" SET settings = json_set({SQLITE_SETTINGS}, '$.memory', json('true'));
+"
+    )
+}
+
+fn full_file_context_sqlite() -> String {
+    format!(
+        "
+UPDATE \"user\" SET settings = {SQLITE_SETTINGS};
+UPDATE \"user\" SET settings = json_set(settings, '$.ui', json('{{}}'))
+ WHERE json_type(settings, '$.ui') IS NOT 'object';
+UPDATE \"user\" SET settings = json_set(settings, '$.ui.defaultUploadContext', 'full');
+"
+    )
+}
+
+const RETIRE_SAVED_MODEL_SQLITE: &str = "
+UPDATE \"user\" SET settings = json_set(settings, '$.ui.models', json('[\"qwen3.5:9b\"]'))
+ WHERE json_valid(settings) AND json_extract(settings, '$.ui.models[0]') = 'qwen3.5:4b';
+";
+
+/// Runs `sql` on an existing SQLite file; a missing file is an error, never created.
+fn sqlite_script(path: &Path, sql: &str) -> Result<(), String> {
+    if !path.is_file() {
+        return Err(format!("missing {}", path.display()));
+    }
+    let db = rusqlite::Connection::open(path).map_err(|e| e.to_string())?;
+    db.busy_timeout(std::time::Duration::from_secs(30)).map_err(|e| e.to_string())?;
+    db.execute_batch(sql).map_err(|e| e.to_string())
+}
+
 fn public_read() -> Val {
     Val::List(vec![dict(vec![("principal_type", s("anyone")), ("principal_id", s("*")), ("permission", s("read"))])])
 }
@@ -226,6 +269,8 @@ pub struct Pins<'a> {
     /// Lines written to stderr, in order (also echoed when `echo`).
     pub messages: RefCell<Vec<String>>,
     pub echo: bool,
+    /// `EARENDEL_CHAT_DB`: the chat runs without Docker; its rows go to this SQLite file.
+    pub chat_db: Option<PathBuf>,
 }
 
 fn decode(raw: &[u8]) -> PyResult<String> {
@@ -252,6 +297,7 @@ impl Pins<'_> {
             docker,
             messages: RefCell::new(Vec::new()),
             echo: true,
+            chat_db: chat_context::chat_db(),
         })
     }
 
@@ -553,8 +599,15 @@ impl Pins<'_> {
         Ok(())
     }
 
-    fn psql(&self, sql: &str, failure: &str) -> PyResult<()> {
-        let completed = self.docker.psql(&PSQL, sql.as_bytes())?;
+    /// Docker keeps the chat in Postgres; the chat without Docker in SQLite (`chat_db`).
+    fn run_sql(&self, postgres: &str, sqlite: &str, failure: &str) -> PyResult<()> {
+        if let Some(path) = &self.chat_db {
+            if sqlite_script(path, sqlite).is_err() {
+                self.say(failure);
+            }
+            return Ok(());
+        }
+        let completed = self.docker.psql(&PSQL, postgres.as_bytes())?;
         if completed.returncode != 0 {
             self.say(failure);
         }
@@ -562,17 +615,17 @@ impl Pins<'_> {
     }
 
     pub fn enable_memory(&self) -> PyResult<()> {
-        self.psql(ENABLE_MEMORY_SQL, "Non sono riuscito ad accendere la memoria.")
+        self.run_sql(ENABLE_MEMORY_SQL, &enable_memory_sqlite(), "Non sono riuscito ad accendere la memoria.")
     }
 
     /// The window otherwise asks the model to search a file it already extracted.
     pub fn prefer_full_file_context(&self) -> PyResult<()> {
-        self.psql(FULL_FILE_CONTEXT_SQL, "Non sono riuscito a impostare il contesto pieno dei file.")
+        self.run_sql(FULL_FILE_CONTEXT_SQL, &full_file_context_sqlite(), "Non sono riuscito a impostare il contesto pieno dei file.")
     }
 
     /// A profile can still name a model that left the menu.
     pub fn retire_saved_model(&self) -> PyResult<()> {
-        self.psql(RETIRE_SAVED_MODEL_SQL, "Non sono riuscito a togliere il modello ritirato dal profilo.")
+        self.run_sql(RETIRE_SAVED_MODEL_SQL, RETIRE_SAVED_MODEL_SQLITE, "Non sono riuscito a togliere il modello ritirato dal profilo.")
     }
 
     pub fn main(&self) -> PyResult<i32> {
@@ -643,7 +696,11 @@ impl Pins<'_> {
         self.enable_memory()?;
         self.retire_saved_model()?;
         self.prefer_full_file_context()?;
-        match chat_context::apply_chat_context(&self.profile, &chat_context::CHAT_MODELS, chat_context::SUMMARY_PROMPT, self.docker) {
+        let applied = match &self.chat_db {
+            Some(path) => chat_context::apply_chat_context_sqlite(&self.profile, &chat_context::CHAT_MODELS, chat_context::SUMMARY_PROMPT, path),
+            None => chat_context::apply_chat_context(&self.profile, &chat_context::CHAT_MODELS, chat_context::SUMMARY_PROMPT, self.docker),
+        };
+        match applied {
             Ok(()) => {}
             Err(e) if e.kind() == "SystemExit" => {
                 self.say("Non sono riuscito a fissare la finestra di contesto.");
@@ -753,6 +810,7 @@ pub fn plugin_source_cli(args: &[String]) -> i32 {
                     docker: &docker,
                     messages: RefCell::new(vec![]),
                     echo: false,
+                    chat_db: None,
                 };
                 Ok(py::dumps(&pins.model_body(&id, truthy(2)?, truthy(3)?), false, None))
             }
@@ -827,6 +885,7 @@ mod tests {
             docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
+            chat_db: None,
         };
         pins.main().unwrap();
         let requests = server.requests();
@@ -842,6 +901,105 @@ mod tests {
         assert_eq!(active, vec!["qwen3.5:9b"]);
     }
 
+    /// The chat without Docker: every row goes to Open WebUI's SQLite file (EARENDEL_CHAT_DB) and
+    /// docker is never run (2026-10-29: the Python script once wrote these to the real Postgres).
+    struct NoDocker;
+    impl Docker for NoDocker {
+        fn psql(&self, argv: &[&str], _input: &[u8]) -> PyResult<io::Completed> {
+            panic!("docker must not run for the native chat: {argv:?}");
+        }
+    }
+
+    #[test]
+    fn the_native_chat_is_configured_in_its_sqlite_file() {
+        use crate::testing::{respond, FakeServer};
+        let dir = std::env::temp_dir().join(format!("earendel-pins-sqlite-{}", io::uuid4_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("webui.db");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE config (key TEXT PRIMARY KEY, value JSON NOT NULL, updated_at BIGINT);
+             CREATE TABLE \"user\" (id VARCHAR PRIMARY KEY, settings JSON);
+             CREATE TABLE model (id TEXT PRIMARY KEY, params TEXT);
+             INSERT INTO config VALUES ('memories.enable', 'false', 1), ('memories.background_review.enable', 'true', 1),
+                                       ('memories.review_interval_turns', '9', 1);
+             INSERT INTO \"user\" VALUES ('a', '{\"ui\": {\"models\": [\"qwen3.5:4b\"]}}'), ('b', NULL);
+             INSERT INTO model VALUES ('qwen3.5:9b', '{\"temperature\": 0.6}'), ('qwen3.6:35b-coding', 'not json');",
+        )
+        .unwrap();
+        let server = FakeServer::start(|seen, stream| {
+            let body: &[u8] = match seen.path.as_str() {
+                "/api/v1/auths/signin" => b"{\"token\": \"test\"}",
+                "/api/tags" => b"{\"models\": [{\"name\": \"qwen3.5:9b\"}]}",
+                "/api/v1/models/all" => b"[]",
+                "/api/v1/models/create" => b"{\"is_active\": true}",
+                _ => b"{\"data\": [{\"id\": \"qwen3.5:9b\"}], \"RAG_FULL_CONTEXT\": true, \"BYPASS_EMBEDDING_AND_RETRIEVAL\": true}",
+            };
+            respond(stream, 200, body);
+        });
+        let docker = NoDocker;
+        let pins = Pins {
+            chat_url: server.url.clone(),
+            ollama_url: server.url.clone(),
+            email: "test".into(),
+            password: "test".into(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: Some(path.clone()),
+        };
+        pins.main().unwrap();
+        assert!(pins.messages.borrow().iter().all(|m| !m.starts_with("Non sono riuscito")), "{:?}", pins.messages.borrow());
+        // The JSON column has NUMERIC affinity, as in Open WebUI's own file: 5 is stored as an integer.
+        let value = |key: &str| -> String {
+            db.query_row("SELECT CAST(value AS TEXT) FROM config WHERE key = ?1", [key], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(value("memories.enable"), "true");
+        assert_eq!(value("memories.background_review.enable"), "false");
+        assert_eq!(value("memories.review_interval_turns"), "5");
+        assert_eq!(value("chat.context_compaction.enable"), "false");
+        let defaults: serde_json::Value = serde_json::from_str(&value("models.default_params")).unwrap();
+        assert_eq!(defaults["num_ctx"], 32768);
+        let settings = |id: &str| -> serde_json::Value {
+            serde_json::from_str(&db.query_row("SELECT settings FROM \"user\" WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap()).unwrap()
+        };
+        assert_eq!(settings("a")["memory"], true);
+        assert_eq!(settings("a")["ui"]["models"], serde_json::json!(["qwen3.5:9b"]));
+        assert_eq!(settings("a")["ui"]["defaultUploadContext"], "full");
+        assert_eq!(settings("b")["ui"]["defaultUploadContext"], "full");
+        let params = |id: &str| -> serde_json::Value {
+            serde_json::from_str(&db.query_row("SELECT params FROM model WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap()).unwrap()
+        };
+        assert_eq!(params("qwen3.5:9b")["temperature"], 0.6);
+        assert_eq!(params("qwen3.5:9b")["num_ctx"], 32768);
+        assert_eq!(params("qwen3.6:35b-coding")["num_ctx"], Profile::new(32768).unwrap().num_ctx_for("qwen3.6:35b-coding") as i64);
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_chat_database_is_reported_not_created() {
+        let docker = NoDocker;
+        let missing = std::env::temp_dir().join(format!("earendel-pins-missing-{}/webui.db", io::uuid4_hex()));
+        let pins = Pins {
+            chat_url: String::new(),
+            ollama_url: String::new(),
+            email: String::new(),
+            password: String::new(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: Some(missing.clone()),
+        };
+        pins.enable_memory().unwrap();
+        assert_eq!(pins.messages.borrow().as_slice(), ["Non sono riuscito ad accendere la memoria."]);
+        assert!(!missing.exists());
+    }
+
     #[test]
     fn model_body_for_inactive_models_is_bare() {
         let docker = chat_context::NativeDocker;
@@ -855,6 +1013,7 @@ mod tests {
             docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
+            chat_db: None,
         };
         let body = pins.model_body(&s("qwen3.5:4b"), false, false);
         assert_eq!(

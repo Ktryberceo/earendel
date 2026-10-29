@@ -20,6 +20,8 @@ earendel-core = { path = "../core" }
 earendel-job = { path = "../job" }
 earendel-sandbox = { path = "../sandbox" }
 earendel-data = { path = "../data" }
+# The native chat's settings in its SQLite database (chat_server, chat_context): the same pin as earendel-data.
+rusqlite = { version = "=0.40.0", default-features = false, features = ["bundled"] }
 # web_search: search and page reading for the app's jobs and the chat (/earendel/web/*).
 earendel-web = { path = "../web" }
 url = "=2.5.8"

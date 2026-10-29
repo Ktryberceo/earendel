@@ -9,8 +9,25 @@
   `open-webui.log`, and stops it with itself. Chats, documents and settings live in SQLite and
   Chroma under `~/Library/Application Support/Earendel/open-webui/`. Nothing is downloaded at the
   first launch for the chat.
-- Setup chooses by itself: without Docker's chat container running, the chat runs from the app;
-  `EARENDEL_CHAT=docker` keeps the old stack. Fresh chats: Docker's data is not migrated.
+- The chat runs from the app without asking Docker: setup no longer runs `docker ps` or
+  `docker inspect` to choose. `EARENDEL_CHAT=docker` or the Python host keeps the old stack. Fresh
+  chats: Docker's data is not migrated.
+- Setup never downloads or installs Docker Desktop or the Ollama app. When Docker is chosen but
+  missing, or Ollama is chosen in `model-engine.json` but missing, setup stops and says so. An app
+  whose chat bundle is missing stops instead of falling back to Docker.
+- If another program holds the chat port 47322 (the old `earendel-open-webui` container restarts on
+  its own), the host does not start the chat onto it and never proxies to it. The window and setup
+  show who holds the port.
+- Backup from the menu without Docker or gpg (`earendel-setup backup native|verify|extract`):
+  - copies the chat's SQLite and Chroma files (consistent snapshots), uploads, projects and settings;
+  - encrypts with AES-256-GCM, chunked so a damaged or cut archive is refused;
+  - keeps the 14 newest archives.
+- Arc Heavy's panel under the embedded engine asks nothing of the Ollama registry and offers
+  "Prepara" instead of an Ollama download.
+- `earendel-setup pin-chat-models` writes the native chat's SQLite file and never runs `docker exec`.
+- Open WebUI's community sharing is off.
+- The pinned Whisper speech model (`Systran/faster-whisper-base`, MIT, ebe41f70) is bundled beside
+  the chat. The microphone stays hidden while the bundle's PyAV 19 breaks faster-whisper 1.2.1.
 - Web search: Open WebUI's external engine when the built-in search provides its address and key,
   SearXNG when `EARENDEL_SEARXNG_QUERY_URL` is set, otherwise off.
 - Measured: 8 s to a warm chat, 16 s the first time, about 750 MB in one process; the bundle adds

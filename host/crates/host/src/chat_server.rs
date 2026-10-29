@@ -19,7 +19,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The launcher inside the bundled folder; also the marker of a leftover child's command line.
@@ -39,6 +39,24 @@ pub struct Config {
     pub port: u16,
     pub ollama: String,
     pub search: Search,
+    /// The speech-to-text model bundled beside the chat (`Resources/whisper/faster-whisper-base`).
+    pub whisper: Option<PathBuf>,
+}
+
+/// The pinned faster-whisper model `scripts/prepare_whisper_model.py` puts beside the bundled
+/// chat, when it is there (its `model.bin` present) and the bundle can decode audio with it:
+/// faster-whisper 1.2.1 passes `metadata_errors` to `av.open`, which PyAV 19 removed.
+pub fn whisper_model(bundle: &Path) -> Option<PathBuf> {
+    let dir = bundle.parent()?.join("whisper/faster-whisper-base");
+    if !dir.join("model.bin").is_file() {
+        return None;
+    }
+    let pyav_major = std::fs::read_dir(bundle.join("site-packages")).ok()?.flatten().find_map(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let version = name.strip_prefix("av-")?.strip_suffix(".dist-info")?.to_string();
+        version.split('.').next()?.parse::<u32>().ok()
+    })?;
+    (pyav_major < 19).then_some(dir)
 }
 
 /// Where Open WebUI's web search goes.
@@ -93,6 +111,7 @@ impl Config {
             Ok((_, port)) => port,
             Err(e) => return Some(Err(e.msg)),
         };
+        let whisper_bundle = bundle.clone();
         let config = Config {
             python,
             env_file: var("EARENDEL_OPENWEBUI_ENV_FILE").map(PathBuf::from).unwrap_or_else(|| support.join(".env")),
@@ -107,6 +126,7 @@ impl Config {
                 }
                 chosen => chosen,
             },
+            whisper: whisper_model(&whisper_bundle),
         };
         Some(config.check().map(|()| config))
     }
@@ -172,7 +192,18 @@ impl Config {
         set("WEBUI_AUTH", "true");
         set("DEFAULT_MODELS", "qwen3.5:9b");
         set("ENABLE_EVALUATION_ARENA_MODELS", "false");
+        // No links or uploads to openwebui.com.
         set("ENABLE_COMMUNITY_SHARING", "false");
+        // Speech to text: the bundled model only (OFFLINE_MODE stops Open WebUI's download of
+        // "base"); without it the microphone is hidden rather than failing.
+        match &self.whisper {
+            Some(model) => {
+                set("AUDIO_STT_ENGINE", "");
+                set("WHISPER_MODEL", &model.display().to_string());
+                set("WHISPER_MODEL_AUTO_UPDATE", "false");
+            }
+            None => set("USER_PERMISSIONS_CHAT_STT", "false"),
+        }
         // Open WebUI's default is 256 tool calls per answer (S4 row 43: a chat looped until stopped).
         set("CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS", "6");
         match &self.search {
@@ -199,6 +230,40 @@ impl Config {
             }
         }
         env
+    }
+
+    /// The settings above that Open WebUI also saves in its database, where a saved value wins
+    /// over the environment: written into an existing `webui.db` before the chat starts, so a chat
+    /// created by an earlier version follows them too. `Ok(false)` when there is no such database
+    /// (a new chat takes them from the environment).
+    pub fn pin_saved_settings(&self) -> Result<bool, String> {
+        let path = self.data.join("webui.db");
+        if !path.is_file() {
+            return Ok(false);
+        }
+        let db = rusqlite::Connection::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        db.busy_timeout(Duration::from_secs(30)).map_err(|e| e.to_string())?;
+        let columns: Vec<String> = db
+            .prepare("SELECT name FROM pragma_table_info('config')")
+            .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+            .map_err(|e| e.to_string())?;
+        if !["key", "value", "updated_at"].iter().all(|c| columns.iter().any(|n| n == c)) {
+            return Ok(false);
+        }
+        let mut values = vec![("ui.enable_community_sharing", serde_json::json!(false))];
+        if let Some(model) = &self.whisper {
+            values.push(("audio.stt.engine", serde_json::json!("")));
+            values.push(("audio.stt.whisper_model", serde_json::json!(model.display().to_string())));
+        }
+        for (key, value) in values {
+            db.execute(
+                "INSERT INTO config (key, value, updated_at) VALUES (?1, ?2, strftime('%s', 'now')) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                rusqlite::params![key, value.to_string()],
+            )
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(true)
     }
 
     /// The supervised command.
@@ -264,11 +329,64 @@ struct State {
     stopping: bool,
     pid: Option<i32>,
     starts: u32,
+    /// Why the chat is not started: another program holds its port.
+    foreign: Option<String>,
 }
 
 pub struct Supervisor {
     state: Mutex<State>,
     changed: Condvar,
+    port: u16,
+}
+
+/// Who listens on the chat's port.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Owner {
+    Nobody,
+    /// Every listener is in the chat's process group (the supervised child's pid).
+    Ours,
+    /// Some other program (pid 0 when `lsof` cannot name it).
+    Other { pid: i32, name: String },
+}
+
+fn command_of(pid: i32) -> String {
+    Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "command="])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// The owner of `port`'s listening sockets: `group` is the chat's process group, `None` when no
+/// chat runs (then any listener is another program's).
+pub fn owner(port: u16, group: Option<i32>) -> Owner {
+    let listed = Command::new("/usr/sbin/lsof").args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).output();
+    let pids: Vec<i32> = listed
+        .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect())
+        .unwrap_or_default();
+    if pids.is_empty() {
+        return if port_in_use(port) { Owner::Other { pid: 0, name: "un programma che non vedo".into() } } else { Owner::Nobody };
+    }
+    for pid in pids {
+        let pgid = unsafe { libc::getpgid(pid) };
+        if group.is_none() || pgid < 0 || Some(pgid) != group {
+            let command = command_of(pid);
+            let name = command.split_whitespace().next().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
+            return Owner::Other { pid, name: if name.is_empty() { "un programma".into() } else { name } };
+        }
+    }
+    Owner::Ours
+}
+
+/// What the person reads when another program holds the chat's port.
+pub fn refusal(port: u16, owner: &Owner) -> Option<String> {
+    match owner {
+        Owner::Other { pid, name } => Some(format!(
+            "La porta {port} della chat è occupata da {name} (pid {pid}), non dalla chat di Earendel. \
+             Di solito è il vecchio contenitore Docker earendel-open-webui: fermalo in Docker Desktop, poi riapri Earendel."
+        )),
+        _ => None,
+    }
 }
 
 fn kill_group(pid: i32, signal: i32) {
@@ -326,7 +444,7 @@ fn rotate(log: &Path) {
 impl Supervisor {
     /// Start supervising `spec` on a thread of its own.
     pub fn start(spec: Spec) -> Arc<Supervisor> {
-        let supervisor = Arc::new(Supervisor { state: Mutex::new(State::default()), changed: Condvar::new() });
+        let supervisor = Arc::new(Supervisor { state: Mutex::new(State::default()), changed: Condvar::new(), port: spec.port });
         let worker = supervisor.clone();
         std::thread::Builder::new()
             .name("chat-server".into())
@@ -363,6 +481,33 @@ impl Supervisor {
             if self.lock().stopping {
                 return;
             }
+            // Still taken: never start onto a port another program holds (the old Docker chat has
+            // restart: unless-stopped on 47322); a leftover chat of ours is stopped instead.
+            if port_in_use(spec.port) {
+                let held = owner(spec.port, None);
+                if let Owner::Other { pid, .. } = &held {
+                    if *pid > 1 && command_of(*pid).contains(&spec.marker) {
+                        note(&spec.log, &format!("stopping a chat left on port {} (pid {pid})", spec.port));
+                        kill_group(*pid, libc::SIGTERM);
+                        if self.pause(Duration::from_secs(1)) {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+                if let Some(message) = refusal(spec.port, &held) {
+                    let changed = self.lock().foreign.as_ref() != Some(&message);
+                    if changed {
+                        note(&spec.log, &message);
+                        self.lock().foreign = Some(message);
+                    }
+                    if self.pause(Duration::from_secs(1)) {
+                        return;
+                    }
+                    continue;
+                }
+            }
+            self.lock().foreign = None;
             rotate(&spec.log);
             let log = std::fs::OpenOptions::new().create(true).append(true).open(&spec.log);
             let spawned = log.and_then(|out| {
@@ -414,6 +559,26 @@ impl Supervisor {
     /// The running child's pid.
     pub fn pid(&self) -> Option<i32> {
         self.lock().pid
+    }
+
+    /// Why the chat is not running: another program holds its port.
+    pub fn foreign(&self) -> Option<String> {
+        self.lock().foreign.clone()
+    }
+
+    /// Whether the proxy may use the chat port now: `Some(message)` when another program holds
+    /// it. Asked at most every two seconds (`lsof`).
+    pub fn upstream_refusal(&self) -> Option<String> {
+        static CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, answer)) = cache.as_ref() {
+            if at.elapsed() < Duration::from_secs(2) {
+                return answer.clone();
+            }
+        }
+        let answer = self.foreign().or_else(|| refusal(self.port, &owner(self.port, self.pid())));
+        *cache = Some((Instant::now(), answer.clone()));
+        answer
     }
 
     /// How many times the child was started.
@@ -492,6 +657,14 @@ pub fn native() -> bool {
     std::env::var_os("EARENDEL_OPENWEBUI_DIR").is_some_and(|v| !v.is_empty())
 }
 
+static RUNNING: OnceLock<Arc<Supervisor>> = OnceLock::new();
+
+/// The proxy's check before it talks to the chat port: `Some(message)` when this host runs the
+/// chat and another program holds the port. `None` when the chat is not this host's (Docker).
+pub fn upstream_refusal() -> Option<String> {
+    RUNNING.get()?.upstream_refusal()
+}
+
 /// Called by the host's `main_with`: start the chat when this host owns it.
 pub fn start_from_env() -> Option<Arc<Supervisor>> {
     let config = match Config::from_env()? {
@@ -508,7 +681,11 @@ pub fn start_from_env() -> Option<Arc<Supervisor>> {
             return None;
         }
     };
+    if let Err(message) = config.pin_saved_settings() {
+        note(&config.log(), &format!("the chat's saved settings were not updated: {message}"));
+    }
     let supervisor = Supervisor::start(spec);
+    let _ = RUNNING.set(supervisor.clone());
     stop_with_host(supervisor.clone());
     Some(supervisor)
 }

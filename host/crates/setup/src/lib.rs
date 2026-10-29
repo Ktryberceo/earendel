@@ -12,6 +12,7 @@ pub mod pyjson;
 pub mod prepare_models;
 pub mod installer_io;
 pub mod mac_setup;
+pub mod native_backup;
 pub mod plist;
 pub mod setup_diagnostics;
 pub mod setup_runner;
@@ -39,6 +40,7 @@ pub fn cli(args: &[String]) -> i32 {
         },
         Some("installer-io") => installer_io::cli(rest),
         Some("setup-runner") => setup_runner::cli(rest),
+        Some("backup") => native_backup::cli(rest),
         Some("backup-extract") => backup::extract_cli(rest),
         Some("backup-state") => backup::state_cli(rest),
         Some("check-backup") => backup::check_cli(rest),
@@ -59,6 +61,8 @@ const USAGE: &str = "subcommands (each replaces the script named after it, same 
   installer-io mount DMG | download URL DEST | mount-point < PLIST
                                        scripts/installer_io.py
   setup-runner SCRIPT [ARGS]           scripts/setup-runner.py
+  backup native | verify ARCHIVE | extract ARCHIVE DEST
+                                       the window's backup without Docker or gpg
   backup-extract check|extract|self-check ...
                                        scripts/backup-extract.py
   backup-state --output F --files-root D [...]

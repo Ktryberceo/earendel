@@ -103,6 +103,10 @@ impl OpenWebUi {
     }
 
     fn connect(&self) -> Option<TcpStream> {
+        // Never another program's server on the chat port (chat_server::owner).
+        if crate::chat_server::upstream_refusal().is_some() {
+            return None;
+        }
         let deadline = Instant::now() + Duration::from_secs_f64(CONNECT_TIMEOUT);
         let addresses: Vec<SocketAddr> = (self.host.as_str(), self.port).to_socket_addrs().ok()?.collect();
         for address in addresses {
