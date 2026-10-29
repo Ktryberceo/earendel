@@ -301,7 +301,13 @@ statuses (shim + rust_test + scenario), not a run; at 27b0f200 the map gives 1,2
 R1's run on 27b0f200 under the rule above (run_all + native proofs) gives 1,261 / 1,415 = 89.1 %,
 target 1,274: the 16 shim rows run_all does not route (test_earendel_mcp ×9, developer_tools ×2,
 environment_gaps ×2, skill_learning ×3) need their own runners (mcp/, jobs/, runtime/run_tests.py)
-with Rust reached before S1 counts as met. Proposal recorded for the founder, from the next measurement on only: a host-only S1 that
+with Rust reached before S1 counts as met. Closed the same day: the 9 MCP tests pass with
+tests/rust_port/mcp/run_tests.py against `earendel-host mcp` (scenario rows); the other 7 check Python
+source or constants, which no runner can route, so the same property is now proven in Rust by 6 native
+tests (rust_test rows; NoLiveOllama stays shim). On R1's results.tsv with this map: **1,276 / 1,415 =
+90.2 %** under the recorded rule (rust_test/scenario rows on their native proofs, as on 10-26, where the
+gap to strict was the fault-injection tests proven natively); 1,244 = 87.9 % if rust_test rows that fail
+with ports are excluded (the stricter snippet sent to R1); strict 1,150 = 81.3 %. Proposal recorded for the founder, from the next measurement on only: a host-only S1 that
 excludes test modules importing no host module (measured: claude_actor, claude_matrix,
 curriculum_tasks, leggi_dati, bundle_bytecode; to confirm: bench_runner, bench_tasks,
 training_dataset, supply_chain). Both numbers are reported at the same commit.

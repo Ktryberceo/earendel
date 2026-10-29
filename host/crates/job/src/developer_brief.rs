@@ -715,6 +715,23 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
 mod tests {
     use super::*;
 
+    #[test]
+    fn test_brief_limits_follow_the_slowest_measured_model() {
+        // test_environment_gaps.TimeLimits: Medium writes briefs at 8-9 tokens/s; limits follow measured speed.
+        assert!(BRIEF_LIMIT_S as f64 >= BRIEF_TOKENS as f64 / 8.0);
+        assert!(CHECK_LIMIT_S as f64 >= CHECK_TOKENS as f64 / 8.0);
+    }
+
+    #[test]
+    fn test_the_environment_says_there_is_no_cargo() {
+        // test_environment_gaps.BriefFaithful.
+        let rust = ENVIRONMENT.iter().find(|(k, _)| *k == "rust").map(|(_, v)| *v).unwrap();
+        assert!(rust.contains("no Cargo"), "{rust}");
+        assert!(rust.contains("build/app"), "{rust}");
+        let instruction = BRIEF_INSTRUCTION.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        assert!(instruction.contains("copy"));
+    }
+
     fn brief() -> Value {
         json!({"goal": "Uno strumento che conta i colori.", "requirements": ["Legge lo schermo due volte al secondo.",
             "Mostra il conteggio in una finestra."], "interfaces": ["finestra"], "constraints": ["offline"],

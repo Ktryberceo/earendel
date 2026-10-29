@@ -794,7 +794,7 @@ test_developer_tools.ToolLoopTests.test_reasoning_cut_by_the_cap_is_followed_by_
 test_developer_tools.ToolLoopTests.test_repeated_call_on_unchanged_source_is_not_run	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_review_concern_is_returned_and_unchanged_source_cannot_pass	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_run_check_accepts_only_existing_profiles	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
-test_developer_tools.ToolLoopTests.test_the_call_limit_the_host_enforces_is_the_one_it_states	pure	developer_tools	shim	jobs/run_tests.py (3.12.14)	0	0
+test_developer_tools.ToolLoopTests.test_the_call_limit_the_host_enforces_is_the_one_it_states	pure	developer_tools	rust_test	earendel-job developer_tools::environment_gap_tests::test_the_call_limit_the_host_enforces_is_the_one_it_states	0	0
 test_developer_tools.ToolLoopTests.test_the_last_turns_remind_the_actor_to_finish	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_the_static_review_blocks_at_most_twice_per_job	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_developer_tools.ToolLoopTests.test_three_failing_checks_ask_for_reflection_and_plan_is_kept	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
@@ -917,15 +917,15 @@ test_developer_workspace.HostExecution.test_tests_may_call_ffmpeg_as_a_child	whi
 test_developer_workspace.HostExecution.test_timeout_cancel_and_following_success_clean_process_group	boundary	developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_earendel_bridge.AgentInTheActorsPlace.test_a_scripted_agent_goes_through_a_whole_job	whitebox	developer_tools,developer_workspace	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	1
 test_earendel_bridge.AgentInTheActorsPlace.test_replies_keep_the_models_shape	pure		python_only		0	0
-test_earendel_mcp.ServerTests.test_a_failed_or_crashed_job_is_not_ok	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_a_second_build_is_refused_while_one_runs	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_bad_arguments_are_tool_errors_not_crashes	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_build_reports_progress_then_the_hosts_verdict	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_initialize_and_list_tools	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_malformed_client_lines_get_errors_and_the_server_stays_up	boundary	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_runs_as_a_stdio_process	boundary	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_serve_speaks_newline_delimited_json	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
-test_earendel_mcp.ServerTests.test_unknown_method_is_a_json_rpc_error	pure	earendel_mcp	shim	tests/rust_port/mcp/run_tests.py + mcp_diff.py (3.12.14)	0	0
+test_earendel_mcp.ServerTests.test_a_failed_or_crashed_job_is_not_ok	pure	earendel_mcp	scenario	tests/rust_port/mcp/run_tests.py 9/9 against earendel-host mcp (11 Rust servers, 22 exchanges), 3.12.14, 2026-10-29	0	0
+test_earendel_mcp.ServerTests.test_a_second_build_is_refused_while_one_runs	pure	earendel_mcp	scenario	tests/rust_port/mcp/run_tests.py 9/9 against earendel-host mcp (11 Rust servers, 22 exchanges), 3.12.14, 2026-10-29	0	0
+test_earendel_mcp.ServerTests.test_bad_arguments_are_tool_errors_not_crashes	pure	earendel_mcp	scenario	tests/rust_port/mcp/run_tests.py 9/9 against earendel-host mcp (11 Rust servers, 22 exchanges), 3.12.14, 2026-10-29	0	0
+test_earendel_mcp.ServerTests.test_build_reports_progress_then_the_hosts_verdict	pure	earendel_mcp	scenario	tests/rust_port/mcp/run_tests.py 9/9 against earendel-host mcp (11 Rust servers, 22 exchanges), 3.12.14, 2026-10-29	0	0
+test_earendel_mcp.ServerTests.test_initialize_and_list_tools	pure	earendel_mcp	scenario	tests/rust_port/mcp/run_tests.py 9/9 against earendel-host mcp (11 Rust servers, 22 exchanges), 3.12.14, 2026-10-29	0	0
+test_earendel_mcp.ServerTests.test_malformed_client_lines_get_errors_and_the_server_stays_up	boundary	earendel_mcp	scenario	tests/rust_port/mcp/run_tests.py 9/9 against earendel-host mcp (11 Rust servers, 22 exchanges), 3.12.14, 2026-10-29	0	0
+test_earendel_mcp.ServerTests.test_runs_as_a_stdio_process	boundary	earendel_mcp	scenario	tests/rust_port/mcp/run_tests.py 9/9 against earendel-host mcp (11 Rust servers, 22 exchanges), 3.12.14, 2026-10-29	0	0
+test_earendel_mcp.ServerTests.test_serve_speaks_newline_delimited_json	pure	earendel_mcp	scenario	tests/rust_port/mcp/run_tests.py 9/9 against earendel-host mcp (11 Rust servers, 22 exchanges), 3.12.14, 2026-10-29	0	0
+test_earendel_mcp.ServerTests.test_unknown_method_is_a_json_rpc_error	pure	earendel_mcp	scenario	tests/rust_port/mcp/run_tests.py 9/9 against earendel-host mcp (11 Rust servers, 22 exchanges), 3.12.14, 2026-10-29	0	0
 test_environment_gaps.ShellHonesty.test_the_descriptions_name_the_shell_that_really_runs	pure	developer_tools	scenario	jobs/texts_diff.py (TOOLS); SHELL_COMMAND and skills: sandbox/core owners	0	0
 test_environment_gaps.Feedback.test_a_clean_build_says_there_was_no_compiler_output_and_how_it_built	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
 test_environment_gaps.Feedback.test_a_long_summary_is_refused_with_its_measured_length	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
@@ -942,7 +942,7 @@ test_environment_gaps.StaleProgram.test_running_build_app_after_an_edit_rebuilds
 test_environment_gaps.StaleProgram.test_the_rust_test_profile_says_build_app_is_not_rebuilt	pure		shim	shim.py --port developer_skills test_environment_gaps (3.12.14): 32/32, developer_skills.read 2 Rust calls	0	0
 test_environment_gaps.UntrustedData.test_the_persons_file_and_earlier_output_are_marked_untrusted	whitebox	developer_tools	shim	run_all.py, all ports (3.12.14), 2026-10-27	0	1
 test_environment_gaps.UntrustedData.test_the_prompt_says_program_output_and_files_are_data	pure	developer_tools	scenario	jobs/texts_diff.py 31 texts 0 differences (3.12.14), 2026-10-27	0	0
-test_environment_gaps.TimeLimits.test_brief_limits_follow_the_slowest_measured_model	pure		shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); developer_brief_diff constants	0	0
+test_environment_gaps.TimeLimits.test_brief_limits_follow_the_slowest_measured_model	pure		rust_test	earendel-job developer_brief::tests::test_brief_limits_follow_the_slowest_measured_model	0	0
 test_environment_gaps.DeadlineFromSpeed.test_a_fast_model_keeps_the_deadline	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
 test_environment_gaps.DeadlineFromSpeed.test_a_slow_model_gets_more_time_once	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
 test_environment_gaps.DeadlineFromSpeed.test_the_job_reports_where_its_time_went	pure	developer_tools	shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); jobs/replay_diff.py 0:300	0	0
@@ -958,7 +958,7 @@ test_environment_gaps.BriefFaithful.test_an_exact_text_is_copied_back_from_the_r
 test_environment_gaps.BriefFaithful.test_an_item_cut_at_the_length_limit_is_dropped	pure		shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14)	0	0
 test_environment_gaps.BriefFaithful.test_assumed_defaults_say_which_question_they_answer	pure		shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14)	0	0
 test_environment_gaps.BriefFaithful.test_items_that_contradict_the_request_are_dropped_by_a_check	pure		shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14)	0	0
-test_environment_gaps.BriefFaithful.test_the_environment_says_there_is_no_cargo	pure		shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14); texts pinned by extract_job_texts.py --check	0	0
+test_environment_gaps.BriefFaithful.test_the_environment_says_there_is_no_cargo	pure		rust_test	earendel-job developer_brief::tests::test_the_environment_says_there_is_no_cargo	0	0
 test_environment_gaps.BriefFaithful.test_tools_that_do_not_exist_never_reach_the_developer	pure		shim	jobs/run_tests.py --port developer_brief --port developer_acceptance (3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_extended_export_sanitizes_samples_and_comparison	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
 test_extended_verification.ExtendedTests.test_groups_do_not_pool_models_outcomes_or_operations	pure	portable_verification	shim	run_all.py, all ports (3.15.1, 3.12.14)	0	0
@@ -1373,12 +1373,12 @@ test_skill_learning.PromotionAndUsage.test_usage_is_recorded_and_unhelpful_skill
 test_skill_learning.PersonFirst.test_a_job_that_keeps_yielding_is_set_aside_not_deleted	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
 test_skill_learning.PersonFirst.test_a_new_request_cancels_the_writer_and_the_job_is_retried	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	1
 test_skill_learning.PersonFirst.test_after_yielding_the_lease_is_free_before_the_request_goes_on	whitebox	developer_skill_learning	python_only		1	1
-test_skill_learning.PersonFirst.test_every_request_and_job_start_yields_first	whitebox	developer_runtime,developer_skill_learning,task_loop	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
+test_skill_learning.PersonFirst.test_every_request_and_job_start_yields_first	whitebox	developer_runtime,developer_skill_learning,task_loop	rust_test	earendel-host developer_runtime::learn::hook_tests::test_every_request_and_job_start_yields_first	1	0
 test_skill_learning.PersonFirst.test_the_writer_holds_the_job_lease_and_never_loads_a_model	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
 test_skill_learning.PersonFirst.test_the_writer_waits_while_the_person_is_active	whitebox	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	1	0
-test_skill_learning.Hooks.test_ported_text_carries_its_licence	pure	developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	0	0
+test_skill_learning.Hooks.test_ported_text_carries_its_licence	pure	developer_skill_learning	rust_test	earendel-core developer_skill_learning::tests::test_ported_text_carries_its_licence	0	0
 test_skill_learning.Hooks.test_read_skill_is_recorded_in_the_job_history	pure		shim	envjob tool_loop skill_read row + skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	0	0
-test_skill_learning.Hooks.test_the_runtime_calls_learning_after_a_job	pure	developer_runtime,developer_skill_learning	shim	skills differentials + shim + runtime run_tests (3.12.14), 08fa8f6b..91410717	0	0
+test_skill_learning.Hooks.test_the_runtime_calls_learning_after_a_job	pure	developer_runtime,developer_skill_learning	rust_test	earendel-host developer_runtime::learn::hook_tests::test_the_runtime_calls_learning_after_a_job	0	0
 test_skill_usage.SkillUsageTests.test_a_corrupt_file_starts_over_and_old_jobs_are_dropped	whitebox	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	1
 test_skill_usage.SkillUsageTests.test_reads_are_counted_once_per_job_against_the_verdict	pure	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0
 test_skill_usage.SkillUsageTests.test_suggestions_never_read_idle_and_never_verified	pure	skill_usage	shim	skills differentials + shim (3.15.1, 3.12.14)	0	0

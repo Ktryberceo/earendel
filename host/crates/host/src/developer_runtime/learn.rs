@@ -339,3 +339,32 @@ mod tests {
         assert!(pairs.iter().any(|(k, v)| matches!((k, v), (Py::Str(k), Py::Str(n)) if k == "name" && n == "progetto.zip")));
     }
 }
+
+#[cfg(test)]
+mod hook_tests {
+    /// Body of `fn name` in `source`, up to `limit` bytes.
+    fn body<'a>(source: &'a str, name: &str, limit: usize) -> &'a str {
+        let start = source.find(name).unwrap_or_else(|| panic!("{name} not found"));
+        &source[start..(start + limit).min(source.len())]
+    }
+
+    #[test]
+    fn test_every_request_and_job_start_yields_first() {
+        // test_skill_learning.PersonFirst: a skill being drafted yields to any new request, and the drain
+        // runs only under the developer job's lease (ADMISSION).
+        let handler = body(include_str!("../task_loop/completion.rs"), "pub async fn handle_completion", 600);
+        let first = handler.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with("pub async fn"));
+        assert_eq!(first, Some("crate::developer_runtime::learn::native::yield_learning();"));
+        let drain = body(include_str!("../task_loop/runtime_env.rs"), "fn learning_drain", 1200);
+        assert!(drain.contains("lease: Some(self.0.host.admission.clone())"), "{drain}");
+        assert!(drain.contains("native::start_drain(setup)"));
+    }
+
+    #[test]
+    fn test_the_runtime_calls_learning_after_a_job() {
+        // test_skill_learning.Hooks: the runtime starts learning after a job, and the module ships in the
+        // host (compiled into earendel-core, where the Python host bundles developer_skill_learning.py).
+        assert!(include_str!("owned.rs").contains("self.learn_after_job(&job, &result_ref, &history, turn, body, &job_id, lp)?;"));
+        assert!(include_str!("../../../core/src/lib.rs").contains("pub mod developer_skill_learning;"));
+    }
+}

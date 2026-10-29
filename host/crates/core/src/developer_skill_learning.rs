@@ -1614,6 +1614,14 @@ impl Host for BridgeHost<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn test_ported_text_carries_its_licence() {
+        // test_skill_learning.Hooks: the Hermes Agent text keeps its MIT notice.
+        let notice = include_str!("../../../../scripts/licenses/hermes-agent-MIT.txt");
+        assert!(notice.contains("Copyright (c) 2025 Nous Research"));
+        assert!(include_str!("developer_skill_learning.rs").contains("hermes-agent-MIT.txt"));
+    }
+
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("skill-learning-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

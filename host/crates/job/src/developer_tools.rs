@@ -583,6 +583,14 @@ mod environment_gap_tests {
     use super::*;
 
     #[test]
+    fn test_the_call_limit_the_host_enforces_is_the_one_it_states() {
+        // test_developer_tools.ToolLoopTests: the prompt said "a few" calls, the host refused the fifth.
+        let stated = format!("at most {MAX_CALLS_PER_TURN} tool calls per turn, and none after finish");
+        assert!(TOOL_INSTRUCTION.contains(&stated), "{stated}");
+        assert_eq!(ToolsConfig::default().max_calls_per_turn, MAX_CALLS_PER_TURN);
+    }
+
+    #[test]
     fn the_actor_context_accepts_only_powers_of_two_in_range() {
         // test_environment_gaps.ContextSwitch: '', '131072', '100000', 'x'.
         assert_eq!(context_tokens(None), 65536);
