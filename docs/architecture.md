@@ -80,7 +80,19 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
    `promoted/`, which `developer_skills` lists after the hand-written skills, only when the bench with it
    (`EARENDEL_CANDIDATE_SKILLS`) did not score lower; `curate` archives unhelpful or idle ones, never
    deleting. Bench runs never learn; `skill_learning: false` turns it off for the human test gate.
-8. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
+8. **Host browser for web pages** (2026-10-29, Rust host only) — `host/crates/sandbox/src/web.rs`
+   `Workspace::check_web(path, steps)`: serves a snapshot of the project's admitted sources on a
+   private 127.0.0.1 port (socket2, no `SO_REUSEADDR`, GET/HEAD, listed paths only) and runs
+   `scripts/developer-support/web_check.swift` (compiled once into `~/Library/Caches/Earendel`, like
+   `screen_pattern.swift`): system WebKit in a never-shown window, non-persistent data, a content rule
+   list that blocks every URL outside the origin, links and forms to other origins stopped in the page,
+   navigation policy and popups refused, and a proxy sink as a last wall for non-loopback hosts (not
+   measurable offline; loopback bypasses it). Steps: click (accessible
+   name), type (field label), press (Enter, Tab…). Result: page text, controls, console errors,
+   missing files, blocked requests, `build/web-check/screenshot.png`. Arc gets the `check_web` tool in
+   web jobs (role `frontend` or contract kind `web`); the acceptance checker uses it for kind `web`.
+   Not covered: a project server (`server.mjs`), binary assets (sources are UTF-8 only).
+9. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
    drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics through
    the Objective-C runtime (no crates).
 

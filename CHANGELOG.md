@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Earendel opens the web pages Arc builds
+
+- A web page Arc writes (index.html with its CSS and JavaScript) is opened by Earendel in the Mac's
+  own WebKit, off screen and offline: nothing outside the page's local address can load. Earendel clicks
+  buttons by their name, types into fields, and reads what the page shows, its errors and a screenshot.
+- Arc can do the same while working (`check_web`, only in web projects), and the final check before
+  "Progetto verificato" uses it: a page whose button throws an error or does nothing is delivered with
+  reservations. Rust host only.
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress
