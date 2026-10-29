@@ -8,7 +8,7 @@ cambiato, risultato misurato, prossimo passo.
 - 20 richieste nuove nella finestra (righe 26–45 di output/S4-registro.md): 13 PASS, 6 FAIL, 1 non eseguita; copia di sicurezza prima su M2 990 PRO.
 - Corretti: comando sui CSV scritto conoscendo le prime righe (33, 42); quadre e $ non più formule (42); tempo di lettura degli allegati lunghi (44); il controllo d'accettazione lancia il file consegnato (37); id di progetto scritto in chat = quel progetto (38); comandi rifiutati → progetto o risposta in chat (39, 43).
 - Note: titoli delle chat dei progetti, Scarica della sua misura, comando e "Cosa ho fatto" nella consegna, leggi_dati usato o tolto, niente commenti in cinese.
-- Velocità: Heavy in chat a 131072 così Light resta caricato (prima ogni messaggio li scambiava: 25–62 s alla prima parola); router su Heavy misurato e scartato (97/104).
+- Velocità: ogni messaggio scambia Heavy e Light (25–62 s alla prima parola). Heavy in chat a 131072 provato e tolto: decisione di Giuseppe, 256K minimo per ogni servizio (ora un test); router su Heavy scartato (97/104). La convivenza passa alla sessione del motore incorporato.
 - check.sh verde; build in output/dist-031-rc1-fixes. Prova dal vivo rinviata alla prova senza Docker. Aperto: doppia data se lo script si rilancia (37).
 
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)

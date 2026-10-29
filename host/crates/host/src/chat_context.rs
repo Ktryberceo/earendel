@@ -42,12 +42,9 @@ Write in the language of the conversation.
 ### Recent Messages Kept In Context:
 {{RECENT_MESSAGES}}";
 
-/// Heavy chats at 131072 (rc1 trial 2026-10-29): at 262144 Heavy (30.5 GiB) and Light, the router
-/// (9.2 GiB), did not fit together in the Mac's free memory (≈36 GiB with Heavy unloaded), so every
-/// message evicted one for the other and the first word took 25-62 s. At 131072 both stay loaded;
-/// projects keep 262144 (`developer_tools::MODEL_NUM_CTX`). Light and Medium keep the profile until
-/// measured; the 8192 profile keeps every model at 8192.
-pub const HEAVY_CHAT: (&str, i128) = ("qwen3.6:35b-coding", 131072);
+/// Heavy chats at 262144, measured on this Mac on 2026-10-29 (`developer_tools::MODEL_NUM_CTX`). Light and
+/// Medium keep the profile until measured; the 8192 profile keeps every model at 8192.
+pub const HEAVY_CHAT: (&str, i128) = ("qwen3.6:35b-coding", 262144);
 
 /// `CHAT_NUM_CTX`, `COMPACT_AT`, `COMPACT_CAP`, `MODEL_NUM_CTX`.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,7 +81,7 @@ impl Profile {
         })
     }
 
-    /// `MODEL_NUM_CTX` of a profile: Heavy at [`HEAVY_CHAT`] with the standard 32768 profile only.
+    /// `MODEL_NUM_CTX` of a profile: Heavy at 262144 with the standard 32768 profile only.
     pub fn models_for(chat_num_ctx: i128) -> Vec<(String, i128)> {
         if chat_num_ctx == 32768 { vec![(HEAVY_CHAT.0.to_string(), HEAVY_CHAT.1)] } else { Vec::new() }
     }
@@ -225,11 +222,30 @@ pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String>
 mod tests {
     use super::*;
 
+    /// Founder decision 2026-10-29: "256k è il minimo per ogni servizio". Every context this host
+    /// sets for a model, in the chat and in projects, is at least 262144 (rc1 fixes had lowered the
+    /// chat to 131072 for speed; reverted).
+    #[test]
+    fn no_configured_context_is_below_256k() {
+        const MINIMUM: i128 = 262144;
+        let chat = Profile::new(32768).unwrap().model_num_ctx;
+        assert!(!chat.is_empty());
+        for (model, n) in &chat {
+            assert!(*n >= MINIMUM, "chat context of {model} is {n}");
+        }
+        assert!(HEAVY_CHAT.1 >= MINIMUM);
+        let projects = earendel_job::developer_tools::MODEL_NUM_CTX;
+        assert!(!projects.is_empty());
+        for (model, n) in projects {
+            assert!(i128::from(n) >= MINIMUM, "project context of {model} is {n}");
+        }
+    }
+
     #[test]
     fn profiles_follow_the_module_constants() {
         assert_eq!(
             Profile::new(32768).unwrap(),
-            Profile { chat_num_ctx: 32768, compact_at: 24000, compact_cap: 28000, model_num_ctx: vec![("qwen3.6:35b-coding".into(), 131072)] }
+            Profile { chat_num_ctx: 32768, compact_at: 24000, compact_cap: 28000, model_num_ctx: vec![("qwen3.6:35b-coding".into(), 262144)] }
         );
         assert_eq!(Profile::new(8192).unwrap(), Profile { chat_num_ctx: 8192, compact_at: 4096, compact_cap: 7168, model_num_ctx: vec![] });
         assert_eq!(Profile::new(4096).unwrap_err().message, "Unsupported Earendel context profile");
@@ -238,11 +254,11 @@ mod tests {
     #[test]
     fn heavy_chats_at_its_measured_context_and_the_others_at_the_profile() {
         let sql = statements(&Profile::new(32768).unwrap(), &CHAT_MODELS, SUMMARY_PROMPT).join("\n");
-        assert!(sql.contains("'{\"num_ctx\": 131072, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.6:35b-coding';"));
+        assert!(sql.contains("'{\"num_ctx\": 262144, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.6:35b-coding';"));
         assert!(sql.contains("'{\"num_ctx\": 32768, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.5:9b';"));
         assert!(sql.contains("'{\"num_ctx\": 32768, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.8:27b';"));
         let small = statements(&Profile::new(8192).unwrap(), &CHAT_MODELS, SUMMARY_PROMPT).join("\n");
-        assert!(!small.contains("131072"));
+        assert!(!small.contains("262144"));
     }
 
     struct Fails;

@@ -15,9 +15,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   asks for less than the chat. The chat's own limits also count silence only: a 212 KB attachment
   (≈76K tokens, 2.8 bytes per token) was still being read at 52K tokens when the 120 s analysis limit
   stopped it; the limit now adds the attachments' reading time at 80 tokens/s (`reasoning::read_s`).
-  Fix: Heavy chats at 131072 (projects keep 262144): ≈25 GiB predicted, which leaves room for Light's
-  9.2 GiB. After a project has loaded Heavy at 262144 the next chat message swaps once, then both stay.
-  Rejected: routing with Heavy itself (97/104 on h1, c1, a1, r1 against Light's 104/104; its misses
+  Tried and reverted the same evening: Heavy chatting at 131072 (≈25 GiB predicted, room for Light's
+  9.2 GiB). Founder decision: "256k è il minimo per ogni servizio", now a test
+  (`chat_context::no_configured_context_is_below_256k`); co-residence of Heavy 256K and Light goes to
+  the embedded llama.cpp engine. Also rejected: routing with Heavy itself (97/104 on h1, c1, a1, r1 against Light's 104/104; its misses
   read attachments with cat, head or PyPDF2).
 
 - **2026-10-29 — Heavy at 262144, and what a larger context costs in time.** Heavy loads at n_ctx 262144
