@@ -32,6 +32,8 @@ num-traits.workspace = true
 # HTTPS for installer downloads and the Ollama registry manifest (decision S4-TLS in
 # docs/rust-migration/S4-setup-plan.md): rustls with the ring provider, no default features
 # (no aws-lc-rs, no C build beyond ring's own), roots from the same PEM bundle CPython's ssl reads.
+# AES-256-GCM and HKDF for the native backup (native_backup.rs): the ring rustls already uses.
+ring = "=0.17.14"
 rustls = { version = "=0.23.43", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "=1.15.1", features = ["std"] }
 

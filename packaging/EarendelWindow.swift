@@ -929,8 +929,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         let ask = NSAlert()
         ask.messageText = italian ? "Faccio una copia." : "Making a backup."
         var detail = italian
-            ? "La chat si ferma un attimo, poi torna. I modelli restano dove sono."
-            : "The chat pauses briefly, then returns. The models stay where they are."
+            ? "Copio la chat, i progetti e le impostazioni in un archivio cifrato in Application Support/Earendel/backups. La chat resta aperta. I modelli restano dove sono."
+            : "I copy the chat, the projects and the settings into an encrypted archive in Application Support/Earendel/backups. The chat stays open. The models stay where they are."
         if let latest = latestBackup() {
             detail += italian ? "\n\nUltima copia: \(latest)" : "\n\nLatest backup: \(latest)"
         }
@@ -1180,7 +1180,7 @@ private func latestBackup() -> String? {
         includingPropertiesForKeys: [.contentModificationDateKey]
     )) ?? []
     return files
-        .filter { $0.pathExtension == "gpg" }
+        .filter { $0.pathExtension == "earendel-backup" || $0.pathExtension == "gpg" }
         .max { left, right in
             let leftDate = (try? left.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             let rightDate = (try? right.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -1189,40 +1189,36 @@ private func latestBackup() -> String? {
         .lastPathComponent
 }
 
+// The copy is made by earendel-setup (host/crates/setup/src/native_backup.rs): the chat's SQLite and
+// Chroma files, the projects and the settings, AES-256-GCM, no Docker and no gpg.
 private func runBackup() -> String {
     let italian = Locale.current.language.languageCode?.identifier == "it"
-    guard let root = stackRoot() else {
-        return italian ? "Non trovo la chat da copiare." : "I cannot find the chat to copy."
+    guard let resources = Bundle.main.resourceURL else {
+        return italian ? "Manca il programma della copia." : "The backup program is missing."
     }
-    let script = URL(fileURLWithPath: root).appendingPathComponent("scripts/backup.sh")
-    guard FileManager.default.fileExists(atPath: script.path) else {
+    let setup = resources.appendingPathComponent("earendel-setup")
+    guard FileManager.default.isExecutableFile(atPath: setup.path) else {
         return italian ? "Manca il programma della copia." : "The backup program is missing."
     }
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/bash")
-    process.arguments = [script.path]
-    var environment = ProcessInfo.processInfo.environment
-    environment["EARENDEL_ROOT"] = root
-    environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (environment["PATH"] ?? "")
-    if let resources = Bundle.main.resourceURL {
-        environment["PATH"] = resources.appendingPathComponent("python/bin").path + ":" + environment["PATH"]!
-    }
-    environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    process.environment = environment
+    process.executableURL = setup
+    process.arguments = ["backup", "native"]
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = pipe
     do { try process.run() } catch {
         return italian ? "Non riesco a fare la copia." : "I cannot make the backup."
     }
+    let output = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
-    let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    let text = String(data: output, encoding: .utf8) ?? ""
     if process.terminationStatus != 0 {
         let last = text.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
         return last.isEmpty ? (italian ? "La copia non è riuscita." : "The backup did not finish.") : last
     }
     if let line = text.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("backup:") }) {
-        return String(line)
+        let path = line.dropFirst("backup:".count).trimmingCharacters(in: .whitespaces)
+        return (italian ? "Copia fatta: " : "Backup finished: ") + URL(fileURLWithPath: path).lastPathComponent
     }
     return italian ? "Copia fatta." : "Backup finished."
 }
