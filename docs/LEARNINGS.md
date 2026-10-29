@@ -5,6 +5,17 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-29 — In the app, every chat message swaps Heavy and Light.** rc1 trial in the real window
+  (S4 rows 26–44): the first word took 25–62 s even for one-line answers. `~/.ollama/logs/server.log`
+  shows, for each message, "predicted to exceed available memory, evicting": Light (9.2 GiB, the
+  router) evicts Heavy (30.5 GiB at 262144), then Heavy evicts Light, usually reloaded with mmap
+  disabled (`load_mode = none`, a full read from disk). The limit is `system_free` (≈26 GB with the
+  Docker VM and the apps running), not the GPU (45 GB free). It already happened at 32768 (14:16,
+  21.5 + 9.2 GiB). A project also loaded Heavy at 65536 (20:47, 21:10), so some part of the job still
+  asks for less than the chat. The chat's own limits also count silence only: a 212 KB attachment
+  (≈76K tokens, 2.8 bytes per token) was still being read at 52K tokens when the 120 s analysis limit
+  stopped it; the limit now adds the attachments' reading time at 80 tokens/s (`reasoning::read_s`).
+
 - **2026-10-29 — Heavy at 262144, and what a larger context costs in time.** Heavy loads at n_ctx 262144
   on the M2 Max (KV 5,120 MiB + 512 MiB MTP, all on the GPU, 12.6 s, no swap growth; needle found at
   ~19K and ~107K tokens, session C). Prompt reading slows with depth: 19,135 tokens at 501 tokens/s,
@@ -478,6 +489,27 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   reviewer.
 
 ## Product behavior
+
+- **2026-10-29 — Anything written before the code guesses names; resolve it against what was
+  delivered.** rc1 trial row 37: the acceptance contract (written from the request alone, by design)
+  ran `python3 rename_photos.py`; Arc delivered `main.py`, so the checker saw "can't open file" and the
+  delivery said "con riserve" for a working script. The same error is in seven job evidences since
+  28/10 (`.earendel-jobs/*-evidence.json`, phase `checker`). The checker now runs `main` with the same
+  suffix, or the only top-level source, when the named script does not exist
+  (`developer_checker::delivered_command`). The same root as the command path's `KeyError: 'data'`
+  (rows 33, 42, V4): a command written from a file name guesses the separator and the columns; the
+  router's note now carries the first three lines of a text attachment (`attachment_preview`).
+- **2026-10-29 — The router's misses in the real app did not reproduce outside it.** Rows 39 and 43
+  (correction and "cosa stampa?" in a project chat) went to `command` in the app; the same saved
+  chat (read from Postgres, assistant turns with their `<details>` blocks) replayed through
+  `first_action` on Light gave develop 3/3 and chat 3/3. Row 38 (a new chat opening with
+  "progetto-<id>:") went to chat 12 times out of 12, also with a note saying the id names a
+  delivered project (four wordings): notes do not move Light there, so that note was not kept.
+  Before changing the router for these, capture the exact messages the host sends (they are not in
+  the diagnostics today).
+- **2026-10-29 — Backslash escapes are formulas in the chat.** `plain_output` escaped `[` as `\[`;
+  Open WebUI renders `\[ … \]` (and `$…$`) as math, so `['data;km;minuti', None]` showed in italics
+  (row 42). Brackets and dollars are HTML entities now.
 
 - **2026-10-28 — "Verificato" meant "no review concern", not "someone saw it work".** A native chat
   delivery whose output never changed with its input was labelled "Progetto verificato": the receipt

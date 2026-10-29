@@ -188,6 +188,20 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("24", body["messages"][0]["content"])
 
 
+class ReadingTime(unittest.TestCase):
+    def test_a_long_attachment_gets_its_reading_time(self):
+        # rc1 trial 2026-10-29: a 212 KB register was cut on the 120 s limit while still being read.
+        item = {"type": "file", "id": "f1", "size": 212_806, "file": {"id": "f1", "meta": {"size": 212_806}}}
+        body = {"files": [item], "user_message": {"files": [item]},
+                "messages": [{"role": "user", "content": "chi è oggi l'amministratore?"}]}
+        self.assertEqual(reasoning.read_s(body), 1065)
+        turn = {}
+        decision = reasoning.attach_decision(turn, body, 100.0)
+        self.assertEqual((decision.kind, turn["read_s"], turn["limit_s"]), (reasoning.ANALYSIS, 1065, 120 + 1065))
+        image = {"type": "file", "id": "i1", "size": 9_000_000, "content_type": "image/png"}
+        self.assertEqual(reasoning.attachment_bytes({"files": [image]}), 0)
+
+
 class OutcomeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         loop.ACTIVE.clear()

@@ -66,6 +66,9 @@ pub const ROUTE_KEY: &str = "earendel_route";
 /// The program this chat's nearest host receipt delivered (`{"root", "files"}`), set by the task
 /// loop before routing; a client copy is discarded like a client route.
 pub const DELIVERED_KEY: &str = "earendel_delivered";
+/// The first lines of this turn's text attachments (`{file id: lines}`), set by the task loop
+/// before routing; a client copy is discarded like a client route.
+pub const PREVIEW_KEY: &str = "earendel_previews";
 pub const PROJECT_HEADER: &str = "x-earendel-project";
 pub const RUNTIMES: [&str; 3] = ["rust", "python", "node"];
 pub const FILE_FORMATS: [&str; 18] =
@@ -540,6 +543,7 @@ pub fn route_request(
         Some(decide) => decide(messages, project_mode),
         None => first_action(&messages, &json!(model), project_mode, agent_timeout_s(), stream),
     };
+    capture_routing(&messages, &decided);
     let (mut action, source) = match decided {
         Ok(action) => (action, if project_mode { "project" } else { "model" }),
         Err(AgentError::Unavailable(why)) => {
@@ -575,6 +579,23 @@ pub fn route_request(
         Some(_) => {}
     }
     Ok(Some(route))
+}
+
+/// With `EARENDEL_ROUTER_CAPTURE=<file>` (a debugging launch only, never set by the app), each
+/// routing call appends the exact messages the router read and what it chose, one JSON line. The
+/// rc1 trial's misroutes did not reproduce from the saved chat (2026-10-29), so the input is
+/// captured instead of reconstructed.
+fn capture_routing(messages: &Value, decided: &Result<Value, AgentError>) {
+    let Some(path) = std::env::var_os("EARENDEL_ROUTER_CAPTURE").filter(|p| !p.is_empty()) else { return };
+    let chose = match decided {
+        Ok(action) => action.clone(),
+        Err(error) => json!({"error": format!("{error:?}")}),
+    };
+    let line = json!({"at": monotonic(), "messages": messages, "chose": chose}).to_string() + "\n";
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+    if let Ok(mut file) = file {
+        let _ = std::io::Write::write_all(&mut file, line.as_bytes());
+    }
 }
 
 /// `Path.is_symlink()`: errors other than "not there" propagate (EACCES).

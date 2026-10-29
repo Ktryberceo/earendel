@@ -152,6 +152,32 @@ pub async fn saved_branch(host: &Host, body: &Value, headers: &Headers) -> Res<O
 /// The program delivered on this chat's saved branch, by the nearest host receipt:
 /// `{"root": project folder, "files": its sources}`, or None. A question about "the script you
 /// fixed" must run that version, not the original attachment (S4 row 20, 2026-10-29).
+/// The first lines of this turn's text attachments, `{file id: lines}`, so the chat agent writes
+/// a command for the file's real separator and columns (rc1, 2026-10-29). Unreadable files are left
+/// out; the turn goes on without them.
+pub async fn attachment_previews(host: &Host, body: &Value, headers: &Headers) -> Res<Option<Value>> {
+    let Ok(files) = crate::chat_commands::attachments(body) else { return Ok(None) };
+    let mut found = Map::new();
+    for file in &files {
+        let (Some(id), Some(name)) = (get(file, "id").as_str(), get(file, "sandbox_name").as_str()) else { continue };
+        if crate::chat_commands::attachment_preview(name, b"x").is_none() {
+            continue;
+        }
+        let path = format!("/api/v1/files/{}/content", web::quote(id));
+        match host.exchange("GET", &path, headers, None, 5.0).await {
+            Ok(ex) if ex.status == 200 => {
+                if let Some(lines) = crate::chat_commands::attachment_preview(name, &ex.payload) {
+                    found.insert(id.to_string(), json!(lines));
+                }
+            }
+            Ok(_) => {}
+            Err(e) if e.is_any(&["OSError", "ValueError", "TimeoutError"]) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((!found.is_empty()).then(|| Value::Object(found)))
+}
+
 pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> Res<Option<Value>> {
     let direct = get(body, "user_message");
     let chat_id = get(body, "chat_id");
@@ -225,6 +251,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
     if let Value::Object(m) = &mut body {
         m.shift_remove(crate::chat_agent::ROUTE_KEY);
         m.shift_remove(crate::chat_agent::DELIVERED_KEY);
+        m.shift_remove(crate::chat_agent::PREVIEW_KEY);
     }
     // No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
     let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
@@ -250,6 +277,9 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             }
             if let Some(delivered) = delivered_program(host, &body, headers).await? {
                 body[crate::chat_agent::DELIVERED_KEY] = delivered;
+            }
+            if let Some(previews) = attachment_previews(host, &body, headers).await? {
+                body[crate::chat_agent::PREVIEW_KEY] = previews;
             }
             let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?;
             let moved = std::mem::take(&mut body);

@@ -5,6 +5,7 @@ explain. Calculation is a verified expression. A tool action is the tool.
 The measured replies are not special cases of this choice.
 """
 
+import math
 import re
 
 
@@ -35,6 +36,10 @@ STREAMING = (EXTRACTION, ANALYSIS)
 ANSWER_TOKENS = 4800
 SLOWEST_TOKENS_PER_S = 8
 CEILING_S = ANSWER_TOKENS / SLOWEST_TOKENS_PER_S
+# Reading the attachments before the first word (rc1 trial 2026-10-29: a 212 KB register stopped
+# at 52K of 76K tokens on the 120 s analysis limit); slowest measured reading, Medium at 89K tokens.
+READ_TOKENS_PER_S = 80.0
+BYTES_PER_TOKEN = 2.5
 
 THINK = {
     EXTRACTION: False,
@@ -303,7 +308,8 @@ def extend(turn, prose, now):
         return
     turn["shown_chars"] = len(prose)
     started = turn.get("started_at", now)
-    turn["deadline"] = min(started + CEILING_S, max(turn.get("deadline", now), now + LIMIT_S[turn["kind"]]))
+    ceiling = started + CEILING_S + turn.get("read_s", 0)
+    turn["deadline"] = min(ceiling, max(turn.get("deadline", now), now + LIMIT_S[turn["kind"]]))
     turn["limit_s"] = turn["deadline"] - started
 
 
@@ -366,6 +372,44 @@ def resolution(turn, prose, finished, now):
     return {"outcome": "", "text": "", "accept": False, "wait": True, "replaced": False}
 
 
+def attachment_bytes(body):
+    """Bytes of the documents attached to the chat (each file once; images are not read as text)."""
+    if not isinstance(body, dict):
+        return 0
+    groups = []
+    metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+    direct = body.get("user_message") if isinstance(body.get("user_message"), dict) else {}
+    for files in (body.get("files"), metadata.get("files"), direct.get("files")):
+        if isinstance(files, list):
+            groups.append(files)
+    for message in body.get("messages") or []:
+        if isinstance(message, dict) and isinstance(message.get("files"), list):
+            groups.append(message["files"])
+    seen, total = [], 0
+    for item in (i for g in groups for i in g):
+        if not isinstance(item, dict) or item.get("type") != "file":
+            continue
+        file = item.get("file") if isinstance(item.get("file"), dict) else {}
+        meta = file.get("meta") if isinstance(file.get("meta"), dict) else {}
+        kind = next((v for v in (item.get("content_type"), meta.get("content_type")) if isinstance(v, str)), "")
+        if kind.startswith("image/"):
+            continue
+        ident = next((v for v in (item.get("id"), file.get("id")) if isinstance(v, str)), "")
+        if ident:
+            if ident in seen:
+                continue
+            seen.append(ident)
+        size = next((v for v in (item.get("size"), meta.get("size"), file.get("size"))
+                     if isinstance(v, (int, float)) and not isinstance(v, bool)), 0)
+        total += int(max(size, 0))
+    return total
+
+
+def read_s(body):
+    """Seconds the model may spend reading the attachments before its first word."""
+    return math.ceil(attachment_bytes(body) / BYTES_PER_TOKEN / READ_TOKENS_PER_S)
+
+
 def attach_decision(turn, body, now):
     rea = rea_request(body)
     developer = rea or developer_request(body)
@@ -378,8 +422,10 @@ def attach_decision(turn, body, now):
     turn["route_source"] = (route or {}).get("source") or ""
     turn["kind"] = decision.kind
     turn["think"] = decision.think
-    turn["limit_s"] = decision.limit_s
-    turn["deadline"] = now + decision.limit_s
+    read = read_s(body) if decision.kind in STREAMING else 0
+    turn["read_s"] = read
+    turn["limit_s"] = decision.limit_s + read
+    turn["deadline"] = now + decision.limit_s + read
     turn["started_at"] = now
     turn["phase"] = "calcolo" if decision.kind == CALCULATION else "inoltro"
     turn["verified"] = decision.verified

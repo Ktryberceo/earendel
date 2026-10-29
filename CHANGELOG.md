@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixes from the 0.3.1-rc1 trial in the app
+
+- A command on an attached CSV or text file is written knowing the file's first lines, so it uses
+  the real separator and column names instead of guessing them.
+- A delivered script is checked under its real name: the acceptance checker no longer reports
+  "con riserve" because the contract guessed a different file name.
+- A command's printed brackets and dollar signs show as text, not as a formula.
+- A question about a long attachment gets the time to read it before the first word (a 212 KB
+  register was cut off after 130 s).
+
 ### Arc Heavy reads up to 256K tokens
 
 - Heavy (`qwen3.6:35b-coding`) now works with a 262,144-token context in projects and in the chat,

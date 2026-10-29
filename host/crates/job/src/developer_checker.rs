@@ -484,6 +484,44 @@ fn frames_text(frames: &Value) -> String {
     String::new()
 }
 
+/// The contract's command with its script resolved against the delivered sources. The contract is
+/// written from the request before any code, so it guesses the script's name: rc1 trial 2026-10-29,
+/// `python3 rename_photos.py` for a delivered `main.py`, and every check ended on "can't open file"
+/// (seven jobs since 28/10). A script the project does not have becomes `main` with the same suffix,
+/// else the only top-level source with that suffix; otherwise the command stays as written.
+pub fn delivered_command(contract: &Value, sources: &[String]) -> Value {
+    let command = strs(get(contract, "command"));
+    let interpreted = command.len() >= 2 && crate::developer_acceptance::INTERPRETERS.contains(&command[0].as_str());
+    if !interpreted || sources.iter().any(|f| *f == command[1]) {
+        return contract.clone();
+    }
+    let script = &command[1];
+    let Some(suffix) = crate::developer_acceptance::SOURCE_SUFFIXES.iter().find(|x| script.to_lowercase().ends_with(*x)) else {
+        return contract.clone();
+    };
+    let top: Vec<&String> = sources.iter().filter(|f| !f.contains('/') && f.to_lowercase().ends_with(suffix)).collect();
+    let main = format!("main{suffix}");
+    let chosen = if top.iter().any(|f| **f == main) {
+        main
+    } else if let [only] = top.as_slice() {
+        (*only).clone()
+    } else {
+        return contract.clone();
+    };
+    let mut fixed = contract.clone();
+    let mut words: Vec<Value> = command.iter().map(|w| s(w)).collect();
+    words[1] = s(&chosen);
+    py::set(&mut fixed, "command", Value::Array(words));
+    fixed
+}
+
+fn source_paths(workspace: &dyn Workspace) -> Vec<String> {
+    match workspace.list_files() {
+        Ok(rows) => py::list(&rows).iter().filter_map(|r| get(r, "path").as_str().map(str::to_string)).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 fn argv_for(contract: &Value, args: &[String]) -> JR<Vec<Value>> {
     let command = if py::truthy(get(contract, "command")) { get(contract, "command").clone() } else { json!(["{program}"]) };
     let spec = json!({"command": command, "examples": []});
@@ -622,6 +660,8 @@ pub async fn check(
 ) -> JR<Value> {
     let mut observations: Vec<Value> = Vec::new();
     let runnable = !contract.is_null() && get(contract, "kind").as_str() != Some("none");
+    let resolved = if runnable { delivered_command(contract, &source_paths(workspace)) } else { contract.clone() };
+    let contract = &resolved;
     if runnable {
         for (index, check) in py::list(get(contract, "checks")).iter().enumerate() {
             let mut given = get(check, "given").clone();
@@ -791,6 +831,24 @@ mod tests {
     //! was never executed is never labelled verified; one that meets the contract is.
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_guessed_script_name_runs_the_delivered_entry_point() {
+        let contract = json!({"kind": "cli", "command": ["python3", "rename_photos.py"], "checks": []});
+        let named = |sources: &[&str]| -> Value {
+            let sources: Vec<String> = sources.iter().map(|f| f.to_string()).collect();
+            get(&delivered_command(&contract, &sources), "command").clone()
+        };
+        assert_eq!(named(&["leggi_dati.py", "main.py", "build/in/x.py"]), json!(["python3", "main.py"]));
+        assert_eq!(named(&["rinomina.py", "README.md"]), json!(["python3", "rinomina.py"]));
+        assert_eq!(named(&["rename_photos.py", "main.py"]), json!(["python3", "rename_photos.py"]));
+        assert_eq!(named(&["a.py", "b.py"]), json!(["python3", "rename_photos.py"]));
+        assert_eq!(named(&[]), json!(["python3", "rename_photos.py"]));
+        let compiled = json!({"kind": "cli", "command": ["{program}"], "checks": []});
+        assert_eq!(delivered_command(&compiled, &["main.rs".into()]), compiled);
+        let node = json!({"kind": "cli", "command": ["node", "tool.js", "--x"], "checks": []});
+        assert_eq!(get(&delivered_command(&node, &["main.js".into()]), "command"), &json!(["node", "main.js", "--x"]));
+    }
 
     type Program = fn(&[String], &str, &Map<String, Value>) -> Option<(String, i64)>;
 

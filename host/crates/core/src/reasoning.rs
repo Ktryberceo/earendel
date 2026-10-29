@@ -43,6 +43,12 @@ pub const STREAMING: [&str; 2] = [EXTRACTION, ANALYSIS];
 pub const ANSWER_TOKENS: u64 = 4800;
 pub const SLOWEST_TOKENS_PER_S: u64 = 8;
 pub const CEILING_S: f64 = ANSWER_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64;
+// Before its first word the model reads the whole prompt, attachments included. rc1 trial
+// (2026-10-29): a 212 KB register (≈ 76K tokens, 2.8 bytes per token) needed ≈ 160 s of reading at
+// ≈ 480 tokens/s and the 120 s analysis limit stopped it at 52K tokens. The reading time comes from
+// the attachments' size at the slowest measured reading speed (Medium ≈ 85 tokens/s at 89K tokens).
+pub const READ_TOKENS_PER_S: f64 = 80.0;
+pub const BYTES_PER_TOKEN: f64 = 2.5;
 
 pub fn think(kind: &str) -> bool {
     kind == ANALYSIS
@@ -279,6 +285,51 @@ pub fn has_files(body: &Value) -> bool {
     groups.iter().any(|g| g.iter().any(|item| item.is_object() && get(item, "type").as_str() == Some("file")))
 }
 
+/// Bytes of the documents attached to the chat (each file once; images are not read as text).
+pub fn attachment_bytes(body: &Value) -> u64 {
+    if !body.is_object() {
+        return 0;
+    }
+    let mut groups: Vec<&Vec<Value>> = Vec::new();
+    for files in [get(body, "files"), get(get(body, "metadata"), "files"), get(get(body, "user_message"), "files")] {
+        if let Some(files) = files.as_array() {
+            groups.push(files);
+        }
+    }
+    for message in py::list(get(body, "messages")) {
+        if let Some(files) = get(message, "files").as_array() {
+            groups.push(files);
+        }
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut total = 0u64;
+    for item in groups.iter().flat_map(|g| g.iter()) {
+        if !item.is_object() || get(item, "type").as_str() != Some("file") {
+            continue;
+        }
+        let file = get(item, "file");
+        let kind = [get(item, "content_type"), get(get(file, "meta"), "content_type")].iter().find_map(|v| v.as_str()).unwrap_or("");
+        if kind.starts_with("image/") {
+            continue;
+        }
+        let id = [get(item, "id"), get(file, "id")].iter().find_map(|v| v.as_str()).unwrap_or("").to_string();
+        if !id.is_empty() {
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+        }
+        let size = [get(item, "size"), get(get(file, "meta"), "size"), get(file, "size")].iter().find_map(|v| v.as_f64()).unwrap_or(0.0);
+        total += size.max(0.0) as u64;
+    }
+    total
+}
+
+/// Seconds the model may spend reading the attachments before its first word.
+pub fn read_s(body: &Value) -> u64 {
+    (attachment_bytes(body) as f64 / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
+}
+
 /// `_ensure_system`.
 /// `Err` is the `AttributeError` Python raises when a non-dict message is reached in the second loop.
 pub fn ensure_system(body: &mut Value, text: &str) -> Result<(), String> {
@@ -436,7 +487,8 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     turn["shown_chars"] = json!(chars);
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
-    let new_deadline = (started + CEILING_S).min(deadline.max(now + limit_s(&kind) as f64));
+    let read = num(get(turn, "read_s")).unwrap_or(0.0);
+    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + limit_s(&kind) as f64));
     turn["deadline"] = pycompat::json::float(new_deadline);
     turn["limit_s"] = pycompat::json::float(new_deadline - started);
 }
@@ -543,7 +595,9 @@ pub fn attach_decision(turn: &mut Value, body: &Value, now: f64, routes: &Routes
             .cloned()
             .unwrap_or_else(|| Value::String(String::new()))
     };
-    let limit = decision.limit_s();
+    let read = if STREAMING.contains(&decision.kind) { read_s(body) } else { 0 };
+    let limit = decision.limit_s() + read;
+    turn["read_s"] = json!(read);
     turn["developer_contract"] = developer.unwrap_or(Value::Null);
     turn["file_contract"] = contract.unwrap_or(Value::Null);
     turn["route"] = field("route");
@@ -614,6 +668,28 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// rc1 trial 2026-10-29 (Q19): a 212 KB register was cut on the 120 s analysis limit while
+    /// the model was still reading it; the limit now adds the attachments' reading time.
+    #[test]
+    fn a_long_attachment_gets_its_reading_time() {
+        let file = json!({"type": "file", "id": "f1", "size": 212_806, "file": {"id": "f1", "meta": {"size": 212_806}}});
+        let body = json!({"model": "qwen3.6:35b-coding", "files": [file.clone()],
+                          "user_message": {"files": [file]},
+                          "messages": [{"role": "user", "content": "chi è oggi l'amministratore?"}]});
+        assert_eq!(attachment_bytes(&body), 212_806);
+        assert_eq!(read_s(&body), 1065);
+        let mut turn = json!({});
+        let decision = attach_decision(&mut turn, &body, 100.0, &Routes::new());
+        assert_eq!(decision.kind, ANALYSIS);
+        assert_eq!(turn["read_s"], json!(1065));
+        assert_eq!(turn["limit_s"], json!(120 + 1065));
+        let image = json!({"type": "file", "id": "i1", "size": 9_000_000, "content_type": "image/png"});
+        assert_eq!(attachment_bytes(&json!({"files": [image]})), 0);
+        let mut plain = json!({});
+        let kind = attach_decision(&mut plain, &json!({"messages": [{"role": "user", "content": "ciao"}]}), 100.0, &Routes::new()).kind;
+        assert_eq!((plain["read_s"].clone(), plain["limit_s"].clone()), (json!(0), json!(limit_s(kind))));
+    }
 
     // S4 row 7 (2026-10-29): a calculation asked with words and "show me the steps" was refused
     // as unverified because the extra words were not wrapper words.

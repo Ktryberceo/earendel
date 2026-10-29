@@ -396,3 +396,40 @@ fn chat_commands_a_delivered_program_is_copied_next_to_the_attachments_and_named
     assert!(delivered_project(&owned, base.join("ChatSandboxes/4567").to_str().unwrap(), &projects).is_none(), "another account");
     std::fs::remove_dir_all(&base).unwrap();
 }
+
+/// rc1 trial 2026-10-29 (Q8, and V4 before it): with only the file name, the command guessed the
+/// CSV's separator and column names (`KeyError: 'data'` on a `;` file). The note now shows the
+/// first lines of a text attachment, read by the task loop before routing.
+#[test]
+fn a_text_attachment_shows_its_first_lines_to_the_command_writer() {
+    let body = json!({"files": [{"type": "file", "id": "a", "name": "corse ottobre.csv"},
+                                {"type": "file", "id": "b", "name": "foto.png"}],
+                      crate::chat_agent::PREVIEW_KEY: {"a": "data;km;minuti\n2026-10-20;5,2;31"}});
+    let note = attachment_note(&body).unwrap();
+    assert!(note.contains("in/corse_ottobre.csv, in/foto.png"), "{note}");
+    assert!(note.contains("Prime righe di in/corse_ottobre.csv:\ndata;km;minuti\n2026-10-20;5,2;31"), "{note}");
+    assert_eq!(note.matches("Prime righe").count(), 1, "{note}");
+}
+
+#[test]
+fn only_readable_text_gets_a_preview() {
+    let rows = b"data;km;minuti\n\n2026-10-20;5,2;31\n2026-10-21;7,8;46\n2026-10-23;4,0;22\n";
+    assert_eq!(attachment_preview("corse.csv", rows).as_deref(), Some("data;km;minuti\n2026-10-20;5,2;31\n2026-10-21;7,8;46"));
+    assert_eq!(attachment_preview("Note.TXT", "riga lunga ".repeat(40).as_bytes()).unwrap().chars().count(), PREVIEW_LINE_CHARS + 1);
+    assert_eq!(attachment_preview("foto.png", rows), None);
+    assert_eq!(attachment_preview("dati.csv", b"a,b\n\x00\x01"), None);
+    assert_eq!(attachment_preview("dati.csv", &[0xff, 0xfe, 0x00]), None);
+    assert_eq!(attachment_preview("vuoto.csv", b"\n\n"), None);
+}
+
+/// rc1 trial 2026-10-29 (Q17): `Colonne: ['data;km;minuti', None]` was escaped to `\[...\]`, which
+/// the chat renders as a display formula (italic `data;km;minuti`). Brackets and dollars that the
+/// chat would read as math become HTML entities; they still show as `[`, `]` and `$`.
+#[test]
+fn printed_brackets_and_dollars_are_not_formulas() {
+    let shown = plain_output("Colonne: ['data;km;minuti', None]\ncosto $5 e $6").unwrap();
+    assert!(!shown.contains("\\[") && !shown.contains("\\]") && !shown.contains('$'), "{shown}");
+    assert!(shown.contains("&#91;'data;km;minuti', None&#93;"), "{shown}");
+    assert!(shown.contains("costo &#36;5 e &#36;6"), "{shown}");
+    assert!(plain_output("a*b_c").unwrap().contains("a\\*b\\_c"));
+}
