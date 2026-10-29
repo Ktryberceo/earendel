@@ -26,6 +26,8 @@ cp scripts/setup-runner.py "${APP}/Contents/Resources/setup-runner.py"
 bash scripts/bundle-python.sh "${APP}/Contents/Resources" "$IDENTITY"
 # The chat without Docker (Open WebUI 0.11.4, its dependencies, signed): earendel-host runs it.
 bash scripts/bundle-open-webui.sh "${APP}/Contents/Resources" "$IDENTITY"
+# The chat's speech-to-text model, pinned (scripts/prepare_whisper_model.py; chat_server.rs finds it).
+"${PYTHON:-python3}" scripts/prepare_whisper_model.py --output "${APP}/Contents/Resources/whisper/faster-whisper-base"
 cp scripts/pin-chat-models.py "${APP}/Contents/Resources/pin-chat-models.py"
 cp scripts/write_file_tool.py "${APP}/Contents/Resources/write_file_tool.py"
 cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"

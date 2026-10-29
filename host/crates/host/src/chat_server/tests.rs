@@ -30,6 +30,7 @@ fn config(temp: &Path, search: Search) -> Config {
         port: 47322,
         ollama: "http://127.0.0.1:11434".into(),
         search,
+        whisper: None,
     }
 }
 
@@ -291,4 +292,97 @@ fn the_built_in_search_is_used_when_its_key_file_exists() {
     std::fs::write(&file, format!("{key}\n")).unwrap();
     assert_eq!(Search::built_in(&file, 47321),
         Search::External { url: "http://127.0.0.1:47321/earendel/web/search".into(), key });
+}
+
+
+#[test]
+fn community_sharing_is_off() {
+    let temp = Temp::new();
+    let env = config(&temp.0, Search::Off).child_env(&[]);
+    assert_eq!(get(&env, "ENABLE_COMMUNITY_SHARING"), Some("false"));
+}
+
+#[test]
+fn speech_uses_the_bundled_whisper_model_or_is_hidden() {
+    let temp = Temp::new();
+    let model = temp.0.join("whisper/faster-whisper-base");
+    let with = Config { whisper: Some(model.clone()), ..config(&temp.0, Search::Off) }.child_env(&[]);
+    assert_eq!(get(&with, "WHISPER_MODEL"), Some(model.display().to_string().as_str()));
+    assert_eq!(get(&with, "WHISPER_MODEL_AUTO_UPDATE"), Some("false"));
+    assert_eq!(get(&with, "AUDIO_STT_ENGINE"), Some(""));
+    assert_eq!(get(&with, "USER_PERMISSIONS_CHAT_STT"), None);
+    let without = config(&temp.0, Search::Off).child_env(&[]);
+    assert_eq!(get(&without, "WHISPER_MODEL"), None);
+    assert_eq!(get(&without, "USER_PERMISSIONS_CHAT_STT"), Some("false"));
+}
+
+#[test]
+fn the_bundled_whisper_model_is_found_beside_the_chat() {
+    let temp = Temp::new();
+    let bundle = temp.0.join("Resources/open-webui");
+    std::fs::create_dir_all(bundle.join("site-packages/av-18.1.0.dist-info")).unwrap();
+    assert_eq!(whisper_model(&bundle), None);
+    let model = temp.0.join("Resources/whisper/faster-whisper-base");
+    std::fs::create_dir_all(&model).unwrap();
+    assert_eq!(whisper_model(&bundle), None, "a folder without model.bin is not a model");
+    std::fs::write(model.join("model.bin"), b"weights").unwrap();
+    assert_eq!(whisper_model(&bundle), Some(model));
+}
+
+/// faster-whisper 1.2.1 opens audio with `av.open(..., metadata_errors=...)`, which PyAV 19 removed
+/// (TypeError on every transcription, seen 2026-10-29 with the bundled av 19.0.2): the microphone
+/// stays hidden until the bundle pins an older PyAV.
+#[test]
+fn whisper_is_used_only_with_a_pyav_that_faster_whisper_can_call() {
+    let temp = Temp::new();
+    let bundle = temp.0.join("Resources/open-webui");
+    let model = temp.0.join("Resources/whisper/faster-whisper-base");
+    std::fs::create_dir_all(&model).unwrap();
+    std::fs::write(model.join("model.bin"), b"weights").unwrap();
+    std::fs::create_dir_all(bundle.join("site-packages/av-19.0.2.dist-info")).unwrap();
+    assert_eq!(whisper_model(&bundle), None);
+    std::fs::remove_dir(bundle.join("site-packages/av-19.0.2.dist-info")).unwrap();
+    assert_eq!(whisper_model(&bundle), None, "no PyAV at all");
+    std::fs::create_dir_all(bundle.join("site-packages/av-18.1.0.dist-info")).unwrap();
+    assert_eq!(whisper_model(&bundle), Some(model));
+}
+
+fn chat_db(path: &Path) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch("CREATE TABLE config (key TEXT PRIMARY KEY, value JSON NOT NULL, updated_at BIGINT);").unwrap();
+    db
+}
+
+fn saved(db: &rusqlite::Connection, key: &str) -> Option<String> {
+    db.query_row("SELECT value FROM config WHERE key = ?1", [key], |r| r.get(0)).ok()
+}
+
+/// Open WebUI reads a saved value before the environment: a chat created earlier keeps
+/// community sharing on and the downloadable "base" whisper unless its database says otherwise.
+#[test]
+fn saved_settings_follow_the_environment_in_an_existing_chat() {
+    let temp = Temp::new();
+    let model = temp.0.join("whisper/faster-whisper-base");
+    let cfg = Config { whisper: Some(model.clone()), ..config(&temp.0, Search::Off) };
+    std::fs::create_dir_all(&cfg.data).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(false), "no database yet: the environment applies");
+    let db = chat_db(&cfg.data.join("webui.db"));
+    db.execute("INSERT INTO config (key, value, updated_at) VALUES ('ui.enable_community_sharing', 'true', 1), ('audio.stt.whisper_model', '\"base\"', 1), ('memories.enable', 'true', 1)", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ui.enable_community_sharing").as_deref(), Some("false"));
+    assert_eq!(saved(&db, "audio.stt.whisper_model"), Some(serde_json::to_string(&model.display().to_string()).unwrap()));
+    assert_eq!(saved(&db, "audio.stt.engine").as_deref(), Some("\"\""));
+    assert_eq!(saved(&db, "memories.enable").as_deref(), Some("true"), "other settings are left alone");
+}
+
+#[test]
+fn a_database_without_the_config_table_is_left_alone() {
+    let temp = Temp::new();
+    let cfg = config(&temp.0, Search::Off);
+    std::fs::create_dir_all(&cfg.data).unwrap();
+    let db = rusqlite::Connection::open(cfg.data.join("webui.db")).unwrap();
+    db.execute_batch("CREATE TABLE other (x);").unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(false));
+    let tables: i64 = db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0)).unwrap();
+    assert_eq!(tables, 1);
 }

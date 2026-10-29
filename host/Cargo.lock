@@ -274,6 +274,7 @@ dependencies = [
  "earendel-web",
  "libc",
  "pycompat",
+ "rusqlite",
  "rustix",
  "serde_json",
  "socket2",

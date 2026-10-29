@@ -39,6 +39,24 @@ pub struct Config {
     pub port: u16,
     pub ollama: String,
     pub search: Search,
+    /// The speech-to-text model bundled beside the chat (`Resources/whisper/faster-whisper-base`).
+    pub whisper: Option<PathBuf>,
+}
+
+/// The pinned faster-whisper model `scripts/prepare_whisper_model.py` puts beside the bundled
+/// chat, when it is there (its `model.bin` present) and the bundle can decode audio with it:
+/// faster-whisper 1.2.1 passes `metadata_errors` to `av.open`, which PyAV 19 removed.
+pub fn whisper_model(bundle: &Path) -> Option<PathBuf> {
+    let dir = bundle.parent()?.join("whisper/faster-whisper-base");
+    if !dir.join("model.bin").is_file() {
+        return None;
+    }
+    let pyav_major = std::fs::read_dir(bundle.join("site-packages")).ok()?.flatten().find_map(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let version = name.strip_prefix("av-")?.strip_suffix(".dist-info")?.to_string();
+        version.split('.').next()?.parse::<u32>().ok()
+    })?;
+    (pyav_major < 19).then_some(dir)
 }
 
 /// Where Open WebUI's web search goes.
@@ -93,6 +111,7 @@ impl Config {
             Ok((_, port)) => port,
             Err(e) => return Some(Err(e.msg)),
         };
+        let whisper_bundle = bundle.clone();
         let config = Config {
             python,
             env_file: var("EARENDEL_OPENWEBUI_ENV_FILE").map(PathBuf::from).unwrap_or_else(|| support.join(".env")),
@@ -107,6 +126,7 @@ impl Config {
                 }
                 chosen => chosen,
             },
+            whisper: whisper_model(&whisper_bundle),
         };
         Some(config.check().map(|()| config))
     }
@@ -169,6 +189,18 @@ impl Config {
         set("WEBUI_AUTH", "true");
         set("DEFAULT_MODELS", "qwen3.5:9b");
         set("ENABLE_EVALUATION_ARENA_MODELS", "false");
+        // No links or uploads to openwebui.com.
+        set("ENABLE_COMMUNITY_SHARING", "false");
+        // Speech to text: the bundled model only (OFFLINE_MODE stops Open WebUI's download of
+        // "base"); without it the microphone is hidden rather than failing.
+        match &self.whisper {
+            Some(model) => {
+                set("AUDIO_STT_ENGINE", "");
+                set("WHISPER_MODEL", &model.display().to_string());
+                set("WHISPER_MODEL_AUTO_UPDATE", "false");
+            }
+            None => set("USER_PERMISSIONS_CHAT_STT", "false"),
+        }
         match &self.search {
             Search::Off => set("ENABLE_WEB_SEARCH", "false"),
             Search::External { url, key } => {
@@ -193,6 +225,40 @@ impl Config {
             }
         }
         env
+    }
+
+    /// The settings above that Open WebUI also saves in its database, where a saved value wins
+    /// over the environment: written into an existing `webui.db` before the chat starts, so a chat
+    /// created by an earlier version follows them too. `Ok(false)` when there is no such database
+    /// (a new chat takes them from the environment).
+    pub fn pin_saved_settings(&self) -> Result<bool, String> {
+        let path = self.data.join("webui.db");
+        if !path.is_file() {
+            return Ok(false);
+        }
+        let db = rusqlite::Connection::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        db.busy_timeout(Duration::from_secs(30)).map_err(|e| e.to_string())?;
+        let columns: Vec<String> = db
+            .prepare("SELECT name FROM pragma_table_info('config')")
+            .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+            .map_err(|e| e.to_string())?;
+        if !["key", "value", "updated_at"].iter().all(|c| columns.iter().any(|n| n == c)) {
+            return Ok(false);
+        }
+        let mut values = vec![("ui.enable_community_sharing", serde_json::json!(false))];
+        if let Some(model) = &self.whisper {
+            values.push(("audio.stt.engine", serde_json::json!("")));
+            values.push(("audio.stt.whisper_model", serde_json::json!(model.display().to_string())));
+        }
+        for (key, value) in values {
+            db.execute(
+                "INSERT INTO config (key, value, updated_at) VALUES (?1, ?2, strftime('%s', 'now')) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                rusqlite::params![key, value.to_string()],
+            )
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(true)
     }
 
     /// The supervised command.
@@ -502,6 +568,9 @@ pub fn start_from_env() -> Option<Arc<Supervisor>> {
             return None;
         }
     };
+    if let Err(message) = config.pin_saved_settings() {
+        note(&config.log(), &format!("the chat's saved settings were not updated: {message}"));
+    }
     let supervisor = Supervisor::start(spec);
     stop_with_host(supervisor.clone());
     Some(supervisor)
