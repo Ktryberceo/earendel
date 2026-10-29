@@ -335,3 +335,31 @@ class PreparationUnderTheEngine(unittest.TestCase):
         self.assertEqual(self.run_prepare('embedded', 'install_heavy'), ['setup prepare-models heavy'])
         self.assertEqual(self.run_prepare('ollama', 'install_heavy'), ['python heavy'])
 
+
+class DockerChatDetection(unittest.TestCase):
+    """docker_chat_running: Docker's chat counts only when its container serves the chat port.
+    2026-10-29 live test: earendel-open-webui was Up with no published port (the native chat held
+    47322); setup chose docker, restarted the host without the native chat, and sign-in failed."""
+
+    def detect(self, ps, port):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            docker = temp / 'docker'
+            docker.write_text('#!/bin/sh\ncase "$1" in\n  ps) printf "%s" "$PS" ;;\n'
+                              '  port) printf "%s" "$PORT" ;;\nesac\n')
+            docker.chmod(0o755)
+            script = '\n'.join([function('docker_chat_running'),
+                                 'if docker_chat_running; then echo yes; else echo no; fi'])
+            env = {'PATH': f'{temp}:/usr/bin:/bin', 'PS': ps, 'PORT': port}
+            return subprocess.run(['/bin/bash', '-c', script], env=env, capture_output=True,
+                                  text=True, check=True).stdout.strip()
+
+    def test_a_container_serving_the_chat_port_is_docker_chat(self):
+        self.assertEqual(self.detect('abc123\n', '127.0.0.1:47322\n'), 'yes')
+
+    def test_a_container_without_the_port_is_not(self):
+        self.assertEqual(self.detect('abc123\n', ''), 'no')
+
+    def test_no_container_is_not(self):
+        self.assertEqual(self.detect('', ''), 'no')
+

@@ -172,7 +172,9 @@ CHAT_BUNDLE="${SCRIPT_DIR}/open-webui"
 SUPPORT="${HOME}/Library/Application Support/Earendel"
 docker_chat_running() {
   command -v docker >/dev/null 2>&1 || return 1
-  [ -n "$(docker ps -q --filter 'name=^earendel-open-webui$' --filter status=running 2>/dev/null || true)" ]
+  [ -n "$(docker ps -q --filter 'name=^earendel-open-webui$' --filter status=running 2>/dev/null || true)" ] || return 1
+  # Running is not serving: with the native chat on 47322 the container starts without its port.
+  [ -n "$(docker port earendel-open-webui 8080/tcp 2>/dev/null || true)" ]
 }
 
 chat_mode() {
