@@ -1,4 +1,5 @@
 import Cocoa
+import UserNotifications
 import WebKit
 
 private let windowSessionID = UUID().uuidString
@@ -118,6 +119,17 @@ private func installMenus() {
     engineItem.target = ChatWindow.current
     engineItem.state = developerEngine() == "plan" ? .on : .off
     appMenu.addItem(engineItem)
+    ArcWorkSettings.register()
+    let notifyItem = NSMenuItem(title: italian ? "Avvisa quando Arc finisce un lavoro" : "Notify when Arc finishes a job",
+                                action: #selector(ChatWindow.toggleArcNotifications(_:)), keyEquivalent: "")
+    notifyItem.target = ChatWindow.current
+    notifyItem.state = ArcWorkSettings.notify ? .on : .off
+    appMenu.addItem(notifyItem)
+    let awakeItem = NSMenuItem(title: italian ? "Tieni sveglio il Mac mentre Arc lavora" : "Keep the Mac awake while Arc works",
+                               action: #selector(ChatWindow.toggleKeepAwake(_:)), keyEquivalent: "")
+    awakeItem.target = ChatWindow.current
+    awakeItem.state = ArcWorkSettings.awake ? .on : .off
+    appMenu.addItem(awakeItem)
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(NSMenuItem.separator())
@@ -200,6 +212,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private let verificationWindow = VerificationWindow()
     private let developerWindow = DeveloperWindow()
+    let arcActivity = ArcActivityWatcher()
 
     @objc func openProjects(_ sender: Any?) {
         guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else { return }
@@ -275,6 +288,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         )
         super.init()
         ChatWindow.current = self
+        ArcWorkSettings.register()
+        arcActivity.openChat = { [weak self] id in self?.openChat(id) }
+        UNUserNotificationCenter.current().delegate = arcActivity
         window.appearance = NSAppearance(named: .darkAqua)
         window.title = "Earendel"
         window.isReleasedWhenClosed = false
@@ -580,6 +596,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
+        arcActivity.start(token: session?.token ?? "")
     }
 
     private func showFile(_ url: URL) {
@@ -916,6 +933,24 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         alert.runModal()
     }
 
+    /// A notification was clicked: show that chat (the id was checked by validChatID).
+    private func openChat(_ id: String) {
+        window.makeKeyAndOrderFront(nil)
+        guard let webView, let url = URL(string: "/c/\(id)", relativeTo: chatURL) else { return }
+        webView.load(URLRequest(url: url))
+    }
+
+    @objc func toggleArcNotifications(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(!ArcWorkSettings.notify, forKey: ArcWorkSettings.notifyKey)
+        sender.state = ArcWorkSettings.notify ? .on : .off
+    }
+
+    @objc func toggleKeepAwake(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(!ArcWorkSettings.awake, forKey: ArcWorkSettings.awakeKey)
+        sender.state = ArcWorkSettings.awake ? .on : .off
+        arcActivity.settingsChanged()
+    }
+
     @objc func useItalian(_ sender: Any?) {
         webView?.evaluateJavaScript("localStorage.setItem('locale', 'it-IT'); location.reload();")
     }
@@ -1007,6 +1042,145 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         alert.addButton(withTitle: "Ok")
         alert.addButton(withTitle: "Annulla")
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
+    }
+}
+
+/// App settings for Arc's work, both on unless the person turns them off in the Earendel menu.
+enum ArcWorkSettings {
+    static let notifyKey = "notifyWhenArcFinishes"
+    static let awakeKey = "keepMacAwakeWhileArcWorks"
+    static func register() { UserDefaults.standard.register(defaults: [notifyKey: true, awakeKey: true]) }
+    static var notify: Bool { UserDefaults.standard.bool(forKey: notifyKey) }
+    static var awake: Bool { UserDefaults.standard.bool(forKey: awakeKey) }
+}
+
+/// Keeps the Mac awake while Arc works and posts a notification with the outcome when a developer
+/// job ends. Running work comes from the task module's public health line (both hosts); outcomes
+/// from `GET /earendel/jobs`, which needs the local login. Decisions live in ArcActivity.swift.
+/// The awake hold is a process activity: macOS drops it if the app quits or crashes.
+final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
+    private var state = ArcActivity()
+    private var timer: Timer?
+    private var polling = false
+    private var awake: NSObjectProtocol?
+    private var permissionAsked = false
+    private var token = ""
+    /// The newest job already announced; nil until the first list was read, so old jobs stay quiet.
+    private var seenJob: Int?
+    /// Opens a chat by id when the person clicks a notification.
+    var openChat: ((String) -> Void)?
+
+    func start(token: String) {
+        self.token = token
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.poll() }
+        poll()
+    }
+
+    /// The menu setting changed: take or drop the hold for work already running.
+    func settingsChanged() {
+        if state.busy && ArcWorkSettings.awake { hold() } else { release() }
+    }
+
+    private func poll() {
+        guard !polling else { return }
+        polling = true
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/task-loop")!)
+        request.timeoutInterval = 4  // the module waits up to 2 s for the chat before answering
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            // 503 only says the chat behind the module is down; its turns are still current.
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let running = code == 200 || code == 503 ? runningArcTurns(data) : nil
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.polling = false
+                self.apply(running)
+            }
+        }.resume()
+    }
+
+    private func apply(_ running: Int?) {
+        if seenJob == nil, running != nil { readJobs(announce: false) }
+        switch state.observe(running: running) {
+        case .started?:
+            if ArcWorkSettings.awake { hold() }
+            askPermission()
+        case .fewer?:
+            readJobs(announce: true)
+        case .finished?:
+            release()
+            readJobs(announce: true)
+        case .lost?:
+            release()
+        case nil:
+            break
+        }
+    }
+
+    private func hold() {
+        guard awake == nil else { return }
+        awake = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: "Arc sta lavorando")
+    }
+
+    private func release() {
+        if let awake { ProcessInfo.processInfo.endActivity(awake) }
+        awake = nil
+    }
+
+    private func readJobs(announce: Bool) {
+        guard !token.isEmpty else { return }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/jobs")!)
+        request.timeoutInterval = 6  // the module checks the login with the chat first
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            let jobs = (response as? HTTPURLResponse)?.statusCode == 200 ? finishedArcJobs(data) : nil
+            DispatchQueue.main.async {
+                guard let self, let jobs else { return }
+                guard let seen = self.seenJob else {
+                    self.seenJob = jobs.map(\.seq).max() ?? 0
+                    return
+                }
+                let (fresh, newest) = newArcJobs(jobs, after: seen)
+                self.seenJob = newest
+                if announce && ArcWorkSettings.notify { fresh.forEach(self.announce) }
+            }
+        }.resume()
+    }
+
+    /// Asked when the first job starts, while the person is at the Mac, not at launch.
+    private func askPermission() {
+        guard !permissionAsked, ArcWorkSettings.notify else { return }
+        permissionAsked = true
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private func announce(_ job: FinishedArcJob) {
+        let italian = Locale.current.language.languageCode?.identifier == "it"
+        guard let notice = arcJobNotice(job.result, italian: italian) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = notice.title
+        content.body = notice.body
+        content.sound = .default
+        if validChatID(job.chatID) { content.userInfo = ["chat_id": job.chatID] }
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "arc-job-\(job.seq)-\(job.chatID)", content: content, trigger: nil))
+    }
+
+    // Shown also while Earendel is in front: the chat on screen may be another one.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let chat = response.notification.request.content.userInfo["chat_id"] as? String ?? ""
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            if validChatID(chat) { self.openChat?(chat) }
+            completionHandler()
+        }
     }
 }
 

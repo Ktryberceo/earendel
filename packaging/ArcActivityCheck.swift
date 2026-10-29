@@ -1,0 +1,68 @@
+import Foundation
+
+/// Run by tests/test_arc_activity.py: swiftc ArcActivity.swift ArcActivityCheck.swift; exits non-zero on failure.
+@main
+enum ArcActivityCheck {
+    static func expect(_ condition: Bool, _ message: String) {
+        if !condition {
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func main() {
+        let json = { (text: String) in Data(text.utf8) }
+        expect(runningArcTurns(json(#"{"turns": [{"phase": "inoltro"}, {"phase": "sviluppo"}]}"#)) == 2, "two turns")
+        expect(runningArcTurns(json(#"{"turns": []}"#)) == 0, "no turns")
+        expect(runningArcTurns(json(#"{"upstream": true}"#)) == nil, "payload without turns")
+        expect(runningArcTurns(json("not json")) == nil, "invalid json")
+        expect(runningArcTurns(nil) == nil, "no reply")
+
+        var a = ArcActivity()
+        expect(a.observe(running: 0) == nil, "idle stays idle")
+        expect(a.observe(running: 1) == .started, "first turn starts")
+        expect(a.busy, "busy while running")
+        expect(a.observe(running: 2) == nil, "more turns are not a new start")
+        expect(a.observe(running: 1) == .fewer, "one of two ended")
+        expect(a.observe(running: 0) == .finished, "all ended")
+        expect(!a.busy, "idle after finish")
+
+        // The host stops answering mid-job: release after the third failed poll.
+        _ = a.observe(running: 1)
+        expect(a.observe(running: nil) == nil, "one failure is tolerated")
+        expect(a.observe(running: 1) == nil, "a good poll resets the count")
+        expect(a.observe(running: nil) == nil, "failure 1")
+        expect(a.observe(running: nil) == nil, "failure 2")
+        expect(a.observe(running: nil) == .lost, "failure 3 releases")
+        expect(!a.busy, "idle after lost")
+        expect(a.observe(running: nil) == nil, "failures while idle are silent")
+        expect(a.observe(running: 1) == .started, "a job after a lost host starts again")
+
+        let listed = finishedArcJobs(json(#"{"finished": [{"seq": 1, "chat_id": "c1", "result": "failed"}, {"seq": 2, "chat_id": "c2", "result": "verified"}, {"seq": "x"}]}"#))
+        expect(listed == [FinishedArcJob(seq: 1, chatID: "c1", result: "failed"), FinishedArcJob(seq: 2, chatID: "c2", result: "verified")], "jobs parsed, bad rows dropped")
+        expect(finishedArcJobs(json(#"{"detail": "Not Found"}"#)) == nil, "rollback host: no list")
+        expect(finishedArcJobs(nil) == nil, "no reply")
+
+        let jobs = listed ?? []
+        expect(newArcJobs(jobs, after: 0) == (jobs, 2), "all new at first")
+        expect(newArcJobs(jobs, after: 1) == ([jobs[1]], 2), "only the newer one")
+        expect(newArcJobs(jobs, after: 2) == ([], 2), "nothing new")
+        expect(newArcJobs([], after: 5) == ([], 5), "empty list keeps the mark")
+        expect(newArcJobs(jobs, after: 9) == (jobs, 2), "restarted host: its list is new")
+
+        expect(validChatID("0f0e0d0c-0b0a-4908-8706-050403020100"), "uuid")
+        expect(!validChatID(""), "empty")
+        expect(!validChatID("../admin"), "path")
+        expect(!validChatID("a?b=c"), "query")
+        expect(!validChatID("città"), "non-ascii")
+
+        expect(arcJobNotice("verified", italian: true)?.title == "Progetto verificato", "verified")
+        expect(arcJobNotice("reserved", italian: true)?.title == "Consegnato con riserve", "reserved")
+        expect(arcJobNotice("failed", italian: true)?.title == "Lavoro non riuscito", "failed")
+        expect(arcJobNotice("answered", italian: false)?.title == "Arc answered", "answered")
+        expect(arcJobNotice("cancelled", italian: true) == nil, "a stop the person made is not announced")
+        expect(arcJobNotice("unknown", italian: true) == nil, "unknown result")
+
+        print("ok")
+    }
+}

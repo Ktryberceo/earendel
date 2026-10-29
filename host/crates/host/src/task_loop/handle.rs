@@ -275,6 +275,13 @@ pub fn health_payload(host: &Host, upstream_ok: bool) -> (i64, Value) {
     )
 }
 
+/// `GET /earendel/jobs`: developer jobs that ended since the module started, oldest first.
+pub fn finished_jobs(host: &Host) -> Value {
+    let last = lock(&host.last);
+    let jobs: Vec<Value> = last.jobs.iter().map(|j| json!({"seq": j.seq, "chat_id": j.chat_id, "result": j.result})).collect();
+    json!({"finished": jobs})
+}
+
 fn text(v: &Value) -> String {
     String::from_utf8(dumps(v)).unwrap_or_default()
 }
@@ -322,6 +329,15 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             let host2 = host.clone();
             let value = tokio::task::spawn_blocking(move || host2.services.heavy.status(details)).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
             writer.write(&reply_json(200, &text(&value))).await?;
+        }
+        return Ok(());
+    }
+    if method == "GET" && route == "/earendel/jobs" {
+        // The native app's notification: authenticated, because it names chats.
+        if !authenticated(host, &headers).await? {
+            writer.write(&reply_json(403, "{}")).await?;
+        } else {
+            writer.write(&reply_json(200, &text(&finished_jobs(host)))).await?;
         }
         return Ok(());
     }

@@ -958,3 +958,72 @@ fn test_a_project_live_view_and_a_finished_turn_take_the_line_away() {
         lock(&calls)[2..].iter().filter(|c| body_json(c)["data"]["hidden"] == json!(true)).map(|c| c.path.clone()).collect();
     assert_eq!(hidden, ["/api/v1/chats/c2/messages/m2/event".to_string(), "/api/v1/chats/c3/messages/m3/event".to_string()].into());
 }
+
+// GET /earendel/jobs: the native app's notification when a developer job ends ---------------------
+
+fn get_jobs(host: &Arc<Host>) -> String {
+    let request = b"GET /earendel/jobs HTTP/1.1\r\nAuthorization: Bearer fixture\r\n\r\n".to_vec();
+    let answer = run(host, async {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let h = host.clone();
+        tokio::task::spawn_local(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            super::handle::connection(h, stream).await;
+        });
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        client.write_all(&request).await.unwrap();
+        let mut out = Vec::new();
+        client.read_to_end(&mut out).await.unwrap();
+        out
+    });
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+#[test]
+fn test_job_result_follows_the_delivery_headline() {
+    use super::state::job_result;
+    assert_eq!(job_result("risposta", "verified"), "verified");
+    assert_eq!(job_result("risposta", "reserved"), "reserved");
+    assert_eq!(job_result("risposta", ""), "answered");
+    assert_eq!(job_result("annullata", "verified"), "cancelled");
+    for outcome in ["fallita", "scaduta", ""] {
+        assert_eq!(job_result(outcome, ""), "failed", "{outcome}");
+    }
+}
+
+#[test]
+fn test_a_finished_developer_job_is_listed_once_for_the_app() {
+    let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
+    let chat = Turn::new(json!({"message_id": "m0", "chat_id": "c0", "outcome": "risposta"}), true);
+    host.remember(&chat);
+    let job = Turn::new(json!({"message_id": "m1", "chat_id": "c1", "developer_contract": {"runtime": "python"},
+                               "outcome": "fallita"}), true);
+    host.remember(&job);
+    job.set("outcome", json!("risposta"));
+    job.set("delivery", json!("verified"));
+    host.remember(&job); // remembered twice: one entry, with the last result
+    let listed = super::handle::finished_jobs(&host);
+    assert_eq!(listed, json!({"finished": [{"seq": 2, "chat_id": "c1", "result": "verified"}]}));
+    for n in 0..25 {
+        lock(&host.last).finish_job(&format!("x{n}"), "c", "failed");
+    }
+    let jobs = &lock(&host.last).jobs;
+    assert_eq!(jobs.len(), super::state::FINISHED_JOBS);
+    assert_eq!(jobs.last().unwrap().seq, 27);
+}
+
+#[test]
+fn test_jobs_endpoint_needs_the_local_login() {
+    let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
+    lock(&host.last).finish_job("m1", "c1", "reserved");
+    let answer = get_jobs(&host);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(answer.ends_with(r#"{"finished": [{"seq": 1, "chat_id": "c1", "result": "reserved"}]}"#), "{answer}");
+    let (refused, _calls, _dir) = fixture(|_| ok(401, b"{}"));
+    lock(&refused.last).finish_job("m1", "c1", "reserved");
+    let answer = get_jobs(&refused);
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(!answer.contains("c1"), "{answer}");
+}

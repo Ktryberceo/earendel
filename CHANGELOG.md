@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Arc tells you when a job ends, and the Mac stays awake meanwhile
+
+- When a project job ends, macOS shows its outcome: "Progetto verificato", "Consegnato con riserve" or
+  "Lavoro non riuscito" (a job you stopped yourself is not announced). The words follow the delivery's
+  own headline. Clicking the notification opens that chat. Earendel asks for permission when the first
+  job starts.
+- While Arc works the app keeps the Mac from idle sleep (the display may still turn off). The hold
+  ends with the work, after about 15 s without an answer from the host, or when the app quits or
+  crashes (macOS drops it with the process).
+- Both are on by default and can be turned off in the Earendel menu.
+- Host: the task module keeps the last 20 finished project jobs and lists them on
+  `GET /earendel/jobs` (local login required). The Python rollback host has no such list: with it the
+  Mac still stays awake, but no notification is shown.
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress

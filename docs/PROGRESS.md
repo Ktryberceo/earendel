@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — Notifica dell'esito e Mac sveglio durante un lavoro di Arc (Claude, sessione laterale)
+
+- Parità con Hermes (inventario righe 29-30). L'host Rust segna su ogni turno di progetto l'esito della consegna (stessa regola del titolo «Progetto verificato») e tiene gli ultimi 20 lavori finiti su `GET /earendel/jobs`, con login.
+- L'app interroga ogni 5 s `GET /earendel/task-loop` (già esistente): con turni attivi tiene il Mac sveglio (`PreventUserIdleSystemSleep "Arc sta lavorando"`, visto in `pmset`); a fine lavoro notifica l'esito, il clic apre quella chat.
+- Due voci nel menu Earendel, attive di default. Con l'host Python di riserva: Mac sveglio sì, notifica no.
+- Test: 3 Rust (esito, elenco limitato e senza doppioni, endpoint 200/403), controlli Swift compilati da `tests/test_arc_activity.py`.
+- Non provato nell'app reale (GPU e schermo riservati alla misura): resta la prova con un lavoro breve, notifica e `pmset` durante e dopo.
+
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
 - Causa: «Progetto verificato» voleva dire solo «nessuna riserva della revisione»; un programma che ignorava i dati è stato consegnato così.

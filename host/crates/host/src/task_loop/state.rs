@@ -410,6 +410,45 @@ pub struct Last {
     pub notice: String,
     pub outcome: String,
     pub at: f64,
+    /// Finished developer jobs, oldest first, for the native app's notification (`GET /earendel/jobs`).
+    pub jobs: Vec<FinishedJob>,
+    pub job_seq: u64,
+}
+
+/// A developer job as it ended: what the native app needs to say the outcome and open the chat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FinishedJob {
+    pub seq: u64,
+    pub message_id: String,
+    pub chat_id: String,
+    pub result: &'static str,
+}
+
+/// Jobs kept for the app, which reads them within seconds of the end.
+pub const FINISHED_JOBS: usize = 20;
+
+/// The result word the app turns into a notification: `verified` and `reserved` follow the
+/// delivery's own headline (`delivery` on the turn), so the notification never says more than the chat.
+pub fn job_result(outcome: &str, delivery: &str) -> &'static str {
+    match (outcome, delivery) {
+        ("risposta", "verified") => "verified",
+        ("risposta", "reserved") => "reserved",
+        ("risposta", _) => "answered",
+        ("annullata", _) => "cancelled",
+        _ => "failed",
+    }
+}
+
+impl Last {
+    /// Record a developer job's end; a turn remembered twice keeps one entry, with its last result.
+    pub fn finish_job(&mut self, message_id: &str, chat_id: &str, result: &'static str) {
+        self.jobs.retain(|j| j.message_id != message_id);
+        self.job_seq += 1;
+        self.jobs.push(FinishedJob { seq: self.job_seq, message_id: message_id.into(), chat_id: chat_id.into(), result });
+        if self.jobs.len() > FINISHED_JOBS {
+            self.jobs.remove(0);
+        }
+    }
 }
 
 /// A `ROUTING` key: the message id, or a fresh `object()`.
@@ -592,6 +631,10 @@ impl Host {
         last.notice = turn.str("notice");
         last.outcome = turn.str("outcome");
         last.at = super::monotonic();
+        if turn.truthy("developer_contract") && !turn.str("chat_id").is_empty() {
+            let result = job_result(&turn.str("outcome"), &turn.str("delivery"));
+            last.finish_job(&turn.str("message_id"), &turn.str("chat_id"), result);
+        }
     }
 
     pub fn routes(&self) -> Routes {
