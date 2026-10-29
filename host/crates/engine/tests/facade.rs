@@ -152,6 +152,10 @@ struct World {
 }
 
 fn world(loaded: Vec<&'static str>) -> World {
+    world_with(loaded, |_| {})
+}
+
+fn world_with(loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) -> World {
     let dir = scratch("facade");
     let ollama = FakeOllama::new(&dir.join("ollama"));
     let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({"temperature": 0.6, "top_k": 20, "draft_num_predict": 2}));
@@ -168,6 +172,7 @@ fn world(loaded: Vec<&'static str>) -> World {
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
     cfg.listen_port = 0;
     cfg.reaper_interval = Duration::from_millis(100);
+    tweak(&mut cfg);
     let facade = Facade::start(cfg).unwrap();
     World { port: facade.port(), seen, _facade: facade }
 }
@@ -354,4 +359,19 @@ fn absurd_keep_alive_and_huge_heads_do_not_break_the_service() {
     // Still serving afterwards.
     let (status, _) = request(w.port, "GET", "/api/version", None);
     assert_eq!(status, 200);
+}
+
+#[test]
+fn default_keep_alive_can_be_forever() {
+    // model-engine.json "keep_alive": "-1" keeps every model a request leaves unset, as
+    // OLLAMA_KEEP_ALIVE=-1 does; a short default still unloads.
+    let chat = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "x"}]});
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count();
+    let forever = world_with(vec!["qwen3.5-9b"], |c| c.keep_alive_default = None);
+    request(forever.port, "POST", "/api/chat", Some(chat.clone()));
+    let short = world_with(vec!["qwen3.5-9b"], |c| c.keep_alive_default = Some(Duration::from_millis(200)));
+    request(short.port, "POST", "/api/chat", Some(chat));
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(unloads(&forever), 0);
+    assert!(unloads(&short) >= 1);
 }

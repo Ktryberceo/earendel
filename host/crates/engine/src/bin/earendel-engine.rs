@@ -151,7 +151,8 @@ fn serve() -> i32 {
     let models_max = s.models_max.or_else(|| std::env::var("EARENDEL_MODEL_SLOTS").ok().and_then(|v| v.parse().ok())).unwrap_or(2);
     let margin = s.memory_margin_mib.unwrap_or(2048);
     let keep = s.keep_alive.as_deref().map(Value::from).or_else(|| std::env::var("OLLAMA_KEEP_ALIVE").ok().map(Value::from));
-    let keep_default = keep.as_ref().and_then(earendel_engine::facade::keep_alive).and_then(|k| k).unwrap_or(Duration::from_secs(300));
+    // Unset or unreadable: Ollama's 5 minutes; negative: forever (None).
+    let keep_default = keep.as_ref().and_then(earendel_engine::facade::keep_alive).unwrap_or(Some(Duration::from_secs(300)));
 
     // The API first: if the port is taken (Ollama is open), stop before starting llama-server.
     let mut cfg = FacadeConfig::new(c.clone(), store.clone(), router_port);
