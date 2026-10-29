@@ -32,7 +32,7 @@ use earendel_core::py::get;
 pub use b64::{b64decode_validate, b64encode};
 pub use bridge_impl::bridge;
 use pycompat::{pyre, text};
-pub use sandbox::{read_outputs, ChatSandbox, CommandWorkspace, Limits};
+pub use sandbox::{delivered_sources, read_outputs, ChatSandbox, CommandWorkspace, Limits, DELIVERED_DIR};
 use serde_json::{json, Map, Value};
 
 pub const COMMAND_TIMEOUT_S: f64 = 600.0;
@@ -175,6 +175,21 @@ pub fn attachment_note(body: &Value) -> Result<String, Raise> {
     // Naming run_command here made Light rewrite requested programs inside it (2026-10-24).
     let names: Vec<String> = files.iter().map(|f| format!("in/{}", f["sandbox_name"].as_str().unwrap_or(""))).collect();
     Ok(format!("[File allegati: {}]", names.join(", ")))
+}
+
+/// What the chat agent is told about the program delivered in this chat: a command runs on the
+/// copy in `progetto/`, the delivered version, not on the original attachment in `in/` (S4 row 20,
+/// 2026-10-29: "lo script che mi hai sistemato prima" ran the attachment with its old defect).
+pub fn delivered_note(body: &Value) -> Result<String, Raise> {
+    let files: Vec<String> = match get(get(body, crate::chat_agent::DELIVERED_KEY), "files") {
+        Value::Array(files) => files.iter().filter_map(Value::as_str).map(|f| format!("{DELIVERED_DIR}/{f}")).collect(),
+        _ => Vec::new(),
+    };
+    if files.is_empty() {
+        return Ok(String::new());
+    }
+    let originals = if attachments(body)?.is_empty() { "" } else { " Gli allegati in in/ sono le copie originali, prima delle modifiche." };
+    Ok(format!("[Versione attuale del programma consegnato in questa chat: {}.{originals}]", files.join(", ")))
 }
 
 /// `_size(count)`.
@@ -522,6 +537,11 @@ where
             sandbox.add_input(item["sandbox_name"].as_str().unwrap_or(""), &data)?;
             checkpoint()?;
         }
+        let named = truthy(get(body, crate::chat_agent::DELIVERED_KEY));
+        if let Some((project, files)) = named.then(crate::task_loop::services::projects_dir).and_then(|p| delivered_project(body, owner, &p)) {
+            sandbox.add_delivered(&project, &files)?;
+            checkpoint()?;
+        }
         let program = if text::strip(command).is_empty() {
             String::new()
         } else {
@@ -608,6 +628,24 @@ where
     // finally:
     lp.remember(turn)?;
     handled
+}
+
+/// The delivered program the task loop found for this chat, if it is a folder of `projects` of the
+/// same account as the sandbox `owner` (`…/ChatSandboxes/<account digest>`).
+fn delivered_project(body: &Value, owner: &str, projects: &std::path::Path) -> Option<(std::path::PathBuf, Vec<String>)> {
+    let delivered = get(body, crate::chat_agent::DELIVERED_KEY);
+    let root = std::path::PathBuf::from(get(delivered, "root").as_str()?);
+    let account = std::path::Path::new(owner).file_name()?;
+    let slug = root.file_name()?.to_str()?;
+    let expected = projects.join(account).join(slug);
+    if root != expected || !pyre!(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}").is_fullmatch(slug) {
+        return None;
+    }
+    let files: Vec<String> = match get(delivered, "files") {
+        Value::Array(files) => files.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        _ => return None,
+    };
+    Some((root, files))
 }
 
 /// Own the turn, save the reply placeholder, answer the request, run in the background.

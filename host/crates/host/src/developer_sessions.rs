@@ -580,7 +580,12 @@ impl ProjectSessions {
             let listed = self.project(user, &id).and_then(|(workspace, value)| Ok((workspace.list_files()?, workspace, value)));
             let (rows, workspace, value) = match listed {
                 Ok(found) => found,
-                Err(e) if e.is("ProjectSessionError") || e.is("ValueError") || e.is("OSError") => continue,
+                Err(e) if e.is("ProjectSessionError") || e.is("ValueError") || e.is("OSError") => {
+                    if let Some(project) = self.arc_project(&owner, name)? {
+                        projects.push(project);
+                    }
+                    continue;
+                }
                 Err(e) => return Err(e),
             };
             let item = |key: &str| dict_get(&value, key).cloned().ok_or_else(|| SessError::new("KeyError", format!("'{key}'")));
@@ -595,6 +600,40 @@ impl ProjectSessions {
             projects.push(Value::Object(project));
         }
         Ok(json!({"projects": projects}))
+    }
+
+    /// A project Arc made in this account's folder (no import metadata), listed so its name can be
+    /// copied into a chat like an imported one (S4 row 23, 2026-10-29). Named by its newest source
+    /// change and its first sources; a folder with no source yet is not listed.
+    fn arc_project(&self, owner: &Path, name: &str) -> Res<Option<Value>> {
+        let root = owner.join(name);
+        if paths::is_symlink(&root)? || !paths::is_dir(&root)? {
+            return Ok(None);
+        }
+        let rows = match self.workspace(&root).and_then(|workspace| Ok(workspace.list_files()?)) {
+            Ok(rows) if !rows.is_empty() => rows,
+            Ok(_) => return Ok(None),
+            Err(e) if e.is("ValueError") || e.is("OSError") || e.is("WorkspaceError") => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let newest = rows
+            .iter()
+            .filter_map(|row| std::fs::symlink_metadata(root.join(&row.path)).and_then(|m| m.modified()).ok())
+            .max()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        let [year, month, day, hour, minute, _] = crate::resident_model::io::local_time(newest);
+        let mut sources: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
+        sources.sort();
+        let shown = sources.iter().take(2).copied().collect::<Vec<_>>().join(", ");
+        let more = if sources.len() > 2 { format!(" e altri {}", sources.len() - 2) } else { String::new() };
+        Ok(Some(json!({
+            "project_id": name,
+            "name": format!("Arc · {year:04}-{month:02}-{day:02} {hour:02}:{minute:02} · {shown}{more}"),
+            "file_count": rows.len(),
+            "excluded_count": 0,
+        })))
     }
 
     /// Host-only frozen job input: metadata only, no binary path capability.
