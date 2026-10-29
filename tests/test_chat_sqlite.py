@@ -98,5 +98,37 @@ class SqliteSettingsTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][:4], ['docker', 'exec', '-i', 'earendel-postgres'])
 
 
+class SqliteContextTests(unittest.TestCase):
+    """chat_context.apply_chat_context: compaction settings and num_ctx, in SQLite."""
+
+    def test_settings_and_model_params_land_in_the_file(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import chat_context
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / 'webui.db'
+            make_db(db, [])
+            with sqlite3.connect(db) as conn:
+                conn.execute('CREATE TABLE model (id TEXT PRIMARY KEY, params JSON)')
+                conn.executemany('INSERT INTO model VALUES (?, ?)', [
+                    ('qwen3.5:9b', json.dumps({'system': 'x', 'num_ctx': 4096})),
+                    ('qwen3.8:27b', None), ('other', json.dumps({'num_ctx': 1}))])
+                conn.execute("INSERT INTO config VALUES ('chat.context_compaction.enable', 'true', 0)")
+            with patch.dict(os.environ, {'EARENDEL_CHAT_DB': str(db)}), \
+                    patch('subprocess.run', side_effect=AssertionError('docker must not run')):
+                chat_context.apply_chat_context()
+            config, _users = read(db)
+            self.assertIs(config['chat.context_compaction.enable'], False)
+            self.assertEqual(config['chat.context_compaction.retention_percentage'], 40)
+            self.assertEqual(config['chat.context_compaction.prompt_template'], chat_context.SUMMARY_PROMPT)
+            self.assertEqual(config['models.default_params']['num_ctx'], chat_context.CHAT_NUM_CTX)
+            with sqlite3.connect(db) as conn:
+                params = {i: json.loads(p) if p else None for i, p in conn.execute('SELECT id, params FROM model')}
+            self.assertEqual(params['qwen3.5:9b'], {'system': 'x', 'num_ctx': chat_context.CHAT_NUM_CTX,
+                                                    'compact_token_threshold': chat_context.COMPACT_AT})
+            self.assertEqual(params['qwen3.8:27b']['num_ctx'], chat_context.CHAT_NUM_CTX)
+            self.assertEqual(params['other'], {'num_ctx': 1})
+
+
 if __name__ == '__main__':
     unittest.main()

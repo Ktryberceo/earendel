@@ -65,6 +65,28 @@ def apply_chat_context() -> None:
             "compact_token_threshold": COMPACT_AT,
         },
     }
+    params = {"num_ctx": CHAT_NUM_CTX, "compact_token_threshold": COMPACT_AT}
+    database = os.environ.get("EARENDEL_CHAT_DB", "")
+    if database:
+        # The chat without Docker: Open WebUI's SQLite file (docs/chat-without-docker.md).
+        import sqlite3
+
+        if not os.path.isfile(database):
+            raise SystemExit(f"missing {database}")
+        with sqlite3.connect(database, timeout=30) as db:
+            for key, value in values.items():
+                db.execute(
+                    "INSERT INTO config (key, value, updated_at) VALUES (?, ?, strftime('%s', 'now')) "
+                    "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    (key, json.dumps(value, ensure_ascii=False)),
+                )
+            for model_id in CHAT_MODELS:
+                db.execute(
+                    "UPDATE model SET params = json_patch(CASE WHEN json_valid(params) THEN params ELSE '{}' END, ?) "
+                    "WHERE id = ?",
+                    (json.dumps(params), model_id),
+                )
+        return
     statements = []
     for key, value in values.items():
         encoded = json.dumps(value, ensure_ascii=False)
