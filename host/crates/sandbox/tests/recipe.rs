@@ -87,7 +87,7 @@ fn project_check_script_wins_for_tests_and_library_crates_have_no_run() {
     // Declared crates must already be in the local cargo cache: said, not guessed.
     let deps = &r["dependencies"];
     assert_eq!(deps[0]["ecosystem"], "rust");
-    assert_eq!(deps[0]["names"], json!(["anyhow", "proptest", "serde"]));
+    assert_eq!(deps[0]["names"], json!(["anyhow", "libc", "proptest", "serde"]));
     assert!(r["documented"].as_array().unwrap().contains(&json!("cargo test --all-features")), "{r}");
     assert!(r["instructions"].as_array().unwrap().contains(&json!("README.md")));
 }

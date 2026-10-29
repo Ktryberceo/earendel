@@ -68,6 +68,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-29 — Real build tools write next to the sources; run them on a copy.** First sandbox
+  runs of project recipes (`host/crates/sandbox/tests/recipe_runs.rs`): `cargo test --offline` on a
+  crate without `Cargo.lock` failed with "failed to write …/Cargo.lock: Operation not permitted"
+  (the sandbox writes only `build/`); `go test` failed with "fork/exec …/.earendel-tmp/…/tmp/go-build…/hello.test:
+  operation not permitted" (exec is allowed in `build/`, not in the run's TMPDIR); `python3 -m unittest
+  discover -s tests -t .` failed with "Start directory is not importable" without `tests/__init__.py`.
+  Fix: every recipe step runs in a fresh copy `build/recipe-src` written by the host, with
+  `GOTMPDIR`, `CARGO_TARGET_DIR` and caches under `build/`, and unittest without `-t`. Then cargo,
+  go and unittest pass in the unchanged sandbox policy.
+- **2026-10-29 — Never open a tool's install folder under the home folder.** Recipe tools need exec of
+  their own helpers (go's compiler, rustup's toolchain), so the run allows their install folder. The
+  first version took "two levels above the binary", which for a rustup proxy or a `cargo install`
+  tool in `~/.cargo/bin` is `~/.cargo`, credentials included (automated security review). Under
+  HOME only `~/.rustup/toolchains/<name>` is accepted, and `rustdoc` is resolved next to the real
+  `rustc` (`exec_roots_never_open_the_home_folder_or_cargo_home`).
+
 - **2026-10-29 — Checks that run in the project folder hide programs that depend on the working
   directory.** S4 test, project `progetto-fdbb519e1aa1` (Heavy, Rust window app that saves expenses):
   the app saved `spese.dat` and its tests `build/test_*.dat`, both relative. The host ran the test

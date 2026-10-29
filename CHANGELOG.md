@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Imported projects get a recipe
+
+- When you import a folder in Progetti, Earendel reads its own files (Cargo.toml, pyproject.toml or
+  requirements.txt, package.json, Makefile, CMakeLists.txt, Package.swift, go.mod, `scripts/check.sh`,
+  README, AGENTS.md, CLAUDE.md) and writes how to build, test and run it into the copy:
+  `.earendel/recipe.json` and a readable `.earendel/RECIPE.md`. No model is involved.
+- When a needed tool is not installed, the recipe says so by name; it never swaps in a command that
+  merely runs.
+- Arc's mandatory checks on an imported project are the recipe's build and test commands, run offline
+  in the sandbox on a fresh copy of the sources; Arc can also run them while it works.
+- Progetti → Ricetta… shows the recipe and lets you change the commands.
+- Rust host only: with `EARENDEL_HOST=python` imported projects keep the previous checks.
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress

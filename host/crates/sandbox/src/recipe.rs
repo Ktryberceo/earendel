@@ -475,7 +475,8 @@ fn toml_dependencies(text: &str) -> Vec<String> {
             }
             continue;
         }
-        if ["dependencies", "dev-dependencies", "build-dependencies"].contains(&section.as_str()) {
+        // `[dependencies]` and platform tables such as `[target.'cfg(unix)'.dev-dependencies]`.
+        if ["dependencies", "dev-dependencies", "build-dependencies"].iter().any(|k| section == *k || section.ends_with(&format!(".{k}"))) {
             if let Some((name, _)) = line.split_once('=') {
                 let name = name.trim().trim_matches('"');
                 if !name.is_empty() && !name.starts_with('#') {
