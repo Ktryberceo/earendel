@@ -4,7 +4,8 @@
 //! Requests: messages keep their roles; `images` become `image_url` parts (data URLs); an
 //! assistant's `thinking` becomes `reasoning_content` and its `tool_calls` carry the arguments as
 //! the JSON string OpenAI expects, with ids the following `tool` messages answer; `think` becomes
-//! the template's `enable_thinking`; `format` becomes `response_format`; `options` override the
+//! the template's `enable_thinking`, and `preserve_thinking` keeps earlier turns' reasoning in the
+//! prompt (so each prompt is a prefix of the next); `format` becomes `response_format`; `options` override the
 //! model's Modelfile params, which are the sampling defaults exactly as in Ollama. `num_ctx` is
 //! not a request field here: the context is fixed per model by the preset (262144 for the chat
 //! models, at least as large as any `num_ctx` Earendel sends).
@@ -106,16 +107,24 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
     if stream {
         out.insert("stream_options".into(), json!({"include_usage": true}));
     }
+    // Qwen 3.5/3.6 templates drop the reasoning of every assistant turn before the last user
+    // message unless `preserve_thinking` is set: the next question would lose what the model
+    // worked out, and the prompt would stop matching the cached one at the first answer.
+    let mut kwargs = Map::new();
+    kwargs.insert("preserve_thinking".into(), json!(true));
     match &body["think"] {
         Value::Bool(b) => {
-            out.insert("chat_template_kwargs".into(), json!({"enable_thinking": b}));
+            kwargs.insert("enable_thinking".into(), json!(b));
         }
         Value::String(level) => {
-            out.insert("chat_template_kwargs".into(), json!({"enable_thinking": true}));
+            kwargs.insert("enable_thinking".into(), json!(true));
             out.insert("reasoning_effort".into(), json!(level));
         }
         _ => {}
     }
+    out.insert("chat_template_kwargs".into(), Value::Object(kwargs));
+    // Reuse the slot's cached prefix (llama-server's default, stated so it cannot drift).
+    out.insert("cache_prompt".into(), json!(true));
     match &body["format"] {
         Value::String(s) if s == "json" => {
             out.insert("response_format".into(), json!({"type": "json_object"}));

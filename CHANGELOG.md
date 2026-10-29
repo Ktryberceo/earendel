@@ -16,6 +16,16 @@
 - Measured: 8 s to a warm chat, 16 s the first time, about 750 MB in one process; the bundle adds
   2.3 GB to the app.
 
+### A follow-up question keeps the attached document and the earlier reasoning
+
+- The engine asks Qwen's template to keep earlier turns' reasoning (`preserve_thinking`): before,
+  every answer before the last question lost its thinking.
+- Open WebUI puts an attachment's text in the system message (`RAG_SYSTEM_CONTEXT`), not in the
+  latest question: the document no longer moves at each turn, so each prompt starts with the
+  previous one and llama-server reuses its cache instead of rereading the whole document.
+- Titles, tags and follow-up suggestions run on Arc Light (`TASK_MODEL`), so they no longer take
+  Heavy's only slot after every answer.
+
 ### Fixes from the 0.3.1-rc1 trial in the app
 
 - A command on an attached CSV or text file is written knowing the file's first lines, so it uses

@@ -76,7 +76,35 @@ fn think_false_and_json_format_and_unlimited_predict() {
 fn think_absent_leaves_the_template_default() {
     let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
     let out = chat_request(&body, &Map::new(), "m").unwrap();
-    assert!(out.get("chat_template_kwargs").is_none());
+    assert!(out["chat_template_kwargs"].get("enable_thinking").is_none());
+}
+
+/// A follow-up question in a chat with a long document, as Open WebUI sends it with
+/// RAG_SYSTEM_CONTEXT: the document in the system message, the first answer with its thinking.
+#[test]
+fn a_second_turn_keeps_the_first_turns_reasoning_and_prefix() {
+    let document = "registro ".repeat(1000);
+    let first = vec![
+        json!({"role": "system", "content": format!("Arc.\n<context>{document}</context>")}),
+        json!({"role": "user", "content": "Chi amministra il condominio?"}),
+    ];
+    let mut second = first.clone();
+    second.push(json!({"role": "assistant", "content": "Il geometra Bassani.", "thinking": "Cerco 'amministratore' nel registro: verbale del 1 marzo 2024."}));
+    second.push(json!({"role": "user", "content": "E il tetto, a chi è andato?"}));
+    let sent = |messages: &Vec<Value>, think: bool| {
+        chat_request(&json!({"model": "m", "messages": messages, "think": think}), &Map::new(), "m").unwrap()
+    };
+    let (one, two) = (sent(&first, true), sent(&second, false));
+    for out in [&one, &two] {
+        assert_eq!(out["chat_template_kwargs"]["preserve_thinking"], true, "earlier reasoning stays in the prompt");
+        assert_eq!(out["cache_prompt"], true);
+    }
+    assert_eq!(two["chat_template_kwargs"]["enable_thinking"], false, "thinking still follows the request");
+    let (m1, m2) = (one["messages"].as_array().unwrap(), two["messages"].as_array().unwrap());
+    assert_eq!(&m2[..m1.len()], &m1[..], "the first turn's messages are a prefix of the second's");
+    assert_eq!(m2[2]["reasoning_content"], second[2]["thinking"]);
+    assert_eq!(m2[2]["content"], "Il geometra Bassani.");
+    assert!(m2[0]["content"].as_str().unwrap().contains(&document), "the document stays where it was");
 }
 
 #[test]
