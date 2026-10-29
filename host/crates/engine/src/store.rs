@@ -108,13 +108,23 @@ impl Store {
         Store { own, ollama }
     }
 
-    /// `EARENDEL_MODELS_DIR` or `<support>/models`, and `OLLAMA_MODELS` or `~/.ollama/models`.
-    pub fn default_paths() -> Store {
-        let own = std::env::var("EARENDEL_MODELS_DIR").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| crate::settings::support_dir().join("models"));
-        let ollama = std::env::var("OLLAMA_MODELS").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
-            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())).join(".ollama/models")
+    /// The folders of this launch: own models in `EARENDEL_MODELS_DIR`, else model-engine.json
+    /// `models_dir`, else `<support>/models`. Ollama's store is read (never written) only when
+    /// asked: `OLLAMA_MODELS`, or `ollama_models` (a path, or `true` for `~/.ollama/models`).
+    pub fn for_settings(s: &crate::settings::Settings, support: &Path, env: &dyn Fn(&str) -> Option<String>) -> Store {
+        let var = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let own = var("EARENDEL_MODELS_DIR").or_else(|| s.models_dir.clone()).unwrap_or_else(|| support.join("models"));
+        let ollama = var("OLLAMA_MODELS").or_else(|| match &s.ollama_models {
+            Some(Value::String(p)) if !p.is_empty() => Some(PathBuf::from(p)),
+            Some(Value::Bool(true)) => Some(PathBuf::from(env("HOME").unwrap_or_else(|| "/".into())).join(".ollama/models")),
+            _ => None,
         });
-        Store::new(own, Some(ollama))
+        Store::new(own, ollama)
+    }
+
+    pub fn default_paths() -> Store {
+        let s = crate::settings::Settings::read(&crate::settings::support_dir().join(crate::settings::FILE));
+        Store::for_settings(&s, &crate::settings::support_dir(), &|k| std::env::var(k).ok())
     }
 
     fn roots(&self) -> Vec<(&Path, Origin)> {

@@ -19,7 +19,13 @@ fn fetch(url: &str, range_from: Option<u64>) -> Result<earendel_setup::http::Res
         headers.push(("Range".into(), format!("bytes={n}-")));
     }
     let req = Request { url: url.into(), method: Some("GET".into()), data: None, headers, timeout: Some(60.0) };
-    urlopen(&req).map_err(|e| format!("{url}: {}", e.message))
+    urlopen(&req).map_err(|e| unreachable(url, &e.message))
+}
+
+/// Shown in the setup window after "Download di … non riuscito:".
+fn unreachable(url: &str, why: &str) -> String {
+    let host = url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url);
+    format!("{host} non raggiungibile ({why}). Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati.")
 }
 
 fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, progress: &mut dyn FnMut(Value)) -> Result<(), String> {
@@ -62,7 +68,7 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
     .map_err(|err| err.to_string())?;
     let mut last = 0u64;
     loop {
-        let chunk = resp.read(1 << 20).map_err(|err| format!("{url}: {}", err.message))?;
+        let chunk = resp.read(1 << 20).map_err(|err| unreachable(&url, &err.message))?;
         if chunk.is_empty() {
             break;
         }
@@ -82,7 +88,10 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
     let actual = hex(&hasher.finalize());
     if have != l.size || actual != l.hex {
         let _ = std::fs::remove_file(&partial);
-        return Err(format!("{}: layer {digest} failed the sha256 check ({have} of {} bytes, got sha256:{actual})", e.name, l.size));
+        return Err(format!(
+            "il file scaricato per {} non corrisponde al checksum sha256 fissato ({have} di {} byte, sha256:{actual} invece di {digest}); l'ho scartato. Premi Riprova.",
+            e.name, l.size
+        ));
     }
     std::fs::rename(&partial, &final_path).map_err(|err| err.to_string())
 }
@@ -100,12 +109,20 @@ pub fn pull(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(V
         return Err(format!("{} is not on disk and downloads are off (model-engine.json \"allow_pull\": true turns them on)", e.name));
     }
     let url = format!("{registry}/v2/library/{}/manifests/{}", e.repo, e.tag);
-    let bytes = fetch(&url, None)?.read_all().map_err(|err| format!("{url}: {}", err.message))?;
+    let bytes = fetch(&url, None)?.read_all().map_err(|err| unreachable(&url, &err.message))?;
     let got = sha256_hex(&bytes);
     if got != e.manifest_digest {
-        return Err(format!("{}: the registry's manifest is sha256:{got}, not the pinned sha256:{}", e.name, e.manifest_digest));
+        return Err(format!(
+            "il manifest di {} nel registro è sha256:{got}, non quello fissato sha256:{}: non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.",
+            e.name, e.manifest_digest
+        ));
     }
     let layers = parse_manifest(&bytes)?;
+    // Every layer's size first, so the setup window shows the whole model's total from the start.
+    for l in &layers {
+        let have = if store.blob(&l.hex, Some(l.size)).is_ok() { l.size } else { 0 };
+        progress(json!({"status": format!("pulling {}", &l.hex[..12]), "digest": format!("sha256:{}", l.hex), "total": l.size, "completed": have}));
+    }
     for l in &layers {
         layer(store, registry, e, l, progress)?;
     }

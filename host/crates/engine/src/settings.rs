@@ -52,7 +52,7 @@ pub fn choose(file: &Path, env: Option<&str>) -> Choice {
     Settings::read(file).engine.unwrap_or(Choice::Ollama)
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Settings {
     pub engine: Option<Choice>,
     /// `--models-max`: models loaded at once (default 3: Heavy, Light and the embedding model).
@@ -64,12 +64,16 @@ pub struct Settings {
     /// Default keep-alive when a request sets none (default: forever; the router still evicts by
     /// `models_max` and measured memory).
     pub keep_alive: Option<String>,
-    /// `/api/pull` may download a missing model from the pinned registry (default: no, only the
-    /// GGUF files already on disk are used).
+    /// `/api/pull` may download a missing model from the pinned registry (default: yes, at first
+    /// start; `false` uses only the GGUF files already on disk).
     pub allow_pull: bool,
     /// KV cache type (`--cache-type-k/v`) by model name, `*` for every chat model: `"kv_cache":
     /// "q8_0"` or `{"*": "q8_0", "qwen3.6:35b-coding": "f16"}`. Unset is llama-server's f16.
     pub kv_cache: BTreeMap<String, String>,
+    /// Where Earendel keeps its models (default `<support>/models`).
+    pub models_dir: Option<PathBuf>,
+    /// Ollama's store to reuse read-only: a path or `true` (`~/.ollama/models`); default none.
+    pub ollama_models: Option<Value>,
 }
 
 /// Heavy 2.7 GiB and Light 4.2 GiB of KV at 262144 instead of 5.0 and 8.0 (f16).
@@ -77,6 +81,22 @@ pub const DEFAULT_KV_CACHE: &str = "q8_0";
 
 /// The types llama-server b11960 accepts for `--cache-type-k/v`.
 pub const KV_CACHE_TYPES: [&str; 9] = ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"];
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            engine: None,
+            models_max: None,
+            memory_margin_mib: None,
+            ctx: BTreeMap::new(),
+            keep_alive: None,
+            allow_pull: true,
+            kv_cache: BTreeMap::new(),
+            models_dir: None,
+            ollama_models: None,
+        }
+    }
+}
 
 impl Settings {
     pub fn read(file: &Path) -> Settings {
@@ -91,7 +111,7 @@ impl Settings {
             memory_margin_mib: u32_of(&value["memory_margin_mib"]),
             ctx: value["ctx"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), u32_of(v)?))).collect()).unwrap_or_default(),
             keep_alive: value["keep_alive"].as_str().map(str::to_string),
-            allow_pull: value["allow_pull"].as_bool().unwrap_or(false),
+            allow_pull: value["allow_pull"].as_bool().unwrap_or(true),
             kv_cache: match &value["kv_cache"] {
                 Value::String(t) => [("*".to_string(), t.clone())].into(),
                 Value::Object(m) => m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect(),
@@ -100,6 +120,8 @@ impl Settings {
             .into_iter()
             .filter(|(_, t)| KV_CACHE_TYPES.contains(&t.as_str()))
             .collect(),
+            models_dir: value["models_dir"].as_str().filter(|p| !p.is_empty()).map(PathBuf::from),
+            ollama_models: Some(value["ollama_models"].clone()).filter(|v| v.is_string() || v.is_boolean()),
         }
     }
 
