@@ -40,7 +40,7 @@ def py_result(result):
         return None
     return {'ok': result.ok, 'expression': result.expression,
             'value': None if result.value is None else str(result.value), 'text': result.text,
-            'reason': result.reason}
+            'reason': result.reason, 'shown': result.shown}
 
 
 def py_call(function, *args):

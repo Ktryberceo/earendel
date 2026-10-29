@@ -108,18 +108,23 @@ IN_SOURCE = re.compile(
 CALC_INTENT = re.compile(
     r"(?i)\b(?:calcola|calculate|compute|quanto\s+fa|quanto\s+vale)\b"
 )
+# Asking for a calculation in more words ("…e fammi vedere i passaggi") still names one
+# expression; a date is not one (2026-12-25 would compute 1989).
+CALC_WORDS = re.compile(r"(?i)\b(?:calcol\w*|calculat\w*|comput\w*|quanto\s+(?:fa|fanno|vale|viene))\b")
+DATE = re.compile(r"\d{1,4}([-/.])\d{1,2}\1\d{1,4}")
 QUESTION = re.compile(
     r"(?i)\?|\b(?:perch[eé]|come\s+mai|why|how|quale|qual\s+[eè]|what|which)\b"
 )
 
 
 class Decision:
-    def __init__(self, kind, verified="", expression=""):
+    def __init__(self, kind, verified="", expression="", shown=""):
         self.kind = kind
         self.think = THINK[kind]
         self.limit_s = LIMIT_S[kind]
         self.verified = verified or ""
         self.expression = expression or ""
+        self.shown = shown or self.verified
 
     @property
     def calculation_ok(self):
@@ -145,9 +150,11 @@ def choose(text, has_files=False, routed=False):
             expression = embedded.expression
         return Decision(TOOL, verified, expression)
     if found and found.ok:
-        return Decision(CALCULATION, found.text, found.expression)
+        return Decision(CALCULATION, found.text, found.expression, found.shown)
     if found and not found.ok:
         return Decision(CALCULATION, "", found.expression)
+    if embedded and embedded.ok and CALC_WORDS.search(body) and not DATE.search(body):
+        return Decision(CALCULATION, embedded.text, embedded.expression, embedded.shown)
     if CALC_INTENT.search(body):
         return Decision(CALCULATION)
     if ANALYSIS_REQUEST.search(body):
@@ -327,6 +334,7 @@ def resolution(turn, prose, finished, now):
     deadline = turn.get("deadline")
     late = deadline is not None and now >= deadline
     verified = turn.get("verified") or ""
+    shown = turn.get("verified_text") or verified
 
     if kind == DEVELOPER:
         if late or turn.get('error'):
@@ -340,10 +348,10 @@ def resolution(turn, prose, finished, now):
         if not verified:
             return {"outcome": "fallita", "text": UNVERIFIED, "accept": False, "wait": False, "replaced": True}
         if answer_matches(prose, verified):
-            return {"outcome": "risposta", "text": verified, "accept": True, "wait": False, "replaced": False}
+            return {"outcome": "risposta", "text": shown, "accept": True, "wait": False, "replaced": False}
         # Never cancel the provider during first-chat initialization. Once it
         # finishes (or the deadline expires), publish the authoritative result.
-        return {"outcome": "risposta", "text": verified, "accept": False, "wait": False, "replaced": True}
+        return {"outcome": "risposta", "text": shown, "accept": False, "wait": False, "replaced": True}
 
     if turn.get('file_contract'):
         if late or turn.get('error'):
@@ -375,6 +383,7 @@ def attach_decision(turn, body, now):
     turn["started_at"] = now
     turn["phase"] = "calcolo" if decision.kind == CALCULATION else "inoltro"
     turn["verified"] = decision.verified
+    turn["verified_text"] = decision.shown
     turn["outcome"] = ""
     turn["notice"] = ""
     turn["settled"] = False

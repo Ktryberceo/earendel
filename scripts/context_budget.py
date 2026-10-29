@@ -296,7 +296,7 @@ class Filter:
                 assistant = message
         decision = choose(question)
         if decision.kind == "calculation" and isinstance(assistant, dict):
-            text = decision.verified or "Non ho un calcolo verificato per questa richiesta. Non invento il numero."
+            text = decision.shown or "Non ho un calcolo verificato per questa richiesta. Non invento il numero."
             assistant["content"] = text
             assistant["output"] = [{"type": "message", "role": "assistant", "status": "completed",
                                     "content": [{"type": "output_text", "text": text}]}]

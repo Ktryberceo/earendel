@@ -43,6 +43,28 @@ fn chat_commands_reply_is_written_from_facts() {
     assert_eq!(size_text(1024.0 * 1024.0 * 1024.0 * 5.0), "5,0 GB");
 }
 
+/// S4 row 11 (2026-10-29): a right answer arrived as "Ho eseguito `python3 -c …`" with the output
+/// in a code block, in a chat titled "Comando". The answer comes first; the command is a detail.
+#[test]
+fn chat_commands_success_answers_first_and_keeps_the_command_as_detail() {
+    let printed = "Totale: 12,50 €\nVoce più alta: *Spesa* (8,00 €)\n- nota\n";
+    let reply = describe("python3 -c \"print(1)\"", &json!({"ok": true, "exit_code": 0, "stdout": printed}), &[], 0.2).unwrap();
+    let (answer, detail) = reply.split_once("<details>").expect(&reply);
+    assert!(answer.starts_with("Totale: 12,50 €  \nVoce più alta: \\*Spesa\\* (8,00 €)  \n\\- nota"), "{answer}");
+    assert!(!answer.contains("python3") && !answer.contains("```"), "{answer}");
+    assert!(detail.contains("<summary>Comando eseguito</summary>") && detail.contains("`python3 -c \"print(1)\"`"));
+    assert!(detail.contains("uscita 0") && detail.trim_end().ends_with("</details>"));
+    // Aligned columns keep their fixed width.
+    let table = describe("cmd", &json!({"ok": true, "exit_code": 0, "stdout": "a    1\nbb   2\n"}), &[], 0.1).unwrap();
+    assert!(table.starts_with("```\na    1\nbb   2\n```"), "{table}");
+    let made = describe("ffmpeg -i in/a.mov out/a.mp4", &json!({"ok": true, "exit_code": 0}), &[json!({"name": "a.mp4", "size": 2_500_000})], 3.0).unwrap();
+    assert!(made.starts_with("File creati: a.mp4 (2,4 MB)."), "{made}");
+    assert_eq!(chat_title("  ti allego le spese di ottobre:\nquanto ho speso in tutto e qual è la categoria più cara?"),
+               "ti allego le spese di ottobre: quanto ho speso in tutto…");
+    assert_eq!(chat_title("Converti il video"), "Converti il video");
+    assert_eq!(chat_title("   "), "Comando");
+}
+
 /// test_symlinks_and_hard_links_left_by_a_command_are_not_published_or_followed,
 /// test_fifos_are_skipped_and_the_total_output_is_capped and
 /// test_output_names_are_made_safe_for_headers_and_replies, on the Rust reader alone.

@@ -20,6 +20,14 @@ cambiato, risultato misurato, prossimo passo.
   check o rifiuta il finish (al massimo due volte). Modulo `earendel_macos`: `data_dir` e `test_dir`, documentati nell'API.
 - Test: sandbox, job e SDK, rossi prima e verdi dopo; nessuna corsa di modelli (GPU riservata).
 - Prossimo: misura sul bench quick e un'app a finestra reale riaperta dal Finder; poi decidere per i test Python e Node.
+## 2026-10-29 — 0.3.1: calcoli, allegati, risposta dei comandi, backup (Claude, ramo ai/031-chat-attachments)
+
+- Cause: il calcolo a parole con "fammi vedere i passaggi" veniva rifiutato dall'elenco di parole ammesse; il router non sapeva che la chat legge PDF e vede le immagini; il comando riuscito mostrava prima il comando; `backup.sh` cercava gli allegati in `$EARENDEL_ROOT` invece che dove il container li monta, e senza `VERSION` si fermava.
+- Router: set nuovo `attachments-r1` 7/14 → 14/14; a1 8/8, c1 30/30, h1 52/52 invariati (Light).
+- `scripts/check.sh` verde (1413 + 33 Python, Node, rust-host 582, differenziali). App in `output/dist-031-chat-attachments/`.
+- Prova reale su stack isolato (host della build, Open WebUI separato, HOME di prova), richieste nuove: calcolo 116,5 con passaggi PASS; ricevuta PDF PASS; disegno PASS (vista diretta del modello); lettera PDF in inglese PASS; conteggio righe CSV PASS con il comando come dettaglio; totale bollette FAIL: il comando indovina la colonna senza vedere il file (nuova causa, LEARNINGS).
+- Backup dal repo con HOME di prova: 61 chat, 70 allegati = 70 reali. Dati di Giuseppe invariati.
+- Prossimo: mostrare le prime righe degli allegati di testo a chi scrive il comando, misurato sui set di routing.
 
 ## 2026-10-29 — Passaggio al motore Rust, release 0.3.0 (Claude, sessione laterale R1)
 

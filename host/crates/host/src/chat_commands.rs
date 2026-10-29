@@ -248,7 +248,19 @@ pub fn describe(command: &str, result: &Value, cards: &[Value], seconds: f64) ->
         }
         return Ok(out);
     }
-    let mut out = format!("Ho eseguito `{shown}` nella cartella della chat (uscita 0, {seconds:.1} s).");
+    // The answer comes first: what the program printed and the files it made. The command is a
+    // detail the person can open (S4 row 11, 2026-10-29).
+    let mut answer = Vec::new();
+    if !output.is_empty() {
+        answer.push(match plain_output(&output) {
+            Some(plain) => plain,
+            None => {
+                let more = if text::len(&output) > OUTPUT_EXCERPT_CHARS { "\n..." } else { "" };
+                format!("```\n{}{more}\n```", text::head(&output, OUTPUT_EXCERPT_CHARS))
+            }
+        });
+    }
+    let mut detail = format!("`{shown}` nella cartella della chat (uscita 0, {seconds:.1} s).");
     if !cards.is_empty() {
         let mut listed = Vec::new();
         for card in cards {
@@ -256,15 +268,63 @@ pub fn describe(command: &str, result: &Value, cards: &[Value], seconds: f64) ->
             let size = card.get("size").ok_or_else(|| Raise::key("size"))?;
             listed.push(format!("{} ({})", py_str(name), size_of(size)?));
         }
-        out.push_str(&format!(" File creati: {}. Usa Scarica per salvarli sul Mac.", listed.join(", ")));
+        answer.insert(0, format!("File creati: {}. Usa Scarica per salvarli sul Mac.", listed.join(", ")));
     } else {
-        out.push_str(" Non ha creato file.");
+        detail.push_str(" Non ha creato file.");
     }
-    if !output.is_empty() {
-        let more = if text::len(&output) > OUTPUT_EXCERPT_CHARS { "\n..." } else { "" };
-        out.push_str(&format!("\n\n```\n{}{more}\n```", text::head(&output, OUTPUT_EXCERPT_CHARS)));
+    if answer.is_empty() {
+        answer.push("Il comando è riuscito e non ha stampato nulla.".to_string());
     }
-    Ok(out)
+    Ok(format!("{}\n\n<details>\n<summary>Comando eseguito</summary>\n\n{detail}\n</details>", answer.join("\n\n")))
+}
+
+/// Short prose output as chat text, line breaks kept and Markdown neutralised; `None` for
+/// output that needs a fixed-width font (aligned columns, indentation, tabs) or is long.
+fn plain_output(output: &str) -> Option<String> {
+    let lines: Vec<&str> = output.lines().map(str::trim_end).collect();
+    if text::len(output) > OUTPUT_EXCERPT_CHARS || lines.len() > 30 {
+        return None;
+    }
+    if lines.iter().any(|line| line.contains('\t') || line.starts_with(' ') || line.contains("  ")) {
+        return None;
+    }
+    let escaped: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            let mut out = String::new();
+            for c in line.chars() {
+                if "\\`*_[]<>#|~".contains(c) {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+            if out.starts_with(['-', '+', '=']) || pyre!(r"^\d+[.)](?:\s|$)").is_search(&out) {
+                let at = out.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
+                out.insert(at, '\\');
+            }
+            out
+        })
+        .collect();
+    Some(escaped.join("  \n"))
+}
+
+/// The title of a chat the command path creates: the person's request, not "Comando".
+pub fn chat_title(content: &str) -> String {
+    let words: Vec<&str> = content.split_whitespace().collect();
+    if words.is_empty() {
+        return "Comando".to_string();
+    }
+    let mut title = String::new();
+    for word in &words {
+        if text::len(&title) + 1 + text::len(word) > 55 {
+            return format!("{title}…");
+        }
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        title.push_str(word);
+    }
+    title
 }
 
 // Task module integration --------------------------------------------------------------------
@@ -657,7 +717,8 @@ pub fn dispatch<L: TaskLoop>(lp: &L, writer: &L::Writer, body: &Value, headers: 
     if !truthy(&chat_id) {
         let mut history_messages = Map::new();
         history_messages.insert(user_key.clone(), Value::Object(user.clone()));
-        let chat = json!({"title": "Comando", "models": [get(body, "model")], "messages": [],
+        let title = chat_title(user.get("content").and_then(Value::as_str).unwrap_or(""));
+        let chat = json!({"title": title, "models": [get(body, "model")], "messages": [],
                           "history": {"currentId": user_key, "messages": history_messages}, "tags": []});
         let response = lp.exchange("POST", "/api/v1/chats/new", &auth_json, Some(pycompat::json::dumps(&json!({"chat": chat})).as_bytes()), None)?;
         chat_id = if response.ok() { dict_get(&response.body.loads()?, "id")?.clone() } else { Value::Null };

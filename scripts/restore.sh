@@ -135,7 +135,7 @@ restore_postgres() {
 
 restore_files() {
   local bundle="$1"
-  local root="${EARENDEL_ROOT}/data/open-webui"
+  local root="$(earendel_files_root)"
   local prev="${WORK}/open-webui.prev"
   rm -rf "$prev"
   mkdir -p "$prev" "$root"
@@ -193,7 +193,7 @@ apply_stage() {
   bring_back || return 1
   python3 "${EARENDEL_ROOT}/scripts/backup-state.py" \
     --output "${WORK}/live-state.json" \
-    --files-root "${EARENDEL_ROOT}/data/open-webui" || return 1
+    --files-root "$(earendel_files_root)" || return 1
   python3 - "${stage}/manifest.json" "${WORK}/live-state.json" <<'PY' || return 1
 import json, sys
 manifest = json.load(open(sys.argv[1]))

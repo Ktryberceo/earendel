@@ -482,6 +482,38 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   word the person reads as a guarantee must be tied to an observation of the delivered artifact, and
   the input-sensitivity check needs no oracle at all. Tests: `tests/test_acceptance_checker.py`,
   `developer_checker::tests`; design `docs/acceptance-checks.md`. Not yet measured with a model.
+- **2026-10-29 — The router did not know the chat can read attachments.** S4 rows 12-13: a PDF and
+  a drawn PNG went to `run_command` (PyPDF2 missing; ffprobe/PIL failed) while a screenshot went to
+  the chat and was read correctly. Replayed on Light with the exact texts: PDF, drawing and CSV 3/3
+  `run_command`, screenshot 3/3 `reply`; the difference was only wording ("quante forme" reads as
+  counting, which the prompt listed under run_command with "extracting, inspecting"). The prompt never
+  said the reply path reads attached documents and sees images. One sentence in the reply line and one
+  in the run_command tool fixed it: new held-out set `bench/routing/attachments-r1.json` (written
+  before the change) 7/14 → 14/14; a1 8/8, c1 30/30, h1 52/52 unchanged. A capability the model
+  is not told about is a capability it will route around.
+- **2026-10-29 — run_command writes its command without seeing the file.** In the isolated native
+  run of the 0.3.1 fixes, "il mese con la bolletta più cara e il totale" on a `;`-separated CSV with
+  the column `importo_euro` failed with `KeyError: 'importo'`: Light writes the one-shot command from
+  the file's name alone and guessed the header. S4 row 11 passed only because the guess matched. The
+  project job already gets the first lines of attached files (M1.13); the command path does not.
+  Showing them must be measured on the routing sets first (the attachment note once pulled Light
+  into long reasoning, 2026-10-24). Evidence: the run's notes in `docs/PROGRESS.md` 2026-10-29.
+- **2026-10-29 — An allow-list of words around an expression refuses ordinary requests.** S4 row 7
+  "quanto fa 17 per 23 più 144 diviso 12? fammi vedere i passaggi" got "Non ho un calcolo
+  verificato": `_is_request` accepts only wrapper words, so "fammi vedere i passaggi" made the one
+  valid expression not count, and "quanto fa" then forced an unverified calculation. Now a
+  calculation word plus exactly one verified expression is the calculation (a date like 2026-12-25 is
+  not), and several operations are shown as steps. The Open WebUI filter carries its own copy of
+  `calculator.py`/`reasoning.py`, so a fix in the Rust host alone would have been overwritten by the
+  filter's "non verificato" (outlet replaces the answer): change both and run the differentials.
+  The turn key `shown` is already the streamed text; a new key needs a grep first.
+- **2026-10-29 — `EARENDEL_ROOT` is the code, not the data.** `backup.sh` read
+  `$EARENDEL_ROOT/data/open-webui`; from the repository that is not where the app's chat keeps its
+  files (the support folder, mounted into the container), and with the support folder as root the
+  `VERSION` file is missing, so the app's own copy menu failed too. The data's location is a fact of
+  the running container (`docker inspect` mount of `/app/backend/data`). Verified from the repo with a
+  scratch HOME: 61 chats, 70 uploads, equal to the live 70. Also: `gpg` cannot start its agent under
+  a HOME whose path is too long (socket name); set `GNUPGHOME` when testing with a scratch HOME.
 
 - **2026-10-27 — On macOS, killpg answers EPERM when nothing in the group can be signalled.**
   `test_shell_commands_through_the_tool_loop` and `test_generated_python_cannot_read_canonical_database_or_receipt`

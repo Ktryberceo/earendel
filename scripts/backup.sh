@@ -58,6 +58,7 @@ fi
 
 earendel_require_stack
 earendel_ensure_key
+FILES_ROOT="$(earendel_files_root)"
 WORK="$(earendel_make_work)"
 
 echo "Pausing the chat to copy it." >&2
@@ -91,9 +92,9 @@ SQL
 
 python3 "${EARENDEL_ROOT}/scripts/backup-state.py" \
   --output "${WORK}/state.json" \
-  --files-root "${EARENDEL_ROOT}/data/open-webui"
+  --files-root "$FILES_ROOT"
 
-tar -C "${EARENDEL_ROOT}/data/open-webui" -cf "${WORK}/open-webui.tar" .
+tar -C "$FILES_ROOT" -cf "${WORK}/open-webui.tar" .
 
 echo "Copying document vectors." >&2
 docker compose stop qdrant >&2
@@ -110,7 +111,7 @@ if [[ ! -s "${WORK}/qdrant.tar" ]]; then
   exit 1
 fi
 
-python3 - "${WORK}" "${EARENDEL_ROOT}/VERSION" <<'PY'
+python3 - "${WORK}" "$(earendel_version)" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -118,7 +119,7 @@ import sys
 from datetime import datetime, timezone
 
 work = pathlib.Path(sys.argv[1])
-version = pathlib.Path(sys.argv[2]).read_text().strip()
+version = sys.argv[2]
 state = json.loads((work / "state.json").read_text())
 names = ("postgres.dump", "chats.json", "open-webui.tar", "qdrant.tar")
 payloads = {}

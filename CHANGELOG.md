@@ -28,6 +28,18 @@
   while Arc's own tests passed in the project folder. The Rust host now starts tests and window
   runs in an empty folder of their own and stops a program that leaves data there; window apps get
   `earendel_macos::data_dir` (`~/Library/Application Support/<name>`) and tests `test_dir`.
+### Chat answers for calculations, attachments and commands (0.3.1, branch ai/031-chat-attachments)
+
+- A calculation asked in words with more words around it ("…e fammi vedere i passaggi") is computed
+  and verified on the Mac; a result of several operations is shown with its steps.
+- Questions about what an attached PDF, text file or image says or shows are answered in the chat,
+  where the attachment is read and images are seen by the vision model, instead of a command that
+  failed for missing Python modules.
+- A command run on your files answers with what it printed; the command itself is a detail you can
+  open, and the chat is named after your request instead of "Comando".
+- `./scripts/backup.sh`, `check-backup.sh` and `restore.sh` find the chat's files wherever the
+  running chat keeps them, also when run from the repository; the app's own backup no longer stops
+  on a missing version file.
 
 ## 0.3.0 — 2026-10-29: the host runs in Rust
 

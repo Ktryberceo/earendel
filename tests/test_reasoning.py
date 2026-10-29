@@ -88,6 +88,29 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(early["text"], "")
         self.assertTrue(early["wait"])
 
+    def test_worded_calculation_with_other_words_is_verified_with_its_steps(self):
+        # S4 row 7 (2026-10-29): a calculation asked with words and "show me the steps" was
+        # refused as unverified because the extra words were not wrapper words.
+        text = "Calcola 12 per 4 meno 30 diviso 5 e spiegami ogni passaggio, grazie"
+        decided = choose(text)
+        self.assertEqual(decided.kind, "calculation")
+        self.assertEqual(decided.verified, "42")
+        turn = {}
+        reasoning.attach_decision(turn, {"messages": [{"role": "user", "content": text}]}, time.monotonic())
+        self.assertEqual(turn["verified"], "42")
+        shown = resolution(turn, "", True, time.monotonic())["text"]
+        self.assertIn("12 × 4 = 48", shown)
+        self.assertIn("30 ÷ 5 = 6", shown)
+        self.assertIn("48 − 6 = 42", shown)
+        self.assertTrue(shown.rstrip().endswith("42"))
+        self.assertEqual(choose("Quanto fa 6 × 7?").verified, "42")
+        self.assertEqual(choose("Quanto fa 6 × 7?").shown, "42")
+
+    def test_words_around_a_number_that_is_not_arithmetic_stay_unverified(self):
+        for text in ("Calcola quanti giorni mancano al 2026-12-25", "Come si calcola l'IVA su 100 euro?",
+                     "Calcola 3 per 4 e poi 5 per 6"):
+            self.assertEqual(choose(text).verified, "", text)
+
     def test_unverified_calculation_is_a_failure(self):
         turn = {"kind": "calculation", "verified": "", "deadline": time.monotonic() + 20}
         decided = resolution(turn, "10", True, time.monotonic())

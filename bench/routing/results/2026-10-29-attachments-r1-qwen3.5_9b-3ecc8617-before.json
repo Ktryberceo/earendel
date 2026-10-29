@@ -1,0 +1,506 @@
+{
+ "summary": {
+  "date": "2026-10-29",
+  "git": "3ecc8617",
+  "model": "qwen3.5:9b",
+  "set": "attachments-r1.json",
+  "set_version": null,
+  "set_sha256": "9ea940de0429f686b2cda89d9400cd6f7a655050d067fdd2d983f0c0fe2ea730",
+  "prompt_sha256": "0a8e65d6a5562c3cc23a46c8d526754717353e7a15d6933372de7cc6cc95ccc9",
+  "requests": 14,
+  "repeats": 1,
+  "first_action_accuracy": 0.5,
+  "keyword_accuracy": 0.7143,
+  "flag_accuracy": 1.0,
+  "by_category": {
+   "compute": {
+    "n": 1,
+    "model": 1,
+    "keyword": 1
+   },
+   "convert": {
+    "n": 3,
+    "model": 3,
+    "keyword": 0
+   },
+   "develop": {
+    "n": 1,
+    "model": 1,
+    "keyword": 0
+   },
+   "read-document": {
+    "n": 4,
+    "model": 0,
+    "keyword": 4
+   },
+   "read-image": {
+    "n": 5,
+    "model": 2,
+    "keyword": 5
+   }
+  },
+  "seconds_median": 11.84,
+  "seconds_p90": 23.22,
+  "seconds_max": 26.31,
+  "warmup_seconds": 4.83,
+  "failures": [
+   {
+    "id": "r01",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "command",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "",
+     "command": "pdftotext in/contratto_affitto.pdf out/contratto_testo.txt"
+    },
+    "error": ""
+   },
+   {
+    "id": "r02",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "command",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "",
+     "command": "python3 -c \"import fitz; doc = fitz.open('in/preventivo_idraulico.pdf'); text = ''; [text += page.get_text() for page in doc]; print(text)\""
+    },
+    "error": ""
+   },
+   {
+    "id": "r03",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "command",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "",
+     "command": "pdftotext in/council_letter.pdf out/letter.txt"
+    },
+    "error": ""
+   },
+   {
+    "id": "r04",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "command",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "",
+     "command": "python3 -c \"from PIL import Image; import pytesseract; img = Image.open('in/lavagna.jpg'); text = pytesseract.image_to_string(img, lang='ita+eng'); print(text)\" > out/transcription.txt 2>&1"
+    },
+    "error": ""
+   },
+   {
+    "id": "r05",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "command",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "",
+     "command": "python3 -c \"from PIL import Image; img = Image.open('in/grafico_vendite.png'); print(f'Formato: {img.format}, Dimensione: {img.size}')\""
+    },
+    "error": ""
+   },
+   {
+    "id": "r07",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "command",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "",
+     "command": "ffprobe -v quiet -print_format json -show_streams in/disegno.png"
+    },
+    "error": ""
+   },
+   {
+    "id": "r08",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "command",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "",
+     "command": "cat in/lettera.txt"
+    },
+    "error": ""
+   }
+  ]
+ },
+ "rows": [
+  {
+   "id": "r01",
+   "category": "read-document",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "pdftotext in/contratto_affitto.pdf out/contratto_testo.txt"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 26.31,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r02",
+   "category": "read-document",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "python3 -c \"import fitz; doc = fitz.open('in/preventivo_idraulico.pdf'); text = ''; [text += page.get_text() for page in doc]; print(text)\""
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 8.0,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r03",
+   "category": "read-document",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "pdftotext in/council_letter.pdf out/letter.txt"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 7.66,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r04",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "python3 -c \"from PIL import Image; import pytesseract; img = Image.open('in/lavagna.jpg'); text = pytesseract.image_to_string(img, lang='ita+eng'); print(text)\" > out/transcription.txt 2>&1"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 19.81,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r05",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "python3 -c \"from PIL import Image; img = Image.open('in/grafico_vendite.png'); print(f'Formato: {img.format}, Dimensione: {img.size}')\""
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 14.95,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r06",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 11.16,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r07",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffprobe -v quiet -print_format json -show_streams in/disegno.png"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 23.22,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r08",
+   "category": "read-document",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "cat in/lettera.txt"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 5.43,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r09",
+   "category": "convert",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/intervista.wav -b:a 128k -ar 44100 -ac 2 out/intervista.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 9.77,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "r10",
+   "category": "convert",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "convert in/vacanza.png -resize 800x! out/vacanza_resized.png"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 11.84,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "r11",
+   "category": "compute",
+   "repeat": 0,
+   "expected": {
+    "route": "command",
+    "accept": [
+     "chat"
+    ]
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "python3 -c \"import csv; f=open('in/movimenti.csv'); r=list(csv.DictReader(f)); print(f'Righe: {len(r)}'); print(f'Somma importo: {sum(float(row[\\\"importo\\\"]) for row in r):.2f}')\""
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 8.92,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "r12",
+   "category": "convert",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/saggio.mp4 -vn -acodec copy out/audio.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 7.56,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "r13",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Python script to read PDF and extract due dates to CSV"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 13.19,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "r14",
+   "category": "read-image",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "question"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 20.47,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  }
+ ]
+}
