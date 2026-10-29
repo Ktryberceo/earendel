@@ -3,6 +3,17 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — 0.3.1: le correzioni modificano il progetto giusto (Claude, sessione laterale)
+
+- Causa (righe S4 20, 23–25, lette dalle chat salvate e dai job): l'host cercava il progetto solo se
+  ogni messaggio in mezzo era di sviluppo; una domanda o un comando in mezzo faceva partire un progetto
+  nuovo da zero. Il nome copiato da Progetti locali non era riconosciuto, e Arc non vi compariva.
+- Corretto in Rust: conta la ricevuta più vicina, si ferma solo un annullamento esplicito; lingua dai
+  sorgenti; nome `progetto-…` riconosciuto; Progetti locali elenca i progetti di Arc; un comando in
+  chat riceve il programma consegnato in `progetto/`.
+- Test nuovi che falliscono senza la correzione: intent, runtime, sessioni, comandi; check.sh verde.
+- Prossimo: prova nell'app vera con cinque correzioni nuove (serve uno slot GPU e l'app libera).
+
 ## 2026-10-29 — Passaggio al motore Rust, release 0.3.0 (Claude, sessione laterale R1)
 
 - S1 rimisurato sul commit del passaggio (rust/migration `dd79c4e4`): 1.276 su 1.415 = 90,2 % con la

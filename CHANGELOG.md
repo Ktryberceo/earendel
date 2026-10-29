@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### A correction changes the project it corrects
+
+- A follow-up in a chat that already has a delivered project changes that project, even after a
+  question or a command in between; only "annulla", "lascia perdere" or "non modificare" end it, and
+  a request for a new program starts one. The correction keeps the project's language: a Rust
+  converter is no longer rewritten as a new `main.py`.
+- A project name copied with "Copia nome per la chat" (`progetto-…`) and pasted in a new chat
+  selects that project.
+- "Progetti locali" lists the projects Arc made, not only imported folders.
+- A command in a chat with a delivered program gets that program's current sources in `progetto/`
+  next to the original attachments in `in/`: "che numero stampa adesso?" runs the corrected script.
+
 ## 0.3.0 — 2026-10-29: the host runs in Rust
 
 ### Earendel's engine is now the Rust host
