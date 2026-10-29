@@ -303,3 +303,31 @@ class EngineDefault(unittest.TestCase):
     def test_without_the_engine_nothing_changes(self):
         self.assertEqual(self.run_default(engine=False), '')
 
+
+class PreparationUnderTheEngine(unittest.TestCase):
+    """prepare_models: with the embedded engine the Rust preparation (earendel-setup) runs, which
+    downloads nothing and warms Heavy and Light; with Ollama the Python one, as before."""
+
+    def run_prepare(self, engine):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            log = temp / 'calls'
+            (scripts / 'earendel-engine').write_text(f'#!/bin/sh\necho {engine}\n')
+            (scripts / 'earendel-setup').write_text(f'#!/bin/sh\necho "setup $*" >> {log}\n')
+            (scripts / 'prepare_models.py').write_text(f'import sys\nopen({str(log)!r}, "a").write("python " + " ".join(sys.argv[1:]) + "\\n")\n')
+            for name in ('earendel-engine', 'earendel-setup'):
+                (scripts / name).chmod(0o755)
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('phase'), function('model_engine'),
+                                 function('prepare_models'), 'prepare_models'])
+            env = {'PATH': f'{Path(sys.executable).parent}:/usr/bin:/bin', 'HOME': str(temp)}
+            subprocess.run(['/bin/bash', '-c', script], env=env, capture_output=True, text=True, check=True)
+            return log.read_text().splitlines()
+
+    def test_the_embedded_engine_uses_the_rust_preparation(self):
+        self.assertEqual(self.run_prepare('embedded'), ['setup prepare-models startup'])
+
+    def test_ollama_keeps_the_python_preparation(self):
+        self.assertEqual(self.run_prepare('ollama'), ['python startup'])
+

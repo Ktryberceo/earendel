@@ -132,16 +132,17 @@ if [ -z "$HOST_BIN_DIR" ]; then
   HOST_TARGET="${CARGO_TARGET_DIR:-$PWD/host/target}"
   (cd host && CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
     -p earendel-verify --bin earendel-host -p earendel-data --bin earendel-migrate \
-    -p earendel-engine --bin earendel-engine)
+    -p earendel-engine --bin earendel-engine -p earendel-setup --bin earendel-setup)
   HOST_BIN_DIR="${HOST_TARGET}/release"
 fi
-for name in earendel-host earendel-migrate earendel-engine; do
+for name in earendel-host earendel-migrate earendel-engine earendel-setup; do
   cp "${HOST_BIN_DIR}/${name}" "${APP}/Contents/Resources/${name}"
   chmod 755 "${APP}/Contents/Resources/${name}"
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "${APP}/Contents/Resources/${name}"
 done
 
-# Embedded model engine (model-engine.json {"engine": "embedded"}; Ollama stays the default):
+# Embedded model engine, the default where it is shipped (mac-setup.sh default_model_engine;
+# model-engine.json {"engine": "ollama"} goes back to Ollama). earendel-setup prepares its models:
 # earendel-engine serves Ollama's API on 11434 and supervises llama.cpp's llama-server beside it.
 bash scripts/bundle-llama-cpp.sh "${APP}/Contents/Resources" "$IDENTITY"
 
@@ -149,6 +150,7 @@ required=(
   earendel-host
   earendel-migrate
   earendel-engine
+  earendel-setup
   llama.cpp/llama-server
   llama.cpp/PROVENANCE.txt
   licenses/llama.cpp-MIT.txt

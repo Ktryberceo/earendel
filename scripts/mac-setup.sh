@@ -506,6 +506,12 @@ ensure_ollama() {
 }
 
 prepare_models() {
+  if [ "$(model_engine)" = embedded ] && [ -x "${SCRIPT_DIR}/earendel-setup" ]; then
+    # The embedded engine: the Rust preparation downloads nothing and warms Heavy, then Light.
+    phase models "Preparo Arc Heavy e Arc Light."
+    "${SCRIPT_DIR}/earendel-setup" prepare-models startup
+    return
+  fi
   phase models "Preparo Light e Medium."
   # Retire the old timer before warming: older releases could reload a model
   # while the user was chatting. Match only Python resident monitors.
