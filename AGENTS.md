@@ -4,6 +4,8 @@ Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs 
 models through Ollama on the founder's Mac. Since 0.3.0 its host (task module, developer job,
 tools, acceptance, review) is the Rust binary `earendel-host` built from `host/`; the Python host
 in `scripts/` is kept frozen as the rollback (`EARENDEL_HOST=python`).
+Not in Rust yet (Python only, off by default): subagents (`developer_subagent`) and the Docker
+backend. Switch procedure, rollback and evidence: [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md).
 
 The one-year goal (by 2027-10) is a companion that completes software, systems/kernel,
 neural-network and hardware-interface tasks **offline**, with results verified by real builds, tests and simulators.

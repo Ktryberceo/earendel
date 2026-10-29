@@ -93,6 +93,15 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+**Rust switch done 2026-10-29 (0.3.0).** The app's task module, developer job, tools, acceptance and
+review run in Rust (`host/`, binary `earendel-host`); the Python host stays in the bundle, frozen, as
+the rollback (`open --env EARENDEL_HOST=python Earendel.app`). Procedure and evidence:
+[docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md),
+[docs/releases/release-0.3.0.md](docs/releases/release-0.3.0.md). Not in Rust yet, Python only and
+off by default: subagents (`developer_subagent`) and the Docker backend. Next: the 0.3.1 branches
+after review (rust/progress-inline, rust/diff-timeouts, acceptance checks, cwd independence), then
+the disk and order of Fase 3 in [docs/PIANO-2026-10-27.md](docs/PIANO-2026-10-27.md).
+
 Research update 2026-10-29: [deep Hermes review](docs/research/hermes-agent/deep-review-2026-10-29.md)
 adds controlled crash/DB/tool-loop/context probes and a separate Python/Rust gap analysis, with
 [reusable evidence](docs/research/hermes-agent/deep-2026-10-29/README.md). Research only: no product,
@@ -129,6 +138,7 @@ do not replace the active task order or mark any runtime gate complete.
 | M1.21 | **in_progress** (2026-10-25) | Claude (side session C) | **Model refresh and fine-tuning groundwork.** Survey of open models (Flint 40B-A2.5B, Gemma 4 31B, GLM-4.7-Flash for 64 GB; gpt-oss-120b, Mistral Small 4, Qwen3.5-122B for 128 GB); verified-trajectory dataset; Tinker plan; local LoRA pilot; Medium treated like Heavy | Candidates measured on the quick tier next to Heavy and Medium on the same commit with a decision per role; Medium's failure clusters sent to session A; dataset counts; Tinker plan with authorization; Italian guide. Done: survey and 128 GB plan (`docs/research/model-refresh-2026-10/`), dataset (`training/`), Tinker plan, terms reading and guide (`docs/research/fine-tuning/`). **Open (GPU, queued after session A):** quick tier ×5 models on `8b64ba53`, routing, reviewer benchmark, LoRA pilot |
 | R0 | **done** 2026-10-25 (analysis only) | Claude (side session) | Rust migration of the host: what it involves, for the founder decision of 2026-10-24 | Done: [docs/research/rust-migration/README.md](docs/research/rust-migration/README.md) — 55–80 agent-days after a phase 0 in Python; strangler S1 core (PyO3) → S2 sandbox → S3 job → S4 host; start criteria C1–C7 not met today. Quick win found: the app ships no bytecode (0.5 s CPU per task-module start, 0.07 s with a cache), phase 0.1 |
 | R0.1 | **done** 2026-10-25 | Claude (side session) | Phase 0.1 of the Rust analysis: ship precompiled bytecode in the app | Done: `scripts/bundle_bytecode.py` compiles host and stdlib (not tests, GUI kits, pip) with unchecked-hash and refuses a missing, timestamp or stale `.pyc` before signing; tests `tests/test_bundle_bytecode.py`. Built app (scratch dist, signed, seal intact after launches): task-module launch 0.068–0.100 s user CPU, 86–94 ms to first reply (0.2.19: 0.36–0.39 s, 389–402 ms); app 70,208 → 83,228 KiB, ZIP 26.3 → 31.7 MB. Notarization with shipped `.pyc` already passed on 0.2.22 |
+| R1 | **done** 2026-10-29 | Claude (side session R1) | **Switch to the Rust host.** Rehearsed four times (rc1–rc4, 0 conflicts each), then the real merge of rust/migration `dd79c4e4` into main | Done: merge `2d49fa64`; S1 re-measured on that commit 1,276 / 1,415 = 90.2 % (87.9 % without native credit for rows failing with ports, 81.3 % strict); check.sh green; 0.3.0 signed and notarized, isolated checks 10/10 ([release notes](docs/releases/release-0.3.0.md)) |
 
 Next task: **M1.11** — native-chat test of 0.2.12 with the founder: five new requests with real files attached, every program used by hand (night round 2026-10-24 on the engine: Heavy 3 + ½ / 5; Qwen3-Coder-Next 1 + ½ / 5, removed). Then the sealed human test gate. Founder decision 2026-10-20: no automated benchmark runs as evidence; every result comes from a real interaction.
 
@@ -186,16 +196,18 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 
 | Item | Pass when | Value 2026-10-26 |
 |---|---|---|
-| S1 Tests | ≥ 1,161 of 1,290 (90 %) of main's suite pass with Rust reached, same commit (Open WebUI plug-ins excluded) | **met** 2026-10-27: 1,271 of 1,410 = 90.1 % (target 1,269; re-measured on the switch commit itself with a scratch HOME); earlier 1,248 of 1,384 = 90.2 % on 2026-10-26 |
+| S1 Tests | ≥ 90 % of main's suite proven on the Rust host, same commit (Open WebUI plug-ins excluded): shim rows green with Rust reached, rust_test/scenario rows on their named native proofs | **met** 2026-10-29 on the switch commit rust/migration `dd79c4e4`: 1,276 of 1,415 = 90.2 % (target 1,274). Same run without native credit for rows that fail with ports: 1,244 = 87.9 %; strict (Rust reached in the run): 1,150 = 81.3 %. The 10-27 figure 1,271 / 1,410 was a count of port-map statuses, not a run (Rust session, corrected in STATE.md `b05f13ef`). Evidence: [docs/releases/rust-switch-rehearsal/s1-2026-10-29/](docs/releases/rust-switch-rehearsal/s1-2026-10-29/README.md) |
 | S2 Bench parity, Heavy | 15 developer tasks, Python then Rust host, same commit and model: Rust passes ≥ Python; replay differential 0 | **met** 2026-10-27 06:42: 21 runs per host (15 tasks, the 3 disputed run 3×), Python 8 PASS, Rust 10 PASS; replay differential 0; evidence `docs/rust-migration/bench/README.md` on rust/migration d773615b. Found: the host accepted a wrong program in 11 of 30 first-pass runs, on both hosts (acceptance work after the switch) |
 | S3 Review benchmark | 21 labelled items: Rust reviewer agreement ≥ Python's beyond its own repeat noise | **met** 2026-10-27 19:52: Python–Rust disagreement 0.147 (109 pairs) below Python's own repeat disagreement 0.258 (31 pairs), p 0.96; score 31/42 each; stage B cut by founder decision to the one item that had flipped (it stopped flipping); 4 items left unresolved; evidence docs/rust-migration/bench/review-plan.md, s3-analysis.json |
-| S4 Native app on the Rust host | signed build, 5 unseen requests each: chat, new project, attachment, correction, restart keeps data | integration built, signed, notarized; 10/10 isolated checks; 5 model flows need a GPU block (RSS 9.7 MiB idle, 69–72 MiB after one job: leak check pending) |
+| S4 Native app on the Rust host | signed build, 5 unseen requests each: chat, new project, attachment, correction, restart keeps data | **passed** 2026-10-29 under the founder's rule (only Rust-caused FAILs block): 25 rows on rc3/rc4 (`output/S4-registro.md`); every FAIL of rows 6–25 repeated on the Python host fails the same way |
 | S5 Safety (100 %) | sandbox at least as strict, no open high findings, test isolation, rollback flag `EARENDEL_HOST=python` | review clean, rollback flag built and tested in isolation |
 | S6 Medium (after the switch) | 5 tasks, same rule as S2 | 0 % |
 
 Switch = S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %.
 
 ## Founder decisions (newest first)
+
+- 2026-10-29: go for the Rust switch ("Sì, procedi"), S4 judged by the rule that only Rust-caused failures block; S1 counted by the rule recorded on 10-26 (native proofs count for rust_test rows), all three readings published.
 
 - 2026-10-26: switch to Rust in about two days, once S2, S3 and S4 pass; the GPU goes to the Rust session first, before every other session's model block ("aspettiamo due giorni e acceleriamo verso la migrazione su Rust").
 

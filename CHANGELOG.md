@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-10-29: the host runs in Rust
+
+### Earendel's engine is now the Rust host
+
+- The task module on 127.0.0.1:47321, the developer job, its tools, the acceptance step and the
+  review run in `earendel-host`, built from `host/` (cargo workspace) and signed inside the app with
+  its data migration runner `earendel-migrate`. Same routes, same data in Application Support.
+- Measured before the switch, on the same commit: tests 1,276 of 1,415 proven on the Rust host
+  (90.2 %; 87.9 % without credit for natively proven tests that fail with the Python ports, 81.3 %
+  green with Rust reached in one run); bench parity on 15 Heavy tasks (Rust 10 PASS, Python 8); review
+  agreement within Python's own repeat noise; 25 native-chat rows, no failure caused by Rust.
+- Rollback without reinstalling: quit Earendel, then `open --env EARENDEL_HOST=python
+  /Applications/Earendel.app`. The Python host is in the bundle, unchanged, on the same data; the next
+  normal launch returns to Rust.
+- Not in Rust yet, Python only and off by default: subagents and the Docker backend.
+
 ### Tests no longer write into your diagnostics
 
 - Running the test suite from a checkout could add fake events to the app's local runtime diagnostics.

@@ -3,6 +3,20 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — Passaggio al motore Rust, release 0.3.0 (Claude, sessione laterale R1)
+
+- S1 rimisurato sul commit del passaggio (rust/migration `dd79c4e4`): 1.276 su 1.415 = 90,2 % con la
+  regola del 26/10; senza credito alle prove native 87,9 %; solo test con Rust raggiunto 81,3 %.
+  Il 90,2 % del 27/10 era un conteggio della mappa, non di una prova: corretto con la sessione Rust.
+- Unione di `rust/migration` in `main` con commit di merge `2d49fa64`, 0 conflitti (provata 4 volte, rc1–rc4).
+- `scripts/check.sh` verde sul commit del passaggio (1.406 + 33 Python, 6 Node, 578 Rust); il file
+  delle diagnostiche di Giuseppe non è cambiato (righe, ultimo evento e SHA-256 uguali).
+- 0.3.0: firmata e notarizzata, controlli isolati 10/10, 3/3 lavori verificati; `/Users/user/Repos/Formray/earendel/output/dist-0.3.0/Earendel.app`
+  (zip SHA-256 `835101eb22000a4b…`).
+- Non ancora in Rust (solo Python, spenti di base): sotto-agenti e Docker. Ritorno a Python:
+  `open --env EARENDEL_HOST=python Earendel.app`.
+- Prossimo: Giuseppe copia l'app in /Applicazioni; poi i rami 0.3.1 dopo revisione e la Fase 3 (disco).
+
 ## 2026-10-29 — Hermes: analisi approfondita e prove dei contratti (Codex)
 
 - Report: `docs/research/hermes-agent/deep-review-2026-10-29.md`; script/log/hash e ledger REA esportato in `deep-2026-10-29/` (analisi semantica parziale).
