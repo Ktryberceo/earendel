@@ -546,6 +546,15 @@ impl Workspace for RustWs {
     fn write_memory(&self, text: &str) -> JR<()> {
         self.with(|ws| ws.write_memory(Some(text)))
     }
+    fn read_recipe(&self) -> JR<Option<Value>> {
+        self.with(|ws| ws.read_recipe())
+    }
+    fn run_recipe<'a>(&'a self, step: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>> {
+        let event = self.event(&cancel);
+        let step = step.as_str().unwrap_or("").to_string();
+        let timeout = number(&timeout);
+        self.blocking(move |ws| ws.run_recipe(&step, event.as_ref(), timeout).map(|r| r.to_json()))
+    }
     fn data_inspect(&self, _data_id: &Value) -> JR<Value> {
         Err(unsupported("copied data"))
     }
@@ -707,6 +716,16 @@ impl Workspace for Traced<'_> {
     }
     fn write_memory(&self, text: &str) -> JR<()> {
         self.rec("write_memory", s(text), unit(self.inner.write_memory(text))).map(|_| ())
+    }
+    fn read_recipe(&self) -> JR<Option<Value>> {
+        self.inner.read_recipe()
+    }
+    fn run_recipe<'a>(&'a self, step: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let key = step.clone();
+            let outcome = self.inner.run_recipe(step, cancel, timeout).await;
+            self.rec("run_recipe", key, outcome)
+        })
     }
     fn data_inspect(&self, data_id: &Value) -> JR<Value> {
         self.inner.data_inspect(data_id)

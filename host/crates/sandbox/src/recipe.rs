@@ -428,7 +428,7 @@ pub fn prompt_block(recipe: &Value) -> String {
         lines.push(format!("project instructions to read first: {}", instructions.join(", ")));
     }
     format!(
-        "<project_recipe note=\"How this project builds and tests, from its own files. The host runs these as the mandatory checks.\">\n{}\n</project_recipe>",
+        "<project_recipe note=\"How this project builds and tests, from its own files. The host runs build and test as the mandatory checks; run_check with profile recipe and path build or test runs one.\">\n{}\n</project_recipe>",
         lines.join("\n")
     )
 }
@@ -620,7 +620,11 @@ pub fn exec_roots<'a>(programs: impl IntoIterator<Item = &'a String>) -> Vec<Str
             continue;
         }
         let root = format!("/{}", parts[..parts.len() - 2].join("/"));
-        if root != home && !["/opt/homebrew", "/opt/homebrew/lib", "/usr/local", "/usr/local/lib", "/usr", "/opt"].contains(&root.as_str()) {
+        // Under the home folder only a rustup toolchain: ~/.cargo holds credentials and config.
+        let toolchains = format!("{home}/.rustup/toolchains/");
+        let in_home = root == home || root.starts_with(&format!("{home}/"));
+        let toolchain = root.strip_prefix(&toolchains).is_some_and(|name| !name.is_empty() && !name.contains('/'));
+        if (!in_home || toolchain) && !["/opt/homebrew", "/opt/homebrew/lib", "/usr/local", "/usr/local/lib", "/usr", "/opt"].contains(&root.as_str()) {
             roots.insert(root);
         }
     }
@@ -653,9 +657,14 @@ impl Workspace {
         match name {
             "python3" | "python" => Some(self.tools.python.clone()).filter(|p| !p.is_empty()),
             "rustc" | "cargo" | "node" => self.tool_path(name),
+            // Never the rustup proxy in ~/.cargo/bin: the binary next to the selected rustc.
+            "rustdoc" => self.tool_path("rustc").map(|rustc| format!("{}/rustdoc", rustc.rsplit_once('/').map(|(d, _)| d).unwrap_or(""))).filter(|p| executable_file(p)),
             "sh" => Some(SHELL_COMMAND[0].to_owned()),
             _ if name.is_empty() || name.contains('/') => None,
-            _ => program_dirs().into_iter().map(|dir| format!("{dir}/{name}")).find(|p| executable_file(p)),
+            _ => program_dirs()
+                .into_iter()
+                .map(|dir| format!("{dir}/{name}"))
+                .find(|p| executable_file(p) && !py_realpath(p).ends_with("/rustup")),
         }
     }
 

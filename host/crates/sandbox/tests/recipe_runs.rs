@@ -132,3 +132,19 @@ fn steps_without_a_recipe_or_a_command_are_refused() {
     workspace.edit_recipe(&json!({"run": ""})).unwrap().unwrap();
     assert_eq!(workspace.run_recipe("run", None, 30.0).unwrap().reason.as_deref(), Some("recipe_step_missing"));
 }
+
+#[test]
+fn exec_roots_never_open_the_home_folder_or_cargo_home() {
+    let home = earendel_sandbox::workspace::home();
+    let roots = recipe::exec_roots(&[
+        format!("{home}/.cargo/bin/some-tool"),
+        format!("{home}/bin/x/y"),
+        format!("{home}/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"),
+        "/opt/homebrew/bin/x".to_string(),
+        "/opt/homebrew/Cellar/go/1.23.2/libexec/bin/go".to_string(),
+    ]);
+    assert_eq!(
+        roots,
+        [format!("{home}/.rustup/toolchains/stable-aarch64-apple-darwin"), "/opt/homebrew/Cellar/go/1.23.2/libexec".to_string()]
+    );
+}

@@ -316,6 +316,12 @@ impl Controller for NativeController {
     fn rollback_selected_data(&self, user: &Value, window: &Value, project_id: &Value) -> ds::Res<Value> {
         self.sessions.rollback_selected_data(self.resources, user, window, project_id)
     }
+    fn recipe(&self, user: &Value, project_id: &Value) -> ds::Res<Value> {
+        self.sessions.recipe(user, project_id)
+    }
+    fn edit_recipe(&self, user: &Value, window: &Value, project_id: &Value, commands: &Value) -> ds::Res<Value> {
+        self.sessions.edit_recipe(self.resources, user, window, project_id, commands)
+    }
 }
 
 /// `developer_sessions.sessions()` with the native preview/API resources.
