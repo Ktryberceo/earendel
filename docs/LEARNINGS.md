@@ -450,6 +450,32 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-29 — The router did not know the chat can read attachments.** S4 rows 12-13: a PDF and
+  a drawn PNG went to `run_command` (PyPDF2 missing; ffprobe/PIL failed) while a screenshot went to
+  the chat and was read correctly. Replayed on Light with the exact texts: PDF, drawing and CSV 3/3
+  `run_command`, screenshot 3/3 `reply`; the difference was only wording ("quante forme" reads as
+  counting, which the prompt listed under run_command with "extracting, inspecting"). The prompt never
+  said the reply path reads attached documents and sees images. One sentence in the reply line and one
+  in the run_command tool fixed it: new held-out set `bench/routing/attachments-r1.json` (written
+  before the change) 7/14 → 14/14; a1 8/8, c1 30/30, h1 52/52 unchanged. A capability the model
+  is not told about is a capability it will route around.
+- **2026-10-29 — An allow-list of words around an expression refuses ordinary requests.** S4 row 7
+  "quanto fa 17 per 23 più 144 diviso 12? fammi vedere i passaggi" got "Non ho un calcolo
+  verificato": `_is_request` accepts only wrapper words, so "fammi vedere i passaggi" made the one
+  valid expression not count, and "quanto fa" then forced an unverified calculation. Now a
+  calculation word plus exactly one verified expression is the calculation (a date like 2026-12-25 is
+  not), and several operations are shown as steps. The Open WebUI filter carries its own copy of
+  `calculator.py`/`reasoning.py`, so a fix in the Rust host alone would have been overwritten by the
+  filter's "non verificato" (outlet replaces the answer): change both and run the differentials.
+  The turn key `shown` is already the streamed text; a new key needs a grep first.
+- **2026-10-29 — `EARENDEL_ROOT` is the code, not the data.** `backup.sh` read
+  `$EARENDEL_ROOT/data/open-webui`; from the repository that is not where the app's chat keeps its
+  files (the support folder, mounted into the container), and with the support folder as root the
+  `VERSION` file is missing, so the app's own copy menu failed too. The data's location is a fact of
+  the running container (`docker inspect` mount of `/app/backend/data`). Verified from the repo with a
+  scratch HOME: 61 chats, 70 uploads, equal to the live 70. Also: `gpg` cannot start its agent under
+  a HOME whose path is too long (socket name); set `GNUPGHOME` when testing with a scratch HOME.
+
 - **2026-10-27 — On macOS, killpg answers EPERM when nothing in the group can be signalled.**
   `test_shell_commands_through_the_tool_loop` and `test_generated_python_cannot_read_canonical_database_or_receipt`
   failed under load with `process_unavailable` / `sandbox_probe_failed`. Not shared state between
