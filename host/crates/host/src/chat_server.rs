@@ -172,6 +172,9 @@ impl Config {
         set("WEBUI_AUTH", "true");
         set("DEFAULT_MODELS", "qwen3.5:9b");
         set("ENABLE_EVALUATION_ARENA_MODELS", "false");
+        set("ENABLE_COMMUNITY_SHARING", "false");
+        // Open WebUI's default is 256 tool calls per answer (S4 row 43: a chat looped until stopped).
+        set("CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS", "6");
         match &self.search {
             Search::Off => set("ENABLE_WEB_SEARCH", "false"),
             Search::External { url, key } => {

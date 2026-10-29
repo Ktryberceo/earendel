@@ -116,6 +116,23 @@ fn attached_documents_stay_in_the_system_message() {
     assert_eq!(get(&env, "RAG_SYSTEM_CONTEXT"), Some("true"));
 }
 
+/// S4 row 43 (2026-10-29): Open WebUI's default of 256 tool calls per answer let a chat loop on
+/// write_file/search_memories until stopped; docker-compose.yml caps it at 6, the native chat too.
+#[test]
+fn a_chat_answer_makes_at_most_six_tool_calls() {
+    let temp = Temp::new();
+    let env = config(&temp.0, Search::Off).child_env(&[]);
+    assert_eq!(get(&env, "CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS"), Some("6"));
+}
+
+/// Nothing of a chat is offered for sharing outside this Mac (deps-audit 2026-10-29, item 9).
+#[test]
+fn chats_are_not_offered_to_the_community() {
+    let temp = Temp::new();
+    let env = config(&temp.0, Search::Off).child_env(&[]);
+    assert_eq!(get(&env, "ENABLE_COMMUNITY_SHARING"), Some("false"));
+}
+
 #[test]
 fn web_search_goes_to_the_built_in_search_searxng_or_nowhere() {
     let temp = Temp::new();
