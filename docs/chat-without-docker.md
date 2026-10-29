@@ -103,7 +103,7 @@ The Docker path keeps its rewrite to "earendel" for now (a separate decision). I
 - Python host (frozen rollback): `scripts/task_loop.py` `shown_name` (line 318) and the title
   replacement at line 1914.
 
-`scripts/check.sh` green on `4a424c66` (1482 + 33 Python, Node, Rust SDK, 623 host tests, differentials).
+`scripts/check.sh` green on `4a424c66` and again on `8af514c3` (625 host tests) (1482 + 33 Python, Node, Rust SDK, 623 host tests, differentials).
 
 ## Measured (2026-10-29, M2 Max 64 GB, load average 20-40 from other sessions' builds)
 
@@ -111,6 +111,7 @@ The Docker path keeps its rewrite to "earendel" for now (a separate decision). I
 |---|---|
 | Bundle on disk (`Resources/open-webui`, with bytecode) | 2.3 GB (2,271,562,746 bytes of site-packages; 1.8 GB before bytecode; torch alone 566 MB) |
 | Distributions / signed Mach-O files | 241 / 617 |
+| Signed app built from `8af514c3` (scratch dist, Developer ID, not notarized) | 2.4 GB app, 806 MB zip (805,713,738 bytes), built in 186 s with uv's cache; `codesign --verify --deep --strict` passes before and after a chat start; chat from the built app ready in 12.4 s, chromadb/onnxruntime/torch/cv2/pyarrow load under the hardened runtime |
 | Bundle zipped (`ditto -c -k`, as the release zip) | 749 MB (748,669,112 bytes); the 0.3.0 app zip was about 32 MB |
 | First start, empty data folder (migrations), launcher alone | 11.6 s to `/health` (26.2 s without shipped bytecode) |
 | Start through `earendel-host`, empty data folder | 15.6 s until the task module proxies the chat (`GET /` 200) |
@@ -123,7 +124,7 @@ The Docker path keeps its rewrite to "earendel" for now (a separate decision). I
 
 Not measured yet (needs the coordinator's GPU and screen slot and Giuseppe's OK to quit Docker Desktop): the built app,
 a chat answer, a document answered from its content, quit and reopen with history, a project
-request; the size of the built app's zip.
+request.
 
 ## App run plan (waits for the coordinator)
 
