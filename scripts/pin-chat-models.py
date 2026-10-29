@@ -408,6 +408,39 @@ def ensure_suggestions(token):
         print("Non sono riuscito a scrivere i suggerimenti.", file=sys.stderr)
 
 
+PSQL = ["docker", "exec", "-i", "earendel-postgres", "psql", "-U", "earendel", "-d", "earendel",
+        "-v", "ON_ERROR_STOP=1"]
+
+
+def run_sql(postgres, sqlite, failure):
+    """Docker keeps the chat in Postgres; the chat without Docker in SQLite (EARENDEL_CHAT_DB)."""
+    path = os.environ.get("EARENDEL_CHAT_DB", "")
+    if path:
+        import sqlite3
+
+        try:
+            if not Path(path).is_file():
+                raise sqlite3.OperationalError(f"missing {path}")
+            with sqlite3.connect(path, timeout=30) as db:
+                db.executescript(sqlite)
+        except sqlite3.Error:
+            print(failure, file=sys.stderr)
+        return
+    import subprocess
+
+    completed = subprocess.run(PSQL, input=postgres.encode(), capture_output=True)
+    if completed.returncode != 0:
+        print(failure, file=sys.stderr)
+
+
+# SQLite: the same rows. A settings value that is not an object starts again from {}; "ui" is created
+# when missing (jsonb_set would skip the user then, json_set does the same, so it is made first).
+SQLITE_SETTINGS = (
+    "CASE WHEN settings IS NULL OR json_valid(settings) = 0 OR json_type(settings) <> 'object' "
+    "THEN '{}' ELSE settings END"
+)
+
+
 def enable_memory():
     sql = """
 UPDATE config SET value = 'true'::json WHERE key = 'memories.enable';
@@ -423,27 +456,13 @@ UPDATE "user"
      'true'::jsonb
    );
 """
-    import subprocess
-
-    completed = subprocess.run(
-        [
-            "docker",
-            "exec",
-            "-i",
-            "earendel-postgres",
-            "psql",
-            "-U",
-            "earendel",
-            "-d",
-            "earendel",
-            "-v",
-            "ON_ERROR_STOP=1",
-        ],
-        input=sql.encode(),
-        capture_output=True,
-    )
-    if completed.returncode != 0:
-        print("Non sono riuscito ad accendere la memoria.", file=sys.stderr)
+    sqlite = f"""
+UPDATE config SET value = 'true' WHERE key = 'memories.enable';
+UPDATE config SET value = 'false' WHERE key = 'memories.background_review.enable';
+UPDATE config SET value = 5 WHERE key = 'memories.review_interval_turns';
+UPDATE "user" SET settings = json_set({SQLITE_SETTINGS}, '$.memory', json('true'));
+"""
+    run_sql(sql, sqlite, "Non sono riuscito ad accendere la memoria.")
 
 
 def prefer_full_file_context():
@@ -460,27 +479,13 @@ UPDATE "user"
      true
    );
 """
-    import subprocess
-
-    completed = subprocess.run(
-        [
-            "docker",
-            "exec",
-            "-i",
-            "earendel-postgres",
-            "psql",
-            "-U",
-            "earendel",
-            "-d",
-            "earendel",
-            "-v",
-            "ON_ERROR_STOP=1",
-        ],
-        input=sql.encode(),
-        capture_output=True,
-    )
-    if completed.returncode != 0:
-        print("Non sono riuscito a impostare il contesto pieno dei file.", file=sys.stderr)
+    sqlite = f"""
+UPDATE "user" SET settings = {SQLITE_SETTINGS};
+UPDATE "user" SET settings = json_set(settings, '$.ui', json('{{}}'))
+ WHERE json_type(settings, '$.ui') IS NOT 'object';
+UPDATE "user" SET settings = json_set(settings, '$.ui.defaultUploadContext', 'full');
+"""
+    run_sql(sql, sqlite, "Non sono riuscito a impostare il contesto pieno dei file.")
 
 
 def retire_saved_model():
@@ -497,27 +502,11 @@ UPDATE "user"
    )
  WHERE settings::jsonb #>> '{ui,models,0}' = 'qwen3.5:4b';
 """
-    import subprocess
-
-    completed = subprocess.run(
-        [
-            "docker",
-            "exec",
-            "-i",
-            "earendel-postgres",
-            "psql",
-            "-U",
-            "earendel",
-            "-d",
-            "earendel",
-            "-v",
-            "ON_ERROR_STOP=1",
-        ],
-        input=sql.encode(),
-        capture_output=True,
-    )
-    if completed.returncode != 0:
-        print("Non sono riuscito a togliere il modello ritirato dal profilo.", file=sys.stderr)
+    sqlite = """
+UPDATE "user" SET settings = json_set(settings, '$.ui.models', json('["qwen3.5:9b"]'))
+ WHERE json_valid(settings) AND json_extract(settings, '$.ui.models[0]') = 'qwen3.5:4b';
+"""
+    run_sql(sql, sqlite, "Non sono riuscito a togliere il modello ritirato dal profilo.")
 
 
 def main():

@@ -1,0 +1,487 @@
+//! The chat without Docker: `earendel-host` runs Open WebUI from the app bundle as a supervised
+//! child on 127.0.0.1:47322 (the port the task module proxies to, `EARENDEL_CHAT_UPSTREAM`).
+//!
+//! On only when `EARENDEL_OPENWEBUI_DIR` names the bundled Open WebUI (`mac-setup.sh` sets it when
+//! the chat runs without Docker). The child is the bundled Python running `serve.py` from that
+//! folder, with SQLite and embedded Chroma in Earendel's Application Support folder; the
+//! settings mirror the Docker service in `docker-compose.yml` without Postgres and Qdrant.
+//!
+//! The supervisor restarts the child when it exits (backoff from 1 s to 30 s, back to 1 s after a
+//! minute of running), appends its output to `open-webui.log` next to the data folder, and
+//! stops it with the host: SIGTERM, SIGINT or SIGHUP to the host send SIGTERM to the child's
+//! process group and the host then ends as before. A host killed outright leaves the child to its
+//! own watchdog (`serve.py` stops when its parent changes); the next host also stops a leftover
+//! named in the pid file before it starts a new one.
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+/// The launcher inside the bundled folder; also the marker of a leftover child's command line.
+pub const LAUNCHER: &str = "serve.py";
+/// Keys copied from Earendel's `.env` (the Docker service read the whole file; Postgres is gone).
+pub const ENV_KEYS: [&str; 4] = ["WEBUI_SECRET_KEY", "WEBUI_ADMIN_EMAIL", "WEBUI_ADMIN_PASSWORD", "WEBUI_ADMIN_NAME"];
+/// The log is moved to `open-webui.log.1` at a start when it is larger than this.
+pub const LOG_LIMIT: u64 = 10 * 1024 * 1024;
+
+/// What the host needs to run the chat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub python: PathBuf,
+    pub bundle: PathBuf,
+    pub data: PathBuf,
+    pub env_file: PathBuf,
+    pub port: u16,
+    pub ollama: String,
+    pub search: Search,
+}
+
+/// Where Open WebUI's web search goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Search {
+    Off,
+    /// Open WebUI's "external" engine (`retrieval/web/external.py`): POST `{query, count}` with a
+    /// Bearer key, answered by `[{link, title, snippet}]`. The built-in search serves this.
+    External { url: String, key: String },
+    /// A SearXNG instance (`/search`, JSON), as the Docker stack had.
+    Searxng { url: String },
+}
+
+impl Search {
+    /// `EARENDEL_WEB_SEARCH_URL` and `EARENDEL_WEB_SEARCH_KEY` (external) first, then
+    /// `EARENDEL_SEARXNG_QUERY_URL`; nothing set means off.
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Search {
+        match (var("EARENDEL_WEB_SEARCH_URL"), var("EARENDEL_WEB_SEARCH_KEY")) {
+            (Some(url), Some(key)) => Search::External { url, key },
+            _ => match var("EARENDEL_SEARXNG_QUERY_URL") {
+                Some(url) => Search::Searxng { url },
+                None => Search::Off,
+            },
+        }
+    }
+}
+
+impl Config {
+    /// `None` when the chat runs elsewhere (Docker); `Some(Err)` when the bundle is incomplete.
+    pub fn from_env() -> Option<Result<Config, String>> {
+        let bundle = PathBuf::from(std::env::var_os("EARENDEL_OPENWEBUI_DIR").filter(|v| !v.is_empty())?);
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let support = PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel");
+        let data = var("EARENDEL_OPENWEBUI_DATA").map(PathBuf::from).unwrap_or_else(|| support.join("open-webui"));
+        let python = match var("EARENDEL_PYTHON") {
+            Some(p) => PathBuf::from(p),
+            None => return Some(Err("EARENDEL_PYTHON is not set".into())),
+        };
+        let port = match crate::task_loop::http::upstream() {
+            Ok((_, port)) => port,
+            Err(e) => return Some(Err(e.msg)),
+        };
+        let config = Config {
+            python,
+            env_file: var("EARENDEL_OPENWEBUI_ENV_FILE").map(PathBuf::from).unwrap_or_else(|| support.join(".env")),
+            bundle,
+            data,
+            port,
+            ollama: var("EARENDEL_OLLAMA_URL").unwrap_or_else(|| "http://127.0.0.1:11434".into()),
+            search: Search::from_vars(var),
+        };
+        Some(config.check().map(|()| config))
+    }
+
+    pub fn site_packages(&self) -> PathBuf {
+        self.bundle.join("site-packages")
+    }
+
+    fn check(&self) -> Result<(), String> {
+        for path in [self.bundle.join(LAUNCHER), self.site_packages().join("open_webui/__init__.py"), self.python.clone()] {
+            if !path.is_file() {
+                return Err(format!("missing {}", path.display()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn log(&self) -> PathBuf {
+        self.data.with_file_name("open-webui.log")
+    }
+
+    /// The child's environment: nothing inherited but what a process needs to run.
+    pub fn child_env(&self, dotenv: &[(String, String)]) -> Vec<(String, String)> {
+        let data = self.data.display().to_string();
+        let mut env: Vec<(String, String)> = Vec::new();
+        let mut set = |k: &str, v: &str| env.push((k.to_string(), v.to_string()));
+        for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL"] {
+            if let Ok(value) = std::env::var(key) {
+                set(key, &value);
+            }
+        }
+        set("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        set("PYTHONDONTWRITEBYTECODE", "1");
+        set("PYTHONUNBUFFERED", "1");
+        // Paths: data and the static copy in Application Support; the bundle is only read.
+        set("DATA_DIR", &data);
+        set("STATIC_DIR", &format!("{data}/static"));
+        set("FRONTEND_BUILD_DIR", &self.site_packages().join("open_webui/frontend").display().to_string());
+        set("DATABASE_URL", &format!("sqlite:///{data}/webui.db"));
+        set("VECTOR_DB", "chroma");
+        set("HF_HOME", &format!("{data}/cache/embedding/models"));
+        set("SENTENCE_TRANSFORMERS_HOME", &format!("{data}/cache/embedding/models"));
+        set("TIKTOKEN_CACHE_DIR", &format!("{data}/cache/tiktoken"));
+        set("WHISPER_MODEL_DIR", &format!("{data}/cache/whisper/models"));
+        // No download, no update check, no telemetry (the Docker image set the last three).
+        set("OFFLINE_MODE", "true");
+        set("ENABLE_VERSION_UPDATE_CHECK", "false");
+        set("SCARF_NO_ANALYTICS", "true");
+        set("DO_NOT_TRACK", "true");
+        set("ANONYMIZED_TELEMETRY", "false");
+        set("ENV", "prod");
+        // docker-compose.yml's open-webui service, models through the local engine.
+        set("OLLAMA_BASE_URL", &self.ollama);
+        set("RAG_EMBEDDING_ENGINE", "ollama");
+        set("RAG_EMBEDDING_MODEL", "qwen3-embedding:4b");
+        set("RAG_OLLAMA_BASE_URL", &self.ollama);
+        set("RAG_EMBEDDING_MODEL_AUTO_UPDATE", "false");
+        set("ENABLE_OPENAI_API", "false");
+        set("WEBUI_NAME", "earendel");
+        set("WEBUI_AUTH", "true");
+        set("DEFAULT_MODELS", "qwen3.5:9b");
+        set("ENABLE_EVALUATION_ARENA_MODELS", "false");
+        match &self.search {
+            Search::Off => set("ENABLE_WEB_SEARCH", "false"),
+            Search::External { url, key } => {
+                set("WEB_SEARCH_ENGINE", "external");
+                set("EXTERNAL_WEB_SEARCH_URL", url);
+                set("EXTERNAL_WEB_SEARCH_API_KEY", key);
+            }
+            Search::Searxng { url } => {
+                set("WEB_SEARCH_ENGINE", "searxng");
+                set("SEARXNG_QUERY_URL", url);
+                set("SEARXNG_LANGUAGE", "it");
+            }
+        }
+        if self.search != Search::Off {
+            set("ENABLE_WEB_SEARCH", "true");
+            set("BYPASS_WEB_SEARCH_WEB_LOADER", "true");
+            set("BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL", "true");
+        }
+        for (key, value) in dotenv {
+            if ENV_KEYS.contains(&key.as_str()) {
+                set(key, value);
+            }
+        }
+        env
+    }
+
+    /// The supervised command.
+    pub fn spec(&self) -> Result<Spec, String> {
+        let text = std::fs::read_to_string(&self.env_file).map_err(|e| format!("{}: {e}", self.env_file.display()))?;
+        let dotenv = parse_dotenv(&text);
+        if !dotenv.iter().any(|(k, v)| k == "WEBUI_SECRET_KEY" && !v.is_empty()) {
+            return Err(format!("{}: WEBUI_SECRET_KEY missing", self.env_file.display()));
+        }
+        Ok(Spec {
+            program: self.python.clone(),
+            args: vec![
+                "-I".into(),
+                "-B".into(),
+                self.bundle.join(LAUNCHER).into(),
+                self.site_packages().into(),
+                "--port".into(),
+                self.port.to_string().into(),
+            ],
+            env: self.child_env(&dotenv),
+            cwd: self.data.clone(),
+            log: self.log(),
+            pid_file: self.data.join("open-webui.pid"),
+            port: self.port,
+            marker: self.bundle.join(LAUNCHER).display().to_string(),
+            backoff: Duration::from_secs(1),
+            max_backoff: Duration::from_secs(30),
+            healthy_after: Duration::from_secs(60),
+            port_wait: Duration::from_secs(30),
+        })
+    }
+}
+
+/// `KEY=value` lines as `mac-setup.sh` writes them (and the Swift window reads them).
+pub fn parse_dotenv(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.to_string()))
+        .collect()
+}
+
+/// One supervised program.
+#[derive(Debug, Clone)]
+pub struct Spec {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(String, String)>,
+    pub cwd: PathBuf,
+    pub log: PathBuf,
+    pub pid_file: PathBuf,
+    pub port: u16,
+    /// Text a leftover child's command line contains (it is stopped only then).
+    pub marker: String,
+    pub backoff: Duration,
+    pub max_backoff: Duration,
+    pub healthy_after: Duration,
+    pub port_wait: Duration,
+}
+
+#[derive(Default)]
+struct State {
+    stopping: bool,
+    pid: Option<i32>,
+    starts: u32,
+}
+
+pub struct Supervisor {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+fn kill_group(pid: i32, signal: i32) {
+    // EPERM for a group that holds only zombies is not an error here (LEARNINGS 2026-10-27).
+    unsafe {
+        libc::killpg(pid, signal);
+    }
+}
+
+fn alive(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn port_in_use(port: u16) -> bool {
+    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(200)).is_ok()
+}
+
+fn note(log: &Path, text: &str) {
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+        let _ = writeln!(file, "[earendel-host] {text}");
+    }
+}
+
+/// A pid file left by a host that did not stop its child: stop that child, never another program.
+fn clear_leftover(spec: &Spec) {
+    let Some(pid) = std::fs::read_to_string(&spec.pid_file).ok().and_then(|t| t.trim().parse::<i32>().ok()) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&spec.pid_file);
+    if pid <= 1 || !alive(pid) {
+        return;
+    }
+    let command = Command::new("/bin/ps").args(["-p", &pid.to_string(), "-o", "command="]).output();
+    let ours = command.map(|o| String::from_utf8_lossy(&o.stdout).contains(&spec.marker)).unwrap_or(false);
+    if !ours {
+        return;
+    }
+    note(&spec.log, &format!("stopping the chat left by an earlier start (pid {pid})"));
+    kill_group(pid, libc::SIGTERM);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while alive(pid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if alive(pid) {
+        kill_group(pid, libc::SIGKILL);
+    }
+}
+
+fn rotate(log: &Path) {
+    if std::fs::metadata(log).map(|m| m.len() > LOG_LIMIT).unwrap_or(false) {
+        let _ = std::fs::rename(log, log.with_extension("log.1"));
+    }
+}
+
+impl Supervisor {
+    /// Start supervising `spec` on a thread of its own.
+    pub fn start(spec: Spec) -> Arc<Supervisor> {
+        let supervisor = Arc::new(Supervisor { state: Mutex::new(State::default()), changed: Condvar::new() });
+        let worker = supervisor.clone();
+        std::thread::Builder::new()
+            .name("chat-server".into())
+            .spawn(move || worker.run(spec))
+            .expect("chat supervisor thread");
+        supervisor
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sleep `delay` unless a stop comes first; true when stopping.
+    fn pause(&self, delay: Duration) -> bool {
+        let guard = self.lock();
+        let (guard, _) = self.changed.wait_timeout_while(guard, delay, |s| !s.stopping).unwrap_or_else(|e| e.into_inner());
+        guard.stopping
+    }
+
+    fn run(&self, spec: Spec) {
+        if let Some(parent) = spec.log.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::create_dir_all(&spec.cwd);
+        clear_leftover(&spec);
+        let mut delay = spec.backoff;
+        loop {
+            let waited = Instant::now();
+            while port_in_use(spec.port) && waited.elapsed() < spec.port_wait {
+                if self.pause(Duration::from_millis(250)) {
+                    return;
+                }
+            }
+            if self.lock().stopping {
+                return;
+            }
+            rotate(&spec.log);
+            let log = std::fs::OpenOptions::new().create(true).append(true).open(&spec.log);
+            let spawned = log.and_then(|out| {
+                let err = out.try_clone()?;
+                let mut command = Command::new(&spec.program);
+                command.args(&spec.args).env_clear().envs(spec.env.iter().map(|(k, v)| (k, v)));
+                command.current_dir(&spec.cwd).stdin(Stdio::null()).stdout(out).stderr(err);
+                std::os::unix::process::CommandExt::process_group(&mut command, 0);
+                command.spawn()
+            });
+            let began = Instant::now();
+            let outcome = match spawned {
+                Ok(mut child) => {
+                    let pid = child.id() as i32;
+                    {
+                        let mut state = self.lock();
+                        state.pid = Some(pid);
+                        state.starts += 1;
+                        self.changed.notify_all();
+                        if state.stopping {
+                            kill_group(pid, libc::SIGTERM);
+                        }
+                    }
+                    let _ = std::fs::write(&spec.pid_file, format!("{pid}\n"));
+                    note(&spec.log, &format!("started the chat on port {} (pid {pid})", spec.port));
+                    let status = child.wait();
+                    let _ = std::fs::remove_file(&spec.pid_file);
+                    let mut state = self.lock();
+                    state.pid = None;
+                    self.changed.notify_all();
+                    if state.stopping {
+                        return;
+                    }
+                    format!("the chat ended ({})", status.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()))
+                }
+                Err(error) => format!("the chat did not start: {error}"),
+            };
+            if began.elapsed() >= spec.healthy_after {
+                delay = spec.backoff;
+            }
+            note(&spec.log, &format!("{outcome}; starting it again in {} s", delay.as_secs_f64()));
+            if self.pause(delay) {
+                return;
+            }
+            delay = (delay * 2).min(spec.max_backoff);
+        }
+    }
+
+    /// The running child's pid.
+    pub fn pid(&self) -> Option<i32> {
+        self.lock().pid
+    }
+
+    /// How many times the child was started.
+    pub fn starts(&self) -> u32 {
+        self.lock().starts
+    }
+
+    /// Wait until the child has been started `count` times (tests, diagnostics).
+    pub fn wait_starts(&self, count: u32, timeout: Duration) -> bool {
+        let guard = self.lock();
+        let (guard, _) = self.changed.wait_timeout_while(guard, timeout, |s| s.starts < count).unwrap_or_else(|e| e.into_inner());
+        guard.starts >= count
+    }
+
+    /// No more restarts; SIGTERM to the child's group. Does not wait.
+    pub fn signal_stop(&self) -> Option<i32> {
+        let mut state = self.lock();
+        state.stopping = true;
+        self.changed.notify_all();
+        if let Some(pid) = state.pid {
+            kill_group(pid, libc::SIGTERM);
+        }
+        state.pid
+    }
+
+    /// `signal_stop`, then wait up to `grace` for the child to end, then SIGKILL. True when it ended.
+    pub fn stop(&self, grace: Duration) -> bool {
+        let Some(pid) = self.signal_stop() else { return true };
+        let guard = self.lock();
+        let (guard, _) = self.changed.wait_timeout_while(guard, grace, |s| s.pid.is_some()).unwrap_or_else(|e| e.into_inner());
+        if guard.pid.is_none() {
+            return true;
+        }
+        drop(guard);
+        kill_group(pid, libc::SIGKILL);
+        let guard = self.lock();
+        let (guard, _) =
+            self.changed.wait_timeout_while(guard, Duration::from_secs(5), |s| s.pid.is_some()).unwrap_or_else(|e| e.into_inner());
+        guard.pid.is_none()
+    }
+}
+
+static SIGNALLED: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn remember(signal: libc::c_int) {
+    SIGNALLED.store(signal, Ordering::SeqCst);
+}
+
+/// SIGTERM, SIGINT and SIGHUP stop the child, then end the host the way the signal would have.
+/// The host releases its port at once: the child finishes on its own (uvicorn's graceful stop).
+pub fn stop_with_host(supervisor: Arc<Supervisor>) {
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        unsafe {
+            libc::signal(signal, remember as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        }
+    }
+    std::thread::Builder::new()
+        .name("chat-server-signals".into())
+        .spawn(move || loop {
+            let signal = SIGNALLED.load(Ordering::SeqCst);
+            if signal != 0 {
+                supervisor.signal_stop();
+                unsafe {
+                    libc::signal(signal, libc::SIG_DFL);
+                    libc::raise(signal);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        })
+        .expect("chat signal thread");
+}
+
+/// Called by the host's `main_with`: start the chat when this host owns it.
+pub fn start_from_env() -> Option<Arc<Supervisor>> {
+    let config = match Config::from_env()? {
+        Ok(config) => config,
+        Err(message) => {
+            eprintln!("chat server: {message}");
+            return None;
+        }
+    };
+    let spec = match config.spec() {
+        Ok(spec) => spec,
+        Err(message) => {
+            eprintln!("chat server: {message}");
+            return None;
+        }
+    };
+    let supervisor = Supervisor::start(spec);
+    stop_with_host(supervisor.clone());
+    Some(supervisor)
+}
+
+#[cfg(test)]
+mod tests;

@@ -32,7 +32,8 @@ kind = 'rust' if pathlib.Path(sys.argv[0]).name == 'earendel-host' else 'python'
 port = int(os.environ['EARENDEL_TEST_TASK_LOOP_PORT'])
 assert port not in {live}
 revision = (here / 'fake-revision').read_text().strip()
-keys = ('EARENDEL_CHAT_UPSTREAM', 'EARENDEL_SCRIPTS_DIR', 'EARENDEL_PYTHON', 'EARENDEL_PYTHON_VERSION')
+keys = ('EARENDEL_CHAT_UPSTREAM', 'EARENDEL_SCRIPTS_DIR', 'EARENDEL_PYTHON', 'EARENDEL_PYTHON_VERSION',
+        'EARENDEL_OPENWEBUI_DIR', 'EARENDEL_OPENWEBUI_DATA', 'EARENDEL_OPENWEBUI_ENV_FILE')
 record = {{'kind': kind, 'pid': os.getpid(), 'env': {{k: os.environ.get(k) for k in keys}}}}
 with open(pathlib.Path.home() / 'starts.jsonl', 'a') as f:
     f.write(json.dumps(record) + '\\n')
@@ -103,9 +104,11 @@ class HostSelection(unittest.TestCase):
             (self.scripts / name).chmod(0o755)
         self.sources_changed()
         harness = ['set -euo pipefail', f'SCRIPT_DIR={self.scripts}', f'ROOT={self.tmp}/root',
-                   line('TASK_PORT'), line('CHAT_URL')]
-        for name in ('note', 'failure', 'module_is_up', 'task_host', 'listener_host', 'ensure_task_loop'):
+                   line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT')]
+        for name in ('note', 'failure', 'module_is_up', 'task_host', 'listener_host', 'docker_chat_running',
+                     'chat_mode', 'ensure_task_loop'):
             harness.append(function(name))
+        harness.append('CHAT_MODE="$(chat_mode)"')
         harness.append('ensure_task_loop')
         self.harness = self.tmp / 'harness.sh'
         self.harness.write_text('\n'.join(harness) + '\n')
@@ -124,12 +127,14 @@ class HostSelection(unittest.TestCase):
         data = b''.join((self.scripts / n).read_bytes() for n in revision_names())
         (self.scripts / 'fake-revision').write_text(hashlib.sha256(data).hexdigest())
 
-    def run_setup(self, host=None, code=0):
+    def run_setup(self, host=None, code=0, chat=None):
         self.assertNotIn(self.port, LIVE_PORTS)
         env = {'PATH': f'{Path(sys.executable).parent}:/usr/bin:/bin:/usr/sbin:/sbin',
                'HOME': str(self.home), 'EARENDEL_TEST_TASK_LOOP_PORT': str(self.port)}
         if host is not None:
             env['EARENDEL_HOST'] = host
+        if chat is not None:
+            env['EARENDEL_CHAT'] = chat
         result = subprocess.run(['/bin/bash', str(self.harness)], env=env, capture_output=True,
                                 text=True, timeout=60)
         self.assertEqual(result.returncode, code, result.stderr)
@@ -215,3 +220,54 @@ class HostSelection(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ChatWithoutDocker(HostSelection):
+    """With Resources/open-webui the Rust host runs the chat itself (chat_server.rs); no Docker."""
+
+    def bundle(self):
+        (self.scripts / 'open-webui').mkdir()
+        (self.scripts / 'open-webui' / 'serve.py').write_text('# launcher\n')
+
+    def chat_env(self, record):
+        return {k: record['env'][k] for k in
+                ('EARENDEL_OPENWEBUI_DIR', 'EARENDEL_OPENWEBUI_DATA', 'EARENDEL_OPENWEBUI_ENV_FILE')}
+
+    def test_the_bundle_makes_the_host_run_the_chat(self):
+        self.bundle()
+        self.run_setup()
+        record = self.starts()[-1]
+        support = self.home / 'Library/Application Support/Earendel'
+        self.assertEqual(record['kind'], 'rust')
+        self.assertEqual(self.chat_env(record), {
+            'EARENDEL_OPENWEBUI_DIR': str(self.scripts / 'open-webui'),
+            'EARENDEL_OPENWEBUI_DATA': str(support / 'open-webui'),
+            'EARENDEL_OPENWEBUI_ENV_FILE': f'{self.tmp}/root/.env'})
+        self.assertEqual((support / 'chat-mode').read_text(), 'native\n')
+
+    def test_without_the_bundle_or_by_choice_the_chat_stays_in_docker(self):
+        self.run_setup()
+        self.assertEqual(set(self.chat_env(self.starts()[-1]).values()), {None})
+        self.bundle()
+        self.run_setup()
+        self.assertEqual(len(self.starts()), 2, 'a change of chat mode must restart the host')
+        self.assertEqual(self.starts()[-1]['env']['EARENDEL_OPENWEBUI_DIR'], str(self.scripts / 'open-webui'))
+        self.run_setup()
+        self.assertEqual(len(self.starts()), 2, 'same sources and mode: the host is kept')
+        self.run_setup(chat='docker')
+        self.assertEqual(len(self.starts()), 3)
+        self.assertEqual(set(self.chat_env(self.starts()[-1]).values()), {None})
+
+    def test_the_python_host_cannot_run_the_chat(self):
+        self.bundle()
+        self.run_setup(host='python')
+        self.assertEqual(self.starts()[-1]['kind'], 'python')
+        self.assertIsNone(self.starts()[-1]['env']['EARENDEL_OPENWEBUI_DIR'])
+        result = self.run_setup(host='python', chat='native', code=1)
+        self.assertIn('richiede earendel-host', result.stderr)
+
+    def test_an_unknown_chat_mode_starts_nothing(self):
+        result = self.run_setup(chat='cloud', code=1)
+        self.assertIn('EARENDEL_CHAT', result.stderr)
+        self.assertEqual(self.starts(), [])
+

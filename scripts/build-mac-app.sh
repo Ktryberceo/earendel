@@ -24,6 +24,8 @@ cp scripts/installer_io.py "${APP}/Contents/Resources/installer_io.py"
 cp assets/brand/final/earendel-symbol-white-1024.png "${APP}/Contents/Resources/SetupSymbol.png"
 cp scripts/setup-runner.py "${APP}/Contents/Resources/setup-runner.py"
 bash scripts/bundle-python.sh "${APP}/Contents/Resources" "$IDENTITY"
+# The chat without Docker (Open WebUI 0.11.4, its dependencies, signed): earendel-host runs it.
+bash scripts/bundle-open-webui.sh "${APP}/Contents/Resources" "$IDENTITY"
 cp scripts/pin-chat-models.py "${APP}/Contents/Resources/pin-chat-models.py"
 cp scripts/write_file_tool.py "${APP}/Contents/Resources/write_file_tool.py"
 cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"
@@ -211,6 +213,11 @@ required=(
   installer_io.py
   SetupSymbol.png
   python/bin/python3
+  open-webui/serve.py
+  open-webui/site-packages/open_webui/__init__.py
+  open-webui/site-packages/open_webui/frontend/index.html
+  open-webui/MANIFEST.tsv
+  open-webui/PROVENANCE.txt
   docker-compose.yml
   AppIcon.icns
 )

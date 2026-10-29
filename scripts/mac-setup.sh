@@ -134,6 +134,31 @@ listener_host() {
   done
 }
 
+# Where the chat (Open WebUI) runs. native: earendel-host runs the copy bundled in the app
+# (Resources/open-webui, host/crates/host/src/chat_server.rs), SQLite and Chroma in Application
+# Support, no Docker. docker: docker-compose.yml as before. EARENDEL_CHAT chooses; by default native
+# when the bundle is there, the host is Rust and Docker's chat container is not running (that
+# stack keeps serving its own data until it is stopped).
+CHAT_BUNDLE="${SCRIPT_DIR}/open-webui"
+SUPPORT="${HOME}/Library/Application Support/Earendel"
+docker_chat_running() {
+  command -v docker >/dev/null 2>&1 || return 1
+  [ -n "$(docker ps -q --filter 'name=^earendel-open-webui$' --filter status=running 2>/dev/null || true)" ]
+}
+
+chat_mode() {
+  case "${EARENDEL_CHAT:-}" in
+    native|docker) printf '%s\n' "$EARENDEL_CHAT"; return 0 ;;
+    "") ;;
+    *) failure "EARENDEL_CHAT può valere native o docker."; return 1 ;;
+  esac
+  if [ -f "${CHAT_BUNDLE}/serve.py" ] && [ "$(task_host 2>/dev/null)" = rust ] && ! docker_chat_running; then
+    printf 'native\n'
+  else
+    printf 'docker\n'
+  fi
+}
+
 ensure_task_loop() {
   local host
   host="$(task_host)" || return 1
@@ -155,7 +180,7 @@ raise SystemExit(0 if value.get("revision")==sys.argv[1] else 1)' "$expected"; t
     # Same sources: keep it, unless the other host serves them (the selection changed).
     local other=rust
     [ "$host" = rust ] && other=python
-    if [ "$(listener_host)" != "$other" ]; then
+    if [ "$(listener_host)" != "$other" ] && [ "$(cat "${SUPPORT}/chat-mode" 2>/dev/null)" = "$CHAT_MODE" ]; then
       return 0
     fi
   fi
@@ -169,8 +194,18 @@ raise SystemExit(0 if value.get("revision")==sys.argv[1] else 1)' "$expected"; t
       *) note "La porta della chat è usata da un altro processo."; return 1 ;;
     esac
   done
-  local support="${HOME}/Library/Application Support/Earendel"
+  local support="$SUPPORT"
   mkdir -p "$support"
+  unset EARENDEL_OPENWEBUI_DIR EARENDEL_OPENWEBUI_DATA EARENDEL_OPENWEBUI_ENV_FILE
+  if [ "$CHAT_MODE" = native ]; then
+    if [ "$host" != rust ]; then
+      failure "La chat senza Docker richiede earendel-host."
+      return 1
+    fi
+    export EARENDEL_OPENWEBUI_DIR="$CHAT_BUNDLE" EARENDEL_OPENWEBUI_DATA="${support}/open-webui" \
+      EARENDEL_OPENWEBUI_ENV_FILE="${ROOT}/.env"
+  fi
+  printf '%s\n' "$CHAT_MODE" > "${support}/chat-mode"
   if [ "$host" = rust ]; then
     # The same detached start as PYLAUNCH; the host reads the sources beside $script and
     # runs Arc's programs with this interpreter (Python's sys.executable).
@@ -612,7 +647,11 @@ pin_chat_models() {
   if [ -z "$email" ] || [ -z "$admin" ]; then
     return 0
   fi
-  if ! CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" \
+  local database=""
+  if [ "$CHAT_MODE" = native ]; then
+    database="${SUPPORT}/open-webui/webui.db"
+  fi
+  if ! CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" EARENDEL_CHAT_DB="$database" \
     python3 "${SCRIPT_DIR}/pin-chat-models.py"; then
     failure "La configurazione della chat non è completa. Riapri Earendel per riprovare."
     return 1
@@ -659,9 +698,11 @@ install_support_scripts() {
   chmod 755 "${dest}/backup.sh" "${dest}/restore.sh" 2>/dev/null || true
 }
 
+CHAT_MODE="$(chat_mode)" || exit 1
+
 # Reuse the data belonging to the running singleton stack, including on this
 # development Mac. Otherwise setup silently skips filters because .env is elsewhere.
-if [ ! -f "${ROOT}/.env" ] && command -v docker >/dev/null 2>&1; then
+if [ "$CHAT_MODE" = docker ] && [ ! -f "${ROOT}/.env" ] && command -v docker >/dev/null 2>&1; then
   existing_root="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' earendel-open-webui 2>/dev/null || true)"
   if [ -n "$existing_root" ] && [ -f "${existing_root}/.env" ]; then
     ROOT="$existing_root"
@@ -696,6 +737,38 @@ fi
 
 if module_is_up; then
   note "Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi."
+fi
+
+# The chat without Docker: everything it needs is inside the app.
+if [ "$CHAT_MODE" = native ]; then
+  phase docker "Servizi locali nel pacchetto: nessun Docker."
+  mkdir -p "$ROOT"
+  name=""
+  if [ ! -f "${ROOT}/.env" ]; then
+    name="$(ask_name)"
+    if [ "$name" = "__cancel__" ]; then
+      note "Mi fermo qui. Puoi rifare doppio clic quando vuoi."
+      exit 0
+    fi
+  fi
+  ensure_ollama
+  prepare_models
+  if [ ! -f "${ROOT}/.env" ]; then
+    write_env "$name"
+  else
+    load_login
+  fi
+  phase chat "Avvio la chat."
+  install_support_scripts
+  ensure_task_loop
+  ensure_resident
+  wait_for_chat
+  pin_chat_models
+  if [ "$CREATED_ENV" -eq 1 ] || [ ! -f "${ROOT}/primo-accesso.txt" ]; then
+    show_login
+  fi
+  chat_ready
+  exit 0
 fi
 
 ensure_docker

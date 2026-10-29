@@ -1108,13 +1108,16 @@ private func localAccount() -> LocalAccount? {
     if let env = ProcessInfo.processInfo.environment["EARENDEL_ROOT"], !env.isEmpty {
         roots.append(env)
     }
-    if let stack = stackRoot() {
+    let support = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Earendel")
+    // The chat without Docker keeps its account in Application Support, even when an older
+    // Docker stack (stopped) still names a checkout with another .env (mac-setup.sh chat_mode).
+    let mode = (try? String(contentsOf: support.appendingPathComponent("chat-mode"), encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    if mode != "native", let stack = stackRoot() {
         roots.append(stack)
     }
-    roots.append(
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Earendel").path
-    )
+    roots.append(support.path)
     for root in roots {
         let values = envFile(URL(fileURLWithPath: root).appendingPathComponent(".env"))
         if let email = values["WEBUI_ADMIN_EMAIL"], let password = values["WEBUI_ADMIN_PASSWORD"],

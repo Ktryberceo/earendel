@@ -1,6 +1,7 @@
 //! Earendel's host process (seam S4), ported from the Python task module and its neighbours.
 
 pub mod bridge;
+pub mod chat_server;
 pub mod chat_agent;
 pub mod chat_commands;
 pub mod chat_context;
