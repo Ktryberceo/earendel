@@ -373,10 +373,10 @@ impl Job {
         let mut previews = Vec::new();
         for item in self.readable_inputs() {
             if let Some(preview) = get(&item, "preview").as_str() {
-                previews.push((py::str_of(get(&item, "path")), preview.to_string()));
+                previews.push((py::str_of(get(&item, "path")), unframed(preview)));
             } else if let Some(t) = get(&item, "text").as_str() {
                 let lines: Vec<String> = py::splitlines(t).into_iter().take(self.a().input_preview_lines).map(|l| text::head(l, 300).to_string()).collect();
-                previews.push((py::str_of(get(&item, "path")), text::head(&lines.join("\n"), self.a().input_preview_chars).to_string()));
+                previews.push((py::str_of(get(&item, "path")), unframed(text::head(&lines.join("\n"), self.a().input_preview_chars))));
             }
         }
         previews
@@ -439,7 +439,7 @@ impl Job {
     }
 
     pub fn person_files_block(&self) -> String {
-        let previews: HashMap<String, String> = self.input_previews().into_iter().map(|(path, preview)| (path, unframed(&preview))).collect();
+        let previews: HashMap<String, String> = self.input_previews().into_iter().collect();
         let mut rows = Vec::new();
         let inputs = self.st().tl.inputs.clone();
         for item in inputs {
@@ -2914,28 +2914,26 @@ pub(crate) fn parse_float(raw: &str) -> Option<f64> {
 }
 
 /// A regular file's bytes (never through a link), or None.
-/// A preview cannot open or close the `<person_files untrusted>` block it is shown in (a file's
-/// own text saying `</person_files>` would read as the host's words): any such tag, in any case,
-/// loses its `<`.
+/// Tags the host frames prompts with (the opening's person_files, the brief's request, runtime,
+/// environment and attached_files).
+const FRAMES: [&str; 5] = ["person_files", "attached_files", "request", "runtime", "environment"];
+
+/// A preview cannot open or close a block the host frames it in (a file's own text saying
+/// `</person_files>` would read as the host's words): the `<` of any such tag, in any case,
+/// becomes `&lt;`.
 fn unframed(preview: &str) -> String {
     let lower = preview.to_ascii_lowercase();
     let mut out = String::with_capacity(preview.len());
-    let mut at = 0;
-    while let Some(found) = lower[at..].find("person_files").map(|i| i + at) {
-        let tag = [found.checked_sub(1), found.checked_sub(2)]
-            .into_iter()
-            .flatten()
-            .find(|&start| lower.is_char_boundary(start) && matches!(&lower[start..found], "<" | "</"));
-        let cut = tag.unwrap_or(found);
-        out.push_str(&preview[at..cut]);
-        if tag.is_some() {
-            out.push_str("&lt;");
-            out.push_str(&preview[cut + 1..found]);
+    for (i, c) in preview.char_indices() {
+        if c == '<' {
+            let rest = lower[i + 1..].strip_prefix('/').unwrap_or(&lower[i + 1..]);
+            if FRAMES.iter().any(|tag| rest.starts_with(tag)) {
+                out.push_str("&lt;");
+                continue;
+            }
         }
-        out.push_str(&preview[found..found + "person_files".len()]);
-        at = found + "person_files".len();
+        out.push(c);
     }
-    out.push_str(&preview[at..]);
     out
 }
 
