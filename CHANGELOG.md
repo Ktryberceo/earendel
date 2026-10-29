@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixes found while merging 0.3.1
+
+- The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress
+  metadata capped round and limit at 12 in both hosts.
+- The Rust host delivers again after the in-chat progress change: its live view did not answer the
+  delivery's `note` and `answer_blocks`, so every finished project ended with an internal error.
+
 ### "Progetto verificato" now means Arc tried it as you would
 
 - Before writing code Arc lists 2-4 checks it will use to judge the result ("given this input, you see

@@ -1,0 +1,16 @@
+isolated HOME: /var/folders/1b/fcbg654s1bg8cpg3h73k_6bc0000gn/T/tmp.ScwOWsnljp/home
+python: /opt/homebrew/bin/python3 (Python 3.15.2), node: /opt/homebrew/bin/node (v26.13.0)
+PASS  python-suites  Ran 1463 tests in 429.585s
+PASS  python-root  Ran 33 tests in 1.187s
+PASS  node-test_download_links  
+PASS  node-test_heavy_chip  
+PASS  node-test_leggi_dati  
+PASS  node-test_literal_input  
+PASS  node-test_progress  
+PASS  node-test_project_mode  
+PASS  node-test_window_identity  
+PASS  rust-sdk  
+PASS  rust-host  Ran 611 tests: 611 passed in parallel, 0 retried alone, 0 failed alone
+PASS  rust-differentials  
+nice -n 19 bash scripts/check.sh  682.09s user 251.23s system 140% cpu 11:06.07 total
+exit=0

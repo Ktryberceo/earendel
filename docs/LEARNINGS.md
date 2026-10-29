@@ -643,6 +643,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-29 — Bridge tests cannot see a method the native host does not dispatch.** rust/progress-inline
+  passed check.sh, its differentials (16,840 cases) and the Rust unit tests, yet on the built
+  `earendel-host` every delivered project ended `internal_error:AttributeError`: the delivery called
+  `live.note(...)` and `live.answer_blocks()`, which the test bridge's LiveView dispatched and the
+  native `runtime_env.call_live` did not. Only a scripted job against the built binary showed it
+  (`tests/rust_port/app/checker_check.py`, `example_value_check.py`, `leak_check.py`). Run those on the
+  binary after any change to the runtime's delivery or live view, before calling a branch done.
+
 - **2026-10-25 — A thread-local must follow work moved to another thread.** The Rust bridge tags
   each Python callback with the request id held in a thread-local; `with_big_stack` runs the
   ollama transport, developer_context and developer_review on a new 1 GiB-stack thread, where the
