@@ -770,6 +770,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-29 — "Container running" is not "container serving".** Live test of the chat without
+  Docker: Docker Desktop restarted `earendel-open-webui` (restart: unless-stopped) while the native
+  chat held 127.0.0.1:47322; Docker started it without the published port. `mac-setup.sh`
+  `docker_chat_running` looked only at `docker ps`, chose docker mode, restarted the host without the
+  native chat, and the next sign-in failed. Check what serves the port (`docker port`), not the
+  container state. Regression: `tests/test_host_selection.py` `DockerChatDetection`.
+
 - **2026-10-29 — Setup scripts reached Docker through hidden `docker exec` calls; running them
   against a test chat wrote the real Postgres.** Moving the chat out of Docker, `pin-chat-models.py`
   run against a scratch Open WebUI on a test port still ran four SQL batches through

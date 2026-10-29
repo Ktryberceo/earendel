@@ -170,3 +170,33 @@ DISCTALE's Postgres, a Kubernetes cluster); the rc1 real-app test finished; no o
 5. Measure memory (`ps -o rss` and `footprint` of the host and its chat child) and record
    everything in this file, ROADMAP E1 and PROGRESS.
 6. Leave Docker Desktop for Giuseppe to start again; delete nothing.
+
+## Live test in the app (2026-10-29 23:17-23:55, build dist-e1 = a16b040e, embedded engine, Heavy)
+
+Docker and Ollama closed at launch; Giuseppe started Docker Desktop again at about 23:33, so times
+from then on were taken **under load (Docker active)**. Time = the host's `first_content` event.
+
+| Request | Path | First word | Result |
+|---|---|---|---|
+| First start | setup | – | FAIL in 3.6 s: "llama-server: Connection refused" (setup asked before the router listened; engine fix 6ce7b913, merged after the test). After Riprova: chat ready in 40 s, 85 s from launch; Heavy + Light resident at 262144 |
+| (a) short question | chat | 13.1 s | PASS |
+| (b) attached note, code | chat | 7.6 s | PASS (ZEFIRO-4471) |
+| (d) grades program | develop | 6:40 total | PASS, "Progetto verificato"; run by hand: 5, 6, 10, 7 → 7.0 |
+| rc1 33, CSV with `;` | chat | 34.3 s | FAIL: 9 km and 34 km (decimal comma read as an integer; truth 9,4 and 36,7) |
+| rc1 39, empty-file correction | develop | 6:44 total | PASS (run by hand: "Non ci sono voti nel file") |
+| (c) quit and reopen | – | – | PASS, all chats kept; also after the host restarted |
+| rc1 43, "what does it print" | chat | 39.8 s (load) | PARTIAL: 7.0 right, computed rather than run, then a write_file/search_memories loop until stopped |
+| rc1 42, minutes per km after reopening | command | – | FAIL: blind `csv.DictReader` → `KeyError: 'km'` (the rc1 preview fix only covers a message that carries the file) |
+| rc1 44, 205 KB register | chat | 264 s (load) | PASS (Bassani, 1 March 2024, 3.150 €; Coperture Lariane, 41.800 € + IVA) |
+| rc1 45, count | chat | 386 s (load) | PASS (37) |
+| rc1 38 | – | – | not run (30-minute limit) |
+| Images | – | – | skipped: qwen3-vl not usable without a download (known limit) |
+
+- No connection from the host or the chat to Docker's ports (lsof at 23:34).
+- **Bug found and fixed (e804f5de):** after Docker Desktop restarted, `earendel-open-webui` was Up
+  without a published port (the native chat held 47322); `docker_chat_running` said yes, setup chose
+  docker mode, restarted the host without the native chat and sign-in failed. Now Docker's chat
+  counts only when `docker port earendel-open-webui 8080/tcp` answers. Relaunching with
+  `EARENDEL_CHAT=native` brought the chat back in 23 s, data intact.
+- Memory during the test: Heavy 20.8 GB and Light 10.1 GB resident in llama-server, host 25 MB,
+  chat 0.1-0.8 GB, 16.5 GB of swap in use.

@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 sera — Prova dal vivo senza Docker né Ollama (Claude, kind-pike)
+
+- Build dist-e1 (a16b040e: chat nativa, motore llama.cpp, ricerca web, correzioni rc1), Heavy.
+- Primo avvio fallito in 3,6 s (router non ancora in ascolto, corretto nel motore 6ce7b913); dopo Riprova chat pronta in 40 s, Heavy+Light residenti a 262144.
+- PASS: chat 13,1 s, documento 7,6 s, progetto voti verificato e provato, riga 39, cronologia dopo riavvio, righe 44 (264 s) e 45 (386 s) con Docker attivo.
+- FAIL: riga 33 (virgola decimale letta come intero), riga 42 (comando cieco, KeyError); 43 parziale; 38 non eseguita.
+- Bug trovato e corretto: con Docker riacceso il setup passava a docker e spegneva la chat nativa (e804f5de, con test).
+- Prossimo: check.sh e nuova build con 6ce7b913 per un primo avvio pulito.
+
 ## 2026-10-29 — Chat senza Docker (Claude, sessione laterale kind-pike)
 
 - Open WebUI 0.11.4 nel pacchetto (241 dipendenze con hash, 617 binari firmati, 2,3 GB); `earendel-host` lo avvia e lo sorveglia su 47322 (riavvio con attesa crescente, log, arresto con l'host, watchdog nel figlio).
