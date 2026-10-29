@@ -1,0 +1,178 @@
+//! The Ollama API as the host, the chat and Open WebUI speak it, translated to llama-server's
+//! OpenAI-compatible chat endpoint and back. What must not change for callers: tool calls
+//! (arguments as objects), thinking in `message.thinking`, sampling defaults from the model's
+//! params, `format`, images, and the done frame with its counts.
+
+use earendel_engine::translate::{chat_request, embed_request, embed_response, generate_request, Mode, Stream};
+use serde_json::{json, Map, Value};
+
+fn defaults() -> Map<String, Value> {
+    json!({"temperature": 0.6, "top_k": 20, "top_p": 0.95, "min_p": 0, "repeat_penalty": 1, "presence_penalty": 0, "draft_num_predict": 2})
+        .as_object()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn chat_request_keeps_tools_thinking_sampling_and_format() {
+    let body = json!({
+        "model": "qwen3.6:35b-coding",
+        "messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "list"},
+            {"role": "assistant", "content": "", "thinking": "plan", "tool_calls": [{"function": {"name": "list_files", "arguments": {"path": "."}}}]},
+            {"role": "tool", "content": "a.rs", "tool_name": "list_files"}
+        ],
+        "tools": [{"type": "function", "function": {"name": "list_files", "parameters": {"type": "object"}}}],
+        "think": true,
+        "format": {"type": "object", "properties": {"x": {"type": "string"}}},
+        "options": {"num_ctx": 65536, "num_predict": 900, "temperature": 0},
+        "keep_alive": -1
+    });
+    let out = chat_request(&body, &defaults(), "qwen3.6:35b-coding").unwrap();
+    assert_eq!(out["model"], "qwen3.6:35b-coding");
+    assert_eq!(out["stream"], true, "Ollama streams when `stream` is absent");
+    assert_eq!(out["stream_options"]["include_usage"], true);
+    // The request's options win over the model's params; the params fill the rest.
+    assert_eq!(out["temperature"].as_f64(), Some(0.0));
+    assert_eq!(out["top_k"].as_f64(), Some(20.0));
+    assert_eq!(out["top_p"].as_f64(), Some(0.95));
+    assert_eq!(out["repeat_penalty"].as_f64(), Some(1.0));
+    assert_eq!(out["max_tokens"].as_f64(), Some(900.0));
+    assert!(out.get("draft_num_predict").is_none(), "MTP depth is the preset's, not a sampling field");
+    assert!(out.get("num_ctx").is_none());
+    assert_eq!(out["chat_template_kwargs"]["enable_thinking"], true);
+    assert_eq!(out["tools"], body["tools"]);
+    assert_eq!(out["response_format"]["type"], "json_schema");
+    assert_eq!(out["response_format"]["json_schema"]["schema"], body["format"]);
+    let msgs = out["messages"].as_array().unwrap();
+    assert_eq!(msgs[2]["reasoning_content"], "plan");
+    let call = &msgs[2]["tool_calls"][0];
+    assert_eq!(call["type"], "function");
+    assert_eq!(call["function"]["name"], "list_files");
+    // OpenAI carries arguments as a JSON string.
+    let args: Value = serde_json::from_str(call["function"]["arguments"].as_str().unwrap()).unwrap();
+    assert_eq!(args, json!({"path": "."}));
+    // The tool reply is tied to the call it answers.
+    assert_eq!(msgs[3]["tool_call_id"], call["id"]);
+    assert_eq!(msgs[3]["role"], "tool");
+}
+
+#[test]
+fn think_false_and_json_format_and_unlimited_predict() {
+    let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": false, "format": "json",
+                      "stream": false, "options": {"num_predict": -1, "stop": ["</x>"], "seed": 7}});
+    let out = chat_request(&body, &Map::new(), "m").unwrap();
+    assert_eq!(out["chat_template_kwargs"]["enable_thinking"], false);
+    assert_eq!(out["response_format"], json!({"type": "json_object"}));
+    assert_eq!(out["stream"], false);
+    assert!(out.get("stream_options").is_none());
+    assert!(out.get("max_tokens").is_none(), "num_predict -1 is unlimited");
+    assert_eq!(out["stop"], json!(["</x>"]));
+    assert_eq!(out["seed"].as_i64(), Some(7));
+}
+
+#[test]
+fn think_absent_leaves_the_template_default() {
+    let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
+    let out = chat_request(&body, &Map::new(), "m").unwrap();
+    assert!(out.get("chat_template_kwargs").is_none());
+}
+
+#[test]
+fn images_become_data_url_parts() {
+    let png = "iVBORw0KGgoAAAANSUhEUg==";
+    let jpeg = "/9j/4AAQSkZJRg==";
+    let body = json!({"model": "v", "messages": [{"role": "user", "content": "what is it?", "images": [png, jpeg]}]});
+    let out = chat_request(&body, &Map::new(), "v").unwrap();
+    let parts = out["messages"][0]["content"].as_array().unwrap();
+    assert_eq!(parts[0], json!({"type": "text", "text": "what is it?"}));
+    assert_eq!(parts[1]["image_url"]["url"], format!("data:image/png;base64,{png}"));
+    assert_eq!(parts[2]["image_url"]["url"], format!("data:image/jpeg;base64,{jpeg}"));
+}
+
+#[test]
+fn bad_request_is_an_error_not_a_panic() {
+    assert!(chat_request(&json!({"model": "m"}), &Map::new(), "m").is_err());
+    assert!(chat_request(&json!({"model": "m", "messages": "x"}), &Map::new(), "m").is_err());
+}
+
+#[test]
+fn generate_wraps_prompt_and_system() {
+    let body = json!({"model": "m", "prompt": "2+2?", "system": "be brief", "options": {"num_predict": 16}, "think": false});
+    let out = generate_request(&body, &Map::new(), "m").unwrap();
+    assert_eq!(out["messages"], json!([{"role": "system", "content": "be brief"}, {"role": "user", "content": "2+2?"}]));
+    assert_eq!(out["max_tokens"].as_f64(), Some(16.0));
+}
+
+fn sse(v: Value) -> Value {
+    v
+}
+
+#[test]
+fn stream_translates_thinking_content_tool_calls_and_done() {
+    let mut s = Stream::new("qwen3.6:35b-coding", Mode::Chat);
+    let mut frames = vec![];
+    frames.extend(s.push(&sse(json!({"choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": "hm"}}]}))));
+    frames.extend(s.push(&sse(json!({"choices": [{"index": 0, "delta": {"content": "Ok"}}]}))));
+    frames.extend(s.push(&sse(json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{\"pa"}}]}}]}))));
+    frames.extend(s.push(&sse(json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "th\": \".\"}"}}]}}]}))));
+    frames.extend(s.push(&sse(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+        "timings": {"prompt_n": 120, "prompt_ms": 400.0, "predicted_n": 9, "predicted_ms": 150.0}}))));
+    frames.extend(s.push(&sse(json!({"choices": [], "usage": {"prompt_tokens": 120, "completion_tokens": 9}}))));
+    frames.push(s.finish());
+    assert_eq!(frames[0]["message"]["thinking"], "hm");
+    assert_eq!(frames[0]["message"]["content"], "");
+    assert_eq!(frames[0]["done"], false);
+    assert_eq!(frames[1]["message"]["content"], "Ok");
+    // Ollama sends a tool call once, complete, with the arguments as an object.
+    let calls: Vec<&Value> = frames.iter().filter(|f| f["message"].get("tool_calls").is_some()).collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["message"]["tool_calls"][0]["function"]["arguments"], json!({"path": "."}));
+    assert_eq!(calls[0]["message"]["tool_calls"][0]["function"]["name"], "list_files");
+    assert_eq!(calls[0]["message"]["tool_calls"][0]["id"], "c1");
+    let done = frames.last().unwrap();
+    assert_eq!(done["done"], true);
+    assert_eq!(done["done_reason"], "stop");
+    assert_eq!(done["model"], "qwen3.6:35b-coding");
+    assert_eq!(done["prompt_eval_count"].as_i64(), Some(120));
+    assert_eq!(done["eval_count"].as_i64(), Some(9));
+    assert_eq!(done["eval_duration"].as_i64(), Some(150_000_000));
+    assert_eq!(done["prompt_eval_duration"].as_i64(), Some(400_000_000));
+    assert!(done["total_duration"].as_i64().is_some());
+    assert!(done["created_at"].as_str().unwrap().ends_with('Z'));
+}
+
+#[test]
+fn length_finish_and_whole_response() {
+    let mut s = Stream::new("m", Mode::Chat);
+    s.push(&json!({"choices": [{"delta": {"content": "a"}}]}));
+    s.push(&json!({"choices": [{"delta": {"content": "b"}, "finish_reason": "length"}]}));
+    let whole = s.response();
+    assert_eq!(whole["message"]["content"], "ab");
+    assert_eq!(whole["done_reason"], "length");
+    assert_eq!(whole["done"], true);
+}
+
+#[test]
+fn generate_stream_uses_response_field() {
+    let mut s = Stream::new("m", Mode::Generate);
+    let f = s.push(&json!({"choices": [{"delta": {"content": "4"}}]}));
+    assert_eq!(f[0]["response"], "4");
+    assert!(f[0].get("message").is_none());
+    let done = s.finish();
+    assert_eq!(done["response"], "");
+    assert_eq!(done["done"], true);
+}
+
+#[test]
+fn embeddings_both_shapes() {
+    assert_eq!(embed_request(&json!({"model": "e", "input": "x"}), "e").unwrap()["input"], json!(["x"]));
+    assert_eq!(embed_request(&json!({"model": "e", "prompt": "x"}), "e").unwrap()["input"], json!(["x"]));
+    let up = json!({"data": [{"index": 1, "embedding": [0.3]}, {"index": 0, "embedding": [0.1, 0.2]}], "usage": {"prompt_tokens": 3}});
+    let new = embed_response(&up, "e", false);
+    assert_eq!(new["embeddings"], json!([[0.1, 0.2], [0.3]]));
+    assert_eq!(new["prompt_eval_count"].as_i64(), Some(3));
+    let legacy = embed_response(&up, "e", true);
+    assert_eq!(legacy, json!({"embedding": [0.1, 0.2]}));
+}

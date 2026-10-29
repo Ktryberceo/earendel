@@ -1,0 +1,38 @@
+//! Earendel's embedded model engine.
+//!
+//! `earendel-engine serve` runs llama.cpp's `llama-server` in router mode (one process that
+//! loads, evicts and routes to one child per model) and serves Ollama's HTTP API on
+//! 127.0.0.1:11434 in front of it, so the Rust host, the chat, Open WebUI and the setup keep the
+//! interface they use with Ollama. Ollama stays the default and the fallback: the engine runs only
+//! when `model-engine.json` says `{"engine": "embedded"}` (see [`settings`]).
+//!
+//! - [`catalog`]: the pinned models (role, registry source, manifest digest, context).
+//! - [`store`]: GGUF files resolved by digest, Earendel's own store first, then Ollama's
+//!   (read-only).
+//! - [`pull`]: missing models downloaded from the pinned registry, SHA-256 checked.
+//! - [`preset`]: the router's model presets and command line.
+//! - [`supervisor`]: start, health, restart after a crash, clean shutdown.
+//! - [`translate`] and [`facade`]: Ollama's API over llama-server's OpenAI-compatible one.
+
+pub mod catalog;
+pub mod facade;
+pub mod gguf;
+pub mod http;
+pub mod preset;
+pub mod pull;
+pub mod settings;
+pub mod store;
+pub mod supervisor;
+pub mod translate;
+
+/// The bundled llama.cpp release (MIT). `scripts/bundle-llama-cpp.sh` pins the same archive.
+pub const LLAMA_CPP_RELEASE: &str = "b11960";
+pub const LLAMA_CPP_COMMIT: &str = "8642541b255bfb5dc39cd351a178be09013a55d6";
+pub const LLAMA_CPP_ARCHIVE_SHA256: &str = "58e5a5e1d7c2bf66cedd9c29e0323f3e570660a70a1e2156d32eed08f4cc1e3c";
+
+/// Ollama's port: every caller already uses it.
+pub const OLLAMA_PORT: u16 = 11434;
+/// The router's own loopback port (callers never use it directly).
+pub const ROUTER_PORT: u16 = 47323;
+/// The registry the pinned manifests come from (Ollama's public OCI registry, anonymous reads).
+pub const REGISTRY: &str = "https://registry.ollama.ai";

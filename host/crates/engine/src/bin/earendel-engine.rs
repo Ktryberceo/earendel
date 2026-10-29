@@ -1,0 +1,271 @@
+//! `earendel-engine`: Earendel's embedded model engine (see the crate docs).
+//!
+//! - `serve`: the Ollama-compatible API on 127.0.0.1:11434 and the supervised llama-server.
+//! - `selected`: prints `ollama` or `embedded` (what `mac-setup.sh` starts).
+//! - `models`: the pinned models and where each was found, as JSON.
+//! - `preset`: the router preset this Mac would get.
+//! - `verify`: full SHA-256 check of every file the engine would use.
+//! - `version`: the bundled llama.cpp release.
+
+use earendel_engine::catalog::Catalog;
+use earendel_engine::facade::{Facade, FacadeConfig};
+use earendel_engine::preset::{preset_ini, router_args, RouterConfig};
+use earendel_engine::settings::{self, Settings};
+use earendel_engine::store::{verify_file, Resolved, Store};
+use earendel_engine::supervisor::{ProcessSpec, Supervisor};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(_: libc::c_int) {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+fn env_port(name: &str, default: u16) -> u16 {
+    std::env::var(name).ok().and_then(|p| p.parse().ok()).unwrap_or(default)
+}
+
+fn settings_file() -> PathBuf {
+    settings::support_dir().join(settings::FILE)
+}
+
+fn engine_dir() -> PathBuf {
+    settings::support_dir().join("engine")
+}
+
+fn catalog(s: &Settings) -> Catalog {
+    let mut c = Catalog::pinned();
+    for e in &mut c.entries {
+        if let Some(ctx) = s.ctx.get(&e.name) {
+            e.ctx = *ctx;
+        }
+    }
+    c
+}
+
+/// `EARENDEL_LLAMA_SERVER`, else `llama.cpp/llama-server` beside this binary (the app bundle).
+fn llama_server() -> PathBuf {
+    if let Ok(p) = std::env::var("EARENDEL_LLAMA_SERVER") {
+        if !p.is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.parent().map(|d| d.join("llama.cpp/llama-server")).unwrap_or_default()
+}
+
+fn resolved(c: &Catalog, store: &Store, bad: &BTreeSet<PathBuf>) -> Vec<Resolved> {
+    c.entries
+        .iter()
+        .filter_map(|e| store.resolve(e).ok())
+        .filter(|r| !bad.contains(&r.model) && r.projector.as_ref().is_none_or(|p| !bad.contains(p)))
+        .collect()
+}
+
+fn log(msg: &str) {
+    eprintln!("[earendel-engine] {msg}");
+}
+
+/// Verified files, by path: (size, modification time) when the full SHA-256 matched.
+fn verified_cache() -> PathBuf {
+    engine_dir().join("verified.json")
+}
+
+fn file_key(p: &std::path::Path) -> Option<String> {
+    let m = std::fs::metadata(p).ok()?;
+    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}:{}", m.len(), t.as_nanos()))
+}
+
+/// Hashes every file once (cached by size and mtime); returns the ones that do not match.
+fn verify_all(models: &[Resolved], store: &Store) -> BTreeSet<PathBuf> {
+    let mut cache: BTreeMap<String, Value> = std::fs::read(verified_cache()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut bad = BTreeSet::new();
+    for r in models {
+        let Ok((bytes, _)) = store.manifest(&r.entry) else { continue };
+        let Ok(layers) = earendel_engine::store::parse_manifest(&bytes) else { continue };
+        for l in layers.iter().filter(|l| l.kind() == "model" || l.kind() == "projector") {
+            let Ok((path, _)) = store.blob(&l.hex, Some(l.size)) else { continue };
+            let key = path.display().to_string();
+            let stamp = file_key(&path);
+            if stamp.is_some() && cache.get(&key).and_then(Value::as_str) == stamp.as_deref() {
+                continue;
+            }
+            match verify_file(&path, &l.hex) {
+                Ok(true) => {
+                    if let Some(s) = stamp {
+                        cache.insert(key, json!(s));
+                    }
+                }
+                Ok(false) => {
+                    log(&format!("{} does not match sha256:{}: not used", path.display(), l.hex));
+                    cache.remove(&key);
+                    bad.insert(path);
+                }
+                Err(e) => log(&format!("could not verify {}: {e}", path.display())),
+            }
+        }
+    }
+    let _ = std::fs::create_dir_all(engine_dir());
+    let _ = std::fs::write(verified_cache(), serde_json::to_vec_pretty(&cache).unwrap_or_default());
+    bad
+}
+
+fn write_preset(path: &std::path::Path, models: &[Resolved]) -> std::io::Result<()> {
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let tmp = path.with_extension("ini.tmp");
+    std::fs::write(&tmp, preset_ini(models))?;
+    std::fs::rename(&tmp, path)
+}
+
+fn serve() -> i32 {
+    let s = Settings::read(&settings_file());
+    let c = catalog(&s);
+    let store = Store::default_paths();
+    let dir = engine_dir();
+    let preset = dir.join("models.ini");
+    let router_port = env_port("EARENDEL_ENGINE_ROUTER_PORT", earendel_engine::ROUTER_PORT);
+    let bad = Arc::new(Mutex::new(BTreeSet::<PathBuf>::new()));
+    let program = llama_server();
+    if !program.is_file() {
+        log(&format!("llama-server not found at {}", program.display()));
+        return 1;
+    }
+    let models = resolved(&c, &store, &bad.lock().unwrap());
+    for e in &c.entries {
+        match store.resolve(e) {
+            Ok(r) => log(&format!("{} ({}): {} from {}", e.name, e.role.as_str(), r.model.display(), r.origin.as_str())),
+            Err(why) => log(&format!("{} ({}): {why}", e.name, e.role.as_str())),
+        }
+    }
+    if let Err(e) = write_preset(&preset, &models) {
+        log(&format!("cannot write {}: {e}", preset.display()));
+        return 1;
+    }
+    let models_max = s.models_max.or_else(|| std::env::var("EARENDEL_MODEL_SLOTS").ok().and_then(|v| v.parse().ok())).unwrap_or(2);
+    let margin = s.memory_margin_mib.unwrap_or(2048);
+    let keep = s.keep_alive.as_deref().map(Value::from).or_else(|| std::env::var("OLLAMA_KEEP_ALIVE").ok().map(Value::from));
+    let keep_default = keep.as_ref().and_then(earendel_engine::facade::keep_alive).and_then(|k| k).unwrap_or(Duration::from_secs(300));
+
+    // The API first: if the port is taken (Ollama is open), stop before starting llama-server.
+    let mut cfg = FacadeConfig::new(c.clone(), store.clone(), router_port);
+    cfg.listen_port = env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT);
+    cfg.keep_alive_default = keep_default;
+    let status_slot: Arc<Mutex<Option<Arc<Supervisor>>>> = Arc::new(Mutex::new(None));
+    let slot = status_slot.clone();
+    cfg.status = Some(Arc::new(move || match slot.lock().unwrap().as_ref() {
+        Some(sup) => {
+            let st = sup.status();
+            json!({"state": format!("{:?}", st.state), "pid": st.pid, "restarts": st.restarts, "last_exit": st.last_exit})
+        }
+        None => Value::Null,
+    }));
+    // After a pull or a failed verification, the preset is rewritten and the router reloads it.
+    let (rc, rs, rb, rp) = (c.clone(), store.clone(), bad.clone(), preset.clone());
+    let refresh: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let models = resolved(&rc, &rs, &rb.lock().unwrap());
+        if write_preset(&rp, &models).is_ok() {
+            let _ = earendel_engine::http::call(router_port, "GET", "/models?reload=1", None, Some(Duration::from_secs(30))).and_then(|r| r.read_all());
+        }
+    });
+    cfg.on_models_changed = Some(refresh.clone());
+    let facade = match Facade::start(cfg) {
+        Ok(f) => f,
+        Err(e) => {
+            log(&format!("cannot serve 127.0.0.1:{}: {e} (is Ollama open?)", env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT)));
+            return 2;
+        }
+    };
+    let mut spec = ProcessSpec::new(program, router_port, dir.join("llama-server.log"), dir.join("llama-server.pid"));
+    spec.args = router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin });
+    spec.env = vec![("LLAMA_CACHE".into(), dir.join("cache").display().to_string())];
+    let sup = Arc::new(Supervisor::start(spec));
+    *status_slot.lock().unwrap() = Some(sup.clone());
+    log(&format!("serving Ollama's API on 127.0.0.1:{}, llama.cpp {} router on {router_port}", facade.port(), earendel_engine::LLAMA_CPP_RELEASE));
+
+    // EARENDEL_ENGINE_VERIFY=0 skips the one-time full hash (smoke runs that must not load the disk).
+    let verify = std::env::var("EARENDEL_ENGINE_VERIFY").map(|v| v != "0").unwrap_or(true);
+    let (vs, vb, vr) = (store.clone(), bad.clone(), refresh.clone());
+    std::thread::spawn(move || {
+        if !verify {
+            return;
+        }
+        let found = verify_all(&models, &vs);
+        if !found.is_empty() {
+            vb.lock().unwrap().extend(found);
+            vr();
+        }
+    });
+
+    unsafe {
+        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGHUP, on_signal as *const () as libc::sighandler_t);
+    }
+    while !STOP.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    log("stopping");
+    facade.stop();
+    *status_slot.lock().unwrap() = None;
+    match Arc::try_unwrap(sup) {
+        Ok(sup) => sup.stop(),
+        Err(_) => log("supervisor still referenced; it stops at exit"),
+    }
+    0
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let code = match args.get(1).map(String::as_str) {
+        Some("serve") => serve(),
+        Some("selected") => {
+            println!("{}", settings::choose(&settings_file(), std::env::var("EARENDEL_MODEL_ENGINE").ok().as_deref()).as_str());
+            0
+        }
+        Some("models") => {
+            let c = catalog(&Settings::read(&settings_file()));
+            let store = Store::default_paths();
+            let list: Vec<Value> = c
+                .entries
+                .iter()
+                .map(|e| match store.resolve(e) {
+                    Ok(r) => json!({"name": e.name, "role": e.role.as_str(), "ctx": e.ctx, "origin": r.origin.as_str(), "model": r.model, "projector": r.projector, "bytes": r.size}),
+                    Err(why) => json!({"name": e.name, "role": e.role.as_str(), "missing": why}),
+                })
+                .collect();
+            println!("{}", serde_json::to_string_pretty(&list).unwrap());
+            0
+        }
+        Some("preset") => {
+            let c = catalog(&Settings::read(&settings_file()));
+            print!("{}", preset_ini(&resolved(&c, &Store::default_paths(), &BTreeSet::new())));
+            0
+        }
+        Some("verify") => {
+            let c = catalog(&Settings::read(&settings_file()));
+            let store = Store::default_paths();
+            let models = resolved(&c, &store, &BTreeSet::new());
+            let _ = std::fs::remove_file(verified_cache());
+            let bad = verify_all(&models, &store);
+            for r in &models {
+                println!("{}: {}", r.entry.name, if bad.contains(&r.model) { "MISMATCH" } else { "ok" });
+            }
+            i32::from(!bad.is_empty())
+        }
+        Some("version") => {
+            println!("llama.cpp {} (commit {}), archive sha256 {}", earendel_engine::LLAMA_CPP_RELEASE, earendel_engine::LLAMA_CPP_COMMIT, earendel_engine::LLAMA_CPP_ARCHIVE_SHA256);
+            0
+        }
+        _ => {
+            eprintln!("usage: earendel-engine serve|selected|models|preset|verify|version");
+            2
+        }
+    };
+    std::process::exit(code);
+}

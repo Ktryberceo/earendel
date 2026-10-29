@@ -1,0 +1,163 @@
+//! The supervisor of `llama-server`: start, readiness by `/health`, restart after a crash,
+//! clean shutdown (TERM, then KILL), and an orphan from a killed engine is not left running.
+//! The child is a small Python stand-in for llama-server (tests never load a model).
+
+mod common;
+
+use common::scratch;
+use earendel_engine::supervisor::{record_pid, ProcessSpec, State, Supervisor};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const FAKE: &str = r#"
+import http.server, json, os, signal, sys, time, pathlib
+d = pathlib.Path(os.environ["FAKE_DIR"])
+port = int(sys.argv[sys.argv.index("--port") + 1])
+n = len(list(d.glob("argv-*.json")))
+(d / f"argv-{n}.json").write_text(json.dumps(sys.argv[1:]))
+mode = os.environ.get("FAKE_MODE", "")
+if mode == "ignore_term":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if mode == "crash_once" and n == 0:
+    time.sleep(0.6)
+    sys.exit(3)
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        code = 503 if mode == "unhealthy" else 200
+        body = b'{"status":"ok"}'
+        self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+"#;
+
+fn python() -> String {
+    for c in [std::env::var("EARENDEL_PYTHON").unwrap_or_default(), "/opt/homebrew/bin/python3".into(), "/usr/local/bin/python3".into(), "python3".into()] {
+        if !c.is_empty() && std::process::Command::new(&c).arg("-c").arg("pass").output().map(|o| o.status.success()).unwrap_or(false) {
+            return c;
+        }
+    }
+    panic!("python3 needed for the fake llama-server");
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+fn fake(dir: &Path) -> PathBuf {
+    let script = dir.join("fake_llama_server.py");
+    std::fs::write(&script, FAKE).unwrap();
+    script
+}
+
+fn spec(dir: &Path, mode: &str) -> ProcessSpec {
+    let script = fake(dir);
+    let mut s = ProcessSpec::new(PathBuf::from(python()), free_port(), dir.join("llama-server.log"), dir.join("llama-server.pid"));
+    s.args = vec!["-I".into(), script.display().to_string(), "--port".into(), s.port.to_string(), "--models-preset".into(), "x.ini".into()];
+    s.env = vec![("FAKE_DIR".into(), dir.display().to_string()), ("FAKE_MODE".into(), mode.into())];
+    s.ready_timeout = Duration::from_secs(20);
+    s.health_interval = Duration::from_millis(200);
+    s.backoff = vec![Duration::from_millis(100)];
+    s.stop_timeout = Duration::from_secs(2);
+    s
+}
+
+fn alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+fn wait_until(limit: Duration, mut f: impl FnMut() -> bool) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < limit {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+#[test]
+fn starts_becomes_ready_and_stops_cleanly() {
+    let dir = scratch("sup-ready");
+    let s = spec(&dir, "");
+    let pidfile = s.pidfile.clone();
+    let sup = Supervisor::start(s);
+    assert!(sup.wait_ready(Duration::from_secs(20)), "{:?}", sup.status());
+    let st = sup.status();
+    assert_eq!(st.state, State::Ready);
+    let pid = st.pid.unwrap();
+    assert!(alive(pid));
+    assert_eq!(std::fs::read_to_string(&pidfile).unwrap().lines().next(), Some(pid.to_string().as_str()));
+    let argv: Vec<String> = serde_json::from_str(&std::fs::read_to_string(dir.join("argv-0.json")).unwrap()).unwrap();
+    assert!(argv.contains(&"--models-preset".to_string()));
+    sup.stop();
+    assert!(wait_until(Duration::from_secs(5), || !alive(pid)), "child still running after stop");
+    assert!(!pidfile.exists());
+}
+
+#[test]
+fn restarts_after_a_crash() {
+    let dir = scratch("sup-crash");
+    let sup = Supervisor::start(spec(&dir, "crash_once"));
+    assert!(wait_until(Duration::from_secs(20), || sup.status().restarts >= 1 && sup.status().state == State::Ready), "{:?}", sup.status());
+    let st = sup.status();
+    assert!(st.last_exit.as_deref().unwrap_or("").contains('3'), "{:?}", st.last_exit);
+    sup.stop();
+}
+
+#[test]
+fn a_child_ignoring_term_is_killed() {
+    let dir = scratch("sup-term");
+    let sup = Supervisor::start(spec(&dir, "ignore_term"));
+    assert!(sup.wait_ready(Duration::from_secs(20)));
+    let pid = sup.status().pid.unwrap();
+    let t = Instant::now();
+    sup.stop();
+    assert!(wait_until(Duration::from_secs(5), || !alive(pid)));
+    assert!(t.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn an_unhealthy_child_is_replaced() {
+    let dir = scratch("sup-unhealthy");
+    let mut s = spec(&dir, "unhealthy");
+    s.ready_timeout = Duration::from_secs(2);
+    let sup = Supervisor::start(s);
+    assert!(wait_until(Duration::from_secs(20), || sup.status().restarts >= 1), "{:?}", sup.status());
+    assert_ne!(sup.status().state, State::Ready);
+    sup.stop();
+}
+
+#[test]
+fn an_orphan_from_a_previous_engine_is_stopped_first() {
+    let dir = scratch("sup-orphan");
+    let s = spec(&dir, "");
+    // A previous engine was killed and left its llama-server running, recorded in the pidfile.
+    let mut orphan = std::process::Command::new(&s.program)
+        .args(["-I", &dir.join("fake_llama_server.py").display().to_string(), "--port", &free_port().to_string()])
+        .env("FAKE_DIR", dir.join("orphan"))
+        .spawn()
+        .unwrap();
+    std::fs::create_dir_all(dir.join("orphan")).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    record_pid(&s.pidfile, orphan.id()).unwrap();
+    let sup = Supervisor::start(s);
+    assert!(sup.wait_ready(Duration::from_secs(20)));
+    assert!(wait_until(Duration::from_secs(5), || orphan.try_wait().unwrap().is_some()), "orphan still running");
+    sup.stop();
+}
+
+#[test]
+fn an_unrelated_process_in_a_stale_pidfile_is_left_alone() {
+    let dir = scratch("sup-stale");
+    let s = spec(&dir, "");
+    let mut other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    // The pid was reused: the recorded start time is another process's.
+    std::fs::write(&s.pidfile, format!("{}\nThu Jan  1 00:00:00 2026\n", other.id())).unwrap();
+    let sup = Supervisor::start(s);
+    assert!(sup.wait_ready(Duration::from_secs(20)));
+    assert!(other.try_wait().unwrap().is_none(), "the supervisor killed a process that was not its own");
+    sup.stop();
+    other.kill().unwrap();
+    other.wait().unwrap();
+}

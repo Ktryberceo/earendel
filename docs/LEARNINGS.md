@@ -29,6 +29,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   model for a request asking a *smaller* window (bench 15:04–17:06: one load at 65536 although spec and
   review ask 32768), but does for a larger one (17:06: the 65536 Heavy still loaded, a 262144 request
   loaded it again): so the chat, the warm-up and the job all ask Heavy for 262144. Evidence: `developer_tools::MODEL_NUM_CTX`, `chat_context::HEAVY_CHAT`, their tests.
+- **2026-10-29 — llama.cpp's router rewrites preset names after a colon; Ollama's local qwen3-vl has no
+  projector file.** `common/preset.cpp` `canonical_tag` (b11960) upper-cases the tag after the last `:`
+  of a preset section (`qwen3.5:9b` → `qwen3.5:9B`, `qwen3.6:35b-coding` → `qwen3.6:CODING`), so router
+  ids must have no colon (`Entry::router_id`). The local `qwen3-vl:8b` (manifest `901cae73…`) keeps 459
+  `v.*` vision tensors inside the weights; llama.cpp needs a separate `--mmproj`, which the registry's
+  current manifest (`9cf69da2…`) has. Light, Medium and Heavy ship projectors. KV at 262144 f16 from the
+  GGUF attention shape: Heavy 5 GiB, Light 8, Medium 16, vision 36. Also: Homebrew's framework Python
+  re-execs itself, so `ps -o args=` never shows the path it was started with — identify a child by pid
+  plus `lstart`, not by its command line. Evidence: docs/research/embedded-engine.md; real router run
+  with the generated preset (no model loaded), `/models` args.
 
 - **2026-10-26 — Medium's limit is time, not the tools.** With the environment fixes, Medium lost two
   of four bench tasks to the 60-minute deadline, one with a program the hidden verifier passes

@@ -1,0 +1,250 @@
+//! GGUF files for the pinned models, found by digest.
+//!
+//! Two roots, searched in order: Earendel's own store (`<support>/models`, written only by
+//! [`crate::pull`]) and Ollama's (`OLLAMA_MODELS` or `~/.ollama/models`), which is only read.
+//! A model is usable when a manifest whose SHA-256 equals the pinned digest is found (as a blob,
+//! Ollama 0.40's `manifests-v2` layout, or as a tag file, the older `manifests` layout), and every
+//! layer it lists is a blob of the stated size. The manifest's digest pins the layers' digests,
+//! so the files are mapped by digest and never copied, renamed or written.
+//!
+//! Aliases made by `/api/copy` live in `<own>/aliases.json`; deleting a name only removes an
+//! alias, never a file.
+
+use crate::catalog::{Catalog, Entry};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Own,
+    Ollama,
+}
+
+impl Origin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Origin::Own => "earendel",
+            Origin::Ollama => "ollama",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Layer {
+    pub media_type: String,
+    /// Hex SHA-256 without the `sha256:` prefix.
+    pub hex: String,
+    pub size: u64,
+}
+
+impl Layer {
+    pub fn kind(&self) -> &str {
+        self.media_type.rsplit('.').next().unwrap_or("")
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    pub entry: Entry,
+    pub model: PathBuf,
+    pub model_hex: String,
+    pub projector: Option<PathBuf>,
+    /// The Modelfile parameters (`application/vnd.ollama.image.params`): sampling defaults.
+    pub params: Map<String, Value>,
+    pub origin: Origin,
+    /// Sum of the model and projector sizes.
+    pub size: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Store {
+    pub own: PathBuf,
+    pub ollama: Option<PathBuf>,
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether the file's SHA-256 is `hex` (reads the whole file).
+pub fn verify_file(path: &Path, expected: &str) -> std::io::Result<bool> {
+    let mut f = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex(&hasher.finalize()) == expected.to_ascii_lowercase())
+}
+
+pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Layer>, String> {
+    let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("manifest is not JSON: {e}"))?;
+    let layers = v["layers"].as_array().ok_or("manifest has no layers")?;
+    layers
+        .iter()
+        .map(|l| {
+            let digest = l["digest"].as_str().ok_or("layer without digest")?;
+            let hex = digest.strip_prefix("sha256:").ok_or("layer digest is not sha256")?;
+            if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(format!("bad layer digest {digest}"));
+            }
+            Ok(Layer { media_type: l["mediaType"].as_str().unwrap_or("").into(), hex: hex.to_ascii_lowercase(), size: l["size"].as_u64().ok_or("layer without size")? })
+        })
+        .collect()
+}
+
+impl Store {
+    pub fn new(own: PathBuf, ollama: Option<PathBuf>) -> Store {
+        Store { own, ollama }
+    }
+
+    /// `EARENDEL_MODELS_DIR` or `<support>/models`, and `OLLAMA_MODELS` or `~/.ollama/models`.
+    pub fn default_paths() -> Store {
+        let own = std::env::var("EARENDEL_MODELS_DIR").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| crate::settings::support_dir().join("models"));
+        let ollama = std::env::var("OLLAMA_MODELS").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())).join(".ollama/models")
+        });
+        Store::new(own, Some(ollama))
+    }
+
+    fn roots(&self) -> Vec<(&Path, Origin)> {
+        let mut r = vec![(self.own.as_path(), Origin::Own)];
+        if let Some(o) = &self.ollama {
+            r.push((o.as_path(), Origin::Ollama));
+        }
+        r
+    }
+
+    pub fn own_blob(&self, hex: &str) -> PathBuf {
+        self.own.join("blobs").join(format!("sha256-{hex}"))
+    }
+
+    /// The blob with this digest and size, own store first.
+    pub fn blob(&self, hex: &str, size: Option<u64>) -> Result<(PathBuf, Origin), String> {
+        let mut wrong = None;
+        for (root, origin) in self.roots() {
+            let path = root.join("blobs").join(format!("sha256-{hex}"));
+            match std::fs::metadata(&path) {
+                Ok(m) if m.is_file() && size.is_none_or(|s| s == m.len()) => return Ok((path, origin)),
+                Ok(m) if m.is_file() => wrong = Some(format!("blob sha256:{hex} has size {} instead of {}", m.len(), size.unwrap_or(0))),
+                _ => {}
+            }
+        }
+        Err(wrong.unwrap_or_else(|| format!("blob sha256:{hex} not found")))
+    }
+
+    /// The manifest bytes whose SHA-256 is the entry's pinned digest.
+    pub fn manifest(&self, e: &Entry) -> Result<(Vec<u8>, Origin), String> {
+        let check = |bytes: Vec<u8>| (sha256_hex(&bytes) == e.manifest_digest).then_some(bytes);
+        for (root, origin) in self.roots() {
+            // As a blob (Earendel's store and Ollama's manifests-v2 both keep it there).
+            if let Some(b) = std::fs::read(root.join("blobs").join(format!("sha256-{}", e.manifest_digest))).ok().and_then(check) {
+                return Ok((b, origin));
+            }
+            // As a tag file: Earendel's `manifests/<repo>/<tag>`, Ollama's older layout.
+            let dirs = [root.join("manifests").join(&e.repo), root.join("manifests/registry.ollama.ai/library").join(&e.repo)];
+            for dir in dirs {
+                let Ok(items) = std::fs::read_dir(&dir) else { continue };
+                for item in items.flatten() {
+                    if let Some(b) = std::fs::read(item.path()).ok().and_then(check) {
+                        return Ok((b, origin));
+                    }
+                }
+            }
+        }
+        Err(format!("{} is not on this Mac (manifest sha256:{} not found)", e.name, &e.manifest_digest[..12]))
+    }
+
+    pub fn resolve(&self, e: &Entry) -> Result<Resolved, String> {
+        let (bytes, _) = self.manifest(e)?;
+        let layers = parse_manifest(&bytes)?;
+        let model = layers.iter().find(|l| l.kind() == "model").ok_or_else(|| format!("{}: manifest has no model layer", e.name))?;
+        let (model_path, origin) = self.blob(&model.hex, Some(model.size)).map_err(|err| format!("{}: {err}", e.name))?;
+        let mut size = model.size;
+        let projector = match layers.iter().find(|l| l.kind() == "projector") {
+            Some(p) => {
+                size += p.size;
+                Some(self.blob(&p.hex, Some(p.size)).map_err(|err| format!("{}: projector {err}", e.name))?.0)
+            }
+            None if e.needs_projector => return Err(format!("{}: no vision projector in the manifest", e.name)),
+            None => None,
+        };
+        let params = match layers.iter().find(|l| l.kind() == "params") {
+            Some(p) => {
+                let (path, _) = self.blob(&p.hex, Some(p.size)).map_err(|err| format!("{}: params {err}", e.name))?;
+                match std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+                    Some(Value::Object(m)) => m,
+                    _ => return Err(format!("{}: params are not a JSON object", e.name)),
+                }
+            }
+            None => Map::new(),
+        };
+        Ok(Resolved { entry: e.clone(), model: model_path, model_hex: model.hex.clone(), projector, params, origin, size })
+    }
+
+    fn aliases_path(&self) -> PathBuf {
+        self.own.join("aliases.json")
+    }
+
+    pub fn aliases(&self) -> Map<String, Value> {
+        match std::fs::read(self.aliases_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            Some(Value::Object(m)) => m,
+            _ => Map::new(),
+        }
+    }
+
+    fn write_aliases(&self, m: &Map<String, Value>) -> Result<(), String> {
+        std::fs::create_dir_all(&self.own).map_err(|e| e.to_string())?;
+        let tmp = self.own.join("aliases.json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&Value::Object(m.clone())).unwrap()).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, self.aliases_path()).map_err(|e| e.to_string())
+    }
+
+    /// The catalog entry a caller's name stands for: an alias, else the catalog's own lookup.
+    pub fn canonical<'a>(&self, name: &str, catalog: &'a Catalog) -> Option<&'a Entry> {
+        let key = name.strip_suffix(":latest").unwrap_or(name);
+        if let Some(target) = self.aliases().get(key).and_then(Value::as_str) {
+            return catalog.find(target);
+        }
+        catalog.find(name)
+    }
+
+    pub fn copy(&self, source: &str, destination: &str, catalog: &Catalog) -> Result<(), String> {
+        let e = self.canonical(source, catalog).ok_or_else(|| format!("model '{source}' not found"))?;
+        let dst = destination.strip_suffix(":latest").unwrap_or(destination);
+        if catalog.find(dst).is_some_and(|d| d.name == e.name) {
+            return Ok(());
+        }
+        if catalog.find(dst).is_some() {
+            return Err(format!("'{destination}' is another pinned model"));
+        }
+        let mut m = self.aliases();
+        m.insert(dst.into(), Value::String(e.name.clone()));
+        self.write_aliases(&m)
+    }
+
+    /// Removes an alias. A pinned model's own name is refused (the engine never deletes model
+    /// files); its source name succeeds without effect, as after Ollama's copy-then-delete.
+    pub fn delete(&self, name: &str, catalog: &Catalog) -> Result<(), String> {
+        let key = name.strip_suffix(":latest").unwrap_or(name);
+        let mut m = self.aliases();
+        if m.remove(key).is_some() {
+            return self.write_aliases(&m);
+        }
+        match catalog.find(key) {
+            Some(e) if e.name == key => Err(format!("{key} is a pinned model: the embedded engine never deletes model files")),
+            Some(_) => Ok(()),
+            None => Err(format!("model '{name}' not found")),
+        }
+    }
+}

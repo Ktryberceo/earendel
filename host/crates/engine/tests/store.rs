@@ -1,0 +1,164 @@
+//! Model storage: the pinned catalog resolved to GGUF files by digest, from Earendel's own store
+//! or read-only from Ollama's, and the router preset built from what was resolved.
+
+mod common;
+
+use common::{digest, scratch, tree_snapshot, write_blob, FakeOllama};
+use earendel_engine::catalog::{Catalog, Entry, Role};
+use earendel_engine::preset::{preset_ini, router_args, RouterConfig};
+use earendel_engine::store::{verify_file, Origin, Store};
+use serde_json::json;
+use std::fs;
+
+fn entry(name: &str, role: Role, repo: &str, tag: &str, manifest: &str) -> Entry {
+    Entry::new(name, role, repo, tag, manifest)
+}
+
+#[test]
+fn resolves_ollama_v2_and_v1_layouts_by_digest() {
+    let dir = scratch("resolve");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"GGUF-heavy", Some(b"GGUF-proj"), json!({"draft_num_predict": 2, "temperature": 0.6}));
+    let light = ollama.model_v1("qwen3.5", "9b-q4_K_M", b"GGUF-light", None, json!({"temperature": 1}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let catalog = Catalog::new(vec![
+        entry("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-coding-mtp-q4_K_M", &heavy.manifest),
+        entry("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q4_K_M", &light.manifest),
+    ]);
+    let before = tree_snapshot(&dir.join("ollama"));
+    let h = store.resolve(catalog.find("qwen3.6:35b-coding").unwrap()).unwrap();
+    assert_eq!(h.model, heavy.model_path);
+    assert_eq!(h.projector.as_ref(), Some(&heavy.projector_path.clone().unwrap()));
+    assert_eq!(h.params["draft_num_predict"], 2);
+    assert_eq!(h.origin, Origin::Ollama);
+    let l = store.resolve(catalog.find("qwen3.5:9b").unwrap()).unwrap();
+    assert_eq!(l.model, light.model_path);
+    assert!(l.projector.is_none());
+    // The source name used by prepare_models maps to the same entry.
+    assert_eq!(catalog.find("qwen3.5:9b-q4_K_M").unwrap().name, "qwen3.5:9b");
+    // Read-only: nothing in Ollama's folder changed.
+    assert_eq!(before, tree_snapshot(&dir.join("ollama")));
+}
+
+#[test]
+fn a_tag_with_other_content_or_a_short_blob_is_missing() {
+    let dir = scratch("mismatch");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let local = ollama.model_v2("qwen3-vl", "8b", b"GGUF-combined", None, json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    // The pinned manifest is another one (the registry's, with a projector): same name, other digest.
+    let pinned = entry("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"ab".repeat(32));
+    assert!(store.resolve(&pinned).is_err());
+    // The right digest but a truncated model blob is not reused either.
+    fs::write(&local.model_path, b"GGUF").unwrap();
+    let same = entry("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &local.manifest);
+    let err = store.resolve(&same).unwrap_err();
+    assert!(err.contains("size"), "{err}");
+}
+
+#[test]
+fn vision_requires_a_projector() {
+    let dir = scratch("projector");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let m = ollama.model_v2("qwen3-vl", "8b", b"GGUF-text-only", None, json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let err = store.resolve(&entry("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &m.manifest)).unwrap_err();
+    assert!(err.contains("projector"), "{err}");
+}
+
+#[test]
+fn own_store_wins_and_aliases_never_delete_files() {
+    let dir = scratch("own");
+    let own = FakeOllama::own_store(&dir.join("own"));
+    let m = own.model_own("qwen3.5", "9b-q4_K_M", b"GGUF-own", None, json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("missing-ollama")));
+    let catalog = Catalog::new(vec![entry("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q4_K_M", &m.manifest)]);
+    let r = store.resolve(catalog.find("qwen3.5:9b").unwrap()).unwrap();
+    assert_eq!(r.origin, Origin::Own);
+    store.copy("qwen3.5:9b", "arc-light:latest", &catalog).unwrap();
+    assert_eq!(store.canonical("arc-light:latest", &catalog).unwrap().name, "qwen3.5:9b");
+    store.delete("arc-light:latest", &catalog).unwrap();
+    assert!(store.canonical("arc-light:latest", &catalog).is_none());
+    // A catalog name is refused: the engine never deletes model files.
+    assert!(store.delete("qwen3.5:9b", &catalog).is_err());
+    assert!(m.model_path.exists());
+    // Deleting the source name after `copy` (what prepare_models does) succeeds and keeps the files.
+    store.delete("qwen3.5:9b-q4_K_M", &catalog).unwrap();
+    assert!(m.model_path.exists());
+    assert!(store.canonical("qwen3.5:9b", &catalog).is_some());
+}
+
+#[test]
+fn verify_file_checks_the_whole_content() {
+    let dir = scratch("verify");
+    let (path, hex) = write_blob(&dir, b"some weights");
+    assert!(verify_file(&path, &hex).unwrap());
+    fs::write(&path, b"some weightz").unwrap();
+    assert!(!verify_file(&path, &hex).unwrap());
+    assert_eq!(digest(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+#[test]
+fn preset_serves_every_role_at_its_context_with_mtp_for_heavy() {
+    let dir = scratch("preset");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({"draft_num_predict": 2}));
+    let medium = ollama.model_v2("qwen3.8", "27b", b"M", Some(b"MP"), json!({}));
+    let vision = ollama.model_v2("qwen3-vl", "8b", b"V", Some(b"VP"), json!({}));
+    let emb = ollama.model_v2("qwen3-embedding", "4b", b"E", None, json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let catalog = Catalog::new(vec![
+        entry("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "x", &heavy.manifest),
+        entry("qwen3.8:27b", Role::Medium, "qwen3.8", "y", &medium.manifest),
+        entry("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &vision.manifest),
+        entry("qwen3-embedding:4b", Role::Embedding, "qwen3-embedding", "4b", &emb.manifest),
+    ]);
+    let resolved: Vec<_> = catalog.entries.iter().map(|e| store.resolve(e).unwrap()).collect();
+    let ini = preset_ini(&resolved);
+    let section = |name: &str| -> String {
+        let start = ini.find(&format!("[{name}]")).unwrap_or_else(|| panic!("no section {name}:\n{ini}"));
+        let rest = &ini[start + 1..];
+        rest[..rest.find("\n[").unwrap_or(rest.len())].to_string()
+    };
+    assert!(ini.starts_with("version = 1\n"), "{ini}");
+    let global = section("*");
+    for line in ["jinja = true", "reasoning-format = deepseek", "flash-attn = auto", "parallel = 1", "load-on-startup = false"] {
+        assert!(global.contains(line), "global lacks {line}:\n{global}");
+    }
+    let h = section("qwen3.6-35b-coding");
+    assert!(h.contains(&format!("model = {}", heavy.model_path.display())));
+    assert!(h.contains(&format!("mmproj = {}", heavy.projector_path.as_ref().unwrap().display())));
+    assert!(h.contains("ctx-size = 262144"));
+    assert!(h.contains("spec-type = draft-mtp"));
+    assert!(h.contains("spec-draft-n-max = 2"), "draft depth from the model's params:\n{h}");
+    let m = section("qwen3.8-27b");
+    assert!(m.contains("ctx-size = 262144"));
+    assert!(!m.contains("spec-type"), "Medium has no draft setting in its Modelfile today");
+    let v = section("qwen3-vl-8b");
+    assert!(v.contains("ctx-size = 262144"), "{v}");
+    let e = section("qwen3-embedding-4b");
+    assert!(e.contains("embeddings = true"));
+    assert!(!e.contains("jinja"));
+    let args = router_args(&RouterConfig { port: 47399, preset: dir.join("p.ini"), models_max: 2, memory_margin_mib: 2048 });
+    let joined = args.join(" ");
+    assert!(joined.contains("--host 127.0.0.1 --port 47399"));
+    assert!(joined.contains("--models-max 2"));
+    assert!(joined.contains("--models-memory-margin 2048"));
+    assert!(joined.contains("--offline"));
+    assert!(joined.contains("--no-webui"));
+    assert!(!joined.contains("--model "), "router mode starts without a model");
+}
+
+#[test]
+fn pinned_catalog_has_the_four_roles_and_embedding() {
+    let c = Catalog::pinned();
+    for (name, role) in [("qwen3.5:9b", Role::Light), ("qwen3.8:27b", Role::Medium), ("qwen3.6:35b-coding", Role::Heavy), ("qwen3-vl:8b", Role::Vision), ("qwen3-embedding:4b", Role::Embedding)] {
+        let e = c.find(name).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(e.role, role);
+        assert_eq!(e.manifest_digest.len(), 64);
+    }
+    assert_eq!(c.find("qwen3.6:35b-a3b-coding-mtp-q4_K_M").unwrap().name, "qwen3.6:35b-coding");
+    assert_eq!(c.find("qwen3.6:35b-coding").unwrap().ctx, 262144);
+    // llama.cpp rewrites the tag after a colon in preset names (`:9b` → `:9B`): ids have none.
+    assert_eq!(c.find("qwen3.6:35b-coding").unwrap().router_id(), "qwen3.6-35b-coding");
+}
