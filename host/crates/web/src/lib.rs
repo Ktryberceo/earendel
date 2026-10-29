@@ -251,13 +251,13 @@ impl Web {
                 continue;
             }
             let request = provider.request(&query, MAX_RESULTS);
-            match http::send(&request, self.cfg.search_timeout.min(left), self.cfg.max_body) {
+            match http::send(&request, self.cfg.search_timeout.min(left), self.cfg.max_body, false) {
                 Err(e) => {
                     let outcome = match e {
                         http::NetError::Network(_) | http::NetError::NameNotFound(_) => "network",
                         http::NetError::Timeout => "timeout",
                         http::NetError::Tls(_) => "tls_error",
-                        http::NetError::Other(_) => "error",
+                        http::NetError::Refused(_) | http::NetError::Other(_) => "error",
                     };
                     out.attempts.push(attempt(outcome, e.describe()));
                 }
@@ -385,8 +385,13 @@ impl Web {
             let request = http::Request::get(current.as_str())
                 .header("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.9,*/*;q=0.5")
                 .header("Accept-Language", "en-US,en;q=0.8,it;q=0.6");
-            let response = match http::send(&request, left.max(Duration::from_millis(100)), self.cfg.max_body) {
+            let response = match http::send(&request, left.max(Duration::from_millis(100)), self.cfg.max_body, !self.cfg.allow_private) {
                 Ok(r) => r,
+                Err(http::NetError::Refused(why)) => {
+                    out.status = PageStatus::Refused;
+                    out.message = format!("Not read: {why}.");
+                    return finish(out);
+                }
                 Err(e) => {
                     let e = match e {
                         http::NetError::NameNotFound(_) if http::names_resolve(&self.cfg.dns_probe) => {

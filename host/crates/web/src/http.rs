@@ -53,6 +53,8 @@ pub enum NetError {
     NameNotFound(String),
     Timeout,
     Tls(String),
+    /// The name resolved only to private or local addresses (page reads).
+    Refused(String),
     Other(String),
 }
 
@@ -63,28 +65,66 @@ impl NetError {
             NetError::NameNotFound(d) => format!("address not found ({d})"),
             NetError::Timeout => "timed out".into(),
             NetError::Tls(d) => format!("secure connection failed ({d})"),
+            NetError::Refused(d) => d.clone(),
             NetError::Other(d) => d.clone(),
         }
     }
 }
 
-fn agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .build();
-        ureq::Agent::config_builder()
-            .tls_config(tls)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .user_agent(USER_AGENT)
-            .timeout_connect(Some(Duration::from_secs(8)))
-            .build()
-            .new_agent()
-    })
+const REFUSED: &str = "only private or local addresses";
+
+/// Resolves like ureq, then keeps only public addresses: the address checked is the address
+/// connected to, so a name cannot resolve to a public address for the check and to this Mac for
+/// the connection (DNS rebinding).
+#[derive(Debug, Default)]
+struct PublicOnly(ureq::unversioned::resolver::DefaultResolver);
+
+impl ureq::unversioned::resolver::Resolver for PublicOnly {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let all = self.0.resolve(uri, config, timeout)?;
+        let mut kept = self.empty();
+        for addr in all.iter().filter(|a| !is_private(a.ip())) {
+            kept.push(*addr);
+        }
+        if kept.is_empty() {
+            let host = uri.host().unwrap_or("");
+            return Err(ureq::Error::Io(std::io::Error::other(format!("{host} resolves to {REFUSED}; only public pages are read"))));
+        }
+        Ok(kept)
+    }
+}
+
+fn config() -> ureq::config::Config {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .user_agent(USER_AGENT)
+        .timeout_connect(Some(Duration::from_secs(8)))
+        .build()
+}
+
+/// `public_only`: page reads from the web (never this Mac or its network); providers, which may
+/// be a SearXNG the person runs locally, use the plain agent.
+fn agent(public_only: bool) -> &'static ureq::Agent {
+    static PLAIN: OnceLock<ureq::Agent> = OnceLock::new();
+    static PUBLIC: OnceLock<ureq::Agent> = OnceLock::new();
+    if public_only {
+        return PUBLIC.get_or_init(|| {
+            ureq::Agent::with_parts(config(), ureq::unversioned::transport::DefaultConnector::default(), PublicOnly::default())
+        });
+    }
+    PLAIN.get_or_init(|| config().new_agent())
 }
 
 fn classify(error: ureq::Error) -> NetError {
@@ -92,6 +132,7 @@ fn classify(error: ureq::Error) -> NetError {
         ureq::Error::Timeout(_) => NetError::Timeout,
         ureq::Error::HostNotFound => NetError::NameNotFound("host not found".into()),
         ureq::Error::ConnectionFailed => NetError::Network("connection failed".into()),
+        ureq::Error::Io(e) if e.to_string().contains(REFUSED) => NetError::Refused(e.to_string()),
         ureq::Error::Io(e) if is_lookup_failure(&e.to_string()) => NetError::NameNotFound(e.to_string()),
         ureq::Error::Io(e) => {
             use std::io::ErrorKind::*;
@@ -133,8 +174,8 @@ fn body_error(e: std::io::Error) -> NetError {
 }
 
 /// Sends one request with `timeout` as the deadline for the whole exchange, body included.
-pub fn send(request: &Request, timeout: Duration, max_body: usize) -> Result<Response, NetError> {
-    let agent = agent();
+pub fn send(request: &Request, timeout: Duration, max_body: usize, public_only: bool) -> Result<Response, NetError> {
+    let agent = agent(public_only);
     let result = match request.method {
         "POST" => {
             let mut builder = agent.post(&request.url);
@@ -189,11 +230,21 @@ pub fn is_private(ip: IpAddr) -> bool {
                 || o[0] >= 240
         }
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
+            let s = v6.segments();
+            let embedded = |hi: u16, lo: u16| is_private(IpAddr::V4(std::net::Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8)));
+            // IPv4 inside IPv6: mapped and compatible (::ffff:a.b.c.d, ::a.b.c.d, also :: and ::1),
+            // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) follow the IPv4 rules.
+            if let Some(v4) = v6.to_ipv4() {
                 return is_private(IpAddr::V4(v4));
             }
-            let s = v6.segments();
-            v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80
+            if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+                return embedded(s[6], s[7]);
+            }
+            if s[0] == 0x2002 {
+                return embedded(s[1], s[2]);
+            }
+            // Only global unicast (2000::/3) is public, minus documentation (2001:db8::/32).
+            (s[0] & 0xe000) != 0x2000 || (s[0] == 0x2001 && s[1] == 0x0db8)
         }
     }
 }

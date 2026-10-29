@@ -8,8 +8,10 @@
 //! - `GET /earendel/web/page?url=…[&from=N][&chars=N]` returns the page's readable text with its
 //!   source URL.
 //!
-//! Requests carrying an `Origin` header (a web page in a browser) are refused: only local
-//! programs use these endpoints. `EARENDEL_WEB=off` turns the web off for the whole host.
+//! Only local programs use these endpoints: the `Host` header must name this Mac (127.0.0.1,
+//! localhost, [::1], or host.docker.internal for a chat in a container), which stops DNS
+//! rebinding, and requests a browser marks as coming from a page (`Origin`, or `Sec-Fetch-Site`
+//! other than `none`) are refused. `EARENDEL_WEB=off` turns the web off for the whole host.
 
 use earendel_web::{Config, PageStatus, SearchOutcome, Status, Web};
 use serde_json::{json, Value};
@@ -48,10 +50,26 @@ fn number(query: &[(String, String)], name: &str, default: usize) -> usize {
     first(query, name).and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
+/// The request's own headers that decide who may call.
+#[derive(Debug, Clone, Default)]
+pub struct Caller {
+    pub host: String,
+    pub origin: String,
+    pub fetch_site: String,
+}
+
+fn local_host(host: &str) -> bool {
+    let name = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")).unwrap_or_default() } else { host.split(':').next().unwrap_or("").to_string() };
+    ["127.0.0.1", "localhost", "[::1]", "host.docker.internal"].contains(&name.to_ascii_lowercase().as_str())
+}
+
 /// (status, JSON body) for one request under `/earendel/web/`. Blocking: run it off the loop.
-pub fn answer(web: Option<&Web>, method: &str, route: &str, query: &str, origin: &str) -> (i64, String) {
+pub fn answer(web: Option<&Web>, method: &str, route: &str, query: &str, caller: &Caller) -> (i64, String) {
     let reply = |code: i64, v: Value| (code, v.to_string());
-    if !origin.is_empty() {
+    if !local_host(&caller.host) {
+        return reply(403, json!({"reason": "host"}));
+    }
+    if !caller.origin.is_empty() || !(caller.fetch_site.is_empty() || caller.fetch_site == "none") {
         return reply(403, json!({"reason": "browser_origin"}));
     }
     if method != "GET" {
@@ -112,21 +130,41 @@ mod tests {
         assert_eq!(v["earendel"]["status"], "ok");
     }
 
+    fn local() -> Caller {
+        Caller { host: "127.0.0.1:47321".into(), ..Caller::default() }
+    }
+
     #[test]
-    fn browsers_and_writes_are_refused_before_any_search() {
+    fn browsers_rebinding_and_writes_are_refused_before_any_search() {
         // A provider at a closed address: had the request gone out, the answer would be offline.
         let web = Web::new(Config::new(vec![Provider::new(Kind::DuckDuckGo).at("http://127.0.0.1:9")]));
-        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=x", "https://evil.example").0, 403);
-        assert_eq!(answer(Some(&web), "POST", SEARCH_PATH, "q=x", "").0, 405);
-        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=+", "").0, 400);
-        assert_eq!(answer(None, "GET", SEARCH_PATH, "q=x", "").0, 503);
-        assert_eq!(answer(Some(&web), "GET", PAGE_PATH, "url=http%3A%2F%2F127.0.0.1%3A47321%2F", "").0, 400);
+        let page = Caller { origin: "https://evil.example".into(), ..local() };
+        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=x", &page).0, 403);
+        let img = Caller { fetch_site: "cross-site".into(), ..local() };
+        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=x", &img).0, 403);
+        let rebound = Caller { host: "attacker.example:47321".into(), ..Caller::default() };
+        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=x", &rebound).0, 403);
+        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=x", &Caller::default()).0, 403);
+        assert_eq!(answer(Some(&web), "POST", SEARCH_PATH, "q=x", &local()).0, 405);
+        assert_eq!(answer(Some(&web), "GET", SEARCH_PATH, "q=+", &local()).0, 400);
+        assert_eq!(answer(None, "GET", SEARCH_PATH, "q=x", &local()).0, 503);
+        assert_eq!(answer(Some(&web), "GET", PAGE_PATH, "url=http%3A%2F%2F127.0.0.1%3A47321%2F", &local()).0, 400);
+    }
+
+    #[test]
+    fn local_callers_are_named_by_their_host_header() {
+        for host in ["127.0.0.1:47321", "localhost:47321", "[::1]:47321", "host.docker.internal:47321", "LOCALHOST"] {
+            assert!(local_host(host), "{host}");
+        }
+        for host in ["", "127.0.0.1.evil.example", "evil.example", "[::2]:47321", "localhost.evil.example:47321"] {
+            assert!(!local_host(host), "{host}");
+        }
     }
 
     #[test]
     fn without_network_the_search_answers_200_with_the_message() {
         let web = Web::new(Config::new(vec![Provider::new(Kind::DuckDuckGo).at("http://127.0.0.1:9")]));
-        let (code, body) = answer(Some(&web), "GET", SEARCH_PATH, "q=rust+release", "");
+        let (code, body) = answer(Some(&web), "GET", SEARCH_PATH, "q=rust+release", &local());
         assert_eq!(code, 200);
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["earendel"]["status"], "offline");

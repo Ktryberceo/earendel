@@ -315,9 +315,13 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
     }
     if route.starts_with("/earendel/web/") {
         let query = web::urlparse(&path)?.query;
-        let origin = header(&headers, "origin").to_string();
+        let caller = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+        };
         let (method, route) = (method.to_string(), route.to_string());
-        let (code, body) = tokio::task::spawn_blocking(move || crate::web_search::answer(crate::web_search::shared(), &method, &route, &query, &origin))
+        let (code, body) = tokio::task::spawn_blocking(move || crate::web_search::answer(crate::web_search::shared(), &method, &route, &query, &caller))
             .await
             .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
         writer.write(&reply_json(code, &body)).await?;

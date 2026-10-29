@@ -482,6 +482,11 @@ fn private_and_local_addresses_are_refused() {
         "http://10.0.0.1/".to_string(),
         "http://[::1]:47321/".to_string(),
         "http://169.254.169.254/latest/meta-data".to_string(),
+        "http://[::ffff:127.0.0.1]:47321/".to_string(),
+        "http://[64:ff9b::a00:1]/".to_string(),
+        "http://[2002:a00:1::]/".to_string(),
+        "http://[fec0::1]/".to_string(),
+        "http://[fd00::1]/".to_string(),
         "file:///etc/passwd".to_string(),
         "ftp://example.org/x".to_string(),
         "not a url".to_string(),
@@ -490,6 +495,26 @@ fn private_and_local_addresses_are_refused() {
         assert_eq!(page.status, PageStatus::Refused, "{url}: {}", page.message);
     }
     assert!(server.hits().is_empty());
+}
+
+#[test]
+fn the_address_checked_is_the_address_connected_to() {
+    // A name that is not "localhost" but resolves to this Mac: the request itself refuses it.
+    let server = start(vec![("/moby", Route::html(fixture("article_httpbin.html")))]);
+    let port = server.base.rsplit(':').next().unwrap();
+    let request = earendel_web::http::Request::get(format!("http://localhost:{port}/moby"));
+    let refused = earendel_web::http::send(&request, Duration::from_secs(2), 1000, true);
+    assert!(matches!(refused, Err(earendel_web::http::NetError::Refused(_))), "{refused:?}");
+    assert!(server.hits().is_empty());
+    assert_eq!(earendel_web::http::send(&request, Duration::from_secs(2), 1000, false).unwrap().status, 200);
+}
+
+#[test]
+fn public_addresses_pass_the_policy() {
+    use earendel_web::http::is_private;
+    for public in ["93.184.215.14", "2606:4700::6810:84e5", "::ffff:93.184.215.14", "2002:5db8:d70e::"] {
+        assert!(!is_private(public.parse().unwrap()), "{public}");
+    }
 }
 
 #[test]

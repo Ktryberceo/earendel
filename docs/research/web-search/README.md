@@ -19,7 +19,10 @@ without Docker, for both.
   attempt with its outcome and time. Per-provider deadline 10 s, 30 s for the whole search.
 - **Page reading** (`extract.rs`, `lib.rs`). One public http(s) URL; up to 5 redirects followed by
   hand so every hop is checked; loopback, private, link-local, CGNAT and metadata addresses and
-  `localhost`/`.local` names refused (a URL from the web must not reach Ollama or the task module);
+  `localhost`/`.local` names refused (a URL from the web must not reach Ollama or the task module), checked
+  again on the addresses actually connected to (a resolver that drops private addresses, so DNS
+  rebinding cannot slip through); IPv6 counts as public only as global unicast, with embedded IPv4
+  (mapped, compatible, NAT64, 6to4) checked by the IPv4 rules;
   20 s deadline for the whole read; body cut at 5 MB. HTML becomes light Markdown from `<article>` /
   `<main>` / `<body>` (scripts, styles, navigation, headers, footers, forms, hidden and cookie
   elements dropped; headings, lists, code blocks, table rows kept); charset from the header, then
@@ -46,8 +49,9 @@ Wiring:
 - **Chat**: the task module answers `GET /earendel/web/search?q=…` in SearXNG's JSON shape (plus an
   `earendel` object: provider, cache state, attempts, message), so Open WebUI's `searxng` engine can
   point at `http://127.0.0.1:47321/earendel/web/search` and the SearXNG container is no longer
-  needed; `GET /earendel/web/page?url=…` returns a page's text. Requests carrying a browser `Origin`
-  header are refused. `EARENDEL_WEB=off` turns the web off for the whole host.
+  needed; `GET /earendel/web/page?url=…` returns a page's text. The `Host` header must name this Mac
+  (127.0.0.1, localhost, [::1], host.docker.internal), and requests a browser marks as coming from a
+  page (`Origin`, `Sec-Fetch-Site` other than `none`) are refused. `EARENDEL_WEB=off` turns the web off for the whole host.
 
 ## Crates (pinned, licenses)
 

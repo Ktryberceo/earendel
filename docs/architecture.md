@@ -21,6 +21,13 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
 - `scripts/build-mac-app.sh` assembles and signs `Earendel.app` with bundled Python and the
   scripts; `scripts/notarize-mac-app.sh` notarizes, staples and zips it.
 
+**Web search** (Rust host, `host/crates/web`, 2026-10-29): `earendel-web` asks DuckDuckGo (html,
+then lite) without a key, SearXNG when configured, Brave/Tavily only with the person's key, falling
+back on any failure; reads pages as bounded text with their source; caches both in
+`web-cache.sqlite3` under the support folder. The task module serves it at `/earendel/web/search`
+(SearXNG's JSON shape) and `/earendel/web/page`; the app's developer jobs get `web_search` and
+`read_web_page`. Details: `docs/research/web-search/`.
+
 ## The developer job (request → verified program)
 
 1. **Intent** — `developer_intent.py` decides whether a chat message is a development request
