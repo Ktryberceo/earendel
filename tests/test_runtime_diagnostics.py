@@ -56,6 +56,12 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(events[0]['job_phase'],'generation')
             self.assertNotIn('round',events[0]); self.assertNotIn('checks_started',events[0])
 
+    def test_job_progress_keeps_the_tool_loops_round_and_limit(self):
+        # developer_tools.MAX_TURNS is 80: a bound of 12 dropped round_limit always and round after 12.
+        safe = d.clean_job_progress({'phase': 'generation', 'round': 13, 'round_limit': 80})
+        self.assertEqual((safe.get('round'), safe.get('round_limit')), (13, 80))
+        self.assertNotIn('round', d.clean_job_progress({'phase': 'generation', 'round': 10 ** 9}))
+
     def test_age_size_and_idle_rotation(self):
         self.store.emit({'event':'request','request_id':'a'*32})
         self.now += d.AGE + 1

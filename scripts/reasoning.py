@@ -420,7 +420,7 @@ def status_line(live):
     if (not live.get("outcome") and live.get("phase") not in ("annullata", "fallita", "scaduta", "risposta")
             and isinstance(progress, dict) and progress.get("phase") in JOB_PHASE_TEXT):
         parts = [JOB_PHASE_TEXT[progress["phase"]]]
-        round_, limit = _count(progress.get("round"), 12), _count(progress.get("round_limit"), 12)
+        round_, limit = _count(progress.get("round"), 1000), _count(progress.get("round_limit"), 1000)
         if round_ and limit and round_ <= limit:
             parts.append(f"tentativo {round_} di {limit}")
         started, completed = _count(progress.get("checks_started"), 1000000), _count(progress.get("checks_completed"), 1000000)

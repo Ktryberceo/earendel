@@ -38,6 +38,13 @@ class StatusLine(unittest.TestCase):
         line = self.line(job({**BASE, 'output_bytes': 1834, 'thinking_bytes': 0}))
         self.assertIn('Dati ricevuti 1.834 B', line)
 
+    def test_the_tool_loop_counter_shows_its_real_limit_past_round_12(self):
+        # The tool loop allows 80 turns (developer_tools.MAX_TURNS); a cap of 12 hid "di 80" and dropped
+        # the counter after round 12 (design session, 2026-10-29).
+        self.assertIn('tentativo 13 di 80', self.line(job({**BASE, 'round': 13, 'round_limit': 80})))
+        self.assertIn('tentativo 80 di 80', self.line(job({**BASE, 'round': 80, 'round_limit': 80})))
+        self.assertNotIn('tentativo', self.line(job({**BASE, 'round': 81, 'round_limit': 80})))
+
     def test_check_outcomes_appear_only_when_consistent(self):
         line = self.line(job({**BASE, 'phase': 'check', 'checks_started': 3, 'checks_completed': 2,
                               'checks_passed': 1, 'checks_failed': 1}))

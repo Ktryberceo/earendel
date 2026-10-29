@@ -1208,8 +1208,9 @@ pub fn guard_test_result(profile: &Value, result: &Value) -> Value {
 pub fn clean_job_progress(value: &Value) -> Value {
     const PHASES: [&str; 5] = ["preparing", "generation", "check", "review", "export"];
     let counts: [(&str, i128); 8] = [
-        ("round", 12),
-        ("round_limit", 12),
+        // The tool loop allows 80 turns (MAX_TURNS); 12 hid "di 80" and the counter after round 12.
+        ("round", 1000),
+        ("round_limit", 1000),
         ("output_bytes", 64 * 1024 * 1024),
         ("thinking_bytes", 64 * 1024 * 1024),
         ("checks_started", 1_000_000),

@@ -66,8 +66,9 @@ const VERSIONS: &[&str] = &["app_version", "python_version", "os_version"];
 
 const JOB_PHASES: &[&str] = &["preparing", "generation", "check", "review", "export"];
 const JOB_COUNTS: &[(&str, i128)] = &[
-    ("round", 12),
-    ("round_limit", 12),
+    // The tool loop allows 80 turns (MAX_TURNS); 12 hid "di 80" and the counter after round 12.
+    ("round", 1000),
+    ("round_limit", 1000),
     ("output_bytes", 64 * 1024 * 1024),
     ("thinking_bytes", 64 * 1024 * 1024),
     ("checks_started", 1000000),
@@ -1294,6 +1295,17 @@ mod tests {
         let safe = clean_job_progress(&unsafe_);
         assert_eq!(compact(&safe), r#"{"phase":"generation","round":2,"round_limit":12,"output_bytes":64,"thinking_bytes":24,"last_fragment_age_ms":null}"#);
         assert_eq!(compact(&clean_job_progress(&Val::Dict(d(&[("phase", str_val("PRIVATE"))])))), "{}");
+    }
+
+    /// test_runtime_diagnostics.StoreTests.test_job_progress_keeps_the_tool_loops_round_and_limit
+    #[test]
+    fn job_progress_keeps_the_tool_loops_round_and_limit() {
+        let progress = |round: i64, limit: i64| {
+            Val::Dict(d(&[("phase", str_val("generation")), ("round", Val::Int(round.into())), ("round_limit", Val::Int(limit.into()))]))
+        };
+        let safe = compact(&clean_job_progress(&progress(13, 80)));
+        assert!(safe.contains(r#""round":13,"round_limit":80"#), "{safe}");
+        assert!(!compact(&clean_job_progress(&progress(1_000_000_000, 80))).contains(r#""round":"#));
     }
 
     #[test]

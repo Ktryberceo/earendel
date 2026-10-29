@@ -623,3 +623,13 @@ fn context_calls_replaced_module_functions_where_python_does() {
     assert_eq!(messages[0]["content"], json!("REPLACED INSTRUCTION"));
     assert_eq!(instruction.seen.lock().unwrap()[0], vec![json!("python")]);
 }
+
+/// The job's own progress snapshot keeps the tool loop's round and limit past 12 (MAX_TURNS 80;
+/// design session 2026-10-29: "di 80" never showed and the counter vanished after round 12).
+#[test]
+fn progress_snapshot_keeps_the_tool_loops_round_and_limit() {
+    let safe = dj::clean_job_progress(&json!({"phase": "generation", "round": 13, "round_limit": 80}));
+    assert_eq!((get(&safe, "round"), get(&safe, "round_limit")), (&json!(13), &json!(80)), "{safe}");
+    let huge = dj::clean_job_progress(&json!({"phase": "generation", "round": 1_000_000_000_i64}));
+    assert!(get(&huge, "round").is_null(), "{huge}");
+}

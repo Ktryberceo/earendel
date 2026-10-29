@@ -853,6 +853,16 @@ fn test_job_progress_is_truthful_and_a_silent_wait_says_so() {
     assert!(status_line(&job_live(with(base_progress(), json!({"output_bytes": 1834})), 65000)).contains("Dati ricevuti 1.834 B"));
 }
 
+/// test_turn_status.StatusLine.test_the_tool_loop_counter_shows_its_real_limit_past_round_12
+#[test]
+fn test_the_tool_loop_counter_shows_its_real_limit_past_round_12() {
+    use super::handle::status_line;
+    let at = |round: i64| status_line(&job_live(with(base_progress(), json!({"round": round, "round_limit": 80})), 65000));
+    assert!(at(13).contains("tentativo 13 di 80"), "{}", at(13));
+    assert!(at(80).contains("tentativo 80 di 80"), "{}", at(80));
+    assert!(!at(81).contains("tentativo"), "{}", at(81));
+}
+
 #[test]
 fn test_check_outcomes_appear_only_when_consistent() {
     let line = super::handle::status_line(&job_live(

@@ -64,7 +64,8 @@ VERSIONS = {'app_version', 'python_version', 'os_version'}
 
 
 JOB_PHASES = {'preparing', 'generation', 'check', 'review', 'export'}
-JOB_COUNTS = {'round': 12, 'round_limit': 12, 'output_bytes': 64 * 1024 * 1024,
+# round/round_limit: the tool loop allows 80 turns (developer_tools.MAX_TURNS); 12 hid them (2026-10-29).
+JOB_COUNTS = {'round': 1000, 'round_limit': 1000, 'output_bytes': 64 * 1024 * 1024,
               'thinking_bytes': 64 * 1024 * 1024, 'checks_started': 1000000,
               'checks_completed': 1000000, 'checks_passed': 1000000, 'checks_failed': 1000000}
 JOB_AGES = {'phase_elapsed_ms', 'last_event_age_ms', 'last_fragment_age_ms'}

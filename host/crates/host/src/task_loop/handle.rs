@@ -135,7 +135,7 @@ pub fn status_line(live: &Value) -> String {
         || matches!(get(live, "phase").as_str(), Some("annullata" | "fallita" | "scaduta" | "risposta"));
     if let (false, true, Some(phase_text)) = (terminal, progress.is_object(), job_phase) {
         let mut parts = vec![phase_text.to_string()];
-        let (round, limit) = (count(get(progress, "round"), 12), count(get(progress, "round_limit"), 12));
+        let (round, limit) = (count(get(progress, "round"), 1000), count(get(progress, "round_limit"), 1000));
         if let (Some(round), Some(limit)) = (round, limit) {
             if round != 0 && limit != 0 && round <= limit {
                 parts.push(format!("tentativo {round} di {limit}"));
