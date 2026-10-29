@@ -64,6 +64,11 @@ pub struct ToolState {
     pub review_concerns: Value,
     /// `_acceptance_blocks`: finishes acceptance by execution refused.
     pub acceptance_blocks: i64,
+    /// The source state of the last observation and what that run left in its working
+    /// directory, when it left something (Rust host only).
+    pub working_directory_writes: Option<(String, Value)>,
+    /// Finishes refused for working_directory_writes.
+    pub working_directory_blocks: i64,
     /// `_review_unavailable`: the source state on which the review model broke down.
     pub review_unavailable: Option<String>,
     /// `_previous_sources`: the source files before the last change, for on=previous.
@@ -887,6 +892,10 @@ impl Job {
                 py::set(&mut feedback, "detail", s(dj::TEST_EVIDENCE_NOTE));
             }
         }
+        if py::truthy(get(result, "working_directory_writes")) {
+            py::set(&mut feedback, "working_directory_writes", get(result, "working_directory_writes").clone());
+            py::set(&mut feedback, "detail", s(dt::WORKING_DIRECTORY_NOTE));
+        }
         let mut cap = self.tcfg().output_excerpt_bytes;
         let profile = py::str_of(py::idx(check, "profile")?);
         if profile.starts_with("rust_") && !py::truthy(get(result, "ok")) {
@@ -1466,10 +1475,16 @@ impl Job {
             ("frames", json!(frames.len())),
             ("reason", get(&result, "reason").clone()),
         ]));
+        let written = get(&result, "working_directory_writes").clone();
+        self.tl(|t| t.working_directory_writes = py::truthy(&written).then(|| (state.clone(), written.clone())));
         if py::truthy(get(&result, "ok")) && !frames.is_empty() {
             self.tl(|t| t.observed_state = Some(state));
         }
         let mut feedback = dict(vec![("ok", json!(py::truthy(get(&result, "ok")))), ("frames_recorded", json!(frames.len()))]);
+        if py::truthy(&written) {
+            py::set(&mut feedback, "working_directory_writes", written.clone());
+            py::set(&mut feedback, "detail", s(dt::WORKING_DIRECTORY_NOTE));
+        }
         for key in ["reason", "exit_code", "timed_out"] {
             let v = get(&result, key);
             if !(v.is_null() || py::eq(v, &json!(false))) {
@@ -1988,6 +2003,26 @@ impl Job {
                 ("stage", s("observe_required")),
                 ("note", s("Before finish, run observe_app on the current code and check what the window shows against the request: every number and element, and the keys it names. If the app reads its input from the desktop, give it an input you know and check the answer.")),
             ])), None));
+        }
+        // Data the observed app saved into its working directory is lost for every later run.
+        let written = self.st().tl.working_directory_writes.clone();
+        if let Some((_, names)) = written.filter(|(state, _)| self.source_state(h).is_ok_and(|now| &now == state)) {
+            let blocks = self.tl(|t| {
+                t.working_directory_blocks += 1;
+                t.working_directory_blocks
+            });
+            if blocks <= dt::WORKING_DIRECTORY_BLOCKS_PER_JOB {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("working_directory")), ("ok", json!(false)), ("working_directory_writes", names.clone())]));
+                return Ok((Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("verified", json!(false)),
+                    ("stage", s("working_directory")),
+                    ("working_directory_writes", names),
+                    ("note", s(dt::WORKING_DIRECTORY_NOTE)),
+                ])), None));
+            }
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("working_directory_overridden")), ("ok", json!(false)), ("working_directory_writes", names)]));
+            self.tl(|t| t.working_directory_writes = None);
         }
         // The person's own file (M1.13): the program ran on it, and runs on it once more here.
         let refusal = match self.real_input_gate(h)? {

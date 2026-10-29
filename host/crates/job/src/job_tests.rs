@@ -27,6 +27,8 @@ struct MemWs {
     /// The copied data's receipt, for the migration tests (None: no data store).
     data: Mutex<Option<Value>>,
     discarded: Mutex<Vec<Value>>,
+    /// What observe_app answers; None: the workspace has no observe_app.
+    observed: Mutex<Option<Value>>,
 }
 
 impl MemWs {
@@ -45,8 +47,8 @@ fn not_here<T>(name: &str) -> JR<T> {
 }
 
 impl Workspace for MemWs {
-    fn has(&self, _name: &str) -> bool {
-        false
+    fn has(&self, name: &str) -> bool {
+        name == "observe_app" && self.observed.lock().unwrap().is_some()
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some("/owned-fixture/project".into()))
@@ -114,7 +116,7 @@ impl Workspace for MemWs {
         Box::pin(async move { not_here("run_shell") })
     }
     fn observe_app<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move { not_here("observe_app") })
+        Box::pin(async move { self.observed.lock().unwrap().clone().map_or_else(|| not_here("observe_app"), Ok) })
     }
     fn remove_output(&self, _path: &str) -> JR<()> {
         Ok(())
@@ -622,4 +624,79 @@ fn context_calls_replaced_module_functions_where_python_does() {
     let messages = job.context(&h).unwrap();
     assert_eq!(messages[0]["content"], json!("REPLACED INSTRUCTION"));
     assert_eq!(instruction.seen.lock().unwrap()[0], vec![json!("python")]);
+}
+
+/// 2026-10-29 S4 (LEARNINGS): the sandbox reports what a Rust test run left in its own working
+/// directory; Arc is told what that means and what to use instead.
+#[test]
+fn a_check_that_left_files_in_its_working_directory_says_why_it_failed() {
+    let ws = MemWs::with(&[]);
+    ws.results.lock().unwrap().insert("rust_test".into(), json!({"ok": false, "exit_code": 0, "stdout": PASSING, "stderr": "",
+        "reason": "working_directory_writes", "working_directory_writes": ["spese.dat"]}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("run_check", json!({"profile": "rust_test", "path": "main.rs"}))]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let feedback = tool_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(feedback["ok"], json!(false), "{feedback}");
+    assert_eq!(feedback["working_directory_writes"], json!(["spese.dat"]));
+    assert_eq!(feedback["detail"], json!(crate::developer_tools::WORKING_DIRECTORY_NOTE));
+}
+
+/// tool_results for replies that may carry text after their JSON (observe_app).
+fn leading_results(messages: &Value) -> Vec<Value> {
+    py::list(messages)
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| serde_json::Deserializer::from_str(m["content"].as_str().unwrap()).into_iter::<Value>().next().unwrap().unwrap())
+        .collect()
+}
+
+/// The universal persistence check: a window app whose observed run saved into its own working
+/// directory keeps data no later run can read (the Finder starts it in "/"). Finish is refused
+/// with what was written, at most WORKING_DIRECTORY_BLOCKS_PER_JOB times, then the job goes on.
+#[test]
+fn a_window_app_that_saves_into_its_working_directory_is_not_finished_unseen() {
+    let ws = MemWs::with(&[]);
+    *ws.observed.lock().unwrap() = Some(json!({"ok": true, "frames": [{"t": 0.2, "width": 400.0, "height": 300.0, "items": []}],
+        "captures": [], "exit_code": 0, "timed_out": false, "stderr": "", "working_directory_writes": ["spese.dat"]}));
+    let cancel = Flag::default();
+    let limit = crate::developer_tools::WORKING_DIRECTORY_BLOCKS_PER_JOB as usize;
+    let mut turns = vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("run_check", json!({"profile": "rust_build", "path": "main.rs"}))]),
+        turn(vec![call("observe_app", json!({"seconds": "3"}))]),
+    ];
+    for _ in 0..=limit {
+        turns.push(turn(vec![call("finish", json!({"summary": "Expenses window app."}))]));
+    }
+    let chat = Script::new(turns);
+    let reviewer = Script::new(vec![verdict(true, "Checked.")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let mut window = contract("rust");
+    window["needs_launch"] = json!(true);
+    let job = tool_job(window);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3 + limit as i64 + 2);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let observed = leading_results(&seen[3]).last().unwrap().clone();
+    assert_eq!(observed["working_directory_writes"], json!(["spese.dat"]), "{observed}");
+    assert_eq!(observed["detail"], json!(crate::developer_tools::WORKING_DIRECTORY_NOTE));
+    for refused in 0..limit {
+        let answer = leading_results(&seen[4 + refused]).last().unwrap().clone();
+        assert_eq!(answer["stage"], json!("working_directory"), "{answer}");
+        assert_eq!(answer["working_directory_writes"], json!(["spese.dat"]));
+    }
+    let phases: Vec<Value> = py::list(&result["history"]).iter().map(|row| row["phase"].clone()).collect();
+    assert!(phases.contains(&json!("working_directory_overridden")), "{phases:?}");
+    assert_ne!(result["stage"], json!("working_directory"), "{result}");
 }
