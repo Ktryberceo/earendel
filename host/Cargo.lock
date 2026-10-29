@@ -290,6 +290,7 @@ version = "0.1.0"
 dependencies = [
  "calamine",
  "flate2",
+ "libc",
  "pdf-extract",
  "quick-xml",
  "serde_json",
@@ -319,6 +320,7 @@ version = "0.1.0"
 dependencies = [
  "earendel-core",
  "earendel-data",
+ "earendel-documents",
  "earendel-sandbox",
  "libc",
  "pycompat",

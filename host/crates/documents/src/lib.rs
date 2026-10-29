@@ -34,10 +34,10 @@ pub struct Limits {
     pub seconds: u64,
 }
 
-/// Extractions running at once. A timed-out parser cannot be stopped, only abandoned on its
-/// thread; with every byte it may inflate bounded ([`Limits::max_unpacked`]) its work is finite,
-/// and this keeps abandoned ones from piling up. Memory is not capped by the OS (a process of
-/// its own with rlimits would be the next step).
+/// Extractions running at once. A helper process is killed at the time limit; a parser on a
+/// thread (no helper) cannot be stopped, only abandoned, and keeps its slot until it ends: with
+/// every byte it may inflate bounded ([`Limits::max_unpacked`]) its work is finite, and this
+/// keeps abandoned ones from piling up.
 const MAX_RUNNING: usize = 2;
 static RUNNING: Mutex<usize> = Mutex::new(0);
 static FREED: Condvar = Condvar::new();
@@ -154,9 +154,129 @@ pub fn extract(kind: Kind, bytes: &[u8]) -> Result<Document, String> {
 }
 
 /// The document's text, page by page. Errors are short reasons (`unreadable`, `too_large`,
-/// `encrypted`, `timed_out`), never a parser's panic: the parsers run on a thread of their own,
-/// under a time limit (a hostile PDF must not hold the job).
+/// `encrypted`, `timed_out`, `busy`), never a parser's panic.
+///
+/// The parsers run in the helper process `earendel-documents` beside the running program (the
+/// app's Resources, next to earendel-host), killed at the time limit with a CPU limit of its
+/// own: a hostile document costs a child, not the host. Without the helper (unit tests, a
+/// development build that did not build it) they run on a thread of this process instead,
+/// bounded the same way except that a timed-out thread can only be abandoned.
 pub fn extract_with(kind: Kind, bytes: &[u8], limits: &Limits) -> Result<Document, String> {
+    match helper() {
+        Some(program) => extract_in_child(&program, kind, bytes, limits),
+        None => extract_in_thread(kind, bytes, limits),
+    }
+}
+
+/// `EARENDEL_DOCUMENTS_BIN`, or `earendel-documents` beside the running program.
+pub fn helper() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("EARENDEL_DOCUMENTS_BIN").filter(|p| !p.is_empty()) {
+        return Some(path.into());
+    }
+    let beside = std::env::current_exe().ok()?.parent()?.join("earendel-documents");
+    beside.is_file().then_some(beside)
+}
+
+/// The kind's name on the helper's command line.
+pub fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Pdf => "pdf",
+        Kind::Word => "docx",
+        Kind::Excel => "xlsx",
+        Kind::PowerPoint => "pptx",
+        Kind::Notebook => "ipynb",
+    }
+}
+
+pub fn kind_named(name: &str) -> Option<Kind> {
+    [Kind::Pdf, Kind::Word, Kind::Excel, Kind::PowerPoint, Kind::Notebook].into_iter().find(|k| kind_name(*k) == name)
+}
+
+/// What the helper prints: `{"units": [[origin or null, text], ...]}` or `{"error": reason}`.
+pub fn helper_main(kind: &str, input: &mut dyn Read, output: &mut dyn std::io::Write) -> std::io::Result<()> {
+    let mut bytes = Vec::new();
+    input.take(MAX_DOCUMENT_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    let result = match kind_named(kind) {
+        None => Err("unknown_kind".to_string()),
+        Some(_) if bytes.len() > MAX_DOCUMENT_BYTES => Err("too_large".to_string()),
+        Some(kind) => std::panic::catch_unwind(|| units(kind, &bytes, &LIMITS)).unwrap_or_else(|_| Err("unreadable".into())),
+    };
+    let reply = match result {
+        Ok(units) => serde_json::json!({"units": units.into_iter().map(|(o, t)| serde_json::json!([o, t])).collect::<Vec<_>>()}),
+        Err(reason) => serde_json::json!({"error": reason}),
+    };
+    output.write_all(reply.to_string().as_bytes())
+}
+
+/// Run the helper on `bytes`: CPU limited to the time limit, killed when it runs past it.
+pub fn extract_in_child(program: &std::path::Path, kind: Kind, bytes: &[u8], limits: &Limits) -> Result<Document, String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    if bytes.len() > MAX_DOCUMENT_BYTES {
+        return Err("too_large".into());
+    }
+    let _running = Running::take(Duration::from_secs(limits.seconds)).ok_or_else(|| "busy".to_string())?;
+    let cpu = limits.seconds.max(1);
+    let mut command = Command::new(program);
+    command.arg(kind_name(kind)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).env_clear();
+    // SAFETY: setrlimit is async-signal-safe and touches only the child's own limits.
+    unsafe {
+        command.pre_exec(move || {
+            let limit = libc::rlimit { rlim_cur: cpu, rlim_max: cpu };
+            if libc::setrlimit(libc::RLIMIT_CPU, &limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().map_err(|_| "unreadable".to_string())?;
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let owned = bytes.to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = std::io::Write::write_all(&mut stdin, &owned);
+    });
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    // Bounded by what pages can hold (a few bytes per character).
+    let cap = (limits.max_pages * limits.page_chars * 4 + 1024 * 1024) as u64;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = (&mut stdout).take(cap + 1).read_to_end(&mut out);
+        out
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(limits.seconds);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let _ = writer.join();
+    let out = reader.join().unwrap_or_default();
+    let Some(status) = status else { return Err("timed_out".into()) };
+    if !status.success() || out.len() as u64 > cap {
+        return Err("unreadable".into());
+    }
+    let reply: serde_json::Value = serde_json::from_slice(&out).map_err(|_| "unreadable".to_string())?;
+    if let Some(reason) = reply.get("error").and_then(|r| r.as_str()) {
+        return Err(reason.to_string());
+    }
+    let units: Units = reply
+        .get("units")
+        .and_then(|u| u.as_array())
+        .ok_or_else(|| "unreadable".to_string())?
+        .iter()
+        .map(|pair| (pair[0].as_str().map(str::to_string), pair[1].as_str().unwrap_or("").to_string()))
+        .collect();
+    Ok(Document { kind, pages: paginate(units, limits) })
+}
+
+/// The parsers on a thread of this process (no helper).
+pub fn extract_in_thread(kind: Kind, bytes: &[u8], limits: &Limits) -> Result<Document, String> {
     if bytes.len() > MAX_DOCUMENT_BYTES {
         return Err("too_large".into());
     }
@@ -271,15 +391,20 @@ fn flate_within(bytes: &[u8], limits: &Limits) -> Result<(), String> {
             Some([b'\n', _]) | Some([b'\r', _]) => at + 1,
             _ => continue,
         };
-        let end = find(bytes, b"endstream", start).unwrap_or(bytes.len());
-        let budget = limits.max_unpacked - total;
-        let mut decoder = flate2::read::ZlibDecoder::new(&bytes[start..end]).take(budget + 1);
-        let inflated = std::io::copy(&mut decoder, &mut std::io::sink()).unwrap_or(0);
-        total += inflated;
-        if total > limits.max_unpacked {
-            return Err("too_large".into());
+        // No cut at "endstream" (those bytes can sit inside the data): the zlib stream ends by
+        // itself. Bytes inflated before a decode error count too.
+        let mut decoder = flate2::bufread::ZlibDecoder::new(&bytes[start..]);
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            match decoder.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => total += n as u64,
+            }
+            if total > limits.max_unpacked {
+                return Err("too_large".into());
+            }
         }
-        at = end;
+        at = start + (decoder.total_in() as usize).max(1);
     }
     Ok(())
 }

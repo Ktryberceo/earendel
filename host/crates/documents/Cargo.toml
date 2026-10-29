@@ -11,6 +11,8 @@ publish.workspace = true
 # scripts/licenses/, the full list in docs/third-party/documents.md.
 [dependencies]
 serde_json.workspace = true
+# The helper process: its CPU limit (setrlimit).
+libc.workspace = true
 pdf-extract = "=0.12.1"
 calamine = { version = "=0.36.1", default-features = false }
 zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
