@@ -659,6 +659,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-29 — Start check.sh in the background with the harness, never with `&` from zsh.** zsh
+  lowers background jobs' priority (BG_NICE, +5); with `nice -n 19` on top the niceness is already
+  at the ceiling, and `tests/test_curriculum_tasks.py`'s `preexec_fn=os.nice(10)` then fails 32
+  tests with "Exception occurred in preexec_fn". The same commit was green when started normally.
+  Evidence: web-search session, check runs on `8b380add` (red with `&`, green without).
+
 - **2026-10-29 — Bridge tests cannot see a method the native host does not dispatch.** rust/progress-inline
   passed check.sh, its differentials (16,840 cases) and the Rust unit tests, yet on the built
   `earendel-host` every delivered project ended `internal_error:AttributeError`: the delivery called

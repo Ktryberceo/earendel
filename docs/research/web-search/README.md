@@ -96,3 +96,5 @@ See [real-use-2026-10-29.md](real-use-2026-10-29.md).
 `scripts/check.sh` under `lockf … nice -n 19`, isolated HOME, on `46fa1b48`: green (python-suites
 1463, python-root 33, node 7 files, rust-sdk, rust-host 658, rust-differentials). No bench run: the
 bench runner is not offered the web tools, so no bench task can change.
+On `8b380add` (the external-engine endpoint): green again (python-suites 1463, rust-host 662, one
+retried alone and passed, rust-differentials).
