@@ -136,6 +136,7 @@ fn preset_serves_every_role_at_its_context_with_mtp_for_heavy() {
     assert!(!m.contains("spec-type"), "Medium has no draft setting in its Modelfile today");
     let v = section("qwen3-vl-8b");
     assert!(v.contains("ctx-size = 262144"), "{v}");
+    assert!(!h.contains("cache-type"), "f16 unless a KV type is set:\n{h}");
     let e = section("qwen3-embedding-4b");
     assert!(e.contains("embeddings = true"));
     assert!(!e.contains("jinja"));
@@ -161,4 +162,16 @@ fn pinned_catalog_has_the_four_roles_and_embedding() {
     assert_eq!(c.find("qwen3.6:35b-coding").unwrap().ctx, 262144);
     // llama.cpp rewrites the tag after a colon in preset names (`:9b` → `:9B`): ids have none.
     assert_eq!(c.find("qwen3.6:35b-coding").unwrap().router_id(), "qwen3.6-35b-coding");
+}
+
+#[test]
+fn preset_sets_the_kv_cache_type_per_model() {
+    let dir = scratch("preset-kv");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", None, json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let mut e = entry("qwen3.5:9b", Role::Light, "qwen3.5", "9b", &light.manifest);
+    e.kv_cache = Some("q8_0".into());
+    let ini = preset_ini(&[store.resolve(&e).unwrap()]);
+    assert!(ini.contains("cache-type-k = q8_0\ncache-type-v = q8_0\n"), "{ini}");
 }

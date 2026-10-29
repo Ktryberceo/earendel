@@ -92,3 +92,22 @@ pub fn kv_bytes_per_token(meta: &Map<String, Value>) -> Option<u64> {
     };
     Some(full * heads * (k + v) * 2)
 }
+
+/// Bytes of one KV value of `cache_type` as a fraction (llama-server's `--cache-type-k/v`).
+fn type_size(cache_type: &str) -> Option<(u64, u64)> {
+    Some(match cache_type {
+        "f32" => (4, 1),
+        "f16" | "bf16" => (2, 1),
+        "q8_0" => (34, 32),
+        "q5_0" | "q5_1" => (if cache_type == "q5_0" { 22 } else { 24 }, 32),
+        "q4_0" | "iq4_nl" => (18, 32),
+        "q4_1" => (20, 32),
+        _ => return None,
+    })
+}
+
+/// The KV cache at `ctx` tokens with keys and values of `cache_type`.
+pub fn kv_bytes(meta: &Map<String, Value>, ctx: u32, cache_type: &str) -> Option<u64> {
+    let (num, den) = type_size(cache_type)?;
+    Some(kv_bytes_per_token(meta)? / 2 * ctx as u64 * num / den)
+}

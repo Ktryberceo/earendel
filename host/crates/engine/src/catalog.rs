@@ -52,6 +52,8 @@ pub struct Entry {
     pub mtp: bool,
     pub needs_projector: bool,
     pub embedding: bool,
+    /// `--cache-type-k/v` (`q8_0`, …); `None` is llama-server's f16.
+    pub kv_cache: Option<String>,
 }
 
 impl Entry {
@@ -66,6 +68,7 @@ impl Entry {
             mtp: role == Role::Heavy,
             needs_projector: role == Role::Vision,
             embedding: role == Role::Embedding,
+            kv_cache: None,
         }
     }
 

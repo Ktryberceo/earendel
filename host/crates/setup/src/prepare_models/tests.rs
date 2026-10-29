@@ -30,6 +30,7 @@ struct Fake {
     touch_errors: RefCell<VecDeque<Option<PyExc>>>,
     loaded: Option<Vec<Val>>,
     dual: Option<bool>,
+    embedded: bool,
     reports: RefCell<Vec<Report>>,
     states: RefCell<Vec<(String, String)>>,
     metadata: Option<Val>,
@@ -133,6 +134,10 @@ impl Prepare for Fake {
 
     fn dual_residency(&self) -> PyResult<bool> {
         Ok(self.dual.unwrap_or(false))
+    }
+
+    fn embedded_engine(&self) -> PyResult<bool> {
+        Ok(self.embedded)
     }
 
     fn ownership(&self) -> PyResult<Box<dyn std::any::Any>> {
@@ -603,4 +608,45 @@ fn test_process_interruption_releases_lock_and_retry_reuses_partial() {
     let again = run().output().unwrap();
     assert_eq!(again.status.code(), Some(0));
     assert_eq!(state.lock().unwrap().1, 2);
+}
+
+/// The embedded engine downloads nothing: it uses the GGUF files already on disk, warms Heavy and
+/// then Light (Light last, the routing model), and says which pinned model is not on disk.
+fn run_embedded(on_disk: &[&str], loaded: &[&str]) -> (Fake, PyResult<()>) {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|m| panic!("the embedded engine must not pull {m}")));
+    fake.installed_fixed = Some(on_disk.iter().map(|m| (Val::Str(m.to_string()), Val::Str("gguf".into()))).collect());
+    fake.loaded = Some(loaded.iter().map(|m| Val::Str(m.to_string())).collect());
+    let result = fake.prepare();
+    (fake, result)
+}
+
+#[test]
+fn test_embedded_engine_warms_heavy_and_light_from_disk_without_downloads() {
+    let (fake, result) = run_embedded(&[LIGHT, MEDIUM, HEAVY, "qwen3-embedding:4b"], &[HEAVY, LIGHT]);
+    result.unwrap();
+    assert!(fake.pull_calls.borrow().is_empty());
+    assert_eq!(*fake.warm_calls.borrow(), vec![HEAVY, LIGHT]);
+    assert_eq!(*fake.touch_calls.borrow(), vec![HEAVY, LIGHT]);
+    let reports = fake.reports.borrow();
+    assert!(reports.iter().any(|r| r.1.contains("Immagini") && r.1.contains("non è sul disco")), "{reports:?}");
+    assert_eq!(reports.last().unwrap().0, "ready");
+    assert_eq!(reports.last().unwrap().1, "Arc Heavy e Arc Light pronti.");
+}
+
+#[test]
+fn test_embedded_engine_without_heavy_on_disk_warms_light() {
+    let (fake, result) = run_embedded(&[LIGHT, MEDIUM], &[LIGHT]);
+    result.unwrap();
+    assert_eq!(*fake.warm_calls.borrow(), vec![LIGHT]);
+    assert_eq!(fake.reports.borrow().last().unwrap().0, "ready");
+}
+
+#[test]
+fn test_embedded_engine_without_light_on_disk_is_a_failure() {
+    let (fake, result) = run_embedded(&[HEAVY], &[]);
+    let error = result.unwrap_err();
+    assert!(error.message.contains("Arc Light") && error.message.contains("non è sul disco"), "{}", error.message);
+    assert!(fake.warm_calls.borrow().is_empty());
 }

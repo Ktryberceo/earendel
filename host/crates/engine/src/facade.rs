@@ -30,8 +30,10 @@ pub struct FacadeConfig {
     pub store: Store,
     pub router_port: u16,
     pub listen_port: u16,
-    pub keep_alive_default: Duration,
+    /// For requests that set no `keep_alive`; `None` keeps the model loaded until evicted.
+    pub keep_alive_default: Option<Duration>,
     pub reaper_interval: Duration,
+    /// Where `/api/pull` downloads from; empty turns downloads off.
     pub registry: String,
     /// How long a preload waits for the router to report the model loaded.
     pub load_timeout: Duration,
@@ -48,7 +50,7 @@ impl FacadeConfig {
             store,
             router_port,
             listen_port: crate::OLLAMA_PORT,
-            keep_alive_default: Duration::from_secs(300),
+            keep_alive_default: Some(Duration::from_secs(300)),
             reaper_interval: Duration::from_secs(5),
             registry: crate::REGISTRY.into(),
             load_timeout: Duration::from_secs(900),
@@ -261,7 +263,8 @@ impl Drop for InFlight<'_> {
                 }
                 None => {
                     if !k.forever {
-                        k.deadline = Instant::now().checked_add(default);
+                        k.deadline = default.and_then(|d| Instant::now().checked_add(d));
+                        k.forever = k.deadline.is_none();
                     }
                 }
             }

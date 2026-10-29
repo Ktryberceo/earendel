@@ -80,6 +80,47 @@ there is no process per role.
 - `/api/version` answers `0.40.13` (the API level emulated) plus `"engine": "llama.cpp b11960"`;
   `mac-setup.sh` uses that field to tell the engine from Ollama.
 
+## Heavy and Light together
+
+In 0.3.1 rc1 every chat message runs Light (routing) and then Heavy. Ollama 0.40.13 cannot keep
+both at 262144: its scheduler predicts Light 30.5 GiB + Heavy 37.2 GiB = 67.7 GiB, whatever the
+KV type, against about 34.6 GB really used (session C, `ctx-256k-step3.md`). It evicts one for
+the other, and the first word arrives after 25–62 s. The host's own diagnostics on the founder's
+Mac show 0 of 19 requests in the last six hours with the first word under 10 s, and routing alone
+took 7–26 s.
+
+The router decides differently. Each model runs in its own `llama-server` child process.
+`--models-max` caps how many are loaded, and `--models-memory-margin` enables memory accounting
+(`server-models-sched.cpp`). The router measures each model at its real arguments (context, KV
+type, MTP) in a measure child, then evicts least-recently-used models only while the new one does
+not fit in Metal's working set minus the margin. On the M2 Max that working set is 53084 MiB, so
+49.8 GiB after the 2 GiB margin.
+
+Footprint before compute buffers (`earendel-engine models`; weights plus KV at each model's context):
+
+| Model | Weights | KV f16 | KV q8_0 |
+|---|---|---|---|
+| Heavy qwen3.6:35b-coding, 262144 | 21.1 GiB | 5.0 GiB | 2.7 GiB |
+| Light qwen3.5:9b, 262144 | 6.1 GiB | 8.0 GiB | 4.2 GiB |
+| Embedding qwen3-embedding:4b, 40960 | 2.3 GiB | 5.6 GiB | 3.0 GiB |
+
+Heavy and Light together need 40.2 GiB in f16 and 34.1 GiB in q8_0. Both fit in 49.8 GiB.
+Adding the embedding model (used only by Open WebUI's document search) fits only with q8_0, at
+42.1 GiB. `model-engine.json` sets the KV type: `"kv_cache": "q8_0"` for every chat model, or
+`{"*": "q8_0", "qwen3.6:35b-coding": "f16"}` per model.
+
+Defaults with no `model-engine.json` (2026-10-29, founder decision: the engine goes into the
+build now): KV `q8_0` for the chat models, `--models-max 3`, keep_alive forever (the router still
+evicts by count and measured memory), and **no downloads**. `/api/pull` succeeds only for a model
+already on disk; `"allow_pull": true` turns downloads on. With the embedded engine,
+`prepare_models startup` uses only what is on disk, warms Heavy and then Light, and reports a
+missing Vision instead of downloading it. Light missing is a failure.
+
+`scripts/engine-residency-probe.py engine` loads both, records each child's footprint, the
+router's measured memory and swap, then times 5 Light+Heavy turns and flags any reload.
+`… app --since <epoch>` reads the `route` and `first_content` events of messages typed in the
+real app. The goal is the first word in under 10 s on 5 new messages.
+
 ## Not done here
 
 - No GPU run, no real-app run (chat, project request, image with Ollama quit).

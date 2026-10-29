@@ -249,6 +249,64 @@ pub trait Prepare {
         self.resident().dual_residency()
     }
 
+    /// The models are served by Earendel's embedded engine (llama.cpp), not Ollama: its
+    /// `/api/version` names the engine. Unreachable or unreadable is "not embedded": the Ollama
+    /// path then reports why, as before.
+    fn embedded_engine(&self) -> PyResult<bool> {
+        let data = http::urlopen(&Request::get(format!("{}/api/version", self.config().ollama_url), 10.0))
+            .and_then(|mut r| r.read_all())
+            .and_then(|b| pyjson::loads_bytes(&b));
+        match data {
+            Ok(d) => Ok(matches!(&d, Val::Dict(_)) && d.get("engine").is_some_and(|e| e.truthy())),
+            Err(error) if error.is("Exception") => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Startup with the embedded engine: only the GGUF files already on disk, no download.
+    /// Heavy and then Light are loaded (Light last: every chat message is routed by it), at
+    /// 262144 tokens and kept together by the engine (docs/research/embedded-engine.md).
+    fn prepare_embedded(&self) -> PyResult<()> {
+        let models = self.installed()?;
+        let present = |m: &str| current(m, &models);
+        for model in REQUIRED.iter().copied().chain([HEAVY]) {
+            let name = label(model).unwrap_or(model);
+            if present(model) {
+                self.report("downloaded", &format!("Già sul disco: {name}."), "", Val::Null);
+            } else if model == LIGHT {
+                return Err(runtime(format!("{name} non è sul disco e il motore integrato non scarica modelli. Scaricalo con Ollama una volta, poi premi Riprova.")));
+            } else {
+                self.report("checking", &format!("{name} non è sul disco: non lo scarico."), "Il motore integrato usa solo i modelli già scaricati.", Val::Null);
+            }
+        }
+        let order: Vec<&str> = [HEAVY, LIGHT].into_iter().filter(|m| present(m)).collect();
+        let mut heavy_error = false;
+        for model in &order {
+            let name = label(model).unwrap_or(model);
+            self.report("loading", &format!("Carico {name} in memoria…"), "Lo carico e controllo che risponda a una domanda breve.", Val::Null);
+            let outcome = self.warm(model).and_then(|()| self.touch(model).map(|_| ()));
+            match outcome {
+                Ok(()) => {}
+                Err(error) if error.is("Exception") && *model == HEAVY => heavy_error = true,
+                Err(error) if error.is("Exception") => {
+                    return Err(runtime(format!("{name} non si è caricato: {}. Premi Riprova.", ollama_reason(&error))));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let loaded = self.loaded_names()?;
+        let has = |m: &str| loaded.iter().any(|u| py_eq(u, &Val::Str(m.into())));
+        if !has(LIGHT) {
+            return Err(runtime("Arc Light si è caricato ma il motore non lo tiene in memoria. Premi Riprova."));
+        }
+        if present(HEAVY) && !heavy_error && has(HEAVY) {
+            self.report("ready", "Arc Heavy e Arc Light pronti.", "Entrambi sono caricati in memoria con contesto da 262144 token.", Val::int(100));
+        } else {
+            self.report("ready", "Arc Light pronto.", if present(HEAVY) { "Arc Heavy non è pronto in questo avvio." } else { "Arc Heavy non è sul disco." }, Val::int(100));
+        }
+        Ok(())
+    }
+
     /// `heavy_model.ownership()`: the guard holds the lock until dropped.
     fn ownership(&self) -> PyResult<Box<dyn std::any::Any>> {
         let held: Ownership = self.heavy().ownership()?;
@@ -395,6 +453,9 @@ pub trait Prepare {
     }
 
     fn prepare(&self) -> PyResult<()> {
+        if self.embedded_engine()? {
+            return self.prepare_embedded();
+        }
         for model in REQUIRED {
             self.pull(model)?;
         }

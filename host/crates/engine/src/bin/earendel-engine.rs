@@ -44,6 +44,7 @@ fn catalog(s: &Settings) -> Catalog {
         if let Some(ctx) = s.ctx.get(&e.name) {
             e.ctx = *ctx;
         }
+        e.kv_cache = s.kv_cache_for(&e.name, e.embedding);
     }
     c
 }
@@ -147,15 +148,17 @@ fn serve() -> i32 {
         log(&format!("cannot write {}: {e}", preset.display()));
         return 1;
     }
-    let models_max = s.models_max.or_else(|| std::env::var("EARENDEL_MODEL_SLOTS").ok().and_then(|v| v.parse().ok())).unwrap_or(2);
+    let models_max = s.models_max();
     let margin = s.memory_margin_mib.unwrap_or(2048);
-    let keep = s.keep_alive.as_deref().map(Value::from).or_else(|| std::env::var("OLLAMA_KEEP_ALIVE").ok().map(Value::from));
-    let keep_default = keep.as_ref().and_then(earendel_engine::facade::keep_alive).and_then(|k| k).unwrap_or(Duration::from_secs(300));
+    let keep_default = s.keep_alive_default();
 
     // The API first: if the port is taken (Ollama is open), stop before starting llama-server.
     let mut cfg = FacadeConfig::new(c.clone(), store.clone(), router_port);
     cfg.listen_port = env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT);
     cfg.keep_alive_default = keep_default;
+    if !s.allow_pull {
+        cfg.registry = String::new();
+    }
     let status_slot: Arc<Mutex<Option<Arc<Supervisor>>>> = Arc::new(Mutex::new(None));
     let slot = status_slot.clone();
     cfg.status = Some(Arc::new(move || match slot.lock().unwrap().as_ref() {
@@ -235,7 +238,13 @@ fn main() {
                 .entries
                 .iter()
                 .map(|e| match store.resolve(e) {
-                    Ok(r) => json!({"name": e.name, "role": e.role.as_str(), "ctx": e.ctx, "origin": r.origin.as_str(), "model": r.model, "projector": r.projector, "bytes": r.size}),
+                    Ok(r) => {
+                        // Weights plus the KV cache at this context and type: the footprint before
+                        // compute buffers, which the router measures when it loads the model.
+                        let kv_type = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
+                        let kv = earendel_engine::gguf::metadata(&r.model).ok().and_then(|m| earendel_engine::gguf::kv_bytes(&m, e.ctx, &kv_type));
+                        json!({"name": e.name, "role": e.role.as_str(), "ctx": e.ctx, "origin": r.origin.as_str(), "model": r.model, "projector": r.projector, "bytes": r.size, "kv_type": kv_type, "kv_bytes": kv})
+                    }
                     Err(why) => json!({"name": e.name, "role": e.role.as_str(), "missing": why}),
                 })
                 .collect();
