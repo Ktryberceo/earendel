@@ -319,6 +319,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "pycompat",
+ "rusqlite",
  "rustls",
  "rustls-pki-types",
  "serde_json",

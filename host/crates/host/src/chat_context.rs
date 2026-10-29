@@ -175,9 +175,60 @@ pub fn apply_chat_context(profile: &Profile, models: &[&str], summary_prompt: &s
     Ok(())
 }
 
+/// The chat without Docker (`EARENDEL_CHAT_DB`, Open WebUI's SQLite file): the same rows, no
+/// `docker`. A missing file is `SystemExit`, never created.
+pub fn apply_chat_context_sqlite(profile: &Profile, models: &[&str], summary_prompt: &str, database: &std::path::Path) -> PyResult<()> {
+    let fail = |text: String| {
+        let mut e = PyExc::new("SystemExit", text.clone());
+        e.args = vec![json!(text)];
+        e
+    };
+    if !database.is_file() {
+        return Err(fail(format!("missing {}", database.display())));
+    }
+    let values: Vec<(&str, Value)> = vec![
+        ("chat.context_compaction.enable", json!(false)),
+        ("chat.context_compaction.token_threshold", json!(profile.compact_at as i64)),
+        ("chat.context_compaction.token_cap", json!(profile.compact_cap as i64)),
+        ("chat.context_compaction.retention_percentage", json!(40)),
+        ("chat.context_compaction.prompt_template", json!(summary_prompt)),
+        ("chat.context_compaction.model", json!("")),
+        ("models.default_params", json!({"num_ctx": profile.chat_num_ctx as i64, "compact_token_threshold": profile.compact_at as i64})),
+    ];
+    let outcome = (|| -> rusqlite::Result<()> {
+        let mut db = rusqlite::Connection::open(database)?;
+        db.busy_timeout(std::time::Duration::from_secs(30))?;
+        let tx = db.transaction()?;
+        for (key, value) in values {
+            tx.execute(
+                "INSERT INTO config (key, value, updated_at) VALUES (?1, ?2, strftime('%s', 'now')) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                rusqlite::params![key, pycompat::json::dumps_utf8(&value)],
+            )?;
+        }
+        for model_id in models {
+            let params = json!({"num_ctx": profile.num_ctx_for(model_id) as i64, "compact_token_threshold": profile.compact_at as i64});
+            tx.execute(
+                "UPDATE model SET params = json_patch(CASE WHEN json_valid(params) THEN params ELSE '{}' END, ?1) WHERE id = ?2",
+                rusqlite::params![params.to_string(), model_id],
+            )?;
+        }
+        tx.commit()
+    })();
+    outcome.map_err(|e| fail(e.to_string()))
+}
+
+/// `EARENDEL_CHAT_DB` when set: the chat runs without Docker and keeps its settings there.
+pub fn chat_db() -> Option<std::path::PathBuf> {
+    std::env::var_os("EARENDEL_CHAT_DB").filter(|v| !v.is_empty()).map(std::path::PathBuf::from)
+}
+
 /// `python3 chat_context.py`: apply, then print `ok`.
 pub fn main() -> PyResult<()> {
-    apply_chat_context(&Profile::from_env()?, &CHAT_MODELS, SUMMARY_PROMPT, &NativeDocker)?;
+    match chat_db() {
+        Some(database) => apply_chat_context_sqlite(&Profile::from_env()?, &CHAT_MODELS, SUMMARY_PROMPT, &database)?,
+        None => apply_chat_context(&Profile::from_env()?, &CHAT_MODELS, SUMMARY_PROMPT, &NativeDocker)?,
+    }
     println!("ok");
     Ok(())
 }
