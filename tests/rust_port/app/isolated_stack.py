@@ -4,12 +4,15 @@ the founder's data (0.3.1, 2026-10-29).
     <app python3> -B tests/rust_port/app/isolated_stack.py up   <dist>/Earendel.app <scratch> [--name N]
     <app python3> -B tests/rust_port/app/isolated_stack.py host <dist>/Earendel.app <scratch>   (restart the host)
     <app python3> -B tests/rust_port/app/isolated_stack.py down <scratch>
+    <app python3> -B tests/rust_port/app/isolated_stack.py snapshot <file>   (the founder's folder, metadata only)
 
 `up` starts, under names nobody else uses (default `earendel-iso-<scratch digest>`):
   - one Open WebUI container, the image the app pins, with its own named volume, SQLite inside the
     volume (no Postgres, Qdrant or SearXNG), on a free 127.0.0.1 port, talking to the real Ollama;
-  - the bundle's `earendel-host` on a free port with HOME=<scratch>/home and EARENDEL_TEST_ISOLATION=1
-    (its writers refuse the real Application Support);
+  - the bundle's `earendel-host` on a free port with HOME=<scratch>/home, so Application Support,
+    projects, chat sandboxes and diagnostics are under the scratch folder. EARENDEL_TEST_ISOLATION is
+    not set: it also refuses the live Ollama, and these runs are on the real models. Compare the
+    founder's folder before and after (`snapshot`) to prove nothing of his changed;
   - pin-chat-models.py through that host, as mac-setup.sh does (tools, filters, model entries).
 The admin is a test account made for this stack only (random password in <scratch>/stack.json, 0600).
 Never 47321/47322, never the containers or volumes of docker-compose.yml.
@@ -96,8 +99,8 @@ def start_host(app, scratch, state):
         'EARENDEL_SCRIPTS_DIR': str(resources),
         'EARENDEL_PYTHON': str(python),
         'EARENDEL_PYTHON_VERSION': '3.12.14',
-        'EARENDEL_TEST_ISOLATION': '1',
     }
+    assert Path(env['HOME']).resolve() != Path(os.path.expanduser('~')).resolve()
     # Tools the sandboxed builds look up through HOME (as check.sh links them).
     for tool in ('.cargo', '.rustup'):
         real = Path(os.path.expanduser('~')) / tool
@@ -179,6 +182,19 @@ def restart(app, scratch):
     print(json.dumps({'host_port': state['host_port'], 'host_pid': state['host_pid']}))
 
 
+def snapshot():
+    """Names, sizes and modification times under the founder's Earendel folder (never contents)."""
+    real = Path(os.path.expanduser('~')) / 'Library/Application Support/Earendel'
+    rows = {}
+    for path in real.rglob('*'):
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        rows[str(path.relative_to(real))] = [info.st_size, int(info.st_mtime)]
+    return rows
+
+
 def down(scratch):
     state = json.loads(state_path(scratch).read_text())
     name = state['container']
@@ -197,6 +213,8 @@ if __name__ == '__main__':
         up(sys.argv[2], sys.argv[3], named)
     elif command == 'host' and len(sys.argv) == 4:
         restart(sys.argv[2], sys.argv[3])
+    elif command == 'snapshot' and len(sys.argv) == 3:
+        Path(sys.argv[2]).write_text(json.dumps(snapshot()))
     elif command == 'down' and len(sys.argv) == 3:
         down(sys.argv[2])
     else:

@@ -12,7 +12,8 @@ cambiato, risultato misurato, prossimo passo.
   sorgenti; nome `progetto-…` riconosciuto; Progetti locali elenca i progetti di Arc; un comando in
   chat riceve il programma consegnato in `progetto/`.
 - Test nuovi che falliscono senza la correzione: intent, runtime, sessioni, comandi; check.sh verde.
-- Prossimo: prova nell'app vera con cinque correzioni nuove (serve uno slot GPU e l'app libera).
+- Prova isolata sui modelli veri (Open WebUI e HOME di prova, `isolated_stack.py`): 5 correzioni nuove, una dopo il riavvio dell'host e una da chat nuova col nome incollato, tutte sullo stesso progetto e senza perdere niente; il comando esegue `progetto/main.py` (6, l'allegato dà 7). Dati di Giuseppe invariati.
+- Prossimo: la parte nella finestra Swift (chat, Progetti locali, «Copia nome»), che richiede l'app sulla 47321.
 
 ## 2026-10-29 — Passaggio al motore Rust, release 0.3.0 (Claude, sessione laterale R1)
 
