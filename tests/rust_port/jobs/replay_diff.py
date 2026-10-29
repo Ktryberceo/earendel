@@ -14,6 +14,7 @@ records are compared byte for byte (json.dumps, key order kept), apart from timi
 """
 import argparse
 import asyncio
+from collections import Counter
 import inspect
 import json
 import os
@@ -283,7 +284,55 @@ def generate(seed):
             script['turns'] = script['turns'] + [turn(call('finish', summary='Done.'))] * breakdown.choice([1, 3])
             script['max_turns'] = max(script['max_turns'], len(script['turns']))
     environment_gaps(seed, script, runtime, main)
+    delegations(seed, script, main)
     return script
+
+
+# Subagents (developer_subagent, ported 2026-10-29): their own random stream, so every script above stays
+# as it was. The job offers delegate; a turn delegates and the following scripted turns are the subagent's:
+# reads, checks, an experiment's edits (restored afterwards), a tool outside its kind, too many calls, a
+# report as JSON, text or prose, an empty turn, a model error, a forced report that never comes, refusals
+# (unknown kind, empty or long task, the delegation limit).
+def delegations(seed, script, main):
+    rng = random.Random(seed * 15485863 + 11)
+    if rng.random() >= 0.3:
+        return
+    script['delegate'] = True
+
+    def subagent_turn():
+        return rng.choice([
+            lambda: turn(call('read_file', path=rng.choice([main, 'nope.py']))),
+            lambda: turn(call('list_files')),
+            lambda: turn(call('run_check', profile=rng.choice(['python_check', 'python_test']), path=main)),
+            lambda: turn(call('run_command', command=rng.choice([f'python3 {main}', 'ls']))),
+            lambda: turn(call('write_file', path=rng.choice([main, 'probe.py']), content='print("no")\n')),
+            lambda: turn(call('apply_edit', path=main, old='print', new='# changed')),
+            lambda: turn(*[call('read_file', path=main)] * 5),
+            lambda: turn(call('finish', summary='Done.')),
+            lambda: turn(content=rng.choice(['', 'Looking.']), thinking=rng.choice(['', 'Think.'])),
+            lambda: {'raise': rng.choice(['ValueError:local_model_failed', 'TimeoutError:'])},
+        ])()
+
+    def ending():
+        return rng.choice([
+            lambda: turn(call('report', result=rng.choice(['main.py prints 6.', 'x' * 2500, '']))),
+            lambda: turn(call('report', result={'answer': 'ok'})),
+            lambda: turn(content=rng.choice(['It prints 6.', '{"result": "6"}'])),
+            lambda: turn(),
+            lambda: turn(call('report', result='late'), call('read_file', path=main)),
+        ])()
+
+    turns = list(script['turns'])
+    for _ in range(rng.choice([1, 1, 2, 3, 7])):
+        delegate = call('delegate', kind=rng.choice(['explore', 'diagnose', 'experiment', 'experiment', 'nope']),
+                        task=rng.choice(['Does main.py run on the sample?', '', 'x' * 2001,
+                                         'Try x = 2 and tell me if the check passes.']))
+        block = [turn(*[delegate] * rng.choice([1, 1, 1, 2]))]
+        block += [subagent_turn() for _ in range(rng.choice([0, 1, 2, 4, 11]))] + [ending()]
+        at = rng.randint(0, len(turns))
+        turns[at:at] = block
+    script['turns'] = turns
+    script['max_turns'] = max(script['max_turns'], len(script['turns']))
 
 
 # Session A's environment gaps (main a3a9201b..613fd807, 61ce2e30, 0de9b5c7, fa8607c4): their own random
@@ -498,6 +547,9 @@ async def run_one(seed, script, root, side, replay=None):
         developer_tools.chat_turn = brief_chat
     if not script['shell']:
         cls = type('NoShell', (cls,), {'shell': False})
+    if script.get('delegate'):
+        cls = type('Delegating', (cls,), {'delegate': True})
+        record['delegate'] = True
     if script['v2']:
         cls = with_review_v2(cls, model=None, thinking=False)
     if 'acceptance' in script:
@@ -690,6 +742,10 @@ def main():
     rows = [h for r in py_rows for h in r.get('history') or [] if isinstance(h, dict)]
     print(f"acceptance: {sum(1 for h in rows if h.get('spec_examples'))} spec rows with examples, "
           f"{sum(1 for h in rows if h.get('oracle_reason'))} rows with an oracle_reason")
+    delegated = [h for h in rows if h.get('phase') == 'delegate']
+    print(f"delegate: {sum(1 for r in py_rows if r.get('delegate'))} scripts offer it, {len(delegated)} subagent runs "
+          f"({sum(1 for h in delegated if h.get('ok'))} ok, {sum(1 for h in delegated if h.get('restored'))} restored), "
+          f"reasons {json.dumps(dict(sorted(Counter(str(h.get('reason')) for h in delegated).items())))}")
     print(f'{len(py_rows)} scripts ({chats} chat requests, {calls} workspace calls) under Python '
           f'{sys.version.split()[0]}: {differences} with differences')
     return 1 if differences or len(py_rows) != len(rs_rows) else 0
