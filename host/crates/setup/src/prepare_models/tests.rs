@@ -650,3 +650,19 @@ fn test_embedded_engine_without_light_on_disk_is_a_failure() {
     assert!(error.message.contains("Arc Light") && error.message.contains("non è sul disco"), "{}", error.message);
     assert!(fake.warm_calls.borrow().is_empty());
 }
+
+#[test]
+fn test_embedded_engine_heavy_install_never_downloads() {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|m| panic!("the embedded engine must not pull {m}")));
+    fake.installed_fixed = Some(models(&[(HEAVY, "gguf")]));
+    assert_eq!(fake.main(&["heavy".into()]), 0);
+    assert_eq!(fake.reports.borrow().last().unwrap().0, "installed");
+    assert_eq!(*fake.metadata_calls.borrow(), 0, "no registry manifest");
+    fake.installed_fixed = Some(vec![]);
+    assert_eq!(fake.main(&["heavy".into()]), 1);
+    let last = fake.reports.borrow().last().unwrap().clone();
+    assert_eq!(last.0, "error");
+    assert!(last.2.contains("non è sul disco"), "{last:?}");
+}

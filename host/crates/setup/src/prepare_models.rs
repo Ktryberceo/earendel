@@ -589,7 +589,13 @@ pub trait Prepare {
 
     fn main(&self, args: &[String]) -> i32 {
         let outcome = (|| -> PyResult<()> {
-            if args == ["heavy"] {
+            if args == ["heavy"] && self.embedded_engine()? {
+                // No downloads: Heavy is either on disk already or not available.
+                if !current(HEAVY, &self.installed()?) {
+                    return Err(runtime("Arc Heavy non è sul disco e il motore integrato non scarica modelli. Scaricalo con Ollama una volta, poi riapri Earendel."));
+                }
+                self.report("installed", "Arc Heavy è già sul disco.", "Aggiorno il menu dei modelli. Non lo carico in memoria.", Val::Null);
+            } else if args == ["heavy"] {
                 self.pull(HEAVY)?;
                 self.report("installed", "Arc Heavy scaricato.", "Aggiorno il menu dei modelli. Non lo carico in memoria.", Val::Null);
             } else if args == ["startup"] {
