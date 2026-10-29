@@ -351,3 +351,48 @@ fn d10_inputs_and_reset_never_follow_a_swapped_parent() {
     std::fs::remove_dir_all(&base).unwrap();
     assert!(kept, "reset removed a folder outside the chat folder after {rounds} rounds");
 }
+
+/// S4 row 20 (2026-10-29): after a delivered correction, "lo script che mi hai sistemato prima,
+/// che numero stampa?" ran the original attachment in/media.py (6.666…) instead of the fix (8.0).
+#[test]
+fn chat_commands_a_delivered_program_is_copied_next_to_the_attachments_and_named() {
+    let base = scratch("delivered");
+    let project = base.join("progetto-0123456789ab");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::create_dir_all(project.join("build")).unwrap();
+    std::fs::create_dir_all(project.join(".earendel")).unwrap();
+    std::fs::write(project.join("media.py"), "print(8.0)\n").unwrap();
+    std::fs::write(project.join("src/lib.rs"), "// lib\n").unwrap();
+    std::fs::write(project.join("build/app"), "binary").unwrap();
+    std::fs::write(project.join(".earendel/ARC.md"), "memory").unwrap();
+    std::fs::write(base.join("secret.txt"), "private").unwrap();
+    symlink(base.join("secret.txt"), project.join("link.py")).unwrap();
+    std::fs::hard_link(base.join("secret.txt"), project.join("hard.py")).unwrap();
+    let files = delivered_sources(&project);
+    assert_eq!(files, vec!["hard.py", "media.py", "src/lib.rs"], "symlinks, dot entries and build/ are not sources");
+    let sandbox = ChatSandbox::open(base.join("chat").to_str().unwrap(), open_rooted).unwrap();
+    let listed: Vec<String> = ["hard.py", "link.py", "media.py", "src/lib.rs", "../secret.txt"].iter().map(|f| f.to_string()).collect();
+    let copied = sandbox.add_delivered(&project, &listed).unwrap();
+    assert_eq!(copied, vec!["progetto/media.py", "progetto/src/lib.rs"], "a link is never followed");
+    let delivered = sandbox.inputs.parent().unwrap().join("progetto");
+    assert_eq!(std::fs::read(delivered.join("media.py")).unwrap(), b"print(8.0)\n");
+    assert!(!delivered.join("link.py").exists() && !delivered.join("hard.py").exists());
+    // Each run starts from a fresh copy.
+    sandbox.reset().unwrap();
+    assert!(std::fs::read_dir(&delivered).unwrap().next().is_none());
+    // The agent is told which file is the delivered version.
+    let body = json!({"files": [{"type": "file", "id": "a", "name": "media.py"}],
+                      "earendel_delivered": {"root": project.to_string_lossy(), "files": files}});
+    let note = delivered_note(&body).unwrap();
+    assert!(note.contains("progetto/media.py") && note.contains("in/") && !note.contains("run_command"), "{note}");
+    assert_eq!(delivered_note(&json!({"files": []})).unwrap(), "");
+    // Only a folder of the sandbox owner's own account counts.
+    let projects = base.join("Projects");
+    assert!(delivered_project(&body, base.join("ChatSandboxes/0123").to_str().unwrap(), &projects).is_none());
+    let mut owned = body.clone();
+    owned["earendel_delivered"]["root"] = json!(projects.join("0123/progetto-0123456789ab").to_string_lossy());
+    let (root, named) = delivered_project(&owned, base.join("ChatSandboxes/0123").to_str().unwrap(), &projects).unwrap();
+    assert_eq!((root, named.len()), (projects.join("0123/progetto-0123456789ab"), 3));
+    assert!(delivered_project(&owned, base.join("ChatSandboxes/4567").to_str().unwrap(), &projects).is_none(), "another account");
+    std::fs::remove_dir_all(&base).unwrap();
+}

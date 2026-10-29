@@ -131,6 +131,38 @@ fn mkdir_parents(path: &Path, mode: u32) -> Result<(), ChatError> {
     }
 }
 
+/// The folder of build/ holding a copy of the program delivered in the chat.
+pub const DELIVERED_DIR: &str = "progetto";
+const DELIVERED_MAX_FILES: usize = 40;
+const DELIVERED_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The source files of a delivered project, relative and sorted: regular files only, never
+/// through a link, without dot entries and host folders (`build`, `target`, `node_modules`).
+pub fn delivered_sources(root: &Path) -> Vec<String> {
+    fn walk(root: &Path, relative: &Path, depth: usize, found: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(root.join(relative)) else { return };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let text = name.to_string_lossy();
+            if text.starts_with('.') || ["build", "target", "node_modules"].contains(&text.as_ref()) || found.len() >= DELIVERED_MAX_FILES {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            let path = relative.join(&name);
+            if kind.is_file() {
+                found.push(path.to_string_lossy().into_owned());
+            } else if kind.is_dir() && depth < 4 {
+                walk(root, &path, depth + 1, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, Path::new(""), 0, &mut found);
+    found
+}
+
 /// Per-chat folder: inputs in build/in, outputs in build/out, commands run in build/.
 pub struct ChatSandbox<W> {
     pub workspace: W,
@@ -171,7 +203,7 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
         real_dir(&build)?;
         // D10 (L2): removed and recreated through a no-follow descriptor on the folder's parent.
         let errno = |e: rustix::io::Errno| os(std::io::Error::from(e));
-        for folder in [&self.inputs, &self.outputs] {
+        for folder in [&self.inputs, &self.outputs, &self.delivered()] {
             let parent = dir_fd(folder.parent().unwrap_or(Path::new("/")))?;
             let name = folder.file_name().ok_or_else(unsafe_sandbox)?;
             if let Ok(info) = rustix::fs::statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -185,6 +217,56 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
             real_dir(folder)?;
         }
         Ok(())
+    }
+
+    fn delivered(&self) -> PathBuf {
+        self.inputs.parent().map(Path::to_path_buf).unwrap_or_default().join(DELIVERED_DIR)
+    }
+
+    /// Copy the delivered program's `files` from `project` into build/progetto/: regular files with
+    /// one link, read without following a link, written through no-follow descriptors like the inputs.
+    pub fn add_delivered(&self, project: &Path, files: &[String]) -> Result<Vec<String>, ChatError> {
+        let errno = |e: rustix::io::Errno| os(std::io::Error::from(e));
+        let read_flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let dir_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let source_root = dir_fd(project)?;
+        let target_root = dir_fd(&self.delivered())?;
+        let (mut copied, mut total) = (Vec::new(), 0u64);
+        for relative in files.iter().take(DELIVERED_MAX_FILES) {
+            let parts: Vec<&str> = relative.split('/').collect();
+            if parts.iter().any(|p| p.is_empty() || p.starts_with('.')) {
+                continue;
+            }
+            let (name, folders) = parts.split_last().expect("split of a non-empty path");
+            let (mut source, mut target) = (rustix::io::dup(&source_root).map_err(errno)?, rustix::io::dup(&target_root).map_err(errno)?);
+            let mut ok = true;
+            for folder in folders {
+                let Ok(next) = rustix::fs::openat(&source, *folder, dir_flags, Mode::empty()) else { ok = false; break };
+                source = next;
+                match rustix::fs::mkdirat(&target, *folder, Mode::from_raw_mode(0o700)) {
+                    Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                    Err(e) => return Err(errno(e)),
+                }
+                target = rustix::fs::openat(&target, *folder, dir_flags, Mode::empty()).map_err(|_| unsafe_sandbox())?;
+            }
+            let Some(handle) = ok.then(|| rustix::fs::openat(&source, *name, read_flags, Mode::empty()).ok()).flatten() else { continue };
+            let info = rustix::fs::fstat(&handle).map_err(errno)?;
+            // One link only, as for out/: a hard link in the project would copy a file from outside it.
+            if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile
+                || info.st_nlink != 1
+                || total + info.st_size as u64 > DELIVERED_MAX_BYTES
+            {
+                continue;
+            }
+            let mut data = Vec::new();
+            std::fs::File::from(handle).read_to_end(&mut data).map_err(os)?;
+            total += data.len() as u64;
+            let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let out = rustix::fs::openat(&target, *name, flags, Mode::from_raw_mode(0o600)).map_err(errno)?;
+            std::io::Write::write_all(&mut std::fs::File::from(out), &data).map_err(os)?;
+            copied.push(format!("{DELIVERED_DIR}/{relative}"));
+        }
+        Ok(copied)
     }
 
     pub fn add_input(&self, sandbox_name: &str, data: &[u8]) -> Result<String, ChatError> {

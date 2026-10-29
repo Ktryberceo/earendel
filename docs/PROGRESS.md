@@ -28,6 +28,17 @@ cambiato, risultato misurato, prossimo passo.
 - Prova reale su stack isolato (host della build, Open WebUI separato, HOME di prova), richieste nuove: calcolo 116,5 con passaggi PASS; ricevuta PDF PASS; disegno PASS (vista diretta del modello); lettera PDF in inglese PASS; conteggio righe CSV PASS con il comando come dettaglio; totale bollette FAIL: il comando indovina la colonna senza vedere il file (nuova causa, LEARNINGS).
 - Backup dal repo con HOME di prova: 61 chat, 70 allegati = 70 reali. Dati di Giuseppe invariati.
 - Prossimo: mostrare le prime righe degli allegati di testo a chi scrive il comando, misurato sui set di routing.
+## 2026-10-29 — 0.3.1: le correzioni modificano il progetto giusto (Claude, sessione laterale)
+
+- Causa (righe S4 20, 23–25, lette dalle chat salvate e dai job): l'host cercava il progetto solo se
+  ogni messaggio in mezzo era di sviluppo; una domanda o un comando in mezzo faceva partire un progetto
+  nuovo da zero. Il nome copiato da Progetti locali non era riconosciuto, e Arc non vi compariva.
+- Corretto in Rust: conta la ricevuta più vicina, si ferma solo un annullamento esplicito; lingua dai
+  sorgenti; nome `progetto-…` riconosciuto; Progetti locali elenca i progetti di Arc; un comando in
+  chat riceve il programma consegnato in `progetto/`.
+- Test nuovi che falliscono senza la correzione: intent, runtime, sessioni, comandi; check.sh verde.
+- Prova isolata sui modelli veri (Open WebUI e HOME di prova, `isolated_stack.py`): 5 correzioni nuove, una dopo il riavvio dell'host e una da chat nuova col nome incollato, tutte sullo stesso progetto e senza perdere niente; il comando esegue `progetto/main.py` (6, l'allegato dà 7). Dati di Giuseppe invariati.
+- Prossimo: la parte nella finestra Swift (chat, Progetti locali, «Copia nome»), che richiede l'app sulla 47321.
 
 ## 2026-10-29 — Passaggio al motore Rust, release 0.3.0 (Claude, sessione laterale R1)
 

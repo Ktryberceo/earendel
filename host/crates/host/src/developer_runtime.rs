@@ -1822,7 +1822,7 @@ pub fn ancestor_project(
     chat_id: &Value,
     messages: &Value,
     user: &Value,
-    routes: &di::Routes,
+    _routes: &di::Routes,
     support: &dyn Fn(&Value) -> R<Value>,
 ) -> R<Value> {
     let unavailable = || RtErr::value("developer_parent_unavailable");
@@ -1842,9 +1842,11 @@ pub fn ancestor_project(
         }
         let role = py::dget(&message, "role")?;
         if role == json!("user") {
-            let check = json!({"user_message": message, "messages": py::dict_values(messages)?});
-            if di::developer_request(&check, true, routes).is_none() {
-                // An intervening unrelated/cancelled user turn ends delegation.
+            // An explicit cancellation ends delegation. A question or a command in between does
+            // not: the project is the one the nearest host receipt names (S4 rows 24-25,
+            // 2026-10-29, where "che numero stampa adesso?" made the correction a new project).
+            let content = py::dget(&message, "content")?;
+            if content.as_str().is_some_and(di::ends_project) {
                 return Ok(Value::Null);
             }
         }

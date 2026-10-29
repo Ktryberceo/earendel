@@ -514,6 +514,25 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   the running container (`docker inspect` mount of `/app/backend/data`). Verified from the repo with a
   scratch HOME: 61 chats, 70 uploads, equal to the live 70. Also: `gpg` cannot start its agent under
   a HOME whose path is too long (socket name); set `GNUPGHOME` when testing with a scratch HOME.
+- **2026-10-29 — Which project a correction changes is a host receipt, not the router's memory.**
+  S4 rows 23–25 (rc4, also on the Python engine): three corrections in the app each made a new
+  `progetto-*` with a `main.py` written from scratch, losing what worked (the 4/4 measure, km/l, €/km,
+  anomalies) and leaving the delivered project untouched. Read from the saved chats (one SELECT) and
+  the job records: row 25 had the row-20 question "che numero stampa adesso?" (routed `command`)
+  between delivery and correction; row 24 a timed-out turn, and its first request was no longer in
+  `.earendel-routes.json` (17 entries left); row 23 started a new chat with the bare id that "Copia
+  nome per la chat" gives, which only "progetto chiamato X" selected. `ancestor_project` and
+  `continued_project` stopped at the first user turn that was not a development request, and the
+  admission consulted the receipt only for "modifica/aggiungi…" openers. Rows 21–22 worked because
+  their chats had nothing in between. Now only an explicit cancellation ends a project; a develop
+  message that does not ask for a new program continues the project of the nearest receipt, with
+  `continues` and the language of its sources. Row 20 had the same root: the command sandbox only
+  knew the chat's attachments, so "lo script che mi hai sistemato" ran `in/media.py` (6.67, not 8.0);
+  the delivered sources are now copied to `progetto/` and named in the agent's note. Progetti locali
+  listed only imported folders (`import.json`); Arc projects are listed too. Evidence: `.earendel-jobs/`
+  of `74feeeec2876`, `d55a44f9fb3c`, `494a572495f2` (no `memory` phase) against `2fe73d83021b`,
+  `11600359daa0` (`memory: correction`). Lesson: a rule that walks a chat must say what it does with
+  the turns a person puts in between.
 
 - **2026-10-27 — On macOS, killpg answers EPERM when nothing in the group can be signalled.**
   `test_shell_commands_through_the_tool_loop` and `test_generated_python_cannot_read_canonical_database_or_receipt`

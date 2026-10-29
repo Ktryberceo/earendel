@@ -369,8 +369,8 @@ fn test_receipt_forgery_changed_saved_user_or_cross_chat_is_rejected() {
 }
 
 #[test]
-fn test_intervening_unrelated_or_cancelled_user_ends_project_reuse() {
-    for text in ["Ciao come stai", "Non modificare il progetto Rust"] {
+fn test_intervening_cancelled_user_ends_project_reuse() {
+    for text in ["Non modificare il progetto Rust", "annulla il progetto", "lascia perdere"] {
         let dir = scratch("intervening");
         let mut messages = saved_messages();
         messages["sibling-user"]["content"] = json!(text);
@@ -379,6 +379,44 @@ fn test_intervening_unrelated_or_cancelled_user_ends_project_reuse() {
         assert_eq!(ancestor(&dir, &messages, json!({"id": "next-user", "parentId": "sibling-reply"})).unwrap(), Value::Null, "{text}");
         std::fs::remove_dir_all(&dir).ok();
     }
+}
+
+#[test]
+fn a_question_or_command_between_delivery_and_correction_keeps_the_project() {
+    // S4 rows 24 and 25 (2026-10-29): "che numero stampa adesso?" (routed to a command) and a
+    // timed-out turn sat between the delivery and the correction, and each correction became a
+    // new project written from scratch while the delivered one stayed unchanged.
+    for text in ["Ciao come stai", "lo script che mi hai sistemato prima, che numero stampa?"] {
+        let dir = scratch("question");
+        let mut messages = saved_messages();
+        messages["sibling-user"]["content"] = json!(text);
+        let path = format!("{dir}/{}.json", pycompat::text::sha256_hex(b"first-reply"));
+        private_write(&py::path_value(&path), &receipt(json!({}))).unwrap();
+        let found = ancestor(&dir, &messages, json!({"id": "next-user", "parentId": "sibling-reply"})).unwrap();
+        assert_eq!(found["workspace_slug"], json!("owned-snake"), "{text}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[test]
+fn a_reopened_project_continues_in_the_language_of_its_sources() {
+    // S4 row 23 (2026-10-29): the router said Python for a correction of a Rust converter, and
+    // the job wrote a new main.py instead of changing main.rs.
+    let dir = scratch("reopened");
+    std::fs::write(format!("{dir}/main.rs"), "fn main() {}").unwrap();
+    std::fs::create_dir_all(format!("{dir}/build")).unwrap();
+    std::fs::write(format!("{dir}/build/helper.py"), "").unwrap();
+    std::fs::create_dir_all(format!("{dir}/.earendel")).unwrap();
+    let contract = json!({"runtime": "python", "prerequisites": ["python3"], "request": "rifiuta i negativi"});
+    let continued = super::owned::continued_contract(&contract, &dir);
+    assert_eq!((&continued["runtime"], &continued["prerequisites"], &continued["continues"]),
+               (&json!("rust"), &json!(["cargo", "rustc"]), &json!(true)));
+    assert_eq!(continued["request"], contract["request"]);
+    // Sources in two languages, or none: the contract's language stays.
+    std::fs::write(format!("{dir}/tool.py"), "").unwrap();
+    assert_eq!(super::owned::continued_contract(&contract, &dir)["runtime"], json!("python"));
+    assert!(super::owned::project_runtimes(&format!("{dir}/missing")).is_empty());
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

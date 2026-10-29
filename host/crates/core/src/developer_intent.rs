@@ -97,6 +97,11 @@ fn desktop() -> &'static Re {
                   r"\b(?:eseguibile|binario|executable)\b.{0,30}\b(?:sul|su|on|to)\s+(?:the\s+)?(?:desktop|scrivania)\b"), I)
 }
 
+/// The id of a project Arc made (`progetto-` and 12 hex digits), as Progetti locali copies it.
+fn project_id() -> &'static Re {
+    pyre!(r"(?<![\w-])progetto-[0-9a-f]{12}(?![\w-])")
+}
+
 fn slug() -> &'static Re {
     pyre!(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 }
@@ -410,6 +415,13 @@ pub fn contract(request: &str) -> Value {
         .iter()
         .map(|n| pycompat::text::rstrip_chars(strip_chars(n.one(), "\"“”"), ".,;:").to_string())
         .collect();
+    // The id "Copia nome per la chat" copies (an Arc project, `progetto-` and 12 hex digits)
+    // names that project too: S4 row 23 pasted it and got a new project (2026-10-29).
+    let names = if names.is_empty() {
+        project_id().findall(request).iter().map(|n| n.one().to_string()).collect()
+    } else {
+        names
+    };
     if !names.is_empty() {
         let first = &names[0];
         if names.iter().all(|n| n == first) && slug().is_fullmatch(first) {
@@ -573,7 +585,8 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     if let Some(runtime) = runtime {
         result.insert("runtime".into(), py::s(runtime));
         result.insert("prerequisites".into(), prerequisites(Some(runtime)));
-        let named = pyre!(r"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s", I).is_search(request);
+        let named = pyre!(r"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s", I).is_search(request)
+            || project_id().is_search(request);
         let has_error = result.get("skill_error").map(truthy).unwrap_or(false);
         if has_error && !(named && result["project_slug"].is_null()) {
             result.shift_remove("skill_error");
@@ -611,20 +624,40 @@ fn insert(v: &mut Value, key: &str, value: Value) {
     v.as_object_mut().unwrap().insert(key.to_string(), value);
 }
 
+/// "crea un nuovo gioco": a new program, even in a chat that already has one.
+pub fn asks_for_new_program(current: &str) -> bool {
+    pyre!(r"\b(?:nuov[oaie]|altr[oaie]|un\'altr[oa]|da zero|new|another|from scratch)\b", I).is_search(current)
+}
+
+/// A user turn after a delivery that ends the work on that project: an explicit cancellation or
+/// "don't change it". A question or a command in between does not (S4 rows 24 and 25, 2026-10-29:
+/// "che numero stampa adesso?" between delivery and correction made the correction a new
+/// project written from scratch).
+pub fn ends_project(text: &str) -> bool {
+    let intent = selection_str(text);
+    cancel().is_search(&intent)
+        || pyre!(r"\b(?:lascia\s+(?:perdere|stare)|non\s+(?:\w+\s+){0,3}(?:modific\w*|tocc\w*|cambi\w*|continu\w*|proced\w*))\b", I)
+            .is_search(&intent)
+}
+
 /// A development message in a chat whose previous requests built a project continues that
 /// project, whatever its wording (founder, 2026-10-24: "non funziona, il totale è sbagliato" used to
 /// start an empty project knowing only that sentence). Another runtime is another program.
 pub fn continued_project(body: &Value, current: &str, route: &Value, routes: &Routes) -> Option<Value> {
-    if pyre!(r"\b(?:nuov[oaie]|altr[oaie]|un\'altr[oa]|da zero|new|another|from scratch)\b", I).is_search(current) {
-        return None; // "crea un nuovo gioco": a new program, even in the same chat
+    if asks_for_new_program(current) {
+        return None;
     }
     let mut priors: Vec<(String, Value)> = Vec::new();
     for prior in branch_users(body, current).into_iter().rev() {
-        let prior_route = match route_of(&json!({}), Some(&prior), routes) {
-            Some(r) if get(&r.value, "route").as_str() == Some("develop") => r.value,
-            _ => break,
-        };
-        priors.push((prior, prior_route));
+        if ends_project(&prior) {
+            break;
+        }
+        match route_of(&json!({}), Some(&prior), routes) {
+            Some(r) if get(&r.value, "route").as_str() == Some("develop") => priors.push((prior, r.value)),
+            // A question, a command or a chat turn in between: the project goes on past it.
+            Some(_) => continue,
+            None => break,
+        }
     }
     let first = &priors.last()?.1;
     let runtimes = ["rust", "python", "node"];
@@ -829,5 +862,50 @@ mod tests {
         let c = developer_request(&body, true, &routes).unwrap();
         assert_eq!((&c["runtime"], &c["project_slug"]), (&json!("rust"), &json!("orto")));
         assert!(c["request"].as_str().unwrap().contains(first));
+    }
+
+    #[test]
+    fn a_project_name_copied_from_local_projects_selects_that_project() {
+        // S4 row 23 (2026-10-29): "Copia nome per la chat" gives the bare id; the request that
+        // started with it made a new project from scratch.
+        let text = "progetto-6d1ce2dca4f8: se scrivo -120 risponde -500 ms, rifiuta i valori negativi";
+        let c = routed(text, develop(json!("python"), false));
+        assert_eq!(c["project_slug"], json!("progetto-6d1ce2dca4f8"), "{c}");
+        let c = routed("nel progetto-6d1ce2dca4f8 aggiungi un controllo", develop(json!("python"), false));
+        assert_eq!(c["project_slug"], json!("progetto-6d1ce2dca4f8"), "{c}");
+        let c = routed("progetto-6d1ce2dca4f8 e progetto-56308a658508: uniscili", develop(json!("python"), false));
+        assert_eq!(c["skill_error"], json!("input_invalid"), "two names: {c}");
+    }
+
+    #[test]
+    fn a_question_between_two_project_messages_does_not_end_the_project() {
+        // S4 row 25 (2026-10-29): a run-the-script question routed to `command` sat between
+        // the delivery and the correction, and the correction became a new project.
+        let first = "questo script dovrebbe fare la media ma sbaglia, dov'è l'errore?";
+        let question = "lo script che mi hai sistemato prima che numero stampa?";
+        let current = "nello script della media corretto stampa anche il voto più alto";
+        let mut routes = Routes::new();
+        routes.remember(first, develop(json!("python"), false));
+        routes.remember(question, json!({"route": "command", "source": "model"}));
+        routes.remember(current, develop(json!("python"), false));
+        let body = json!({"messages": [{"role": "user", "content": first}, {"role": "assistant", "content": "Corretto."},
+                                       {"role": "user", "content": question}, {"role": "assistant", "content": "8.0"},
+                                       {"role": "user", "content": current}]});
+        let c = developer_request(&body, true, &routes).unwrap();
+        assert_eq!(c["continues"], json!(true), "{c}");
+        assert!(c["request"].as_str().unwrap().contains(first), "{c}");
+        assert!(!c["request"].as_str().unwrap().contains(question), "{c}");
+        // An explicit cancellation still ends it, and "a new program" is a new program.
+        let cancel = "lascia perdere il progetto";
+        routes.remember(cancel, json!({"route": "chat", "source": "model"}));
+        let mut cancelled = body.clone();
+        cancelled["messages"][2]["content"] = json!(cancel);
+        assert!(developer_request(&cancelled, true, &routes).unwrap().get("continues").is_none(), "{cancel}");
+        let new = "scrivimi un nuovo script che conta le assenze";
+        routes.remember(new, develop(json!("python"), false));
+        let mut fresh = body.clone();
+        fresh["messages"][4]["content"] = json!(new);
+        assert!(developer_request(&fresh, true, &routes).unwrap().get("continues").is_none());
+        assert!(asks_for_new_program(new) && !asks_for_new_program(current));
     }
 }

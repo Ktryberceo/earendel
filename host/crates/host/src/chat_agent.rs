@@ -63,6 +63,9 @@ pub const THINK_MODELS: [&str; 1] = ["qwen3.5:9b"];
 pub const HISTORY_MESSAGES: usize = 6;
 pub const HISTORY_CHARS: usize = 1500;
 pub const ROUTE_KEY: &str = "earendel_route";
+/// The program this chat's nearest host receipt delivered (`{"root", "files"}`), set by the task
+/// loop before routing; a client copy is discarded like a client route.
+pub const DELIVERED_KEY: &str = "earendel_delivered";
 pub const PROJECT_HEADER: &str = "x-earendel-project";
 pub const RUNTIMES: [&str; 3] = ["rust", "python", "node"];
 pub const FILE_FORMATS: [&str; 18] =
@@ -436,7 +439,11 @@ pub fn conversation(body: &Value, history: Option<&Value>, routes: &Routes) -> R
         turns.pop();
     }
     let mut parts = vec![current.clone()];
-    for note in [project_note(body, &current, Some(&Value::Array(history.clone())), routes)?, crate::chat_commands::attachment_note(body)?] {
+    for note in [
+        project_note(body, &current, Some(&Value::Array(history.clone())), routes)?,
+        crate::chat_commands::attachment_note(body)?,
+        crate::chat_commands::delivered_note(body)?,
+    ] {
         if !note.is_empty() {
             parts.push(note);
         }

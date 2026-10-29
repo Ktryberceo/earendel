@@ -787,10 +787,13 @@ impl<'e> Rt<'e> {
         let content = py::ditem(&user, "content")?;
         let current = self.project_request(&json!({"user_message": content}))?;
         let current = if py::truthy(&current) { current } else { json!({}) };
+        // A development message in a chat that already has a project continues it unless it asks
+        // for a new program; the host receipt on the branch, not the router's memory, says which.
         let previous = if !rea
             && (self.project_continuation(&content)?
                 || py::truthy(&self.get(&current, "project_slug")?)
-                || py::truthy(&self.get(contract, "continues")?))
+                || py::truthy(&self.get(contract, "continues")?)
+                || !content.as_str().is_some_and(di::asks_for_new_program))
         {
             self.ancestor_project(&py::path_value(&records), &chat_id, &history, &user)?
         } else {
@@ -824,6 +827,16 @@ impl<'e> Rt<'e> {
             None => return Err(RtErr::raise("TypeError", format!("unsupported operand type(s) for /: 'PosixPath' and '{}'", py::type_name(&slug)))),
         };
         let root = py::join(&owner, &slug_text);
+        let reopened = !rea
+            && ((py::truthy(&previous) && py::eq(&py::ditem(&previous, "workspace_slug")?, &slug))
+                || (py::truthy(&self.get(&current, "project_slug")?) && !project_runtimes(&root).is_empty()));
+        let continued;
+        let contract = if reopened {
+            continued = continued_contract(contract, &root);
+            &continued
+        } else {
+            contract
+        };
         let mut workspace = Value::Null;
         if !rea {
             self.env.sessions_stop_project(&root)?;
@@ -1144,3 +1157,50 @@ fn unpack_pair(value: &Value) -> R<(Value, Value)> {
 
 #[allow(dead_code)]
 fn unused(_: Mode) {}
+
+/// The runtimes an existing project's top-level sources are written in (`Cargo.toml`/`.rs`,
+/// `package.json`/`.js`, `.py`), ignoring host folders and dot files.
+pub fn project_runtimes(root: &str) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root) else { return found };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "build" || !entry.file_type().is_ok_and(|t| t.is_file() || t.is_dir()) {
+            continue;
+        }
+        let runtime = match std::path::Path::new(&name).extension().and_then(|e| e.to_str()) {
+            _ if name == "Cargo.toml" || (name == "src" && std::path::Path::new(root).join("src/main.rs").is_file()) => Some("rust"),
+            _ if name == "package.json" => Some("node"),
+            Some("rs") => Some("rust"),
+            Some("js" | "mjs" | "cjs" | "ts") => Some("node"),
+            Some("py") => Some("python"),
+            _ => None,
+        };
+        if let Some(runtime) = runtime.filter(|r| !found.contains(r)) {
+            found.push(runtime);
+        }
+    }
+    found
+}
+
+/// The contract of a turn that reopens an existing project: it continues that project (its
+/// memory, its previous output, "keep what works") in the language its sources are written in.
+/// S4 rows 23-25 (2026-10-29): corrections made a new project with a `main.py` written from
+/// scratch, one of them in Python for a Rust project.
+pub fn continued_contract(contract: &Value, root: &str) -> Value {
+    let mut out = contract.clone();
+    let Some(map) = out.as_object_mut() else { return out };
+    map.insert("continues".into(), json!(true));
+    if let [runtime] = project_runtimes(root)[..] {
+        if map.get("runtime").and_then(Value::as_str) != Some(runtime) {
+            let prerequisites = match runtime {
+                "rust" => json!(["cargo", "rustc"]),
+                "node" => json!(["node"]),
+                _ => json!(["python3"]),
+            };
+            map.insert("runtime".into(), json!(runtime));
+            map.insert("prerequisites".into(), prerequisites);
+        }
+    }
+    out
+}
