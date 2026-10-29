@@ -51,6 +51,10 @@ pub fn preset_ini(models: &[Resolved]) -> String {
             let _ = writeln!(out, "mmproj = {}", value_path(p));
         }
         let _ = writeln!(out, "ctx-size = {}", e.ctx);
+        if let Some(t) = &e.kv_cache {
+            // A quantized V cache needs flash attention, which `auto` turns on with Metal.
+            let _ = writeln!(out, "cache-type-k = {t}\ncache-type-v = {t}");
+        }
         if e.embedding {
             // Embeddings take a whole input in one batch.
             let _ = writeln!(out, "embeddings = true\nbatch-size = {0}\nubatch-size = {0}\ncontext-shift = false", e.ctx);

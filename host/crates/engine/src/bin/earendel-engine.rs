@@ -44,6 +44,7 @@ fn catalog(s: &Settings) -> Catalog {
         if let Some(ctx) = s.ctx.get(&e.name) {
             e.ctx = *ctx;
         }
+        e.kv_cache = s.kv_cache_for(&e.name, e.embedding);
     }
     c
 }
@@ -235,7 +236,13 @@ fn main() {
                 .entries
                 .iter()
                 .map(|e| match store.resolve(e) {
-                    Ok(r) => json!({"name": e.name, "role": e.role.as_str(), "ctx": e.ctx, "origin": r.origin.as_str(), "model": r.model, "projector": r.projector, "bytes": r.size}),
+                    Ok(r) => {
+                        // Weights plus the KV cache at this context and type: the footprint before
+                        // compute buffers, which the router measures when it loads the model.
+                        let kv_type = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
+                        let kv = earendel_engine::gguf::metadata(&r.model).ok().and_then(|m| earendel_engine::gguf::kv_bytes(&m, e.ctx, &kv_type));
+                        json!({"name": e.name, "role": e.role.as_str(), "ctx": e.ctx, "origin": r.origin.as_str(), "model": r.model, "projector": r.projector, "bytes": r.size, "kv_type": kv_type, "kv_bytes": kv})
+                    }
                     Err(why) => json!({"name": e.name, "role": e.role.as_str(), "missing": why}),
                 })
                 .collect();

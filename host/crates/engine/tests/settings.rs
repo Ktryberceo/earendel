@@ -34,3 +34,21 @@ fn settings_carry_slots_margin_and_context_overrides() {
     let empty = Settings::read(&dir.join("absent.json"));
     assert_eq!(empty.models_max, None);
 }
+
+#[test]
+fn kv_cache_type_for_every_chat_model_or_per_model() {
+    let dir = scratch("settings3");
+    let file = dir.join("model-engine.json");
+    std::fs::write(&file, r#"{"kv_cache": "q8_0"}"#).unwrap();
+    let s = Settings::read(&file);
+    assert_eq!(s.kv_cache_for("qwen3.6:35b-coding", false), Some("q8_0".into()));
+    // The embedding model keeps f16 unless it is named: its context is small.
+    assert_eq!(s.kv_cache_for("qwen3-embedding:4b", true), None);
+    std::fs::write(&file, r#"{"kv_cache": {"*": "q8_0", "qwen3.6:35b-coding": "f16", "qwen3.5:9b": "q3_x"}}"#).unwrap();
+    let s = Settings::read(&file);
+    assert_eq!(s.kv_cache_for("qwen3.6:35b-coding", false), Some("f16".into()));
+    assert_eq!(s.kv_cache_for("qwen3.8:27b", false), Some("q8_0".into()));
+    // An unknown type is ignored, never passed to llama-server (which would refuse to load).
+    assert_eq!(s.kv_cache_for("qwen3.5:9b", false), Some("q8_0".into()));
+    assert_eq!(Settings::read(&dir.join("absent.json")).kv_cache_for("qwen3.5:9b", false), None);
+}

@@ -64,7 +64,13 @@ pub struct Settings {
     pub ctx: BTreeMap<String, u32>,
     /// Default keep-alive when a request sets none (Ollama's `OLLAMA_KEEP_ALIVE`, `5m`).
     pub keep_alive: Option<String>,
+    /// KV cache type (`--cache-type-k/v`) by model name, `*` for every chat model: `"kv_cache":
+    /// "q8_0"` or `{"*": "q8_0", "qwen3.6:35b-coding": "f16"}`. Unset is llama-server's f16.
+    pub kv_cache: BTreeMap<String, String>,
 }
+
+/// The types llama-server b11960 accepts for `--cache-type-k/v`.
+pub const KV_CACHE_TYPES: [&str; 9] = ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"];
 
 impl Settings {
     pub fn read(file: &Path) -> Settings {
@@ -79,6 +85,19 @@ impl Settings {
             memory_margin_mib: u32_of(&value["memory_margin_mib"]),
             ctx: value["ctx"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), u32_of(v)?))).collect()).unwrap_or_default(),
             keep_alive: value["keep_alive"].as_str().map(str::to_string),
+            kv_cache: match &value["kv_cache"] {
+                Value::String(t) => [("*".to_string(), t.clone())].into(),
+                Value::Object(m) => m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect(),
+                _ => BTreeMap::new(),
+            }
+            .into_iter()
+            .filter(|(_, t)| KV_CACHE_TYPES.contains(&t.as_str()))
+            .collect(),
         }
+    }
+
+    /// The KV type for `name`: its own entry, else `*` unless it is the embedding model.
+    pub fn kv_cache_for(&self, name: &str, embedding: bool) -> Option<String> {
+        self.kv_cache.get(name).or(if embedding { None } else { self.kv_cache.get("*") }).cloned()
     }
 }
