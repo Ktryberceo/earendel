@@ -129,6 +129,16 @@ pub fn tools() -> &'static Value {
     CELL.get_or_init(|| serde_json::from_str(include_str!("jobs_texts/tools_tools.json")).expect("tools"))
 }
 
+/// `check_web`, offered only in web jobs (appended, so every other job's tool table is unchanged).
+pub fn web_tool() -> Value {
+    json!({"type": "function", "function": {"name": "check_web",
+        "description": "For a web page (index.html with its CSS and JavaScript): the host serves the project's files and opens the page in a real browser (no network), does your steps as a person would, and returns the text the page shows, its controls, console errors and missing files; a screenshot goes to build/web-check/. Use it to check that the page works and changes when it should.",
+        "parameters": {"type": "object", "properties": {
+            "steps": {"type": "array", "description": "In order, at most 10, e.g. [{\"action\": \"type\", \"target\": \"Nome\", \"text\": \"Ada\"}, {\"action\": \"click\", \"target\": \"Salva\"}]. action: click (target: a button's or link's visible name), type (target: the field's label, text: what to type), press (text: Enter).",
+                      "items": {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "type", "press"]}, "target": {"type": "string"}, "text": {"type": "string"}}, "required": ["action"]}},
+            "path": {"type": "string", "description": "Page to open (optional, default index.html)."}}, "required": []}}})
+}
+
 /// `NO_SHELL_TOOLS`: run_command of jobs without the shell (bench/run.py --no-shell): one
 /// allowlisted program, no shell, exactly as before 2026-10-24.
 pub fn no_shell_tools() -> &'static Value {
@@ -138,7 +148,7 @@ pub fn no_shell_tools() -> &'static Value {
 
 /// Exact argument contract per tool: (required, optional).
 /// `delegate` (developer_subagent, off by default) is not ported: with it off the job never offers it.
-pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 13] = [
+pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 14] = [
     ("list_files", &[], &[]),
     ("read_file", &["path"], &[]),
     ("write_file", &["path", "content"], &[]),
@@ -149,6 +159,7 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 13] = [
     ("try_input_variants", &["command", "input"], &["how"]),
     ("install_package", &["name"], &["ecosystem"]),
     ("observe_app", &[], &["seconds", "keys", "screen", "screen_after"]),
+    ("check_web", &[], &["steps", "path"]),
     ("update_plan", &["steps"], &[]),
     ("read_skill", &["name"], &[]),
     ("finish", &["summary"], &["memory"]),
@@ -534,6 +545,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
         "run_command" => format!("esegue: {}", code(&arg("command"), 80)),
         "try_input_variants" => format!("prova il programma su varianti di {}", code(&arg("input"), 80)),
         "observe_app" => "apre l\u{2019}app e osserva la finestra".to_string(),
+        "check_web" => "apre la pagina nel browser e la prova".to_string(),
         "update_plan" => "aggiorna il piano".to_string(),
         "read_skill" => format!("consulta la guida {}", code(&arg("name"), 80)),
         "install_package" => "chiede un pacchetto".to_string(),

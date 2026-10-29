@@ -29,6 +29,8 @@ struct MemWs {
     discarded: Mutex<Vec<Value>>,
     /// What observe_app answers; None: the workspace has no observe_app.
     observed: Mutex<Option<Value>>,
+    /// What check_web answers; None: the workspace has no browser.
+    web: Mutex<Option<Value>>,
 }
 
 impl MemWs {
@@ -48,7 +50,7 @@ fn not_here<T>(name: &str) -> JR<T> {
 
 impl Workspace for MemWs {
     fn has(&self, name: &str) -> bool {
-        name == "observe_app" && self.observed.lock().unwrap().is_some()
+        (name == "observe_app" && self.observed.lock().unwrap().is_some()) || (name == "check_web" && self.web.lock().unwrap().is_some())
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some("/owned-fixture/project".into()))
@@ -117,6 +119,9 @@ impl Workspace for MemWs {
     }
     fn observe_app<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move { self.observed.lock().unwrap().clone().map_or_else(|| not_here("observe_app"), Ok) })
+    }
+    fn check_web<'a>(&'a self, _p: Value, _s: Value, _c: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move { self.web.lock().unwrap().clone().map_or_else(|| not_here("check_web"), Ok) })
     }
     fn remove_output(&self, _path: &str) -> JR<()> {
         Ok(())
@@ -195,13 +200,15 @@ impl Cancel for Flag {
 struct Script {
     replies: Mutex<VecDeque<Value>>,
     seen: Mutex<Vec<Value>>,
+    /// The tool table of each call (the actor's third argument).
+    tools: Mutex<Vec<Value>>,
     delay: Option<f64>,
     dropped: Arc<AtomicBool>,
 }
 
 impl Script {
     fn new(replies: Vec<Value>) -> Script {
-        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), delay: None, dropped: Arc::default() }
+        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), tools: Mutex::default(), delay: None, dropped: Arc::default() }
     }
 }
 
@@ -221,6 +228,7 @@ impl Callable for Script {
         Box::pin(async move {
             let _guard = SetOnDrop(self.dropped.clone());
             self.seen.lock().unwrap().push(args.get(1).cloned().unwrap_or(Value::Null));
+            self.tools.lock().unwrap().push(args.get(2).cloned().unwrap_or(Value::Null));
             if let Some(seconds) = self.delay {
                 tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
             }
@@ -712,4 +720,52 @@ fn a_window_app_that_saves_into_its_working_directory_is_not_finished_unseen() {
     let phases: Vec<Value> = py::list(&result["history"]).iter().map(|row| row["phase"].clone()).collect();
     assert!(phases.contains(&json!("working_directory_overridden")), "{phases:?}");
     assert_ne!(result["stage"], json!("working_directory"), "{result}");
+}
+
+fn tool_names(tools: &Value) -> Vec<String> {
+    py::list(tools).iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect()
+}
+
+/// A web job gets check_web after the usual tools and reads what the page showed; any other job's
+/// tool table stays exactly as before.
+#[test]
+fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
+    let ws = MemWs::with(&[]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "page_errors", "status": 200, "title": "Contatore",
+        "text": "Contatore\nClic: 0", "controls": [{"role": "button", "name": "Azzera"}],
+        "console": [{"kind": "exception", "text": "ReferenceError: Can't find variable: resetCounter (line 10)"}],
+        "missing": [], "blocked": [], "screenshot": "build/web-check/screenshot.png",
+        "steps": [{"step": 1, "action": "click", "target": "Azzera", "text": "", "ok": true}]}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "index.html", "content": "<button>Azzera</button>\n"}))]),
+        turn(vec![call("check_web", json!({"steps": [{"action": "click", "target": "Azzera"}]}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let mut frontend = contract("node");
+    frontend["role"] = json!("frontend");
+    let job = tool_job(frontend);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    block(job.run_tool_loop(&h)).unwrap();
+    let names = tool_names(&chat.tools.lock().unwrap()[0]);
+    assert_eq!(names.last().map(String::as_str), Some("check_web"), "{names:?}");
+    assert_eq!(names[..names.len() - 1], tool_names(crate::developer_tools::tools())[..]);
+    let seen = chat.seen.lock().unwrap();
+    let page = tool_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(page["reason"], json!("page_errors"), "{page}");
+    assert!(page["console"].to_string().contains("resetCounter"), "{page}");
+    assert_eq!(page["text"], json!("Contatore\nClic: 0"));
+    assert_eq!(page["steps_done"], json!(1));
+
+    // A command-line job on the same workspace: the table the model has always seen.
+    let chat = Script::new(vec![turn(vec![call("check_web", json!({}))])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(chat.tools.lock().unwrap()[0], *crate::developer_tools::tools());
+    let refused = tool_results(&chat.seen.lock().unwrap()[1]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("not_a_web_page"), "{refused}");
 }

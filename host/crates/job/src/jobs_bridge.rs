@@ -203,7 +203,7 @@ impl Workspace for PyWorkspace {
     fn has(&self, name: &str) -> bool {
         let mode = match name {
             "check_identity" => "callable",
-            "observe_app" | "commands" => "hasattr",
+            "observe_app" | "commands" | "check_web" => "hasattr",
             _ => "not_none",
         };
         self.adapter.op("has", vec![self.target.clone(), s(name), s(mode)]).map(|v| py::truthy(&v)).unwrap_or(false)

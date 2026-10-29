@@ -521,6 +521,11 @@ impl Workspace for RustWs {
         let (keys, screen, after) = (keys.as_str().map(str::to_string), screen.as_str().map(str::to_string), screen_after.as_str().map(str::to_string));
         self.blocking(move |ws| ws.observe_app(seconds, keys.as_deref(), event.as_ref(), screen.as_deref(), after.as_deref()))
     }
+    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value) -> Fut<'a, JR<Value>> {
+        let event = self.event(&cancel);
+        let path = path.as_str().unwrap_or("").to_string();
+        self.blocking(move |ws| ws.check_web(&path, &steps, event.as_ref()))
+    }
     fn remove_output(&self, path: &str) -> JR<()> {
         self.with(|ws| ws.remove_output(path))
     }
@@ -682,6 +687,13 @@ impl Workspace for Traced<'_> {
             let key = seconds.clone();
             let outcome = self.inner.observe_app(seconds, keys, cancel, screen, screen_after).await;
             self.rec("observe_app", key, outcome)
+        })
+    }
+    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let key = path.clone();
+            let outcome = self.inner.check_web(path, steps, cancel).await;
+            self.rec("check_web", key, outcome)
         })
     }
     fn remove_output(&self, path: &str) -> JR<()> {

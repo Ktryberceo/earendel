@@ -20,8 +20,11 @@ use crate::developer_review_v2::Fut;
 use crate::jobs_host::{JobError, Workspace, JR};
 use crate::jobs_py::{self as py, dict, get, s};
 
-pub const KINDS: [&str; 5] = ["cli", "file", "image", "window", "none"];
+pub const KINDS: [&str; 6] = ["cli", "file", "image", "window", "web", "none"];
 pub const MAX_CHECKS: usize = 4;
+/// Steps of one web check (the host's browser takes at most 10) and their actions.
+pub const MAX_STEPS: usize = 10;
+pub const STEP_ACTIONS: [&str; 3] = ["click", "type", "press"];
 pub const MAX_SHOWS: usize = 6;
 pub const CONTRACT_LIMIT_S: i64 = 600;
 pub const JUDGE_LIMIT_S: i64 = 300;
@@ -127,15 +130,24 @@ pub fn validate_contract(value: &Value) -> Value {
         let args: Vec<Value> = py::list(get(&given, "args")).iter().map(|a| s(&py::str_of(a))).collect();
         let stdin = get(&given, "stdin").as_str().unwrap_or("").to_string();
         let files: Vec<Value> = files.iter().map(|f| json!({"name": get(f, "name"), "text": get(f, "text")})).collect();
+        let steps = if kind == "web" {
+            let Some(steps) = web_steps(get(&given, "steps")) else { continue };
+            Some(steps)
+        } else {
+            None
+        };
         let shows: Vec<Value> = py::list(get(check, "shows"))
             .iter()
             .filter_map(|t| t.as_str().map(text::strip).filter(|t| !t.is_empty()).map(s))
             .take(MAX_SHOWS)
             .collect();
-        checks.push(json!({"given": {"args": args, "stdin": stdin, "files": files, "keys": keys},
-                           "sees": text::strip(sees), "shows": shows}));
+        let mut given = json!({"args": args, "stdin": stdin, "files": files, "keys": keys});
+        if let Some(steps) = steps {
+            given["steps"] = Value::Array(steps);
+        }
+        checks.push(json!({"given": given, "sees": text::strip(sees), "shows": shows}));
     }
-    if kind != "none" && ((command.is_empty() && kind != "window") || checks.is_empty()) {
+    if kind != "none" && ((command.is_empty() && kind != "window" && kind != "web") || checks.is_empty()) {
         return Value::Null;
     }
     let mut output = get(value, "output").as_str().unwrap_or("").to_string();
@@ -144,6 +156,36 @@ pub fn validate_contract(value: &Value) -> Value {
     }
     checks.truncate(MAX_CHECKS);
     json!({"kind": kind, "command": command, "output": output, "checks": checks})
+}
+
+/// The steps of a web check as the host's browser takes them, or None when one cannot be run
+/// (an unknown action, a click or typing without a target, too many).
+fn web_steps(value: &Value) -> Option<Vec<Value>> {
+    let list = py::list(value);
+    if list.is_empty() || list.len() > MAX_STEPS {
+        return None;
+    }
+    list.iter()
+        .map(|step| {
+            let action = get(step, "action").as_str().filter(|a| STEP_ACTIONS.contains(a))?;
+            let target = text::strip(get(step, "target").as_str()?).to_string();
+            let typed = get(step, "text").as_str().unwrap_or("").to_string();
+            if (action != "press" && target.is_empty()) || text::len(&target) > 120 || text::len(&typed) > 400 {
+                return None;
+            }
+            Some(json!({"action": action, "target": target, "text": typed}))
+        })
+        .collect()
+}
+
+/// "clic su «Aggiungi»", "scrivo «Mario» in «Nome»", "premo Enter".
+fn step_text(step: &Value) -> String {
+    let (target, typed) = (py::str_of(get(step, "target")), py::str_of(get(step, "text")));
+    match get(step, "action").as_str() {
+        Some("click") => format!("clic su «{target}»"),
+        Some("type") => format!("scrivo «{}» in «{target}»", text::head(&typed, 40)),
+        _ => format!("premo {}", if typed.is_empty() { "Enter" } else { &typed }),
+    }
 }
 
 fn strs(v: &Value) -> Vec<String> {
@@ -177,6 +219,10 @@ pub fn contract_text(contract: &Value) -> String {
         let keys = get(given, "keys").as_str().unwrap_or("");
         if !keys.is_empty() {
             parts.push(format!("tasti {keys}"));
+        }
+        let steps: Vec<String> = py::list(get(given, "steps")).iter().map(step_text).collect();
+        if !steps.is_empty() {
+            parts.push(steps.join(", "));
         }
         let lead = if parts.is_empty() { format!("{}. ", index + 1) } else { format!("{}. con {}: ", index + 1, parts.join(", ")) };
         lines.push(lead + get(check, "sees").as_str().unwrap_or(""));
@@ -213,13 +259,16 @@ pub fn shows_found(fragment: &str, observed: &str) -> bool {
 
 /// Identity of a run's input (equality only; never compared across hosts).
 pub fn input_key(given: &Value) -> String {
-    let parts = json!([get(given, "args"), get(given, "stdin"), get(given, "files"), get(given, "keys"),
-                       get(given, "attachment"), get(given, "attachment_text")]);
+    let mut parts = json!([get(given, "args"), get(given, "stdin"), get(given, "files"), get(given, "keys"),
+                           get(given, "attachment"), get(given, "attachment_text")]);
+    if py::truthy(get(given, "steps")) {
+        parts.as_array_mut().unwrap().push(get(given, "steps").clone());
+    }
     py::sha256_hex(py::canonical(&parts).unwrap_or_default().as_bytes())
 }
 
 pub fn has_input(given: &Value) -> bool {
-    ["args", "stdin", "files", "keys", "attachment"].iter().any(|k| py::truthy(get(given, k)))
+    ["args", "stdin", "files", "keys", "attachment", "steps"].iter().any(|k| py::truthy(get(given, k)))
 }
 
 /// `str(int(digits) + 1)` for ASCII digits of any length.
@@ -319,7 +368,9 @@ pub fn sanity(contract: &Value, observations: &[Value]) -> Vec<(String, String)>
     for row in observations.iter().filter(|r| ran(r)) {
         let check = get(row, "origin").as_str() == Some("check");
         let what = if check { "una prova" } else { "un piccolo cambiamento ai dati" };
-        if py::truthy(get(row, "timed_out")) {
+        if let Some(problem) = get(row, "page_problem").as_str() {
+            found.push(("program_failed".into(), format!("prova {}: {problem}", index_of(row) + 1)));
+        } else if py::truthy(get(row, "timed_out")) {
             found.push(((if check { "program_failed" } else { "not_coherent" }).into(),
                         format!("{what}: il programma non ha finito entro {RUN_LIMIT_S} secondi")));
         } else if text::strip(&observed_of(row)).is_empty() {
@@ -554,6 +605,19 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
             let t = normalize(&frames_text(get(&result, "frames")));
             return Ok(row_with(&base, vec![("ran", json!(true)), ("observed", s(&t)), ("text", s(&t))]));
         }
+        if get(contract, "kind").as_str() == Some("web") {
+            let result = workspace.check_web(s(""), get(given, "steps").clone(), cancel.clone()).await?;
+            let reason = py::str_or_empty(get(&result, "reason"));
+            if !["", "step_failed", "page_errors", "load_failed", "timeout"].contains(&reason.as_str()) && !reason.starts_with("http_") {
+                return Ok(row_with(&base, vec![("why", s(&reason))]));
+            }
+            let t = normalize(&py::str_or_empty(get(&result, "text")));
+            let mut row = row_with(&base, vec![("ran", json!(true)), ("observed", s(&t)), ("text", s(&t))]);
+            if !reason.is_empty() {
+                py::set(&mut row, "page_problem", s(&page_problem(&reason, &result)));
+            }
+            return Ok(row);
+        }
         let argv = argv_for(contract, &args)?;
         let stdin_value = if stdin.is_empty() { Value::Null } else { py::bytes_value(stdin.as_bytes()) };
         let result = workspace.run_command(Value::Array(argv.clone()), Some(cancel.clone()), json!(RUN_LIMIT_S), Some(stdin_value)).await?;
@@ -597,6 +661,34 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
     result
 }
 
+/// What went wrong on a page, in the delivery's words (the host's browser reports it in codes).
+fn page_problem(reason: &str, result: &Value) -> String {
+    if reason == "step_failed" {
+        if let Some(step) = py::list(get(result, "steps")).iter().find(|s| !py::truthy(get(s, "ok"))) {
+            let what = match get(step, "error").as_str() {
+                Some("not_found") => "non c’è",
+                Some("ambiguous") => "non si distingue da altri controlli",
+                Some("disabled") => "è disattivato",
+                Some("covered") => "è coperto da un altro elemento",
+                _ => "non ha risposto",
+            };
+            return format!("al passo {} ({}) il controllo {what}", py::str_of(get(step, "step")), step_text(step));
+        }
+    }
+    if reason == "page_errors" {
+        if let Some(entry) = py::list(get(result, "console")).iter().find(|e| get(e, "kind").as_str() != Some("alert")) {
+            return format!("la pagina segnala un errore: {}", text::head(&py::str_of(get(entry, "text")), 200));
+        }
+        if let Some(missing) = py::list(get(result, "missing")).first() {
+            return format!("la pagina chiede un file che non c’è: {}", py::str_of(missing));
+        }
+    }
+    match reason {
+        "load_failed" | "timeout" => "la pagina non si è aperta".to_string(),
+        other => format!("la pagina ha risposto {}", other.trim_start_matches("http_")),
+    }
+}
+
 fn tagged(origin: &str, index: usize, how: Option<&str>, row: Value) -> Value {
     let mut out = dict(vec![("origin", s(origin)), ("index", json!(index))]);
     if let Some(how) = how {
@@ -632,7 +724,7 @@ pub async fn check(
             let row = run_one(workspace, contract, &given, attachments, cancel).await?;
             observations.push(tagged("check", index, None, row));
         }
-        if get(contract, "kind").as_str() != Some("window") {
+        if !matches!(get(contract, "kind").as_str(), Some("window") | Some("web")) {
             let texts: Vec<(String, String)> = attachments
                 .iter()
                 .filter_map(|(n, d)| String::from_utf8(d.clone()).ok().map(|t| (n.clone(), t)))
@@ -797,6 +889,7 @@ mod tests {
     struct Fake {
         program: Program,
         files: Mutex<Map<String, Value>>,
+        web: Option<fn(&Value) -> Value>,
     }
 
     fn nope<T>(name: &str) -> JR<T> {
@@ -833,6 +926,9 @@ mod tests {
         }
         fn run_shell<'a>(&'a self, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("run_shell") }) }
         fn observe_app<'a>(&'a self, _: Value, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("observe_app") }) }
+        fn check_web<'a>(&'a self, _: Value, steps: Value, _: Value) -> Fut<'a, JR<Value>> {
+            Box::pin(async move { Ok(match self.web { Some(page) => page(&steps), None => json!({"ok": false, "reason": "web_check_unavailable"}) }) })
+        }
         fn remove_output(&self, path: &str) -> JR<()> { self.files.lock().unwrap().remove(path); Ok(()) }
         fn write_output(&self, path: &str, data: &Value) -> JR<()> { self.files.lock().unwrap().insert(path.into(), data.clone()); Ok(()) }
         fn remove_stray_outputs(&self) -> JR<Value> { nope("remove_stray_outputs") }
@@ -856,7 +952,7 @@ mod tests {
     }
 
     fn run(program: Program, contract: &Value) -> Value {
-        let ws = Fake { program, files: Mutex::new(Map::new()) };
+        let ws = Fake { program, files: Mutex::new(Map::new()), web: None };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(check(&ws, contract, &[], None, None, &Value::Null, &s("state"))).unwrap()
     }
@@ -910,5 +1006,82 @@ mod tests {
         let changed = perturbations(&json!({"args": [], "stdin": "a 9\nb 099\n", "files": [], "keys": ""}), &[]);
         assert_eq!(changed[0].1["stdin"], json!("a 9\nb 100\n"));
         assert_eq!(changed[1].1["stdin"], json!("a 9\n"));
+    }
+
+    // Web pages (kind "web"): the host's browser is the checker's hands.
+
+    fn counter_contract() -> Value {
+        let click = json!({"action": "click", "target": "Aggiungi", "text": ""});
+        validate_contract(&json!({"kind": "web", "command": [], "output": "", "checks": [
+            {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [click]}, "sees": "il contatore dice 1", "shows": ["Clic: 1"]},
+            {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [click, click]}, "sees": "il contatore dice 2", "shows": ["Clic: 2"]}]}))
+    }
+
+    fn run_web(page: fn(&Value) -> Value, contract: &Value) -> Value {
+        let ws = Fake { program: unrunnable, files: Mutex::new(Map::new()), web: Some(page) };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(check(&ws, contract, &[], None, None, &Value::Null, &s("state"))).unwrap()
+    }
+
+    fn clicks(steps: &Value) -> usize {
+        py::list(steps).iter().filter(|s| s["target"] == "Aggiungi").count()
+    }
+    fn counter(steps: &Value) -> Value {
+        json!({"ok": true, "reason": null, "text": format!("Contatore\nClic: {}", clicks(steps)), "console": [], "steps": []})
+    }
+    fn stuck(_: &Value) -> Value {
+        json!({"ok": true, "reason": null, "text": "Contatore\nClic: 0", "console": [], "steps": []})
+    }
+    fn throwing(steps: &Value) -> Value {
+        json!({"ok": false, "reason": "page_errors", "text": format!("Clic: {}", clicks(steps)),
+               "console": [{"kind": "exception", "text": "ReferenceError: Can't find variable: add (line 3)"}], "missing": [], "steps": []})
+    }
+    fn missing_button(_: &Value) -> Value {
+        json!({"ok": false, "reason": "step_failed", "text": "Contatore\nClic: 0", "console": [],
+               "steps": [{"step": 1, "action": "click", "target": "Aggiungi", "ok": false, "error": "not_found", "detail": "Azzera"}]})
+    }
+
+    #[test]
+    fn web_contract_needs_no_command_and_keeps_only_runnable_steps() {
+        let contract = counter_contract();
+        assert_eq!(contract["kind"], json!("web"));
+        assert_eq!(contract["checks"][1]["given"]["steps"].as_array().unwrap().len(), 2);
+        let bad = validate_contract(&json!({"kind": "web", "command": [], "output": "", "checks": [
+            {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [{"action": "drag", "target": "x", "text": ""}]}, "sees": "x", "shows": []}]}));
+        assert!(bad.is_null(), "{bad}");
+        // Other kinds are unchanged: no steps key (the differential holds them equal to Python).
+        assert!(sum_contract()["checks"][0]["given"].get("steps").is_none());
+        assert!(contract_text(&contract).contains("clic su «Aggiungi»"), "{}", contract_text(&contract));
+    }
+
+    #[test]
+    fn a_web_page_that_does_what_the_person_expects_is_verified() {
+        let verdict = run_web(counter, &counter_contract());
+        assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
+    }
+
+    #[test]
+    fn a_web_page_that_ignores_its_clicks_is_reserved() {
+        let verdict = run_web(stuck, &counter_contract());
+        assert_eq!(verdict["state"], json!("reserved"));
+        assert_eq!(verdict["reason"], json!("input_ignored"), "{verdict}");
+    }
+
+    #[test]
+    fn a_page_error_or_a_missing_control_is_a_failed_program() {
+        let verdict = run_web(throwing, &counter_contract());
+        assert_eq!(verdict["reason"], json!("program_failed"), "{verdict}");
+        assert!(verdict["detail"].as_str().unwrap().contains("ReferenceError"), "{verdict}");
+        let verdict = run_web(missing_button, &counter_contract());
+        assert_eq!(verdict["reason"], json!("program_failed"), "{verdict}");
+        assert!(verdict["detail"].as_str().unwrap().contains("Aggiungi"), "{verdict}");
+    }
+
+    #[test]
+    fn without_the_browser_a_web_page_is_not_executed() {
+        let ws = Fake { program: unrunnable, files: Mutex::new(Map::new()), web: None };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let verdict = rt.block_on(check(&ws, &counter_contract(), &[], None, None, &Value::Null, &s("state"))).unwrap();
+        assert_eq!(verdict["reason"], json!("not_executed"), "{verdict}");
     }
 }

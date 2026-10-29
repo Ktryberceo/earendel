@@ -188,6 +188,7 @@ required=(
   bench_shingles.json
   developer-support/earendel_macos.rs
   developer-support/screen_pattern.swift
+  developer-support/web_check.swift
   developer-support/leggi_dati.py
   developer-support/leggi_dati.js
   backup.sh
