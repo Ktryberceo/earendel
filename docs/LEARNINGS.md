@@ -93,6 +93,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-29 — Web search: both DuckDuckGo endpoints share one bot check, its blocks last seconds,
+  and "no network" first shows up as a failed name lookup.** Real use of the host's web search
+  (`docs/research/web-search/real-use-2026-10-29.md`): (1) a query shaped like a compiler error
+  (`error[E0502]: …`) got HTTP 202 with the "anomaly" page from html.duckduckgo.com and
+  lite.duckduckgo.com together, twice in sequence, while the same query alone a minute later gave 8
+  results: the lite endpoint is no independent fallback, and a fixed 5-minute rest would have hidden
+  a provider that recovers in seconds (rest is now 30 s, doubling, cleared by a success). A truly
+  independent keyless engine was not found: Bing's cookieless HTML returned unrelated results,
+  Startpage none without JavaScript, Mojeek a captcha; SearXNG or a person's key is the real backup.
+  (2) With DNS denied (`sandbox-exec`, as with the Wi-Fi off), getaddrinfo's failure reaches Rust as
+  a generic `io::Error` ("failed to lookup address information"), not a connection error, so "no
+  network" was reported as "every provider failed". Test offline handling with DNS denied, not only
+  connections refused. (3) A body can stall after the headers: ureq's deadline then arrives as an
+  `io::Error` wrapping `ureq::Error::Timeout`. (4) Some sites (Stack Overflow) answer 403 to any
+  automated reader; say so and move on, never work around a bot check.
+
 - **2026-10-29 — Checks that run in the project folder hide programs that depend on the working
   directory.** S4 test, project `progetto-fdbb519e1aa1` (Heavy, Rust window app that saves expenses):
   the app saved `spese.dat` and its tests `build/test_*.dat`, both relative. The host ran the test
@@ -764,6 +780,11 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   its parent after the parent had died, got 1 (launchd) and waited for 1 to change, forever. A host
   killed during the child's first second would have left the chat running. Fix: a parent of 1 means
   gone. Evidence: `tests/test_supply_chain.py` `ChatLauncher.test_it_stops_when_the_host_is_gone`.
+- **2026-10-29 — Start check.sh in the background with the harness, never with `&` from zsh.** zsh
+  lowers background jobs' priority (BG_NICE, +5); with `nice -n 19` on top the niceness is already
+  at the ceiling, and `tests/test_curriculum_tasks.py`'s `preexec_fn=os.nice(10)` then fails 32
+  tests with "Exception occurred in preexec_fn". The same commit was green when started normally.
+  Evidence: web-search session, check runs on `8b380add` (red with `&`, green without).
 
 - **2026-10-29 — Bridge tests cannot see a method the native host does not dispatch.** rust/progress-inline
   passed check.sh, its differentials (16,840 cases) and the Rust unit tests, yet on the built

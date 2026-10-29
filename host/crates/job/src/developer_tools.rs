@@ -179,7 +179,37 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 13] = [
 ];
 
 pub fn tool_contract(name: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
-    TOOL_ARGUMENTS.iter().find(|(n, _, _)| *n == name).map(|(_, r, o)| (*r, *o))
+    TOOL_ARGUMENTS.iter().chain(WEB_TOOL_ARGUMENTS.iter()).find(|(n, _, _)| *n == name).map(|(_, r, o)| (*r, *o))
+}
+
+/// The web tools (earendel-web), offered only when the host passes its Web: the app's jobs, never
+/// the bench (Arc Bench measures offline) and never the Python bridge, whose TOOLS stay as they were.
+pub const WEB_TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 2] = [("web_search", &["query"], &[]), ("read_web_page", &["url"], &["from"])];
+
+pub fn is_web_tool(name: &str) -> bool {
+    WEB_TOOL_ARGUMENTS.iter().any(|(n, _, _)| *n == name)
+}
+
+/// Short and generic on purpose: the model learns what a search returns from the results.
+pub fn web_tools() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    CELL.get_or_init(|| {
+        serde_json::json!([
+            {"type": "function", "function": {
+                "name": "web_search",
+                "description": "Search the web (documentation, versions, error messages, datasheets, news). Returns results with their URLs. Snippets can be incomplete: read a page before relying on it, and name the URLs you used in your summary.",
+                "parameters": {"type": "object", "properties": {
+                    "query": {"type": "string", "description": "What to search for, in a few words."}
+                }, "required": ["query"]}}},
+            {"type": "function", "function": {
+                "name": "read_web_page",
+                "description": "Read one public web page as plain text, with its source URL. Long pages come in parts: call again with from to continue.",
+                "parameters": {"type": "object", "properties": {
+                    "url": {"type": "string", "description": "The page's http or https address."},
+                    "from": {"type": "string", "description": "Character offset to continue from (next_from of the previous part)."}
+                }, "required": ["url"]}}}
+        ])
+    })
 }
 
 pub fn tool_names() -> Value {
@@ -584,6 +614,8 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
         "update_plan" => "aggiorna il piano".to_string(),
         "read_skill" => format!("consulta la guida {}", code(&arg("name"), 80)),
         "install_package" => "chiede un pacchetto".to_string(),
+        "web_search" => format!("cerca sul web: {}", code(&arg("query"), 80)),
+        "read_web_page" => format!("legge la pagina {}", code(&arg("url"), 80)),
         "finish" => "chiede la verifica finale".to_string(),
         other => other.to_string(),
     };

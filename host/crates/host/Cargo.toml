@@ -20,6 +20,9 @@ earendel-core = { path = "../core" }
 earendel-job = { path = "../job" }
 earendel-sandbox = { path = "../sandbox" }
 earendel-data = { path = "../data" }
+# web_search: search and page reading for the app's jobs and the chat (/earendel/web/*).
+earendel-web = { path = "../web" }
+url = "=2.5.8"
 pycompat = { path = "../pycompat" }
 serde_json.workspace = true
 # host leaves: flock, statvfs, getrusage, localtime_r, renameatx_np, fd-relative file operations.

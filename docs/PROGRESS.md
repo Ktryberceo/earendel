@@ -19,6 +19,14 @@ cambiato, risultato misurato, prossimo passo.
 - Velocità: Heavy in chat a 131072 così Light resta caricato (prima ogni messaggio li scambiava: 25–62 s alla prima parola); router su Heavy misurato e scartato (97/104).
 - check.sh verde; build in output/dist-031-rc1-fixes. Prova dal vivo rinviata alla prova senza Docker. Aperto: doppia data se lo script si rilancia (37).
 
+## 2026-10-29 — Ricerca web nell'host Rust, senza Docker (Claude, sessione laterale)
+
+- Nuovo crate `earendel-web`: DuckDuckGo (html, poi lite) senza chiave, SearXNG se configurato, Brave/Tavily solo con chiave della persona; ogni errore o limite passa al provider successivo e la risposta dice chi ha risposto.
+- Lettura pagine: testo leggibile limitato con URL di origine, redirect controllati hop per hop, mai indirizzi locali; PDF e immagini descritti. Cache SQLite: ripetizioni istantanee, senza rete risposta dalla cache con data, altrimenti «No internet connection».
+- Job di sviluppo dell'app: strumenti `web_search` e `read_web_page`, pagine lette aggiunte al riepilogo come «Fonti web»; il bench resta offline. Chat: `/earendel/web/search` in formato SearXNG.
+- Uso reale: 9 ricerche su 10 riuscite (~0,66 s), risultati verificati sulle pagine vere; la decima bloccata dal controllo anti-bot di DuckDuckGo. Rete negata con `sandbox-exec`: messaggi chiari in 2–107 ms; trovati e corretti due difetti (DNS assente, timeout del corpo).
+- Prossimo: collegare Open WebUI nativo all'endpoint; lettura del testo dei PDF (datasheet); prova con un modello quando c'è lo slot GPU.
+
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
 - Causa: «Progetto verificato» voleva dire solo «nessuna riserva della revisione»; un programma che ignorava i dati è stato consegnato così.

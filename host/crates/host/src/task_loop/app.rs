@@ -121,6 +121,9 @@ pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
             }
         };
     }
+    // First of all: the web search key must exist before anything starts the chat server, which
+    // reads it (docs/architecture.md, web search).
+    crate::web_search::prepare();
     let scripts = scripts_dir();
     let extras = extras.unwrap_or_else(|| Extras::native(&scripts));
     let revision = match module_revision(&scripts) {

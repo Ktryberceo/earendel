@@ -773,6 +773,7 @@ impl Parts {
             chat_turn_module: c("chat_turn_module"),
             chat_turn_default: c("chat_turn_default"),
             transport: &self.transport,
+            web: None,
         }
     }
 }
