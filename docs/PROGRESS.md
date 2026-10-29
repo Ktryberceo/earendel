@@ -3,14 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
-## 2026-10-29 — Hermes installato: indagine e direzione offline (Codex)
+## 2026-10-29 — Hermes: analisi approfondita e prove dei contratti (Codex)
 
-- Report: `docs/research/hermes-agent/installed-review-2026-10-29.md`; checkout Hermes e ASAR identificati, analisi statica REA con copertura semantica parziale.
-- Il gateway aveva una connessione HTTPS esterna nel campione: provider e contenuto non ispezionati; nessuna prova di isolamento della macchina.
-- Riconciliate le adozioni già presenti e le indicazioni superate del report precedente; priorità proposte: esiti verificabili, ambiente offline, continuità sui repository.
-- Nessuna modifica al prodotto, ai modelli o alla configurazione; nessuna nuova inferenza o misura comparativa.
-- `scripts/check.sh` verde: 1401 test Python (6 skip) + 33, 6 suite Node, SDK Rust; log accanto al report. Nessun sottoinsieme bench interessato da modifiche al codice.
-- Prossimo operativo invariato: S4 dello switch Rust; proposte del report da qualificare con prove dedicate.
+- Report: `docs/research/hermes-agent/deep-review-2026-10-29.md`; script/log/hash e ledger REA esportato in `deep-2026-10-29/` (analisi semantica parziale).
+- Suite Hermes selezionate: 333 PASS e 6 skip; un primo guard FAIL sul percorso installato è conservato e passa su copia dei sorgenti non modificata.
+- DB reale e SIGKILL: 221 append recuperate, 50 rotazioni coerenti; effetto simulato senza risultato → UNKNOWN; dedup admission e coda fermata provati.
+- Loop/HTTP/strumenti reali con peer pilotato: feedback e correzione guidata funzionano; anche due solleciti ignorati possono terminare con codice errato. Nessun modello reale.
+- Discovery rimandata (13 tool Arc: circa 1791 token stimati); promozione skill da conteggi caller riprodotta; Docker/delegate Python non ancora portati nel Rust esaminato.
+- Prodotto/modelli/configurazioni invariati; baseline `scripts/check.sh` verde già registrata (1401+33, 6 skip, 6 suite Node, SDK), nessun sottoinsieme bench di modello interessato.
+- Prossimo operativo invariato: S4 Rust e accettazione già assegnata; poi journal, ambiente offline e provenienza skill proposti, da qualificare separatamente.
 
 ## 2026-10-26 — M1.26: Claude dentro Earendel come misura permanente (Claude, sessione laterale B)
 

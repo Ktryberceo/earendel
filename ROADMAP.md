@@ -93,9 +93,10 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
-Research update 2026-10-29: [installed Hermes review](docs/research/hermes-agent/installed-review-2026-10-29.md)
-reconciles the earlier research with current code and proposes offline-environment, continuity and
-verification work. Documentation only; no product/model/configuration change or new inference run.
+Research update 2026-10-29: [deep Hermes review](docs/research/hermes-agent/deep-review-2026-10-29.md)
+adds controlled crash/DB/tool-loop/context probes and a separate Python/Rust gap analysis, with
+[reusable evidence](docs/research/hermes-agent/deep-2026-10-29/README.md). Research only: no product,
+model or personal configuration change; scripted HTTP peer, no new model inference.
 Next operational priority remains the Rust switch's S4 native flows below; the report's proposals
 do not replace the active task order or mark any runtime gate complete.
 

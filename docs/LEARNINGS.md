@@ -68,6 +68,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-29 — Recovery needs explicit unknown effects, and promotion needs provenance.** In the
+  Hermes deep probes, a real DB plus SIGKILL between a simulated fsynced tool effect and result commit
+  preserves the canonical transcript and exposes UNKNOWN; the canonical admission queue also stops
+  on an old epoch's started input. This is not arbitrary tool exactly-once. Arc's current receipt
+  admits a new explicit turn after interruption, not a checkpointed loop. Separately, Arc's real
+  `promote` accepts caller-supplied counts with no bench ledger: a trusted-caller API, not an autonomous
+  evidence gate. Keep delivery, verification and skill validity distinct. Source, tests and limits:
+  `docs/research/hermes-agent/deep-review-2026-10-29.md` (Python 15f7138b, Rust 27b0f200, Hermes bf0203a7).
+
 - **2026-10-29 — Hermes's internal guide and the installed code disagree on loop budgets.** At
   `bf0203a7`, `agent/AGENTS.md` says 500 iterations shared with children, but `run_agent.py:241`
   sets `sys.maxsize` in the constructor and `tools/delegate_tool.py:306` gives children a fresh
