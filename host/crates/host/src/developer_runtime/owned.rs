@@ -391,7 +391,10 @@ impl<'e> Rt<'e> {
         )?;
         self.private_write(record, &receipt)?;
         self.publication_remaining(turn)?;
-        self.update(turn, vec![("outcome", s("risposta")), ("phase", s("risposta")), ("notice", s("")), ("settled", json!(true))])?;
+        // The same test as the delivery's headline, for the native app's notification.
+        let verified = earendel_job::developer_checker::labelled_verified(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance}));
+        self.update(turn, vec![("outcome", s("risposta")), ("phase", s("risposta")), ("notice", s("")), ("settled", json!(true)),
+                               ("delivery", s(if verified { "verified" } else { "reserved" }))])?;
         if let Some(trace) = self.trace(turn)? {
             self.sync_kw(&trace, Some("emit"), vec![s("artifact")], kw(vec![("tool", s("project_runner")), ("tool_outcome", s("verified"))]))?;
         }

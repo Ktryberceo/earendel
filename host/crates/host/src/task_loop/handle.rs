@@ -275,6 +275,36 @@ pub fn health_payload(host: &Host, upstream_ok: bool) -> (i64, Value) {
     )
 }
 
+/// `GET /earendel/jobs`: developer jobs that ended since the module started, oldest first.
+pub fn finished_jobs(host: &Host) -> Value {
+    let last = lock(&host.last);
+    let jobs: Vec<Value> = last.jobs.iter().map(|j| json!({"seq": j.seq, "chat_id": j.chat_id, "result": j.result})).collect();
+    json!({"finished": jobs})
+}
+
+/// `finished_jobs` without the jobs of chats this caller cannot open (another account's chats).
+pub async fn visible_jobs(host: &Host, auth: &Headers) -> Res<Value> {
+    let listed = finished_jobs(host);
+    let mut seen: Vec<(String, bool)> = Vec::new();
+    let mut visible = Vec::new();
+    for job in listed["finished"].as_array().cloned().unwrap_or_default() {
+        let chat = job["chat_id"].as_str().unwrap_or("").to_string();
+        let shown = match seen.iter().find(|(c, _)| *c == chat) {
+            Some((_, shown)) => *shown,
+            None => {
+                let path = format!("/api/v1/chats/{}", web::quote(&chat));
+                let shown = !chat.is_empty() && host.exchange("GET", &path, auth, None, 3.0).await?.status == 200;
+                seen.push((chat, shown));
+                shown
+            }
+        };
+        if shown {
+            visible.push(job);
+        }
+    }
+    Ok(json!({"finished": visible}))
+}
+
 fn text(v: &Value) -> String {
     String::from_utf8(dumps(v)).unwrap_or_default()
 }
@@ -344,6 +374,16 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             let host2 = host.clone();
             let value = tokio::task::spawn_blocking(move || host2.services.heavy.status(details)).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
             writer.write(&reply_json(200, &text(&value))).await?;
+        }
+        return Ok(());
+    }
+    if method == "GET" && route == "/earendel/jobs" {
+        // The native app's notification: only jobs whose chat Open WebUI shows this caller.
+        if !authenticated(host, &headers).await? {
+            writer.write(&reply_json(403, "{}")).await?;
+        } else {
+            let listed = visible_jobs(host, &auth_from(&headers)).await?;
+            writer.write(&reply_json(200, &text(&listed))).await?;
         }
         return Ok(());
     }

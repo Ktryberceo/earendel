@@ -26,6 +26,13 @@ cambiato, risultato misurato, prossimo passo.
 - Job di sviluppo dell'app: strumenti `web_search` e `read_web_page`, pagine lette aggiunte al riepilogo come «Fonti web»; il bench resta offline. Chat: `/earendel/web/search` in formato SearXNG.
 - Uso reale: 9 ricerche su 10 riuscite (~0,66 s), risultati verificati sulle pagine vere; la decima bloccata dal controllo anti-bot di DuckDuckGo. Rete negata con `sandbox-exec`: messaggi chiari in 2–107 ms; trovati e corretti due difetti (DNS assente, timeout del corpo).
 - Prossimo: collegare Open WebUI nativo all'endpoint; lettura del testo dei PDF (datasheet); prova con un modello quando c'è lo slot GPU.
+## 2026-10-29 — Notifica dell'esito e Mac sveglio durante un lavoro di Arc (Claude, sessione laterale)
+
+- Parità con Hermes (inventario righe 29-30). L'host Rust segna su ogni turno di progetto l'esito della consegna (stessa regola del titolo «Progetto verificato») e tiene gli ultimi 20 lavori finiti su `GET /earendel/jobs`, con login.
+- L'app interroga ogni 5 s `GET /earendel/task-loop` (già esistente): con turni attivi tiene il Mac sveglio (`PreventUserIdleSystemSleep "Arc sta lavorando"`, visto in `pmset`); a fine lavoro notifica l'esito, il clic apre quella chat.
+- Due voci nel menu Earendel, attive di default. Con l'host Python di riserva: Mac sveglio sì, notifica no.
+- Test: 3 Rust (esito, elenco limitato e senza doppioni, endpoint 200/403), controlli Swift compilati da `tests/test_arc_activity.py`.
+- Non provato nell'app reale (GPU e schermo riservati alla misura): resta la prova con un lavoro breve, notifica e `pmset` durante e dopo.
 
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
