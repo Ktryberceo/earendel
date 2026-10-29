@@ -642,6 +642,47 @@ impl ProjectSessions {
         Ok(json!({"project_id": project_id, "selected_data": selected_data_binding(&workspace)?}))
     }
 
+    /// The folder of one of this account's Arc projects, created by a chat or imported.
+    fn project_root(&self, user: &Value, project_id: &Value) -> Res<PathBuf> {
+        if !fullmatch(project_re(), project_id) {
+            return Err(SessError::session("invalid_project"));
+        }
+        let root = self.owner(user)?.join(plain_str(project_id).unwrap_or(""));
+        if paths::is_symlink(&root)? || !paths::is_dir(&root)? {
+            return Err(SessError::session("project_not_found"));
+        }
+        Ok(root)
+    }
+
+    /// The files the project's last Arc job changed, each with its diff against the pre-job
+    /// state (`earendel_job::journal::review`).
+    pub fn review_last_job(&self, user: &Value, project_id: &Value) -> Res<Value> {
+        let _state = self.lock();
+        let root = self.project_root(user, project_id)?;
+        let mut review = earendel_job::journal::review(&root).map_err(|e| SessError::new("OSError", e.to_string()))?;
+        review["project_id"] = project_id.clone();
+        Ok(review)
+    }
+
+    /// Bring the project back to before its last Arc job. Previews of the project stop first; a
+    /// refusal (`RestoreRefused`, 409) touches nothing.
+    pub fn restore_last_job(&self, resources: &dyn Resources, user: &Value, _window: &Value, project_id: &Value, job_id: &Value) -> Res<Value> {
+        let Some(job_id) = plain_str(job_id).filter(|id| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) else {
+            return Err(SessError::session("invalid_project_request"));
+        };
+        let mut state = self.lock();
+        let root = self.project_root(user, project_id)?;
+        self.stop_project_locked(&mut state, resources, &root.to_string_lossy())?;
+        let mut workspace = self.workspace(&root)?;
+        match earendel_job::journal::restore(&root, job_id, &mut workspace) {
+            Ok(mut restored) => {
+                restored["project_id"] = project_id.clone();
+                Ok(restored)
+            }
+            Err(refusal) => Err(SessError::new("RestoreRefused", json!({"reason": refusal.reason(), "paths": refusal.paths()}).to_string())),
+        }
+    }
+
     pub fn import_selected(&self, user: &Value, _window: &Value, path: &Value) -> Res<Value> {
         let path = valid_selection(path, "invalid_selected_project")?;
         let _state = self.lock();

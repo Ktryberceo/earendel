@@ -425,3 +425,21 @@ fn a_job_without_a_journal_runs_unchanged() {
     assert_eq!(result["ok"], json!(true));
     assert!(!t.0.join(journal::DIR).exists());
 }
+
+/// Measurement probe (design §5: fsync per side-effecting call below 5 ms on the internal SSD):
+/// `cargo test -p earendel-job journal_tests::fsync_cost -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn fsync_cost() {
+    let t = Temp::new("fsync-cost");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    let mut costs = Vec::new();
+    for n in 1..=200 {
+        let started = std::time::Instant::now();
+        let call = opened.intent(n, "write_file", &json!({"path": "a.py", "content": "x"}));
+        opened.result(&call, &json!({"ok": true}), None, None);
+        costs.push(started.elapsed().as_secs_f64() * 1000.0 / 2.0);
+    }
+    costs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!("fsynced append ms: median {:.3}, p95 {:.3}, max {:.3}", costs[100], costs[190], costs[199]);
+}
