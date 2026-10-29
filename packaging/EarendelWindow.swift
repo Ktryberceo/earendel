@@ -1111,10 +1111,11 @@ private func localAccount() -> LocalAccount? {
     let support = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Earendel")
     // The chat without Docker keeps its account in Application Support, even when an older
-    // Docker stack (stopped) still names a checkout with another .env (mac-setup.sh chat_mode).
+    // Docker stack still names a checkout with another .env. Docker is asked only when setup
+    // chose the chat in Docker (mac-setup.sh chat_mode), never to find out.
     let mode = (try? String(contentsOf: support.appendingPathComponent("chat-mode"), encoding: .utf8))?
         .trimmingCharacters(in: .whitespacesAndNewlines)
-    if mode != "native", let stack = stackRoot() {
+    if mode == "docker", let stack = stackRoot() {
         roots.append(stack)
     }
     roots.append(support.path)

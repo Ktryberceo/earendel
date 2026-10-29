@@ -93,7 +93,16 @@ class HostSelection(unittest.TestCase):
         self.home.mkdir()
         self.scripts = self.tmp / 'Resources'
         self.scripts.mkdir()
+        # A checkout (docker-compose.yml beside scripts/): without the bundle the chat stays in
+        # Docker there. The app has no such file; ChatWithoutDocker removes it.
+        (self.tmp / 'docker-compose.yml').write_text('# compose\n')
         self.port = free_port()
+        # A docker that records every call: choosing the chat mode must never run it.
+        self.fake_bin = self.tmp / 'bin'
+        self.fake_bin.mkdir()
+        (self.fake_bin / 'docker').write_text(f'#!/bin/sh\necho "$@" >> {self.tmp}/docker-calls\n'
+                                              'echo 0123456789ab\n')
+        (self.fake_bin / 'docker').chmod(0o755)
         for name in revision_names():
             path = self.scripts / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -105,9 +114,13 @@ class HostSelection(unittest.TestCase):
         self.sources_changed()
         harness = ['set -euo pipefail', f'SCRIPT_DIR={self.scripts}', f'ROOT={self.tmp}/root',
                    line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT')]
-        for name in ('note', 'failure', 'module_is_up', 'task_host', 'listener_host', 'docker_chat_running',
-                     'chat_mode', 'ensure_task_loop'):
+        for name in ('note', 'failure', 'module_is_up', 'task_host', 'listener_host', 'chat_mode',
+                     'ensure_task_loop'):
             harness.append(function(name))
+        # Any helper chat_mode may call (an earlier version probed Docker here).
+        for name in re.findall(r'^([a-z_]+)\(\) \{', SETUP, re.M):
+            if name in function('chat_mode') and name not in ('chat_mode', 'failure', 'task_host'):
+                harness.insert(-1, function(name))
         harness.append('CHAT_MODE="$(chat_mode)"')
         harness.append('ensure_task_loop')
         self.harness = self.tmp / 'harness.sh'
@@ -129,7 +142,7 @@ class HostSelection(unittest.TestCase):
 
     def run_setup(self, host=None, code=0, chat=None):
         self.assertNotIn(self.port, LIVE_PORTS)
-        env = {'PATH': f'{Path(sys.executable).parent}:/usr/bin:/bin:/usr/sbin:/sbin',
+        env = {'PATH': f'{self.fake_bin}:{Path(sys.executable).parent}:/usr/bin:/bin:/usr/sbin:/sbin',
                'HOME': str(self.home), 'EARENDEL_TEST_TASK_LOOP_PORT': str(self.port)}
         if host is not None:
             env['EARENDEL_HOST'] = host
@@ -138,6 +151,7 @@ class HostSelection(unittest.TestCase):
         result = subprocess.run(['/bin/bash', str(self.harness)], env=env, capture_output=True,
                                 text=True, timeout=60)
         self.assertEqual(result.returncode, code, result.stderr)
+        self.assertFalse((self.tmp / 'docker-calls').exists(), 'the chat mode is chosen without running docker')
         return result
 
     def starts(self):
@@ -218,6 +232,53 @@ class HostSelection(unittest.TestCase):
         self.assertEqual(self.starts(), [])
 
 
+class NothingIsInstalled(unittest.TestCase):
+    """The app never downloads or installs Docker Desktop or the Ollama app. A missing Docker (only
+    an explicit EARENDEL_CHAT=docker asks for it) or a missing Ollama (only model-engine.json asks
+    for it) ends setup with a message; nothing is downloaded, opened or run as administrator."""
+
+    def run_step(self, step, extra=()):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            calls = temp / 'calls'
+            bin_dir = temp / 'bin'
+            bin_dir.mkdir()
+            for name in ('open', 'osascript', 'curl', 'hdiutil'):
+                (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {calls}\nexit 7\n')
+                (bin_dir / name).chmod(0o755)
+            (scripts / 'earendel-engine').write_text('#!/bin/sh\necho ollama\n')
+            (scripts / 'earendel-engine').chmod(0o755)
+            script = ['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'CACHE={temp}/cache',
+                      'EARENDEL_NUM_CTX=8192', 'EARENDEL_MODEL_SLOTS=1', 'OLLAMA_APP=/nonexistent/Ollama.app']
+            for name in ('note', 'phase', 'failure', 'model_engine', 'engine_is_up', *extra, step):
+                script.append(function(name))
+            script.append(step)
+            env = {'PATH': f'{bin_dir}:/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(temp)}
+            result = subprocess.run(['/bin/bash', '-c', '\n'.join(script)], env=env, capture_output=True,
+                                    text=True, timeout=60)
+            return result, (calls.read_text().splitlines() if calls.exists() else [])
+
+    def test_no_docker_means_a_message_not_an_install(self):
+        result, calls = self.run_step('ensure_docker')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('Earendel non installa Docker', result.stderr)
+        self.assertEqual(calls, [])
+
+    def test_no_ollama_means_a_message_not_an_install(self):
+        result, calls = self.run_step('ensure_ollama', extra=('ensure_engine',))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('Earendel non installa Ollama', result.stderr)
+        self.assertEqual([c for c in calls if not c.startswith('curl')], [])
+        self.assertFalse([c for c in calls if 'ollama.com' in c])
+
+    def test_the_script_has_no_installer_left(self):
+        for text in ('desktop.docker.com', 'ollama.com/download', 'MacOS/install', 'with administrator privileges',
+                     'install_docker', 'install_ollama'):
+            self.assertNotIn(text, SETUP)
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -257,6 +318,18 @@ class ChatWithoutDocker(HostSelection):
         self.run_setup(chat='docker')
         self.assertEqual(len(self.starts()), 3)
         self.assertEqual(set(self.chat_env(self.starts()[-1]).values()), {None})
+
+    def test_a_running_docker_chat_does_not_change_the_choice(self):
+        # Earlier the app ran `docker ps` and chose Docker when its old container was up.
+        self.bundle()
+        self.run_setup()
+        self.assertEqual(self.starts()[-1]['env']['EARENDEL_OPENWEBUI_DIR'], str(self.scripts / 'open-webui'))
+
+    def test_the_app_without_its_chat_stops_instead_of_using_docker(self):
+        (self.tmp / 'docker-compose.yml').unlink()
+        result = self.run_setup(code=1)
+        self.assertIn('pacchetto di Earendel è incompleto', result.stderr)
+        self.assertEqual(self.starts(), [])
 
     def test_the_python_host_cannot_run_the_chat(self):
         self.bundle()

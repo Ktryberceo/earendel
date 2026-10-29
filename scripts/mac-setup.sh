@@ -25,7 +25,6 @@ fi
 # module's port, so tests/test_host_selection.py never touches the live 47321.
 TASK_PORT="${EARENDEL_TEST_TASK_LOOP_PORT:-47321}"
 CHAT_URL="http://127.0.0.1:${TASK_PORT}"
-CACHE="${HOME}/Library/Caches/Earendel"
 CREATED_ENV=0
 email=""
 admin=""
@@ -56,7 +55,7 @@ if [ "$(uname -m)" != "arm64" ]; then
   exit 1
 fi
 if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 14 ]; then
-  failure "Questa versione richiede macOS 14 o successivo e una versione compatibile di Docker Desktop."
+  failure "Questa versione richiede macOS 14 o successivo."
   exit 1
 fi
 
@@ -165,27 +164,27 @@ listener_host() {
 
 # Where the chat (Open WebUI) runs. native: earendel-host runs the copy bundled in the app
 # (Resources/open-webui, host/crates/host/src/chat_server.rs), SQLite and Chroma in Application
-# Support, no Docker. docker: docker-compose.yml as before. EARENDEL_CHAT chooses; by default native
-# when the bundle is there, the host is Rust and Docker's chat container is not running (that
-# stack keeps serving its own data until it is stopped).
+# Support, no Docker. docker: docker-compose.yml, only when asked for (EARENDEL_CHAT=docker), with the
+# Python host (rollback, it cannot run the chat) or from a checkout without the bundle. Docker is
+# never run to choose: an old earendel-open-webui container does not change the answer.
 CHAT_BUNDLE="${SCRIPT_DIR}/open-webui"
 SUPPORT="${HOME}/Library/Application Support/Earendel"
-docker_chat_running() {
-  command -v docker >/dev/null 2>&1 || return 1
-  [ -n "$(docker ps -q --filter 'name=^earendel-open-webui$' --filter status=running 2>/dev/null || true)" ]
-}
-
 chat_mode() {
   case "${EARENDEL_CHAT:-}" in
     native|docker) printf '%s\n' "$EARENDEL_CHAT"; return 0 ;;
     "") ;;
     *) failure "EARENDEL_CHAT può valere native o docker."; return 1 ;;
   esac
-  if [ -f "${CHAT_BUNDLE}/serve.py" ] && [ "$(task_host 2>/dev/null)" = rust ] && ! docker_chat_running; then
-    printf 'native\n'
-  else
-    printf 'docker\n'
+  if [ -f "${CHAT_BUNDLE}/serve.py" ]; then
+    if [ "$(task_host 2>/dev/null)" = rust ]; then printf 'native\n'; else printf 'docker\n'; fi
+    return 0
   fi
+  if [ -f "${SCRIPT_DIR}/../docker-compose.yml" ]; then
+    printf 'docker\n'
+    return 0
+  fi
+  failure "Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel."
+  return 1
 }
 
 ensure_task_loop() {
@@ -312,76 +311,12 @@ chat_ready() {
   fi
 }
 
-as_admin() {
-  osascript - "$@" <<'EOF'
-on run argv
-  do shell script (item 1 of argv) with administrator privileges
-end run
-EOF
-}
-
-download() {
-  python3 -B "${SCRIPT_DIR}/installer_io.py" download "$1" "$2"
-}
-
-detach_mount() {
-  local mount="$1"
-  if [ -n "$mount" ]; then
-    hdiutil detach "$mount" >/dev/null 2>&1 || hdiutil detach -force "$mount" >/dev/null 2>&1 || true
-    case "$mount" in */Earendel-mount-*) rmdir "$mount" 2>/dev/null || true ;; esac
-  fi
-}
-
-mount_dmg() {
-  python3 -B "${SCRIPT_DIR}/installer_io.py" mount "$1"
-}
-
-install_docker() {
-  local arch url dmg mount install_bin
-  case "$(uname -m)" in
-    arm64) arch="arm64" ;;
-    x86_64) arch="amd64" ;;
-    *)
-      failure "Questo Mac non è supportato."
-      exit 1
-      ;;
-  esac
-  url="https://desktop.docker.com/mac/main/${arch}/Docker.dmg"
-  dmg="${CACHE}/Docker.dmg"
-  note "Manca Docker. Lo scarico."
-  note "Il Mac ti chiederà la password del computer: è quella che usi per installare i programmi."
-  download "$url" "$dmg"
-  if ! mount="$(mount_dmg "$dmg")"; then
-    failure "Non riesco ad aprire il pacchetto. Il file scaricato è conservato e il rapporto contiene il dettaglio."
-    exit 1
-  fi
-  install_bin="$(find "$mount" -maxdepth 4 -type f -path '*/MacOS/install' -print -quit || true)"
-  if [ -z "$install_bin" ]; then
-    detach_mount "$mount"
-    failure "Il file di Docker non è quello che mi aspettavo."
-    exit 1
-  fi
-  if ! as_admin "$(printf '%q' "$install_bin") --user $(printf '%q' "$(id -un)")"; then
-    detach_mount "$mount"
-    failure "Senza la password del computer non posso installare Docker."
-    exit 1
-  fi
-  detach_mount "$mount"
-  rm -f "$dmg"
-}
-
 ensure_docker() {
   phase docker "Preparo i servizi locali."
+  # Only the chat in Docker, chosen explicitly, gets here; Earendel never installs Docker.
   if ! command -v docker >/dev/null 2>&1; then
-    if [ -d /Applications/Docker.app ]; then
-      note "Finisco l'installazione di Docker."
-      if ! as_admin "/Applications/Docker.app/Contents/MacOS/install --user $(printf '%q' "$(id -un)")"; then
-        failure "Senza la password del computer non posso finire l'installazione di Docker."
-        exit 1
-      fi
-    else
-      install_docker
-    fi
+    failure "La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto."
+    exit 1
   fi
   if docker info >/dev/null 2>&1; then
     return 0
@@ -404,37 +339,14 @@ ensure_docker() {
   exit 1
 }
 
-install_ollama() {
-  local dmg mount app
-  dmg="${CACHE}/Ollama.dmg"
-  note "Manca Ollama. Lo scarico."
-  download "https://ollama.com/download/Ollama.dmg" "$dmg"
-  if ! mount="$(mount_dmg "$dmg")"; then
-    failure "Non riesco ad aprire il pacchetto. Il file scaricato è conservato e il rapporto contiene il dettaglio."
-    exit 1
-  fi
-  app="$(find "$mount" -maxdepth 2 -type d -name 'Ollama.app' -print -quit || true)"
-  if [ -z "$app" ]; then
-    detach_mount "$mount"
-    failure "Il file di Ollama non è quello che mi aspettavo."
-    exit 1
-  fi
-  if ! as_admin "cp -R $(printf '%q' "$app") /Applications/Ollama.app"; then
-    detach_mount "$mount"
-    failure "Senza la password del computer non posso installare Ollama."
-    exit 1
-  fi
-  detach_mount "$mount"
-  rm -f "$dmg"
-}
-
+OLLAMA_APP=/Applications/Ollama.app
 ollama_bin() {
   if command -v ollama >/dev/null 2>&1; then
     command -v ollama
     return 0
   fi
-  if [ -x /Applications/Ollama.app/Contents/Resources/ollama ]; then
-    printf '%s\n' /Applications/Ollama.app/Contents/Resources/ollama
+  if [ -x "${OLLAMA_APP}/Contents/Resources/ollama" ]; then
+    printf '%s\n' "${OLLAMA_APP}/Contents/Resources/ollama"
     return 0
   fi
   return 1
@@ -477,8 +389,10 @@ ensure_ollama() {
     return
   fi
   phase ollama "Preparo il motore dei modelli."
-  if [ ! -d /Applications/Ollama.app ]; then
-    install_ollama
+  # Ollama only when model-engine.json chooses it; Earendel never installs the Ollama app.
+  if [ ! -d "$OLLAMA_APP" ]; then
+    failure "Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato."
+    exit 1
   fi
   local limits="${SCRIPT_DIR}/install-ollama-limits.sh"
   if [ -f "$limits" ]; then
