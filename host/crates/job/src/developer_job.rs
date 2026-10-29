@@ -40,6 +40,9 @@ pub struct ClassAttrs {
     pub max_input_files: usize,
     pub max_input_bytes: usize,
     pub input_preview_lines: usize,
+    /// A reference document (PDF, Word, PowerPoint, notebook) larger than `max_input_bytes` is
+    /// kept for read_file up to this size, without a copy in build/in/ (Rust only, 2026-10-29).
+    pub max_document_bytes: usize,
     pub input_preview_chars: usize,
     pub refusals_per_source: i64,
     pub review_v2_thinking: Value,
@@ -58,6 +61,7 @@ impl Default for ClassAttrs {
             max_input_files: 4,
             max_input_bytes: 1024 * 1024,
             input_preview_lines: 8,
+            max_document_bytes: earendel_documents::MAX_DOCUMENT_BYTES,
             input_preview_chars: 1500,
             refusals_per_source: 2,
             review_v2_thinking: json!(true),

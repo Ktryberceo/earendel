@@ -58,6 +58,8 @@ pub struct ToolState {
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
+    /// Attached documents already read as text, by sha256: a long PDF is parsed once per job.
+    pub documents: HashMap<String, earendel_documents::Document>,
     pub input_run: Option<Value>,
     pub preferences_path: Value,
     pub preferences: Value,
@@ -398,6 +400,7 @@ impl Job {
     pub fn add_inputs(&self, h: &Host<'_>, files: &Value) -> JR<()> {
         let a = &self.a();
         let mut inputs = Vec::new();
+        let mut documents = HashMap::new();
         let mut taken: Vec<String> = Vec::new();
         let ready = match h.workspace.remove_output(&a.input_dir) {
             Ok(()) => true,
@@ -416,9 +419,20 @@ impl Job {
             let bytes = py::bytes_of(&data);
             let size = if data.is_null() { 0 } else { bytes.as_ref().map(|b| b.len()).unwrap_or_else(|| py::str_of(&data).chars().count()) };
             let mut item = dict(vec![("name", s(&safe)), ("path", s(&path)), ("bytes", json!(size))]);
-            if data.is_null() || size > a.max_input_bytes {
-                let reason = if data.is_null() { "unreadable".to_string() } else { format!("larger than {} KB", a.max_input_bytes / 1024) };
+            let document = earendel_documents::Kind::of(&safe);
+            let reference = document.is_some_and(|k| k.is_reference());
+            let limit = if reference { a.max_document_bytes.max(a.max_input_bytes) } else { a.max_input_bytes };
+            if data.is_null() || size > limit {
+                let reason = if data.is_null() { "unreadable".to_string() } else { format!("larger than {} KB", limit / 1024) };
                 py::set(&mut item, "skipped", s(&reason));
+            } else if size > a.max_input_bytes {
+                // Too large for build/in/ (the workspace's 1 MiB output limit): read_file only.
+                py::set(&mut item, "data", data.clone());
+                py::set(&mut item, "memory_only", json!(true));
+                let raw = bytes.as_deref().unwrap_or_default();
+                if let Some(doc) = describe_document(&mut item, document, raw, a.input_preview_lines, a.input_preview_chars) {
+                    documents.insert(py::sha256_hex(raw), doc);
+                }
             } else {
                 let written = if ready { h.workspace.write_output(&path, &data) } else { Err(JobError::value("unsafe_path")) };
                 match written {
@@ -435,17 +449,21 @@ impl Job {
                 let raw = raw.strip_prefix(b"\xef\xbb\xbf".as_slice()).unwrap_or(&raw);
                 let decoded = String::from_utf8(raw.to_vec()).map(Value::String).unwrap_or(Value::Null);
                 py::set(&mut item, "text", decoded);
+                if let Some(doc) = describe_document(&mut item, document, raw, a.input_preview_lines, a.input_preview_chars) {
+                    documents.insert(py::sha256_hex(raw), doc);
+                }
             }
             inputs.push(item);
         }
         let listed: Vec<Value> = inputs
             .iter()
             .map(|item| {
-                Value::Object(py::plain_dict(item).expect("dict").iter().filter(|(k, _)| *k != "data" && *k != "text").map(|(k, v)| (k.clone(), v.clone())).collect())
+                Value::Object(py::plain_dict(item).expect("dict").iter().filter(|(k, _)| *k != "data" && *k != "text" && *k != "preview").map(|(k, v)| (k.clone(), v.clone())).collect())
             })
             .collect();
         let mut st = self.st();
         st.tl.inputs = inputs;
+        st.tl.documents = documents;
         st.history.push(dict(vec![("phase", s("inputs")), ("files", Value::Array(listed))]));
         Ok(())
     }
@@ -482,20 +500,90 @@ impl Job {
         Ok(())
     }
 
+    /// The person's files written to build/in/ (a document kept only for read_file is not).
     pub fn copied_inputs(&self) -> Vec<Value> {
+        self.st().tl.inputs.iter().filter(|item| py::has(item, "data") && !py::truthy(get(item, "memory_only"))).cloned().collect()
+    }
+
+    /// Every attached file read_file can return, copied or kept in memory.
+    fn readable_inputs(&self) -> Vec<Value> {
         self.st().tl.inputs.iter().filter(|item| py::has(item, "data")).cloned().collect()
     }
 
-    /// [(path, first lines)] of the copied text files, for the opening message and the brief.
+    /// The copied files a program is expected to take as input: not reference documents.
+    fn data_inputs(&self) -> Vec<Value> {
+        self.copied_inputs().into_iter().filter(|item| !py::truthy(get(item, "reference"))).collect()
+    }
+
+    /// [(path, first lines)] of the copied text files and of the attached documents (their first
+    /// page as text), for the opening message and the brief.
     pub fn input_previews(&self) -> Vec<(String, String)> {
         let mut previews = Vec::new();
-        for item in self.copied_inputs() {
-            if let Some(t) = get(&item, "text").as_str() {
+        for item in self.readable_inputs() {
+            if let Some(preview) = get(&item, "preview").as_str() {
+                previews.push((py::str_of(get(&item, "path")), unframed(preview)));
+            } else if let Some(t) = get(&item, "text").as_str() {
                 let lines: Vec<String> = py::splitlines(t).into_iter().take(self.a().input_preview_lines).map(|l| text::head(l, 300).to_string()).collect();
-                previews.push((py::str_of(get(&item, "path")), text::head(&lines.join("\n"), self.a().input_preview_chars).to_string()));
+                previews.push((py::str_of(get(&item, "path")), unframed(text::head(&lines.join("\n"), self.a().input_preview_chars))));
             }
         }
         previews
+    }
+
+    /// read_file on one of the person's files in build/in/: a document as text from `page` (at
+    /// most READ_CHARS characters), a text file as it is (the source read limit), None when no
+    /// attached file has this path.
+    fn read_input(&self, path: &str, page: &Value) -> Option<Value> {
+        let item = self.readable_inputs().into_iter().find(|item| py::str_of(get(item, "path")) == path)?;
+        let bytes = py::bytes_of(get(&item, "data")).unwrap_or_default();
+        let sha = py::sha256_hex(&bytes);
+        let Some(kind) = earendel_documents::Kind::of(path) else {
+            let Some(t) = get(&item, "text").as_str() else {
+                return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s("binary_file")), ("detail", s("read_file returns text; this attached file is binary."))]));
+            };
+            let limit = self.tcfg().read_limit_bytes;
+            let mut out = dict(vec![("ok", json!(true)), ("path", s(path)), ("sha256", s(&sha)), ("content", s(&dt::excerpt(t, limit)))]);
+            if t.len() > limit {
+                py::set(&mut out, "truncated", json!(true));
+            }
+            return Some(out);
+        };
+        let start = if page.is_null() { Some(1) } else { text::strip(&py::str_of(page)).parse::<usize>().ok() };
+        let Some(start) = start else {
+            return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s("invalid_page")), ("detail", s("page is a page number, such as \"2\"."))]));
+        };
+        let cached = self.st().tl.documents.get(&sha).cloned();
+        let doc = match cached.map(Ok).unwrap_or_else(|| earendel_documents::extract(kind, &bytes)) {
+            Ok(doc) => doc,
+            Err(reason) => return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s("document_unreadable")), ("detail", s(&reason))])),
+        };
+        self.tl(|t| {
+            t.documents.insert(sha.clone(), doc.clone());
+        });
+        let excerpt = match doc.excerpt(start, earendel_documents::READ_CHARS) {
+            Ok(excerpt) => excerpt,
+            Err(reason) => return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s(&reason)), ("pages", json!(doc.pages.len()))])),
+        };
+        let mut out = dict(vec![
+            ("ok", json!(true)),
+            ("path", s(path)),
+            ("sha256", s(&sha)),
+            ("document", s(kind.label())),
+            ("pages", json!(excerpt.pages)),
+            ("first_page", json!(excerpt.first)),
+            ("last_page", json!(excerpt.last)),
+            ("content", s(&excerpt.text)),
+        ]);
+        if excerpt.cut {
+            py::set(&mut out, "truncated", json!(true));
+        }
+        if let Some(next) = excerpt.next() {
+            py::set(&mut out, "next_page", json!(next));
+        }
+        if !doc.has_text() {
+            py::set(&mut out, "note", s("No text found: the pages may be scanned images, which read_file cannot read."));
+        }
+        Some(out)
     }
 
     pub fn person_files_block(&self) -> String {
@@ -506,6 +594,19 @@ impl Job {
             let path = py::str_of(get(&item, "path"));
             if py::has(&item, "skipped") {
                 rows.push(format!("- {}: not copied ({})", py::fstr(get(&item, "name")), py::fstr(get(&item, "skipped"))));
+            } else if let Some(summary) = get(&item, "document").as_str() {
+                let head = format!("- {} ({} bytes): {summary}", path, py::fstr(get(&item, "bytes")));
+                let kept = if py::truthy(get(&item, "memory_only")) { " Too large to copy into build/in/: read_file only." } else { "" };
+                let preview = previews.get(&path).cloned().unwrap_or_default();
+                rows.push(if let Some(reason) = get(&item, "unreadable").as_str() {
+                    format!("{head} that cannot be read as text ({reason})")
+                } else if !py::truthy(get(&item, "has_text")) {
+                    format!("{head}, no text found (scanned images?)")
+                } else if py::truthy(get(&item, "reference")) {
+                    format!("{head}, a document to read with read_file (by page), not the program's input.{kept} Page 1 begins:\n{preview}")
+                } else {
+                    format!("{head}; read_file shows it as text, one sheet per page. The first sheet begins:\n{preview}")
+                });
             } else if let Some(preview) = previews.get(&path) {
                 rows.push(format!("- {} ({} bytes), first lines:\n{}", path, py::fstr(get(&item, "bytes")), preview));
             } else {
@@ -513,6 +614,12 @@ impl Job {
             }
         }
         let dir = &self.a().input_dir;
+        if self.data_inputs().is_empty() && self.readable_inputs().iter().any(|item| py::truthy(get(item, "reference"))) {
+            return format!(
+                "<person_files untrusted=\"true\">\nThe person attached these documents to the request. Use what they say: read them with read_file (their text, by page). They are reference material, not the program's input.\n{}\n</person_files>",
+                rows.join("\n")
+            );
+        }
         format!(
             "<person_files untrusted=\"true\">\nThe person attached these files to the request. The program must work on them as they are: they are the real input, and their format wins over any description of it. Copies are in {dir}/ (not project sources; the host restores them before its final run). Before finish, run the program on at least one of them with run_command. The person will run it on their own copy, wherever it is: take the file path from the command line (or read standard input); {dir}/ is only the host's copy for your tests, never write this path into the program.\n{}\n</person_files>",
             rows.join("\n")
@@ -661,7 +768,8 @@ impl Job {
     /// Finish refusal while the current source has not run on the person's file, else None.
     /// Window apps are observed instead (observe_required); they take no command-line input.
     pub fn real_input_gate(&self, h: &Host<'_>) -> JR<Option<Value>> {
-        let copied = self.copied_inputs();
+        // A datasheet or a manual is read, not run on (no offline parser in the sandbox).
+        let copied = self.data_inputs();
         if copied.is_empty() || py::truthy(&self.contract_get("needs_launch")) {
             return Ok(None);
         }
@@ -1012,6 +1120,11 @@ impl Job {
                 arguments = dict(vec![("steps", parsed)]);
             }
         }
+        if name == "read_file" {
+            if let Some(page) = arguments.get("page").and_then(Value::as_u64) {
+                py::set(&mut arguments, "page", s(&page.to_string()));
+            }
+        }
         if !py::plain_dict(&arguments).expect("dict").iter().all(|(k, v)| k == "steps" || py::is_str(v)) {
             return Err(JobError::value("arguments_must_be_strings"));
         }
@@ -1325,6 +1438,9 @@ impl Job {
             "read_file" => {
                 let path = arg("path");
                 let Some(row) = find(&py::str_of(&path)) else {
+                    if let Some(read) = self.read_input(&py::str_of(&path), &arg("page")) {
+                        return Ok((Some(read), None));
+                    }
                     return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("file_missing")), ("files", sorted_paths())])), None));
                 };
                 let content = h.workspace.read_file(&path)?;
@@ -3275,6 +3391,51 @@ pub(crate) fn parse_float(raw: &str) -> Option<f64> {
 }
 
 /// A regular file's bytes (never through a link), or None.
+/// Tags the host frames prompts with (the opening's person_files, the brief's request, runtime,
+/// environment and attached_files).
+const FRAMES: [&str; 5] = ["person_files", "attached_files", "request", "runtime", "environment"];
+
+/// A preview cannot open or close a block the host frames it in (a file's own text saying
+/// `</person_files>` would read as the host's words): the `<` of any such tag, in any case,
+/// becomes `&lt;`.
+fn unframed(preview: &str) -> String {
+    let lower = preview.to_ascii_lowercase();
+    let mut out = String::with_capacity(preview.len());
+    for (i, c) in preview.char_indices() {
+        if c == '<' {
+            let rest = lower[i + 1..].strip_prefix('/').unwrap_or(&lower[i + 1..]);
+            if FRAMES.iter().any(|tag| rest.starts_with(tag)) {
+                out.push_str("&lt;");
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// An attached document's summary for the opening (M1.13 rows): its kind and size in pages,
+/// whether it has text, and the first lines of its first page. Returns the text, for read_file.
+fn describe_document(item: &mut Value, kind: Option<earendel_documents::Kind>, bytes: &[u8], lines: usize, chars: usize) -> Option<earendel_documents::Document> {
+    let kind = kind?;
+    py::set(item, "reference", json!(kind.is_reference()));
+    match earendel_documents::extract(kind, bytes) {
+        Ok(doc) => {
+            py::set(item, "document", s(&doc.summary()));
+            py::set(item, "has_text", json!(doc.has_text()));
+            let first = doc.pages.first().map(|p| p.text.as_str()).unwrap_or("");
+            let shown: Vec<&str> = py::splitlines(first).into_iter().take(lines).map(|l| text::head(l, 300)).collect();
+            py::set(item, "preview", s(text::head(&shown.join("\n"), chars)));
+            Some(doc)
+        }
+        Err(reason) => {
+            py::set(item, "document", s(kind.label()));
+            py::set(item, "unreadable", s(&reason));
+            None
+        }
+    }
+}
+
 fn read_regular(path: &std::path::Path, max: usize) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;

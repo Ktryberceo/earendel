@@ -67,7 +67,7 @@ cp scripts/developer_skills.py "${APP}/Contents/Resources/developer_skills.py"
 cp scripts/developer_skill_learning.py "${APP}/Contents/Resources/developer_skill_learning.py"
 cp scripts/skill_usage.py "${APP}/Contents/Resources/skill_usage.py"
 mkdir -p "${APP}/Contents/Resources/licenses"
-cp scripts/licenses/hermes-agent-MIT.txt "${APP}/Contents/Resources/licenses/hermes-agent-MIT.txt"
+cp scripts/licenses/*.txt "${APP}/Contents/Resources/licenses/"
 # Learned skills refuse bench task text; the app carries only hashes of it (M1.24).
 "${PYTHON:-python3}" scripts/developer_skill_learning.py bench-shingles > "${APP}/Contents/Resources/bench_shingles.json"
 cp scripts/developer_acceptance.py "${APP}/Contents/Resources/developer_acceptance.py"
@@ -127,18 +127,20 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
 
 # Rust host (branch rust/migration, docs/rust-migration/S4-integration.md): earendel-host serves
 # 47321 by default (mac-setup.sh ensure_task_loop; EARENDEL_HOST=python selects task_loop.py) and
-# finds earendel-migrate, its data migration runner, beside itself. EARENDEL_HOST_BIN_DIR takes
-# both from a release build made elsewhere (for example from a pinned commit); otherwise cargo
+# finds earendel-migrate (data migrations) and earendel-documents beside itself. EARENDEL_HOST_BIN_DIR takes
+# all three from a release build made elsewhere (for example from a pinned commit); otherwise cargo
 # builds them here, into CARGO_TARGET_DIR when set.
 HOST_BIN_DIR="${EARENDEL_HOST_BIN_DIR:-}"
 if [ -z "$HOST_BIN_DIR" ]; then
   HOST_TARGET="${CARGO_TARGET_DIR:-$PWD/host/target}"
   (cd host && CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
     -p earendel-verify --bin earendel-host -p earendel-data --bin earendel-migrate \
-    -p earendel-engine --bin earendel-engine -p earendel-setup --bin earendel-setup)
+    -p earendel-engine --bin earendel-engine -p earendel-setup --bin earendel-setup \
+    -p earendel-documents --bin earendel-documents)
   HOST_BIN_DIR="${HOST_TARGET}/release"
 fi
-for name in earendel-host earendel-migrate earendel-engine earendel-setup; do
+# earendel-documents reads attached PDF/Office/notebook files for the job, in a process of its own.
+for name in earendel-host earendel-migrate earendel-engine earendel-setup earendel-documents; do
   cp "${HOST_BIN_DIR}/${name}" "${APP}/Contents/Resources/${name}"
   chmod 755 "${APP}/Contents/Resources/${name}"
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "${APP}/Contents/Resources/${name}"
@@ -157,6 +159,7 @@ required=(
   llama.cpp/llama-server
   llama.cpp/PROVENANCE.txt
   licenses/llama.cpp-MIT.txt
+  earendel-documents
   resident_model.py
   prepare_models.py
   heavy_model.py
@@ -201,6 +204,12 @@ required=(
   developer_skill_learning.py
   skill_usage.py
   licenses/hermes-agent-MIT.txt
+  licenses/pdf-extract-MIT.txt
+  licenses/lopdf-MIT.txt
+  licenses/calamine-MIT.txt
+  licenses/zip-MIT.txt
+  licenses/quick-xml-MIT.txt
+  licenses/flate2-MIT.txt
   bench_shingles.json
   developer-support/earendel_macos.rs
   developer-support/screen_pattern.swift

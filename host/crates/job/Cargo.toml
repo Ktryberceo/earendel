@@ -15,6 +15,8 @@ earendel-sandbox = { path = "../sandbox" }
 earendel-data = { path = "../data" }
 # web_search / read_web_page, offered only when the host passes its Web (the app, never the bench).
 earendel-web = { path = "../web" }
+# read_file on attached PDF, Office files and notebooks (2026-10-29).
+earendel-documents = { path = "../documents" }
 serde_json.workspace = true
 libc.workspace = true
 tokio = { version = "=1.54.1", features = ["rt", "time", "net", "io-util", "sync", "macros"] }

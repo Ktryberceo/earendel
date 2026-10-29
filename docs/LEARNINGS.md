@@ -153,6 +153,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   changing that needs a bench measurement first. Evidence (read only):
   `~/Library/Application Support/Earendel/Projects/2bd7dfd1a3d1f57f014c5ed6/.earendel-jobs/fdbb519e1aa1…-evidence.json`
   (history rows 40, 55, 64), its `main.rs`, `RuntimeDiagnostics/events.jsonl` request `a395e060…`.
+- **2026-10-29 — Reading documents in jobs: what the obvious choice gets wrong.** (1) The chat's PDF
+  reading is Open WebUI's loader inside its container; the job cannot reuse it, so the host parses
+  documents itself (`host/crates/documents`). (2) On a Chrome-printed datasheet table, lopdf's
+  `extract_text` puts every cell on its own line; pdf-extract keeps a row together ("Supply voltage
+  2.7 3.3 5.5 V"). (3) `pdf_extract::extract_text_from_mem_by_pages` stops at the first page that
+  fails; read pages one by one. (4) Zip sizes are declared by the file and calamine and lopdf inflate
+  without a cap: count bytes actually inflated, and run the parsers in a child process killed at the
+  limit, because a timed-out thread cannot be stopped (two security reviews, commits `f5f2096c`,
+  `17c51cd0`). (5) The workspace's `write_output` caps a file at 1 MiB, the size of many real
+  datasheets: a larger reference document is kept in memory for read_file only. (6) A reference
+  document must not trigger `real_input_required`: the sandbox has no offline PDF parser, so the gate
+  would push the model to parse the PDF in its program. (7) Headless Chrome exits 2 after
+  `--print-to-pdf` succeeds. Tests: `host/crates/documents/src/tests.rs`, `tests/helper.rs`,
+  `job_tests.rs` (documents).
 
 - **2026-10-29 — Recovery needs explicit unknown effects, and promotion needs provenance.** In the
   Hermes deep probes, a real DB plus SIGKILL between a simulated fsynced tool effect and result commit
