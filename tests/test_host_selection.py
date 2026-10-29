@@ -271,3 +271,35 @@ class ChatWithoutDocker(HostSelection):
         self.assertIn('EARENDEL_CHAT', result.stderr)
         self.assertEqual(self.starts(), [])
 
+
+class EngineDefault(unittest.TestCase):
+    """mac-setup.sh default_model_engine: the bundled engine unless the person chose otherwise."""
+
+    def run_default(self, engine=True, settings=False, env=None):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            if engine:
+                (scripts / 'earendel-engine').write_text('#!/bin/sh\n')
+                (scripts / 'earendel-engine').chmod(0o755)
+            support = temp / 'home/Library/Application Support/Earendel'
+            support.mkdir(parents=True)
+            if settings:
+                (support / 'model-engine.json').write_text('{"engine": "ollama"}')
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('default_model_engine'),
+                                 'default_model_engine', 'printf "%s" "${EARENDEL_MODEL_ENGINE:-}"'])
+            run_env = {'PATH': '/usr/bin:/bin', 'HOME': str(temp / 'home'), **(env or {})}
+            return subprocess.run(['/bin/bash', '-c', script], env=run_env, capture_output=True,
+                                  text=True, check=True).stdout
+
+    def test_the_bundled_engine_is_the_default(self):
+        self.assertEqual(self.run_default(), 'embedded')
+
+    def test_the_persons_choice_wins(self):
+        self.assertEqual(self.run_default(settings=True), '')
+        self.assertEqual(self.run_default(env={'EARENDEL_MODEL_ENGINE': 'ollama'}), 'ollama')
+
+    def test_without_the_engine_nothing_changes(self):
+        self.assertEqual(self.run_default(engine=False), '')
+

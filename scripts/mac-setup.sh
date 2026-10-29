@@ -96,6 +96,16 @@ model_engine() {
   fi
 }
 
+# The bundled engine is the default where it is shipped: an app with earendel-engine runs without
+# the Ollama app. Giuseppe's model-engine.json, or EARENDEL_MODEL_ENGINE for one launch, still wins.
+default_model_engine() {
+  if [ -z "${EARENDEL_MODEL_ENGINE:-}" ] && [ -x "${SCRIPT_DIR}/earendel-engine" ] \
+    && [ ! -f "${HOME}/Library/Application Support/Earendel/model-engine.json" ]; then
+    export EARENDEL_MODEL_ENGINE=embedded
+  fi
+}
+default_model_engine
+
 # The embedded engine answers Ollama's /api/version with an "engine" field; Ollama does not.
 engine_is_up() {
   curl -sf --max-time 3 http://127.0.0.1:11434/api/version | grep -q '"engine"'
