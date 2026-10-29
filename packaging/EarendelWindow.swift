@@ -478,7 +478,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 guard !heavyBusy else { return }
                 let state = snapshot["state"] as? String ?? "unknown"
                 let external = snapshot["busy"] as? Bool == true
-                let labels = ["unknown": "Disponibilità non verificata", "absent": "Da scaricare",
+                // The embedded engine never downloads from Ollama's catalogue (heavy_model.rs status).
+                let embedded = snapshot["engine"] as? String == "embedded"
+                let labels = ["unknown": "Disponibilità non verificata", "absent": embedded ? "Non ancora su questo Mac" : "Da scaricare",
                               "downloading": "Download in corso in un’altra finestra", "interrupted": "Download interrotto",
                               "error": "Download non riuscito", "installed": "Installato", "ready": "Pronto in memoria"]
                 var message = "Arc Heavy · " + (labels[state] ?? labels["unknown"]!)
@@ -487,17 +489,19 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 } else if let bytes = snapshot["download_bytes"] as? Double,
                           let required = snapshot["required_free_bytes"] as? Double {
                     message += String(format: "\nDownload: %.2f GB (catalogo Ollama).\nSpazio libero richiesto: %.2f GB, incluso margine Earendel di 5 GB. I file parziali vengono riutilizzati.", bytes / 1e9, required / 1e9)
-                } else if !heavyComplete {
+                } else if !heavyComplete && !embedded {
                     message += "\n" + (snapshot["size_error"] as? String ?? "Dimensione da verificare prima del download.")
                 }
                 if let detail = snapshot["detail"] as? String, !detail.isEmpty { message += "\n" + detail }
                 if heavyComplete && heavySetupFailed {
                     message += "\nI file sono installati, ma la configurazione della chat non è terminata. Premi Completa configurazione."
                 }
-                message += "\nIl download non carica Heavy in memoria. Light e Medium restano utilizzabili."
+                message += embedded
+                    ? "\nPrepararlo non carica Heavy in memoria. Light e Medium restano utilizzabili."
+                    : "\nIl download non carica Heavy in memoria. Light e Medium restano utilizzabili."
                 heavyStatus?.stringValue = message
                 heavyAction?.isEnabled = !external && state != "unknown"
-                heavyAction?.title = heavyComplete ? (heavySetupFailed ? "Completa configurazione" : "Apri chat Heavy") : (state == "absent" ? "Scarica" : "Riprova / Riprendi")
+                heavyAction?.title = heavyComplete ? (heavySetupFailed ? "Completa configurazione" : "Apri chat Heavy") : (state == "absent" ? (embedded ? "Prepara" : "Scarica") : "Riprova / Riprendi")
                 heavyProgress?.isIndeterminate = external && snapshot["percent"] as? Double == nil
                 if let percent = snapshot["percent"] as? Double, external {
                     heavyProgress?.doubleValue = percent

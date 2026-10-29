@@ -21,6 +21,14 @@ pub const MANIFEST_URL: &str = "https://registry.ollama.ai/v2/library/qwen3.6/ma
 pub const RESERVE_BYTES: i128 = 5_000_000_000;
 
 pub const BUSY: &str = "Download di Arc Heavy già in corso in un’altra finestra.";
+/// Heavy missing under the embedded engine: what the panel says instead of an Ollama download size.
+pub const EMBEDDED_ABSENT: &str = "Arc Heavy non è ancora su questo Mac. Prepara lo porta sul Mac con il motore integrato.";
+
+/// `status(details=True)` asks the Ollama registry for the download size only for Ollama, and only
+/// when Heavy is known to be missing.
+pub fn metadata_wanted(details: bool, installed: &Value, embedded: bool) -> bool {
+    details && !embedded && *installed == json!(false)
+}
 
 pub struct Heavy<'a> {
     pub resident: Resident<'a>,
@@ -190,6 +198,22 @@ impl Heavy<'_> {
         Ok(path)
     }
 
+    /// The models are served by Earendel's embedded engine: its `/api/version` names an `engine`
+    /// (Ollama's does not). Unreachable or unreadable is "not embedded". The Python module has no
+    /// such probe, so a bridge call (the parity tests) never makes it.
+    pub fn embedded_engine(&self) -> bool {
+        if io::bridge_mode() {
+            return false;
+        }
+        let request = HttpRequest::get(format!("{}/api/version", self.resident.cfg.ollama_url), 3.0);
+        sys(self)
+            .urlopen(&request)
+            .ok()
+            .and_then(|body| serde_json::from_slice::<Value>(&body).ok())
+            .and_then(|v| v.get("engine").cloned())
+            .is_some_and(|e| !matches!(e, Value::Null | Value::Bool(false)) && e != json!(""))
+    }
+
     pub fn download_metadata(&self) -> PyResult<Value> {
         if let Some(r) = over(self).call("download_metadata", vec![]) {
             return r;
@@ -294,7 +318,16 @@ impl Heavy<'_> {
             }
             Err(e) => return Err(e),
         }
-        if details && result["installed"] == json!(false) {
+        // The embedded engine downloads nothing from the Ollama registry: no manifest is read and
+        // the panel offers its own preparation instead of an Ollama download.
+        let embedded = self.embedded_engine();
+        if embedded {
+            result.insert("engine".into(), json!("embedded"));
+            if result["state"] == json!("absent") {
+                result.insert("detail".into(), json!(EMBEDDED_ABSENT));
+            }
+        }
+        if metadata_wanted(details, &result["installed"], embedded) {
             match self.download_metadata() {
                 Ok(Value::Object(meta)) => result.extend(meta),
                 Ok(_) => {
@@ -436,6 +469,39 @@ mod tests {
         }
         let sys = Manifest(r#"{"config": {"size": true}, "layers": [{"size": 1}]}"#);
         assert_eq!(heavy(&sys, &over).download_metadata().unwrap()["download_bytes"], json!(2));
+    }
+
+    /// Answers the engine's /api/version; any registry request fails the test.
+    struct Engine(Option<&'static str>);
+    impl System for Engine {
+        fn urlopen(&self, request: &HttpRequest) -> PyResult<Vec<u8>> {
+            assert!(!request.url.contains("registry.ollama.ai"), "{}", request.url);
+            assert!(request.url.ends_with("/api/version"), "{}", request.url);
+            match self.0 {
+                Some(body) => Ok(body.as_bytes().to_vec()),
+                None => Err(PyExc::new("URLError", "refused")),
+            }
+        }
+    }
+
+    #[test]
+    fn the_embedded_engine_is_recognised_by_its_version_answer() {
+        let over = Overrides::none();
+        let embedded = Engine(Some(r#"{"version": "0.20.0", "engine": "earendel-engine llama.cpp b11960"}"#));
+        assert!(heavy(&embedded, &over).embedded_engine());
+        let ollama = Engine(Some(r#"{"version": "0.20.0"}"#));
+        assert!(!heavy(&ollama, &over).embedded_engine());
+        assert!(!heavy(&Engine(None), &over).embedded_engine(), "unreachable is not embedded");
+    }
+
+    /// With the embedded engine the panel never asks the Ollama registry for Heavy's size.
+    #[test]
+    fn the_registry_is_asked_only_for_ollama_and_only_when_heavy_is_missing() {
+        assert!(metadata_wanted(true, &json!(false), false));
+        assert!(!metadata_wanted(true, &json!(false), true));
+        assert!(!metadata_wanted(false, &json!(false), false));
+        assert!(!metadata_wanted(true, &json!(true), false));
+        assert!(!metadata_wanted(true, &Value::Null, false));
     }
 
     #[test]
