@@ -94,12 +94,15 @@ always rewritten `/api/config`'s name and the page title from "earendel (Open We
 does not keep the name visible. Not changed here: it is the coordinator's and founder's call, and it
 touches the frozen Python host. Removing the rewrite is two lines per host plus their parity tests.
 
+`scripts/check.sh` green on `4a424c66` (1482 + 33 Python, Node, Rust SDK, 623 host tests, differentials).
+
 ## Measured (2026-10-29, M2 Max 64 GB, load average 20-40 from other sessions' builds)
 
 | What | Result |
 |---|---|
 | Bundle on disk (`Resources/open-webui`, with bytecode) | 2.3 GB (2,271,562,746 bytes of site-packages; 1.8 GB before bytecode; torch alone 566 MB) |
 | Distributions / signed Mach-O files | 241 / 617 |
+| Bundle zipped (`ditto -c -k`, as the release zip) | 749 MB (748,669,112 bytes); the 0.3.0 app zip was about 32 MB |
 | First start, empty data folder (migrations), launcher alone | 11.6 s to `/health` (26.2 s without shipped bytecode) |
 | Start through `earendel-host`, empty data folder | 15.6 s until the task module proxies the chat (`GET /` 200) |
 | Warm start through `earendel-host` (data kept) | 8.1 s |
@@ -111,4 +114,4 @@ touches the frozen Python host. Removing the rewrite is two lines per host plus 
 
 Not measured yet (needs the coordinator's GPU and screen slot, Docker Desktop quit): the built app,
 a chat answer, a document answered from its content, quit and reopen with history, a project
-request; the zipped app size.
+request; the size of the built app's zip.
