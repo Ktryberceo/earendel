@@ -50,6 +50,10 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
    with a private PATH of those programs plus `SHELL_TOOLS` (ls, cat, grep, sed, …; never pbcopy,
    osascript, open) and exec allowed only for them. Test profiles may start children, and
    sandboxed leftovers are swept after each run.
+   **Toolchain pack** (M2, 2026-10-29) — node, rustc, cargo, ffmpeg and ffprobe come first from
+   `~/Library/Application Support/Earendel/toolchains/manifest.json` (`host/crates/sandbox/src/toolchains.rs`,
+   prepared by `scripts/prepare_toolchains.py` from pinned archives), then from `PATH` (Homebrew, rustup);
+   clang, the SDK and swiftc always come from Apple's tools. Inventory: `docs/offline/dependencies.md`.
    **Docker backend** (2026-10-26, off by default) — `developer_docker.py`: when
    `developer-settings.json` has `"docker": {"enabled": true}` (or bench `--docker`) and the job's
    runtime is listed (default python, node) or the contract sets `needs_linux`, `run_command`/`run_shell`

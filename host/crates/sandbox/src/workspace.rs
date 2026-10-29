@@ -420,7 +420,7 @@ impl fmt::Debug for Workspace {
 // Tool discovery
 
 /// `os.access(path, X_OK)`.
-pub(crate) fn executable_file(path: &str) -> bool {
+pub fn executable_file(path: &str) -> bool {
     Path::new(path).is_file() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
@@ -455,10 +455,13 @@ pub fn which(name: &str) -> Option<String> {
 }
 
 /// `_tool(name)`: an installed host tool, resolved; rustup proxies resolved to the toolchain
-/// binary they select.
+/// binary they select. A tool of the offline toolchain pack ([`crate::toolchains`]) comes first.
 pub fn tool(name: &str) -> Option<String> {
     if !["rustc", "cargo", "rustup", "node", "sandbox-exec", "ffmpeg", "ffprobe"].contains(&name) {
         return None;
+    }
+    if let Some(packed) = crate::toolchains::pack_tool(&crate::toolchains::pack_dir(), name) {
+        return Some(packed);
     }
     let found = match which(name) {
         Some(found) => found,

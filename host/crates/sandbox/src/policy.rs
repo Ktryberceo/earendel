@@ -5,6 +5,7 @@
 
 use std::fmt::Write as _;
 
+use crate::sweep::py_realpath;
 use crate::WorkspaceError;
 
 /// `SHELL_COMMAND[0]`: the shell interpreter (zsh in sh emulation; macOS /bin/sh writes
@@ -241,6 +242,19 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
             }
         }
     }
+    // M2: a tool of the offline toolchain pack lives outside READS. Only a tool inside the pack
+    // widens reads, and only to its own top folder in the pack (never a home found on PATH);
+    // without a pack the text stays equal to Python's.
+    let pack = py_realpath(&crate::toolchains::pack_dir().to_string_lossy());
+    for (name, path) in host.tools.items() {
+        if let (true, Some(path)) = (["node", "ffmpeg", "ffprobe"].contains(&name), path) {
+            if let Some(home) = crate::toolchains::pack_read(path, &pack) {
+                if !reads.contains(&home) {
+                    reads.push(home);
+                }
+            }
+        }
+    }
     let mut executable: Vec<&str> = host
         .tools
         .items()
@@ -406,6 +420,36 @@ mod tests {
             tools: Tools { python: "/py/bin/python3".into(), ..Tools::default() },
             lease_ports: vec![],
         }
+    }
+
+    /// M2 (2026-10-29): node and ffmpeg from the offline toolchain pack live outside the system
+    /// read roots, so their install folder must be readable; Homebrew's already is, and its policy
+    /// text stays byte-identical to the Python golden.
+    #[test]
+    fn tools_outside_the_read_roots_have_their_install_folder_readable() {
+        let private = "/w/project/.earendel-tmp/policy";
+        let pack = py_realpath(&crate::toolchains::pack_dir().to_string_lossy());
+        let mut packed = host();
+        packed.tools.node = Some(format!("{pack}/node/bin/node"));
+        packed.tools.ffmpeg = Some(format!("{pack}/ffmpeg/bin/ffmpeg"));
+        packed.tools.ffprobe = Some(format!("{pack}/ffmpeg/bin/ffprobe"));
+        packed.tools.rustc = Some(format!("{pack}/rust/bin/rustc"));
+        let text = policy(&packed, private, &Options::default()).unwrap();
+        let reads = text.lines().find(|line| line.starts_with("(allow file-read* ")).unwrap();
+        for home in ["node", "ffmpeg", "rust"] {
+            assert_eq!(reads.matches(&format!("(subpath \"{pack}/{home}\")")).count(), 1, "{home}: {reads}");
+        }
+        // A node found on PATH outside the pack (here in a home folder) widens nothing.
+        let mut stray = host();
+        stray.tools.node = Some("/Users/someone/bin/node".into());
+        let text = policy(&stray, private, &Options::default()).unwrap();
+        assert!(!text.contains("(subpath \"/Users/someone\")"), "{text}");
+        let mut brew = host();
+        brew.tools.node = Some("/opt/homebrew/Cellar/node/26.13.0/bin/node".into());
+        brew.tools.ffmpeg = Some("/opt/homebrew/Cellar/ffmpeg/9.0.2_1/bin/ffmpeg".into());
+        let text = policy(&brew, private, &Options::default()).unwrap();
+        assert!(!text.contains("(subpath \"/opt/homebrew/Cellar/node"), "{text}");
+        assert!(!text.contains("(subpath \"/opt/homebrew/Cellar/ffmpeg"), "{text}");
     }
 
     /// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_policy_names_only_the_exact_leased_ports

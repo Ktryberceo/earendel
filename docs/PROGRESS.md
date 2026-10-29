@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — M2.0: dipendenze esterne e pacchetto di strumenti offline (Claude, sessione laterale)
+
+- Inventario verificato (codice, `otool -L`, `which`, processi): 27 risorse esterne; i binari dell'app usano solo librerie di macOS.
+- Le build di Arc prendevano Node e ffmpeg da Homebrew e Rust da rustup: ora l'host Rust usa prima un pacchetto fissato
+  (Node 24.19.0, Rust 1.97.1, ffmpeg 9.0.2) preparato da `scripts/prepare_toolchains.py`, anche offline da un kit.
+- Test: 11 Python (archivi finti, nessuna rete) e Rust (risoluzione, link e percorsi rifiutati, policy invariata per Homebrew).
+- Progetto dell'installatore offline in `docs/offline/installer.md`.
+- Prossimo: preparare il pacchetto su questo Mac e provare job Rust, Node e ffmpeg dal pacchetto; poi mirror dei crate.
+
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
 - Causa: «Progetto verificato» voleva dire solo «nessuna riserva della revisione»; un programma che ignorava i dati è stato consegnato così.

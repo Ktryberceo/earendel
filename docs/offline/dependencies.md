@@ -97,9 +97,10 @@ development tooling, not something a person's Mac needs.
   counts only if its path is relative, stays inside the pack after resolving links, is executable
   and has the recorded size; otherwise the old search applies. `sandbox-exec`, `clang`, the SDK and
   Python never come from the pack.
-- `host/crates/sandbox/src/policy.rs`: the install folder of a node/ffmpeg/ffprobe outside the
-  system read roots becomes readable in the sandbox (rustc/cargo already were). With Homebrew tools
-  the policy text is unchanged, so the Python goldens still match.
+- `host/crates/sandbox/src/policy.rs`: a node/ffmpeg/ffprobe inside the pack makes only its own
+  pack folder readable in the sandbox (`<pack>/node`, `<pack>/ffmpeg`; rustc/cargo already were). A
+  tool found on `PATH` widens nothing, and without a pack the policy text is unchanged, so the
+  Python goldens still match.
 - `scripts/prepare_toolchains.py`: builds the pack from pinned archives, online into
   `~/Library/Caches/Earendel/toolchains` or `--offline` from a kit folder; checks every SHA-256
   before extracting, never runs downloaded code (Rust components are copied by their
