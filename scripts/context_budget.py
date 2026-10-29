@@ -19,6 +19,15 @@ CHAT_NUM_CTX = 32768
 REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
 # Additional room for the model's chat template and provider-added metadata.
 PROMPT_BUDGET = CHAT_NUM_CTX - REPLY_RESERVE - 1024
+# Heavy chats at 262144 with the standard profile (chat_context.MODEL_NUM_CTX, measured 2026-10-29).
+MODEL_NUM_CTX = {"qwen3.6:35b-coding": 262144} if CHAT_NUM_CTX == 32768 else {}
+
+
+def prompt_budget(model=None):
+    context = MODEL_NUM_CTX.get(model, CHAT_NUM_CTX)
+    return context - min(4096, context // 4) - 1024
+
+
 WORKING = min(6000, PROMPT_BUDGET)
 IMAGE_RESERVE = 4096
 TOO_LONG = (
@@ -135,7 +144,8 @@ def answer_documents_directly(body):
     apply_request(body)
 
 
-def fit_messages(messages, extra_tokens=0):
+def fit_messages(messages, extra_tokens=0, budget=None):
+    budget = PROMPT_BUDGET if budget is None else budget
     if estimate_messages(messages) + extra_tokens <= WORKING:
         return messages, "ok"
     fitted = []
@@ -149,7 +159,7 @@ def fit_messages(messages, extra_tokens=0):
             fitted.append({**message, "content": content})
         else:
             fitted.append(message)
-    if estimate_messages(fitted) + extra_tokens > PROMPT_BUDGET:
+    if estimate_messages(fitted) + extra_tokens > budget:
         raise ValueError(TOO_LONG)
     return fitted, "ripetizioni" if changed else "ok"
 
@@ -263,11 +273,12 @@ class Filter:
         messages = body['messages']
         # Do not prefill the response: provider deltas would append to it (55 -> 5555).
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))
-        fitted, action = fit_messages(messages, extra)
+        budget = prompt_budget(body.get("model"))
+        fitted, action = fit_messages(messages, extra, budget)
         if action != "ok":
             body["messages"] = fitted
             print(f"earendel-budget action={action} before={estimate_messages(messages)} "
-                  f"after={estimate_messages(fitted)} reserve={extra} budget={PROMPT_BUDGET}", flush=True)
+                  f"after={estimate_messages(fitted)} reserve={extra} budget={budget}", flush=True)
         if contract and contract.get('skill_id') and requested_file({'messages': body['messages']}) != contract:
             raise ValueError(skill_input_error(contract))
         if contract and contract.get('skill_id'):
@@ -313,6 +324,8 @@ def _check():
     assert "Ora scelgo il caffè." in fitted[0]["content"]
     assert original[0]["content"].count("nota senza cifre") == 2000
     assert fitted[-1] == original[-1]
+    assert prompt_budget("qwen3.6:35b-coding") == (257024 if CHAT_NUM_CTX == 32768 else PROMPT_BUDGET)
+    assert prompt_budget("qwen3.5:9b") == PROMPT_BUDGET
     attached = {"files": [{"type": "file", "id": "a", "name": "cassetta.pdf"}], "messages": [{"role": "user", "content": "Qual è il codice riportato nel documento?", "files": [{"type": "file", "id": "a"}]}]}
     assert mark_full_file_context(attached) is True
     answer_documents_directly(attached)

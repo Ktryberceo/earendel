@@ -151,7 +151,7 @@ class NoLiveOllama(unittest.IsolatedAsyncioTestCase):
 
 
 class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
-    async def run_job(self, turns, workspace=None, reviews=(verdict(),), **extra):
+    async def run_job(self, turns, workspace=None, reviews=(verdict(),), model='fixture-model', **extra):
         workspace = workspace or MemoryWorkspace()
         reviewer_calls = []
         review_queue = list(reviews)
@@ -160,7 +160,7 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             reviewer_calls.append(messages)
             return review_queue.pop(0), {}
         chat = Scripted(turns)
-        job = ToolLoopJob(workspace, contract(**extra), 'fixture-model', chat=chat, reviewer=reviewer)
+        job = ToolLoopJob(workspace, contract(**extra), model, chat=chat, reviewer=reviewer)
         result = await job.run()
         return job, result, workspace, chat, reviewer_calls
 
@@ -316,6 +316,34 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(options['think'], True)
             self.assertIs(options['model_sampling'], True)
             self.assertGreaterEqual(options['num_ctx'], 65536)
+
+    async def test_heavy_uses_its_measured_context_and_the_others_keep_the_default(self):
+        # 2026-10-29: Heavy runs at 262144 on this Mac (KV cache on the GPU, no swap growth); Light and
+        # Medium keep ACTOR_NUM_CTX until measured. The view grows with the model's context.
+        big = 'x' * (tools.TOOL_CONTEXT_BYTES // 10)
+        writes = [turn(call('write_file', path=f'f{i}.rs', content=big)) for i in range(16)] + [turn()] * 3
+        for model, context in (('qwen3.6:35b-coding', 262144), ('qwen3.8:27b', tools.ACTOR_NUM_CTX)):
+            with self.subTest(model=model):
+                job, result, workspace, chat, _ = await self.run_job(list(writes), model=model)
+                self.assertEqual({options['num_ctx'] for options in chat.options}, {context})
+                sizes = [len(json.dumps(seen, ensure_ascii=False).encode()) for seen in chat.seen]
+                elided = any('bytes elided' in json.dumps(seen) for seen in chat.seen)
+                if context > tools.ACTOR_NUM_CTX:
+                    self.assertGreater(max(sizes), tools.TOOL_CONTEXT_BYTES)  # 16 writes of a tenth fit
+                    self.assertFalse(elided)
+                else:
+                    self.assertTrue(all(size <= tools.TOOL_CONTEXT_BYTES for size in sizes))
+                    self.assertTrue(elided)
+
+    def test_a_view_larger_than_the_measured_one_gets_time_to_be_read(self):
+        # Heavy read 107,565 tokens at 197 tokens/s (server.log 2026-10-29); the limits were set with 144 KiB views.
+        base = 144 * 1024
+        self.assertEqual(tools.turn_limit_for(40, base), tools.turn_limit_for(40))
+        self.assertEqual(tools.turn_limit_for(40, 4 * base), tools.turn_limit_for(40) + 984)
+        self.assertEqual(tools.turn_limit_for(None, 4 * base), tools.ACTOR_TURN_LIMIT_S + 984)
+        self.assertEqual(tools.view_bytes_for('qwen3.6:35b-coding'),
+                         tools.TOOL_CONTEXT_BYTES * tools.num_ctx_for('qwen3.6:35b-coding') // tools.ACTOR_NUM_CTX)
+        self.assertEqual(tools.view_bytes_for('qwen3.5:9b'), tools.TOOL_CONTEXT_BYTES)
 
     async def test_repeated_call_on_unchanged_source_is_not_run(self):
         # Regression (2026-10-20): runs repeated one rust_test or one failing edit for 70 turns.

@@ -114,7 +114,7 @@ def module_seams(over, module, names):
             over[name] = guard(function, out=OUT.get(name))
 
 
-RESIDENT_STATE = ('OLLAMA_URL', 'CHAT_MODELS', 'DEFAULT_MODEL', 'NUM_CTX', 'HOLD_SECONDS')
+RESIDENT_STATE = ('OLLAMA_URL', 'CHAT_MODELS', 'DEFAULT_MODEL', 'NUM_CTX', 'MODEL_NUM_CTX', 'HOLD_SECONDS')
 RESIDENT_SEAMS = ('support_dir', 'state_path', 'log_path', 'record', 'remember', 'remembered', 'post', 'warm',
                   'soften', 'loaded_names', 'dual_residency', 'window_open')
 

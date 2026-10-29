@@ -82,6 +82,30 @@ pub const TOOL_CONTEXT_BYTES: usize = 144 * 1024;
 pub fn tool_context_bytes() -> usize {
     TOOL_CONTEXT_BYTES * actor_num_ctx() as usize / 65536
 }
+
+/// Models whose actor context is measured on this Mac. Heavy at 262144 (2026-10-29): n_ctx 262144 with a KV
+/// cache of 5,120 MiB plus 512 MiB for the MTP layer, all on the GPU, loaded in 12.6 s, no swap growth; the
+/// needle was found at about 19K and 107K tokens (session C). Light and Medium keep ACTOR_NUM_CTX until measured.
+pub const MODEL_NUM_CTX: [(&str, i64); 1] = [("qwen3.6:35b-coding", 262144)];
+
+/// `MODEL_NUM_CTX`, empty when EARENDEL_ACTOR_NUM_CTX is set: a bench A/B sets one context for every model.
+pub fn model_num_ctx() -> Vec<(String, i64)> {
+    if std::env::var_os("EARENDEL_ACTOR_NUM_CTX").is_some() {
+        return Vec::new();
+    }
+    MODEL_NUM_CTX.iter().map(|(m, n)| (m.to_string(), *n)).collect()
+}
+
+/// Prompt reading slows with depth: Heavy read 19,135 tokens at 501 tokens/s and 107,565 at 197 (server.log,
+/// 2026-10-29). The turn limits were measured with views up to 144 KiB; a larger view adds the time to read
+/// the rest at PREFILL_TOKENS_PER_S, counting PREFILL_BYTES_PER_TOKEN (fewer bytes than real text, so more time).
+pub const PREFILL_TOKENS_PER_S: f64 = 150.0;
+pub const PREFILL_BYTES_PER_TOKEN: f64 = 3.0;
+
+/// Seconds added to a turn whose view is larger than the 144 KiB the limits were measured with.
+pub fn prefill_allowance_s(context_bytes: usize) -> i64 {
+    (context_bytes.saturating_sub(TOOL_CONTEXT_BYTES) as f64 / PREFILL_BYTES_PER_TOKEN / PREFILL_TOKENS_PER_S).ceil() as i64
+}
 pub const ELIDE_TARGET: f64 = 0.6;
 pub const KEEP_RECENT_EXCHANGES: usize = 6;
 pub const READ_LIMIT_BYTES: usize = 32 * 1024;
@@ -169,6 +193,8 @@ pub struct ToolsConfig {
     pub actor_think: bool,
     pub actor_output_tokens: i64,
     pub actor_num_ctx: i64,
+    /// `MODEL_NUM_CTX`: the actor context of a measured model; others use `actor_num_ctx`.
+    pub model_num_ctx: Vec<(String, i64)>,
     pub review_blocks_per_job: i64,
     pub acceptance_blocks_per_job: i64,
     pub actor_think_budget_bytes: i64,
@@ -194,6 +220,7 @@ impl Default for ToolsConfig {
             actor_think: ACTOR_THINK,
             actor_output_tokens: ACTOR_OUTPUT_TOKENS,
             actor_num_ctx: actor_num_ctx(),
+            model_num_ctx: model_num_ctx(),
             review_blocks_per_job: REVIEW_BLOCKS_PER_JOB,
             acceptance_blocks_per_job: ACCEPTANCE_BLOCKS_PER_JOB,
             actor_think_budget_bytes: ACTOR_THINK_BUDGET_BYTES,
@@ -213,8 +240,28 @@ impl Default for ToolsConfig {
     }
 }
 
-/// `turn_limit_for(tokens_per_second)`.
-pub fn turn_limit_for(tokens_per_second: Option<f64>, cfg: &ToolsConfig) -> i64 {
+impl ToolsConfig {
+    /// `num_ctx_for(model)`: the model's measured context, else ACTOR_NUM_CTX.
+    pub fn num_ctx_for(&self, model: &str) -> i64 {
+        self.model_num_ctx.iter().find(|(m, _)| m == model).map(|(_, n)| *n).unwrap_or(self.actor_num_ctx)
+    }
+
+    /// `view_bytes_for(model)`: TOOL_CONTEXT_BYTES grown with the model's context as it grows with ACTOR_NUM_CTX.
+    pub fn view_bytes_for(&self, model: &str) -> usize {
+        let ctx = self.num_ctx_for(model);
+        if ctx == self.actor_num_ctx || self.actor_num_ctx <= 0 {
+            return self.tool_context_bytes;
+        }
+        (self.tool_context_bytes as u128 * ctx as u128 / self.actor_num_ctx as u128) as usize
+    }
+}
+
+/// `turn_limit_for(tokens_per_second, context_bytes=0)`.
+pub fn turn_limit_for(tokens_per_second: Option<f64>, context_bytes: usize, cfg: &ToolsConfig) -> i64 {
+    turn_limit_for_speed(tokens_per_second, cfg) + prefill_allowance_s(context_bytes)
+}
+
+fn turn_limit_for_speed(tokens_per_second: Option<f64>, cfg: &ToolsConfig) -> i64 {
     let Some(tps) = tokens_per_second else { return cfg.actor_turn_limit_s };
     if tps == 0.0 || tps <= 0.0 {
         return cfg.actor_turn_limit_s;
@@ -767,5 +814,26 @@ mod example_tests {
         assert_eq!(example_from(&history), Some(json!({"command": "build/app 120", "output": "500.00"})));
         assert_eq!(example_from(&json!([])), None);
         assert_eq!(example_from(&json!([{"phase": "command", "program": "build/app", "ok": true, "exit_code": 0}])), None);
+    }
+}
+
+#[cfg(test)]
+mod model_context_tests {
+    use super::*;
+
+    /// test_developer_tools.ToolLoopTests.test_a_view_larger_than_the_measured_one_gets_time_to_be_read, natively.
+    #[test]
+    fn heavy_gets_its_measured_context_a_larger_view_and_time_to_read_it() {
+        let mut cfg = ToolsConfig::default();
+        cfg.actor_num_ctx = 65536;
+        cfg.tool_context_bytes = TOOL_CONTEXT_BYTES;
+        cfg.model_num_ctx = MODEL_NUM_CTX.iter().map(|(m, n)| (m.to_string(), *n)).collect();
+        assert_eq!(cfg.num_ctx_for("qwen3.6:35b-coding"), 262144);
+        assert_eq!((cfg.num_ctx_for("qwen3.8:27b"), cfg.num_ctx_for("qwen3.5:9b")), (65536, 65536));
+        assert_eq!(cfg.view_bytes_for("qwen3.6:35b-coding"), 4 * TOOL_CONTEXT_BYTES);
+        assert_eq!(cfg.view_bytes_for("qwen3.8:27b"), TOOL_CONTEXT_BYTES);
+        assert_eq!(turn_limit_for(Some(40.0), TOOL_CONTEXT_BYTES, &cfg), turn_limit_for(Some(40.0), 0, &cfg));
+        assert_eq!(turn_limit_for(Some(40.0), 4 * TOOL_CONTEXT_BYTES, &cfg), turn_limit_for(Some(40.0), 0, &cfg) + 984);
+        assert_eq!(turn_limit_for(None, 4 * TOOL_CONTEXT_BYTES, &cfg), ACTOR_TURN_LIMIT_S + 984);
     }
 }

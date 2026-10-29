@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chat_context import CHAT_NUM_CTX
+from chat_context import CHAT_NUM_CTX, MODEL_NUM_CTX
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 CHAT_MODELS = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
@@ -88,7 +88,7 @@ def warm(model):
         {
             "model": model,
             "keep_alive": -1,
-            "options": {"num_ctx": NUM_CTX},
+            "options": {"num_ctx": MODEL_NUM_CTX.get(model, NUM_CTX)},  # the window its chat asks for: no reload
         },
         timeout=180,
     )
@@ -108,7 +108,7 @@ def touch(model):
             "stream": False,
             "think": False,
             "keep_alive": -1,
-            "options": {"num_ctx": NUM_CTX, "temperature": 0, "num_predict": 16},
+            "options": {"num_ctx": MODEL_NUM_CTX.get(model, NUM_CTX), "temperature": 0, "num_predict": 16},
         },
         timeout=180,
     )

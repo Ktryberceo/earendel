@@ -174,7 +174,7 @@ class _Subagent:
             tools = [REPORT] if forced else self.tools()
             generator = lambda model, view, timeout: job.chat(
                 model, view, tools, timeout=timeout, think=thinks and not forced,
-                num_predict=OUTPUT_TOKENS, num_ctx=developer_tools.ACTOR_NUM_CTX, model_sampling=True,
+                num_predict=OUTPUT_TOKENS, num_ctx=developer_tools.num_ctx_for(model), model_sampling=True,
                 think_budget=THINK_BUDGET_BYTES)
             self.turns += 1
             try:

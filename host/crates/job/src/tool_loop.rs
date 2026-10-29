@@ -113,7 +113,7 @@ impl Generator for ActorGenerator<'_> {
             kwargs.insert("timeout".into(), timeout);
             kwargs.insert("think".into(), think);
             kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens));
-            kwargs.insert("num_ctx".into(), json!(cfg.actor_num_ctx));
+            kwargs.insert("num_ctx".into(), json!(cfg.num_ctx_for(model.as_str().unwrap_or(""))));
             kwargs.insert("model_sampling".into(), json!(true));
             kwargs.insert("think_budget".into(), json!(cfg.actor_think_budget_bytes));
             match self.h.chat {
@@ -938,8 +938,10 @@ impl Job {
     /// Sticky elision: shorten the oldest exchanges in one batch so the prefix stays stable.
     pub fn view(&self) -> JR<Value> {
         let mut st = self.st();
+        // The view grows with this model's context (MODEL_NUM_CTX), the rest of the config as set.
+        let mut cfg = st.tl.cfg.clone();
+        cfg.tool_context_bytes = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
         let t = &mut st.tl;
-        let cfg = t.cfg.clone();
         let view = Value::Array(render_state(t));
         if dt::size(&view)? <= cfg.tool_context_bytes {
             return Ok(view);
@@ -2911,6 +2913,7 @@ impl Job {
             if py::truthy(&eval_count) && py::truthy(&eval_duration) {
                 let speed = py::num(&eval_count).unwrap_or(0.0) / (py::num(&eval_duration).unwrap_or(0.0) / 1e9);
                 let cfg = self.tcfg();
+                let context_bytes = dt::size(&view)?;
                 let limit = self.tl(|t| {
                     t.speeds.push(speed);
                     if t.speeds.len() > 5 {
@@ -2918,7 +2921,7 @@ impl Job {
                         t.speeds.drain(..cut);
                     }
                     let lowest = t.speeds.iter().copied().skip(1).fold(t.speeds[0], |a, b| if b < a { b } else { a });
-                    dt::turn_limit_for(Some(lowest), &cfg)
+                    dt::turn_limit_for(Some(lowest), context_bytes, &cfg)
                 });
                 self.st().generation_limit_s = Some(json!(limit));
                 self.stretch_deadline();

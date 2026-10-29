@@ -54,7 +54,7 @@ def main():
                 over = {}
                 host.stdlib_seams(over, ('run',))
                 state = {k: getattr(chat_context, k) for k in ('CHAT_NUM_CTX', 'COMPACT_AT', 'COMPACT_CAP', 'CHAT_MODELS',
-                                                               'SUMMARY_PROMPT')}
+                                                               'SUMMARY_PROMPT', 'MODEL_NUM_CTX')}
                 got = outcome(lambda: host.result(bridge.shared().call('chat_context.apply_chat_context',
                                                                       {'_over': over}, state)))
             finally:

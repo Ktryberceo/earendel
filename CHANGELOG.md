@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Arc Heavy reads up to 256K tokens
+
+- Heavy (`qwen3.6:35b-coding`) now works with a 262,144-token context in projects and in the chat,
+  instead of 64K in projects and 32K in the chat. Light and Medium are unchanged until they are measured.
+- A project's working view grows with it (576 KiB instead of 144 KiB), and a turn with a view larger
+  than 144 KiB gets the time to read it (measured: 107,565 tokens took 545 s).
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress

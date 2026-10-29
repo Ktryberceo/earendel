@@ -194,6 +194,17 @@ class FirstLaunchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             namespace['fit_messages']([{'role': 'user', 'content': 'x' * 6000}])
 
+    def test_heavy_chats_at_its_measured_context(self):
+        # 2026-10-29: Heavy at 262144 verified on this Mac; Light and Medium keep the profile until measured.
+        self.assertEqual(pin.model_body('qwen3.6:35b-coding', True, False)['params']['num_ctx'], 262144)
+        self.assertEqual(pin.model_body('qwen3.5:9b', True, False)['params']['num_ctx'], pin.CHAT_NUM_CTX)
+        namespace = {}
+        exec(compile(pin.budget_source(), 'bundle-filter', 'exec'), namespace)
+        long = [{'role': 'user', 'content': ' '.join(f'w{i}' for i in range(30000))}]
+        with self.assertRaises(ValueError):
+            namespace['fit_messages'](long, 0, namespace['prompt_budget']('qwen3.5:9b'))
+        self.assertEqual(namespace['fit_messages'](long, 0, namespace['prompt_budget']('qwen3.6:35b-coding'))[0], long)
+
     def test_cancel_setup_stops_its_child_processes(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

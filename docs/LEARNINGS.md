@@ -5,6 +5,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-29 — Heavy at 262144, and what a larger context costs in time.** Heavy loads at n_ctx 262144
+  on the M2 Max (KV 5,120 MiB + 512 MiB MTP, all on the GPU, 12.6 s, no swap growth; needle found at
+  ~19K and ~107K tokens, session C). Prompt reading slows with depth: 19,135 tokens at 501 tokens/s,
+  107,565 tokens at 197 tokens/s (`~/.ollama/logs/server.log`, "prompt eval time"). The turn limits
+  were derived from output speed only, so a 576 KiB view read cold (≈150K tokens) would have hit them:
+  turns now get `prefill_allowance_s` for the part of the view above 144 KiB. Ollama does not reload a
+  model for a request asking a *smaller* window (bench 15:04–17:06: one load at 65536 although spec and
+  review ask 32768), but does for a larger one (17:06: the 65536 Heavy still loaded, a 262144 request
+  loaded it again): so the chat, the warm-up and the job all ask Heavy for 262144. Evidence: `developer_tools::MODEL_NUM_CTX`, `chat_context::HEAVY_CHAT`, their tests.
+
 - **2026-10-26 — Medium's limit is time, not the tools.** With the environment fixes, Medium lost two
   of four bench tasks to the 60-minute deadline, one with a program the hidden verifier passes
   (ml-kmeans, 41 turns) and one after its brief alone timed out at 240 s (csv, 13 turns); Heavy ran

@@ -811,6 +811,9 @@ fn configs(state: &Value) -> (JobsConfig, ToolsConfig) {
     tools.actor_think = t["ACTOR_THINK"].as_bool().unwrap_or(tools.actor_think);
     tools.actor_output_tokens = int_of(&t["ACTOR_OUTPUT_TOKENS"], tools.actor_output_tokens);
     tools.actor_num_ctx = int_of(&t["ACTOR_NUM_CTX"], tools.actor_num_ctx);
+    if let Some(table) = t["MODEL_NUM_CTX"].as_object() {
+        tools.model_num_ctx = table.iter().filter_map(|(m, n)| n.as_i64().map(|n| (m.clone(), n))).collect();
+    }
     tools.review_blocks_per_job = int_of(&t["REVIEW_BLOCKS_PER_JOB"], tools.review_blocks_per_job);
     tools.acceptance_blocks_per_job = int_of(&t["ACCEPTANCE_BLOCKS_PER_JOB"], tools.acceptance_blocks_per_job);
     tools.actor_think_budget_bytes = int_of(&t["ACTOR_THINK_BUDGET_BYTES"], tools.actor_think_budget_bytes);
@@ -1277,7 +1280,8 @@ fn module_function(function: &str, p: &Value) -> Option<JR<Value>> {
         "turn_limit_for" => {
             let tps = a("tokens_per_second");
             let (_, tools) = configs(&p["__state__"]);
-            Ok(json!(dt::turn_limit_for(if py::truthy(tps) { py::num(tps) } else { None }, &tools)))
+            let context_bytes = usize_of(a("context_bytes"), 0);
+            Ok(json!(dt::turn_limit_for(if py::truthy(tps) { py::num(tps) } else { None }, context_bytes, &tools)))
         }
         "_excerpt" => Ok(s(&dt::excerpt(&py::str_of(a("text")), usize_of(a("cap"), 0)))),
         "_failure_focus" => Ok(s(&dt::failure_focus(&py::str_of(a("text"))))),
@@ -1316,6 +1320,7 @@ fn module_function(function: &str, p: &Value) -> Option<JR<Value>> {
             ("PREVIOUS_NOTE", s(dt::PREVIOUS_NOTE)),
             ("SUMMARY_MAX_CHARS", json!(dt::SUMMARY_MAX_CHARS)),
             ("ACTOR_NUM_CTX", json!(dt::actor_num_ctx())),
+            ("MODEL_NUM_CTX", Value::Object(dt::model_num_ctx().into_iter().map(|(m, n)| (m, json!(n))).collect())),
             ("TOOLS", dt::tools().clone()),
             ("NO_SHELL_TOOLS", dt::no_shell_tools().clone()),
             ("TOOL_ARGUMENTS", Value::Object(dt::TOOL_ARGUMENTS.iter().map(|(n, r, o)| (n.to_string(), json!([r, o]))).collect())),

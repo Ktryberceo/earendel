@@ -81,6 +81,8 @@ pub struct Config {
     pub default_model: String,
     /// `NUM_CTX = CHAT_NUM_CTX` (kept as the Python value it is).
     pub num_ctx: Value,
+    /// `MODEL_NUM_CTX` from chat_context: a model whose chat asks for another window is warmed at it.
+    pub model_num_ctx: Vec<(String, i128)>,
     pub hold_seconds: f64,
 }
 
@@ -94,6 +96,7 @@ impl Config {
             chat_models: CHAT_MODELS.iter().map(|s| s.to_string()).collect(),
             default_model: CHAT_MODELS[0].to_string(),
             num_ctx: json!(profile.chat_num_ctx),
+            model_num_ctx: profile.model_num_ctx.clone(),
             hold_seconds: HOLD_SECONDS,
         })
     }
@@ -116,7 +119,18 @@ impl Config {
         if let Some(h) = state["HOLD_SECONDS"].as_f64() {
             c.hold_seconds = h;
         }
+        if let Some(table) = state["MODEL_NUM_CTX"].as_object() {
+            c.model_num_ctx = table.iter().filter_map(|(m, n)| n.as_i64().map(|n| (m.clone(), i128::from(n)))).collect();
+        }
         Ok(c)
+    }
+
+    /// `MODEL_NUM_CTX.get(model, NUM_CTX)`: the window the model's chat asks for, so warming does not reload it.
+    pub fn num_ctx_for(&self, model: &str) -> Value {
+        match self.model_num_ctx.iter().find(|(m, _)| m == model) {
+            Some((_, n)) => json!(*n as i64),
+            None => self.num_ctx.clone(),
+        }
     }
 
     fn is_chat_model(&self, model: &str) -> bool {
@@ -335,7 +349,7 @@ impl Resident<'_> {
         if let Some(r) = self.over.call("warm", vec![json!(model)]) {
             return r.map(|_| ());
         }
-        self.post(&json!({"model": model, "keep_alive": -1, "options": {"num_ctx": self.cfg.num_ctx}}), 180.0)?;
+        self.post(&json!({"model": model, "keep_alive": -1, "options": {"num_ctx": self.cfg.num_ctx_for(model)}}), 180.0)?;
         Ok(())
     }
 
@@ -352,7 +366,7 @@ impl Resident<'_> {
             "stream": false,
             "think": false,
             "keep_alive": -1,
-            "options": {"num_ctx": self.cfg.num_ctx, "temperature": 0, "num_predict": 16},
+            "options": {"num_ctx": self.cfg.num_ctx_for(model), "temperature": 0, "num_predict": 16},
         });
         let reply = io::value_to_val(&self.post(&body, 180.0)?);
         if let Some(error) = io::val_get(&reply, "error")? {
@@ -645,6 +659,7 @@ mod tests {
             chat_models: CHAT_MODELS.iter().map(|s| s.to_string()).collect(),
             default_model: CHAT_MODELS[0].into(),
             num_ctx: json!(32768),
+            model_num_ctx: vec![("qwen3.6:35b-coding".into(), 262144)],
             hold_seconds: 0.0,
         }
     }
@@ -716,6 +731,25 @@ mod tests {
         assert_eq!(touch(""), Err(("RuntimeError".into(), "nessuna risposta".into())));
         assert_eq!(touch(r#"{"error": {"a": [1.5, null, true]}}"#), Err(("RuntimeError".into(), "{'a': [1.5, None, True]}".into())));
         assert_eq!(touch("[]"), Err(("AttributeError".into(), "'list' object has no attribute 'get'".into())));
+    }
+
+    #[test]
+    fn a_model_is_warmed_at_the_window_its_chat_asks_for() {
+        // Heavy chats at 262144 (chat_context::HEAVY_CHAT): warming it at 32768 would load it twice.
+        struct Seen(std::cell::RefCell<Vec<Value>>);
+        impl System for Seen {
+            fn urlopen(&self, request: &HttpRequest) -> PyResult<Vec<u8>> {
+                self.0.borrow_mut().push(serde_json::from_slice(request.data.as_deref().unwrap_or(b"null")).unwrap());
+                Ok(br#"{"response": "Paris"}"#.to_vec())
+            }
+        }
+        let (over, sys) = (Overrides::none(), Seen(Default::default()));
+        let r = Resident { cfg: cfg(), sys: &sys, over: &over };
+        r.warm("qwen3.6:35b-coding").unwrap();
+        r.touch("qwen3.6:35b-coding").unwrap();
+        r.warm("qwen3.5:9b").unwrap();
+        let sent: Vec<Value> = sys.0.borrow().iter().map(|b| b["options"]["num_ctx"].clone()).collect();
+        assert_eq!(sent, vec![json!(262144), json!(262144), json!(32768)]);
     }
 
     #[test]

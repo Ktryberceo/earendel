@@ -33,7 +33,7 @@ def main():
     expected.update({name: getattr(tools, name) for name in (
         'TOOL_INSTRUCTION', 'NO_SHELL_INSTRUCTION', 'ACCEPTANCE_NOTE', 'REAL_INPUT_REQUIRED_NOTE',
         'OUTPUT_CHANGED_NOTE', 'REAL_INPUT_NOTE', 'VARIANTS_NOTE', 'RUST_BUILD_NOTE', 'PREVIOUS_NOTE', 'TOOLS', 'NO_SHELL_TOOLS', 'ACTOR_TURN_LIMIT_S',
-        'TOOL_CONTEXT_BYTES', 'ACTOR_NUM_CTX', 'SUMMARY_MAX_CHARS')})
+        'TOOL_CONTEXT_BYTES', 'ACTOR_NUM_CTX', 'MODEL_NUM_CTX', 'SUMMARY_MAX_CHARS')})
     # delegate (developer_subagent, session F) is off by default and not ported: Rust never offers it.
     expected['TOOL_ARGUMENTS'] = {k: [list(r), list(o)] for k, (r, o) in tools.TOOL_ARGUMENTS.items() if k != 'delegate'}
     expected['TOOL_PROFILES'] = list(tools.TOOL_PROFILES)

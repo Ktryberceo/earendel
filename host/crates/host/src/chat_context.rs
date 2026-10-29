@@ -42,12 +42,17 @@ Write in the language of the conversation.
 ### Recent Messages Kept In Context:
 {{RECENT_MESSAGES}}";
 
-/// `CHAT_NUM_CTX`, `COMPACT_AT`, `COMPACT_CAP`.
+/// Heavy chats at 262144, measured on this Mac on 2026-10-29 (`developer_tools::MODEL_NUM_CTX`). Light and
+/// Medium keep the profile until measured; the 8192 profile keeps every model at 8192.
+pub const HEAVY_CHAT: (&str, i128) = ("qwen3.6:35b-coding", 262144);
+
+/// `CHAT_NUM_CTX`, `COMPACT_AT`, `COMPACT_CAP`, `MODEL_NUM_CTX`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub chat_num_ctx: i128,
     pub compact_at: i128,
     pub compact_cap: i128,
+    pub model_num_ctx: Vec<(String, i128)>,
 }
 
 impl Profile {
@@ -68,7 +73,22 @@ impl Profile {
         // to read the result. scripts/context_budget.py keeps the question and the
         // short facts instead. The threshold stays recorded so a later build can
         // see what was tried.
-        Ok(Profile { chat_num_ctx, compact_at: 24000.min(chat_num_ctx - 4096), compact_cap: 28000.min(chat_num_ctx - 1024) })
+        Ok(Profile {
+            chat_num_ctx,
+            compact_at: 24000.min(chat_num_ctx - 4096),
+            compact_cap: 28000.min(chat_num_ctx - 1024),
+            model_num_ctx: Profile::models_for(chat_num_ctx),
+        })
+    }
+
+    /// `MODEL_NUM_CTX` of a profile: Heavy at 262144 with the standard 32768 profile only.
+    pub fn models_for(chat_num_ctx: i128) -> Vec<(String, i128)> {
+        if chat_num_ctx == 32768 { vec![(HEAVY_CHAT.0.to_string(), HEAVY_CHAT.1)] } else { Vec::new() }
+    }
+
+    /// `chat_num_ctx_for(model_id)`.
+    pub fn num_ctx_for(&self, model_id: &str) -> i128 {
+        self.model_num_ctx.iter().find(|(m, _)| m == model_id).map(|(_, n)| *n).unwrap_or(self.chat_num_ctx)
     }
 }
 
@@ -125,11 +145,11 @@ pub fn statements(profile: &Profile, models: &[&str], summary_prompt: &str) -> V
             sql_quote(&encoded)
         ));
     }
-    let params = pycompat::json::dumps(&pycompat::json::obj(vec![
-        ("num_ctx", json!(profile.chat_num_ctx as i64)),
-        ("compact_token_threshold", json!(profile.compact_at as i64)),
-    ]));
     for model_id in models {
+        let params = pycompat::json::dumps(&pycompat::json::obj(vec![
+            ("num_ctx", json!(profile.num_ctx_for(model_id) as i64)),
+            ("compact_token_threshold", json!(profile.compact_at as i64)),
+        ]));
         out.push(format!("UPDATE model SET params = (params::jsonb || '{params}'::jsonb)::text WHERE id = '{model_id}';"));
     }
     out
@@ -169,7 +189,7 @@ pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String>
         "apply_chat_context" => {
             let n = state["CHAT_NUM_CTX"].as_i64().map(i128::from);
             let mut profile = match n {
-                Some(n) => Profile { chat_num_ctx: n, compact_at: 0, compact_cap: 0 },
+                Some(n) => Profile { chat_num_ctx: n, compact_at: 0, compact_cap: 0, model_num_ctx: Profile::models_for(n) },
                 None => Profile::from_env().map_err(|e| e.message.clone())?,
             };
             // The module globals as the call sees them (a test may patch any of them).
@@ -178,6 +198,9 @@ pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String>
             }
             if let Some(v) = state["COMPACT_CAP"].as_i64() {
                 profile.compact_cap = i128::from(v);
+            }
+            if let Some(table) = state["MODEL_NUM_CTX"].as_object() {
+                profile.model_num_ctx = table.iter().filter_map(|(m, n)| n.as_i64().map(|n| (m.clone(), i128::from(n)))).collect();
             }
             let models: Vec<String> = match state["CHAT_MODELS"].as_array() {
                 Some(m) => m.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
@@ -201,9 +224,22 @@ mod tests {
 
     #[test]
     fn profiles_follow_the_module_constants() {
-        assert_eq!(Profile::new(32768).unwrap(), Profile { chat_num_ctx: 32768, compact_at: 24000, compact_cap: 28000 });
-        assert_eq!(Profile::new(8192).unwrap(), Profile { chat_num_ctx: 8192, compact_at: 4096, compact_cap: 7168 });
+        assert_eq!(
+            Profile::new(32768).unwrap(),
+            Profile { chat_num_ctx: 32768, compact_at: 24000, compact_cap: 28000, model_num_ctx: vec![("qwen3.6:35b-coding".into(), 262144)] }
+        );
+        assert_eq!(Profile::new(8192).unwrap(), Profile { chat_num_ctx: 8192, compact_at: 4096, compact_cap: 7168, model_num_ctx: vec![] });
         assert_eq!(Profile::new(4096).unwrap_err().message, "Unsupported Earendel context profile");
+    }
+
+    #[test]
+    fn heavy_chats_at_its_measured_context_and_the_others_at_the_profile() {
+        let sql = statements(&Profile::new(32768).unwrap(), &CHAT_MODELS, SUMMARY_PROMPT).join("\n");
+        assert!(sql.contains("'{\"num_ctx\": 262144, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.6:35b-coding';"));
+        assert!(sql.contains("'{\"num_ctx\": 32768, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.5:9b';"));
+        assert!(sql.contains("'{\"num_ctx\": 32768, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.8:27b';"));
+        let small = statements(&Profile::new(8192).unwrap(), &CHAT_MODELS, SUMMARY_PROMPT).join("\n");
+        assert!(!small.contains("262144"));
     }
 
     struct Fails;
