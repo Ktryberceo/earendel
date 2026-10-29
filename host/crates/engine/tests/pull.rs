@@ -105,6 +105,10 @@ fn downloads_verifies_and_resolves_from_the_own_store() {
     pull(&entry, &store, &reg.url, &mut |e| events.push(e)).unwrap();
     let statuses: Vec<&str> = events.iter().map(|e| e["status"].as_str().unwrap()).collect();
     assert_eq!(statuses.first(), Some(&"pulling manifest"));
+    // Every layer (weights, projector, params) is announced with its size before any byte.
+    let first_bytes = events.iter().position(|e| e["completed"].as_u64().is_some_and(|c| c > 0)).unwrap();
+    let announced = events[..first_bytes].iter().filter(|e| e["total"].as_u64().is_some()).count();
+    assert_eq!(announced, 3, "{events:?}");
     assert!(statuses.contains(&"verifying sha256 digest"));
     assert_eq!(statuses.last(), Some(&"success"));
     let progress = events.iter().find(|e| e["digest"] == format!("sha256:{}", p.model_hex) && e["completed"].as_u64() == Some(300_000)).unwrap();
@@ -124,7 +128,7 @@ fn a_corrupt_layer_is_refused_and_not_kept() {
     let store = Store::new(dir.join("own"), None);
     let entry = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &p.manifest);
     let err = pull(&entry, &store, &reg.url, &mut |_| {}).unwrap_err();
-    assert!(err.contains("sha256"), "{err}");
+    assert!(err.contains("sha256") && err.contains("non corrisponde") && err.contains("Riprova"), "{err}");
     assert!(!dir.join("own/blobs").join(format!("sha256-{}", p.model_hex)).exists());
     assert!(store.resolve(&entry).is_err());
 }
@@ -172,4 +176,16 @@ fn without_a_registry_nothing_is_downloaded() {
     let missing = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32));
     let err = pull(&missing, &store, "", &mut |_| {}).unwrap_err();
     assert!(err.contains("not on disk") && err.contains("allow_pull"), "{err}");
+}
+
+#[test]
+fn no_network_and_bad_checksums_say_so_clearly() {
+    let dir = scratch("pull-net");
+    let store = Store::new(dir.join("own"), None);
+    let missing = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32));
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed = format!("http://127.0.0.1:{}", probe.local_addr().unwrap().port());
+    drop(probe);
+    let err = pull(&missing, &store, &closed, &mut |_| {}).unwrap_err();
+    assert!(err.contains("non raggiungibile") && err.contains("connessione a internet"), "{err}");
 }

@@ -65,7 +65,7 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>) {
     };
     match (method.as_str(), path.split('?').next().unwrap()) {
         ("GET", "/models") => {
-            let data: Vec<Value> = ["qwen3.6-35b-coding", "qwen3.5-9b"]
+            let data: Vec<Value> = ["qwen3.6-35b-coding", "qwen3.5-9b", "qwen3-vl-8b"]
                 .iter()
                 .map(|m| json!({"id": m, "status": {"value": if loaded.lock().unwrap().iter().any(|l| l == m) { "loaded" } else { "unloaded" }}}))
                 .collect();
@@ -409,4 +409,30 @@ fn requests_wait_for_a_router_that_is_still_starting() {
 fn closed_port() -> u16 {
     let probe = TcpListener::bind("127.0.0.1:0").unwrap();
     probe.local_addr().unwrap().port()
+}
+
+#[test]
+fn an_attached_image_reaches_the_vision_model_with_its_projector() {
+    // qwen3-vl:8b from the registry has separate weights and projector (mmproj); the image
+    // goes to llama-server as an OpenAI image_url part of the user message.
+    let dir = scratch("facade-vision");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let vision = ollama.model_v2("qwen3-vl", "8b", b"V", Some(b"VP"), json!({}));
+    let catalog = Catalog::new(vec![Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &vision.manifest)]);
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let resolved = store.resolve(&catalog.entries[0]).unwrap();
+    assert_eq!(resolved.projector.as_deref(), vision.projector_path.as_deref(), "the preset gets mmproj");
+    let (router, seen) = fake_router(vec!["qwen3-vl-8b"]);
+    let mut cfg = FacadeConfig::new(catalog, store, router);
+    cfg.listen_port = 0;
+    let facade = Facade::start(cfg).unwrap();
+    let png = "iVBORw0KGgo=";
+    let (status, body) = request(facade.port(), "POST", "/api/chat",
+        Some(json!({"model": "qwen3-vl:8b", "stream": false, "messages": [{"role": "user", "content": "cosa vedi?", "images": [png]}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let seen = seen.lock().unwrap();
+    let chat = seen.iter().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
+    assert_eq!(chat["model"], "qwen3-vl-8b");
+    let parts = chat["messages"][0]["content"].as_array().unwrap();
+    assert!(parts.iter().any(|p| p["image_url"]["url"] == format!("data:image/png;base64,{png}")), "{parts:?}");
 }

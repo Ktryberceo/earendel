@@ -58,16 +58,16 @@ fn kv_cache_type_for_every_chat_model_or_per_model() {
 }
 
 #[test]
-fn defaults_keep_heavy_light_and_embedding_loaded_and_download_nothing() {
+fn defaults_keep_heavy_light_and_embedding_loaded_and_download_what_is_missing() {
     let dir = scratch("settings4");
     let none = Settings::read(&dir.join("absent.json"));
     assert_eq!(none.models_max(), 3);
     assert_eq!(none.keep_alive_default(), None, "forever");
-    assert!(!none.allow_pull);
+    assert!(none.allow_pull, "first start downloads what is missing");
     let file = dir.join("model-engine.json");
-    std::fs::write(&file, r#"{"models_max": 2, "keep_alive": "5m", "allow_pull": true}"#).unwrap();
+    std::fs::write(&file, r#"{"models_max": 2, "keep_alive": "5m", "allow_pull": false}"#).unwrap();
     let s = Settings::read(&file);
     assert_eq!(s.models_max(), 2);
     assert_eq!(s.keep_alive_default(), Some(std::time::Duration::from_secs(300)));
-    assert!(s.allow_pull);
+    assert!(!s.allow_pull);
 }

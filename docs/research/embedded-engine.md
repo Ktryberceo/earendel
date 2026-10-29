@@ -109,12 +109,18 @@ Adding the embedding model (used only by Open WebUI's document search) fits only
 42.1 GiB. `model-engine.json` sets the KV type: `"kv_cache": "q8_0"` for every chat model, or
 `{"*": "q8_0", "qwen3.6:35b-coding": "f16"}` per model.
 
-Defaults with no `model-engine.json` (2026-10-29, founder decision: the engine goes into the
-build now): KV `q8_0` for the chat models, `--models-max 3`, keep_alive forever (the router still
-evicts by count and measured memory), and **no downloads**. `/api/pull` succeeds only for a model
-already on disk; `"allow_pull": true` turns downloads on. With the embedded engine,
-`prepare_models startup` uses only what is on disk, warms Heavy and then Light, and reports a
-missing Vision instead of downloading it. Light missing is a failure.
+Defaults with no `model-engine.json`: KV `q8_0` for the chat models, `--models-max 3`, and
+keep_alive forever (the router still evicts by count and measured memory). Downloads are on
+(`"allow_pull": false` turns them off). With the embedded engine, `earendel-setup prepare-models
+startup` downloads every model of the menu that is not on disk, in this order: Light, Heavy,
+embedding, Vision (weights and mmproj), Medium. Each download uses the manifest pinned by
+SHA-256 in `catalog.rs` from registry.ollama.ai and checks every file's SHA-256 before it is
+used. An interrupted download resumes with `Range`. Then startup warms Heavy and then Light. The
+setup window shows "Scarico <model>…" with "<model>: <done> / <total> MB" and the percentage for
+the whole model; the engine announces every layer's size right after the manifest. If the
+network is unreachable, a file fails its checksum or the registry's manifest has changed, the
+setup window says so and offers Retry. Vision at 262144 with q8_0 KV needs about 25 GiB, so
+loading it evicts the least recently used of Heavy and Light.
 
 `scripts/engine-residency-probe.py engine` loads both, records each child's footprint, the
 router's measured memory and swap, then times 5 Light+Heavy turns and flags any reload.

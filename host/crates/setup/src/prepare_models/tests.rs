@@ -610,59 +610,62 @@ fn test_process_interruption_releases_lock_and_retry_reuses_partial() {
     assert_eq!(state.lock().unwrap().1, 2);
 }
 
-/// The embedded engine downloads nothing: it uses the GGUF files already on disk, warms Heavy and
-/// then Light (Light last, the routing model), and says which pinned model is not on disk.
-fn run_embedded(on_disk: &[&str], loaded: &[&str]) -> (Fake, PyResult<()>) {
+/// The embedded engine downloads what is missing at first start (through its own `/api/pull`,
+/// pinned and checked by SHA-256), Light first, then warms Heavy and then Light.
+fn run_embedded(pull: PullFn, after: &[&str], loaded: &[&str]) -> (Fake, PyResult<()>) {
     let mut fake = Fake::new(&closed_url());
     fake.embedded = true;
-    fake.pull_override = Some(Box::new(|m| panic!("the embedded engine must not pull {m}")));
-    fake.installed_fixed = Some(on_disk.iter().map(|m| (Val::Str(m.to_string()), Val::Str("gguf".into()))).collect());
+    fake.pull_override = Some(pull);
+    let gguf = |names: &[&str]| -> Models { names.iter().map(|m| (Val::Str(m.to_string()), Val::Str("gguf".into()))).collect() };
+    // The pulls are replaced, so startup reads the inventory once, after them.
+    *fake.installed.borrow_mut() = vec![Ok(gguf(after))].into();
     fake.loaded = Some(loaded.iter().map(|m| Val::Str(m.to_string())).collect());
     let result = fake.prepare();
     (fake, result)
 }
 
+const ALL: [&str; 5] = [LIGHT, HEAVY, "qwen3-embedding:4b", "qwen3-vl:8b", MEDIUM];
+
 #[test]
-fn test_embedded_engine_warms_heavy_and_light_from_disk_without_downloads() {
-    let (fake, result) = run_embedded(&[LIGHT, MEDIUM, HEAVY, "qwen3-embedding:4b"], &[HEAVY, LIGHT]);
+fn test_embedded_engine_first_start_downloads_every_model_then_warms_heavy_and_light() {
+    let (fake, result) = run_embedded(Box::new(|_| Ok(())), &ALL, &[HEAVY, LIGHT]);
     result.unwrap();
-    assert!(fake.pull_calls.borrow().is_empty());
+    assert_eq!(*fake.pull_calls.borrow(), ALL.to_vec(), "Light first, Heavy next, then the rest of the menu");
     assert_eq!(*fake.warm_calls.borrow(), vec![HEAVY, LIGHT]);
     assert_eq!(*fake.touch_calls.borrow(), vec![HEAVY, LIGHT]);
     let reports = fake.reports.borrow();
-    assert!(reports.iter().any(|r| r.1.contains("Immagini") && r.1.contains("non è sul disco")), "{reports:?}");
     assert_eq!(reports.last().unwrap().0, "ready");
     assert_eq!(reports.last().unwrap().1, "Arc Heavy e Arc Light pronti.");
 }
 
 #[test]
-fn test_embedded_engine_without_heavy_on_disk_warms_light() {
-    let (fake, result) = run_embedded(&[LIGHT, MEDIUM], &[LIGHT]);
-    result.unwrap();
-    assert_eq!(*fake.warm_calls.borrow(), vec![LIGHT]);
-    assert_eq!(fake.reports.borrow().last().unwrap().0, "ready");
+fn test_embedded_engine_failed_download_stops_startup_with_its_reason() {
+    let pull: PullFn = Box::new(|m| if m == "qwen3-vl:8b" { Err(PyExc::new("RuntimeError", "Download di Immagini non riuscito: nessuna connessione")) } else { Ok(()) });
+    let (fake, result) = run_embedded(pull, &ALL, &[]);
+    let error = result.unwrap_err();
+    assert!(error.message.contains("Immagini") && error.message.contains("connessione"), "{}", error.message);
+    assert!(fake.warm_calls.borrow().is_empty(), "nothing is warmed before every model is on disk");
 }
 
 #[test]
-fn test_embedded_engine_without_light_on_disk_is_a_failure() {
-    let (fake, result) = run_embedded(&[HEAVY], &[]);
+fn test_embedded_engine_light_still_missing_after_download_is_a_failure() {
+    let (fake, result) = run_embedded(Box::new(|_| Ok(())), &[HEAVY], &[]);
     let error = result.unwrap_err();
-    assert!(error.message.contains("Arc Light") && error.message.contains("non è sul disco"), "{}", error.message);
+    assert!(error.message.contains("Arc Light"), "{}", error.message);
     assert!(fake.warm_calls.borrow().is_empty());
 }
 
 #[test]
-fn test_embedded_engine_heavy_install_never_downloads() {
-    let mut fake = Fake::new(&closed_url());
-    fake.embedded = true;
-    fake.pull_override = Some(Box::new(|m| panic!("the embedded engine must not pull {m}")));
-    fake.installed_fixed = Some(models(&[(HEAVY, "gguf")]));
-    assert_eq!(fake.main(&["heavy".into()]), 0);
-    assert_eq!(fake.reports.borrow().last().unwrap().0, "installed");
-    assert_eq!(*fake.metadata_calls.borrow(), 0, "no registry manifest");
-    fake.installed_fixed = Some(vec![]);
-    assert_eq!(fake.main(&["heavy".into()]), 1);
-    let last = fake.reports.borrow().last().unwrap().clone();
-    assert_eq!(last.0, "error");
-    assert!(last.2.contains("non è sul disco"), "{last:?}");
+fn test_download_progress_is_for_the_whole_model_in_mb() {
+    let mut layers = Vec::new();
+    let mb = 1_000_000.0;
+    // Announced first: weights 5000 MB, projector 1200 MB.
+    model_progress(&mut layers, Some("sha256:a"), 0.0, 5000.0 * mb);
+    model_progress(&mut layers, Some("sha256:b"), 0.0, 1200.0 * mb);
+    let (done, total) = model_progress(&mut layers, Some("sha256:a"), 1000.0 * mb, 5000.0 * mb);
+    assert_eq!((done, total), (1000.0 * mb, 6200.0 * mb));
+    model_progress(&mut layers, Some("sha256:a"), 5000.0 * mb, 5000.0 * mb);
+    let (done, total) = model_progress(&mut layers, Some("sha256:b"), 600.0 * mb, 1200.0 * mb);
+    assert_eq!((done, total), (5600.0 * mb, 6200.0 * mb));
+    assert_eq!(download_detail("Immagini", done, total), "Immagini: 5600 / 6200 MB");
 }

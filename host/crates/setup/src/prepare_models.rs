@@ -35,6 +35,29 @@ pub fn label(model: &str) -> Option<&'static str> {
     })
 }
 
+/// What the embedded engine needs on disk at first start, in download order.
+pub const EMBEDDED_ORDER: [&str; 5] = [LIGHT, HEAVY, "qwen3-embedding:4b", "qwen3-vl:8b", MEDIUM];
+
+/// Bytes done and expected for a whole model from `/api/pull`'s per-layer events (the embedded
+/// engine announces every layer's size right after the manifest, so the total is known from the
+/// start).
+pub fn model_progress(layers: &mut Vec<(String, f64, f64)>, digest: Option<&str>, completed: f64, total: f64) -> (f64, f64) {
+    let key = digest.unwrap_or("").to_string();
+    match layers.iter_mut().find(|(d, _, _)| *d == key) {
+        Some(l) => {
+            l.1 = completed;
+            l.2 = total;
+        }
+        None => layers.push((key, completed, total)),
+    }
+    (layers.iter().map(|l| l.1).sum(), layers.iter().map(|l| l.2).sum())
+}
+
+/// "Immagini: 6200 / 6700 MB" (MB = 10^6 bytes, as the sizes above are in GB = 10^9).
+pub fn download_detail(label: &str, done: f64, total: f64) -> String {
+    format!("{label}: {:.0} / {:.0} MB", (done / 1e6).floor(), (total / 1e6).ceil())
+}
+
 /// Rounded-up sizes of the current weights, plus a separate working-space reserve.
 pub fn size(model: &str) -> Option<f64> {
     Some(match model {
@@ -263,21 +286,19 @@ pub trait Prepare {
         }
     }
 
-    /// Startup with the embedded engine: only the GGUF files already on disk, no download.
-    /// Heavy and then Light are loaded (Light last: every chat message is routed by it), at
-    /// 262144 tokens and kept together by the engine (docs/research/embedded-engine.md).
+    /// Startup with the embedded engine: every model of the menu that is not on disk is
+    /// downloaded through the engine (pinned manifest, SHA-256 per file, resumed after an
+    /// interruption), Light first so the chat can start as soon as possible. Then Heavy and
+    /// Light are loaded (Light last: every chat message is routed by it) at 262144 tokens and
+    /// kept together by the engine (docs/research/embedded-engine.md).
     fn prepare_embedded(&self) -> PyResult<()> {
+        for model in EMBEDDED_ORDER {
+            self.pull(model)?;
+        }
         let models = self.installed()?;
         let present = |m: &str| current(m, &models);
-        for model in REQUIRED.iter().copied().chain([HEAVY]) {
-            let name = label(model).unwrap_or(model);
-            if present(model) {
-                self.report("downloaded", &format!("Già sul disco: {name}."), "", Val::Null);
-            } else if model == LIGHT {
-                return Err(runtime(format!("{name} non è sul disco e il motore integrato non scarica modelli. Scaricalo con Ollama una volta, poi premi Riprova.")));
-            } else {
-                self.report("checking", &format!("{name} non è sul disco: non lo scarico."), "Il motore integrato usa solo i modelli già scaricati.", Val::Null);
-            }
+        if !present(LIGHT) {
+            return Err(runtime("Arc Light non è disponibile dopo il download. Premi Riprova."));
         }
         let order: Vec<&str> = [HEAVY, LIGHT].into_iter().filter(|m| present(m)).collect();
         let mut heavy_error = false;
@@ -403,6 +424,7 @@ pub trait Prepare {
         };
         let mut success = false;
         let mut last = 0.0f64;
+        let mut layers: Vec<(String, f64, f64)> = Vec::new();
         let mut response = http::urlopen(&req)?;
         loop {
             let line = response.readline()?;
@@ -425,7 +447,9 @@ pub trait Prepare {
             if now - last >= 0.5 || success {
                 let (percent, detail) = if total.truthy() {
                     let (c, t) = progress_numbers(&completed, &total)?;
-                    (clamp_percent(100.0 * c / t), format!("Parte corrente: {} / {} GB", py::fixed(c / 1e9, 2), py::fixed(t / 1e9, 2)))
+                    let digest = event.get("digest").and_then(|d| if let Val::Str(s) = d { Some(s.as_str()) } else { None });
+                    let (done, all) = model_progress(&mut layers, digest, c, t);
+                    (clamp_percent(100.0 * done / all), download_detail(label, done, all))
                 } else {
                     (Val::Null, "Verifica e installazione dei file scaricati…".to_string())
                 };
@@ -589,13 +613,7 @@ pub trait Prepare {
 
     fn main(&self, args: &[String]) -> i32 {
         let outcome = (|| -> PyResult<()> {
-            if args == ["heavy"] && self.embedded_engine()? {
-                // No downloads: Heavy is either on disk already or not available.
-                if !current(HEAVY, &self.installed()?) {
-                    return Err(runtime("Arc Heavy non è sul disco e il motore integrato non scarica modelli. Scaricalo con Ollama una volta, poi riapri Earendel."));
-                }
-                self.report("installed", "Arc Heavy è già sul disco.", "Aggiorno il menu dei modelli. Non lo carico in memoria.", Val::Null);
-            } else if args == ["heavy"] {
+            if args == ["heavy"] {
                 self.pull(HEAVY)?;
                 self.report("installed", "Arc Heavy scaricato.", "Aggiorno il menu dei modelli. Non lo carico in memoria.", Val::Null);
             } else if args == ["startup"] {
