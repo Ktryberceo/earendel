@@ -121,6 +121,9 @@ pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
             }
         };
     }
+    // First of all: the web search key must exist before anything starts the chat server, which
+    // reads it (docs/architecture.md, web search).
+    crate::web_search::prepare();
     let scripts = scripts_dir();
     let extras = extras.unwrap_or_else(|| Extras::native(&scripts));
     let revision = match module_revision(&scripts) {
@@ -143,8 +146,6 @@ pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
     };
     *lock(&host.runtime) = Some(runtime.handle().clone());
     let port = std::env::var("EARENDEL_TEST_TASK_LOOP_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(LISTEN.1);
-    // Before listening: the chat server (started by the app once this port answers) reads the key.
-    crate::web_search::prepare();
     let local = tokio::task::LocalSet::new();
     match local.block_on(&runtime, super::handle::serve(host, (LISTEN.0, port))) {
         Ok(()) => 0,
