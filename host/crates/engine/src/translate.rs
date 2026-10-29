@@ -1,0 +1,426 @@
+//! Ollama's `/api/chat`, `/api/generate` and `/api/embed` over llama-server's OpenAI-compatible
+//! `/v1/chat/completions` and `/v1/embeddings`.
+//!
+//! Requests: messages keep their roles; `images` become `image_url` parts (data URLs); an
+//! assistant's `thinking` becomes `reasoning_content` and its `tool_calls` carry the arguments as
+//! the JSON string OpenAI expects, with ids the following `tool` messages answer; `think` becomes
+//! the template's `enable_thinking`; `format` becomes `response_format`; `options` override the
+//! model's Modelfile params, which are the sampling defaults exactly as in Ollama. `num_ctx` is
+//! not a request field here: the context is fixed per model by the preset (262144 for the chat
+//! models, at least as large as any `num_ctx` Earendel sends).
+//!
+//! Responses: `reasoning_content` deltas become `message.thinking`, content deltas
+//! `message.content`; tool calls are collected and sent once, complete, with object arguments
+//! (Ollama emits a call only when it is complete); the last frame is `done: true` with Ollama's
+//! counts and durations (nanoseconds) from llama-server's `timings` and `usage`.
+
+use serde_json::{json, Map, Value};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// The sampling options passed through by name (llama-server reads them on the OpenAI endpoint).
+const SAMPLING: [&str; 14] = [
+    "temperature",
+    "top_p",
+    "top_k",
+    "min_p",
+    "typical_p",
+    "repeat_penalty",
+    "repeat_last_n",
+    "presence_penalty",
+    "frequency_penalty",
+    "seed",
+    "stop",
+    "mirostat",
+    "mirostat_tau",
+    "mirostat_eta",
+];
+
+/// RFC 3339 UTC with nanoseconds, as Ollama's `created_at`.
+pub fn now_rfc3339() -> String {
+    let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    rfc3339(d.as_secs() as i64, d.subsec_nanos())
+}
+
+pub fn rfc3339(secs: i64, nanos: u32) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{nanos:09}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+fn mime_of(b64: &str) -> &'static str {
+    match b64.get(..4) {
+        Some("iVBO") => "image/png",
+        Some("/9j/") => "image/jpeg",
+        Some("R0lG") => "image/gif",
+        Some("UklG") => "image/webp",
+        _ => "image/png",
+    }
+}
+
+fn text_of(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Ollama's options merged over the model's params, as OpenAI fields.
+fn sampling(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Value>) -> Result<(), String> {
+    let options = match &body["options"] {
+        Value::Object(o) => o.clone(),
+        Value::Null => Map::new(),
+        _ => return Err("options must be an object".into()),
+    };
+    for key in SAMPLING {
+        if let Some(v) = options.get(key).or_else(|| defaults.get(key)) {
+            if !v.is_null() {
+                out.insert(key.into(), v.clone());
+            }
+        }
+    }
+    let predict = options.get("num_predict").or_else(|| defaults.get("num_predict"));
+    if let Some(n) = predict.and_then(Value::as_f64) {
+        if n >= 0.0 {
+            out.insert("max_tokens".into(), json!(n as i64));
+        }
+    }
+    Ok(())
+}
+
+fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Value>, router_model: &str) -> Result<(), String> {
+    out.insert("model".into(), json!(router_model));
+    let stream = body["stream"].as_bool().unwrap_or(true);
+    out.insert("stream".into(), json!(stream));
+    if stream {
+        out.insert("stream_options".into(), json!({"include_usage": true}));
+    }
+    match &body["think"] {
+        Value::Bool(b) => {
+            out.insert("chat_template_kwargs".into(), json!({"enable_thinking": b}));
+        }
+        Value::String(level) => {
+            out.insert("chat_template_kwargs".into(), json!({"enable_thinking": true}));
+            out.insert("reasoning_effort".into(), json!(level));
+        }
+        _ => {}
+    }
+    match &body["format"] {
+        Value::String(s) if s == "json" => {
+            out.insert("response_format".into(), json!({"type": "json_object"}));
+        }
+        schema @ Value::Object(_) => {
+            out.insert("response_format".into(), json!({"type": "json_schema", "json_schema": {"name": "response", "schema": schema, "strict": true}}));
+        }
+        Value::Null => {}
+        Value::String(s) if s.is_empty() => {}
+        other => return Err(format!("invalid format: {other}")),
+    }
+    sampling(out, body, defaults)
+}
+
+/// One Ollama chat message as an OpenAI one. `pending` holds the ids of the last assistant's
+/// tool calls not answered yet.
+fn message(m: &Value, index: usize, pending: &mut Vec<String>) -> Result<Value, String> {
+    let role = m["role"].as_str().ok_or_else(|| format!("message {index} has no role"))?;
+    let content = text_of(&m["content"]);
+    let mut out = Map::new();
+    out.insert("role".into(), json!(role));
+    match m["images"].as_array() {
+        Some(images) if !images.is_empty() => {
+            let mut parts = vec![json!({"type": "text", "text": content})];
+            for img in images {
+                let b64 = img.as_str().ok_or("images must be base64 strings")?;
+                let url = if b64.starts_with("data:") { b64.to_string() } else { format!("data:{};base64,{b64}", mime_of(b64)) };
+                parts.push(json!({"type": "image_url", "image_url": {"url": url}}));
+            }
+            out.insert("content".into(), Value::Array(parts));
+        }
+        _ => {
+            out.insert("content".into(), json!(content));
+        }
+    }
+    if role == "assistant" {
+        if let Some(t) = m["thinking"].as_str().filter(|t| !t.is_empty()) {
+            out.insert("reasoning_content".into(), json!(t));
+        }
+        if let Some(calls) = m["tool_calls"].as_array().filter(|c| !c.is_empty()) {
+            pending.clear();
+            let mut converted = vec![];
+            for (i, c) in calls.iter().enumerate() {
+                let f = &c["function"];
+                let id = c["id"].as_str().map(str::to_string).unwrap_or_else(|| format!("call_{index}_{i}"));
+                let args = match &f["arguments"] {
+                    Value::String(s) => s.clone(),
+                    Value::Null => "{}".into(),
+                    v => v.to_string(),
+                };
+                pending.push(id.clone());
+                converted.push(json!({"id": id, "type": "function", "function": {"name": f["name"], "arguments": args}}));
+            }
+            out.insert("tool_calls".into(), Value::Array(converted));
+        }
+    }
+    if role == "tool" {
+        let id = match m["tool_call_id"].as_str() {
+            Some(id) => {
+                pending.retain(|p| p != id);
+                id.to_string()
+            }
+            None if !pending.is_empty() => pending.remove(0),
+            None => format!("call_{index}"),
+        };
+        out.insert("tool_call_id".into(), json!(id));
+        if let Some(name) = m["tool_name"].as_str().or_else(|| m["name"].as_str()) {
+            out.insert("name".into(), json!(name));
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+pub fn chat_request(body: &Value, defaults: &Map<String, Value>, router_model: &str) -> Result<Value, String> {
+    let messages = body["messages"].as_array().ok_or("messages must be a list")?;
+    let mut out = Map::new();
+    common(&mut out, body, defaults, router_model)?;
+    let mut pending = vec![];
+    let converted = messages.iter().enumerate().map(|(i, m)| message(m, i, &mut pending)).collect::<Result<Vec<_>, _>>()?;
+    out.insert("messages".into(), Value::Array(converted));
+    if let Some(tools) = body["tools"].as_array().filter(|t| !t.is_empty()) {
+        out.insert("tools".into(), Value::Array(tools.clone()));
+    }
+    Ok(Value::Object(out))
+}
+
+/// `/api/generate` with a prompt: the model's template applies, as in Ollama (no `raw`).
+pub fn generate_request(body: &Value, defaults: &Map<String, Value>, router_model: &str) -> Result<Value, String> {
+    let mut messages = vec![];
+    if let Some(s) = body["system"].as_str().filter(|s| !s.is_empty()) {
+        messages.push(json!({"role": "system", "content": s}));
+    }
+    let mut user = json!({"role": "user", "content": text_of(&body["prompt"])});
+    if let Some(images) = body["images"].as_array() {
+        user["images"] = Value::Array(images.clone());
+    }
+    messages.push(user);
+    let mut b = body.clone();
+    b["messages"] = Value::Array(messages);
+    chat_request(&b, defaults, router_model)
+}
+
+pub fn embed_request(body: &Value, router_model: &str) -> Result<Value, String> {
+    let input = match (&body["input"], &body["prompt"]) {
+        (Value::String(s), _) => vec![json!(s)],
+        (Value::Array(items), _) => items.clone(),
+        (Value::Null, Value::String(s)) => vec![json!(s)],
+        _ => return Err("input must be a string or a list of strings".into()),
+    };
+    Ok(json!({"model": router_model, "input": input, "encoding_format": "float"}))
+}
+
+/// `/api/embed` (`legacy` false) or `/api/embeddings` (`legacy` true).
+pub fn embed_response(up: &Value, model: &str, legacy: bool) -> Value {
+    let mut data: Vec<&Value> = up["data"].as_array().map(|d| d.iter().collect()).unwrap_or_default();
+    data.sort_by_key(|d| d["index"].as_u64().unwrap_or(0));
+    let vectors: Vec<Value> = data.iter().map(|d| d["embedding"].clone()).collect();
+    if legacy {
+        return json!({"embedding": vectors.first().cloned().unwrap_or(json!([]))});
+    }
+    json!({"model": model, "embeddings": vectors, "prompt_eval_count": up["usage"]["prompt_tokens"].as_i64().unwrap_or(0)})
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Chat,
+    Generate,
+}
+
+#[derive(Default, Debug)]
+struct Call {
+    id: Option<String>,
+    name: String,
+    arguments: String,
+}
+
+/// llama-server's stream (or one whole answer) turned into Ollama's frames.
+pub struct Stream {
+    model: String,
+    mode: Mode,
+    started: Instant,
+    content: String,
+    thinking: String,
+    calls: Vec<Call>,
+    finish: Option<String>,
+    prompt_n: Option<i64>,
+    predicted_n: Option<i64>,
+    prompt_ms: Option<f64>,
+    predicted_ms: Option<f64>,
+    calls_sent: bool,
+}
+
+impl Stream {
+    pub fn new(model: &str, mode: Mode) -> Stream {
+        Stream {
+            model: model.into(),
+            mode,
+            started: Instant::now(),
+            content: String::new(),
+            thinking: String::new(),
+            calls: vec![],
+            finish: None,
+            prompt_n: None,
+            predicted_n: None,
+            prompt_ms: None,
+            predicted_ms: None,
+            calls_sent: false,
+        }
+    }
+
+    fn frame(&self, content: &str, thinking: &str, calls: Option<Value>, done: bool) -> Value {
+        let mut f = Map::new();
+        f.insert("model".into(), json!(self.model));
+        f.insert("created_at".into(), json!(now_rfc3339()));
+        match self.mode {
+            Mode::Chat => {
+                let mut m = Map::new();
+                m.insert("role".into(), json!("assistant"));
+                m.insert("content".into(), json!(content));
+                if !thinking.is_empty() {
+                    m.insert("thinking".into(), json!(thinking));
+                }
+                if let Some(c) = calls {
+                    m.insert("tool_calls".into(), c);
+                }
+                f.insert("message".into(), Value::Object(m));
+            }
+            Mode::Generate => {
+                f.insert("response".into(), json!(content));
+                if !thinking.is_empty() {
+                    f.insert("thinking".into(), json!(thinking));
+                }
+            }
+        }
+        f.insert("done".into(), json!(done));
+        Value::Object(f)
+    }
+
+    fn take_metrics(&mut self, v: &Value) {
+        let t = &v["timings"];
+        if t.is_object() {
+            self.prompt_n = t["prompt_n"].as_i64().or(self.prompt_n);
+            self.predicted_n = t["predicted_n"].as_i64().or(self.predicted_n);
+            self.prompt_ms = t["prompt_ms"].as_f64().or(self.prompt_ms);
+            self.predicted_ms = t["predicted_ms"].as_f64().or(self.predicted_ms);
+        }
+        let u = &v["usage"];
+        if u.is_object() {
+            self.prompt_n = self.prompt_n.or(u["prompt_tokens"].as_i64());
+            self.predicted_n = self.predicted_n.or(u["completion_tokens"].as_i64());
+        }
+    }
+
+    fn calls_value(&self) -> Value {
+        Value::Array(
+            self.calls
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let args = serde_json::from_str::<Value>(&c.arguments).unwrap_or_else(|_| json!(c.arguments));
+                    let mut call = json!({"function": {"index": i, "name": c.name, "arguments": args}});
+                    if let Some(id) = &c.id {
+                        call["id"] = json!(id);
+                    }
+                    call
+                })
+                .collect(),
+        )
+    }
+
+    /// One parsed SSE `data:` object; returns the frames to send now.
+    pub fn push(&mut self, v: &Value) -> Vec<Value> {
+        self.take_metrics(v);
+        let mut out = vec![];
+        let Some(choice) = v["choices"].as_array().and_then(|c| c.first()) else { return out };
+        let delta = if choice["delta"].is_object() { &choice["delta"] } else { &choice["message"] };
+        let thinking = delta["reasoning_content"].as_str().unwrap_or("");
+        let content = delta["content"].as_str().unwrap_or("");
+        if !thinking.is_empty() || !content.is_empty() {
+            self.thinking.push_str(thinking);
+            self.content.push_str(content);
+            out.push(self.frame(content, thinking, None, false));
+        }
+        if let Some(calls) = delta["tool_calls"].as_array() {
+            for (n, c) in calls.iter().enumerate() {
+                let i = c["index"].as_u64().map(|i| i as usize).unwrap_or(n);
+                while self.calls.len() <= i {
+                    self.calls.push(Call::default());
+                }
+                let slot = &mut self.calls[i];
+                if let Some(id) = c["id"].as_str() {
+                    slot.id = Some(id.into());
+                }
+                if let Some(name) = c["function"]["name"].as_str() {
+                    slot.name.push_str(name);
+                }
+                match &c["function"]["arguments"] {
+                    Value::String(a) => slot.arguments.push_str(a),
+                    Value::Null => {}
+                    other => slot.arguments.push_str(&other.to_string()),
+                }
+            }
+        }
+        if let Some(reason) = choice["finish_reason"].as_str() {
+            self.finish = Some(reason.into());
+            if !self.calls.is_empty() && !self.calls_sent && self.mode == Mode::Chat {
+                self.calls_sent = true;
+                out.push(self.frame("", "", Some(self.calls_value()), false));
+            }
+        }
+        out
+    }
+
+    fn done_reason(&self) -> &str {
+        match self.finish.as_deref() {
+            Some("length") => "length",
+            _ => "stop",
+        }
+    }
+
+    fn metrics(&self, f: &mut Value) {
+        let ns = |ms: Option<f64>| (ms.unwrap_or(0.0) * 1e6) as i64;
+        f["done_reason"] = json!(self.done_reason());
+        f["total_duration"] = json!(self.started.elapsed().as_nanos() as i64);
+        f["load_duration"] = json!(0);
+        f["prompt_eval_count"] = json!(self.prompt_n.unwrap_or(0));
+        f["prompt_eval_duration"] = json!(ns(self.prompt_ms));
+        f["eval_count"] = json!(self.predicted_n.unwrap_or(0));
+        f["eval_duration"] = json!(ns(self.predicted_ms));
+    }
+
+    /// The closing `done: true` frame (after any tool calls not sent yet).
+    pub fn finish(&mut self) -> Value {
+        let calls = (!self.calls.is_empty() && !self.calls_sent && self.mode == Mode::Chat).then(|| self.calls_value());
+        self.calls_sent = true;
+        let mut f = self.frame("", "", calls, true);
+        self.metrics(&mut f);
+        f
+    }
+
+    /// Everything as one non-streamed answer.
+    pub fn response(&mut self) -> Value {
+        let calls = (!self.calls.is_empty() && self.mode == Mode::Chat).then(|| self.calls_value());
+        let mut f = self.frame(&self.content.clone(), &self.thinking.clone(), calls, true);
+        self.metrics(&mut f);
+        f
+    }
+}

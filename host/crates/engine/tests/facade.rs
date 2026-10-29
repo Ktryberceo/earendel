@@ -1,0 +1,314 @@
+//! The Ollama-compatible facade end to end: an HTTP client speaking Ollama's API to the facade,
+//! the facade speaking to a fake llama-server router. What callers see must stay Ollama's.
+
+mod common;
+
+use common::{scratch, FakeOllama};
+use earendel_engine::catalog::{Catalog, Entry, Role};
+use earendel_engine::facade::{Facade, FacadeConfig};
+use earendel_engine::store::Store;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
+
+/// A llama-server router stand-in: `/models` (loaded ones change with `/models/load|unload`),
+/// `/v1/chat/completions` (SSE, chunked, like cpp-httplib) and `/v1/embeddings`.
+fn fake_router(loaded: Vec<&'static str>) -> (u16, Seen) {
+    let loaded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(loaded.into_iter().map(String::from).collect()));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen: Seen = Arc::new(Mutex::new(vec![]));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let log = log.clone();
+            let loaded = loaded.clone();
+            std::thread::spawn(move || serve_one(stream, &log, &loaded));
+        }
+    });
+    (port, seen)
+}
+
+fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("").to_string();
+    let mut length = 0;
+    loop {
+        let mut h = String::new();
+        reader.read_line(&mut h).unwrap();
+        if h.trim().is_empty() {
+            break;
+        }
+        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = v.trim().parse().unwrap();
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    log.lock().unwrap().push((method.clone(), path.clone(), body.clone()));
+    let json_reply = |stream: &mut TcpStream, status: &str, v: Value| {
+        let b = v.to_string();
+        write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap();
+    };
+    match (method.as_str(), path.split('?').next().unwrap()) {
+        ("GET", "/models") => {
+            let data: Vec<Value> = ["qwen3.6-35b-coding", "qwen3.5-9b"]
+                .iter()
+                .map(|m| json!({"id": m, "status": {"value": if loaded.lock().unwrap().iter().any(|l| l == m) { "loaded" } else { "unloaded" }}}))
+                .collect();
+            json_reply(&mut stream, "200 OK", json!({"data": data}));
+        }
+        ("GET", "/health") => json_reply(&mut stream, "200 OK", json!({"status": "ok"})),
+        ("POST", "/models/load") => {
+            loaded.lock().unwrap().push(body["model"].as_str().unwrap().to_string());
+            json_reply(&mut stream, "200 OK", json!({"success": true}))
+        }
+        ("POST", "/models/unload") => {
+            loaded.lock().unwrap().retain(|m| m != body["model"].as_str().unwrap());
+            json_reply(&mut stream, "200 OK", json!({"success": true}))
+        }
+        ("POST", "/v1/embeddings") => json_reply(&mut stream, "200 OK", json!({"data": [{"index": 0, "embedding": [0.5, 0.25]}], "usage": {"prompt_tokens": 2}})),
+        ("POST", "/v1/chat/completions") if body["model"] == "missing-upstream" => {
+            json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "model not found", "type": "invalid_request_error"}}))
+        }
+        ("POST", "/v1/chat/completions") if body["stream"] == false => json_reply(
+            &mut stream,
+            "200 OK",
+            json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "4", "reasoning_content": "add"}, "finish_reason": "stop"}],
+                   "usage": {"prompt_tokens": 5, "completion_tokens": 1}, "timings": {"prompt_n": 5, "prompt_ms": 10.0, "predicted_n": 1, "predicted_ms": 5.0}}),
+        ),
+        ("POST", "/v1/chat/completions") => {
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+            let events = [
+                json!({"choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": "think"}}]}),
+                json!({"choices": [{"index": 0, "delta": {"content": "Hel"}}]}),
+                json!({"choices": [{"index": 0, "delta": {"content": "lo"}}]}),
+                json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c0", "type": "function", "function": {"name": "finish", "arguments": "{\"ok\": true}"}}]}}]}),
+                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "timings": {"prompt_n": 11, "prompt_ms": 20.0, "predicted_n": 4, "predicted_ms": 40.0}}),
+            ];
+            for e in events {
+                let chunk = format!("data: {e}\n\n");
+                // Split one event over two chunks: the facade must not assume chunk = event.
+                let (a, b) = chunk.split_at(chunk.len() / 2);
+                for piece in [a, b] {
+                    write!(stream, "{:x}\r\n{piece}\r\n", piece.len()).unwrap();
+                }
+                stream.flush().unwrap();
+            }
+            let done = "data: [DONE]\n\n";
+            write!(stream, "{:x}\r\n{done}\r\n0\r\n\r\n", done.len()).unwrap();
+        }
+        _ => json_reply(&mut stream, "404 Not Found", json!({"error": "nope"})),
+    }
+}
+
+fn request(port: u16, method: &str, path: &str, body: Option<Value>) -> (u16, Vec<u8>) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let b = body.map(|b| b.to_string()).unwrap_or_default();
+    write!(s, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).unwrap();
+    let mut raw = vec![];
+    s.read_to_end(&mut raw).unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let status: u16 = text.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let split = text.find("\r\n\r\n").unwrap();
+    let head = text[..split].to_ascii_lowercase();
+    let mut rest = raw[split + 4..].to_vec();
+    if head.contains("transfer-encoding: chunked") {
+        let mut out = vec![];
+        let mut i = 0;
+        loop {
+            let end = rest[i..].windows(2).position(|w| w == b"\r\n").unwrap() + i;
+            let size = usize::from_str_radix(std::str::from_utf8(&rest[i..end]).unwrap().trim(), 16).unwrap();
+            if size == 0 {
+                break;
+            }
+            out.extend_from_slice(&rest[end + 2..end + 2 + size]);
+            i = end + 2 + size + 2;
+        }
+        rest = out;
+    }
+    (status, rest)
+}
+
+fn lines(body: &[u8]) -> Vec<Value> {
+    String::from_utf8_lossy(body).lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+struct World {
+    port: u16,
+    seen: Seen,
+    _facade: Facade,
+}
+
+fn world(loaded: Vec<&'static str>) -> World {
+    let dir = scratch("facade");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({"temperature": 0.6, "top_k": 20, "draft_num_predict": 2}));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", Some(b"LP"), json!({"temperature": 1, "presence_penalty": 1.5}));
+    let emb = ollama.model_v2("qwen3-embedding", "4b", b"E", None, json!({}));
+    let catalog = Catalog::new(vec![
+        Entry::new("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-coding-mtp-q4_K_M", &heavy.manifest),
+        Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q4_K_M", &light.manifest),
+        Entry::new("qwen3-embedding:4b", Role::Embedding, "qwen3-embedding", "4b", &emb.manifest),
+        // Pinned but absent: never listed.
+        Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32)),
+    ]);
+    let (router, seen) = fake_router(loaded);
+    let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
+    cfg.listen_port = 0;
+    cfg.reaper_interval = Duration::from_millis(100);
+    let facade = Facade::start(cfg).unwrap();
+    World { port: facade.port(), seen, _facade: facade }
+}
+
+#[test]
+fn version_and_tags() {
+    let w = world(vec![]);
+    let (status, body) = request(w.port, "GET", "/api/version", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["version"].as_str().is_some());
+    assert_eq!(v["engine"], "llama.cpp b11960");
+    let (_, body) = request(w.port, "GET", "/api/tags", None);
+    let tags: Value = serde_json::from_slice(&body).unwrap();
+    let names: Vec<&str> = tags["models"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["qwen3.6:35b-coding", "qwen3.5:9b", "qwen3-embedding:4b"]);
+    assert_eq!(tags["models"][0]["details"]["format"], "gguf");
+    assert_eq!(tags["models"][0]["digest"].as_str().unwrap().len(), 64);
+}
+
+#[test]
+fn streamed_chat_reaches_the_router_and_returns_ollama_frames() {
+    let w = world(vec![]);
+    let (status, body) = request(
+        w.port,
+        "POST",
+        "/api/chat",
+        Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "hi"}], "tools": [], "think": true,
+                    "options": {"num_ctx": 65536, "num_predict": 100}, "keep_alive": -1})),
+    );
+    assert_eq!(status, 200);
+    let frames = lines(&body);
+    assert_eq!(frames[0]["message"]["thinking"], "think");
+    let text: String = frames.iter().filter_map(|f| f["message"]["content"].as_str()).collect();
+    assert_eq!(text, "Hello");
+    let call = frames.iter().find(|f| f["message"].get("tool_calls").is_some()).unwrap();
+    assert_eq!(call["message"]["tool_calls"][0]["function"]["arguments"], json!({"ok": true}));
+    let done = frames.last().unwrap();
+    assert_eq!(done["done"], true);
+    assert_eq!(done["eval_count"].as_i64(), Some(4));
+    let seen = w.seen.lock().unwrap();
+    let (_, _, sent) = seen.iter().find(|(_, p, _)| p == "/v1/chat/completions").unwrap();
+    assert_eq!(sent["model"], "qwen3.6-35b-coding", "the router id");
+    assert_eq!(sent["max_tokens"].as_f64(), Some(100.0));
+    assert_eq!(sent["top_k"].as_f64(), Some(20.0), "model params are the defaults");
+    assert_eq!(sent["temperature"].as_f64(), Some(0.6));
+}
+
+#[test]
+fn whole_chat_answer_and_alias_and_source_names() {
+    let w = world(vec![]);
+    let (status, _) = request(w.port, "POST", "/api/copy", Some(json!({"source": "qwen3.5:9b", "destination": "arc:light"})));
+    assert_eq!(status, 200);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "arc:light", "stream": false, "messages": [{"role": "user", "content": "2+2"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["model"], "arc:light", "Ollama answers with the name asked for");
+    assert_eq!(v["message"]["content"], "4");
+    assert_eq!(v["message"]["thinking"], "add");
+    assert_eq!(v["done"], true);
+    let seen = w.seen.lock().unwrap();
+    let (_, _, sent) = seen.iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").unwrap();
+    assert_eq!(sent["model"], "qwen3.5-9b");
+    assert_eq!(sent["presence_penalty"].as_f64(), Some(1.5));
+}
+
+#[test]
+fn unknown_model_is_ollamas_404() {
+    let w = world(vec![]);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "nope:1b", "messages": []})));
+    assert_eq!(status, 404);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["error"].as_str().unwrap().contains("not found"));
+    // Pinned but not on disk is not found either.
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3-vl:8b", "messages": []})));
+    assert_eq!(status, 404);
+}
+
+#[test]
+fn preload_unload_and_keep_alive() {
+    let w = world(vec!["qwen3.5-9b"]);
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["done"], true);
+    assert_eq!(v["done_reason"], "load");
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": 0})));
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["done_reason"], "unload");
+    // A chat with keep_alive "1s" is unloaded by the reaper once it expires.
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "x"}], "keep_alive": "1s"})));
+    std::thread::sleep(Duration::from_millis(2500));
+    let seen = w.seen.lock().unwrap();
+    let loads: Vec<&Value> = seen.iter().filter(|(_, p, _)| p == "/models/load").map(|(_, _, b)| b).collect();
+    let unloads: Vec<&Value> = seen.iter().filter(|(_, p, _)| p == "/models/unload").map(|(_, _, b)| b).collect();
+    assert_eq!(loads[0]["model"], "qwen3.6-35b-coding");
+    assert!(unloads.len() >= 2, "{unloads:?}");
+    assert!(unloads.iter().all(|u| u["model"] == "qwen3.5-9b"), "Heavy has keep_alive -1: {unloads:?}");
+}
+
+#[test]
+fn ps_lists_loaded_models_and_show_declares_capabilities() {
+    let w = world(vec!["qwen3.6-35b-coding"]);
+    let (_, body) = request(w.port, "GET", "/api/ps", None);
+    let ps: Value = serde_json::from_slice(&body).unwrap();
+    let models = ps["models"].as_array().unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0]["name"], "qwen3.6:35b-coding");
+    assert_eq!(models[0]["context_length"].as_i64(), Some(262144));
+    assert!(models[0]["size_vram"].as_i64().is_some());
+    let (_, body) = request(w.port, "POST", "/api/show", Some(json!({"model": "qwen3.6:35b-coding"})));
+    let show: Value = serde_json::from_slice(&body).unwrap();
+    let caps: Vec<&str> = show["capabilities"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
+    for c in ["completion", "tools", "thinking", "vision"] {
+        assert!(caps.contains(&c), "{caps:?}");
+    }
+    let (_, body) = request(w.port, "POST", "/api/show", Some(json!({"model": "qwen3-embedding:4b"})));
+    let show: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(show["capabilities"], json!(["embedding"]));
+}
+
+#[test]
+fn embeddings_and_upstream_errors_and_pull_of_a_present_model() {
+    let w = world(vec![]);
+    let (status, body) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x"})));
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["embeddings"], json!([[0.5, 0.25]]));
+    let (status, body) = request(w.port, "POST", "/api/pull", Some(json!({"model": "qwen3.5:9b-q4_K_M"})));
+    assert_eq!(status, 200);
+    let frames = lines(&body);
+    assert_eq!(frames.last().unwrap()["status"], "success");
+}
+
+#[test]
+fn openai_paths_pass_through_with_the_canonical_name() {
+    let w = world(vec![]);
+    let (status, _) = request(w.port, "POST", "/v1/chat/completions", Some(json!({"model": "qwen3.5:9b-q4_K_M", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    assert_eq!(status, 200);
+    let seen = w.seen.lock().unwrap();
+    let (_, _, sent) = seen.iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").unwrap();
+    assert_eq!(sent["model"], "qwen3.5-9b");
+}

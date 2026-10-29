@@ -129,18 +129,27 @@ HOST_BIN_DIR="${EARENDEL_HOST_BIN_DIR:-}"
 if [ -z "$HOST_BIN_DIR" ]; then
   HOST_TARGET="${CARGO_TARGET_DIR:-$PWD/host/target}"
   (cd host && CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
-    -p earendel-verify --bin earendel-host -p earendel-data --bin earendel-migrate)
+    -p earendel-verify --bin earendel-host -p earendel-data --bin earendel-migrate \
+    -p earendel-engine --bin earendel-engine)
   HOST_BIN_DIR="${HOST_TARGET}/release"
 fi
-for name in earendel-host earendel-migrate; do
+for name in earendel-host earendel-migrate earendel-engine; do
   cp "${HOST_BIN_DIR}/${name}" "${APP}/Contents/Resources/${name}"
   chmod 755 "${APP}/Contents/Resources/${name}"
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "${APP}/Contents/Resources/${name}"
 done
 
+# Embedded model engine (model-engine.json {"engine": "embedded"}; Ollama stays the default):
+# earendel-engine serves Ollama's API on 11434 and supervises llama.cpp's llama-server beside it.
+bash scripts/bundle-llama-cpp.sh "${APP}/Contents/Resources" "$IDENTITY"
+
 required=(
   earendel-host
   earendel-migrate
+  earendel-engine
+  llama.cpp/llama-server
+  llama.cpp/PROVENANCE.txt
+  licenses/llama.cpp-MIT.txt
   resident_model.py
   prepare_models.py
   heavy_model.py

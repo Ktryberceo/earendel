@@ -86,7 +86,26 @@ module_is_up() {
   [ "$code" = "200" ] || [ "$code" = "503" ]
 }
 
+# Which program runs the models: ollama (the default and the fallback) or embedded
+# (earendel-engine with the bundled llama.cpp), chosen in model-engine.json.
+model_engine() {
+  if [ -x "${SCRIPT_DIR}/earendel-engine" ]; then
+    "${SCRIPT_DIR}/earendel-engine" selected 2>/dev/null || printf 'ollama\n'
+  else
+    printf 'ollama\n'
+  fi
+}
+
+# The embedded engine answers Ollama's /api/version with an "engine" field; Ollama does not.
+engine_is_up() {
+  curl -sf --max-time 3 http://127.0.0.1:11434/api/version | grep -q '"engine"'
+}
+
 ollama_is_up() {
+  if [ "$(model_engine)" = embedded ]; then
+    engine_is_up
+    return
+  fi
   curl -sf -o /dev/null --max-time 3 http://127.0.0.1:11434/api/version
 }
 
@@ -376,7 +395,42 @@ ollama_bin() {
   return 1
 }
 
+ensure_engine() {
+  phase ollama "Preparo il motore dei modelli."
+  if engine_is_up; then
+    return 0
+  fi
+  if curl -sf -o /dev/null --max-time 3 http://127.0.0.1:11434/api/version; then
+    failure "Ollama è aperto e usa la porta del motore integrato. Chiudi Ollama e fai di nuovo doppio clic su Earendel."
+    exit 1
+  fi
+  note "Avvio il motore integrato."
+  local support="${HOME}/Library/Application Support/Earendel"
+  mkdir -p "$support"
+  EARENDEL_MODEL_SLOTS="$EARENDEL_MODEL_SLOTS" python3 - "${SCRIPT_DIR}/earendel-engine" "$support" <<'ENGINELAUNCH'
+import pathlib, subprocess, sys
+binary, support = sys.argv[1], pathlib.Path(sys.argv[2])
+with (support / 'engine.log').open('ab') as log:
+    subprocess.Popen([binary, 'serve'], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                     start_new_session=True)
+ENGINELAUNCH
+  local i=0
+  while [ "$i" -lt 30 ]; do
+    if engine_is_up; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 2
+  done
+  failure "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log."
+  exit 1
+}
+
 ensure_ollama() {
+  if [ "$(model_engine)" = embedded ]; then
+    ensure_engine
+    return
+  fi
   phase ollama "Preparo il motore dei modelli."
   if [ ! -d /Applications/Ollama.app ]; then
     install_ollama

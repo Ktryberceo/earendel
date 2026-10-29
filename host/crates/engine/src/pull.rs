@@ -1,0 +1,118 @@
+//! Downloads a pinned model into Earendel's own store: the manifest from the registry, accepted
+//! only if its SHA-256 is the pinned digest, then each layer not already on this Mac (in either
+//! store), streamed to `sha256-<hex>.partial`, resumed with `Range` when a partial file exists,
+//! and renamed into place only when its SHA-256 matches. Progress events are Ollama's
+//! `/api/pull` lines, so `prepare_models` and the setup window show them unchanged.
+
+use crate::catalog::Entry;
+use crate::store::{hex, parse_manifest, sha256_hex, Store};
+use earendel_setup::http::{urlopen, Request};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
+
+const ACCEPT: &str = "application/vnd.docker.distribution.manifest.v2+json";
+
+fn fetch(url: &str, range_from: Option<u64>) -> Result<earendel_setup::http::Response, String> {
+    let mut headers = vec![("Accept".to_string(), ACCEPT.to_string())];
+    if let Some(n) = range_from {
+        headers.push(("Range".into(), format!("bytes={n}-")));
+    }
+    let req = Request { url: url.into(), method: Some("GET".into()), data: None, headers, timeout: Some(60.0) };
+    urlopen(&req).map_err(|e| format!("{url}: {}", e.message))
+}
+
+fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, progress: &mut dyn FnMut(Value)) -> Result<(), String> {
+    let status = format!("pulling {}", &l.hex[..12]);
+    let digest = format!("sha256:{}", l.hex);
+    if store.blob(&l.hex, Some(l.size)).is_ok() {
+        progress(json!({"status": status, "digest": digest, "total": l.size, "completed": l.size}));
+        return Ok(());
+    }
+    let blobs = store.own.join("blobs");
+    std::fs::create_dir_all(&blobs).map_err(|err| err.to_string())?;
+    let partial = blobs.join(format!("sha256-{}.partial", l.hex));
+    let final_path = store.own_blob(&l.hex);
+    let mut hasher = Sha256::new();
+    let mut have = 0u64;
+    if let Ok(mut f) = std::fs::File::open(&partial) {
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = f.read(&mut buf).map_err(|err| err.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            have += n as u64;
+        }
+        if have > l.size {
+            hasher = Sha256::new();
+            have = 0;
+        }
+    }
+    let url = format!("{registry}/v2/library/{}/blobs/{digest}", e.repo);
+    let mut resp = fetch(&url, (have > 0).then_some(have))?;
+    let mut out = if have > 0 && resp.status == 206 {
+        std::fs::OpenOptions::new().append(true).open(&partial)
+    } else {
+        hasher = Sha256::new();
+        have = 0;
+        std::fs::File::create(&partial)
+    }
+    .map_err(|err| err.to_string())?;
+    let mut last = 0u64;
+    loop {
+        let chunk = resp.read(1 << 20).map_err(|err| format!("{url}: {}", err.message))?;
+        if chunk.is_empty() {
+            break;
+        }
+        hasher.update(&chunk);
+        out.write_all(&chunk).map_err(|err| err.to_string())?;
+        have += chunk.len() as u64;
+        if have - last >= 8 << 20 || have == l.size {
+            last = have;
+            progress(json!({"status": status, "digest": digest, "total": l.size, "completed": have}));
+        }
+        if have > l.size {
+            break;
+        }
+    }
+    out.sync_all().map_err(|err| err.to_string())?;
+    drop(out);
+    let actual = hex(&hasher.finalize());
+    if have != l.size || actual != l.hex {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("{}: layer {digest} failed the sha256 check ({have} of {} bytes, got sha256:{actual})", e.name, l.size));
+    }
+    std::fs::rename(&partial, &final_path).map_err(|err| err.to_string())
+}
+
+/// Downloads what is missing of `e` from `registry` (`https://registry.ollama.ai`).
+pub fn pull(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(Value)) -> Result<(), String> {
+    progress(json!({"status": "pulling manifest"}));
+    if store.resolve(e).is_ok() {
+        progress(json!({"status": "verifying sha256 digest"}));
+        progress(json!({"status": "success"}));
+        return Ok(());
+    }
+    let url = format!("{registry}/v2/library/{}/manifests/{}", e.repo, e.tag);
+    let bytes = fetch(&url, None)?.read_all().map_err(|err| format!("{url}: {}", err.message))?;
+    let got = sha256_hex(&bytes);
+    if got != e.manifest_digest {
+        return Err(format!("{}: the registry's manifest is sha256:{got}, not the pinned sha256:{}", e.name, e.manifest_digest));
+    }
+    let layers = parse_manifest(&bytes)?;
+    for l in &layers {
+        layer(store, registry, e, l, progress)?;
+    }
+    progress(json!({"status": "verifying sha256 digest"}));
+    progress(json!({"status": "writing manifest"}));
+    let blobs = store.own.join("blobs");
+    std::fs::write(blobs.join(format!("sha256-{got}")), &bytes).map_err(|err| err.to_string())?;
+    let dir = store.own.join("manifests").join(&e.repo);
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    std::fs::write(dir.join(&e.tag), &bytes).map_err(|err| err.to_string())?;
+    store.resolve(e)?;
+    progress(json!({"status": "success"}));
+    Ok(())
+}

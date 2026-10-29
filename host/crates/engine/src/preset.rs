@@ -1,0 +1,74 @@
+//! The router's model presets (`--models-preset`, INI) and its command line.
+//!
+//! The per-model settings repeat what Ollama 0.40.13 passes to the same llama-server today
+//! (`-np 1 -b 512 -ub 512 --flash-attn auto --context-shift --keep 4`, for Heavy `--spec-type
+//! draft-mtp --spec-draft-n-max 2 --spec-draft-backend-sampling`), with two differences that
+//! replace Ollama's Go wrapper: the GGUF's own chat template renders the prompt (`jinja`) and
+//! llama-server separates the reasoning (`reasoning-format = deepseek`), which the facade returns
+//! as Ollama's `thinking`.
+
+use crate::store::Resolved;
+use std::fmt::Write;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub struct RouterConfig {
+    pub port: u16,
+    pub preset: PathBuf,
+    pub models_max: u32,
+    pub memory_margin_mib: u32,
+}
+
+/// A path as an INI value: llama.cpp's preset grammar ends a value at whitespace followed by `;`
+/// or `#`, or at a newline.
+fn value_path(p: &std::path::Path) -> String {
+    let s = p.display().to_string();
+    assert!(!s.contains('\n') && !s.contains(" ;") && !s.contains(" #"), "path not representable in a preset: {s}");
+    s
+}
+
+pub fn preset_ini(models: &[Resolved]) -> String {
+    let mut out = String::from("version = 1\n\n[*]\n");
+    for line in [
+        "parallel = 1",
+        "batch-size = 512",
+        "ubatch-size = 512",
+        "flash-attn = auto",
+        "jinja = true",
+        "reasoning-format = deepseek",
+        "context-shift = true",
+        "keep = 4",
+        "load-on-startup = false",
+        "stop-timeout = 10",
+    ] {
+        out.push_str(line);
+        out.push('\n');
+    }
+    for r in models {
+        let e = &r.entry;
+        let _ = write!(out, "\n; {} ({}), {}\n[{}]\nmodel = {}\n", e.name, e.role.as_str(), r.origin.as_str(), e.router_id(), value_path(&r.model));
+        if let Some(p) = &r.projector {
+            let _ = writeln!(out, "mmproj = {}", value_path(p));
+        }
+        let _ = writeln!(out, "ctx-size = {}", e.ctx);
+        if e.embedding {
+            // Embeddings take a whole input in one batch.
+            let _ = writeln!(out, "embeddings = true\nbatch-size = {0}\nubatch-size = {0}\ncontext-shift = false", e.ctx);
+        }
+        if e.mtp {
+            let depth = r.params.get("draft_num_predict").and_then(|v| v.as_u64()).unwrap_or(2);
+            let _ = writeln!(out, "spec-type = draft-mtp\nspec-draft-n-max = {depth}\nspec-draft-backend-sampling = true");
+        }
+    }
+    out
+}
+
+/// Router mode: no model on the command line; loopback only; no web UI; no network.
+pub fn router_args(c: &RouterConfig) -> Vec<String> {
+    let mut a: Vec<String> = vec!["--host".into(), "127.0.0.1".into(), "--port".into(), c.port.to_string()];
+    a.extend(["--models-preset".into(), c.preset.display().to_string()]);
+    a.extend(["--models-max".into(), c.models_max.to_string()]);
+    a.extend(["--models-memory-margin".into(), c.memory_margin_mib.to_string()]);
+    a.extend(["--no-webui".into(), "--offline".into()]);
+    a
+}
