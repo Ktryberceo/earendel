@@ -13,7 +13,6 @@ import Cocoa
         NSApp.setActivationPolicy(.regular)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
         window.title = "Earendel · anteprima preparazione"
         window.minSize = NSSize(width: 760, height: 650)
         window.contentView = view; window.center(); window.makeKeyAndOrderFront(nil)
@@ -62,14 +61,18 @@ import Cocoa
             guard let self else { return }
             count += 1
             self.view.heartbeat(elapsed: count, quiet: 0)
-            if count == 1 { self.view.apply(["stage": "docker", "message": "Preparo i servizi locali."]) }
-            if count == 3 { self.view.apply(["stage": "ollama", "message": "Scarico il motore AI.", "detail": "Ollama · 320 MB / 680 MB · 12,4 MB/s", "percent": 47.0]) }
-            if count == 15 {
-                self.view.apply(["stage": "models", "message": "Scarico Arc Medium…", "detail": "Parte corrente: 8,24 / 17,74 GB · anteprima dei dati", "percent": 46.4])
+            if count == 1 { self.view.apply(["stage": "check", "message": "Controllo questo Mac."]) }
+            if count == 2 { self.view.apply(["stage": "ollama", "message": "Preparo il motore dei modelli."]) }
+            if count >= 4 && count < 40 {
+                let done = Double(count - 4) * 180_000_000
+                self.view.apply(["stage": "models", "phase": "downloading", "message": "Scarico Arc Light…",
+                                 "model": "qwen3.5:9b", "label": "Arc Light", "done_bytes": done, "total_bytes": 6_550_000_000.0])
             }
             if count == 40 {
-                self.view.apply(["stage": "models", "message": "Carico Arc Light in memoria…", "detail": "Il download è terminato. Preparo il modello per la prima risposta."])
+                self.view.apply(["stage": "models", "phase": "loading", "message": "Carico Arc Light in memoria…"])
             }
+            if count == 45 { self.view.apply(["stage": "chat", "message": "Avvio la chat."]) }
+            if count == 50 { self.view.apply(["stage": "search", "message": "Preparo la ricerca web."]) }
             if count == 65 {
                 self.view.appendDetail("Anteprima di un errore di installazione. Il rapporto reale viene creato da setup-runner.py.")
                 self.view.fail(); timer.invalidate()

@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-30 — Schermata di primo avvio EAR-131-UX01 (Claude, sessione laterale workspace-ui, ai/setup-screen)
+
+- La schermata segue il design approvato il 16/10 (snapshot 30d14543…): Nebulosa predefinita e Polvere stellare in basso, dissolvenza di 0,9 s e scelta ricordata, pausa e movimento ridotto, cinque passi (Questo Mac, Motore AI, Modelli, La tua chat, Ricerca web).
+- Lo sfondo è lo shader del prototipo portato in Metal e compilato a runtime; senza Metal resta statico. È separato dallo stato del setup. Contratto: docs/design/setup-screen.md.
+- Il download mostra nome, MB, la percentuale dai byte del motore (embedded-engine 076f2a52), e velocità e tempo rimasto misurati dai byte. Gli errori mostrano Riprova; la ricerca web si prova con una query vuota, senza richieste in rete.
+- Test: tests/test_setup_screen.py (9), tra cui SetupViewCheck: memoria della scelta, pausa, movimento ridotto, tastiera e VoiceOver, switch che non tocca progresso ed errori. Non provata nell'app: è per la prova di stasera.
+
 ## 2026-10-29 — Chat senza Docker (Claude, sessione laterale kind-pike)
 
 - Open WebUI 0.11.4 nel pacchetto (241 dipendenze con hash, 617 binari firmati, 2,3 GB); `earendel-host` lo avvia e lo sorveglia su 47322 (riavvio con attesa crescente, log, arresto con l'host, watchdog nel figlio).

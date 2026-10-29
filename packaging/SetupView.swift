@@ -1,135 +1,188 @@
 import Cocoa
 
-/// The first-launch surface. Only measured byte progress gets a percentage.
+/// The first-start screen, design EAR-131-UX01 approved on 2026-10-16 (docs/design/setup-screen.md):
+/// Earendel identity, five steps, the download with bytes, speed and time remaining, errors with
+/// Riprova, and at the bottom the background switch beside the motion controls. The state lives in
+/// SetupModel.swift; the sky (SetupBackdrop) is decorative and never reads or changes it.
 final class SetupView: NSView {
-    static let stages = [("check", "Questo Mac"), ("docker", "Servizi locali"),
-                         ("ollama", "Motore AI"), ("models", "Light e Medium"), ("chat", "La tua chat")]
-    private let ice = NSColor(calibratedRed: 0.66, green: 0.87, blue: 0.96, alpha: 1)
-    private let muted = NSColor(calibratedRed: 0.57, green: 0.64, blue: 0.72, alpha: 1)
-    private let heading = NSTextField(wrappingLabelWithString: "Prepariamo Earendel.")
-    private let subtitle = NSTextField(wrappingLabelWithString: "Controllo i componenti necessari su questo Mac.")
-    private let phaseLabel = NSTextField(labelWithString: "PRIMO AVVIO")
-    private let timing = NSTextField(labelWithString: "Avvio in corso…")
-    private let hint = NSTextField(wrappingLabelWithString: "Puoi chiudere l’app e riprendere in seguito. I download completati vengono conservati.")
-    private let meter = SetupMeter(frame: .zero)
-    private let spinner = NSProgressIndicator()
-    private let percentLabel = NSTextField(labelWithString: "")
-    private let action = NSButton(title: "Riprova", target: nil, action: nil)
+    static let ice = NSColor(srgbRed: 0xb1 / 255.0, green: 0xe0 / 255.0, blue: 0xec / 255.0, alpha: 1)
+    static let muted = NSColor(srgbRed: 0xba / 255.0, green: 0xc6 / 255.0, blue: 0xd2 / 255.0, alpha: 1)
+    static let soft = NSColor(srgbRed: 0xb4 / 255.0, green: 0xc5 / 255.0, blue: 0xd5 / 255.0, alpha: 1)
+
+    private var state = SetupState()
+    private let defaults: UserDefaults
+    let backdrop: SetupBackdrop
+    private var rows: [SetupStepRow] = []
+    private let artName = NSTextField(labelWithString: "")
+    private let artMood = NSTextField(labelWithString: "")
+    private let renderer = NSTextField(labelWithString: "")
+    let eyebrow = NSTextField(labelWithString: "")
+    let headline = NSTextField(wrappingLabelWithString: "")
+    let amount = NSTextField(wrappingLabelWithString: "")
+    let percentLabel = NSTextField(labelWithString: "")
+    let paceLabel = NSTextField(labelWithString: "")
+    let meter = SetupMeter()
+    private let progressArea = NSStackView()
+    private let time = NSTextField(labelWithString: "")
+    let hint = NSTextField(wrappingLabelWithString: "")
+    let retry = NSButton(title: "Riprova", target: nil, action: nil)
     private let report = NSButton(title: "Mostra rapporto", target: nil, action: nil)
     private let disclosure = NSButton(title: "Dettagli tecnici", target: nil, action: nil)
     private let logView = NSTextView()
     private let logScroll = NSScrollView()
-    private var steps: [(NSImageView, NSTextField)] = []
-    private var stage = "check"
+    let skyChoice = NSSegmentedControl(labels: SetupSky.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let pause = NSButton(title: "Pausa sfondo", target: nil, action: nil)
+    let reduce = NSButton(checkboxWithTitle: "Movimento ridotto", target: nil, action: nil)
+    let motionStatus = NSTextField(labelWithString: "")
     private var lines: [String] = []
-    private var failed = false
-    private var failureMessage: String?
     private var reportURL: URL?
+    private var failed = false
     var onRetry: (() -> Void)?
 
-    override init(frame frameRect: NSRect) {
+    init(frame frameRect: NSRect = .zero, rendering: Bool = true, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        backdrop = SetupBackdrop(sky: SetupSky.load(defaults), rendering: rendering)
         super.init(frame: frameRect)
         appearance = NSAppearance(named: .darkAqua)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(calibratedRed: 0.045, green: 0.068, blue: 0.105, alpha: 1).cgColor
-        let wordmark = NSTextField(labelWithString: "earendel")
-        wordmark.font = .systemFont(ofSize: 30, weight: .medium)
-        wordmark.textColor = .white
+        backdrop.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(backdrop)
+
+        artName.font = .systemFont(ofSize: 10, weight: .regular); artName.textColor = NSColor(white: 0.83, alpha: 1)
+        artMood.font = .systemFont(ofSize: 10); artMood.textColor = NSColor(srgbRed: 0xa7 / 255.0, green: 0xb9 / 255.0, blue: 0xca / 255.0, alpha: 1)
+        for label in [artName, artMood] { label.alignment = .right }
+        let art = stack([artName, artMood], spacing: 3, alignment: .trailing)
+        renderer.font = .systemFont(ofSize: 9); renderer.textColor = Self.soft
+
         let symbol = NSImageView()
         if let resource = Bundle.main.resourceURL {
             symbol.image = NSImage(contentsOf: resource.appendingPathComponent("SetupSymbol.png"))
         }
         symbol.imageScaling = .scaleProportionallyUpOrDown
-        symbol.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        symbol.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        let brand = NSStackView(views: [symbol, wordmark])
-        brand.orientation = .horizontal; brand.spacing = 12
-        let intro = NSTextField(labelWithString: "Il tuo spazio AI, su questo Mac.")
-        intro.font = .systemFont(ofSize: 14); intro.textColor = muted
-        let brandColumn = NSStackView(views: [brand, intro])
-        brandColumn.orientation = .vertical; brandColumn.alignment = .leading; brandColumn.spacing = 10
-        brandColumn.heightAnchor.constraint(equalToConstant: 76).isActive = true
+        fix(symbol, width: 44, height: 44)
+        let wordmark = NSTextField(labelWithString: "earendel")
+        wordmark.attributedStringValue = NSAttributedString(string: "earendel", attributes: [
+            .font: NSFont.systemFont(ofSize: 31, weight: .medium), .kern: -1.3, .foregroundColor: NSColor(white: 0.96, alpha: 1)])
+        let tagline = label("Il tuo spazio AI, su questo Mac.", size: 14,
+                            color: NSColor(srgbRed: 0xb7 / 255.0, green: 0xc8 / 255.0, blue: 0xd7 / 255.0, alpha: 1))
+        let brand = stack([symbol, wordmark], spacing: 13, horizontal: true)
+        let identity = stack([brand, tagline], spacing: 14)
 
-        let stages = NSStackView()
-        stages.orientation = .vertical; stages.alignment = .leading; stages.spacing = 27
-        for (_, title) in Self.stages {
-            let icon = NSImageView()
-            icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
-            icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
-            let label = NSTextField(labelWithString: title)
-            label.font = .systemFont(ofSize: 14, weight: .medium)
-            let row = NSStackView(views: [icon, label])
-            row.orientation = .horizontal; row.spacing = 12
-            stages.addArrangedSubview(row)
-            steps.append((icon, label))
+        let steps = NSStackView()
+        steps.orientation = .vertical; steps.alignment = .leading; steps.spacing = 29
+        for step in state.steps {
+            let row = SetupStepRow(title: step.title)
+            rows.append(row); steps.addArrangedSubview(row)
         }
-        stages.widthAnchor.constraint(equalToConstant: 185).isActive = true
-        heading.font = .systemFont(ofSize: 31, weight: .semibold); heading.textColor = .white
-        subtitle.font = .systemFont(ofSize: 16); subtitle.textColor = NSColor(calibratedWhite: 0.82, alpha: 1)
-        phaseLabel.font = .systemFont(ofSize: 11, weight: .semibold); phaseLabel.textColor = ice
-        timing.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular); timing.textColor = muted
-        hint.font = .systemFont(ofSize: 12); hint.textColor = muted
-        percentLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .medium); percentLabel.textColor = ice
-        spinner.style = .spinning; spinner.controlSize = .regular
-        spinner.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        spinner.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        spinner.startAnimation(nil)
-        let live = NSStackView(views: [spinner, percentLabel])
-        live.orientation = .horizontal; live.spacing = 12
-        meter.isHidden = true
-        action.target = self; action.action = #selector(retryPressed)
-        action.bezelStyle = .rounded; action.contentTintColor = ice; action.isHidden = true
-        report.target = self; report.action = #selector(showReport)
-        report.bezelStyle = .rounded; report.isHidden = true
-        let buttons = NSStackView(views: [action, report]); buttons.orientation = .horizontal; buttons.spacing = 10
+        steps.setAccessibilityElement(true)
+        steps.setAccessibilityRole(.list)
+        steps.setAccessibilityLabel("Fasi di preparazione")
+        fix(steps, width: 190)
+
+        eyebrow.font = .systemFont(ofSize: 11, weight: .semibold); eyebrow.textColor = Self.ice
+        headline.font = .systemFont(ofSize: 32, weight: .semibold)
+        headline.setAccessibilityRole(.staticText)
+        amount.font = .monospacedDigitSystemFont(ofSize: 16, weight: .regular)
+        amount.textColor = NSColor(srgbRed: 0xd7 / 255.0, green: 0xe0 / 255.0, blue: 0xe8 / 255.0, alpha: 1)
+        percentLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular); percentLabel.textColor = Self.ice
+        paceLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        paceLabel.textColor = NSColor(srgbRed: 0xba / 255.0, green: 0xc8 / 255.0, blue: 0xd8 / 255.0, alpha: 1)
+        paceLabel.alignment = .right
+        let meterTop = NSStackView(views: [percentLabel, NSView(), paceLabel])
+        meterTop.orientation = .horizontal
+        progressArea.orientation = .vertical; progressArea.alignment = .leading; progressArea.spacing = 12
+        progressArea.addArrangedSubview(meterTop); progressArea.addArrangedSubview(meter)
+        meterTop.widthAnchor.constraint(equalTo: progressArea.widthAnchor).isActive = true
+        meter.widthAnchor.constraint(equalTo: progressArea.widthAnchor).isActive = true
+        time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular); time.textColor = Self.muted
+        hint.font = .systemFont(ofSize: 12); hint.textColor = Self.muted
+        hint.widthAnchor.constraint(lessThanOrEqualToConstant: 520).isActive = true
+        quiet(retry); retry.target = self; retry.action = #selector(retryPressed); retry.keyEquivalent = "\r"
+        quiet(report); report.target = self; report.action = #selector(showReport)
+        let buttons = stack([retry, report], spacing: 10, horizontal: true)
         disclosure.target = self; disclosure.action = #selector(toggleDetails)
-        disclosure.bezelStyle = .inline; disclosure.contentTintColor = muted
+        disclosure.bezelStyle = .inline; disclosure.font = .systemFont(ofSize: 12)
+        disclosure.contentTintColor = NSColor(srgbRed: 0xc0 / 255.0, green: 0xd2 / 255.0, blue: 0xe1 / 255.0, alpha: 1)
         logView.isEditable = false; logView.isSelectable = true
-        logView.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        logView.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 1)
-        logView.textColor = .lightGray; logView.textContainerInset = NSSize(width: 10, height: 10)
+        logView.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        logView.backgroundColor = NSColor(srgbRed: 4 / 255.0, green: 10 / 255.0, blue: 20 / 255.0, alpha: 0.8)
+        logView.textColor = NSColor(srgbRed: 0xc0 / 255.0, green: 0xd2 / 255.0, blue: 0xe1 / 255.0, alpha: 1)
+        logView.textContainerInset = NSSize(width: 12, height: 12)
         logScroll.documentView = logView; logScroll.hasVerticalScroller = true; logScroll.isHidden = true
-        logScroll.heightAnchor.constraint(equalToConstant: 130).isActive = true
-        let detailButton = NSStackView(views: [disclosure]); detailButton.orientation = .horizontal
-        let body = NSStackView(views: [phaseLabel, heading, subtitle, live, meter, timing, buttons, hint, detailButton, logScroll])
-        body.orientation = .vertical; body.alignment = .leading; body.spacing = 16
-        for view in [heading, subtitle, meter, hint, logScroll] {
-            view.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+        logScroll.drawsBackground = false
+        logScroll.heightAnchor.constraint(equalToConstant: 140).isActive = true
+
+        let download = stack([eyebrow, headline, amount, progressArea, time, hint, buttons, disclosure, logScroll], spacing: 0)
+        download.setCustomSpacing(22, after: eyebrow)
+        download.setCustomSpacing(20, after: headline)
+        download.setCustomSpacing(25, after: amount)
+        download.setCustomSpacing(17, after: progressArea)
+        download.setCustomSpacing(34, after: time)
+        download.setCustomSpacing(16, after: hint)
+        download.setCustomSpacing(12, after: buttons)
+        download.setCustomSpacing(8, after: disclosure)
+        for view in [headline, amount, progressArea, logScroll] {
+            view.widthAnchor.constraint(equalTo: download.widthAnchor).isActive = true
         }
-        let main = NSView()
-        main.translatesAutoresizingMaskIntoConstraints = false
-        stages.translatesAutoresizingMaskIntoConstraints = false
-        body.translatesAutoresizingMaskIntoConstraints = false
-        main.addSubview(stages); main.addSubview(body)
+        let main = stack([steps, download], spacing: 45, horizontal: true, alignment: .top)
+
+        // Bottom: Sfondo [Nebulosa | Polvere stellare] … [Pausa sfondo] [ ] Movimento ridotto
+        let legend = label("Sfondo", size: 11, color: Self.soft)
+        skyChoice.segmentStyle = .rounded
+        skyChoice.controlSize = .regular
+        skyChoice.font = .systemFont(ofSize: 11)
+        skyChoice.target = self; skyChoice.action = #selector(skyChanged)
+        skyChoice.setAccessibilityLabel("Sfondo")
+        skyChoice.toolTip = "Sfondo decorativo: non cambia il download"
+        quiet(pause); pause.target = self; pause.action = #selector(pausePressed)
+        pause.imagePosition = .imageLeading
+        reduce.font = .systemFont(ofSize: 11)
+        reduce.target = self; reduce.action = #selector(reduceChanged)
+        reduce.contentTintColor = Self.ice
+        let choice = stack([legend, skyChoice], spacing: 12, horizontal: true)
+        let motionControls = stack([pause, reduce], spacing: 9, horizontal: true)
+        let controls = NSStackView(views: [choice, NSView(), motionControls])
+        controls.orientation = .horizontal
+        let privacy = label("Diagnostica locale · nessun invio automatico", size: 11, color: Self.soft)
+        motionStatus.font = .systemFont(ofSize: 11)
+        motionStatus.textColor = NSColor(srgbRed: 0xbd / 255.0, green: 0xda / 255.0, blue: 0xdf / 255.0, alpha: 1)
+        motionStatus.setAccessibilityRole(.staticText)
+        let bottom = stack([controls, privacy, motionStatus], spacing: 18)
+        bottom.setCustomSpacing(9, after: privacy)
+        controls.widthAnchor.constraint(equalTo: bottom.widthAnchor).isActive = true
+
+        let content = stack([identity, main, bottom], spacing: 0)
+        content.setCustomSpacing(60, after: identity)
+        content.setCustomSpacing(52, after: main)
+        main.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        bottom.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        for view in [art, renderer, content] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        let width = content.widthAnchor.constraint(equalTo: widthAnchor, constant: -96)
+        width.priority = .defaultHigh
+        let top = content.topAnchor.constraint(equalTo: topAnchor, constant: 72)
+        top.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            stages.leadingAnchor.constraint(equalTo: main.leadingAnchor),
-            stages.topAnchor.constraint(equalTo: main.topAnchor),
-            stages.heightAnchor.constraint(equalToConstant: 208),
-            body.leadingAnchor.constraint(equalTo: stages.trailingAnchor, constant: 46),
-            body.trailingAnchor.constraint(equalTo: main.trailingAnchor),
-            body.topAnchor.constraint(equalTo: main.topAnchor),
-            body.bottomAnchor.constraint(equalTo: main.bottomAnchor),
-            main.heightAnchor.constraint(greaterThanOrEqualToConstant: 208)
+            backdrop.leadingAnchor.constraint(equalTo: leadingAnchor), backdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
+            backdrop.topAnchor.constraint(equalTo: topAnchor), backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
+            art.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -35), art.topAnchor.constraint(equalTo: topAnchor, constant: 30),
+            renderer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28), renderer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            content.centerXAnchor.constraint(equalTo: centerXAnchor), width,
+            content.widthAnchor.constraint(lessThanOrEqualToConstant: 1140),
+            top, content.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 40),
+            content.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -35),
         ])
-        let footer = NSTextField(labelWithString: "Diagnostica locale · nessun invio automatico")
-        footer.font = .systemFont(ofSize: 11); footer.textColor = muted
-        let layout = NSStackView(views: [brandColumn, main, footer])
-        layout.orientation = .vertical; layout.alignment = .leading; layout.spacing = 44
-        layout.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(layout)
-        let preferredWidth = layout.widthAnchor.constraint(equalTo: widthAnchor, constant: -96)
-        preferredWidth.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            layout.centerXAnchor.constraint(equalTo: centerXAnchor),
-            layout.centerYAnchor.constraint(equalTo: centerYAnchor),
-            layout.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 24),
-            layout.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -24),
-            layout.widthAnchor.constraint(lessThanOrEqualToConstant: 960), preferredWidth,
-            main.widthAnchor.constraint(equalTo: layout.widthAnchor)
-        ])
-        updateSteps()
+
+        backdrop.onMotionChange = { [weak self] _ in self?.renderMotion() }
+        skyChoice.selectedSegment = SetupSky.allCases.firstIndex(of: backdrop.sky) ?? 0
+        renderSky()
+        renderMotion()
+        reset()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // MARK: Setup events (the same calls the window made on the earlier screen)
 
     func receive(_ line: String) {
         let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
@@ -151,43 +204,25 @@ final class SetupView: NSView {
     }
 
     func reset() {
-        failed = false; failureMessage = nil; reportURL = nil; stage = "check"; lines = []
-        action.isHidden = true; report.isHidden = true; meter.isHidden = true
-        spinner.isHidden = false; spinner.startAnimation(nil); logView.string = ""
-        heading.stringValue = "Prepariamo Earendel."
-        subtitle.stringValue = "Controllo i componenti necessari su questo Mac."
+        state = SetupState(); failed = false; reportURL = nil; lines = []
+        logView.string = ""; report.isHidden = true
+        time.stringValue = "Avvio in corso…"
         hint.stringValue = "Puoi chiudere l’app e riprendere in seguito. I download completati vengono conservati."
-        timing.stringValue = "Avvio in corso…"; percentLabel.stringValue = ""
-        phaseLabel.textColor = ice; updateSteps()
+        render()
     }
 
     func apply(_ event: [String: Any]) {
-        if let next = event["stage"] as? String { stage = next }
-        if let message = event["message"] as? String { heading.stringValue = message }
-        let detail = event["detail"] as? String ?? ""
-        subtitle.stringValue = detail.isEmpty ? stageDescription() : detail
-        if let percent = event["percent"] as? Double {
-            meter.isHidden = false; spinner.isHidden = true; spinner.stopAnimation(nil)
-            percentLabel.stringValue = String(format: "%.0f%%", min(100, max(0, percent)))
-            meter.setProgress(percent)
-        } else {
-            meter.isHidden = true; percentLabel.stringValue = ""
-            spinner.isHidden = false; spinner.startAnimation(nil)
-        }
-        if event["phase"] as? String == "error" {
-            if failureMessage == nil { failureMessage = event["message"] as? String }
-            spinner.stopAnimation(nil); spinner.isHidden = true
-        }
-        updateSteps()
+        state.apply(event, now: Date().timeIntervalSince1970)
+        if state.error != nil { failed = true }
+        render()
     }
 
     func heartbeat(elapsed: Int, quiet: Int) {
         guard !failed else { return }
-        let duration = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
-        timing.stringValue = "Tempo trascorso  \(duration)"
+        time.stringValue = "Tempo trascorso " + String(format: "%d:%02d", elapsed / 60, elapsed % 60)
         if quiet >= 30 {
-            timing.stringValue += "  ·  Nessun aggiornamento da \(quiet) s"
-            hint.stringValue = "L’operazione è ancora in corso. Se macOS o Docker mostrano una richiesta, completala per proseguire."
+            time.stringValue += " · nessun aggiornamento da \(quiet) s"
+            hint.stringValue = "Sto ancora lavorando. Se macOS mostra una richiesta, completala per proseguire."
         }
     }
 
@@ -201,89 +236,205 @@ final class SetupView: NSView {
     func setReport(_ url: URL, uncompressed: Bool = false) {
         reportURL = url; report.isHidden = false
         hint.stringValue = uncompressed
-            ? "Il registro diagnostico è salvato. Premi Mostra rapporto per trovarlo e condividerlo."
-            : "Rapporto diagnostico salvato automaticamente. Premi Mostra rapporto: puoi inviarci lo ZIP per capire il problema."
+            ? "Il registro diagnostico è salvato. Mostra rapporto lo apre nel Finder."
+            : "Ho salvato un rapporto diagnostico. Mostra rapporto lo apre nel Finder: puoi inviarcelo se vuoi."
     }
 
     func fail() {
         failed = true
-        spinner.stopAnimation(nil); spinner.isHidden = true; meter.isHidden = true
-        percentLabel.stringValue = ""
-        heading.stringValue = "Preparazione interrotta."
-        let label = Self.stages.first(where: { $0.0 == stage })?.1 ?? "Avvio"
-        subtitle.stringValue = failureMessage ?? "Non ho completato la fase «\(label)». Puoi riprovare senza perdere i componenti già scaricati."
-        action.isHidden = false
-        phaseLabel.textColor = .systemOrange
-        if reportURL == nil { hint.stringValue = "Il rapporto non è disponibile. Apri i dettagli tecnici per vedere l’errore." }
-        updateSteps()
+        if !state.steps.contains(where: { $0.state == .failed }) { state.fail() }
+        if reportURL == nil { hint.stringValue = "Puoi riprovare senza perdere i componenti già scaricati." }
+        render()
     }
 
-    private func stageDescription() -> String {
-        switch stage {
-        case "docker": return "Installo o avvio i servizi che custodiscono chat e documenti. macOS può chiederti l’autorizzazione."
-        case "ollama": return "Preparo il programma che esegue i modelli sul Mac. Se è già presente, lo riutilizzo."
-        case "models": return "I modelli vengono scaricati una volta. Poi li preparo in memoria, in base alle risorse disponibili."
-        case "chat": return "Collego la chat ai servizi locali e completo la configurazione."
-        case "ready": return "La preparazione è terminata. Apro il tuo spazio."
-        default: return "Controllo sistema, spazio disponibile e componenti già installati."
+    private func render() {
+        eyebrow.stringValue = failed ? "SERVE UN NUOVO TENTATIVO"
+            : state.ready ? "PRONTO" : "PREPARAZIONE · \(min((state.current ?? 0) + 1, state.steps.count)) DI \(state.steps.count)"
+        eyebrow.textColor = failed ? NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1) : Self.ice
+        headline.attributedStringValue = NSAttributedString(string: state.heading, attributes: [
+            .font: NSFont.systemFont(ofSize: 32, weight: .semibold), .kern: -1.1,
+            .foregroundColor: failed ? NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1) : NSColor(white: 0.96, alpha: 1)])
+        for (index, (row, step)) in zip(rows, state.steps).enumerated() {
+            row.show(step, position: index + 1, of: state.steps.count)
         }
-    }
-
-    private func updateSteps() {
-        let current = Self.stages.firstIndex(where: { $0.0 == stage }) ?? (stage == "ready" ? 5 : 0)
-        phaseLabel.stringValue = failed ? "SERVE UN NUOVO TENTATIVO" : "PREPARAZIONE  ·  \(min(current + 1, 5)) DI 5"
-        for (index, pair) in steps.enumerated() {
-            let done = index < current
-            let active = index == current
-            let name = done ? "checkmark.circle.fill" : (active && failed ? "exclamationmark.circle" : (active ? "circle.inset.filled" : "circle"))
-            pair.0.image = NSImage(systemSymbolName: name, accessibilityDescription: done ? "Completato" : (active ? (failed ? "Interrotto" : "In corso") : "Da preparare"))
-            let color = active && failed ? NSColor.systemOrange : (done || active ? ice : muted)
-            pair.0.contentTintColor = color; pair.1.textColor = active ? .white : color
+        if failed {
+            amount.stringValue = state.error ?? ""
+        } else if let download = state.download {
+            amount.stringValue = download.amountText
+        } else {
+            amount.stringValue = state.detail
         }
+        amount.isHidden = amount.stringValue.isEmpty
+        if let download = state.download, !failed {
+            progressArea.isHidden = false
+            percentLabel.stringValue = download.percentText
+            paceLabel.stringValue = download.paceText.isEmpty ? "Misuro la velocità…" : download.paceText
+            meter.update(percent: download.percent, name: download.name)
+        } else {
+            progressArea.isHidden = true
+            meter.update(percent: nil, name: "")
+        }
+        retry.isHidden = !failed
     }
 
+    // MARK: Background controls: they change only the sky and its motion
+
+    private func renderSky() {
+        artName.attributedStringValue = NSAttributedString(string: backdrop.sky.caption, attributes: [
+            .font: NSFont.systemFont(ofSize: 10), .kern: 1.2, .foregroundColor: artName.textColor ?? .white])
+        artMood.stringValue = backdrop.sky.mood
+    }
+
+    private func renderMotion() {
+        let motion = backdrop.motion
+        pause.title = motion.pauseTitle
+        pause.image = NSImage(systemSymbolName: motion.paused ? "play.fill" : "pause.fill", accessibilityDescription: nil)
+        pause.isEnabled = motion.pauseEnabled
+        pause.setAccessibilityLabel(motion.pauseTitle)
+        reduce.state = motion.reduced ? .on : .off
+        reduce.isEnabled = !motion.systemReduced
+        motionStatus.stringValue = motion.status
+        renderer.stringValue = motion.renderer ? "Rendering locale · nessun asset remoto" : "Sfondo statico di riserva"
+    }
+
+    @objc private func skyChanged() {
+        let sky = SetupSky.allCases[max(0, skyChoice.selectedSegment)]
+        backdrop.choose(sky)
+        sky.save(defaults)
+        renderSky()
+    }
+    @objc private func pausePressed() { backdrop.setPaused(!backdrop.motion.paused) }
+    @objc private func reduceChanged() { backdrop.setManualReduced(reduce.state == .on) }
     @objc private func retryPressed() { onRetry?() }
     @objc private func showReport() {
         if let url = reportURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
     @objc private func toggleDetails() {
         logScroll.isHidden.toggle()
-        if !logScroll.isHidden, let window, window.contentView?.bounds.height ?? 0 < 760 {
-            window.setContentSize(NSSize(width: window.contentView?.bounds.width ?? 1100, height: 760))
-        }
         disclosure.title = logScroll.isHidden ? "Dettagli tecnici" : "Nascondi dettagli"
+    }
+
+    // MARK: Small helpers
+
+    private func label(_ text: String, size: CGFloat, color: NSColor) -> NSTextField {
+        let field = NSTextField(labelWithString: text)
+        field.font = .systemFont(ofSize: size); field.textColor = color
+        return field
+    }
+    private func stack(_ views: [NSView], spacing: CGFloat, horizontal: Bool = false,
+                       alignment: NSLayoutConstraint.Attribute? = nil) -> NSStackView {
+        let stack = NSStackView(views: views)
+        stack.orientation = horizontal ? .horizontal : .vertical
+        stack.alignment = alignment ?? (horizontal ? .centerY : .leading)
+        stack.spacing = spacing
+        return stack
+    }
+    private func fix(_ view: NSView, width: CGFloat, height: CGFloat? = nil) {
+        view.widthAnchor.constraint(equalToConstant: width).isActive = true
+        if let height { view.heightAnchor.constraint(equalToConstant: height).isActive = true }
+    }
+    private func quiet(_ button: NSButton) {
+        button.bezelStyle = .rounded
+        button.font = .systemFont(ofSize: 11)
     }
 }
 
-private final class SetupMeter: NSView {
-    private let fill = CALayer()
-    private var fraction: CGFloat = 0
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(calibratedRed: 0.13, green: 0.19, blue: 0.25, alpha: 1).cgColor
-        layer?.cornerRadius = 3
-        fill.backgroundColor = NSColor(calibratedRed: 0.66, green: 0.87, blue: 0.96, alpha: 1).cgColor
-        fill.cornerRadius = 3; fill.anchorPoint = .zero
-        layer?.addSublayer(fill)
-        heightAnchor.constraint(equalToConstant: 6).isActive = true
+/// One step: the approved 15 pt mark (filled with a tick when done, a ring when current, hollow
+/// when waiting) and its name.
+private final class SetupStepRow: NSView {
+    private let mark = SetupStepMark()
+    private let title = NSTextField(labelWithString: "")
+
+    init(title text: String) {
+        super.init(frame: .zero)
+        title.stringValue = text
+        title.font = .systemFont(ofSize: 14, weight: .medium)
+        title.lineBreakMode = .byTruncatingTail
+        for view in [mark, title] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            mark.leadingAnchor.constraint(equalTo: leadingAnchor), mark.centerYAnchor.constraint(equalTo: centerYAnchor),
+            mark.widthAnchor.constraint(equalToConstant: 15), mark.heightAnchor.constraint(equalToConstant: 15),
+            title.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: 14),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            title.topAnchor.constraint(equalTo: topAnchor), title.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
         setAccessibilityElement(true)
-        setAccessibilityRole(.progressIndicator)
-        setAccessibilityLabel("Avanzamento download")
+        setAccessibilityRole(.staticText)
     }
     required init?(coder: NSCoder) { fatalError() }
-    func setProgress(_ percent: Double) {
-        fraction = CGFloat(min(100, max(0, percent)) / 100)
-        setAccessibilityValue(percent)
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.25)
-        fill.bounds = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: 6)
-        CATransaction.commit()
+
+    func show(_ step: SetupStep, position: Int, of count: Int) {
+        mark.state = step.state
+        let word: String
+        switch step.state {
+        case .waiting: word = "da fare"; title.textColor = NSColor(srgbRed: 0xb3 / 255.0, green: 0xc4 / 255.0, blue: 0xd3 / 255.0, alpha: 1)
+        case .active: word = "in corso"; title.textColor = .white
+        case .done: word = "fatto"; title.textColor = SetupView.ice
+        case .warning: word = "da controllare"; title.textColor = NSColor(srgbRed: 0xe9 / 255.0, green: 0xbb / 255.0, blue: 0xa3 / 255.0, alpha: 1)
+        case .failed: word = "interrotto"; title.textColor = NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1)
+        }
+        setAccessibilityLabel("Passo \(position) di \(count), \(title.stringValue): \(word)")
+    }
+}
+
+private final class SetupStepMark: NSView {
+    var state: SetupStepState = .waiting { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.65, dy: 0.65))
+        let ink = NSColor(srgbRed: 0x0b / 255.0, green: 0x20 / 255.0, blue: 0x32 / 255.0, alpha: 1)
+        switch state {
+        case .waiting:
+            NSColor(srgbRed: 0x95 / 255.0, green: 0xad / 255.0, blue: 0xbe / 255.0, alpha: 1).setStroke()
+            ring.lineWidth = 1.3; ring.stroke()
+        case .active:
+            SetupView.ice.setFill(); ring.fill()
+            NSColor(srgbRed: 0x10 / 255.0, green: 0x1f / 255.0, blue: 0x30 / 255.0, alpha: 1).setStroke()
+            let inner = NSBezierPath(ovalIn: bounds.insetBy(dx: 2.8, dy: 2.8)); inner.lineWidth = 3; inner.stroke()
+            SetupView.ice.setFill(); NSBezierPath(ovalIn: bounds.insetBy(dx: 4.3, dy: 4.3)).fill()
+        case .done, .warning, .failed:
+            let fill: NSColor = state == .done ? SetupView.ice
+                : state == .warning ? NSColor(srgbRed: 0xe9 / 255.0, green: 0xbb / 255.0, blue: 0xa3 / 255.0, alpha: 1)
+                : NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1)
+            fill.setFill(); ring.fill()
+            let glyph = state == .done ? "✓" : "!"
+            let text = NSAttributedString(string: glyph, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: ink])
+            let size = text.size()
+            text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+        }
+    }
+}
+
+/// The approved 5 pt meter. It moves only with measured bytes; without them it is hidden.
+final class SetupMeter: NSView {
+    private let fill = CALayer()
+    private(set) var fraction: CGFloat = 0
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(srgbRed: 174 / 255.0, green: 206 / 255.0, blue: 227 / 255.0, alpha: 0.25).cgColor
+        layer?.cornerRadius = 2.5
+        fill.backgroundColor = SetupView.ice.cgColor
+        fill.cornerRadius = 2.5
+        layer?.addSublayer(fill)
+        heightAnchor.constraint(equalToConstant: 5).isActive = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.progressIndicator)
+        setAccessibilityLabel("Download")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func update(percent: Double?, name: String) {
+        fraction = CGFloat(min(100, max(0, percent ?? 0)) / 100)
+        setAccessibilityLabel(name.isEmpty ? "Download" : "Download di \(name)")
+        setAccessibilityValue(percent.map { "\(Int($0.rounded(.down))) per cento" } ?? "")
+        needsLayout = true
     }
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        fill.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: 6)
+        fill.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
         CATransaction.commit()
     }
 }

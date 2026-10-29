@@ -302,7 +302,22 @@ open_chat() {
   open "${CHAT_URL}"
 }
 
+# The fourth step of the first-start screen. An empty query proves the host serves web search
+# without sending anything to the network: 400 empty_query means ready, 503 means switched off.
+check_web_search() {
+  [ "$(task_host 2>/dev/null)" = rust ] || return 0
+  phase search "Preparo la ricerca web."
+  local code
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 'http://127.0.0.1:47321/earendel/web/search?q=' || true)"
+  case "$code" in
+    400) note 'EARENDEL_SETUP {"stage":"search","phase":"done","message":"Ricerca web pronta.","detail":"Cerca in rete solo quando lo chiedi."}' ;;
+    503) note 'EARENDEL_SETUP {"stage":"search","phase":"warning","message":"Ricerca web disattivata.","detail":"La chat funziona senza ricerca in rete."}' ;;
+    *) note 'EARENDEL_SETUP {"stage":"search","phase":"warning","message":"Ricerca web non disponibile adesso.","detail":"La chat funziona. Riprovo al prossimo avvio."}' ;;
+  esac
+}
+
 chat_ready() {
+  check_web_search
   phase ready "Earendel è pronto."
   open_chat
   if [ -n "${EARENDEL_WINDOW:-}" ]; then

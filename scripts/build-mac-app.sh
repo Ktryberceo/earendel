@@ -117,11 +117,13 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   -o "${APP}/Contents/MacOS/Earendel" \
   packaging/ChatPolicy.swift \
   packaging/ArcActivity.swift \
+  packaging/SetupModel.swift \
+  packaging/SetupBackdrop.swift \
   packaging/SetupView.swift \
   packaging/VerificationWindow.swift \
   packaging/DeveloperWindow.swift \
   packaging/EarendelWindow.swift \
-  -framework Cocoa -framework WebKit -framework UserNotifications
+  -framework Cocoa -framework WebKit -framework UserNotifications -framework Metal -framework MetalKit
 
 # Rust host (branch rust/migration, docs/rust-migration/S4-integration.md): earendel-host serves
 # 47321 by default (mac-setup.sh ensure_task_loop; EARENDEL_HOST=python selects task_loop.py) and
