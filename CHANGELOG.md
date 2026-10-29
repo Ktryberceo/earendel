@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Models without the Ollama app (opt-in, not the default yet)
+
+- The app carries llama.cpp's own server (release b11960, MIT, checksum pinned, signed with the app).
+  With `{"engine": "embedded"}` in `model-engine.json` Earendel starts it itself, behind the same
+  local address Ollama used, so the chat, projects and photos work without the Ollama app.
+- It reuses the models already downloaded by Ollama, by checksum and without touching them, and
+  downloads only what is missing (the photo model), checking every file.
+- Ollama remains the default until measurements and real use show the new engine is as good.
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress

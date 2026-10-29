@@ -352,3 +352,14 @@ cambiato, risultato misurato, prossimo passo.
 - 0.1.25 firmata e notarizzata. Medium GGUF costruisce un'app Rust che conta i colori dello
   schermo (2423 osservati); la rete neurale resta assente nel vecchio loop.
 - Avviata la sessione del tool loop: U04 (Kohonen) e U05 (MLP) corretti su Heavy e Medium.
+
+## 2026-10-29 — M1.29 motore integrato llama.cpp (Claude, sessione laterale)
+
+- Nuovo crate `earendel-engine`: serve l'API di Ollama su 11434 e sorveglia `llama-server` b11960
+  (router: Light, Medium, Heavy e visione a 262144, Heavy con draft-mtp, keep-alive, riavvio, arresto pulito).
+- Modelli: i blob di Ollama per digest, in sola lettura; i mancanti dal registro fissato con SHA-256.
+- L'app include llama.cpp b11960 (MIT, sha256 verificato, firmato). Scelta in `model-engine.json`;
+  Ollama resta il predefinito.
+- Misurato: 37 test del motore verdi; il router reale accetta il preset generato (nessun modello caricato).
+- Prossimo: turno GPU (carico di ogni ruolo, tool call, thinking, immagine), poi l'app con Ollama chiuso.
+

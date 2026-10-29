@@ -15,6 +15,11 @@ Ollama  127.0.0.1:11434  native (GPU)   models prepared by scripts/prepare_model
 Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user data)
 ```
 
+- **Embedded engine** (opt-in, `model-engine.json` `{"engine": "embedded"}`; Ollama is the default):
+  `Resources/earendel-engine` (`host/crates/engine`) takes Ollama's place on 11434 with the same API
+  and supervises the bundled llama.cpp `llama-server` (router mode, loopback 47323). Models are the
+  Ollama blobs mapped by digest, read-only, or Earendel's own `models/` store. See
+  [research/embedded-engine.md](research/embedded-engine.md).
 - `scripts/mac-setup.sh` prepares and starts everything; `scripts/prepare_models.py` downloads
   and warms models at every start (GGUF sources for Light/Medium, see LEARNINGS);
   `scripts/resident_model.py` keeps the chosen chat model loaded.
