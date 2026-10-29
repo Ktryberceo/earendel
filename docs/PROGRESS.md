@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — Chat senza Docker (Claude, sessione laterale kind-pike)
+
+- Open WebUI 0.11.4 nel pacchetto (241 dipendenze con hash, 617 binari firmati, 2,3 GB); `earendel-host` lo avvia e lo sorveglia su 47322 (riavvio con attesa crescente, log, arresto con l'host, watchdog nel figlio).
+- SQLite e Chroma in Application Support; `pin-chat-models.py` e `chat_context.py` scrivono SQLite con `EARENDEL_CHAT_DB` (prima passavano sempre da `docker exec`, anche contro un'istanza di prova: LEARNINGS).
+- `mac-setup.sh`: modalità native/docker automatica; ricerca web: motore external (endpoint della sessione web-search), SearXNG o spenta.
+- Misure su porte di prova: 15,6 s al primo avvio, 8,1 s a caldo, crash recuperato in 10,4 s, ~750 MB; provisioning identico a Docker per id.
+- Aperto: prova nell'app con Docker Desktop chiuso (slot GPU e schermo del coordinatore); decisione sul nome "earendel (Open WebUI)" riscritto dal task module.
+
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
 - Causa: «Progetto verificato» voleva dire solo «nessuna riserva della revisione»; un programma che ignorava i dati è stato consegnato così.

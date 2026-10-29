@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### The chat runs without Docker
+
+- Open WebUI 0.11.4 and its Python dependencies (241, pinned by hash) are inside the app;
+  `earendel-host` starts it on 127.0.0.1:47322, restarts it when it stops, writes
+  `open-webui.log`, and stops it with itself. Chats, documents and settings live in SQLite and
+  Chroma under `~/Library/Application Support/Earendel/open-webui/`. Nothing is downloaded at the
+  first launch for the chat.
+- Setup chooses by itself: without Docker's chat container running, the chat runs from the app;
+  `EARENDEL_CHAT=docker` keeps the old stack. Fresh chats: Docker's data is not migrated.
+- Web search: Open WebUI's external engine when the built-in search provides its address and key,
+  SearXNG when `EARENDEL_SEARXNG_QUERY_URL` is set, otherwise off.
+- Measured: 8 s to a warm chat, 16 s the first time, about 750 MB in one process; the bundle adds
+  2.3 GB to the app.
+
 ### Fixes found while merging 0.3.1
 
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress

@@ -15,6 +15,10 @@ Ollama  127.0.0.1:11434  native (GPU)   models prepared by scripts/prepare_model
 Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user data)
 ```
 
+Without Docker (default when Docker's chat container is not running, docs/chat-without-docker.md):
+`earendel-host` supervises the bundled Open WebUI (`Resources/open-webui`, `chat_server.rs`) on
+47322 with SQLite and Chroma in `~/Library/Application Support/Earendel/open-webui/`.
+
 - `scripts/mac-setup.sh` prepares and starts everything; `scripts/prepare_models.py` downloads
   and warms models at every start (GGUF sources for Light/Medium, see LEARNINGS);
   `scripts/resident_model.py` keeps the chosen chat model loaded.

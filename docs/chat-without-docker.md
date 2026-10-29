@@ -85,6 +85,30 @@ pathspec, tqdm), used unmodified as separate Python packages with their license 
 sentencepiece 0.2.1 ships no license file in its wheel (upstream: Apache-2.0) — add its text to
 `Resources/licenses/` before a public release.
 
-## Measurements
+## Branding: an open decision
 
-See the "Measured" section at the end of this file, filled from real runs.
+The task module (both hosts: `task_loop/view.rs` and `handle.rs`, `scripts/task_loop.py`) has
+always rewritten `/api/config`'s name and the page title from "earendel (Open WebUI)" to
+"earendel", in the Docker deployment too. Open WebUI itself serves "earendel (Open WebUI)"
+(measured on the bundled chat and on Docker's). That is allowed for one person (exception (i)) but
+does not keep the name visible. Not changed here: it is the coordinator's and founder's call, and it
+touches the frozen Python host. Removing the rewrite is two lines per host plus their parity tests.
+
+## Measured (2026-10-29, M2 Max 64 GB, load average 20-40 from other sessions' builds)
+
+| What | Result |
+|---|---|
+| Bundle on disk (`Resources/open-webui`, with bytecode) | 2.3 GB (2,271,562,746 bytes of site-packages; 1.8 GB before bytecode; torch alone 566 MB) |
+| Distributions / signed Mach-O files | 241 / 617 |
+| First start, empty data folder (migrations), launcher alone | 11.6 s to `/health` (26.2 s without shipped bytecode) |
+| Start through `earendel-host`, empty data folder | 15.6 s until the task module proxies the chat (`GET /` 200) |
+| Warm start through `earendel-host` (data kept) | 8.1 s |
+| Child killed with SIGKILL | started again after 1 s, chat back in 10.4 s |
+| SIGTERM to the host | child gone 0.21 s later |
+| SIGKILL to the host | child gone 0.9 s later (parent watchdog) |
+| Memory | 750-790 MB RSS, one process. Docker today: 730 + 46 + 291 + 89 MiB in four containers plus Docker's VM |
+| Provisioning (`pin-chat-models.py` through the host, SQLite) | exit 0: tools `write_file`, functions `see_image`, `context_budget` (active, global), models Arc Light/Medium/Heavy active, memory and full file context on, compaction settings and `num_ctx` written; same ids as Docker's Postgres |
+
+Not measured yet (needs the coordinator's GPU and screen slot, Docker Desktop quit): the built app,
+a chat answer, a document answered from its content, quit and reopen with history, a project
+request; the zipped app size.

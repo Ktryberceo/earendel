@@ -643,6 +643,23 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-29 — Setup scripts reached Docker through hidden `docker exec` calls; running them
+  against a test chat wrote the real Postgres.** Moving the chat out of Docker, `pin-chat-models.py`
+  run against a scratch Open WebUI on a test port still ran four SQL batches through
+  `docker exec earendel-postgres psql` (`enable_memory`, `prefer_full_file_context`,
+  `retire_saved_model`, and `chat_context.apply_chat_context`): the founder's database got the same
+  idempotent values every app start writes. Only with Docker absent did `FileNotFoundError: docker`
+  show the fourth one. Rule: a script that talks to "the chat" must take its database from the same
+  place as its URL; here `EARENDEL_CHAT_DB` selects SQLite (`tests/test_chat_sqlite.py` patch
+  `subprocess.run` to fail). Before pointing a setup script at a test instance, grep it for
+  `docker`, `psql` and container names. Still Docker-only: `backup.sh`/`restore.sh`, the window's
+  backup menu, the Rust ports in `earendel-setup` and `chat_context.rs` (not on the live path).
+- **2026-10-29 — A parent watchdog must treat "already orphaned" as gone.** `open_webui_serve.py`
+  stops when `os.getppid()` changes. Its test (a parent that exits at once) failed: the child read
+  its parent after the parent had died, got 1 (launchd) and waited for 1 to change, forever. A host
+  killed during the child's first second would have left the chat running. Fix: a parent of 1 means
+  gone. Evidence: `tests/test_supply_chain.py` `ChatLauncher.test_it_stops_when_the_host_is_gone`.
+
 - **2026-10-29 — Bridge tests cannot see a method the native host does not dispatch.** rust/progress-inline
   passed check.sh, its differentials (16,840 cases) and the Rust unit tests, yet on the built
   `earendel-host` every delivered project ended `internal_error:AttributeError`: the delivery called
