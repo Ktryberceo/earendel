@@ -134,6 +134,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   connections refused. (3) A body can stall after the headers: ureq's deadline then arrives as an
   `io::Error` wrapping `ureq::Error::Timeout`. (4) Some sites (Stack Overflow) answer 403 to any
   automated reader; say so and move on, never work around a bot check.
+- **2026-10-29 — Compiler checks inside the sandbox: two traps and the real costs.** (1) `swiftc` is
+  a link to `swift-frontend`, which acts as the driver only under the name it was started with: the
+  realpath ran the bare frontend and every check hung to the time limit. Exec `swiftc` by its Xcode
+  path, unresolved. (2) A rule `(allow file-write* (subpath cache))` does not grant reads: Swift could
+  not read the module cache it had just written, rebuilt it each time and took 124 s for a file with
+  no imports; with `file-read* file-write*` 1.6-4 s. The Swift module cache must outlive the run
+  (cold: Foundation 15 s, SwiftUI 97 s; warm about 1 s), so it lives in `$TMPDIR`; only compilers
+  write it. Measured in the sandbox with a GPU bench running (load 250-750): rustc 0.1-0.8 s,
+  Python `compile()` 0.2-0.8 s, C 0.2-1.0 s, C++ with the standard library 4-14 s, Swift 1.7-4 s.
+  rust-analyzer and clangd were not used: they need a project model (Cargo or a compile database)
+  and a long-lived server for the same diagnostics the compiler gives in one run; pyright and
+  pyflakes are not on the Mac or in the bundle (Python checks are syntax only). Tests:
+  `workspace_tests::test_diagnose_*`, `write_diagnostics::tests`, `job_tests::a_write_returns_*`.
 
 - **2026-10-29 — Checks that run in the project folder hide programs that depend on the working
   directory.** S4 test, project `progetto-fdbb519e1aa1` (Heavy, Rust window app that saves expenses):

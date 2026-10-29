@@ -10,6 +10,7 @@ use crate::developer_job::{py_min, Generator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
 use crate::developer_review_v2::Fut;
 use crate::developer_tools::{self as dt, ToolsConfig};
+use crate::write_diagnostics as wd;
 use crate::jobs_host::{monotonic, JobError, Scope, JR};
 use crate::jobs_py::{self as py, dict, get, s};
 use earendel_core::developer_context::pyobj;
@@ -93,6 +94,8 @@ pub struct ToolState {
     pub phase_seconds: std::collections::BTreeMap<String, f64>,
     /// `_stretched`: the deadline was stretched once.
     pub stretched: bool,
+    /// Diagnostics after a write (Rust host only): checks over budget in a row, per language.
+    pub diagnose_over_budget: HashMap<String, i64>,
 }
 
 /// `json.dumps(arguments, sort_keys=True, ensure_ascii=False)`.
@@ -752,6 +755,37 @@ impl Job {
         Ok(Some(shown))
     }
 
+    /// The compiler's errors for a file just written (write_diagnostics), or None: the
+    /// workspace has no `diagnose` profile (the Python host), they are switched off, no checker
+    /// reads this file, or the job has under a minute left.
+    pub async fn write_diagnostics(&self, h: &Host<'_>, path: &str) -> JR<Option<Value>> {
+        if !wd::enabled() || !h.workspace.has("diagnose") {
+            return Ok(None);
+        }
+        let Some(language) = wd::language(path) else { return Ok(None) };
+        let over = self.st().tl.diagnose_over_budget.get(language).copied().unwrap_or(0);
+        if over >= wd::OVER_BUDGET_LIMIT {
+            return Ok(Some(dict(vec![("tool", s(wd::tool(language))), ("skipped", s("over_budget_earlier")), ("budget_seconds", json!(wd::BUDGET_S))])));
+        }
+        if self.remaining(h)? < 60.0 {
+            return Ok(None);
+        }
+        let started = monotonic();
+        let report = h.workspace.run(s("diagnose"), s(path), h.cancel.as_value(), py::float(wd::BUDGET_S)).await?;
+        let seconds = monotonic() - started;
+        self.spent("diagnostics", started);
+        if h.cancel.is_set() || py::truthy(get(&report, "cancelled")) {
+            return Err(JobError::cancelled());
+        }
+        let timed_out = py::truthy(get(&report, "timed_out"));
+        self.tl(|t| {
+            let count = t.diagnose_over_budget.entry(language.to_string()).or_insert(0);
+            *count = if timed_out { *count + 1 } else { 0 };
+        });
+        let root = h.workspace.root()?.unwrap_or_default();
+        Ok(Some(wd::summary(language, path, &report, &root, seconds)))
+    }
+
     /// Remember a run whose input was one of the person's files (an argument or the stdin).
     pub fn note_input_run(&self, h: &Host<'_>, argv: &[Value], stdin: &Value) -> JR<()> {
         let copied = self.copied_inputs();
@@ -1375,6 +1409,11 @@ impl Job {
                         s(&format!("Checks have now failed {failing} times in a row. Stop editing for one turn: list 3 to 5 different possible causes of this failure, check the likeliest by reading the code or running the program on a small input, then change one thing. If a test itself may be wrong, compare it with the request, not with your code.")),
                     )]));
                 }
+            }
+        }
+        if (name == "write_file" || name == "apply_edit") && py::truthy(get(&result, "ok")) && !h.cancel.is_set() {
+            if let Some(found) = self.write_diagnostics(h, &py::str_of(get(arguments, "path"))).await? {
+                result = py::merge(&result, &dict(vec![("diagnostics", found)]));
             }
         }
         if (name == "write_file" || name == "apply_edit") && py::truthy(get(&result, "ok")) && after != state && self.script_only() && !h.cancel.is_set() {

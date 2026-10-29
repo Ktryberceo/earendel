@@ -944,3 +944,96 @@ fn window_app_runs_report_data_saved_relative_to_the_working_directory() {
     let observed = workspace.observe_app(Some(crate::observe::Number::Int(2)), Some(""), None, Some(""), Some("")).unwrap();
     assert!(observed.get("working_directory_writes").is_none(), "{observed}");
 }
+
+// ------------------------------------------------------------------------------- Write diagnostics
+
+const DIAGNOSTIC_FIXTURES: &[(&str, &str, &str, &[&str])] = &[
+    // (file name in the project, bad fixture, clean fixture, what the bad one must report)
+    ("main.rs", include_str!("../fixtures/diagnostics/bad.rs"), include_str!("../fixtures/diagnostics/clean.rs"), &["main.rs:2:", "E0308", "main.rs:10:", "missing"]),
+    ("main.py", include_str!("../fixtures/diagnostics/bad.py"), include_str!("../fixtures/diagnostics/clean.py"), &["main.py:2:", "error:"]),
+    ("main.c", include_str!("../fixtures/diagnostics/bad.c"), include_str!("../fixtures/diagnostics/clean.c"), &["main.c:4:", "main.c:11:", "missing"]),
+    ("main.cpp", include_str!("../fixtures/diagnostics/bad.cpp"), include_str!("../fixtures/diagnostics/clean.cpp"), &["main.cpp:6:", "push_bak", "main.cpp:7:"]),
+    ("main.swift", include_str!("../fixtures/diagnostics/bad.swift"), include_str!("../fixtures/diagnostics/clean.swift"), &["main.swift:2:", "main.swift:7:", "missing"]),
+];
+
+fn diagnose_available(workspace: &Workspace, name: &str) -> bool {
+    let available = match name.rsplit('.').next() {
+        Some("py") => true,
+        Some("rs") => workspace.tools.rustc.is_some(),
+        _ => workspace.tools.clang.is_some() && workspace.sdk.is_some(),
+    };
+    if !available {
+        eprintln!("SKIPPED: no offline checker for {name}");
+    }
+    available
+}
+
+/// A file with known errors gets the compiler's located errors; the same file fixed gets none.
+/// Nothing is written in the project: diagnostics read the sources and write only their own
+/// private folder (and the shared module cache).
+#[test]
+fn test_diagnose_reports_known_errors_and_passes_clean_files() {
+    let temp = Temp::new();
+    for (name, bad, clean, expected) in DIAGNOSTIC_FIXTURES {
+        let mut workspace = open(&temp.0.join(name.replace('.', "-")));
+        if !diagnose_available(&workspace, name) {
+            continue;
+        }
+        workspace.write_file(name, bad).unwrap();
+        let before = workspace.list_files().unwrap().iter().map(|row| row.to_json()).collect::<Vec<_>>();
+        let started = Instant::now();
+        let report = workspace.run("diagnose", name, None, 120.0).unwrap();
+        eprintln!("diagnose {name} (errors): {:.2}s", started.elapsed().as_secs_f64());
+        assert!(!report.ok, "{name}: {report:?}");
+        assert!(!report.timed_out && report.reason.is_none(), "{name}: {report:?}");
+        let text = format!("{}\n{}", report.stdout, report.stderr);
+        for needle in *expected {
+            assert!(text.contains(needle), "{name}: {needle} missing in {text}");
+        }
+        assert_eq!(workspace.list_files().unwrap().iter().map(|row| row.to_json()).collect::<Vec<_>>(), before, "{name}");
+        assert!(std::fs::read_dir(workspace.root().join("build")).unwrap().next().is_none(), "{name}: build/ written");
+        workspace.write_file(name, clean).unwrap();
+        let started = Instant::now();
+        let report = workspace.run("diagnose", name, None, 120.0).unwrap();
+        eprintln!("diagnose {name} (clean): {:.2}s", started.elapsed().as_secs_f64());
+        assert!(report.ok, "{name}: {report:?}");
+    }
+}
+
+/// A module file is checked through the crate root that includes it, as rust_build compiles it.
+#[test]
+fn test_diagnose_checks_a_rust_module_through_main_rs() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    if !diagnose_available(&workspace, "main.rs") {
+        return;
+    }
+    workspace.write_file("main.rs", "mod parse;\nfn main() { println!(\"{}\", parse::value()); }\n").unwrap();
+    workspace.write_file("parse.rs", "pub fn value() -> u8 { \"seven\" }\n").unwrap();
+    let report = workspace.run("diagnose", "parse.rs", None, 120.0).unwrap();
+    assert!(!report.ok && report.stderr.contains("parse.rs:1:"), "{report:?}");
+}
+
+/// Only source files of the four languages are diagnosed; nothing runs for others.
+#[test]
+fn test_diagnose_refuses_other_files_and_an_empty_path() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    workspace.write_file("notes.md", "# notes\n").unwrap();
+    for path in ["notes.md", ""] {
+        let report = workspace.run("diagnose", path, None, 30.0).unwrap();
+        assert!(!report.ok && report.reason.as_deref() == Some("unknown_profile"), "{path}: {report:?}");
+    }
+}
+
+/// A checker that needs longer than its budget is stopped, and the report says so.
+#[test]
+fn test_diagnose_stops_at_its_time_limit() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    // Warm the probe cache so the limit applies to the checker alone.
+    assert!(workspace.run("diagnose", "main.py", None, 60.0).unwrap().ok);
+    let report = workspace.run("diagnose", "main.py", None, 0.01).unwrap();
+    assert!(!report.ok && report.timed_out, "{report:?}");
+}

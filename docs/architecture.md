@@ -138,6 +138,16 @@ terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` al
    with a private PATH of those programs plus `SHELL_TOOLS` (ls, cat, grep, sed, …; never pbcopy,
    osascript, open) and exec allowed only for them. Test profiles may start children, and
    sandboxed leftovers are swept after each run.
+   **Diagnostics after a write** (Rust host, 2026-10-29) — after every successful `write_file` or
+   `apply_edit` of a `.rs`, `.py`, `.c`/`.h`, `.cpp`/`.cc`/`.hpp` or `.swift` file the tool loop runs
+   the sandbox profile `diagnose` on it (`host/crates/job/src/write_diagnostics.rs`) and adds
+   `diagnostics` to the write result: the checker, its seconds, the error count and at most 6
+   located error lines (written file first), or `skipped` with the reason (`over_budget` past 15 s,
+   then `over_budget_earlier` after two in a row for that language). Checkers are the compilers on
+   the Mac, run once, no language server: `rustc --test --emit=metadata` through `main.rs`,
+   `compile()` (syntax only), `clang -fsyntax-only`, `swiftc -typecheck` of all Swift files. The
+   profile writes only its private folder and the Swift module cache in `$TMPDIR`. Off with
+   `EARENDEL_WRITE_DIAGNOSTICS=off`; the Python host has no such profile and adds nothing.
    **Docker backend** (2026-10-26, off by default) — `developer_docker.py`: when
    `developer-settings.json` has `"docker": {"enabled": true}` (or bench `--docker`) and the job's
    runtime is listed (default python, node) or the contract sets `needs_linux`, `run_command`/`run_shell`

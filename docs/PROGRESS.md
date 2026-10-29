@@ -55,6 +55,15 @@ cambiato, risultato misurato, prossimo passo.
 - App: barra laterale delle conversazioni con pallini, barra di stato «Arc pronto · Heavy» (sostituisce il segno Heavy, difetto S4 n. 3), riquadro sopra il campo di scrittura solo mentre Arc lavora (obiettivo, requisiti con spunta dal verificatore, passo attuale), «Pensiero» scorrevole (difetto 4), modalità Semplice/Avanzata, colonna destra segnaposto, Aspetto chiaro/scuro.
 - Test: 11 Rust, 2 Node, controllo Swift; check.sh verde (1465 Python, 622 Rust, differenziali).
 - Prossimo: build con `EARENDEL_DIST_DIR` nuovo, una richiesta breve e una di progetto nell'app vera, screenshot chiaro/scuro (attende il via: GPU occupata). Poi collegare File/Revisione/Terminale al giornale (interfaccia in docs/architecture.md).
+## 2026-10-29 — M1.29: errori del compilatore a ogni scrittura (Claude, sessione laterale)
+
+- Dopo ogni `write_file`/`apply_edit` l'host Rust controlla il file con il compilatore già sul Mac (profilo sandbox `diagnose`,
+  offline, solo la cartella privata) e allega `diagnostics` al risultato: al massimo 6 errori con riga, o il motivo del salto.
+- Strumenti: Rust `rustc --test --emit=metadata` (via `main.rs`), Python `compile()` (solo sintassi), C/C++ `clang -fsyntax-only`,
+  Swift `swiftc -typecheck` con cache dei moduli persistente. Niente rust-analyzer/clangd/pyright (vedi LEARNINGS).
+- Tempi nel sandbox con il bench GPU in corso: Rust 0,1-0,8 s, Python 0,2-0,8 s, C 0,2-1 s, C++ 4-14 s, Swift 1,7-4 s; limite 15 s.
+- Test: fixture con errori noti e file puliti per i cinque compilatori, parser, tool loop; rossi prima, verdi dopo. Nessun modello eseguito.
+- Prossimo: confronto bench con e senza (`EARENDEL_WRITE_DIAGNOSTICS=off`) quando il coordinatore libera la GPU.
 
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 

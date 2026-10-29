@@ -29,6 +29,8 @@ struct MemWs {
     discarded: Mutex<Vec<Value>>,
     /// What observe_app answers; None: the workspace has no observe_app.
     observed: Mutex<Option<Value>>,
+    /// The workspace offers the `diagnose` profile (the Rust sandbox does, Python's does not).
+    diagnose: AtomicBool,
 }
 
 impl MemWs {
@@ -48,7 +50,7 @@ fn not_here<T>(name: &str) -> JR<T> {
 
 impl Workspace for MemWs {
     fn has(&self, name: &str) -> bool {
-        name == "observe_app" && self.observed.lock().unwrap().is_some()
+        (name == "observe_app" && self.observed.lock().unwrap().is_some()) || (name == "diagnose" && self.diagnose.load(Ordering::SeqCst))
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some("/owned-fixture/project".into()))
@@ -338,6 +340,110 @@ fn write_check_finish_reaches_review_and_export() {
     assert_eq!((result["turns"].clone(), result["finish_attempts"].clone()), (json!(3), json!(1)));
     let seen = chat.seen.lock().unwrap();
     assert_eq!(tool_results(&seen[1])[0]["changed"], json!(true));
+}
+
+/// The newest tool result the model saw in one request.
+fn last_result(messages: &Value) -> Value {
+    let content = py::list(messages).iter().rev().find(|m| m["role"] == "tool").expect("a tool result")["content"].clone();
+    // A host note ("[host] 3 turns are left ...") may follow the JSON on its own line.
+    let text = content.as_str().unwrap();
+    serde_json::from_str(text.split("\n[host]").next().unwrap()).unwrap_or(content)
+}
+
+/// Diagnostics after a write: the compiler's errors for the written file come back with the
+/// write itself (a clean file gets one short line: write_diagnostics::tests); a checker over budget is named, and after
+/// two in a row that language is no longer tried in this job.
+#[test]
+fn a_write_returns_the_compilers_errors_for_that_file() {
+    let ws = MemWs::with(&[]);
+    ws.diagnose.store(true, Ordering::SeqCst);
+    let errors = "/owned-fixture/project/main.rs:2:24: error[E0308]: mismatched types: expected `i32`, found `&str`\nerror: aborting due to 1 previous error\n";
+    ws.results.lock().unwrap().insert("diagnose".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": errors, "timed_out": false, "cancelled": false}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {\n    let x: i32 = \"a\";\n}\n"}))]),
+        turn(vec![call("write_file", json!({"path": "notes.md", "content": "# notes\n"}))]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let written = &last_result(&seen[1]);
+    assert_eq!(written["ok"], json!(true));
+    assert_eq!(written["diagnostics"]["errors"], json!(1), "{written}");
+    assert_eq!(written["diagnostics"]["lines"], json!(["main.rs:2:24: error[E0308]: mismatched types: expected `i32`, found `&str`"]));
+    assert_eq!(written["diagnostics"]["tool"], json!("rustc --emit=metadata"));
+    // A file no checker reads gets nothing, and nothing runs for it.
+    assert!(last_result(&seen[2]).get("diagnostics").is_none(), "{}", last_result(&seen[2]));
+    // Only the write ran it (the job's own checks at the end are other profiles).
+    let runs: Vec<(String, String)> = ws.runs.lock().unwrap().iter().filter(|r| r.0 == "diagnose").cloned().collect();
+    assert_eq!(runs, [("diagnose".to_string(), "main.rs".to_string())]);
+}
+
+#[test]
+fn a_slow_checker_is_named_then_dropped_for_the_job() {
+    let ws = MemWs::with(&[]);
+    ws.diagnose.store(true, Ordering::SeqCst);
+    ws.results.lock().unwrap().insert("diagnose".into(), json!({"ok": false, "exit_code": null, "stdout": "", "stderr": "", "timed_out": true, "cancelled": false}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "a.cpp", "content": "int main() {}\n"}))]),
+        turn(vec![call("write_file", json!({"path": "a.cpp", "content": "int main() { return 0; }\n"}))]),
+        turn(vec![call("write_file", json!({"path": "a.cpp", "content": "int main() { return 1; }\n"}))]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let skipped: Vec<Value> = (1..=3).map(|i| last_result(&seen[i])["diagnostics"]["skipped"].clone()).collect();
+    assert_eq!(skipped, [json!("over_budget"), json!("over_budget"), json!("over_budget_earlier")]);
+    assert_eq!(ws.runs.lock().unwrap().iter().filter(|r| r.0 == "diagnose").count(), 2);
+}
+
+#[test]
+fn diagnostics_stay_off_without_the_profile_or_when_switched_off() {
+    for (offered, switch) in [(false, None), (true, Some("off"))] {
+        let ws = MemWs::with(&[]);
+        ws.diagnose.store(offered, Ordering::SeqCst);
+        let cancel = Flag::default();
+        let chat = Script::new(vec![turn(vec![call("write_file", json!({"path": "main.py", "content": "print(1)\n"}))])]);
+        let reviewer = Script::new(vec![]);
+        let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(2);
+        let _guard = switch.map(|value| EnvGuard::set(crate::write_diagnostics::SWITCH_ENV, value));
+        block(job.run_tool_loop(&h)).unwrap();
+        let seen = chat.seen.lock().unwrap();
+        assert!(last_result(&seen[1]).get("diagnostics").is_none());
+        assert!(ws.runs.lock().unwrap().iter().all(|(profile, _)| profile != "diagnose"));
+    }
+}
+
+/// Sets an environment variable for one test and restores it.
+struct EnvGuard(&'static str, Option<String>);
+
+impl EnvGuard {
+    fn set(key: &'static str, value: &str) -> EnvGuard {
+        let old = std::env::var(key).ok();
+        std::env::set_var(key, value);
+        EnvGuard(key, old)
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        match &self.1 {
+            Some(old) => std::env::set_var(self.0, old),
+            None => std::env::remove_var(self.0),
+        }
+    }
 }
 
 #[test]
