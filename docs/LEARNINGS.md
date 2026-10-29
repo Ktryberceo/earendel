@@ -459,6 +459,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   in the run_command tool fixed it: new held-out set `bench/routing/attachments-r1.json` (written
   before the change) 7/14 → 14/14; a1 8/8, c1 30/30, h1 52/52 unchanged. A capability the model
   is not told about is a capability it will route around.
+- **2026-10-29 — run_command writes its command without seeing the file.** In the isolated native
+  run of the 0.3.1 fixes, "il mese con la bolletta più cara e il totale" on a `;`-separated CSV with
+  the column `importo_euro` failed with `KeyError: 'importo'`: Light writes the one-shot command from
+  the file's name alone and guessed the header. S4 row 11 passed only because the guess matched. The
+  project job already gets the first lines of attached files (M1.13); the command path does not.
+  Showing them must be measured on the routing sets first (the attachment note once pulled Light
+  into long reasoning, 2026-10-24). Evidence: the run's notes in `docs/PROGRESS.md` 2026-10-29.
 - **2026-10-29 — An allow-list of words around an expression refuses ordinary requests.** S4 row 7
   "quanto fa 17 per 23 più 144 diviso 12? fammi vedere i passaggi" got "Non ho un calcolo
   verificato": `_is_request` accepts only wrapper words, so "fammi vedere i passaggi" made the one
