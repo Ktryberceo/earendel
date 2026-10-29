@@ -41,7 +41,7 @@ class DeliveryText(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('ha stampato', text)
         text = developer_runtime.delivery_text({'runtime': 'python'}, 'x', None, None, {'command': 'python3 a.py', 'output': ''}, DIR)
         self.assertNotIn('ha stampato', text)
-        self.assertIn('```\ncd ' + DIR + '\n```', text)
+        self.assertIn('```\ncd ' + DIR + '\npython3 main.py\n```', text)  # rc1 row 36: the brief's command, not cd alone
         text = developer_runtime.delivery_text(CLI, 'build e test superati', None, None, None, None)
         self.assertTrue(text.endswith('Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.'))
         self.assertIsNone(developer_tools.example_from([]))

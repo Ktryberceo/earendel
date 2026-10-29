@@ -55,6 +55,10 @@
     link.title = "Scarica " + file.name;
     link.style.cssText = [
       "display:inline-flex",
+      // In a flex column (the attachment above a person's message) a link is stretched to the
+      // whole width: rc1 trial row 31 showed a full-width "Scarica" bar. It keeps its own size.
+      "align-self:flex-start",
+      "width:max-content",
       "align-items:center",
       "margin:0 0 0 8px",
       "padding:4px 10px",

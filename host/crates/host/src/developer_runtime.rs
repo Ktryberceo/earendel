@@ -685,6 +685,31 @@ pub fn shell_path(path: &str, home: &str) -> String {
     pycompat::pyre!(r"([^\w@%+=:,./~-])").sub(r"\\\1", &text, 0)
 }
 
+/// Arc's own account of the change, labelled as such, before the download line (rc1 row 34: a
+/// question about an attached script got the corrected file and no word on what was wrong).
+pub fn with_summary(text: &str, summary: &Value) -> String {
+    let summary = pycompat::text::split_ws(summary.as_str().unwrap_or("")).join(" ");
+    if summary.is_empty() {
+        return text.to_string();
+    }
+    let summary = if summary.chars().count() > 600 { format!("{}…", summary.chars().take(600).collect::<String>()) } else { summary };
+    let tail = "\n\nSe vuoi una copia, usa Scarica.";
+    match text.strip_suffix(tail) {
+        Some(head) => format!("{head}\n\nCosa ho fatto: {summary}{tail}"),
+        None => format!("{text}\n\nCosa ho fatto: {summary}"),
+    }
+}
+
+/// How the brief tells the person to run each runtime's program (`brief_environment_*.txt`).
+pub fn entry_command(runtime: &str) -> Option<&'static str> {
+    match runtime {
+        "rust" => Some("./build/app"),
+        "python" => Some("python3 main.py"),
+        "node" => Some("node main.js"),
+        _ => None,
+    }
+}
+
 /// `delivery_text(contract, verification, concerns, desktop_name, example, project_dir, acceptance)`: a delivery
 /// written for a person (S4, 2026-10-28): whether it was verified, what it is, and how to use it
 /// where it already is, in Earendel's project folder: the Terminal command, with the output of a run
@@ -735,8 +760,10 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         let joined = pycompat::text::split_ws(&py::str_of(&recorded)).join(" ");
         command = Some(pycompat::pyre!(r"^build/app\b").sub("./build/app", &joined, 1).replace('`', "'"));
         output = Some(pycompat::text::split_ws(&py::str_of(&printed)).join(" ").replace('`', "'"));
-    } else if runtime.as_str() == Some("rust") {
-        command = Some("./build/app".to_string());
+    } else if let Some(entry) = runtime.as_str().and_then(entry_command) {
+        // Without a recorded run the person still gets the command the brief fixes (rc1 row 36:
+        // only `cd` was shown after a correction).
+        command = Some(entry.to_string());
     }
     let Some(dir) = project_dir else {
         return Ok(format!("{text} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));

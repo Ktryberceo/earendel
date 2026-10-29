@@ -557,6 +557,9 @@ def project_folder(workspace):
     return shell_path(root, str(Path.home())) if root else None
 
 
+ENTRY_COMMANDS = {'rust': './build/app', 'python': 'python3 main.py', 'node': 'node main.js'}
+
+
 def delivery_text(contract, verification, concerns, desktop_name=None, example=None, project_dir=None, acceptance=None):
     """A delivery written for a person (S4, 2026-10-28): whether it was verified, what it is, and how
     to use it where it already is, in Earendel's project folder: the Terminal command, with the
@@ -581,8 +584,10 @@ def delivery_text(contract, verification, concerns, desktop_name=None, example=N
     if isinstance(example, dict) and example.get('command') and example.get('output'):
         command = re.sub(r'^build/app\b', './build/app', ' '.join(str(example['command']).split())).replace('`', "'")
         output = ' '.join(str(example['output']).split()).replace('`', "'")
-    elif contract.get('runtime') == 'rust':
-        command = './build/app'
+    elif contract.get('runtime') in ENTRY_COMMANDS:
+        # Without a recorded run the person still gets the command the brief fixes (rc1 row 36:
+        # only `cd` was shown after a correction).
+        command = ENTRY_COMMANDS[contract['runtime']]
     if not project_dir:
         return text + ' Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.'
     lines = [f'cd {project_dir}'] + ([command] if command else [])

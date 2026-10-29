@@ -580,7 +580,8 @@ fn test_no_output_is_claimed_when_no_run_was_recorded() {
     let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap();
     assert!(text.ends_with(&format!("```\ncd {DIR}\n./build/app\n```\n\nSe vuoi una copia, usa Scarica.")) && !text.contains("ha stampato"));
     let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 a.py", "output": ""}), Some(DIR), &Value::Null).unwrap();
-    assert!(!text.contains("ha stampato") && text.contains(&format!("```\ncd {DIR}\n```")));
+    // rc1 row 36: without a recorded run the brief's command is shown, not `cd` alone.
+    assert!(!text.contains("ha stampato") && text.contains(&format!("```\ncd {DIR}\npython3 main.py\n```")), "{text}");
     let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, None, &Value::Null).unwrap();
     assert!(text.ends_with("Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));
 }
@@ -637,4 +638,13 @@ fn test_the_printed_folder_is_the_project_folder_where_build_app_is() {
     assert_eq!(expanded, project);
     assert!(expanded.join("build/app").is_file());
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_delivery_says_what_arc_changed() {
+    let text = "Progetto verificato.\n\nSe vuoi una copia, usa Scarica.";
+    let done = super::with_summary(text, &json!("La funzione sottraeva la percentuale dal prezzo; ora applica prezzo * (1 - sconto/100)."));
+    assert_eq!(done, "Progetto verificato.\n\nCosa ho fatto: La funzione sottraeva la percentuale dal prezzo; ora applica prezzo * (1 - sconto/100).\n\nSe vuoi una copia, usa Scarica.");
+    assert_eq!(super::with_summary(text, &Value::Null), text);
+    assert!(super::with_summary("Fatto.", &json!("x".repeat(700))).ends_with("…"));
 }

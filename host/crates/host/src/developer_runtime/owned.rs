@@ -352,7 +352,8 @@ impl<'e> Rt<'e> {
         let concerns = self.get(&result_ref, "review_concerns")?;
         let project_dir = self.project_folder(workspace)?;
         let acceptance = self.get(&result_ref, "acceptance")?;
-        let mut text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?;
+        let text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?;
+        let mut text = super::with_summary(&text, &self.get(&result_ref, "finish_summary")?);
         text.push_str(&self.migration_notice(turn)?);
         let brief = self.attr_or_none(&job, "brief")?;
         let live = self.get(turn, "developer_live")?;
