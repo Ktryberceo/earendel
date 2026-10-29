@@ -325,6 +325,9 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
         return Ok(());
     }
+    if super::workspace::is_workspace_route(&route) {
+        return super::workspace::handle(host, &method, &route, &headers, writer).await;
+    }
     if route.starts_with("/earendel/verification") {
         // Native controls use the authenticated local account; no CORS mutation.
         let auth = auth_from(&headers);

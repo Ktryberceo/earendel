@@ -82,6 +82,12 @@ pub trait DeveloperRuntime: Send + Sync {
         let _ = (turn, now);
         None
     }
+    /// The running job's `brief`, `plan`, `acceptance_contract` and `checker_verdict`, for the
+    /// status stack (`workspace::stack_payload`); `None` without a native job.
+    fn job_view(&self, turn: &TurnRef) -> Option<Value> {
+        let _ = turn;
+        None
+    }
 }
 
 /// `portable_verification.Runner` as task_loop calls it (`verification_runner()`).
@@ -164,6 +170,10 @@ pub struct ControlIo {
 pub trait HeavyStatus: Send + Sync {
     fn installed(&self) -> Res<Value>;
     fn status(&self, details: bool) -> Res<Value>;
+    /// The models Ollama holds in memory (`/api/ps`), `None` when it does not answer.
+    fn resident(&self) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// `chat_agent.route_request(body, project_mode, history)` (in a thread).
@@ -232,6 +242,10 @@ impl HeavyStatus for NativeHeavy {
     }
     fn status(&self, details: bool) -> Res<Value> {
         NativeHeavy::with(|h| h.status(details))
+    }
+    fn resident(&self) -> Option<Vec<String>> {
+        let names = NativeHeavy::with(|h| h.resident.loaded_names()).ok()?;
+        Some(names.iter().map(earendel_core::py::py_str).collect())
     }
 }
 

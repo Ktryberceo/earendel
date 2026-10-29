@@ -5,7 +5,7 @@ A map for orientation. When this file and the code disagree, the code wins: fix 
 ## Runtime components
 
 ```
-Earendel.app (Swift: packaging/EarendelWindow.swift, DeveloperWindow.swift, Setup*.swift)
+Earendel.app (Swift: packaging/EarendelWindow.swift, Workspace*.swift, DeveloperWindow.swift, Setup*.swift)
   └─ WKWebView ──► task module  127.0.0.1:47321   scripts/task_loop.py   (bundled Python)
                      ├─ proxies the chat UI ──► Open WebUI 127.0.0.1:47322 (Docker) ──► Ollama
                      ├─ intercepts /api/chat/completions: routing (reasoning.py), file
@@ -20,6 +20,63 @@ Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user d
   `scripts/resident_model.py` keeps the chosen chat model loaded.
 - `scripts/build-mac-app.sh` assembles and signs `Earendel.app` with bundled Python and the
   scripts; `scripts/notarize-mac-app.sh` notarizes, staples and zips it.
+
+## Workspace panels (native app)
+
+Design: `docs/design/journal-and-workspace-ui.md` §3 (branch `ai/journal-ui-design`). The chat
+stays Open WebUI in a WKWebView; the app draws native panels around it
+(`packaging/WorkspaceViews.swift`, pure logic in `packaging/Workspace.swift`):
+
+```
+┌ Conversazioni ┬──────────── chat (WKWebView) ────────────┬ File | Revisione ┐  Advanced only,
+│ dots by state │  … answer with folded steps …            │                  │  closed until
+│               │  [status stack, only while working]      ├ TERMINALE ───────┤  opened
+│               │  [composer]                               │                  │
+└ Arc pronto · Heavy   [cartella] progetto-…          Scarico Heavy · 42%  ·  In corso da 1:05 ┘
+```
+
+- **Modes** (menu Vista, UserDefaults `EarendelViewMode`): Semplice (sidebar, stack with goal,
+  requirements and step, status bar) and Avanzata (plus the project under each row, the stack's
+  detail line and check counts, the timer in the bar, and the right column). Nothing in the host
+  depends on the mode. Appearance (Sistema, Chiaro, Scuro; dark by default) sets the window's
+  appearance and Open WebUI follows it (`theme = system`). Open WebUI's own sidebar is hidden by
+  injected CSS (`#sidebar`) while the native one shows; "Usa la barra laterale di Open WebUI"
+  brings it back.
+- **The host decides every state** (`host/crates/host/src/task_loop/workspace.rs`), bearer token of
+  the local account, Rust host only (the Python rollback answers 404 and the panels say so):
+
+| Endpoint | Answer | Source |
+|---|---|---|
+| `GET /earendel/status` | `{ollama:{reachable}, resident:[{model, role, chat}], tone, line, activity, busy:[{chat_id, model, elapsed_ms}]}`; `line` is "Arc pronto · Heavy", "Arc · modello non caricato" or "Motore non raggiungibile"; `activity` is non-empty only while a model loads (a live turn's model not in `/api/ps`) or Heavy downloads | Ollama `/api/ps`, `heavy_model.status`, live turns |
+| `GET /earendel/sessions` | `{sessions:[{chat_id, title, updated_at, pinned, project, state, state_text}]}`, `state` ∈ `working`, `needs_input`, `failed`, `unread`, `done`, `idle` | Open WebUI chat list and pinned list, live and routing turns, newest job receipt per chat (`Projects/<account>/.earendel-jobs`), seen marks |
+| `POST /earendel/sessions/{chat_id}/seen` | `{seen}`; the app posts it for the chat on screen | `Projects/<account>/.earendel-sessions.json` (`baseline` = first listing, so old chats start read) |
+| `GET /earendel/sessions/{chat_id}/stack` | `{active:false}`, or `{active:true, goal, requirements:[{n, text, state}], plan:[{step, status}], step, detail, checks:{passed, failed}, elapsed_ms}`; requirement `state` ∈ `pending`, `ok`, `failed` (the acceptance contract's checks, ticked by the checker's last verdict) or `none` (brief requirements when there is no contract) | the running job's `ToolState` (`brief`, `plan`, `acceptance_contract`, `checker_verdict`) and its progress |
+
+Ownership: `stack` answers 404 unless Open WebUI shows that chat to the caller (`GET /api/v1/chats/{id}` with the caller's token), and `busy` lists only turns sent with the caller's token.
+
+- **Status stack**: drawn by `packaging/loader.js` right above `#message-input-container`, in the
+  page flow, polled every second; a ridge folds it per chat (`localStorage`). The same file bounds
+  open reasoning and step blocks (`button[aria-expanded=true] + div`) so they scroll (S4 defect 4).
+- **Status bar** replaces the Heavy mark beside the model selector (S4 defect 3);
+  `heavy-discovery.js` keeps only the guard against a stale link to a missing Heavy.
+
+### Right column: the interface expected from the journal (not wired yet)
+
+Files, Review and the terminal rail are placeholders until the action journal (J1, branch
+`ai/j1-journal-undo`, `host/crates/job/src/journal.rs`) is exposed. The app will ask per chat on
+screen, under the same auth, so it never needs a project id of its own:
+
+| Endpoint (expected) | Answer | Built from |
+|---|---|---|
+| `GET /earendel/sessions/{chat_id}/files` | `{project, files:[{path, bytes}]}`, host-owned folders (`.earendel/`) excluded, paths relative | the chat's project (newest receipt's `workspace_slug`) |
+| `GET /earendel/sessions/{chat_id}/review` | `journal::review(root)` as it is: `{job_id, started, ended, outcome, request, files:[{path, op, before_sha256, after_sha256, current_sha256, changed_outside, plus, minus, diff, diff_truncated}], changed_outside, open_intents, restorable}` | journal `file` records and blobs |
+| `POST /earendel/sessions/{chat_id}/restore` `{job_id}` | `journal::restore`'s result or its refusal reason | journal |
+| `GET /earendel/sessions/{chat_id}/commands` | `[{stream, call_id, line, cwd, backend, started, ended, exit_code, timed_out}]` for the last job | journal `command` records |
+| `GET /earendel/sessions/{chat_id}/streams/{n}?from=<offset>` | `{bytes, next, done}` | the job's stream files (polled every 500 ms while a tab is open) |
+
+Empty states the app already shows: "Nessuna modifica nell'ultimo lavoro." (Review) and the
+terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends every
+`/earendel/sessions/*` there.
 
 ## The developer job (request → verified program)
 

@@ -136,6 +136,37 @@ private func installMenus() {
     edit.addItem(withTitle: "Seleziona tutto", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     editItem.submenu = edit
 
+    let viewItem = NSMenuItem()
+    main.addItem(viewItem)
+    let view = NSMenu(title: "Vista")
+    let target = ChatWindow.current
+    view.addItem(withTitle: "Nuova conversazione", action: #selector(ChatWindow.newConversation(_:)), keyEquivalent: "n").target = target
+    view.addItem(NSMenuItem.separator())
+    let modes = NSMenuItem(title: "Cambia cosa vedi, non cosa sa fare Arc", action: nil, keyEquivalent: "")
+    modes.isEnabled = false
+    view.addItem(modes)
+    view.addItem(withTitle: "Semplice", action: #selector(ChatWindow.useSimpleView(_:)), keyEquivalent: "1").target = target
+    view.addItem(withTitle: "Avanzata", action: #selector(ChatWindow.useAdvancedView(_:)), keyEquivalent: "2").target = target
+    view.addItem(NSMenuItem.separator())
+    view.addItem(withTitle: "Conversazioni", action: #selector(ChatWindow.toggleSessions(_:)), keyEquivalent: "s").keyEquivalentModifierMask = [.command, .control]
+    view.items.last?.target = target
+    view.addItem(withTitle: "File e revisione", action: #selector(ChatWindow.toggleRightColumn(_:)), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .option]
+    view.items.last?.target = target
+    view.addItem(NSMenuItem.separator())
+    let appearanceItem = NSMenuItem(title: "Aspetto", action: nil, keyEquivalent: "")
+    let appearance = NSMenu()
+    for (title, value) in [("Sistema", Appearance.system), ("Chiaro", .light), ("Scuro", .dark)] {
+        let item = NSMenuItem(title: title, action: #selector(ChatWindow.chooseAppearance(_:)), keyEquivalent: "")
+        item.representedObject = value.rawValue
+        item.target = target
+        appearance.addItem(item)
+    }
+    appearanceItem.submenu = appearance
+    view.addItem(appearanceItem)
+    view.addItem(NSMenuItem.separator())
+    view.addItem(withTitle: "Usa la barra laterale di Open WebUI", action: #selector(ChatWindow.toggleWebSidebar(_:)), keyEquivalent: "").target = target
+    viewItem.submenu = view
+
     NSApp.mainMenu = main
 }
 
@@ -197,6 +228,21 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var heavySetupFailed = false
     private var heavyReportURL: URL?
     private var heavyReportButton: NSButton?
+
+    private let prefs = WorkspacePrefs()
+    private let client = WorkspaceClient()
+    private let sidebar = SessionsSidebarView(frame: .zero)
+    private let statusBar = StatusBarView(frame: .zero)
+    private let rightColumn = RightColumnView(frame: .zero)
+    private var sidebarWidth: NSLayoutConstraint?
+    private var rightWidth: NSLayoutConstraint?
+    private var workspaceTimer: Timer?
+    private var workspaceTicks = 0
+    private var sessionsPending = false
+    private var statusPending = false
+    private var urlObservation: NSKeyValueObservation?
+    private var shownChat: String?
+    private var statusPopover: NSPopover?
 
     private let verificationWindow = VerificationWindow()
     private let developerWindow = DeveloperWindow()
@@ -275,7 +321,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         )
         super.init()
         ChatWindow.current = self
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = windowAppearance(prefs.appearance)
         window.title = "Earendel"
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 760, height: 650)
@@ -553,10 +599,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private func showChat(session: LocalSession?) {
         heavyToken = session?.token ?? ""
+        client.token = heavyToken
         guard webView == nil else { return }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(startupScript(session: session))
+        configuration.userContentController.addUserScript(workspaceScript())
         if let url = Bundle.main.url(forResource: "heavy-discovery", withExtension: "js"),
            let script = try? String(contentsOf: url, encoding: .utf8) {
             configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -566,17 +614,34 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = false
-        root.addSubview(view)
-        let atEdge = view.trailingAnchor.constraint(equalTo: root.trailingAnchor)
+        // Sessions | chat | right column, over the status bar (design §3.1).
+        [sidebar, view, rightColumn, statusBar].forEach(root.addSubview)
+        let atEdge = view.trailingAnchor.constraint(equalTo: rightColumn.leadingAnchor)
+        let sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: 0)
+        let rightWidth = rightColumn.widthAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sidebar.topAnchor.constraint(equalTo: root.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            sidebarWidth,
+            view.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             view.topAnchor.constraint(equalTo: root.topAnchor),
-            view.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            view.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
             atEdge,
+            rightColumn.topAnchor.constraint(equalTo: root.topAnchor),
+            rightColumn.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            rightColumn.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            rightWidth,
+            statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         chatAtEdge = atEdge
+        self.sidebarWidth = sidebarWidth
+        self.rightWidth = rightWidth
         window.contentView = root
         webView = view
+        startWorkspace(view)
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -653,7 +718,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         chatBesideFile = beside
         NSLayoutConstraint.activate([
             panel.topAnchor.constraint(equalTo: root.topAnchor),
-            panel.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            panel.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
             panel.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             panel.widthAnchor.constraint(equalToConstant: 440),
             close.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
@@ -798,6 +863,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 let controller = view.configuration.userContentController
                 controller.removeAllUserScripts()
                 controller.addUserScript(startupScript(session: session))
+                controller.addUserScript(self.workspaceScript())
+                if let token = session?.token { self.client.token = token }
                 view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
             }
         }
@@ -1007,6 +1074,224 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         alert.addButton(withTitle: "Ok")
         alert.addButton(withTitle: "Annulla")
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
+    }
+}
+
+// MARK: - Workspace panels (design docs/design/journal-and-workspace-ui.md §3)
+
+extension ChatWindow: NSMenuItemValidation {
+    fileprivate func startWorkspace(_ view: WKWebView) {
+        sidebar.onOpen = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
+        sidebar.onNew = { [weak self] in self?.navigate(to: "/") }
+        sidebar.onPin = { [weak self] chat in
+            self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
+        }
+        statusBar.onDetails = { [weak self] in self?.showStatusDetails() }
+        urlObservation = view.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in
+            DispatchQueue.main.async { self?.chatChanged(view.url) }
+        }
+        applyLayout()
+        refreshStatus()
+        refreshSessions()
+        workspaceTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, self.window.isVisible, !self.window.isMiniaturized else { return }
+            self.workspaceTicks += 1
+            if self.workspaceTicks % 2 == 0 { self.refreshSessions() }
+            if self.workspaceTicks % 3 == 0 { self.refreshStatus() }
+        }
+    }
+
+    private var sessionsShown: Bool { !prefs.webSidebar && !UserDefaults.standard.bool(forKey: "EarendelSessionsHidden") }
+
+    /// Widths follow the mode; nothing in the host depends on it (design §3.7).
+    fileprivate func applyLayout() {
+        let mode = prefs.mode
+        sidebar.mode = mode
+        sidebar.isHidden = !sessionsShown
+        sidebarWidth?.constant = sessionsShown ? 240 : 0
+        let right = mode == .advanced && prefs.rightColumnOpen
+        rightColumn.isHidden = !right
+        rightWidth?.constant = right ? 320 : 0
+        statusBar.update(status: statusBar.status, mode: mode, chat: shownChat, project: projectOfShownChat())
+        webView?.evaluateJavaScript("try{localStorage.setItem('earendel-view-mode','\(mode.rawValue)')}catch(e){}")
+    }
+
+    private func projectOfShownChat() -> String? {
+        sidebar.rows.first(where: { $0.chatID == shownChat })?.project
+    }
+
+    private func chatChanged(_ url: URL?) {
+        let chat = url.flatMap { chatID(fromPath: $0.path) }
+        guard chat != shownChat else { return }
+        shownChat = chat
+        sidebar.select(chat)
+        markSeen()
+        statusBar.update(status: statusBar.status, mode: prefs.mode, chat: chat, project: projectOfShownChat())
+    }
+
+    private func markSeen() {
+        guard let chat = shownChat, window.isVisible else { return }
+        client.request("POST", "/earendel/sessions/\(chat)/seen") { _, _ in }
+    }
+
+    fileprivate func refreshSessions() {
+        guard sessionsShown, !sessionsPending, !client.token.isEmpty else { return }
+        sessionsPending = true
+        // The chat on screen is read: mark it before asking, so it never shows as unread.
+        markSeen()
+        client.request("GET", "/earendel/sessions") { [weak self] code, value in
+            guard let self else { return }
+            self.sessionsPending = false
+            if code == 200, let list = value?["sessions"] as? [[String: Any]] {
+                self.sidebar.show(rows: list.compactMap(SessionRow.init))
+            } else if code == 404 {
+                self.sidebar.show(rows: nil)
+            }
+            self.sidebar.select(self.shownChat)
+            self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
+        }
+    }
+
+    fileprivate func refreshStatus() {
+        guard !statusPending, !client.token.isEmpty else { return }
+        statusPending = true
+        client.request("GET", "/earendel/status") { [weak self] code, value in
+            guard let self else { return }
+            self.statusPending = false
+            self.statusBar.update(status: code == 200 ? value : nil, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
+        }
+    }
+
+    private func showStatusDetails() {
+        statusPopover?.close()
+        let text = NSTextField(wrappingLabelWithString: statusDetails(statusBar.status))
+        text.font = .systemFont(ofSize: 12)
+        text.translatesAutoresizingMaskIntoConstraints = false
+        let content = NSViewController()
+        content.view = NSView()
+        content.view.addSubview(text)
+        NSLayoutConstraint.activate([
+            text.topAnchor.constraint(equalTo: content.view.topAnchor, constant: 12),
+            text.bottomAnchor.constraint(equalTo: content.view.bottomAnchor, constant: -12),
+            text.leadingAnchor.constraint(equalTo: content.view.leadingAnchor, constant: 14),
+            text.trailingAnchor.constraint(equalTo: content.view.trailingAnchor, constant: -14),
+            text.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+        ])
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = content
+        popover.show(relativeTo: NSRect(x: 8, y: 0, width: 160, height: 24), of: statusBar, preferredEdge: .maxY)
+        statusPopover = popover
+    }
+
+    /// Client-side navigation: Open WebUI's router takes a click on a same-origin link.
+    private func navigate(to path: String) {
+        let source = "(function(p){var a=document.createElement('a');a.href=p;a.style.display='none';" +
+            "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})('\(path)')"
+        webView?.evaluateJavaScript(source)
+        window.makeFirstResponder(webView)
+    }
+
+    @objc func newConversation(_ sender: Any?) {
+        navigate(to: "/")
+    }
+
+    @objc func useSimpleView(_ sender: Any?) {
+        prefs.mode = .simple
+        applyLayout()
+    }
+
+    @objc func useAdvancedView(_ sender: Any?) {
+        prefs.mode = .advanced
+        applyLayout()
+    }
+
+    @objc func toggleRightColumn(_ sender: Any?) {
+        guard prefs.mode == .advanced else { return }
+        prefs.rightColumnOpen.toggle()
+        applyLayout()
+    }
+
+    @objc func toggleSessions(_ sender: Any?) {
+        let hidden = UserDefaults.standard.bool(forKey: "EarendelSessionsHidden")
+        UserDefaults.standard.set(!hidden, forKey: "EarendelSessionsHidden")
+        applyLayout()
+        refreshSessions()
+    }
+
+    @objc func toggleWebSidebar(_ sender: Any?) {
+        prefs.webSidebar.toggle()
+        applyLayout()
+        reloadWithWorkspaceScript()
+    }
+
+    @objc func chooseAppearance(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let value = Appearance(rawValue: raw) else { return }
+        prefs.appearance = value
+        window.appearance = windowAppearance(value)
+        reloadWithWorkspaceScript()
+    }
+
+    private func reloadWithWorkspaceScript() {
+        guard let view = webView else { return }
+        let controller = view.configuration.userContentController
+        let scripts = controller.userScripts.filter { !$0.source.contains("earendel-workspace-style") }
+        controller.removeAllUserScripts()
+        scripts.forEach(controller.addUserScript)
+        controller.addUserScript(workspaceScript())
+        view.reload()
+    }
+
+    /// At document start: Open WebUI follows the window's appearance, its sidebar stays closed
+    /// and hidden while the native one shows, and the page knows the view mode.
+    fileprivate func workspaceScript() -> WKUserScript {
+        let native = sessionsShown
+        let source = """
+        (function() {
+          try {
+            localStorage.setItem('theme', 'system');
+            localStorage.setItem('earendel-view-mode', '\(prefs.mode.rawValue)');
+            \(native ? "localStorage.setItem('sidebar', 'false');" : "")
+          } catch (e) {}
+          var style = document.createElement('style');
+          style.id = 'earendel-workspace-style';
+          style.textContent = '\(webSidebarCSS(nativeSidebar: native))';
+          (document.head || document.documentElement).appendChild(style);
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(useSimpleView(_:)):
+            menuItem.state = prefs.mode == .simple ? .on : .off
+        case #selector(useAdvancedView(_:)):
+            menuItem.state = prefs.mode == .advanced ? .on : .off
+        case #selector(toggleRightColumn(_:)):
+            menuItem.state = prefs.mode == .advanced && prefs.rightColumnOpen ? .on : .off
+            return webView != nil && prefs.mode == .advanced
+        case #selector(toggleSessions(_:)):
+            menuItem.state = sessionsShown ? .on : .off
+            return webView != nil && !prefs.webSidebar
+        case #selector(toggleWebSidebar(_:)):
+            menuItem.state = prefs.webSidebar ? .on : .off
+        case #selector(chooseAppearance(_:)):
+            menuItem.state = menuItem.representedObject as? String == prefs.appearance.rawValue ? .on : .off
+        case #selector(newConversation(_:)):
+            return webView != nil
+        default:
+            break
+        }
+        return true
+    }
+}
+
+private func windowAppearance(_ value: Appearance) -> NSAppearance? {
+    switch value {
+    case .system: return nil
+    case .light: return NSAppearance(named: .aqua)
+    case .dark: return NSAppearance(named: .darkAqua)
     }
 }
 

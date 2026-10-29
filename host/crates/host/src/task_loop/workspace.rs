@@ -1,0 +1,691 @@
+//! What the app's workspace panels draw (design `docs/design/journal-and-workspace-ui.md` §3.2,
+//! §3.3, §3.6): the status bar, the sessions sidebar and the status stack above the composer.
+//!
+//! The host computes every state and every word that says what Arc is doing; the app only draws.
+//! Nothing here reads the action journal, which does not exist yet: sessions come from Open
+//! WebUI's chat list, the live turns and the job receipts; the stack from the running job.
+//!
+//! - `GET /earendel/status` → [`status_payload`]
+//! - `GET /earendel/sessions` → `{"sessions": [row]}`, row from [`session_state`]
+//! - `POST /earendel/sessions/{chat_id}/seen` → marks the chat read now
+//! - `GET /earendel/sessions/{chat_id}/stack` → [`stack_payload`] while that chat works, else
+//!   `{"active": false}`
+//!
+//! All need the local account's bearer token, as `/earendel/projects*` do. The Python host
+//! (rollback) has none of these routes: the app hides the panels' data when they answer 404.
+
+use super::handle::{progress_of, status_line};
+use super::http::reply_json;
+use super::services::{projects_dir, Writer};
+use super::state::{lock, Host};
+use super::view::{self, auth_from, dumps, Headers};
+use super::{monotonic, Res};
+use earendel_core::py::{get, truthy};
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub const STATUS: &str = "/earendel/status";
+pub const SESSIONS: &str = "/earendel/sessions";
+
+/// Receipts read per listing, newest first (an account had 58 after a month of daily use).
+const RECEIPTS_READ: usize = 400;
+const RECEIPT_BYTES: u64 = 1024 * 1024;
+const SEEN_FILE: &str = ".earendel-sessions.json";
+
+pub fn is_workspace_route(route: &str) -> bool {
+    route == STATUS || route == SESSIONS || route.starts_with("/earendel/sessions/")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Status bar
+
+/// The name a person reads for a model tag, and whether it answers chats (a chat model).
+pub fn model_role(model: &str) -> (&str, bool) {
+    match model {
+        "qwen3.6:35b-coding" => ("Heavy", true),
+        "qwen3.8:27b" => ("Medium", true),
+        "qwen3.5:9b" => ("Light", true),
+        "qwen3-vl:8b" => ("Vista", false),
+        "qwen3-embedding:4b" => ("Ricerca", false),
+        other => (other, !other.contains("embed")),
+    }
+}
+
+/// The status bar, from Ollama's resident models (`None`: Ollama did not answer), the Heavy
+/// download state and the live turns (`[{chat_id, model, elapsed_ms}]`).
+///
+/// `line` is the left text, `tone` the dot (`ready`, `loading`, `idle`, `down`); `activity` says
+/// what is being loaded or downloaded and is empty otherwise (S4 defect 3: text only while
+/// something happens).
+pub fn status_payload(resident: Option<&[String]>, heavy: &Value, turns: &[Value]) -> Value {
+    let roles: Vec<Value> = resident
+        .unwrap_or(&[])
+        .iter()
+        .map(|model| {
+            let (role, chat) = model_role(model);
+            json!({"model": model, "role": role, "chat": chat})
+        })
+        .collect();
+    let loading: Vec<&str> = match resident {
+        None => Vec::new(),
+        Some(names) => turns
+            .iter()
+            .filter_map(|t| get(t, "model").as_str())
+            .filter(|m| !m.is_empty() && !names.iter().any(|n| n == m))
+            .collect(),
+    };
+    let mut activity = Vec::new();
+    if let Some(model) = loading.first() {
+        activity.push(format!("Carico {} in memoria\u{2026}", model_role(model).0));
+    }
+    match get(heavy, "state").as_str() {
+        Some("downloading") => activity.push(match get(heavy, "percent").as_f64() {
+            Some(p) => format!("Scarico Heavy \u{b7} {}%", p.round() as i64),
+            None => "Scarico Heavy\u{2026}".to_string(),
+        }),
+        Some("interrupted") => activity.push("Download di Heavy interrotto".to_string()),
+        Some("error") => activity.push("Download di Heavy non riuscito".to_string()),
+        _ => {}
+    }
+    let chat: Vec<&str> = roles.iter().filter(|r| r["chat"] == json!(true)).filter_map(|r| r["role"].as_str()).collect();
+    let (tone, line) = match resident {
+        None => ("down", "Motore non raggiungibile".to_string()),
+        Some(_) if !loading.is_empty() => ("loading", "Arc \u{b7} carico il modello".to_string()),
+        Some(_) if chat.is_empty() => ("idle", "Arc \u{b7} modello non caricato".to_string()),
+        Some(_) => ("ready", format!("Arc pronto \u{b7} {}", chat.join(" + "))),
+    };
+    let busy: Vec<Value> = turns
+        .iter()
+        .map(|t| json!({"chat_id": get(t, "chat_id"), "model": get(t, "model"), "elapsed_ms": get(t, "elapsed_ms")}))
+        .collect();
+    json!({
+        "ollama": {"reachable": resident.is_some()},
+        "resident": roles,
+        "tone": tone,
+        "line": line,
+        "activity": activity.join(" \u{b7} "),
+        "busy": busy,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sessions
+
+/// The latest job receipt of a chat: its state and when it was written (seconds since the epoch).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Receipt {
+    pub state: String,
+    pub project: Option<String>,
+    pub at: f64,
+}
+
+/// A chat's dot. `working`: a live turn; `needs_input`: a project waits for an answer to its
+/// questions; `failed`: the last job failed or was interrupted (a `running` receipt with no live
+/// turn); `unread`: something finished after the chat was last looked at; `done`: the last job
+/// delivered; `idle`: everything else.
+pub fn session_state(working: bool, receipt: Option<&Receipt>, updated_at: f64, seen_at: f64) -> &'static str {
+    if working {
+        return "working";
+    }
+    let state = receipt.map(|r| r.state.as_str());
+    if state == Some("needs_clarification") {
+        return "needs_input";
+    }
+    if matches!(state, Some("failed" | "running")) {
+        return "failed";
+    }
+    let finished = receipt.map(|r| r.at).unwrap_or(0.0).max(updated_at);
+    if finished > seen_at {
+        return "unread";
+    }
+    match state {
+        None | Some("cancelled") => "idle",
+        Some(_) => "done",
+    }
+}
+
+pub fn state_text(state: &str) -> &'static str {
+    match state {
+        "working" => "Arc sta lavorando",
+        "needs_input" => "Aspetta una tua risposta",
+        "failed" => "Il lavoro non è riuscito o si è interrotto",
+        "unread" => "Novità da leggere",
+        "done" => "Lavoro consegnato",
+        _ => "",
+    }
+}
+
+/// The newest receipt per chat in an account's `.earendel-jobs` (evidence files have a `-` in
+/// their name and are skipped; links and oversized files too).
+pub fn latest_receipts(records: &Path) -> Map<String, Value> {
+    let mut files: Vec<(f64, PathBuf)> = std::fs::read_dir(records)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".json") || name.contains('-') {
+                return None;
+            }
+            let meta = std::fs::symlink_metadata(entry.path()).ok()?;
+            if !meta.is_file() || meta.len() > RECEIPT_BYTES {
+                return None;
+            }
+            let at = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64();
+            Some((at, entry.path()))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut latest = Map::new();
+    for (at, path) in files.into_iter().take(RECEIPTS_READ) {
+        let Some(receipt) = std::fs::read(&path).ok().and_then(|raw| view::loads_bytes(&raw).ok()) else { continue };
+        let (Some(chat), Some(state)) = (get(&receipt, "chat_id").as_str(), get(&receipt, "state").as_str()) else { continue };
+        if !latest.contains_key(chat) {
+            latest.insert(chat.to_string(), json!({"state": state, "project": get(&receipt, "workspace_slug"), "at": at}));
+        }
+    }
+    latest
+}
+
+/// `{"baseline": t, "seen": {chat_id: t}}`; a missing file starts a baseline now, so chats
+/// that finished before the sidebar existed are not all unread.
+pub fn read_seen(path: &Path, now: f64) -> Value {
+    match std::fs::read(path).ok().and_then(|raw| view::loads_bytes(&raw).ok()) {
+        Some(v) if get(&v, "baseline").is_number() && get(&v, "seen").is_object() => v,
+        _ => {
+            let fresh = json!({"baseline": now, "seen": {}});
+            let _ = write_seen(path, &fresh);
+            fresh
+        }
+    }
+}
+
+fn write_seen(path: &Path, value: &Value) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, dumps(value))?;
+    std::fs::rename(&temporary, path)
+}
+
+pub fn mark_seen(path: &Path, chat_id: &str, now: f64) -> std::io::Result<()> {
+    let mut value = read_seen(path, now);
+    if let Some(seen) = value.get_mut("seen").and_then(Value::as_object_mut) {
+        seen.insert(chat_id.to_string(), json!(now));
+        // Bounded: a chat deleted in Open WebUI leaves its mark behind.
+        if seen.len() > 2000 {
+            let mut marks: Vec<(String, f64)> = seen.iter().map(|(k, v)| (k.clone(), v.as_f64().unwrap_or(0.0))).collect();
+            marks.sort_by(|a, b| b.1.total_cmp(&a.1));
+            *seen = marks.into_iter().take(1000).map(|(k, v)| (k, json!(v))).collect();
+        }
+    }
+    write_seen(path, &value)
+}
+
+/// The sidebar rows: Open WebUI's chats (`id`, `title`, `updated_at`, `pinned`) with the
+/// host's state.
+pub fn session_rows(chats: &[Value], working: &[String], receipts: &Map<String, Value>, seen: &Value) -> Vec<Value> {
+    let baseline = get(seen, "baseline").as_f64().unwrap_or(0.0);
+    chats
+        .iter()
+        .filter_map(|chat| {
+            let id = get(chat, "id").as_str()?;
+            let receipt = receipts.get(id).map(|r| Receipt {
+                state: get(r, "state").as_str().unwrap_or("").to_string(),
+                project: get(r, "project").as_str().map(str::to_string),
+                at: get(r, "at").as_f64().unwrap_or(0.0),
+            });
+            let updated = get(chat, "updated_at").as_f64().unwrap_or(0.0);
+            let seen_at = get(get(seen, "seen"), id).as_f64().unwrap_or(baseline);
+            let state = session_state(working.iter().any(|w| w == id), receipt.as_ref(), updated, seen_at);
+            Some(json!({
+                "chat_id": id,
+                "title": get(chat, "title"),
+                "updated_at": updated,
+                "pinned": truthy(get(chat, "pinned")),
+                "project": receipt.and_then(|r| r.project),
+                "state": state,
+                "state_text": state_text(state),
+            }))
+        })
+        .collect()
+}
+
+/// Chats with a live turn or a request being routed.
+fn working_chats(host: &Host) -> Vec<String> {
+    let routing = host.routing_values();
+    let active: Vec<Value> = host.active_values().into_iter().map(|t| lock(&t.data).clone()).collect();
+    routing
+        .iter()
+        .chain(active.iter())
+        .filter(|t| !truthy(get(t, "settled")))
+        .filter_map(|t| get(t, "chat_id").as_str().map(str::to_string))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Status stack
+
+/// The requirement rows from the acceptance contract ("Lo considero riuscito se", one per check)
+/// ticked by the checker's last verdict, or the brief's requirements without ticks when there is
+/// no contract. `state`: `pending`, `ok`, `failed`, or `none` (nothing will check it).
+pub fn requirements(brief: &Value, contract: &Value, verdict: &Value) -> Vec<Value> {
+    let checks = get(contract, "checks").as_array().cloned().unwrap_or_default();
+    if checks.is_empty() {
+        return get(brief, "requirements")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .enumerate()
+            .map(|(i, text)| json!({"n": i + 1, "text": text, "state": "none"}))
+            .collect();
+    }
+    let verdict_state = get(verdict, "state").as_str();
+    let problems: Vec<String> = get(verdict, "problems")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.get(1).and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let numbered = |n: usize| problems.iter().any(|p| p.starts_with(&format!("prova {n}:")) || *p == format!("prova {n}"));
+    let any_numbered = (1..=checks.len()).any(numbered);
+    checks
+        .iter()
+        .enumerate()
+        .map(|(i, check)| {
+            let n = i + 1;
+            let state = match verdict_state {
+                Some("observed_pass") => "ok",
+                Some("reserved") if !problems.is_empty() => {
+                    if numbered(n) || !any_numbered {
+                        "failed"
+                    } else {
+                        "ok"
+                    }
+                }
+                _ => "pending",
+            };
+            json!({"n": n, "text": get(check, "sees"), "state": state})
+        })
+        .collect()
+}
+
+/// The stack while a chat's turn runs. `job` is the running job's view (`brief`, `plan`,
+/// `acceptance_contract`, `checker_verdict`), absent for a turn without a project job; `live` is
+/// `progress_of` for the turn.
+pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
+    let empty = json!({});
+    let job = job.unwrap_or(&empty);
+    let brief = get(job, "brief");
+    let goal = [get(brief, "summary"), get(brief, "goal")].into_iter().find_map(|v| v.as_str().filter(|s| !s.trim().is_empty())).unwrap_or("");
+    let plan: Vec<Value> = get(job, "plan")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| Some(json!({"step": row.get("step")?.as_str()?, "status": get(row, "status").as_str().unwrap_or("todo")})))
+        .collect();
+    let doing = plan.iter().find(|r| r["status"] == json!("doing")).and_then(|r| r["step"].as_str());
+    let line = status_line(live);
+    let step = doing.map(str::to_string).unwrap_or_else(|| line.split(" \u{b7} ").next().unwrap_or("").to_string());
+    let progress = get(live, "developer_progress");
+    let checks = match (get(progress, "checks_passed").as_i64(), get(progress, "checks_failed").as_i64()) {
+        (Some(passed), Some(failed)) if passed + failed > 0 => json!({"passed": passed, "failed": failed}),
+        _ => Value::Null,
+    };
+    json!({
+        "active": true,
+        "goal": goal,
+        "requirements": requirements(brief, get(job, "acceptance_contract"), get(job, "checker_verdict")),
+        "plan": plan,
+        "step": step,
+        "detail": line,
+        "checks": checks,
+        "elapsed_ms": get(live, "elapsed_ms"),
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Routes
+
+fn text(value: &Value) -> String {
+    String::from_utf8(dumps(value)).unwrap_or_default()
+}
+
+fn epoch() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+/// Open WebUI chat ids are UUIDs; anything else never reaches a path or a file.
+fn chat_id_ok(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// The signed-in account's folder under Projects (`sha256(user id)[:24]`), as the job records use.
+async fn account(host: &Host, auth: &Headers, projects: &Path) -> Res<Option<PathBuf>> {
+    let ex = host.exchange("GET", "/api/v1/auths/", auth, None, 3.0).await?;
+    if ex.status != 200 {
+        return Ok(None);
+    }
+    let user = view::loads_bytes(&ex.payload).ok();
+    let Some(id) = user.as_ref().and_then(|u| get(u, "id").as_str()) else { return Ok(None) };
+    Ok(Some(projects.join(&pycompat::text::sha256_hex(id.as_bytes())[..24])))
+}
+
+async fn chats(host: &Host, auth: &Headers) -> Res<Vec<Value>> {
+    let list = |raw: &[u8]| view::loads_bytes(raw).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let ex = host.exchange("GET", "/api/v1/chats/?page=1&include_folders=true", auth, None, 5.0).await?;
+    let mut rows = if ex.status == 200 { list(&ex.payload) } else { Vec::new() };
+    let pinned = host.exchange("GET", "/api/v1/chats/pinned", auth, None, 5.0).await?;
+    if pinned.status == 200 {
+        let pinned = list(&pinned.payload);
+        for row in rows.iter_mut() {
+            let id = get(row, "id").clone();
+            if pinned.iter().any(|p| get(p, "id") == &id) {
+                row["pinned"] = json!(true);
+            }
+        }
+        for chat in pinned {
+            if !rows.iter().any(|r| get(r, "id") == get(&chat, "id")) {
+                let mut chat = chat;
+                chat["pinned"] = json!(true);
+                rows.push(chat);
+            }
+        }
+    }
+    Ok(rows)
+}
+
+/// The caller's live turns (a turn keeps the auth headers it came with).
+fn status_turns(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
+    let caller = auth.get("authorization").filter(|v| truthy(v)).cloned();
+    host.active_values()
+        .into_iter()
+        .map(|t| lock(&t.data).clone())
+        .filter(|t| !truthy(get(t, "settled")) && caller.is_some() && get(get(t, "auth"), "authorization") == caller.as_ref().unwrap())
+        .map(|t| {
+            let live = progress_of(&t, now, None);
+            json!({"chat_id": get(&t, "chat_id"), "model": get(&t, "model"), "elapsed_ms": get(&live, "elapsed_ms")})
+        })
+        .collect()
+}
+
+pub async fn handle(host: &Arc<Host>, method: &str, route: &str, headers: &Headers, writer: &Writer) -> Res<()> {
+    handle_in(host, &projects_dir(), method, route, headers, writer).await
+}
+
+/// `handle` with the Projects folder given (tests pass a scratch one).
+pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &str, headers: &Headers, writer: &Writer) -> Res<()> {
+    let auth = auth_from(headers);
+    let Some(account) = account(host, &auth, projects).await? else {
+        return writer.write(&reply_json(403, &text(&json!({"reason": "authentication_required"})))).await;
+    };
+    let reply = |code: i64, value: Value| reply_json(code, &text(&value));
+    if method == "GET" && route == STATUS {
+        let h = host.clone();
+        let (resident, heavy) = tokio::task::spawn_blocking(move || (h.services.heavy.resident(), h.services.heavy.status(false).unwrap_or(Value::Null)))
+            .await
+            .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;
+        let turns = status_turns(host, &auth, monotonic());
+        return writer.write(&reply(200, status_payload(resident.as_deref(), &heavy, &turns))).await;
+    }
+    if method == "GET" && route == SESSIONS {
+        let rows = chats(host, &auth).await?;
+        let working = working_chats(host);
+        let now = epoch();
+        let (receipts, seen) = tokio::task::spawn_blocking(move || (latest_receipts(&account.join(".earendel-jobs")), read_seen(&account.join(SEEN_FILE), now)))
+            .await
+            .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;
+        return writer.write(&reply(200, json!({"sessions": session_rows(&rows, &working, &receipts, &seen)}))).await;
+    }
+    let rest = route.strip_prefix("/earendel/sessions/").unwrap_or("");
+    let (chat_id, action) = rest.split_once('/').unwrap_or((rest, ""));
+    if !chat_id_ok(chat_id) {
+        return writer.write(&reply(404, json!({}))).await;
+    }
+    if method == "POST" && action == "seen" {
+        let (path, chat, now) = (account.join(SEEN_FILE), chat_id.to_string(), epoch());
+        let saved = tokio::task::spawn_blocking(move || mark_seen(&path, &chat, now).is_ok()).await.unwrap_or(false);
+        return writer.write(&reply(if saved { 200 } else { 500 }, json!({"seen": saved}))).await;
+    }
+    if method == "GET" && action == "stack" {
+        // Only a chat Open WebUI shows to this caller: turns of another account stay private.
+        let own = host.exchange("GET", &format!("/api/v1/chats/{chat_id}"), &auth, None, 3.0).await?;
+        if own.status != 200 {
+            return writer.write(&reply(404, json!({}))).await;
+        }
+        let now = monotonic();
+        let turn = host.active_values().into_iter().find(|t| {
+            let data = lock(&t.data);
+            get(&data, "chat_id").as_str() == Some(chat_id) && !truthy(get(&data, "settled"))
+        });
+        let Some(turn) = turn else { return writer.write(&reply(200, json!({"active": false}))).await };
+        let job = host.services.runtime.job_view(&turn);
+        let data = lock(&turn.data).clone();
+        let live = progress_of(&data, now, host.services.runtime.progress(&turn, now));
+        return writer.write(&reply(200, stack_payload(job.as_ref(), &live))).await;
+    }
+    writer.write(&reply(404, json!({}))).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(chat: &str, model: &str) -> Value {
+        json!({"chat_id": chat, "model": model, "elapsed_ms": 1200})
+    }
+
+    #[test]
+    fn the_bar_names_the_resident_chat_model_and_stays_quiet_otherwise() {
+        let heavy = json!({"state": "ready"});
+        let names = vec!["qwen3.6:35b-coding".to_string(), "qwen3-embedding:4b".to_string()];
+        let got = status_payload(Some(&names), &heavy, &[]);
+        assert_eq!(got["line"], json!("Arc pronto · Heavy"));
+        assert_eq!(got["tone"], json!("ready"));
+        assert_eq!(got["activity"], json!(""), "no text when nothing is loading or downloading");
+        assert_eq!(got["resident"][1]["role"], json!("Ricerca"));
+        assert_eq!(got["resident"][1]["chat"], json!(false));
+    }
+
+    #[test]
+    fn the_bar_says_when_nothing_is_loaded_or_ollama_is_down() {
+        let got = status_payload(Some(&["qwen3-embedding:4b".to_string()]), &json!({}), &[]);
+        assert_eq!((got["tone"].clone(), got["line"].clone()), (json!("idle"), json!("Arc · modello non caricato")));
+        let got = status_payload(None, &json!({}), &[turn("c", "qwen3.6:35b-coding")]);
+        assert_eq!((got["tone"].clone(), got["line"].clone()), (json!("down"), json!("Motore non raggiungibile")));
+        assert_eq!(got["ollama"]["reachable"], json!(false));
+        assert_eq!(got["activity"], json!(""), "an unreachable engine is not 'loading'");
+    }
+
+    #[test]
+    fn a_turn_on_a_model_not_in_memory_is_loading_and_a_download_shows_its_percent() {
+        let got = status_payload(Some(&[]), &json!({"state": "downloading", "percent": 41.6}), &[turn("c1", "qwen3.6:35b-coding")]);
+        assert_eq!(got["tone"], json!("loading"));
+        assert_eq!(got["activity"], json!("Carico Heavy in memoria… · Scarico Heavy · 42%"));
+        assert_eq!(got["busy"][0]["chat_id"], json!("c1"));
+        let got = status_payload(Some(&["qwen3.6:35b-coding".to_string()]), &json!({"state": "installed"}), &[turn("c1", "qwen3.6:35b-coding")]);
+        assert_eq!((got["tone"].clone(), got["activity"].clone()), (json!("ready"), json!("")));
+    }
+
+    fn receipt(state: &str, at: f64) -> Receipt {
+        Receipt { state: state.into(), project: Some("progetto-1".into()), at }
+    }
+
+    #[test]
+    fn session_states_follow_turns_receipts_and_the_last_look() {
+        assert_eq!(session_state(true, Some(&receipt("failed", 9.0)), 9.0, 0.0), "working");
+        assert_eq!(session_state(false, Some(&receipt("needs_clarification", 5.0)), 5.0, 9.0), "needs_input");
+        assert_eq!(session_state(false, Some(&receipt("failed", 5.0)), 5.0, 9.0), "failed");
+        assert_eq!(session_state(false, Some(&receipt("running", 5.0)), 5.0, 9.0), "failed", "running with no live turn = interrupted");
+        assert_eq!(session_state(false, Some(&receipt("verified_build", 10.0)), 5.0, 9.0), "unread");
+        assert_eq!(session_state(false, Some(&receipt("verified_build", 8.0)), 5.0, 9.0), "done");
+        assert_eq!(session_state(false, None, 10.0, 9.0), "unread", "a chat answer after the last look");
+        assert_eq!(session_state(false, None, 8.0, 9.0), "idle");
+        assert_eq!(session_state(false, Some(&receipt("cancelled", 8.0)), 8.0, 9.0), "idle");
+    }
+
+    #[test]
+    fn rows_take_the_baseline_for_chats_never_looked_at() {
+        let chats = vec![
+            json!({"id": "a", "title": "Spese", "updated_at": 100}),
+            json!({"id": "b", "title": "Media", "updated_at": 300, "pinned": true}),
+            json!({"id": "c", "title": "Nuovo", "updated_at": 50}),
+        ];
+        let mut receipts = Map::new();
+        receipts.insert("b".into(), json!({"state": "verified_build", "project": "progetto-b", "at": 290.0}));
+        let seen = json!({"baseline": 200.0, "seen": {"b": 250.0}});
+        let rows = session_rows(&chats, &["c".to_string()], &receipts, &seen);
+        let states: Vec<&str> = rows.iter().map(|r| r["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["idle", "unread", "working"]);
+        assert_eq!(rows[1]["project"], json!("progetto-b"));
+        assert_eq!(rows[1]["pinned"], json!(true));
+        assert_eq!(rows[1]["state_text"], json!("Novità da leggere"));
+    }
+
+    #[test]
+    fn receipts_keep_the_newest_per_chat_and_skip_evidence_links_and_junk() {
+        let dir = super::super::testing::scratch("receipts");
+        let write = |name: &str, body: &str, age: u64| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(when).unwrap();
+        };
+        write("old.json", r#"{"chat_id": "c1", "state": "failed", "workspace_slug": "p1"}"#, 100);
+        write("new.json", r#"{"chat_id": "c1", "state": "verified_build", "workspace_slug": "p2"}"#, 10);
+        write("new-evidence.json", r#"{"chat_id": "c1", "state": "failed"}"#, 1);
+        write("broken.json", "{", 1);
+        std::os::unix::fs::symlink(dir.join("old.json"), dir.join("link.json")).unwrap();
+        let latest = latest_receipts(&dir);
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest["c1"]["state"], json!("verified_build"));
+        assert_eq!(latest["c1"]["project"], json!("p2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seen_marks_start_from_a_baseline_and_survive_a_rewrite() {
+        let dir = super::super::testing::scratch("seen");
+        let path = dir.join("acct").join(SEEN_FILE);
+        let first = read_seen(&path, 100.0);
+        assert_eq!(first, json!({"baseline": 100.0, "seen": {}}));
+        mark_seen(&path, "chat-1", 150.0).unwrap();
+        let again = read_seen(&path, 999.0);
+        assert_eq!(again, json!({"baseline": 100.0, "seen": {"chat-1": 150.0}}));
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(read_seen(&path, 7.0)["baseline"], json!(7.0), "a damaged file starts over");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn requirements_tick_from_the_checker_verdict() {
+        let contract = json!({"checks": [{"sees": "Il totale è 457,15"}, {"sees": "Casa è la categoria più alta"}]});
+        let brief = json!({"goal": "Totale spese", "requirements": ["Legge il CSV"]});
+        let pending = requirements(&brief, &contract, &Value::Null);
+        assert_eq!(pending.iter().map(|r| r["state"].as_str().unwrap()).collect::<Vec<_>>(), ["pending", "pending"]);
+        let passed = requirements(&brief, &contract, &json!({"state": "observed_pass"}));
+        assert!(passed.iter().all(|r| r["state"] == json!("ok")));
+        let one = json!({"state": "reserved", "problems": [["missing_text", "prova 2: manca «Casa»"]]});
+        let rows = requirements(&brief, &contract, &one);
+        assert_eq!((rows[0]["state"].clone(), rows[1]["state"].clone()), (json!("ok"), json!("failed")));
+        let sanity = json!({"state": "reserved", "problems": [["same_output", "stesso risultato per input diversi"]]});
+        assert!(requirements(&brief, &contract, &sanity).iter().all(|r| r["state"] == json!("failed")));
+        let unchecked = json!({"state": "reserved", "reason": "not_executed"});
+        assert!(requirements(&brief, &contract, &unchecked).iter().all(|r| r["state"] == json!("pending")));
+        let no_contract = requirements(&brief, &Value::Null, &Value::Null);
+        assert_eq!(no_contract, vec![json!({"n": 1, "text": "Legge il CSV", "state": "none"})]);
+    }
+
+    #[test]
+    fn the_stack_shows_goal_current_step_and_check_counts() {
+        let job = json!({
+            "brief": {"goal": "Uno strumento", "summary": "Sommo le spese del CSV."},
+            "plan": [{"step": "Leggere il CSV", "status": "done"}, {"step": "Scrivere i test", "status": "doing"}],
+            "acceptance_contract": Value::Null, "checker_verdict": Value::Null,
+        });
+        let live = json!({"phase": "progetto", "elapsed_ms": 5000,
+            "developer_progress": {"phase": "check", "checks_started": 3, "checks_completed": 3, "checks_passed": 2, "checks_failed": 1}});
+        let got = stack_payload(Some(&job), &live);
+        assert_eq!(got["goal"], json!("Sommo le spese del CSV."));
+        assert_eq!(got["step"], json!("Scrivere i test"));
+        assert_eq!(got["checks"], json!({"passed": 2, "failed": 1}));
+        assert!(got["detail"].as_str().unwrap().starts_with("Progetto: eseguo build e test"));
+        let plain = stack_payload(None, &progress_of(&json!({"phase": "attesa", "started_at": 1.0}), 2.0, None));
+        assert_eq!(plain["goal"], json!(""));
+        assert_eq!(plain["step"], json!("In attesa della risposta."));
+        assert_eq!(plain["checks"], Value::Null);
+    }
+
+    fn ask(host: &Arc<Host>, projects: &Path, method: &str, route: &str) -> (i64, Value) {
+        use super::super::services::Sink;
+        let headers: Headers = [("authorization".to_string(), json!("Bearer t"))].into_iter().collect();
+        let writer = Writer::buffer();
+        super::super::testing::run(host, handle_in(host, projects, method, route, &headers, &writer)).unwrap();
+        let raw = match &*writer.inner().try_lock().unwrap() {
+            Sink::Buffer(bytes) => bytes.clone(),
+            _ => unreachable!(),
+        };
+        let text = String::from_utf8(raw).unwrap();
+        let code = text[9..12].parse().unwrap();
+        let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
+        (code, serde_json::from_str(body).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn the_routes_answer_with_the_hosts_states_for_the_signed_in_account() {
+        use super::super::state::Turn;
+        use super::super::testing::{host_with, ok, quiet_services, scratch};
+        let dir = scratch("workspace-routes");
+        let signed_in = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let flag = signed_in.clone();
+        let (host, _calls) = host_with(&dir, quiet_services(), Box::new(move |call| match call.path.as_str() {
+            "/api/v1/auths/" if flag.load(std::sync::atomic::Ordering::SeqCst) => ok(200, br#"{"id": "user-1"}"#),
+            "/api/v1/auths/" => ok(401, b"{}"),
+            "/api/v1/chats/?page=1&include_folders=true" => ok(200, br#"[{"id": "c1", "title": "Spese", "updated_at": 100}, {"id": "c2", "title": "Media", "updated_at": 50}]"#),
+            "/api/v1/chats/pinned" => ok(200, br#"[{"id": "c9", "title": "Fissata", "updated_at": 10}]"#),
+            "/api/v1/chats/c1" | "/api/v1/chats/c2" => ok(200, b"{}"),
+            _ => ok(404, b"{}"),
+        }));
+        let projects = dir.join("Projects");
+        let account = projects.join(&pycompat::text::sha256_hex(b"user-1")[..24]);
+        std::fs::create_dir_all(account.join(".earendel-jobs")).unwrap();
+        std::fs::write(account.join(".earendel-jobs/r.json"), r#"{"chat_id": "c2", "state": "needs_clarification", "workspace_slug": "progetto-2"}"#).unwrap();
+        host.active_set("m1", Turn::new(json!({"chat_id": "c1", "started_at": 1.0, "phase": "attesa", "model": "qwen3.5:9b", "auth": {"authorization": "Bearer t", "cookie": "token=t"}}), true));
+
+        let (code, body) = ask(&host, &projects, "GET", SESSIONS);
+        assert_eq!(code, 200);
+        let rows: Vec<(String, String, bool)> = body["sessions"].as_array().unwrap().iter()
+            .map(|r| (r["chat_id"].as_str().unwrap().into(), r["state"].as_str().unwrap().into(), r["pinned"].as_bool().unwrap())).collect();
+        assert_eq!(rows, vec![("c1".into(), "working".into(), false), ("c2".into(), "needs_input".into(), false), ("c9".into(), "idle".into(), true)]);
+        assert_eq!(body["sessions"][1]["project"], json!("progetto-2"));
+
+        assert_eq!(ask(&host, &projects, "POST", "/earendel/sessions/c9/seen"), (200, json!({"seen": true})));
+        assert!(get(&read_seen(&account.join(SEEN_FILE), 0.0)["seen"], "c9").is_number());
+        let (code, stack) = ask(&host, &projects, "GET", "/earendel/sessions/c1/stack");
+        assert_eq!((code, stack["active"].clone(), stack["step"].clone()), (200, json!(true), json!("In attesa della risposta.")));
+        assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/c2/stack"), (200, json!({"active": false})));
+        assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/..%2Fx/stack").0, 404);
+        assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/c9/stack").0, 404, "a chat Open WebUI does not show the caller");
+        let (code, status) = ask(&host, &projects, "GET", STATUS);
+        assert_eq!((code, status["line"].clone()), (200, json!("Motore non raggiungibile")), "quiet services: no engine");
+        assert_eq!(status["busy"][0]["chat_id"], json!("c1"));
+
+        signed_in.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(ask(&host, &projects, "GET", SESSIONS).0, 403, "only the local account sees its chats");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_plain_chat_ids_reach_a_path() {
+        assert!(chat_id_ok("66a59064-19a7-4411-b572-e989310189ed"));
+        for bad in ["", "../x", "a/b", "a b", &"x".repeat(65)] {
+            assert!(!chat_id_ok(bad), "{bad}");
+        }
+        assert!(is_workspace_route("/earendel/status"));
+        assert!(is_workspace_route("/earendel/sessions/abc/stack"));
+        assert!(!is_workspace_route("/earendel/statusx"));
+    }
+}

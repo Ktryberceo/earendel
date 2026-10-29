@@ -1,0 +1,102 @@
+// The status stack above the composer (design §3.3): drawn only while the host says this chat's
+// turn is active, docked right before the composer in the page flow (never fixed), with the host's
+// goal, requirement states and step; folded per chat; Advanced adds the detail line. It never
+// guesses: with no answer, or "active": false, there is no stack.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync('packaging/loader.js', 'utf8');
+const start = source.indexOf('// Status stack above the composer');
+assert.ok(start > 0);
+const code = source.slice(start);
+assert.doesNotMatch(code, /position\s*:\s*fixed/, 'the stack is never a floating box');
+assert.doesNotMatch(code, /innerHTML/, 'host text is never parsed as markup');
+
+function node(tag) {
+  return {tagName: String(tag).toUpperCase(), children: [], attributes: {}, className: '', textContent: '', id: '',
+    parentElement: null, listeners: {}, title: '', type: '',
+    setAttribute(k, v) { this.attributes[k] = String(v); },
+    appendChild(c) { c.parentElement = this; this.children.push(c); return c; },
+    insertBefore(c, before) { if (c.parentElement) c.remove(); c.parentElement = this; this.children.splice(this.children.indexOf(before), 0, c); },
+    remove() { if (!this.parentElement) return; const l = this.parentElement.children; l.splice(l.indexOf(this), 1); this.parentElement = null; },
+    replaceWith(n) { const p = this.parentElement; const l = p.children; n.parentElement = p; l[l.indexOf(this)] = n; this.parentElement = null; },
+    addEventListener(name, f) { this.listeners[name] = f; },
+    get isConnected() { return !!this.parentElement; },
+    get nextElementSibling() { if (!this.parentElement) return null; const l = this.parentElement.children; return l[l.indexOf(this) + 1] || null; }};
+}
+function text(n) { return [n.textContent, ...n.children.map(text)].join(' ').replace(/\s+/g, ' ').trim(); }
+function find(n, pred) { if (pred(n)) return n; for (const c of n.children) { const f = find(c, pred); if (f) return f; } return null; }
+
+const form = node('form');
+const composer = form.appendChild(node('div'));
+composer.id = 'message-input-container';
+const storage = {token: 'tok'};
+const requests = [];
+let answer = null;
+const timers = [];
+const head = node('head');
+const context = {
+  location: {pathname: '/c/chat-1'},
+  localStorage: {getItem: k => (k in storage ? storage[k] : null), setItem: (k, v) => { storage[k] = String(v); }},
+  document: {readyState: 'loading', head, documentElement: node('html'), createElement: node,
+    createElementNS: (_ns, tag) => node(tag), addEventListener() {},
+    getElementById: id => (id === 'message-input-container' ? composer : find(head, n => n.id === id))},
+  fetch: async (url, init) => { requests.push([url, init.headers.Authorization]); return answer === null ? {ok: false} : {ok: true, json: async () => answer}; },
+  setInterval(f) { timers.push(f); },
+  JSON, String, Object,
+};
+vm.runInNewContext(code, context);
+const tick = async () => { timers[0](); for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
+const stack = () => form.children.find(c => c.id === 'earendel-stack');
+
+const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere i test',
+  detail: 'Progetto: eseguo build e test · Fase 0:12', checks: {passed: 2, failed: 1},
+  requirements: [{n: 1, text: 'Il totale è 457,15', state: 'ok'}, {n: 2, text: 'Casa è la più alta', state: 'failed'},
+    {n: 3, text: 'Funziona con un file vuoto', state: 'pending'}]};
+(async () => {
+  await tick();
+  assert.deepEqual(requests[0], ['/earendel/sessions/chat-1/stack', 'Bearer tok']);
+  assert.equal(stack(), undefined, 'no answer from the host: no stack');
+  assert.ok(find(head, n => n.id === 'earendel-stack-style'), 'the scroll rule for long reasoning is installed');
+  assert.match(find(head, n => n.id === 'earendel-stack-style').textContent, /button\[aria-expanded='true'\] \+ div\{max-height:[^}]*overflow-y:auto/);
+
+  answer = {active: false};
+  await tick();
+  assert.equal(stack(), undefined, 'idle chat: no stack at all');
+
+  answer = working;
+  await tick();
+  const box = stack();
+  assert.ok(box, 'a working chat shows the stack');
+  assert.equal(box.nextElementSibling, composer, 'docked right above the composer');
+  const shown = text(box);
+  for (const words of ['OBIETTIVO', 'Sommo le spese del CSV.', 'REQUISITI', 'Il totale è 457,15', 'ADESSO', 'Scrivere i test']) {
+    assert.ok(shown.includes(words), words);
+  }
+  assert.ok(!shown.includes('Verifiche'), 'Simple mode: no detail line');
+  const items = [];
+  (function walk(n) { if (n.tagName === 'LI') items.push(n); n.children.forEach(walk); })(box);
+  assert.deepEqual(items.map(i => i.attributes['aria-label']),
+    ['Il totale è 457,15, verificato', 'Casa è la più alta, non verificato', 'Funziona con un file vuoto, da verificare']);
+
+  storage['earendel-view-mode'] = 'advanced';
+  await tick();
+  assert.ok(text(stack()).includes('Verifiche: 2 riuscite, 1 fallite'), 'Advanced adds checks and detail');
+  assert.ok(text(stack()).includes('Progetto: eseguo build e test'));
+
+  const ridge = find(stack(), n => n.className === 'ridge');
+  ridge.listeners.click({preventDefault() {}});
+  assert.equal(storage['earendel-stack-folded:chat-1'], '1', 'the fold is saved per chat');
+  await tick();
+  assert.equal(text(stack()), 'ADESSO Scrivere i test', 'folded: one line');
+
+  answer = {active: false};
+  await tick();
+  assert.equal(stack(), undefined, 'the stack goes away when the turn ends');
+
+  context.location.pathname = '/';
+  answer = working;
+  await tick();
+  assert.equal(stack(), undefined, 'no chat on screen: nothing asked, nothing drawn');
+  console.log('PASS: the status stack follows the host, docks above the composer and folds per chat');
+})().catch(error => { console.error(error); process.exitCode = 1; });
