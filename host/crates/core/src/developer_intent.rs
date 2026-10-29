@@ -1,0 +1,833 @@
+//! Port of `scripts/developer_intent.py`: pure selection of an explicitly requested local
+//! developer workflow. The caller resolves body.messages to the active branch before selection.
+//! Assistant prose, caller metadata and saved sibling branches confer no permissions.
+//!
+//! The route memo (`_ROUTES` in Python) is explicit state: [`Routes`].
+
+use crate::py::{self, get, list, truthy};
+use pycompat::pyre;
+use pycompat::re::{escape, Re, I, S};
+use pycompat::text::{sha256_hex, squash_ws, strip_chars};
+use serde_json::{json, Map, Value};
+
+pub const DEVELOPER_ID: &str = "developer.project";
+pub const DEVELOPER_VERSION: &str = "1.0.0";
+// Local 27B models generate ~8-10 tokens/s on an M2 Max: one complete Rust file
+// takes ~7 minutes and each repair round several more. Fifteen minutes allowed
+// only one repair; an hour lets the compile/fix loop actually converge.
+pub const DEVELOPER_LIMIT_S: u64 = 3600;
+pub const DEVELOPER_INPUT_HELP: &str = "Indica il progetto da creare o modificare e il runtime \
+(Rust, Python o Node). Usa un nome progetto ASCII con lettere, numeri, trattini o underscore; \
+Earendel sceglie una workspace locale controllata.";
+
+pub const CLARIFIED_LABEL: &str = "\n\nRisposte dell’utente alle domande:\n";
+pub const FOLLOW_LABEL: &str = "\n\nRichiesta successiva dell’utente:\n";
+
+fn dev_action() -> &'static Re {
+    pyre!(concat!(r"\b(?:costruisc\w*|costruire|realizz\w*|implement\w*|svilupp\w*|",
+                  r"crea\w*|genera\w*|modific\w*|aggiorn\w*|corregg\w*|ripara\w*|",
+                  r"compil\w*|migr\w*|verifica|verify|check|build|create|make|develop|modify|update|fix)\b"), I)
+}
+
+fn target() -> &'static Re {
+    pyre!(concat!(r"\b(?:app(?:licazione)?|progett\w*|frontend|front[ -]end|backend|back[ -]end|",
+                  r"api|gioco|game|sito|website|interfaccia|programma|program|software|",
+                  r"eseguibile|executable|build|project|server|servizio|service|sorgenti|sources|sqlite|database)\b"), I)
+}
+
+fn exclude() -> &'static Re {
+    pyre!(concat!(r"\b(?:non\s+(?:\w+\s+){0,3}(?:costru\w*|crea\w*|implement\w*|",
+                  r"svilupp\w*|modific\w*|compil\w*|genera\w*|verific\w*|verify|check|esegu\w*|avvia\w*|mett\w*|salva\w*|esporta\w*|continu\w*|proced\w*)|",
+                  r"senza\s+(?:creare|costruire|implementare|compilare)|do not|don't|",
+                  r"without\s+(?:creating|building)|come\s+(?:(?:si|posso|faccio\s+a)\s+)?",
+                  r"(?:costru\w*|crea\w*|implement\w*|svilupp\w*|compil\w*|verific\w*|verify|check)|",
+                  r"how\s+(?:to|do|can)|spiega\w*|explain|tutorial|esempio|example|",
+                  r"ipotetic\w*|hypothetical|potresti\s+solo\s+descrivere)\b"), I)
+}
+
+fn cancel() -> &'static Re {
+    pyre!(concat!(r"(?:^|[.;!?,])\s*(?:(?:ma|but)\s+)?",
+                  r"(?:annulla(?:\s+(?:(?:la|il|questa|questo)\s+)?",
+                  r"(?:richiesta|lavoro|progetto|task|operazione|tutto))?|",
+                  r"cancel(?:\s+(?:(?:the|this)\s+)?(?:request|task|work|job|operation|everything|it))?|",
+                  r"ferma\s+(?:il\s+)?(?:lavoro|progetto|task)|",
+                  r"stop(?:\s+(?:(?:the|this)\s+)?(?:work|task|job|operation|everything|it))?)",
+                  r"(?=\s*(?:[.;!?]|$))"), I)
+}
+
+fn source_preservation() -> &'static Re {
+    pyre!(concat!(r"\b(?:non\s+modificare|do\s+not\s+modify|don't\s+modify)\s+",
+                  r"(?:(?:il\s+file|the\s+file|file)\s+)?",
+                  r"(?P<path>(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_][A-Za-z0-9_.-]*",
+                  r"\.(?:rs|py|js|mjs|cjs|ts|tsx|jsx|html|css|json))",
+                  r"(?=\s*(?:[.;!?]|$)|\s+(?:e|and)\s+(?:non\s+\w*(?:are|ere|ire)\b|",
+                  r"do\s+not\b|don't\b|(?:mantieni|conserva|preserva|keep|preserve|retain)\b))"), I)
+}
+
+fn follow() -> &'static Re {
+    pyre!(concat!(r"^(?:(?:ok|s[iì]|yes|bene|va bene)[,!. ]*)?",
+                  r"(?:vai|procedi|fallo|continua|go ahead|do it|continue)\b|",
+                  r"^(?:e\s+poi\s+)?(?:metti|salva|compila|avvia|esegui|lancia|",
+                  r"modific\w*|aggiorn\w*|corregg\w*|ripara\w*|aggiung\w*)\b"), I)
+}
+
+fn build() -> &'static Re {
+    pyre!(r"\b(?:compil\w*|build|eseguibile|executable|binario|binary)\b", I)
+}
+
+fn launch() -> &'static Re {
+    pyre!(r"\b(?:avvia\w*|esegui\w*|lancia\w*|launch|run|start|giocabile|playable)\b", I)
+}
+
+// A Rust program the user wants to see is a native window app, even when the
+// request never says "avvia/esegui". Command-line or library requests stay CLI.
+fn rust_visible() -> &'static Re {
+    pyre!(concat!(r"\b(?:finestr\w*|window\w*|desktop|scrivania|schermo|screen|mostr\w*|",
+                  r"visualizz\w*|contatore|counter|grafic\w*|gui|display|show\w*|disegn\w*|draw\w*|",
+                  r"tempo reale|real[- ]time)\b"), I)
+}
+
+fn rust_cli() -> &'static Re {
+    pyre!(r"\b(?:riga di comando|command[- ]line|cli|terminale|terminal|librer\w*|library|crate)\b", I)
+}
+
+fn desktop() -> &'static Re {
+    pyre!(concat!(r"\b(?:mett\w*|salva\w*|esporta\w*|copia\w*|put|save|export|copy)\b",
+                  r".{0,120}\b(?:desktop|scrivania)\b|",
+                  r"\b(?:eseguibile|binario|executable)\b.{0,30}\b(?:sul|su|on|to)\s+(?:the\s+)?(?:desktop|scrivania)\b"), I)
+}
+
+fn slug() -> &'static Re {
+    pyre!(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+}
+
+// `_HOST_PATH` and `_PLACED_AT + _HOST_PATH` of the Python module, spelled out in each pattern.
+fn host_path() -> &'static Re {
+    pyre!(r"(?:(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/])")
+}
+
+/// `_text`: message content as text (a list of parts keeps the `text` parts).
+pub fn text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| p.as_object().and_then(|o| o.get("text")).and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// Remove presentation and quoted data only for intent classification.
+pub fn normalize_developer_intent(value: &Value) -> String {
+    let text = text(value).replace("\r\n", "\n").replace('\r', "\n");
+    let text = pyre!(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`]*`", S).sub(" ", &text, 0);
+    let text = pyre!(r"(?m)^\s*>.*$").sub(" ", &text, 0);
+    let text = pyre!(r#""[^"\n]*"|“[^”\n]*”|«[^»\n]*»|(?<!\w)\x27[^\x27\n]*\x27(?!\w)"#).sub(" ", &text, 0);
+    let text = pyre!(r"(?m)^\s*(?:[-*+]\s+|\d+[.)]\s+)+").sub("", &text, 0);
+    strip_chars(&squash_ws(&text), " *").to_string()
+}
+
+/// `_current`: the current user message of a body.
+pub fn current(body: &Value) -> String {
+    let direct = get(body, "user_message");
+    if !direct.is_null() {
+        return if direct.is_object() { text(get(direct, "content")) } else { text(direct) };
+    }
+    list(get(body, "messages"))
+        .iter()
+        .rev()
+        .find(|m| m.is_object() && get(m, "role").as_str() == Some("user"))
+        .map(|m| text(get(m, "content")))
+        .unwrap_or_default()
+}
+
+/// `_branch_users`: earlier user messages of the active branch, oldest first.
+pub fn branch_users(body: &Value, current: &str) -> Vec<String> {
+    let mut messages: Vec<&Value> = list(get(body, "messages")).iter().filter(|m| m.is_object()).collect();
+    let direct = get(body, "user_message");
+    // If graph identities remain, only explicit ancestors may be consulted.
+    if direct.as_object().map(|d| d.contains_key("parentId")).unwrap_or(false)
+        && messages.iter().any(|m| truthy(get(m, "id")))
+    {
+        let mut by_id: Map<String, Value> = Map::new();
+        for m in &messages {
+            if let Some(id) = get(m, "id").as_str() {
+                by_id.insert(id.to_string(), (*m).clone());
+            }
+        }
+        let mut chain: Vec<Value> = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
+        let mut parent = get(direct, "parentId").clone();
+        while let Some(p) = parent.as_str().map(str::to_string) {
+            if visited.contains(&p) || !by_id.contains_key(&p) {
+                break;
+            }
+            visited.push(p.clone());
+            let item = by_id[&p].clone();
+            parent = get(&item, "parentId").clone();
+            chain.push(item);
+        }
+        chain.reverse();
+        let users: Vec<String> =
+            chain.iter().filter(|m| get(m, "role").as_str() == Some("user")).map(|m| text(get(m, "content"))).collect();
+        return pop_current(users, current);
+    }
+    messages.retain(|m| get(m, "role").as_str() == Some("user"));
+    pop_current(messages.iter().map(|m| text(get(m, "content"))).collect(), current)
+}
+
+fn pop_current(mut users: Vec<String>, current: &str) -> Vec<String> {
+    if users.last().map(|u| u == current).unwrap_or(false) {
+        users.pop();
+    }
+    users
+}
+
+pub fn source_only(intent: &str) -> bool {
+    let head = pyre!(r"\b(?:con\s+(?:questo|il|seguente)\s+contenuto|contenente|with\s+(?:this\s+)?content)\b", I)
+        .split_str(intent, 1)
+        .swap_remove(0);
+    // A filename such as backend.py or progetto.rs is not a project request.
+    let target_head = pyre!(r"\b(?:chiamato|named)\s+\S+", I).sub(" ", &head, 0);
+    let target_head = pyre!(r"\b[A-Za-z0-9_.-]+\.(?:rs|py|js|ts|html|css|json|txt|md)\b", I).sub(" ", &target_head, 0);
+    pyre!(r"(?:crea\w*|costruisc\w*|costruire|metti\w*|mettere|genera\w*|salva\w*|create|save)\s+(?:un\s+|a\s+)?file\b", I)
+        .is_match(&head)
+        && !target().is_search(&target_head)
+}
+
+pub fn excluded(intent: &str) -> bool {
+    exclude().is_search(intent)
+        || cancel().is_search(intent)
+        || pyre!(r"^(?:parliamo|discutiamo|considera|valuta|discuss|consider)\b", I).is_match(intent)
+        || pyre!(r"^(?:non\s+|do\s+not\s+|don't\s+)migr\w*\b", I).is_match(intent)
+        || pyre!(r"\bcome\s+(?:(?:si|posso|faccio\s+a)\s+)?migr\w*\b", I).is_search(intent)
+}
+
+/// Current explicit SQLite action only; selected data is not authorization.
+pub fn migration_requested(value: &Value) -> bool {
+    let intent = selection_intent(value);
+    // Project names and filenames are data, not durable-action verbs. A bare
+    // infinitive inside discussion does not authorize changing copied data.
+    let intent = pyre!(r"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+\S+", I).sub(" ", &intent, 0);
+    let intent = pyre!(r"\b[\w.-]+\.(?:sql|sqlite|sqlite3|db)\b", I).sub(" ", &intent, 0);
+    if pyre!(r"^(?:parliamo|discutiamo|considera|valuta|discuss|consider)\b", I).is_match(&intent) {
+        return false;
+    }
+    let action = pyre!(concat!(r"(?:^|[.;!?]|\b(?:e|poi|and|then))\s*",
+                               r"(?:(?:ok|s[iì]|puoi|per favore|please)\s+)*",
+                               r"(?:migra(?:la|lo)?|migrate)(?![\w-])|",
+                               r"^(?:(?:voglio|vorrei|puoi)\s+migrare|(?:want to|I want to|can you|could you)\s+migrate)(?![\w-])"), I)
+        .is_search(&intent);
+    action
+        && !excluded(&intent)
+        && pyre!(r"\bsqlite\b", I).is_search(&intent)
+        && !pyre!(r"\b(?:non\s+(?:\w+\s+){0,3}|do\s+not\s+|don't\s+|senza\s+)migr\w*\b", I).is_search(&intent)
+}
+
+/// An explicit current check with global byte preservation, not a repair.
+///
+/// This only removes write permission. Quoted instructions, partial-file
+/// constraints and conflicting requests cannot select the narrower workflow.
+/// SQL must already exist when the current action requests a migration.
+pub fn source_verification_requested(value: &Value) -> bool {
+    let intent = normalize_developer_intent(value);
+    if intent.is_empty()
+        || cancel().is_search(&intent)
+        || pyre!(r"\b(?:spiega\w*|explain|tutorial|esempio|example|ipotetic\w*|hypothetical)\b", I).is_search(&intent)
+        || pyre!(r"^(?:parliamo|discutiamo|considera|valuta|discuss|consider|how\b|come\b)", I).is_match(&intent)
+        || pyre!(r"\b(?:non\s+|do\s+not\s+|don't\s+)(?:verific\w*|check|verify|migr\w*|conserv\w*|preserv\w*|keep|retain|mantien\w*)\b", I).is_search(&intent)
+        || pyre!(r"\b(?:aggiung\w*|add|adding|crea\w*|create|genera\w*|generate|implement\w*|ripara\w*|repair|corregg\w*|fix|riscrivi|rewrite|svilupp\w*|develop)\b", I).is_search(&intent)
+        || pyre!(r"\b(?:tranne|eccetto|except|excluding)\b", I).is_search(&intent)
+        || pyre!(r"\b(?:nuov\w*|new|additional)\s+(?:source\s+)?(?:file|test\w*|feature\w*|funzion\w*|endpoint\w*)\b", I).is_search(&intent)
+        || pyre!(r"\b(?:modific\w*|modify|edit|change|aggiorn\w*|update)\s+(?:(?:il|i|gli|the|existing)\s+)*(?:sorgenti|sources|source|file|files|codice|code)\b", I).is_search(&intent)
+    {
+        return false;
+    }
+    let mut preserved = false;
+    for clause in pyre!(r"[.!?;]").split_str(&intent, 0) {
+        if pyre!(r"\b(?:solo|only|tranne|eccetto|except|excluding)\b", I).is_search(&clause) {
+            continue;
+        }
+        if pyre!(r"\b(?:conserva|mantieni|preserva|keep|preserve|retain)\b", I).is_search(&clause)
+            && pyre!(r"\b(?:tutti\s+(?:\w+\s+){0,4}sorgenti|all\s+(?:(?:the|existing|current|original|project)\s+)*(?:sources|source\s+files|files))\b", I).is_search(&clause)
+            && pyre!(r"\b(?:byte[ -]per[ -]byte|byte[ -]for[ -]byte|invariat\w*|unchanged|intatt\w*)\b", I).is_search(&clause)
+        {
+            preserved = true;
+            break;
+        }
+    }
+    if !preserved {
+        return false;
+    }
+    if migration_requested(value) {
+        return pyre!(concat!(r"\b(?:sql|[\w.-]+\.sql)\b.{0,35}\b(?:esistente|esistenti|existing)\b|",
+                             r"\bexisting\s+(?:sql|[\w.-]+\.sql|migration\s+(?:sql|script))\b"), I)
+            .is_search(&intent);
+    }
+    pyre!(r"(?:^|[.;!?]|\b(?:e|poi|and|then))\s*(?:please\s+)?(?:verifica|verify|check)\b", I).is_search(&intent)
+}
+
+/// Keep narrow secondary source-preservation constraints out of selection.
+///
+/// Only an earlier explicit positive project action permits masking. Leading
+/// negations, discussion, contradictory file mentions and other exclusions
+/// remain barriers. Original request bytes still carry every constraint.
+pub fn selection_intent(value: &Value) -> String {
+    let intent = normalize_developer_intent(value);
+    // `selected` keeps the same code points as `intent` (spans are blanked with as many spaces),
+    // so positions are carried as code-point indices.
+    let mut selected: Vec<char> = intent.chars().collect();
+    for m in source_preservation().finditer(&intent) {
+        let start = intent[..m.start()].chars().count();
+        let span = m.as_str().chars().count();
+        let prefix: String = selected[..start].iter().collect();
+        let other = format!("{}{}", &intent[..m.start()], &intent[m.end()..]);
+        let path = m.name("path").unwrap_or("");
+        let same_path = Re::compile(&format!(r"(?<![\w./-]){}(?![\w/-])", escape(path)), I).is_search(&other);
+        if !excluded(&prefix)
+            && !source_only(&prefix)
+            && !same_path
+            && pyre!(r"(?:[.;,:!?]\s*(?:(?:ma|but)\s+)?|\b(?:e|and|ma|but)\s+)$", I).is_search(&prefix)
+            && dev_action().is_search(&prefix)
+            && target().is_search(&prefix)
+        {
+            for c in &mut selected[start..start + span] {
+                *c = ' ';
+            }
+        }
+    }
+    selected.into_iter().collect()
+}
+
+fn selection_str(text: &str) -> String {
+    selection_intent(&Value::String(text.to_string()))
+}
+
+pub fn explicit(value: &Value) -> bool {
+    let intent = selection_intent(value);
+    !intent.is_empty()
+        && !excluded(&intent)
+        && !source_only(&intent)
+        && dev_action().is_search(&intent)
+        && target().is_search(&intent)
+}
+
+fn prerequisites(runtime: Option<&str>) -> Value {
+    match runtime {
+        Some("rust") => json!(["cargo", "rustc"]),
+        Some("python") => json!(["python3"]),
+        Some("node") => json!(["node"]),
+        _ => json!([]),
+    }
+}
+
+fn set_invalid(result: &mut Map<String, Value>) {
+    result.insert("skill_error".into(), py::s("input_invalid"));
+    result.insert("help".into(), py::s(DEVELOPER_INPUT_HELP));
+}
+
+fn unsupported() -> &'static Re {
+    pyre!(r"\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))", I)
+}
+
+fn named_runtimes(intent: &str) -> Vec<&'static str> {
+    [
+        ("rust", pyre!(r"\brust\b", I).is_search(intent)),
+        ("python", pyre!(r"\bpython(?:3)?\b", I).is_search(intent)),
+        ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b", I).is_search(intent)),
+    ]
+    .into_iter()
+    .filter_map(|(runtime, found)| found.then_some(runtime))
+    .collect()
+}
+
+/// `_default_runtime`: the runtime of a project whose language nobody named, or None when someone
+/// named one.
+///
+/// People rarely say "in Python" for a small converter (S4, 2026-10-28: such a request was refused
+/// with the input help). A program with a window gets Rust, because the host's macOS kit is Rust;
+/// anything else gets Python. Two languages, an unsupported one, or a frontend/backend role
+/// keep their own outcome.
+fn default_runtime(request: &str, role: &Value, route: &Value) -> Option<&'static str> {
+    if py::str_in(get(route, "runtime"), &["rust", "python", "node"]) || role.as_str() != Some("development") {
+        return None;
+    }
+    let intent = selection_str(request);
+    if !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
+        return None;
+    }
+    Some(if truthy(get(route, "graphical")) { "rust" } else { "python" })
+}
+
+/// `_contract`: the developer contract a request selects by keywords.
+pub fn contract(request: &str) -> Value {
+    let intent = selection_str(request);
+    let front = pyre!(r"\b(?:frontend|front[ -]end|sito|website|interfaccia)\b", I).is_search(&intent);
+    let back = pyre!(r"\b(?:backend|back[ -]end|api|server|servizio|service)\b", I).is_search(&intent);
+    let role = if front && !back {
+        "frontend"
+    } else if back && !front {
+        "backend"
+    } else {
+        "development"
+    };
+    let runtimes = named_runtimes(&intent);
+    let runtime: Option<&str> = if runtimes.len() == 1 {
+        Some(runtimes[0])
+    } else if !runtimes.is_empty() {
+        None
+    } else if role == "frontend" {
+        Some("node")
+    } else if role == "backend" {
+        Some("python")
+    } else {
+        None
+    };
+    let graphical = runtime == Some("rust") && rust_visible().is_search(&intent) && !rust_cli().is_search(&intent);
+    let needs_build = build().is_search(&intent)
+        || graphical
+        || (runtime == Some("rust") && pyre!(r"\b(?:giocabile|playable)\b", I).is_search(&intent));
+    let mut result = Map::new();
+    result.insert("skill_id".into(), py::s(DEVELOPER_ID));
+    result.insert("skill_version".into(), py::s(DEVELOPER_VERSION));
+    result.insert("request".into(), py::s(request));
+    result.insert("request_sha256".into(), py::s(&sha256_hex(request.as_bytes())));
+    result.insert("role".into(), py::s(role));
+    result.insert("runtime".into(), runtime.map(py::s).unwrap_or(Value::Null));
+    result.insert("project_slug".into(), Value::Null);
+    result.insert("needs_build".into(), Value::Bool(needs_build));
+    result.insert("needs_launch".into(), Value::Bool(launch().is_search(&intent) || graphical));
+    result.insert("export_desktop".into(), Value::Bool(desktop().is_search(&intent)));
+    let request_value = py::s(request);
+    result.insert("needs_migration".into(), Value::Bool(migration_requested(&request_value)));
+    result.insert("source_readonly".into(), Value::Bool(source_verification_requested(&request_value)));
+    result.insert("limit_s".into(), json!(DEVELOPER_LIMIT_S));
+    result.insert("prerequisites".into(), prerequisites(runtime));
+    let names: Vec<String> = pyre!(r#"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+("[^"\n]*"|“[^”\n]*”|\S+)"#, I)
+        .findall(request)
+        .iter()
+        .map(|n| pycompat::text::rstrip_chars(strip_chars(n.one(), "\"“”"), ".,;:").to_string())
+        .collect();
+    if !names.is_empty() {
+        let first = &names[0];
+        if names.iter().all(|n| n == first) && slug().is_fullmatch(first) {
+            result.insert("project_slug".into(), py::s(first));
+        } else {
+            set_invalid(&mut result);
+        }
+    }
+    if runtimes.len() > 1
+        || runtime.is_none()
+        || unsupported().is_search(&intent)
+        || pyre!(r"(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]").is_search(&intent)
+    {
+        set_invalid(&mut result);
+    }
+    Value::Object(result)
+}
+
+/// The route memo: routes decided by chat_agent for message texts seen by this process, so a
+/// follow-up can recognise its model-routed ancestor. Bounded, newest last.
+#[derive(Debug, Clone, Default)]
+pub struct Routes {
+    map: Map<String, Value>,
+}
+
+pub const ROUTES_MAX: usize = 256;
+// Project routes also survive a restart of the app: chat_agent saves kept_routes() to a private
+// file and gives them back through restore_routes(). Only text hashes and decisions are kept.
+const KEPT_FIELDS: [&str; 6] = ["route", "runtime", "graphical", "desktop", "source", "text_sha256"];
+
+fn kept(route: &Value) -> Value {
+    let mut out = Map::new();
+    for field in KEPT_FIELDS {
+        if let Some(v) = route.as_object().and_then(|o| o.get(field)) {
+            out.insert(field.to_string(), v.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+impl Routes {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// From the Python `_ROUTES` dict (bridge) or a saved file.
+    pub fn from_value(v: &Value) -> Self {
+        Routes { map: v.as_object().cloned().unwrap_or_default() }
+    }
+
+    pub fn to_value(&self) -> Value {
+        Value::Object(self.map.clone())
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.map.get(key)
+    }
+
+    pub fn remember(&mut self, text: &str, route: Value) {
+        let key = sha256_hex(text.as_bytes());
+        self.map.shift_remove(&key);
+        self.map.insert(key, route);
+        while self.map.len() > ROUTES_MAX {
+            let first = self.map.keys().next().cloned().unwrap();
+            self.map.shift_remove(&first);
+        }
+    }
+
+    pub fn kept(&self) -> Value {
+        let mut out = Map::new();
+        for (key, route) in &self.map {
+            if route.is_object()
+                && get(route, "route").as_str() == Some("develop")
+                && !truthy(get(route, "clarifies"))
+                && get(route, "source").as_str() != Some("clarification")
+            {
+                out.insert(key.clone(), kept(route));
+            }
+        }
+        Value::Object(out)
+    }
+
+    pub fn restore(&mut self, saved: &Value) {
+        if let Some(saved) = saved.as_object() {
+            for (key, route) in saved {
+                if pyre!(r"[0-9a-f]{64}").is_fullmatch(key) && route.is_object() && get(route, "route").as_str() == Some("develop")
+                    && !self.map.contains_key(key)
+                {
+                    self.map.insert(key.clone(), kept(route));
+                }
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+}
+
+/// Where a route came from: the body's own host-set route, or the memo.
+#[derive(Debug, Clone)]
+pub struct Route {
+    pub value: Value,
+    pub from_body: bool,
+}
+
+/// The router's decision for this body's current message, or None (use keywords).
+pub fn route_of(body: &Value, text: Option<&str>, routes: &Routes) -> Option<Route> {
+    let owned;
+    let text = match text {
+        Some(t) => t,
+        None => {
+            owned = current(body);
+            &owned
+        }
+    };
+    let key = sha256_hex(text.as_bytes());
+    let route = get(body, "earendel_route");
+    if route.is_object()
+        && get(route, "text_sha256").as_str() == Some(key.as_str())
+        && py::str_in(get(route, "route"), &["develop", "file", "chat", "command"])
+    {
+        return Some(Route { value: route.clone(), from_body: true });
+    }
+    let remembered = routes.get(&key)?;
+    // A clarification carries another turn's original request: valid only in its own body.
+    if truthy(remembered) && (truthy(get(remembered, "clarifies")) || get(remembered, "source").as_str() == Some("clarification")) {
+        return None;
+    }
+    Some(Route { value: remembered.clone(), from_body: false })
+}
+
+/// The original request a host clarification route continues, or None.
+///
+/// Only the host-set route in this very body counts (task_loop strips any client copy), with
+/// source 'clarification', for a user message whose parent is the receipt's assistant message.
+pub fn clarifies(body: &Value, route: &Route) -> Option<String> {
+    if !body.is_object() || !route.from_body || get(&route.value, "source").as_str() != Some("clarification") {
+        return None;
+    }
+    let direct = get(body, "user_message");
+    let parent = if direct.is_object() { get(direct, "parentId") } else { &py::NULL };
+    let text = get(&route.value, "clarifies").as_str()?;
+    if pycompat::text::strip(text).is_empty() || !truthy(parent) || get(&route.value, "parent_id") != parent {
+        return None;
+    }
+    Some(text.to_string())
+}
+
+/// A contract for a model-routed request: keyword rules no longer decide selection.
+///
+/// The model supplies runtime, graphical and Desktop; explicit formats (project
+/// name, SQLite migration, read-only verification) keep their exact parsers.
+pub fn routed_contract(request: &str, route: &Value) -> Value {
+    let mut result = match contract(request) {
+        Value::Object(o) => o,
+        _ => unreachable!(),
+    };
+    let runtime = get(route, "runtime").as_str().filter(|r| ["rust", "python", "node"].contains(r));
+    let runtime = runtime.or_else(|| default_runtime(request, &result["role"], route));
+    if let Some(runtime) = runtime {
+        result.insert("runtime".into(), py::s(runtime));
+        result.insert("prerequisites".into(), prerequisites(Some(runtime)));
+        let named = pyre!(r"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s", I).is_search(request);
+        let has_error = result.get("skill_error").map(truthy).unwrap_or(false);
+        if has_error && !(named && result["project_slug"].is_null()) {
+            result.shift_remove("skill_error");
+            result.shift_remove("help");
+        }
+    }
+    let graphical = truthy(get(route, "graphical")) && result["runtime"].as_str() == Some("rust");
+    // The model's reading decides whether there is a window to watch, not keywords: "me li mostri
+    // a gruppi" made a command-line duplicate finder a window app (0.2.8, 2026-10-23).
+    result.insert("needs_launch".into(), Value::Bool(graphical));
+    let needs_build = truthy(&result["needs_build"]) || graphical;
+    result.insert("needs_build".into(), Value::Bool(needs_build));
+    let export = truthy(&result["export_desktop"]) || truthy(get(route, "desktop"));
+    result.insert("export_desktop".into(), Value::Bool(export));
+    // The project is always made in Earendel's own workspace: a request that places it in one of the
+    // person's folders is refused. A folder the program will read ("lo userei su cartelle come
+    // questa: /Users/…") is not a place for the project (0.2.17 native round): the job gets the
+    // request with the path left out, so neither the actor nor the review reaches for it.
+    if result["runtime"].is_null() || pyre!(concat!(
+        r"\b(?:in|nella|dentro|sotto|into|inside|under)\s+(?:(?:la|una|the|my|mia)\s+)?",
+        r#"(?:(?:cartella|directory|folder)\s+)?["'`]?"#,
+        r"(?:(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/])"), I).is_search(request)
+    {
+        set_invalid(&mut result);
+    } else if host_path().is_search(request) {
+        let replaced = pyre!(concat!(r"(?:(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/])", r"\S*"))
+            .sub("una cartella della persona", request, 0);
+        result.insert("request_sha256".into(), py::s(&sha256_hex(replaced.as_bytes())));
+        result.insert("request".into(), py::s(&replaced));
+    }
+    Value::Object(result)
+}
+
+fn insert(v: &mut Value, key: &str, value: Value) {
+    v.as_object_mut().unwrap().insert(key.to_string(), value);
+}
+
+/// A development message in a chat whose previous requests built a project continues that
+/// project, whatever its wording (founder, 2026-10-24: "non funziona, il totale è sbagliato" used to
+/// start an empty project knowing only that sentence). Another runtime is another program.
+pub fn continued_project(body: &Value, current: &str, route: &Value, routes: &Routes) -> Option<Value> {
+    if pyre!(r"\b(?:nuov[oaie]|altr[oaie]|un\'altr[oa]|da zero|new|another|from scratch)\b", I).is_search(current) {
+        return None; // "crea un nuovo gioco": a new program, even in the same chat
+    }
+    let mut priors: Vec<(String, Value)> = Vec::new();
+    for prior in branch_users(body, current).into_iter().rev() {
+        let prior_route = match route_of(&json!({}), Some(&prior), routes) {
+            Some(r) if get(&r.value, "route").as_str() == Some("develop") => r.value,
+            _ => break,
+        };
+        priors.push((prior, prior_route));
+    }
+    let first = &priors.last()?.1;
+    let runtimes = ["rust", "python", "node"];
+    let first_runtime = get(first, "runtime").as_str().filter(|r| runtimes.contains(r));
+    let runtime = match get(route, "runtime").as_str().filter(|r| runtimes.contains(r)) {
+        Some(r) => Value::String(r.to_string()),
+        None => get(first, "runtime").clone(),
+    };
+    if first_runtime.is_some() && runtime.as_str() != first_runtime {
+        return None;
+    }
+    let mut merged = first.as_object().cloned().unwrap_or_default();
+    merged.insert("runtime".into(), runtime);
+    merged.insert("graphical".into(), Value::Bool(truthy(get(first, "graphical")) || truthy(get(route, "graphical"))));
+    merged.insert("desktop".into(), Value::Bool(truthy(get(first, "desktop")) || truthy(get(route, "desktop"))));
+    let mut texts: Vec<&str> = priors.iter().rev().map(|(t, _)| t.as_str()).collect();
+    texts.push(current);
+    let mut result = routed_contract(&texts.join(FOLLOW_LABEL), &Value::Object(merged));
+    if truthy(get(&result, "skill_error")) {
+        return None;
+    }
+    insert(&mut result, "continues", Value::Bool(true));
+    Some(result)
+}
+
+pub fn routed_request(body: &Value, current: &str, route: &Route, routes: &Routes) -> Option<Value> {
+    let is_develop = get(&route.value, "route").as_str() == Some("develop");
+    let original = if is_develop { clarifies(body, route) } else { None };
+    if let Some(original) = original {
+        // Answers to a project's open questions (M1.8): the host's receipt supplied the original
+        // request; the job continues from it plus the answers, and does not ask again.
+        let mut selected = routed_contract(&format!("{original}{CLARIFIED_LABEL}{current}"), &route.value);
+        insert(&mut selected, "clarified", Value::Bool(true));
+        return Some(selected);
+    }
+    let mut selected = None;
+    if is_develop {
+        if let Some(continued) = continued_project(body, current, &route.value, routes) {
+            return Some(continued);
+        }
+        let contract = routed_contract(current, &route.value);
+        // A bare continuation ("procedi") keeps its ancestor's runtime before any default.
+        let defaulted = default_runtime(current, &contract["role"], &route.value).is_some();
+        if (!contract["runtime"].is_null() || !truthy(get(&contract, "skill_error")))
+            && !(defaulted && follow().is_search(&selection_str(current)))
+        {
+            return Some(contract);
+        }
+        selected = Some(contract);
+    }
+    // A continuation ("procedi", "mettilo sul desktop") inherits its project from
+    // the nearest developer ancestor, as with keyword routing.
+    if follow().is_search(&selection_str(current)) {
+        for prior in branch_users(body, current).into_iter().rev() {
+            let prior_value = py::s(&prior);
+            let mut result = if let Some(prior_route) = route_of(&json!({}), Some(&prior), routes) {
+                if get(&prior_route.value, "route").as_str() != Some("develop") {
+                    break;
+                }
+                let mut merged = prior_route.value.as_object().cloned().unwrap_or_default();
+                merged.insert(
+                    "desktop".into(),
+                    Value::Bool(truthy(get(&prior_route.value, "desktop")) || truthy(get(&route.value, "desktop"))),
+                );
+                routed_contract(&format!("{prior}{FOLLOW_LABEL}{current}"), &Value::Object(merged))
+            } else if excluded(&selection_str(&prior)) {
+                break;
+            } else if explicit(&prior_value) {
+                contract(&format!("{prior}{FOLLOW_LABEL}{current}"))
+            } else if follow().is_search(&selection_str(&prior)) {
+                continue;
+            } else {
+                break;
+            };
+            let current_value = py::s(current);
+            insert(&mut result, "needs_migration", Value::Bool(migration_requested(&current_value)));
+            insert(&mut result, "source_readonly", Value::Bool(source_verification_requested(&current_value)));
+            return Some(result);
+        }
+    }
+    selected
+}
+
+/// Select one current developer request; never consult assistant authority.
+///
+/// When chat_agent has decided this message, its route selects; the
+/// keyword rules below are the fallback for messages no model has read.
+pub fn developer_request(body: &Value, use_routes: bool, routes: &Routes) -> Option<Value> {
+    if !body.is_object() {
+        return None;
+    }
+    let current = current(body);
+    let intent = selection_str(&current);
+    // Preserve the independently validated EAR-102 prototype entry, including
+    // its malformed-input error path. Free-form frontend projects select here.
+    if pyre!(r"(?:crea un prototipo frontend|create a frontend prototype)\b", I).is_match(&intent) {
+        return None;
+    }
+    let route = if use_routes { route_of(body, Some(&current), routes) } else { None };
+    if let Some(route) = route {
+        return if !intent.is_empty() { routed_request(body, &current, &route, routes) } else { None };
+    }
+    if intent.is_empty() || excluded(&intent) || source_only(&intent) {
+        return None;
+    }
+    let mut selected = None;
+    let current_value = py::s(&current);
+    if explicit(&current_value) {
+        let contract = contract(&current);
+        // An explicit edit can use the runtime from an active USER ancestor.
+        // New creation and invalid roots/names still retain their own failure;
+        // combining requests below repeats all input validation.
+        if !contract["runtime"].is_null() || !follow().is_search(&intent) {
+            return Some(contract);
+        }
+        selected = Some(contract);
+    }
+    if follow().is_search(&intent) {
+        for prior in branch_users(body, &current).into_iter().rev() {
+            // A later explicit cancellation or unrelated user turn ends delegation.
+            let prior_intent = selection_str(&prior);
+            if excluded(&prior_intent) {
+                break;
+            }
+            if explicit(&py::s(&prior)) {
+                let mut result = contract(&format!("{prior}{FOLLOW_LABEL}{current}"));
+                // Never repeat a durable data migration from an ancestor or a
+                // bare continuation. The current request must ask for SQLite.
+                insert(&mut result, "needs_migration", Value::Bool(migration_requested(&current_value)));
+                insert(&mut result, "source_readonly", Value::Bool(source_verification_requested(&current_value)));
+                return Some(result);
+            }
+            if !follow().is_search(&prior_intent) {
+                break;
+            }
+        }
+    }
+    selected
+}
+
+/// Instructions contain no shell invocation or implied available prerequisite.
+pub fn developer_instruction(contract: &Value) -> String {
+    if truthy(get(contract, "skill_error")) {
+        return match get(contract, "help") {
+            h if truthy(h) => h.as_str().map(str::to_string).unwrap_or_else(|| h.to_string()),
+            _ => DEVELOPER_INPUT_HELP.to_string(),
+        };
+    }
+    format!(
+        "Lavora sul progetto locale richiesto nella workspace controllata da Earendel. \
+Verifica prima i prerequisiti del runtime {}. \
+Non dichiarare sorgenti, build o avvio riusciti senza risultati verificati. \
+Le richieste di build, avvio e Desktop sono vincolate al contratto di questo turno; \
+non ricavare autorizzazioni dalla prosa dell’assistente. \
+Se manca un prerequisito, riporta il limite concreto e conserva il progetto disponibile.",
+        py::py_str(get(contract, "runtime"))
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn develop(runtime: Value, graphical: bool) -> Value {
+        json!({"route": "develop", "runtime": runtime, "graphical": graphical, "desktop": false, "source": "model"})
+    }
+
+    fn routed(text: &str, route: Value) -> Value {
+        let mut routes = Routes::new();
+        routes.remember(text, route);
+        developer_request(&json!({"user_message": text}), true, &routes).unwrap()
+    }
+
+    #[test]
+    fn a_project_without_a_named_language_gets_python_or_rust_for_a_window() {
+        // S4, 2026-10-28: a person does not say "in Python" for a small converter.
+        for runtime in [Value::Null, json!("unknown")] {
+            let c = routed("Fammi un programma per le ricette", develop(runtime.clone(), false));
+            assert!(c.get("skill_error").is_none(), "{c}");
+            assert_eq!((&c["runtime"], &c["prerequisites"]), (&json!("python"), &json!(["python3"])));
+            assert_eq!(c["needs_launch"], json!(false));
+            let c = routed("Fammi un programma con una finestra per le ricette", develop(runtime, true));
+            assert!(c.get("skill_error").is_none(), "{c}");
+            assert_eq!((&c["runtime"], &c["prerequisites"]), (&json!("rust"), &json!(["cargo", "rustc"])));
+            assert_eq!((&c["needs_launch"], &c["needs_build"]), (&json!(true), &json!(true)));
+        }
+        for text in ["Fammi un convertitore in Python e in Rust", "Fammi un convertitore in Go",
+                     "Fammi un convertitore nella cartella /Users/giuseppe/Documenti"] {
+            let c = routed(text, develop(Value::Null, false));
+            assert_eq!(c["skill_error"], json!("input_invalid"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_continuation_without_a_language_keeps_its_keyword_ancestor_runtime() {
+        let first = "Crea un progetto chiamato orto in Rust";
+        let mut routes = Routes::new();
+        routes.remember("procedi", develop(Value::Null, false));
+        let body = json!({"messages": [{"role": "user", "content": first},
+                                       {"role": "assistant", "content": "Progetto pronto."},
+                                       {"role": "user", "content": "procedi"}]});
+        let c = developer_request(&body, true, &routes).unwrap();
+        assert_eq!((&c["runtime"], &c["project_slug"]), (&json!("rust"), &json!("orto")));
+        assert!(c["request"].as_str().unwrap().contains(first));
+    }
+}

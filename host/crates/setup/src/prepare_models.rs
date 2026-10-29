@@ -1,0 +1,601 @@
+//! Port of `scripts/prepare_models.py`: download the first-launch models and report honest,
+//! machine-readable progress.
+//!
+//! Ollama owns partial blobs and resumes them on the next pull. Only startup warms
+//! models; optional Heavy installation never competes with a chat for inference.
+//!
+//! Every module function a Python test replaces (`pull`, `installed`, `report`,
+//! `resident.warm`, `resident.touch`, `resident.loaded_names`, `resident.dual_residency`, `shutil.disk_usage`) is a
+//! method of [`Prepare`] with the native behaviour as its default, so a Rust test replaces it the
+//! same way (`tests` below mirror `tests/test_model_preparation.py` by name).
+
+use crate::http::{self, PyResult, Request};
+use crate::py;
+use crate::pyjson;
+use earendel_data::pyjson::{py_eq, Val};
+use earendel_host::heavy_model::{self, Heavy, Ownership};
+use earendel_host::resident_model::io::{HttpRequest, Overrides, PyExc};
+use earendel_host::resident_model::{self as resident, Config, Resident, System};
+use std::path::PathBuf;
+
+pub const LIGHT: &str = resident::CHAT_MODELS[0];
+pub const MEDIUM: &str = resident::CHAT_MODELS[1];
+pub const HEAVY: &str = resident::CHAT_MODELS[2];
+pub const REQUIRED: [&str; 4] = [LIGHT, MEDIUM, "qwen3-embedding:4b", "qwen3-vl:8b"];
+
+/// `LABELS`
+pub fn label(model: &str) -> Option<&'static str> {
+    Some(match model {
+        LIGHT => "Arc Light",
+        MEDIUM => "Arc Medium",
+        HEAVY => "Arc Heavy",
+        "qwen3-embedding:4b" => "Documenti",
+        "qwen3-vl:8b" => "Immagini",
+        _ => return None,
+    })
+}
+
+/// Rounded-up sizes of the current weights, plus a separate working-space reserve.
+pub fn size(model: &str) -> Option<f64> {
+    Some(match model {
+        LIGHT => 6.7,
+        MEDIUM => 17.8,
+        "qwen3-embedding:4b" => 2.6,
+        "qwen3-vl:8b" => 6.2,
+        HEAVY => 22.7,
+        _ => return None,
+    })
+}
+
+/// Light/Medium default tags are MLX nvfp4 weights. On M1/M2 GPUs Ollama 0.40.x's
+/// MLX runner panics or stalls mid-generation, so Earendel installs the GGUF
+/// (llama.cpp Metal) weights of the same models under the pinned names.
+/// Heavy too (M1.7, 2026-10-18): its MLX build panicked under long job sequences on Ollama
+/// 0.40.6; the GGUF build ran the measured hours of Heavy jobs without an engine error
+/// (docs/research/m1-7-heavy-engine/README.md).
+pub fn source(model: &str) -> Option<&'static str> {
+    Some(match model {
+        LIGHT => "qwen3.5:9b-q4_K_M",
+        MEDIUM => "qwen3.8:27b-q4_K_M",
+        HEAVY => "qwen3.6:35b-a3b-coding-mtp-q4_K_M",
+        _ => return None,
+    })
+}
+
+/// `installed()`: model name → weight format (`details.format`, `None` when absent).
+pub type Models = Vec<(Val, Val)>;
+
+fn models_get<'a>(models: &'a Models, model: &str) -> Option<&'a Val> {
+    models.iter().rev().find(|(k, _)| py_eq(k, &Val::Str(model.into()))).map(|(_, v)| v)
+}
+
+/// `current(model, models)`
+pub fn current(model: &str, models: &Models) -> bool {
+    match models_get(models, model) {
+        None => false,
+        Some(format) => source(model).is_none() || py_eq(format, &Val::Str("gguf".into())),
+    }
+}
+
+fn runtime(message: impl Into<String>) -> PyExc {
+    PyExc::new("RuntimeError", message)
+}
+
+/// The host modules' I/O through this crate's HTTP client (HTTPS for the registry manifest).
+#[derive(Default)]
+pub struct SetupSystem;
+impl System for SetupSystem {
+    fn urlopen(&self, request: &HttpRequest) -> PyResult<Vec<u8>> {
+        http::urlopen_bytes(request)
+    }
+}
+
+/// `ollama_reason(error)`: Ollama's own error text (HTTP errors carry it as JSON), or the
+/// exception itself.
+pub fn ollama_reason(error: &PyExc) -> String {
+    if let Some((_, _, msg, body)) = &error.http {
+        if let Ok(v @ Val::Dict(_)) = pyjson::loads_bytes(body) {
+            return match v.get("error") {
+                Some(e) if e.truthy() => py::str_of(e),
+                _ => error.message.clone(),
+            };
+        }
+        // `str(error.reason or error)`: HTTPError.reason is its msg.
+        return if msg.is_empty() { error.message.clone() } else { msg.clone() };
+    }
+    match &error.reason {
+        Some(reason) if !reason.message.is_empty() => reason.message.clone(),
+        _ => error.message.clone(),
+    }
+}
+
+/// `value / 1e9` for the metadata sizes.
+fn number(v: &Val) -> PyResult<f64> {
+    py::as_f64(v).ok_or_else(|| PyExc::new("TypeError", format!("unsupported operand type(s) for /: '{}' and 'float'", earendel_host::resident_model::io::val_type(v))))
+}
+
+/// The operands of `100 * completed / total` (then `completed / 1e9`, `total / 1e9`), with the
+/// `TypeError` Python raises first for values that are not numbers.
+fn progress_numbers(completed: &Val, total: &Val) -> PyResult<(f64, f64)> {
+    use earendel_host::resident_model::io::val_type;
+    let product = match completed {
+        Val::Null | Val::Dict(_) => {
+            return Err(PyExc::new("TypeError", format!("unsupported operand type(s) for *: 'int' and '{}'", val_type(completed))))
+        }
+        Val::Str(_) | Val::List(_) => val_type(completed),
+        Val::Float(_) => "float",
+        _ => "int",
+    };
+    match (py::as_f64(completed), py::as_f64(total)) {
+        (Some(c), Some(t)) => Ok((c, t)),
+        _ => Err(PyExc::new("TypeError", format!("unsupported operand type(s) for /: '{product}' and '{}'", val_type(total)))),
+    }
+}
+
+/// `min(100, max(0, x))` keeping Python's types: the int bound when it wins or ties.
+fn clamp_percent(x: f64) -> Val {
+    let y = if x > 0.0 { Val::Float(x) } else { Val::int(0) };
+    match y {
+        Val::Float(f) if f < 100.0 => Val::Float(f),
+        Val::Float(_) => Val::int(100),
+        other => other,
+    }
+}
+
+/// The functions of `prepare_models` (and the resident/heavy functions it calls) a test may
+/// replace; defaults are the native behaviour.
+pub trait Prepare {
+    fn config(&self) -> &Config;
+
+    fn resident(&self) -> Resident<'_>;
+
+    /// `heavy_model` with its module globals.
+    fn heavy(&self) -> Heavy<'_> {
+        Heavy {
+            resident: self.resident(),
+            model: heavy_model::MODEL.to_string(),
+            // `EARENDEL_HEAVY_MANIFEST_URL` points an offline check at a local manifest.
+            manifest_url: std::env::var("EARENDEL_HEAVY_MANIFEST_URL").unwrap_or_else(|_| heavy_model::MANIFEST_URL.to_string()),
+            reserve_bytes: heavy_model::RESERVE_BYTES,
+        }
+    }
+
+    /// `report(phase, message, detail="", percent=None)`
+    fn report(&self, phase: &str, message: &str, detail: &str, percent: Val) {
+        let body = py::dict(vec![("phase", py::s(phase)), ("message", py::s(message)), ("detail", py::s(detail)), ("percent", percent)]);
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "EARENDEL_MODEL {}", py::dumps(&body, false, None));
+        let _ = out.flush();
+    }
+
+    /// Installed model names mapped to their weight format (gguf, safetensors).
+    fn installed(&self) -> PyResult<Models> {
+        let mut response = http::urlopen(&Request::get(format!("{}/api/tags", self.config().ollama_url), 10.0))?;
+        let data = pyjson::loads_bytes(&response.read_all()?)?;
+        let models = match &data {
+            Val::Dict(_) => data.get("models").cloned().unwrap_or(Val::List(vec![])),
+            other => return Err(PyExc::new("AttributeError", format!("'{}' object has no attribute 'get'", earendel_host::resident_model::io::val_type(other)))),
+        };
+        let items: Vec<Val> = match &models {
+            Val::List(items) => items.clone(),
+            Val::Dict(pairs) => pairs.iter().map(|(k, _)| Val::Str(k.clone())).collect(),
+            Val::Str(text) => text.chars().map(|c| Val::Str(c.to_string())).collect(),
+            other => return Err(PyExc::new("TypeError", format!("'{}' object is not iterable", earendel_host::resident_model::io::val_type(other)))),
+        };
+        let mut out: Models = Vec::new();
+        for item in items {
+            let Val::Dict(_) = item else {
+                return Err(PyExc::new("AttributeError", format!("'{}' object has no attribute 'get'", earendel_host::resident_model::io::val_type(&item))));
+            };
+            let name = item.get("name").cloned().unwrap_or(Val::Null);
+            let details = item.get("details").filter(|d| d.truthy()).cloned().unwrap_or(Val::Dict(vec![]));
+            let format = match &details {
+                Val::Dict(_) => details.get("format").cloned().unwrap_or(Val::Null),
+                other => return Err(PyExc::new("AttributeError", format!("'{}' object has no attribute 'get'", earendel_host::resident_model::io::val_type(other)))),
+            };
+            if matches!(name, Val::List(_) | Val::Dict(_)) {
+                return Err(PyExc::new("TypeError", format!("unhashable type: '{}'", earendel_host::resident_model::io::val_type(&name))));
+            }
+            match out.iter_mut().find(|(k, _)| py_eq(k, &name)) {
+                Some(slot) => slot.1 = format,
+                None => out.push((name, format)),
+            }
+        }
+        Ok(out)
+    }
+
+    /// `shutil.disk_usage(location).free`
+    fn disk_free(&self, location: &std::path::Path) -> PyResult<i128> {
+        earendel_host::resident_model::io::disk_free(location).map(i128::from)
+    }
+
+    fn monotonic(&self) -> f64 {
+        earendel_host::resident_model::io::monotonic()
+    }
+
+    /// `Path.home()`
+    fn home(&self) -> PathBuf {
+        earendel_host::resident_model::io::home()
+    }
+
+    fn ollama(&self, path: &str, body: &Val, method: &str) -> PyResult<()> {
+        let req = Request {
+            url: format!("{}{path}", self.config().ollama_url),
+            method: Some(method.into()),
+            data: Some(py::dumps(body, true, None).into_bytes()),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            timeout: Some(120.0),
+        };
+        let mut response = http::urlopen(&req)?;
+        response.read_all()?;
+        Ok(())
+    }
+
+    fn warm(&self, model: &str) -> PyResult<()> {
+        self.resident().warm(model)
+    }
+
+    /// `resident.touch(model)`: one short known answer, or the reason there is none.
+    fn touch(&self, model: &str) -> PyResult<String> {
+        self.resident().touch(model)
+    }
+
+    fn loaded_names(&self) -> PyResult<Vec<Val>> {
+        Ok(self.resident().loaded_names()?.iter().map(earendel_host::resident_model::io::value_to_val).collect())
+    }
+
+    fn dual_residency(&self) -> PyResult<bool> {
+        self.resident().dual_residency()
+    }
+
+    /// `heavy_model.ownership()`: the guard holds the lock until dropped.
+    fn ownership(&self) -> PyResult<Box<dyn std::any::Any>> {
+        let held: Ownership = self.heavy().ownership()?;
+        Ok(Box::new(held))
+    }
+
+    fn write_state(&self, phase: &str, detail: &str, percent: Val) -> PyResult<()> {
+        let percent = earendel_host::resident_model::io::val_to_value(&percent);
+        self.heavy().write_state(&phase.into(), &"".into(), &detail.into(), &percent)
+    }
+
+    fn download_metadata(&self) -> PyResult<Val> {
+        Ok(earendel_host::resident_model::io::value_to_val(&self.heavy().download_metadata()?))
+    }
+
+    fn disk_location(&self) -> PyResult<PathBuf> {
+        self.heavy().disk_location()
+    }
+
+    fn pull(&self, model: &str) -> PyResult<()> {
+        default_pull(self, model)
+    }
+
+    /// `_pull(model)`
+    fn pull_inner(&self, model: &str) -> PyResult<()> {
+        let label = label(model).ok_or_else(|| PyExc::new("KeyError", py::repr_str(model)))?;
+        let models = self.installed()?;
+        if current(model, &models) {
+            if model == HEAVY {
+                self.write_state("installed", "", Val::Null)?;
+            }
+            self.report("downloaded", &format!("Download già completato: {label}."), "", Val::Null);
+            return Ok(());
+        }
+        // Re-evaluate each model, including after a failed or interrupted installation.
+        let mut needed: f64 = ((size(model).unwrap_or(0.0) + 5.0) * 1_000_000_000.0).trunc();
+        let mut needed_int: Val = Val::Int((needed as i128).into());
+        let mut location = self.home();
+        if model == HEAVY {
+            let metadata = self.download_metadata()?;
+            let required = metadata.get("required_free_bytes").cloned().ok_or_else(|| PyExc::new("KeyError", "'required_free_bytes'"))?;
+            let download = metadata.get("download_bytes").cloned().ok_or_else(|| PyExc::new("KeyError", "'download_bytes'"))?;
+            needed = number(&required)?;
+            needed_int = required;
+            location = self.disk_location()?;
+            self.report(
+                "checking",
+                "Dimensione verificata dal catalogo Ollama.",
+                &format!(
+                    "Download: {} GB; margine Earendel: 5 GB. Spazio libero richiesto: {} GB. I file già presenti vengono riutilizzati.",
+                    py::fixed(number(&download)? / 1e9, 2),
+                    py::fixed(needed / 1e9, 2)
+                ),
+                Val::Null,
+            );
+        }
+        let free = self.disk_free(&location)?;
+        let short = match &needed_int {
+            Val::Int(n) => num_bigint::BigInt::from(free) < *n,
+            _ => (free as f64) < needed,
+        };
+        if short {
+            return Err(runtime(format!(
+                "Spazio insufficiente per {label}. Servono circa {} GB liberi; libera spazio e premi Riprova. I dati già scaricati vengono riutilizzati.",
+                py::fixed(needed / 1e9, 0)
+            )));
+        }
+        if model == HEAVY {
+            self.write_state("downloading", "", Val::Null)?;
+        }
+        let source = source(model).unwrap_or(model);
+        if models_get(&models, model).is_some() {
+            // Earendel-pinned name with incompatible MLX weights: replace, never keep both.
+            self.report(
+                "downloading",
+                &format!("Sostituisco {label} con la versione compatibile…"),
+                "I pesi MLX precedenti non sono affidabili su questo Mac.",
+                Val::Null,
+            );
+            self.ollama("/api/delete", &py::dict(vec![("model", py::s(model))]), "DELETE")?;
+        }
+        self.report(
+            "downloading",
+            &format!("Scarico {label}…"),
+            "La prima preparazione richiede Internet. Il tempo dipende dalla connessione.",
+            Val::Null,
+        );
+        let req = Request {
+            url: format!("{}/api/pull", self.config().ollama_url),
+            method: None,
+            data: Some(py::dumps(&py::dict(vec![("model", py::s(source)), ("stream", Val::Bool(true))]), true, None).into_bytes()),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            timeout: Some(120.0),
+        };
+        let mut success = false;
+        let mut last = 0.0f64;
+        let mut response = http::urlopen(&req)?;
+        loop {
+            let line = response.readline()?;
+            if line.is_empty() {
+                break;
+            }
+            let event = pyjson::loads_bytes(&line)?;
+            let Val::Dict(_) = event else {
+                return Err(PyExc::new("AttributeError", format!("'{}' object has no attribute 'get'", earendel_host::resident_model::io::val_type(&event))));
+            };
+            if let Some(error) = event.get("error").filter(|e| e.truthy()) {
+                return Err(runtime(format!("Download di {label} non riuscito: {}", py::str_of(error))));
+            }
+            if event.get("status").is_some_and(|s| py_eq(s, &Val::Str("success".into()))) {
+                success = true;
+            }
+            let total = event.get("total").cloned().unwrap_or(Val::int(0));
+            let completed = event.get("completed").cloned().unwrap_or(Val::int(0));
+            let now = self.monotonic();
+            if now - last >= 0.5 || success {
+                let (percent, detail) = if total.truthy() {
+                    let (c, t) = progress_numbers(&completed, &total)?;
+                    (clamp_percent(100.0 * c / t), format!("Parte corrente: {} / {} GB", py::fixed(c / 1e9, 2), py::fixed(t / 1e9, 2)))
+                } else {
+                    (Val::Null, "Verifica e installazione dei file scaricati…".to_string())
+                };
+                if model == HEAVY {
+                    self.write_state("downloading", &detail, percent.clone())?;
+                }
+                self.report("downloading", &format!("Scarico {label}…"), &detail, percent);
+                last = now;
+            }
+        }
+        drop(response);
+        if success && source != model {
+            // Same blobs under the pinned name; the source tag is only an alias.
+            self.ollama("/api/copy", &py::dict(vec![("source", py::s(source)), ("destination", py::s(model))]), "POST")?;
+            self.ollama("/api/delete", &py::dict(vec![("model", py::s(source))]), "DELETE")?;
+        }
+        if !success || !current(model, &self.installed()?) {
+            return Err(runtime(format!("Download di {label} incompleto. Premi Riprova per riprenderlo.")));
+        }
+        if model == HEAVY {
+            self.write_state("installed", "", Val::Null)?;
+        }
+        self.report("downloaded", &format!("Download completato: {label}."), "", Val::Null);
+        Ok(())
+    }
+
+    fn prepare(&self) -> PyResult<()> {
+        for model in REQUIRED {
+            self.pull(model)?;
+        }
+        self.replace_installed_heavy()?;
+        let dual = self.dual_residency()?;
+        let mut medium_error = false;
+        // Light is last: if Ollama only has one usable slot, the default chat wins.
+        let order: &[&str] = if dual { &[MEDIUM, LIGHT] } else { &[LIGHT] };
+        for model in order {
+            self.report(
+                "loading",
+                &format!("Carico {} in memoria…", label(model).unwrap_or(model)),
+                "I download sono terminati. Lo carico e controllo che risponda a una domanda breve.",
+                Val::Null,
+            );
+            if let Err(error) = self.warm(model) {
+                if !error.is("Exception") {
+                    return Err(error);
+                }
+                if *model == LIGHT {
+                    return Err(runtime(format!("Arc Light non si è caricato: {}. Controlla Ollama e premi Riprova.", ollama_reason(&error))));
+                }
+                medium_error = true;
+                continue;
+            }
+            // Loaded is not ready: one short known answer proves it generates (Hermes's rule).
+            if let Err(error) = self.touch(model) {
+                if !error.is("Exception") {
+                    return Err(error);
+                }
+                if *model == LIGHT {
+                    return Err(runtime(format!(
+                        "Arc Light si è caricato ma non risponde: {}. Controlla Ollama e premi Riprova.",
+                        ollama_reason(&error)
+                    )));
+                }
+                medium_error = true;
+            }
+        }
+        // A preload answered by Ollama means the weights load on this Mac. Another Ollama client
+        // (a bench, another app) may evict them a moment later; Ollama reloads Light on the first
+        // reply, so that is ready, said as it is, not a failed startup (2026-10-24 21:35).
+        let loaded = match self.loaded_names() {
+            Ok(names) => names,
+            Err(error) if error.is("Exception") => {
+                return Err(runtime(format!(
+                    "Ollama non risponde dopo aver caricato Arc Light: {}. Controlla Ollama e premi Riprova.",
+                    ollama_reason(&error)
+                )))
+            }
+            Err(error) => return Err(error),
+        };
+        let mut unique: Vec<Val> = Vec::new();
+        for name in loaded {
+            if matches!(name, Val::List(_) | Val::Dict(_)) {
+                return Err(PyExc::new("TypeError", format!("unhashable type: '{}'", earendel_host::resident_model::io::val_type(&name))));
+            }
+            if !unique.iter().any(|u| py_eq(u, &name)) {
+                unique.push(name);
+            }
+        }
+        let has = |m: &str| unique.iter().any(|u| py_eq(u, &Val::Str(m.into())));
+        if !has(LIGHT) {
+            let mut names: Vec<String> = Vec::new();
+            for name in &unique {
+                match name {
+                    Val::Str(t) => names.push(t.clone()),
+                    other => {
+                        return Err(PyExc::new(
+                            "TypeError",
+                            format!("'<' not supported between instances of '{}' and 'str'", earendel_host::resident_model::io::val_type(other)),
+                        ))
+                    }
+                }
+            }
+            names.sort();
+            let others: Vec<String> = names.iter().map(|n| label(n).map(str::to_string).unwrap_or_else(|| n.clone())).collect();
+            let holder = if others.is_empty() {
+                "poi Ollama lo ha tolto dalla memoria".to_string()
+            } else {
+                format!("ora Ollama tiene in memoria {} per un'altra richiesta", others.join(", "))
+            };
+            self.report(
+                "ready",
+                "Arc Light pronto. Arc Medium scaricato.",
+                &format!("Light si è caricato correttamente, {holder}. Verrà ricaricato alla prima risposta: qualche secondo in più."),
+                Val::int(100),
+            );
+        } else if dual && !medium_error && has(MEDIUM) {
+            self.report("ready", "Arc Light e Arc Medium pronti.", "Entrambi sono scaricati e caricati in memoria.", Val::int(100));
+        } else {
+            self.report(
+                "ready",
+                "Arc Light pronto. Arc Medium scaricato.",
+                if medium_error {
+                    "Medium non è pronto in questo avvio. Verrà caricato quando lo scegli."
+                } else {
+                    "La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli."
+                },
+                Val::int(100),
+            );
+        }
+        Ok(())
+    }
+
+    /// Heavy is optional, but an installed build with the wrong weights is replaced at startup,
+    /// as Light and Medium are. A failure never blocks startup: Light and Medium stay usable and
+    /// "Scarica Arc Heavy" retries.
+    fn replace_installed_heavy(&self) -> PyResult<()> {
+        let outcome = (|| -> PyResult<()> {
+            let models = self.installed()?;
+            if models_get(&models, HEAVY).is_none() || current(HEAVY, &models) {
+                return Ok(());
+            }
+            self.pull(HEAVY)
+        })();
+        match outcome {
+            Ok(()) => Ok(()),
+            Err(error) if error.is("Exception") => {
+                self.report(
+                    "checking",
+                    "Arc Heavy non aggiornato in questo avvio.",
+                    &format!("{} Light e Medium restano utilizzabili; riprova da Scarica Arc Heavy.", error.message),
+                    Val::Null,
+                );
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn main(&self, args: &[String]) -> i32 {
+        let outcome = (|| -> PyResult<()> {
+            if args == ["heavy"] {
+                self.pull(HEAVY)?;
+                self.report("installed", "Arc Heavy scaricato.", "Aggiorno il menu dei modelli. Non lo carico in memoria.", Val::Null);
+            } else if args == ["startup"] {
+                self.prepare()?;
+            } else {
+                return Err(runtime("Uso: prepare_models.py startup|heavy"));
+            }
+            Ok(())
+        })();
+        match outcome {
+            Ok(()) => 0,
+            Err(error) if error.is("Exception") => {
+                self.report("error", "Preparazione dei modelli interrotta.", &error.message, Val::Null);
+                1
+            }
+            Err(error) => py::exit_with(&error),
+        }
+    }
+}
+
+/// `pull(model)`: Heavy under the cross-process ownership lock, its state file kept current.
+pub fn default_pull<P: Prepare + ?Sized>(p: &P, model: &str) -> PyResult<()> {
+    if model == HEAVY {
+        let _held = p.ownership()?;
+        p.write_state("checking", "", Val::Null)?;
+        return match p.pull_inner(model) {
+            Ok(()) => Ok(()),
+            Err(error) if error.is("Exception") => {
+                p.write_state("error", &error.message, Val::Null)?;
+                Err(error)
+            }
+            Err(error) => Err(error),
+        };
+    }
+    p.pull_inner(model)
+}
+
+/// The native module.
+pub struct Native {
+    pub config: Config,
+    pub sys: SetupSystem,
+    pub over: Overrides,
+}
+
+impl Native {
+    pub fn from_env() -> PyResult<Native> {
+        Ok(Native { config: Config::from_env()?, sys: SetupSystem, over: Overrides::none() })
+    }
+}
+
+impl Prepare for Native {
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn resident(&self) -> Resident<'_> {
+        Resident { cfg: self.config.clone(), sys: &self.sys, over: &self.over }
+    }
+}
+
+/// `python3 prepare_models.py startup|heavy`.
+pub fn cli(args: &[String]) -> i32 {
+    match Native::from_env() {
+        Ok(native) => native.main(args),
+        Err(error) => py::exit_with(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests;

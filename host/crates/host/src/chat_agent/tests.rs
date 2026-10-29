@@ -1,0 +1,217 @@
+//! Rust tests for chat_agent: the prompt, tools and request bytes pinned to the Python module's
+//! (hashes taken from CPython 3.12.14 `json.dumps`), and the behaviour of test_chat_agent with a
+//! scripted [`ModelStream`] and a local fake Ollama.
+
+use super::*;
+use std::io::{Read, Write};
+
+fn sha(text: &str) -> String {
+    text::sha256_hex(text.as_bytes())
+}
+
+struct Script {
+    replies: Vec<Vec<Value>>,
+    sent: Vec<Value>,
+    chunks: std::vec::IntoIter<Value>,
+    read: usize,
+}
+
+impl Script {
+    fn new(replies: Vec<Vec<Value>>) -> Script {
+        Script { replies, sent: Vec::new(), chunks: Vec::new().into_iter(), read: 0 }
+    }
+}
+
+impl ModelStream for Script {
+    fn start(&mut self, payload: &Value, _timeout: f64) -> Result<(), StreamError> {
+        self.sent.push(payload.clone());
+        let reply = if self.replies.is_empty() { Vec::new() } else { self.replies.remove(0) };
+        self.chunks = reply.into_iter();
+        Ok(())
+    }
+    fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+        let next = self.chunks.next();
+        self.read += next.is_some() as usize;
+        Ok(next)
+    }
+}
+
+fn call(name: &str, arguments: Value) -> Vec<Value> {
+    vec![
+        json!({"message": {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": arguments}}]}}),
+        json!({"message": {"content": ""}, "done": true}),
+    ]
+}
+
+fn text_reply(reply: &str) -> Vec<Value> {
+    let chars: Vec<char> = reply.chars().collect();
+    let mut out: Vec<Value> = chars.chunks(8).map(|c| json!({"message": {"content": c.iter().collect::<String>()}})).collect();
+    out.push(json!({"message": {"content": ""}, "done": true}));
+    out
+}
+
+#[test]
+fn chat_agent_prompt_and_tools_are_pinned() {
+    assert_eq!(sha(SYSTEM), "ce4604f6276ea9e6ed04670cd7d68e24e084226b6506d709aa34a93c526885de");
+    assert_eq!(text::len(SYSTEM), 1112);
+    assert_eq!(sha(PROJECT_SYSTEM), "98849d9fb872129ccee38570611af9f0f0cf65264f9a07045e48af844a5a8c54");
+    let dumps = |v: &Value| sha(&pycompat::json::dumps(v));
+    assert_eq!(dumps(&start_project_tool()), "65760162c7342f2569d28c122cfafffa02596a17dfd3fa3c9179240b364f1327");
+    assert_eq!(dumps(&create_file_tool()), "3d2c681337dc7399e8e8a4b6af300f4ad5f986f10ac17dccd4d136a14b541dc8");
+    assert_eq!(dumps(&run_command_tool()), "a0d1d2c21ee9976e7b3e1accb81814a2f1825069a6363acdb5c7b513cd4eca22");
+    assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
+    assert_eq!(OUTPUT_TOKENS, 600);
+    let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
+    assert_eq!(dumps(&body), "a29ea8e3628330cd17ba9c3598aa8025ca1821fa1b05ef0d9c84a23c56d05fec");
+    assert_eq!(body["options"]["num_predict"], json!(600));
+}
+
+#[test]
+fn chat_agent_project_mode_offers_only_start_project() {
+    let body = payload(&json!([]), &json!("qwen3.8:27b"), true, &json!(false)).unwrap();
+    assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+    assert!(body["messages"][0]["content"].as_str().unwrap().ends_with(&format!("\n{PROJECT_SYSTEM}")));
+}
+
+#[test]
+fn chat_agent_text_is_an_answer_and_reading_stops_early() {
+    let reply = "È una buona idea. ".repeat(40);
+    let mut stream = Script::new(vec![text_reply(&reply)]);
+    let action = first_action(&json!([]), &json!("qwen3.8:27b"), false, 90.0, &mut stream).unwrap();
+    assert_eq!(action["route"], "chat");
+    assert!(stream.read < text::len(&reply) / 8);
+}
+
+#[test]
+fn chat_agent_reasoning_that_fills_the_cap_is_retried_once_without_it() {
+    let cut = vec![json!({"message": {"thinking": "x"}}), json!({"message": {"content": ""}, "done": true, "done_reason": "length"})];
+    let mut stream = Script::new(vec![cut.clone(), call("start_project", json!({"task": "t", "runtime": "node"}))]);
+    let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
+    assert_eq!((action["route"].clone(), action["runtime"].clone()), (json!("develop"), json!("node")));
+    assert_eq!(stream.sent.iter().map(|p| p["think"].clone()).collect::<Vec<_>>(), vec![json!(true), json!(false)]);
+    let mut stream = Script::new(vec![cut]);
+    let error = first_action(&json!([]), &json!("qwen3.8:27b"), false, 90.0, &mut stream).unwrap_err();
+    assert_eq!(error, AgentError::Unavailable("truncated".into()));
+    assert_eq!(stream.sent.len(), 1);
+}
+
+#[test]
+fn chat_agent_tool_arguments_become_actions() {
+    let action = |name: &str, args: Value| action_from_call(&call(name, args)[0]["message"]["tool_calls"][0]).unwrap();
+    assert_eq!(action("create_file", json!({"format": ".PDF"})).unwrap()["file_format"], "pdf");
+    assert_eq!(action("create_file", json!({"format": "exe"})).unwrap()["file_format"], "");
+    assert_eq!(action("run_command", json!({"command": "  "})), None);
+    assert_eq!(action("reply", json!({"kind": "question"})).unwrap()["reply"], "question");
+    assert_eq!(action("unknown_tool", json!({})), None);
+    let string_args = json!({"function": {"name": "start_project", "arguments": "{\"runtime\": \"rust\", \"graphical\": 1}"}});
+    let started = action_from_call(&string_args).unwrap().unwrap();
+    assert_eq!((started["runtime"].clone(), started["graphical"].clone()), (json!("rust"), json!(false)));
+    assert_eq!(action_from_call(&json!("x")).unwrap_err().kind, "AttributeError");
+}
+
+#[test]
+fn chat_agent_route_memo_and_routes_file() {
+    let folder = std::env::temp_dir().join(format!("chat-agent-test-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("routes.json");
+    let mut routes = Routes::new();
+    let original = "Mi scrivi un programma in Node che conti i confermati per tavolo?";
+    let mut body = json!({"user_message": original, "model": "qwen3.8:27b", ROUTE_KEY: {"route": "develop"}});
+    let started = action_from_call(&call("start_project", json!({"task": "x", "runtime": "node"}))[0]["message"]["tool_calls"][0]).unwrap().unwrap();
+    let mut decide = |_: Value, _: bool| Ok(started.clone());
+    let mut idle = Script::new(vec![]);
+    let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, Some(&file), &mut idle).unwrap().unwrap();
+    assert_eq!((route["route"].clone(), route["source"].clone(), route["model"].clone()), (json!("develop"), json!("model"), json!("qwen3.8:27b")));
+    assert_eq!(body[ROUTE_KEY], route);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("confermati"));
+    let mut restored = Routes::new();
+    load_routes(file.to_str().unwrap(), &mut restored);
+    assert_eq!(di::route_of(&json!({}), Some(original), &restored).unwrap().value["runtime"], "node");
+    // The follow-up is told that the chat already has a delivered project.
+    let follow = json!({"messages": [{"role": "user", "content": original}, {"role": "assistant", "content": "Fatto."},
+                                     {"role": "user", "content": "I conti tornano, ma voglio i numeri."}]});
+    let messages = conversation(&follow, None, &restored).unwrap();
+    assert!(messages.as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("Il progetto node di questa chat"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn chat_agent_history_is_bounded() {
+    let history: Vec<Value> = (0..10)
+        .map(|i| json!({"role": if i % 2 == 0 { "user" } else { "assistant" }, "content": format!("m{i} {}", "x".repeat(3000))}))
+        .chain(std::iter::once(json!({"role": "system", "content": "ignored"})))
+        .collect();
+    let messages = conversation(&json!({"user_message": "procedi"}), Some(&Value::Array(history)), &Routes::new()).unwrap();
+    let messages = messages.as_array().unwrap();
+    assert_eq!(messages.len(), HISTORY_MESSAGES + 1);
+    assert_eq!(messages.last().unwrap(), &json!({"role": "user", "content": "procedi"}));
+    assert!(messages[..HISTORY_MESSAGES].iter().all(|m| text::len(m["content"].as_str().unwrap()) <= HISTORY_CHARS));
+}
+
+#[test]
+fn chat_agent_models_and_project_header() {
+    assert_eq!(chat_model(&json!({"model": "unknown"})), DEFAULT_MODEL);
+    assert_eq!(agent_model(&json!({"model": "qwen3.6:35b-coding"})), "qwen3.5:9b");
+    assert_eq!(agent_model(&json!({"model": "qwen3.8:27b"})), "qwen3.8:27b");
+    assert!(think_for(&json!("qwen3.5:9b")) && !think_for(&json!("qwen3.8:27b")));
+    assert!(project_mode_requested(&json!({"x-earendel-project": " 1 "})).unwrap());
+    assert!(!project_mode_requested(&json!({"x-earendel-project": "yes"})).unwrap());
+    assert!(!project_mode_requested(&Value::Null).unwrap());
+}
+
+/// The HTTP transport against a local fake: urllib's request bytes, a chunked reply, and the
+/// failure codes of refused connections, HTTP errors and invalid lines.
+#[test]
+fn chat_agent_http_transport_against_a_fake_ollama() {
+    let serve = |reply: &'static [u8]| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 65536];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = client.read(&mut buf).unwrap();
+                request.extend_from_slice(&buf[..n]);
+            }
+            let head_end = request.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let head = String::from_utf8_lossy(&request[..head_end]).to_string();
+            let length: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().trim().parse().unwrap();
+            while request.len() < head_end + length {
+                let n = client.read(&mut buf).unwrap();
+                request.extend_from_slice(&buf[..n]);
+            }
+            client.write_all(reply).unwrap();
+            request
+        });
+        (port, handle)
+    };
+    let line = "{\"message\": {\"tool_calls\": [{\"function\": {\"name\": \"reply\", \"arguments\": {\"kind\": \"question\"}}}]}, \"done\": false}\n";
+    let chunk: &'static [u8] =
+        Box::leak(format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{line}\r\n0\r\n\r\n", line.len()).into_bytes().into_boxed_slice());
+    let (port, server) = serve(chunk);
+    let mut http = OllamaHttp::new(&format!("http://127.0.0.1:{port}/"));
+    let messages = json!([{"role": "user", "content": "Come stai?"}]);
+    let action = first_action(&messages, &json!("qwen3.8:27b"), false, 10.0, &mut http).unwrap();
+    assert_eq!(action["reply"], "question");
+    let request = server.join().unwrap();
+    let body = pycompat::json::dumps(&payload(&messages, &json!("qwen3.8:27b"), false, &json!(false)).unwrap());
+    let expected = http::request_bytes(&format!("127.0.0.1:{port}"), "/api/chat", body.as_bytes());
+    assert_eq!(request, expected);
+
+    let (port, server) = serve(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n");
+    let mut http = OllamaHttp::new(&format!("http://127.0.0.1:{port}"));
+    assert_eq!(first_action(&messages, &json!("x"), false, 10.0, &mut http), Err(AgentError::Unavailable("unreachable".into())));
+    server.join().unwrap();
+    let (port, server) = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nnot json\n");
+    let mut http = OllamaHttp::new(&format!("http://127.0.0.1:{port}"));
+    assert_eq!(first_action(&messages, &json!("x"), false, 10.0, &mut http), Err(AgentError::Unavailable("invalid_response".into())));
+    server.join().unwrap();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let mut http = OllamaHttp::new(&format!("http://127.0.0.1:{port}"));
+    assert_eq!(first_action(&messages, &json!("x"), false, 10.0, &mut http), Err(AgentError::Unavailable("unreachable".into())));
+}

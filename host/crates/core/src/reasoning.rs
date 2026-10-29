@@ -1,0 +1,593 @@
+//! Port of `scripts/reasoning.py`: choose reasoning from the kind of request, not from the model
+//! name.
+//!
+//! Extraction reads a fact that is already present. Analysis has to connect or explain.
+//! Calculation is a verified expression. A tool action is the tool. The measured replies are not
+//! special cases of this choice.
+//!
+//! `progress_of` stays with the task module (it reads a live job object and runtime diagnostics).
+
+use crate::calculator::{answer_matches, extract};
+use crate::developer_intent::{developer_instruction, developer_request, route_of, Routes, DEVELOPER_LIMIT_S};
+use crate::file_contract::{file_instruction, requested_file, restrict_text_export, FILE_FAILURE};
+use crate::py::{self, get, truthy};
+use crate::rea_intent::rea_request;
+use pycompat::pyre;
+use pycompat::re::Re;
+use pycompat::text::{head, len, rstrip, strip};
+use serde_json::{json, Map, Value};
+use crate::file_contract::err_raise;
+
+pub const EXTRACTION: &str = "extraction";
+pub const ANALYSIS: &str = "analysis";
+pub const CALCULATION: &str = "calculation";
+pub const TOOL: &str = "tool";
+pub const DEVELOPER: &str = "developer";
+pub const DEVELOPER_FAILURE: &str = "Il progetto non è stato completato e verificato. Non dichiaro una build o un avvio riuscito.";
+
+pub fn limit_s(kind: &str) -> u64 {
+    match kind {
+        EXTRACTION => 45,
+        CALCULATION => 20,
+        ANALYSIS => 120,
+        TOOL => 90,
+        _ => DEVELOPER_LIMIT_S,
+    }
+}
+
+// A plain chat reply streams to the person, so its limit counts silence, not length: each
+// time the visible answer grows it gets its limit again, up to a ceiling that a long answer
+// fits at the slowest measured chat speed (Medium ≈ 8 tokens/s, LEARNINGS 2026-10-16).
+// Reasoning with nothing visible keeps the plain limit (2026-10-24: 7,458 tokens, no answer).
+pub const STREAMING: [&str; 2] = [EXTRACTION, ANALYSIS];
+pub const ANSWER_TOKENS: u64 = 4800;
+pub const SLOWEST_TOKENS_PER_S: u64 = 8;
+pub const CEILING_S: f64 = ANSWER_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64;
+
+pub fn think(kind: &str) -> bool {
+    kind == ANALYSIS
+}
+
+pub const EXPIRED: &str = "Questa richiesta è scaduta. Non uso una risposta parziale.";
+pub const INCOMPLETE: &str = "Risposta incompleta: il tempo è finito dopo {seconds} s, prima della fine. Il testo sopra non è completo.";
+pub const THOUGHT_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc stava ancora ragionando e non aveva scritto \
+una risposta. Non uso un ragionamento interrotto come risposta. Prova con una domanda più \
+circoscritta; se ti serve un programma, usa Progetto.";
+pub const CANCELLED: &str = "Richiesta annullata.";
+pub const UNVERIFIED: &str = "Non ho un calcolo verificato per questa richiesta. Non invento il numero.";
+pub const FAILED: &str = "La richiesta non è riuscita.";
+pub const MARKER: &str = "Calcolo verificato da Earendel:";
+pub const UNVERIFIED_MARK: &str = "Calcolo non verificato da Earendel.";
+pub const REA_SYSTEM: &str = "La richiesta REA è gestita dal job host: analisi statica, nessuna esecuzione o modifica del target.";
+
+fn tool_request() -> &'static Re {
+    pyre!(concat!(
+        r"(?i)(?:",
+        r"\b(?:crea|creare|costruisc\w*|costruire|metti\w*|mettere|salva|salvare|esporta|esportare)\b.{0,48}\b(?:file|nota|pdf|documento|csv|foglio)\b|",
+        r"\b(?:create|save|export)\b.{0,48}\b(?:file|note|pdf|document|csv|sheet)\b|",
+        r"\b(?:cerca(?:re)?(?:\s+sul)?\s+web|cerca(?:re)?\s+online|search\s+the\s+web|search\s+online)\b",
+        r")"
+    ))
+}
+
+fn analysis_request() -> &'static Re {
+    pyre!(concat!(
+        r"(?i)(?:",
+        r"\b(?:spiega|spiegami|riassumi|riassumere|confronta|paragona|analizza|perch[eé]|motiva|valuta)\b|",
+        r"\b(?:explain|summarize|summarise|compare|analyze|analyse|why|discuss)\b",
+        r")"
+    ))
+}
+
+fn copy_request() -> &'static Re {
+    pyre!(concat!(
+        r"(?i)(?:",
+        r"rispondi\s+(?:soltanto|solo|esclusivamente)|",
+        r"scrivi\s+(?:soltanto|solo|esattamente)|",
+        r"copia\s+(?:soltanto|solo)|",
+        r"reply\s+(?:with\s+)?only|",
+        r"respond\s+(?:with\s+)?only|",
+        r"answer\s+(?:with\s+)?only|",
+        r"write\s+only",
+        r")"
+    ))
+}
+
+fn lookup() -> &'static Re {
+    pyre!(r"(?i)\b(?:codice|code|nome|name|data|date|titolo|title|quantit[aà]|citt[aà]|city|parola|word|numero|number|cifra)\b")
+}
+
+fn in_source() -> &'static Re {
+    pyre!(r"(?i)(?:nel documento|nel file|nel testo|nell['’]allegato|in the (?:file|document|attachment|text)|on the page)")
+}
+
+fn calc_intent() -> &'static Re {
+    pyre!(r"(?i)\b(?:calcola|calculate|compute|quanto\s+fa|quanto\s+vale)\b")
+}
+
+fn question() -> &'static Re {
+    pyre!(r"(?i)\?|\b(?:perch[eé]|come\s+mai|why|how|quale|qual\s+[eè]|what|which)\b")
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decision {
+    pub kind: &'static str,
+    pub verified: String,
+    pub expression: String,
+}
+
+impl Decision {
+    pub fn new(kind: &'static str) -> Self {
+        Decision { kind, verified: String::new(), expression: String::new() }
+    }
+    pub fn with(kind: &'static str, verified: &str, expression: &str) -> Self {
+        Decision { kind, verified: verified.to_string(), expression: expression.to_string() }
+    }
+    pub fn think(&self) -> bool {
+        think(self.kind)
+    }
+    pub fn limit_s(&self) -> u64 {
+        limit_s(self.kind)
+    }
+    pub fn calculation_ok(&self) -> bool {
+        self.kind == CALCULATION && !self.verified.is_empty()
+    }
+    pub fn to_value(&self) -> Value {
+        json!({"kind": self.kind, "verified": self.verified, "expression": self.expression})
+    }
+}
+
+/// One kind for this request. Thinking follows the kind.
+///
+/// routed: the request router already decided this is not a developer job, so
+/// the keyword developer rules must not overrule it.
+pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Decision {
+    let body = json!({"user_message": text});
+    if rea_request(&body).map(|v| truthy(&v)).unwrap_or(false)
+        || (!routed && developer_request(&body, true, routes).map(|v| truthy(&v)).unwrap_or(false))
+    {
+        return Decision::new(DEVELOPER);
+    }
+    let found = extract(text, false);
+    let embedded = extract(text, true);
+    if tool_request().is_search(text) {
+        let mut verified = "";
+        let mut expression = "";
+        if let Some(e) = embedded.as_ref() {
+            if e.ok && len(text) <= 240 {
+                verified = &e.text;
+                expression = &e.expression;
+            }
+        }
+        return Decision::with(TOOL, verified, expression);
+    }
+    if let Some(found) = found {
+        return if found.ok {
+            Decision::with(CALCULATION, &found.text, &found.expression)
+        } else {
+            Decision::with(CALCULATION, "", &found.expression)
+        };
+    }
+    if calc_intent().is_search(text) {
+        return Decision::new(CALCULATION);
+    }
+    if analysis_request().is_search(text) {
+        return Decision::new(ANALYSIS);
+    }
+    if copy_request().is_search(text) {
+        return Decision::new(EXTRACTION);
+    }
+    if has_files && (lookup().is_search(text) || in_source().is_search(text)) {
+        return Decision::new(EXTRACTION);
+    }
+    if question().is_search(text) {
+        return Decision::new(ANALYSIS);
+    }
+    Decision::new(EXTRACTION)
+}
+
+/// `_text_of`.
+pub fn text_of(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => {
+            let mut out: Vec<String> = Vec::new();
+            for part in parts {
+                if let Value::String(s) = part {
+                    out.push(s.clone());
+                } else if part.is_object() && py::str_in(get(part, "type"), &["text", "input_text"]) {
+                    let text = get(part, "text");
+                    out.push(if truthy(text) { py::py_str(text) } else { String::new() });
+                }
+            }
+            out.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
+        }
+        _ => String::new(),
+    }
+}
+
+/// The question this turn is answering.
+///
+/// The window often sends that question as user_message and puts only the
+/// standing instructions in messages. Reading messages alone misses it.
+pub fn latest_user_text(body: &Value) -> String {
+    if !body.is_object() {
+        return String::new();
+    }
+    let direct = get(body, "user_message");
+    if let Some(s) = direct.as_str() {
+        if !strip(s).is_empty() {
+            return s.to_string();
+        }
+    }
+    if direct.is_object() {
+        let text = text_of(get(direct, "content"));
+        if !strip(&text).is_empty() {
+            return text;
+        }
+    }
+    let messages = match get(body, "messages").as_array() {
+        Some(m) => m,
+        None => return String::new(),
+    };
+    for message in messages.iter().rev() {
+        if !message.is_object() || get(message, "role").as_str() != Some("user") {
+            continue;
+        }
+        return text_of(get(message, "content"));
+    }
+    String::new()
+}
+
+pub fn has_files(body: &Value) -> bool {
+    if !body.is_object() {
+        return false;
+    }
+    let mut groups: Vec<&Vec<Value>> = Vec::new();
+    if let Some(files) = get(body, "files").as_array() {
+        groups.push(files);
+    }
+    let metadata = get(body, "metadata");
+    if let Some(files) = get(metadata, "files").as_array() {
+        groups.push(files);
+    }
+    let direct = get(body, "user_message");
+    if let Some(files) = get(direct, "files").as_array() {
+        groups.push(files);
+    }
+    for message in py::list(get(body, "messages")) {
+        if let Some(files) = get(message, "files").as_array() {
+            groups.push(files);
+        }
+    }
+    groups.iter().any(|g| g.iter().any(|item| item.is_object() && get(item, "type").as_str() == Some("file")))
+}
+
+/// `_ensure_system`.
+/// `Err` is the `AttributeError` Python raises when a non-dict message is reached in the second loop.
+pub fn ensure_system(body: &mut Value, text: &str) -> Result<(), String> {
+    let probe = head(text, 28).to_string();
+    let messages = match body.get_mut("messages").and_then(Value::as_array_mut) {
+        Some(m) => m,
+        None => return Ok(()),
+    };
+    for message in messages.iter() {
+        if message.is_object() {
+            let content = get(message, "content");
+            let content = if truthy(content) { py::py_str(content) } else { String::new() };
+            if content.contains(&probe) {
+                return Ok(());
+            }
+        }
+    }
+    for message in messages.iter_mut() {
+        if !message.is_object() {
+            return Err(format!("AttributeError: '{}' object has no attribute 'get'", py_type(message)));
+        }
+        if get(message, "role").as_str() == Some("system") {
+            if let Some(content) = get(message, "content").as_str().map(str::to_string) {
+                if content.contains(MARKER) || content.contains(UNVERIFIED_MARK) {
+                    return Ok(());
+                }
+                message["content"] = Value::String(format!("{}\n{}", rstrip(&content), text));
+                return Ok(());
+            }
+        }
+    }
+    messages.insert(0, json!({"role": "system", "content": text}));
+    Ok(())
+}
+
+/// Python's type name of a JSON value, for error messages.
+fn py_type(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::Number(n) if n.is_f64() || n.to_string().contains(['.', 'e', 'E']) => "float",
+        Value::Number(_) => "int",
+        Value::String(_) => "str",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
+}
+
+fn merge_features(body: &mut Value, base: Value) {
+    let mut features = base.as_object().cloned().unwrap_or_default();
+    features.insert("web_search".into(), Value::Bool(false));
+    features.insert("memory".into(), Value::Bool(false));
+    body["features"] = Value::Object(features);
+}
+
+fn decide(body: &Value, routes: &Routes) -> (Decision, Option<Value>, Option<Value>) {
+    let rea = rea_request(body).filter(truthy);
+    let developer = rea.clone().or_else(|| developer_request(body, true, routes).filter(truthy));
+    let contract = if rea.is_some() { None } else { requested_file(body, routes).filter(truthy) };
+    let decision = if developer.is_some() {
+        Decision::new(DEVELOPER)
+    } else if contract.is_some() {
+        Decision::new(TOOL)
+    } else {
+        choose(&latest_user_text(body), has_files(body), route_of(body, None, routes).is_some(), routes)
+    };
+    (decision, developer, contract)
+}
+
+/// Set thinking on this request and name a verified value when there is one.
+///
+/// `Err` carries a Python exception from the file contract (`Type: message`), as in Python.
+pub fn apply_request(body: &mut Value, routes: &Routes) -> Result<Decision, String> {
+    if !body.is_object() {
+        return Ok(choose("", false, false, routes));
+    }
+    let (decision, developer, contract) = decide(body, routes);
+    if !get(body, "options").is_object() {
+        body["options"] = json!({});
+    }
+    body["options"]["think"] = Value::Bool(decision.think());
+    body["think"] = Value::Bool(decision.think());
+    if let Some(developer) = developer.as_ref() {
+        body["tool_ids"] = json!([]);
+        let base = get(body, "features").clone();
+        merge_features(body, if truthy(&base) { base } else { json!({}) });
+        let map = body.as_object_mut().unwrap();
+        for key in ["tools", "functions", "tool_choice", "function_call", "tool_servers"] {
+            map.shift_remove(key);
+        }
+        let text = if get(developer, "skill_id").as_str() == Some("rea.static.feature") {
+            REA_SYSTEM.to_string()
+        } else {
+            developer_instruction(developer)
+        };
+        ensure_system(body, &text)?;
+    } else if let Some(contract) = contract.as_ref() {
+        if truthy(get(contract, "skill_id")) {
+            restrict_text_export(body, contract)?;
+        }
+        body["tool_ids"] = json!(["write_file"]);
+        let base = get(body, "features").clone();
+        merge_features(body, if truthy(&base) { base } else { json!({}) });
+        let instruction = file_instruction(contract)?;
+        ensure_system(body, &instruction)?;
+    }
+    if decision.kind == CALCULATION {
+        // Exact local arithmetic needs neither search-query generation nor tools.
+        // Those pre-generation tasks delay the result and can swallow cancellation.
+        let features = get(body, "features").clone();
+        if features.is_object() {
+            merge_features(body, features);
+        }
+        body["tool_ids"] = json!([]);
+    }
+    if !decision.verified.is_empty() {
+        ensure_system(body, &format!("{MARKER} {}. Scrivi soltanto quel valore, senza ricalcolarlo.", decision.verified))?;
+    } else if decision.kind == CALCULATION {
+        ensure_system(body, &format!("{UNVERIFIED_MARK} {UNVERIFIED}"))?;
+    }
+    Ok(decision)
+}
+
+/// A fast reply is not accepted unless the calculator verified that number.
+pub fn model_answer_passes(user_text: &str, answer: &str, has_files: bool, routes: &Routes) -> bool {
+    let decision = choose(user_text, has_files, false, routes);
+    if decision.kind != CALCULATION || decision.verified.is_empty() {
+        return false;
+    }
+    answer_matches(answer, &decision.verified)
+}
+
+fn num(v: &Value) -> Option<f64> {
+    v.as_f64()
+}
+
+fn kind_of(turn: &Value) -> Option<&str> {
+    get(turn, "kind").as_str()
+}
+
+/// A growing visible answer is progress: give it its limit again, up to the ceiling.
+pub fn extend(turn: &mut Value, prose: &str, now: f64) {
+    let kind = match kind_of(turn) {
+        Some(k) if STREAMING.contains(&k) => k.to_string(),
+        _ => return,
+    };
+    if truthy(get(turn, "file_contract")) {
+        return;
+    }
+    let shown = num(get(turn, "shown_chars")).unwrap_or(0.0);
+    let chars = len(prose);
+    if chars as f64 <= shown {
+        return;
+    }
+    turn["shown_chars"] = json!(chars);
+    let started = num(get(turn, "started_at")).unwrap_or(now);
+    let deadline = num(get(turn, "deadline")).unwrap_or(now);
+    let new_deadline = (started + CEILING_S).min(deadline.max(now + limit_s(&kind) as f64));
+    turn["deadline"] = pycompat::json::float(new_deadline);
+    turn["limit_s"] = pycompat::json::float(new_deadline - started);
+}
+
+fn outcome(outcome: &str, text: &str, accept: bool, wait: bool, replaced: bool) -> Value {
+    json!({"outcome": outcome, "text": text, "accept": accept, "wait": wait, "replaced": replaced})
+}
+
+/// What streamed stays, declared incomplete; reasoning alone is never shown as an answer.
+pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
+    let started = num(get(turn, "started_at")).unwrap_or(now);
+    let seconds = (now - started).trunc() as i64;
+    let streaming = kind_of(turn).map(|k| STREAMING.contains(&k)).unwrap_or(false);
+    let shown_value = get(turn, "shown");
+    let source = if truthy(shown_value) { py::py_str(shown_value) } else { prose.to_string() };
+    let mut shown = if streaming { strip(&source).to_string() } else { String::new() };
+    if !shown.is_empty() {
+        if shown.matches("```").count() % 2 == 1 {
+            shown.push_str("\n```");
+        }
+        let notice = INCOMPLETE.replace("{seconds}", &seconds.to_string());
+        let mut out = outcome("scaduta", &format!("{shown}\n\n---\n\n{notice}"), false, false, true);
+        // Python's dict order: outcome, text, notice, accept, wait, replaced.
+        let map = out.as_object_mut().unwrap();
+        let mut ordered = Map::new();
+        for key in ["outcome", "text"] {
+            ordered.insert(key.into(), map[key].clone());
+        }
+        ordered.insert("notice".into(), Value::String(notice));
+        for key in ["accept", "wait", "replaced"] {
+            ordered.insert(key.into(), map[key].clone());
+        }
+        return Value::Object(ordered);
+    }
+    if streaming && truthy(get(turn, "thought_seen")) {
+        let text = THOUGHT_EXPIRED.replace("{seconds}", &seconds.to_string());
+        return outcome("scaduta", &text, false, false, true);
+    }
+    outcome("scaduta", EXPIRED, false, false, true)
+}
+
+/// What may be shown. A wrong number, a timeout, and a failure stay declared.
+pub fn resolution(turn: &Value, prose: &str, finished: bool, now: f64) -> Value {
+    if get(turn, "outcome").as_str() == Some("annullata")
+        || (truthy(get(turn, "cancelled")) && get(turn, "phase").as_str() == Some("annullata"))
+    {
+        return outcome("annullata", CANCELLED, false, false, false);
+    }
+    let kind = kind_of(turn);
+    let deadline = get(turn, "deadline");
+    let late = !deadline.is_null() && num(deadline).map(|d| now >= d).unwrap_or(false);
+    let verified_value = get(turn, "verified");
+    let verified = if truthy(verified_value) { py::py_str(verified_value) } else { String::new() };
+
+    if kind == Some(DEVELOPER) {
+        if late || truthy(get(turn, "error")) {
+            return outcome("fallita", DEVELOPER_FAILURE, false, false, true);
+        }
+        // Only the host developer job can publish a verified project receipt.
+        return outcome("", "", false, true, false);
+    }
+    if kind == Some(CALCULATION) {
+        if !finished && !late {
+            return outcome("", "", false, true, false);
+        }
+        if verified.is_empty() {
+            return outcome("fallita", UNVERIFIED, false, false, true);
+        }
+        if answer_matches(prose, &verified) {
+            return outcome("risposta", &verified, true, false, false);
+        }
+        // Never cancel the provider during first-chat initialization. Once it
+        // finishes (or the deadline expires), publish the authoritative result.
+        return outcome("risposta", &verified, false, false, true);
+    }
+    if truthy(get(turn, "file_contract")) {
+        if late || truthy(get(turn, "error")) {
+            return outcome("fallita", FILE_FAILURE, false, false, true);
+        }
+        return outcome("", "", false, true, false);
+    }
+    if late {
+        return expired(turn, prose, now);
+    }
+    if finished && !prose.is_empty() {
+        return outcome("risposta", prose, true, false, false);
+    }
+    if truthy(get(turn, "error")) {
+        return outcome("fallita", FAILED, false, false, true);
+    }
+    outcome("", "", false, true, false)
+}
+
+pub fn attach_decision(turn: &mut Value, body: &Value, now: f64, routes: &Routes) -> Decision {
+    let (decision, developer, contract) = decide(body, routes);
+    let route = route_of(body, None, routes).map(|r| r.value);
+    let field = |name: &str| {
+        route
+            .as_ref()
+            .map(|r| get(r, name))
+            .filter(|v| truthy(v))
+            .cloned()
+            .unwrap_or_else(|| Value::String(String::new()))
+    };
+    let limit = decision.limit_s();
+    turn["developer_contract"] = developer.unwrap_or(Value::Null);
+    turn["file_contract"] = contract.unwrap_or(Value::Null);
+    turn["route"] = field("route");
+    turn["route_source"] = field("source");
+    turn["kind"] = json!(decision.kind);
+    turn["think"] = json!(decision.think());
+    turn["limit_s"] = json!(limit);
+    turn["deadline"] = pycompat::json::float(now + limit as f64);
+    turn["started_at"] = pycompat::json::float(now);
+    turn["phase"] = json!(if decision.kind == CALCULATION { "calcolo" } else { "inoltro" });
+    turn["verified"] = json!(decision.verified);
+    turn["outcome"] = json!("");
+    turn["notice"] = json!("");
+    turn["settled"] = json!(false);
+    decision
+}
+
+fn routes_of(p: &Value) -> Routes {
+    Routes::from_value(&p["_routes"])
+}
+
+fn f(p: &Value, name: &str) -> f64 {
+    p[name].as_f64().unwrap_or(0.0)
+}
+
+fn s<'a>(p: &'a Value, name: &str) -> &'a str {
+    p[name].as_str().unwrap_or("")
+}
+
+pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
+    Ok(match function {
+        "choose" => choose(s(p, "text"), truthy(&p["has_files"]), truthy(&p["routed"]), &routes_of(p)).to_value(),
+        "_text_of" => json!(text_of(&p["content"])),
+        "latest_user_text" => json!(latest_user_text(&p["body"])),
+        "has_files" => json!(has_files(&p["body"])),
+        "_ensure_system" => {
+            let mut body = p["body"].clone();
+            match ensure_system(&mut body, s(p, "text")) {
+                Ok(()) => json!({"result": null, "body": body}),
+                Err(e) => err_raise(&e),
+            }
+        }
+        "apply_request" => {
+            let mut body = p["body"].clone();
+            match apply_request(&mut body, &routes_of(p)) {
+                Ok(decision) => json!({"result": decision.to_value(), "body": body}),
+                Err(e) => err_raise(&e),
+            }
+        }
+        "model_answer_passes" => json!(model_answer_passes(s(p, "user_text"), s(p, "answer"), truthy(&p["has_files"]), &routes_of(p))),
+        "extend" => {
+            let mut turn = p["turn"].clone();
+            extend(&mut turn, s(p, "prose"), f(p, "now"));
+            json!({"result": null, "turn": turn})
+        }
+        "expired" => expired(&p["turn"], s(p, "prose"), f(p, "now")),
+        "resolution" => resolution(&p["turn"], s(p, "prose"), truthy(&p["finished"]), f(p, "now")),
+        "attach_decision" => {
+            let mut turn = p["turn"].clone();
+            let decision = attach_decision(&mut turn, &p["body"], f(p, "now"), &routes_of(p));
+            json!({"result": decision.to_value(), "turn": turn})
+        }
+        _ => return Err(format!("reasoning.{function} is not ported")),
+    })
+}

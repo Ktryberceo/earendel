@@ -610,6 +610,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-25 — A thread-local must follow work moved to another thread.** The Rust bridge tags
+  each Python callback with the request id held in a thread-local; `with_big_stack` runs the
+  ollama transport, developer_context and developer_review on a new 1 GiB-stack thread, where the
+  id was unset. Every callback from there went out untagged, Python's reader dropped it, and the
+  call hung at 0 % CPU (`sample` of the bridge showed `PyObject::send` waiting; no TCP connection
+  to the test's fake Ollama). It went unnoticed because per-module runs of those tests predate the
+  concurrent bridge. Found only by the first combined run (`tests/rust_port/run_all.py`); fixed
+  in `earendel_core::rpc` (`510aac53`). Run combined suites after changing shared plumbing.
+  The same run found two more hangs that only CPython 3.12's collection timing exposes: an object
+  dropped while the object table's lock was held (its `Drop` dropped an inner object through
+  that table), and proxy `__del__` methods making blocking bridge calls on the event-loop thread
+  or at exit (`642c337e`). A finalizer never waits for a lock or a reply; it queues the work.
 - **2026-10-27 — Tests wrote fake events into the founder's real diagnostics; a scratch HOME plus a
   writer guard stop it.** The founder's `RuntimeDiagnostics/events.jsonl` held events from Python 3.15.1
   with the repo's VERSION (model `other`, a `duplicate` at 2026-10-26 08:51:48, newest 07:39:18 on

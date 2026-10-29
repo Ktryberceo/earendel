@@ -1,0 +1,55 @@
+"""Pin the bytes the model reads: every prompt, instruction, tool table and schema of the Rust
+developer job against the live Python module values (run under the shipped CPython 3.12, D6).
+
+    EARENDEL_CORE_BRIDGE=... python3 -B tests/rust_port/jobs/texts_diff.py
+
+Context budgets are byte-pinned (LEARNINGS), so a single byte of difference fails.
+"""
+import json
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(ROOT / 'scripts'))
+import bridge  # noqa: E402
+import extract_texts  # noqa: E402
+
+
+def main():
+    import developer_jobs as jobs
+    import developer_tools as tools
+    rid = bridge.shared().call('obj.new', {'class': 'developer_jobs.Job', 'params': {
+        'args': {'contract': {}, 'model': None, 'prepared_support': None}, '__state__': None,
+        '__class__': {'tool_loop': True}}})['__rust_object__']
+    rust = bridge.shared().call('obj.call', {'id': rid, 'method': 'fn.constants', 'params': {'args': {}}})
+    expected = {name: getattr(jobs, name) for name in (
+        'SOURCE_VERIFICATION_ACTION', 'MACOS_API_EXAMPLE', 'INSTRUCTION', 'NON_RUST_INSTRUCTION',
+        'COMPACT_NON_RUST_INSTRUCTION', 'NODE_PREVIEW_SPEC', 'SQLITE_MIGRATION_SPEC', 'COMPACT_NODE_PREVIEW_SPEC',
+        'COMPACT_SQLITE_MIGRATION_SPEC', 'TEST_EVIDENCE_NOTE', 'PLAN_SCHEMA', 'CONTEXT_BYTES')}
+    expected['SUPPORT_API'] = extract_texts.support_api()
+    expected.update({name: getattr(tools, name) for name in (
+        'TOOL_INSTRUCTION', 'NO_SHELL_INSTRUCTION', 'ACCEPTANCE_NOTE', 'REAL_INPUT_REQUIRED_NOTE',
+        'OUTPUT_CHANGED_NOTE', 'REAL_INPUT_NOTE', 'VARIANTS_NOTE', 'RUST_BUILD_NOTE', 'PREVIOUS_NOTE', 'TOOLS', 'NO_SHELL_TOOLS', 'ACTOR_TURN_LIMIT_S',
+        'TOOL_CONTEXT_BYTES', 'ACTOR_NUM_CTX', 'SUMMARY_MAX_CHARS')})
+    # delegate (developer_subagent, session F) is off by default and not ported: Rust never offers it.
+    expected['TOOL_ARGUMENTS'] = {k: [list(r), list(o)] for k, (r, o) in tools.TOOL_ARGUMENTS.items() if k != 'delegate'}
+    expected['TOOL_PROFILES'] = list(tools.TOOL_PROFILES)
+    import developer_workspace
+    expected['COMMAND_TOOLS'] = list(developer_workspace.COMMAND_TOOLS)
+    differ = []
+    for name, value in expected.items():
+        mine = rust.get(name)
+        same = (json.dumps(mine, ensure_ascii=False).encode() == json.dumps(value, ensure_ascii=False).encode()
+                if not isinstance(value, str) else mine == value and mine.encode() == value.encode())
+        if not same:
+            differ.append(name)
+    print(f'{len(expected)} texts compared under Python {sys.version.split()[0]}: '
+          f'{len(differ)} differences' + (f' ({", ".join(differ)})' if differ else ''))
+    return 1 if differ else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

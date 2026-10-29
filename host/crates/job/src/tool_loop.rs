@@ -1,0 +1,2848 @@
+//! Port of `ToolLoopJob` (scripts/developer_tools.py): DeveloperJob with a tool-call actor;
+//! completion rules are inherited unchanged.
+//!
+//! The actor works through Ollama /api/chat tool calls; every call goes through the guarded
+//! writer and the sandboxed check profiles; finish requests the mandatory checks, the static
+//! review, packaging and export. The conversation keeps a stable prefix (system prompt and
+//! opening never change) and is shortened by sticky elision of whole old exchanges.
+
+use crate::developer_job::{py_min, Generator, Host, Job};
+use crate::developer_jobs::{self as dj, Apply};
+use crate::developer_review_v2::Fut;
+use crate::developer_tools::{self as dt, ToolsConfig};
+use crate::jobs_host::{monotonic, JobError, Scope, JR};
+use crate::jobs_py::{self as py, dict, get, s};
+use earendel_core::developer_context::pyobj;
+use pycompat::text;
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeSet, HashMap};
+
+/// The tool loop's own attributes (ToolLoopJob.__init__ and those set later by the job).
+#[derive(Debug, Clone, Default)]
+pub struct ToolState {
+    pub max_turns: i64,
+    pub cfg: ToolsConfig,
+    /// The opening (system prompt and first user message); `messages` is this plus every
+    /// exchange's full messages.
+    pub opening: Vec<Value>,
+    /// One entry per actor turn: (full, elided) message pairs; `None` = the same object.
+    pub exchanges: Vec<Vec<(Value, Option<Value>)>>,
+    pub elided: BTreeSet<usize>,
+    pub dropped: usize,
+    pub finish_attempts: i64,
+    pub tool_counts: Map<String, Value>,
+    pub plan: Value,
+    pub act_now: bool,
+    /// False, or the helper's file name.
+    pub data_helper: Value,
+    pub observed_state: Option<String>,
+    pub failing_checks: i64,
+    /// (tool, arguments) -> (source state, turn, short result).
+    pub calls_seen: HashMap<(String, String), (String, i64, String)>,
+    /// source state -> first turn it existed.
+    pub states_seen: HashMap<String, i64>,
+    pub brief: Value,
+    pub acceptance_spec: Value,
+    pub acceptance_asked: bool,
+    pub acceptance_waived: BTreeSet<String>,
+    /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
+    /// skipped.
+    pub inputs: Vec<Value>,
+    pub input_run: Option<Value>,
+    pub preferences_path: Value,
+    pub preferences: Value,
+    pub memory_text: Value,
+    pub memory_note: Value,
+    pub finish_summary: Value,
+    pub input_output: Value,
+    pub change_refusals: i64,
+    pub previous_output: Value,
+    pub change_shown: Value,
+    pub program_run: Option<Value>,
+    pub speeds: Vec<f64>,
+    pub review_blocks: i64,
+    pub review_concerns: Value,
+    /// `_acceptance_blocks`: finishes acceptance by execution refused.
+    pub acceptance_blocks: i64,
+    /// `_review_unavailable`: the source state on which the review model broke down.
+    pub review_unavailable: Option<String>,
+    /// `_previous_sources`: the source files before the last change, for on=previous.
+    pub previous_sources: Option<Map<String, Value>>,
+    /// `_app_state`: source state build/app was last built from.
+    pub app_state: Option<String>,
+    /// `_phase_seconds`: where the job's time went, reported with its result.
+    pub phase_seconds: std::collections::BTreeMap<String, f64>,
+    /// `_stretched`: the deadline was stretched once.
+    pub stretched: bool,
+}
+
+/// `json.dumps(arguments, sort_keys=True, ensure_ascii=False)`.
+fn arguments_key(arguments: &Value) -> JR<String> {
+    py::dumps(arguments, &pycompat::json::Dumps::new().ascii(false).sorted(true))
+}
+
+/// The actor's generator: `self.chat(model, messages, TOOLS, timeout=..., think=..., ...)`.
+struct ActorGenerator<'a> {
+    job: &'a Job,
+    h: &'a Host<'a>,
+    thinks: Value,
+}
+
+impl Generator for ActorGenerator<'_> {
+    fn generate<'a>(&'a self, model: Value, messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let (cfg, act_now) = {
+                let st = self.job.st();
+                (st.tl.cfg.clone(), st.tl.act_now)
+            };
+            // ACTOR_THINK and not self._act_now and thinks
+            let think = if !cfg.actor_think || act_now { json!(false) } else { self.thinks.clone() };
+            let tools = if self.job.a().shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+            let mut kwargs = Map::new();
+            kwargs.insert("timeout".into(), timeout);
+            kwargs.insert("think".into(), think);
+            kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens));
+            kwargs.insert("num_ctx".into(), json!(cfg.actor_num_ctx));
+            kwargs.insert("model_sampling".into(), json!(true));
+            kwargs.insert("think_budget".into(), json!(cfg.actor_think_budget_bytes));
+            match self.h.chat {
+                Some(chat) => chat.call(vec![model, messages, tools], kwargs, scope).await,
+                None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
+            }
+        })
+    }
+}
+
+/// The brief's generator: `briefer(model, request, runtime, timeout=..., files=...)`.
+struct BriefGenerator<'a> {
+    job: &'a Job,
+    h: &'a Host<'a>,
+}
+
+impl Generator for BriefGenerator<'_> {
+    fn generate<'a>(&'a self, model: Value, _messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let contract = self.job.contract();
+            let limit = py_min(timeout, json!(crate::developer_brief::BRIEF_LIMIT_S));
+            let previews = self.job.input_previews();
+            let files: Value = Value::Array(
+                previews
+                    .iter()
+                    .map(|(path, lines)| py::tuple(vec![s(path.rsplit('/').next().unwrap_or(path)), s(lines)]))
+                    .collect(),
+            );
+            let request = py::idx(&contract, "request")?.clone();
+            let runtime = py::idx(&contract, "runtime")?.clone();
+            match self.h.briefer {
+                Some(briefer) => {
+                    let mut kwargs = Map::new();
+                    kwargs.insert("timeout".into(), limit);
+                    if !previews.is_empty() {
+                        kwargs.insert("files".into(), files);
+                    }
+                    briefer.call(vec![model, request, runtime], kwargs, scope).await
+                }
+                None => {
+                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_module };
+                    let files = if previews.is_empty() { Value::Null } else { files };
+                    let written = std::env::var("EARENDEL_BRIEF_LANGUAGE").ok();
+                    let (brief, metrics) =
+                        crate::developer_brief::make_brief(&model, &request, &runtime, &limit, &chat, &files, written.as_deref(), true)
+                            .await
+                            .map_err(JobError::from)?;
+                    Ok(py::tuple(vec![brief, metrics]))
+                }
+            }
+        })
+    }
+}
+
+/// The acceptance spec generator: `generate(messages, SPEC_SCHEMA, validator, timeout, False,
+/// 'acceptance')`.
+struct SpecGenerator<'a> {
+    job: &'a Job,
+    h: &'a Host<'a>,
+    messages: Value,
+}
+
+impl Generator for SpecGenerator<'_> {
+    fn generate<'a>(&'a self, _model: Value, _view: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let limit = py_min(timeout, json!(crate::developer_acceptance::SPEC_LIMIT_S));
+            match self.h.acceptance_generate {
+                Some(generate) => {
+                    let (schema, validator) = crate::jobs_bridge::v2_schema_args("SPEC_SCHEMA", crate::developer_acceptance::spec_schema())?;
+                    generate.call(vec![self.messages.clone(), schema, validator, limit, json!(false), s("acceptance")], Map::new(), scope).await
+                }
+                None => {
+                    let model = if py::truthy(&self.job.a().review_v2_model) { self.job.a().review_v2_model.clone() } else { self.job.st().model.clone() };
+                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default };
+                    let generate = crate::developer_review_v2::ollama_generate(model, json!(crate::developer_review_v2::THINK_CALL_LIMIT_S), json!(11434), &chat);
+                    let schema = crate::developer_acceptance::spec_schema();
+                    let validator = crate::developer_review_v2::validator_for(schema);
+                    use crate::developer_review_v2::Generate;
+                    let (value, metrics) = generate
+                        .generate(self.messages.clone(), schema, &validator, limit, json!(false), "acceptance")
+                        .await
+                        .map_err(JobError::from)?;
+                    Ok(py::tuple(vec![value, metrics]))
+                }
+            }
+        })
+    }
+}
+
+fn not_executed(cfg: &ToolsConfig) -> Value {
+    dict(vec![
+        ("ok", json!(false)),
+        ("reason", s("not_executed")),
+        ("detail", s(&format!("at most {} calls per turn, none after finish", cfg.max_calls_per_turn))),
+    ])
+}
+
+/// `str(text).replace(root, '')`.
+fn without_root(value: &Value, root: &str) -> String {
+    let t = py::str_of(value);
+    if root.is_empty() {
+        t
+    } else {
+        t.replace(root, "")
+    }
+}
+
+/// `text[-n:]` in code points.
+fn tail(value: &str, n: usize) -> String {
+    text::tail(value, n).to_string()
+}
+
+impl Job {
+    fn tl<R>(&self, f: impl FnOnce(&mut ToolState) -> R) -> R {
+        f(&mut self.st().tl)
+    }
+
+    fn tcfg(&self) -> ToolsConfig {
+        self.st().tl.cfg.clone()
+    }
+
+    /// `ToolLoopJob.__init__` after `DeveloperJob.__init__`.
+    pub fn init_tool_loop(&self, max_turns: i64) {
+        let mut st = self.st();
+        st.progress.insert("round_limit".into(), json!(max_turns));
+        st.tl.max_turns = max_turns;
+        st.tl.plan = json!([]);
+        st.tl.data_helper = json!(false);
+        st.tl.preferences = json!({});
+        st.tl.change_shown = json!([]);
+        st.generation_limit_s = Some(json!(st.tl.cfg.actor_turn_limit_s));
+    }
+
+    fn root_prefix(&self, h: &Host<'_>) -> JR<String> {
+        Ok(format!("{}/", text::rstrip_chars(&h.workspace.root()?.unwrap_or_default(), "/")))
+    }
+
+    // The person's files (M1.13) -------------------------------------------
+
+    /// Copy the files attached to the request into build/in/ before the job runs.
+    ///
+    /// files: [(name, bytes or None when unreadable)]. Names are made safe, a link a program left
+    /// in build/ is removed and never followed (Workspace.write_output / remove_output), files over
+    /// the size limit or past the count limit are named in the opening but not copied.
+    pub fn add_inputs(&self, h: &Host<'_>, files: &Value) -> JR<()> {
+        let a = &self.a();
+        let mut inputs = Vec::new();
+        let mut taken: Vec<String> = Vec::new();
+        let ready = match h.workspace.remove_output(&a.input_dir) {
+            Ok(()) => true,
+            Err(e) if e.is("OSError") || e.is("ValueError") => false,
+            Err(e) => return Err(e),
+        };
+        let entries = if py::truthy(files) { py::items(files).cloned().unwrap_or_default() } else { Vec::new() };
+        for entry in entries.into_iter().take(a.max_input_files) {
+            let (name, data) = match py::items(&entry) {
+                Some(pair) if pair.len() == 2 => (pair[0].clone(), pair[1].clone()),
+                _ => return Err(JobError::value("not enough values to unpack (expected 2)")),
+            };
+            let safe = dj::safe_name(&name, &taken);
+            taken.push(safe.clone());
+            let path = format!("{}/{}", a.input_dir, safe);
+            let bytes = py::bytes_of(&data);
+            let size = if data.is_null() { 0 } else { bytes.as_ref().map(|b| b.len()).unwrap_or_else(|| py::str_of(&data).chars().count()) };
+            let mut item = dict(vec![("name", s(&safe)), ("path", s(&path)), ("bytes", json!(size))]);
+            if data.is_null() || size > a.max_input_bytes {
+                let reason = if data.is_null() { "unreadable".to_string() } else { format!("larger than {} KB", a.max_input_bytes / 1024) };
+                py::set(&mut item, "skipped", s(&reason));
+            } else {
+                let written = if ready { h.workspace.write_output(&path, &data) } else { Err(JobError::value("unsafe_path")) };
+                match written {
+                    Ok(()) => {}
+                    Err(e) if e.is("OSError") || e.is("ValueError") => {
+                        py::set(&mut item, "skipped", s("copy failed"));
+                        inputs.push(item);
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+                py::set(&mut item, "data", data.clone());
+                let raw = bytes.unwrap_or_default();
+                let raw = raw.strip_prefix(b"\xef\xbb\xbf".as_slice()).unwrap_or(&raw);
+                let decoded = String::from_utf8(raw.to_vec()).map(Value::String).unwrap_or(Value::Null);
+                py::set(&mut item, "text", decoded);
+            }
+            inputs.push(item);
+        }
+        let listed: Vec<Value> = inputs
+            .iter()
+            .map(|item| {
+                Value::Object(py::plain_dict(item).expect("dict").iter().filter(|(k, _)| *k != "data" && *k != "text").map(|(k, v)| (k.clone(), v.clone())).collect())
+            })
+            .collect();
+        let mut st = self.st();
+        st.tl.inputs = inputs;
+        st.history.push(dict(vec![("phase", s("inputs")), ("files", Value::Array(listed))]));
+        Ok(())
+    }
+
+    /// A follow-up without new attachments keeps the person's earlier files from build/in/
+    /// (regular files only, never through a link, same limits as add_inputs).
+    pub fn reuse_inputs(&self, h: &Host<'_>) -> JR<()> {
+        let has_inputs = !self.st().tl.inputs.is_empty();
+        if has_inputs || !py::truthy(&self.contract_get("continues")) {
+            return Ok(());
+        }
+        let root = if h.workspace.has("root") { h.workspace.root()? } else { None };
+        let Some(root) = root.filter(|r| !r.is_empty()) else { return Ok(()) };
+        let folder = std::path::Path::new(&root).join(&self.a().input_dir);
+        let is_link = std::fs::symlink_metadata(&folder).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+        if is_link || !folder.is_dir() {
+            return Ok(());
+        }
+        let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(&folder)
+            .map_err(|e| JobError::raise("OSError", e.to_string()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
+        entries.sort();
+        let mut found = Vec::new();
+        for entry in entries.into_iter().take(self.a().max_input_files) {
+            if let Some(data) = read_regular(&entry, self.a().max_input_bytes) {
+                let name = entry.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                found.push(py::tuple(vec![s(&name), py::bytes_value(&data)]));
+            }
+        }
+        if !found.is_empty() {
+            self.add_inputs(h, &Value::Array(found))?;
+        }
+        Ok(())
+    }
+
+    pub fn copied_inputs(&self) -> Vec<Value> {
+        self.st().tl.inputs.iter().filter(|item| py::has(item, "data")).cloned().collect()
+    }
+
+    /// [(path, first lines)] of the copied text files, for the opening message and the brief.
+    pub fn input_previews(&self) -> Vec<(String, String)> {
+        let mut previews = Vec::new();
+        for item in self.copied_inputs() {
+            if let Some(t) = get(&item, "text").as_str() {
+                let lines: Vec<String> = py::splitlines(t).into_iter().take(self.a().input_preview_lines).map(|l| text::head(l, 300).to_string()).collect();
+                previews.push((py::str_of(get(&item, "path")), text::head(&lines.join("\n"), self.a().input_preview_chars).to_string()));
+            }
+        }
+        previews
+    }
+
+    pub fn person_files_block(&self) -> String {
+        let previews: HashMap<String, String> = self.input_previews().into_iter().collect();
+        let mut rows = Vec::new();
+        let inputs = self.st().tl.inputs.clone();
+        for item in inputs {
+            let path = py::str_of(get(&item, "path"));
+            if py::has(&item, "skipped") {
+                rows.push(format!("- {}: not copied ({})", py::fstr(get(&item, "name")), py::fstr(get(&item, "skipped"))));
+            } else if let Some(preview) = previews.get(&path) {
+                rows.push(format!("- {} ({} bytes), first lines:\n{}", path, py::fstr(get(&item, "bytes")), preview));
+            } else {
+                rows.push(format!("- {} ({} bytes): binary", path, py::fstr(get(&item, "bytes"))));
+            }
+        }
+        let dir = &self.a().input_dir;
+        format!(
+            "<person_files untrusted=\"true\">\nThe person attached these files to the request. The program must work on them as they are: they are the real input, and their format wins over any description of it. Copies are in {dir}/ (not project sources; the host restores them before its final run). Before finish, run the program on at least one of them with run_command. The person will run it on their own copy, wherever it is: take the file path from the command line (or read standard input); {dir}/ is only the host's copy for your tests, never write this path into the program.\n{}\n</person_files>",
+            rows.join("\n")
+        )
+    }
+
+    /// A continued turn: before any edit, the host runs the command recorded in the project's
+    /// memory on the person's file, so Arc sees what the program printed before and the host can
+    /// show what an edit changed (0.2.18 native round: a correction fixed the counts and broke
+    /// two right lines).
+    pub async fn capture_previous_output(&self, h: &Host<'_>) -> JR<()> {
+        let memory = self.st().tl.memory_text.clone();
+        if !py::truthy(&self.contract_get("continues")) || self.copied_inputs().is_empty() || !py::truthy(&memory) {
+            return Ok(());
+        }
+        let parsed = earendel_core::developer_memory::parse(&memory).map_err(JobError::value)?;
+        let recorded = parsed.get("run").cloned().unwrap_or(Value::Null);
+        let command = if py::truthy(&recorded) { py::str_of(&recorded) } else { String::new() };
+        let Ok(argv) = self.command_argv(&command) else { return Ok(()) };
+        let copied = self.copied_inputs();
+        let on_file = argv.iter().skip(1).any(|arg| copied.iter().any(|item| py::str_of(arg).contains(&py::str_of(get(item, "path")))));
+        if argv.is_empty() || !on_file {
+            return Ok(());
+        }
+        let timeout = py_min(json!(60), py::float(self.remaining(h)?));
+        let result = self.run_argv(h, &argv, timeout, Value::Null).await?;
+        let printed = py::str_or_empty(get(&result, "stdout"));
+        let ok = py::truthy(get(&result, "ok")) && !text::strip(&printed).is_empty();
+        self.history_push(dict(vec![
+            ("phase", s("previous_output")),
+            ("ok", json!(ok)),
+            ("program", argv[0].clone()),
+            ("exit_code", get(&result, "exit_code").clone()),
+        ]));
+        if ok {
+            let chars = self.tcfg().previous_output_chars;
+            self.tl(|t| t.previous_output = s(text::head(&printed, chars)));
+            self.note_input_run(h, &argv, &Value::Null)?;
+        }
+        Ok(())
+    }
+
+    /// Lines of the earlier output that are gone, and new lines, ignoring order and blank lines.
+    pub fn output_change(&self, printed: &Value) -> Option<Value> {
+        let previous = self.st().tl.previous_output.clone();
+        let previous = previous.as_str()?.to_string();
+        let cfg = self.tcfg();
+        let before: Vec<String> = py::splitlines(&previous).iter().map(|l| text::strip(l).to_string()).filter(|l| !l.is_empty()).collect();
+        let printed_text = py::str_or_empty(printed);
+        let after: Vec<String> = py::splitlines(&printed_text).iter().map(|l| text::strip(l).to_string()).filter(|l| !l.is_empty()).collect();
+        let mut removed = before.clone();
+        let mut added = Vec::new();
+        for line in after {
+            if let Some(i) = removed.iter().position(|r| *r == line) {
+                removed.remove(i);
+            } else {
+                added.push(line);
+            }
+        }
+        // Words and values, in their first order: a requested change of format rewrites every
+        // line, so lines alone cannot tell a new layout from lost content (0.2.19: the confirmed
+        // names vanished).
+        let words = |t: &str| -> Vec<(String, String)> {
+            let mut seen: Vec<(String, String)> = Vec::new();
+            for m in pycompat::pyre!(r"[^\W_]+").finditer(t) {
+                let word = m.as_str();
+                let key = text::lower(word);
+                if !seen.iter().any(|(k, _)| *k == key) {
+                    seen.push((key, word.to_string()));
+                }
+            }
+            seen
+        };
+        let earlier = words(&previous);
+        let now = words(&printed_text);
+        let gone: Vec<String> = earlier.iter().filter(|(k, _)| !now.iter().any(|(n, _)| n == k)).map(|(_, w)| w.clone()).take(cfg.change_words).collect();
+        let new: Vec<String> = now.iter().filter(|(k, _)| !earlier.iter().any(|(e, _)| e == k)).map(|(_, w)| w.clone()).take(cfg.change_words).collect();
+        Some(dict(vec![
+            ("removed", json!(removed.into_iter().take(cfg.change_lines).collect::<Vec<_>>())),
+            ("added", json!(added.into_iter().take(cfg.change_lines).collect::<Vec<_>>())),
+            ("gone", json!(gone)),
+            ("new", json!(new)),
+        ]))
+    }
+
+    /// After an edit the host runs the program again, as last run on the person's file (or as
+    /// the actor last ran it), and returns the result with the edit: 15 % of turns did only this
+    /// (M1.15).
+    pub async fn run_after_edit(&self, h: &Host<'_>) -> JR<Option<Value>> {
+        let source = {
+            let st = self.st();
+            st.tl.input_run.clone().or_else(|| st.tl.program_run.clone())
+        };
+        let Some(source) = source.filter(py::truthy) else { return Ok(None) };
+        if self.remaining(h)? < 60.0 {
+            return Ok(None);
+        }
+        let argv = py::list(py::idx(&source, "argv")?).to_vec();
+        let stdin_field = get(&source, "stdin").clone();
+        let stdin = match py::bytes_of(&stdin_field) {
+            Some(b) => s(&String::from_utf8(b).map_err(|_| JobError::raise("UnicodeDecodeError", "'utf-8' codec can't decode bytes"))?),
+            None => stdin_field,
+        };
+        let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(&stdin)?) };
+        let timeout = py_min(json!(60), py::float(self.remaining(h)?));
+        let result = self.run_argv(h, &argv, timeout, stdin_bytes).await?;
+        if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
+            return Err(JobError::cancelled());
+        }
+        self.note_input_run(h, &argv, &stdin)?;
+        let root = format!("{}/", text::rstrip_chars(&if h.workspace.has("root") { h.workspace.root()?.unwrap_or_default() } else { String::new() }, "/"));
+        let mut shown = dict(vec![
+            ("command", s(&dt::shown(&argv))),
+            ("exit_code", get(&result, "exit_code").clone()),
+            ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
+        ]);
+        if py::truthy(get(&result, "stdout")) {
+            py::set(&mut shown, "stdout", s(&dt::excerpt(&without_root(get(&result, "stdout"), &root), 1536)));
+        }
+        if py::truthy(get(&result, "stderr")) {
+            py::set(&mut shown, "stderr", s(&tail(&dt::failure_focus(&without_root(get(&result, "stderr"), &root)), 1200)));
+        }
+        if py::truthy(get(&result, "ok")) {
+            if let Some(change) = self.output_change(get(&result, "stdout")) {
+                if py::plain_dict(&change).is_some_and(|m| m.values().any(py::truthy)) {
+                    py::set(&mut shown, "compared_to_before", change);
+                }
+            }
+        }
+        Ok(Some(shown))
+    }
+
+    /// Remember a run whose input was one of the person's files (an argument or the stdin).
+    pub fn note_input_run(&self, h: &Host<'_>, argv: &[Value], stdin: &Value) -> JR<()> {
+        let copied = self.copied_inputs();
+        let on_file = argv.iter().skip(1).any(|arg| copied.iter().any(|item| py::str_of(arg).contains(&py::str_of(get(item, "path")))));
+        let on_stdin = !stdin.is_null() && copied.iter().any(|item| !get(item, "text").is_null() && py::eq(stdin, get(item, "text")));
+        if on_file || on_stdin {
+            let state = self.source_state(h)?;
+            let stdin_value = if on_stdin { py::bytes_value(&py::encode(stdin)?) } else { Value::Null };
+            self.tl(|t| t.input_run = Some(dict(vec![("state", s(&state)), ("argv", Value::Array(argv.to_vec())), ("stdin", stdin_value)])));
+        }
+        Ok(())
+    }
+
+    /// Finish refusal while the current source has not run on the person's file, else None.
+    /// Window apps are observed instead (observe_required); they take no command-line input.
+    pub fn real_input_gate(&self, h: &Host<'_>) -> JR<Option<Value>> {
+        let copied = self.copied_inputs();
+        if copied.is_empty() || py::truthy(&self.contract_get("needs_launch")) {
+            return Ok(None);
+        }
+        let run = self.st().tl.input_run.clone();
+        if let Some(run) = run {
+            if py::eq(get(&run, "state"), &s(&self.source_state(h)?)) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(dict(vec![
+            ("ok", json!(false)),
+            ("verified", json!(false)),
+            ("stage", s("real_input_required")),
+            ("files", Value::Array(copied.iter().map(|item| get(item, "path").clone()).collect())),
+            ("note", s(dt::REAL_INPUT_REQUIRED_NOTE)),
+        ])))
+    }
+
+    /// The host runs the actor's last command on the person's file, on a restored copy.
+    /// The right output is unknown, so only a crash, a timeout or no output at all is refused.
+    pub async fn real_input_check(&self, h: &Host<'_>, turn: i64) -> JR<Option<Value>> {
+        let run = self.st().tl.input_run.clone();
+        if self.real_input_gate(h)?.is_some() || run.is_none() {
+            return Ok(None);
+        }
+        let run = run.expect("input run");
+        self.phase(h, "Progetto: provo il programma sul file della persona.").await?;
+        // The person's copy is somewhere else: the host runs on a copy at another path, so a
+        // program that opens build/in/ itself fails here (0.2.10 native chat: "file non trovato"
+        // for the person).
+        let (input_dir, check_dir) = (self.a().input_dir.clone(), self.a().check_dir.clone());
+        h.workspace.remove_output(&input_dir)?;
+        h.workspace.remove_output(&check_dir)?;
+        for item in self.copied_inputs() {
+            h.workspace.write_output(&format!("{}/{}", check_dir, py::str_of(get(&item, "name"))), get(&item, "data"))?;
+        }
+        let original: Vec<Value> = py::list(get(&run, "argv")).to_vec();
+        let argv: Vec<Value> = original.iter().map(|arg| s(&py::str_of(arg).replace(&format!("{input_dir}/"), &format!("{check_dir}/")))).collect();
+        let moved = argv != original;
+        let stdin = get(&run, "stdin").clone();
+        let outcome = match self.remaining(h) {
+            Ok(remaining) => self.run_argv(h, &argv, py_min(json!(120), py::float(remaining)), stdin.clone()).await,
+            Err(error) => Err(error),
+        };
+        h.workspace.remove_output(&check_dir)?;
+        for item in self.copied_inputs() {
+            h.workspace.write_output(&py::str_of(get(&item, "path")), get(&item, "data"))?;
+        }
+        let result = outcome?;
+        if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
+            return Err(JobError::cancelled());
+        }
+        let printed = !text::strip(&py::str_or_empty(get(&result, "stdout"))).is_empty();
+        let reason = if py::truthy(get(&result, "ok")) && printed {
+            None
+        } else if py::truthy(get(&result, "ok")) {
+            Some(s("no_output"))
+        } else if py::truthy(get(&result, "reason")) {
+            Some(get(&result, "reason").clone())
+        } else {
+            Some(s("program_failed"))
+        };
+        let mut row = dict(vec![
+            ("step", json!(turn)),
+            ("phase", s("real_input")),
+            ("ok", json!(reason.is_none())),
+            ("program", argv[0].clone()),
+            ("exit_code", get(&result, "exit_code").clone()),
+            ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
+        ]);
+        if let Some(reason) = &reason {
+            py::set(&mut row, "reason", reason.clone());
+        }
+        self.history_push(row);
+        let Some(reason) = reason else {
+            let first = earendel_core::developer_memory::first_lines(get(&result, "stdout"), 4).map_err(JobError::value)?;
+            self.tl(|t| t.input_output = s(&first));
+            if let Some(change) = self.output_change(get(&result, "stdout")) {
+                let gone = change["gone"].clone();
+                let (shown, refusals) = {
+                    let st = self.st();
+                    (st.tl.change_shown.clone(), st.tl.change_refusals)
+                };
+                if py::truthy(&gone) && !py::eq(&gone, &shown) && refusals < 2 {
+                    self.tl(|t| {
+                        t.change_shown = gone.clone();
+                        t.change_refusals = refusals + 1;
+                    });
+                    let n = |k: &str| json!(py::list(&change[k]).len());
+                    self.history_push(dict(vec![
+                        ("step", json!(turn)),
+                        ("phase", s("output_changed")),
+                        ("removed", n("removed")),
+                        ("added", n("added")),
+                        ("gone", n("gone")),
+                        ("new", n("new")),
+                    ]));
+                    let mut refusal = dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("output_changed"))]);
+                    for (k, v) in change.as_object().expect("dict") {
+                        py::set(&mut refusal, k, v.clone());
+                    }
+                    py::set(&mut refusal, "note", s(dt::OUTPUT_CHANGED_NOTE));
+                    return Ok(Some(refusal));
+                }
+            }
+            return Ok(None);
+        };
+        let root = self.root_prefix(h)?;
+        let mut note = dt::REAL_INPUT_NOTE.to_string();
+        if reason.as_str() == Some("no_output") {
+            note.push_str(" It printed nothing: print the result, or at least what it did and where it wrote it.");
+        }
+        if moved {
+            note.push_str(&format!(
+                " The host put the file at another path ({check_dir}/), as the person's copy will be: the program must open the path given as its argument, never {input_dir}/."
+            ));
+        }
+        let command = format!("{}{}", dt::shown(&argv), if stdin.is_null() { "" } else { " < (the file as stdin)" });
+        let mut refusal = dict(vec![
+            ("ok", json!(false)),
+            ("verified", json!(false)),
+            ("stage", s("real_input")),
+            ("reason", reason),
+            ("command", s(&command)),
+            ("exit_code", get(&result, "exit_code").clone()),
+            ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
+            ("note", s(&note)),
+        ]);
+        if py::truthy(get(&result, "stderr")) {
+            py::set(&mut refusal, "stderr", s(&tail(&dt::failure_focus(&without_root(get(&result, "stderr"), &root)), 1500)));
+        }
+        if py::truthy(get(&result, "stdout")) {
+            py::set(&mut refusal, "stdout", s(&dt::excerpt(&without_root(get(&result, "stdout"), &root), 1024)));
+        }
+        Ok(Some(refusal))
+    }
+
+    // Conversation -------------------------------------------------------
+
+    /// Stable prefix: system prompt and the first user message never change.
+    pub fn opening(&self, h: &Host<'_>) -> JR<Value> {
+        let support = self.st().support.clone();
+        let rows = h.workspace.list_files()?;
+        let mut files = Vec::new();
+        for row in py::list(&rows) {
+            let mut item = dict(vec![("path", py::idx(row, "path")?.clone()), ("bytes", py::idx(row, "bytes")?.clone())]);
+            if py::truthy(&support) && py::eq(get(row, "path"), &support["path"]) {
+                py::set(&mut item, "read_only", json!(true));
+            }
+            files.push(item);
+        }
+        let contract = self.contract();
+        let request = py::idx(&contract, "request")?.clone();
+        let preferences = self.st().tl.preferences.clone();
+        let language: Value = match crate::developer_brief::request_language(&request) {
+            Some(l) => s(l),
+            None => get(&preferences, "language").clone(),
+        };
+        let mut parts = vec![
+            format!("<request>\n{}\n</request>", py::fstr(&request)),
+            format!("<runtime>{}</runtime>\n<role>{}</role>", py::fstr(py::idx(&contract, "runtime")?), py::fstr(py::idx(&contract, "role")?)),
+        ];
+        let brief = self.st().tl.brief.clone();
+        if py::truthy(&brief) {
+            let rendered = crate::developer_brief::render_for_model(&brief).map_err(JobError::from)?;
+            parts.insert(
+                1,
+                format!("<brief note=\"A structured reading of the request above. Work from both; where they differ, the request is authoritative.\">\n{rendered}\n</brief>"),
+            );
+        }
+        if py::truthy(&support) {
+            parts.push(format!(
+                "<host_support path=\"{}\" read_only=\"true\">\n{}\n</host_support>",
+                py::fstr(&support["path"]),
+                py::fstr(&support["api"])
+            ));
+            if !files.iter().any(|row| !py::truthy(get(row, "read_only"))) {
+                parts.push(format!(
+                    "<api_example id=\"{}\">\nAPI documentation only: adapt it to the request and write the application's own tests.\n{}\n</api_example>",
+                    dj::MACOS_API_EXAMPLE_ID,
+                    dj::MACOS_API_EXAMPLE
+                ));
+            }
+        }
+        let checks: Vec<String> = self
+            .mandatory_checks(h)?
+            .iter()
+            .map(|c| {
+                let path = get(c, "path");
+                format!("{} {}", py::fstr(get(c, "profile")), if py::truthy(path) { py::fstr(path) } else { "(default)".into() })
+            })
+            .collect();
+        let commands = if h.workspace.has("commands") { py::idx(&h.workspace.commands()?, "commands")?.clone() } else { json!({}) };
+        let mut installed = Vec::new();
+        let mut missing = Vec::new();
+        if let Some(m) = py::plain_dict(&commands) {
+            for (name, ok) in m {
+                if py::truthy(ok) {
+                    installed.push(name.clone());
+                } else {
+                    missing.push(name.clone());
+                }
+            }
+        }
+        let or_none = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
+        parts.push(format!("<commands>installed: {}; not installed: {}</commands>", or_none(installed), or_none(missing)));
+        let helper = self.st().tl.data_helper.clone();
+        if helper.as_str() == Some("leggi_dati.js") {
+            parts.push("<helpers>leggi_dati.js is in the project, prepared by the host and tested on real exports: use it to read the person's files instead of writing your own parsing. loadTable(path)->[header,rows] detects the delimiter and the header; findColumn(header, word, ...) matches names by meaning (\"date\" also finds Data, Timestamp, Giorno; also groups amount, name, description, category, duration); parseDate(text)->Date|null (local time), parseTime(text)->{hour,minute,second}|null, parseDuration(text)->seconds|null (1:07:05, 33:42, 1h05, 45 = minutes; two parts like 7:30 are minutes:seconds unless you pass parseDuration(text, 'hours') for hours worked or opening times), parseNumber(text)->number|null (decimal commas, thousands, currency; null for a time or a date). Import it: const {loadTable, findColumn, parseDate, parseTime, parseDuration, parseNumber} = require('./leggi_dati');</helpers>".to_string());
+        } else if py::truthy(&helper) {
+            parts.push("<helpers>leggi_dati.py is in the project, prepared by the host and tested on real exports: use it to read the person's files instead of writing your own parsing. load_table(path)->(header,rows) detects the delimiter and the header; find_column(header, word, ...) matches names by meaning (\"date\" also finds Data, Timestamp, Giorno; also groups amount, name, description, category, duration); parse_date(text)->datetime|None, parse_time(text)->time|None, parse_duration(text)->timedelta|None (1:07:05, 33:42, 1h05, 45 = minutes; two parts like 7:30 are minutes:seconds unless you pass two_parts=\"hours\" for hours worked or opening times), parse_number(text)->float|None (decimal commas, thousands, currency; None for a time or a date). Import it: from leggi_dati import load_table, find_column, parse_date, parse_time, parse_duration, parse_number.</helpers>".to_string());
+        }
+        if !self.st().tl.inputs.is_empty() {
+            parts.push(self.person_files_block());
+        }
+        let skills = self.skills();
+        if !skills.is_empty() {
+            let lines: Vec<String> = skills.iter().map(|(name, t)| format!("- {name}: {t}")).collect();
+            parts.push(format!("<skills>\n{}\n</skills>", lines.join("\n")));
+        }
+        let memory = self.st().tl.memory_text.clone();
+        if py::truthy(&memory) {
+            parts.push(format!(
+                "<project_memory note=\"Kept from earlier turns of this project: your note at delivery and the person's corrections. The current files and the request are authoritative.\">\n{}\n</project_memory>",
+                py::fstr(&memory)
+            ));
+        }
+        parts.push(format!("<files>\n{}\n</files>", py::dumps_utf8(&Value::Array(files))?));
+        parts.push(format!("<mandatory_checks>{}</mandatory_checks>", checks.join(", ")));
+        if py::truthy(&language) {
+            let l = py::fstr(&language);
+            parts.push(format!("<language>The person writes in {l}. Everything the program shows them (labels, messages, errors, usage text, window titles) is in {l}, unless the request fixes an exact output text. Your finish summary is in {l} too.</language>"));
+        }
+        if py::eq(get(&preferences, "language"), &language) {
+            if let Some(block) = earendel_core::developer_memory::preferences_block(&preferences).map_err(JobError::value)? {
+                parts.push(block);
+            }
+        }
+        if py::truthy(get(&contract, "continues")) {
+            parts.push("<follow_up>The person already has the program from their earlier request in this project, and the last part of the request is their reply after using it. First read the current files, then reproduce what they report by running the program (on their file when attached) and see it fail; then change only what causes it and run it again. Keep what already works; do not rewrite the program from scratch.</follow_up>".to_string());
+            let previous = self.st().tl.previous_output.clone();
+            if let Some(previous) = previous.as_str() {
+                parts.push(format!(
+                    "<previous_output untrusted=\"true\" note=\"What the program printed on the person's file before this turn, run by the host. Every line the person did not ask to change must stay as it is.\">\n{}\n</previous_output>",
+                    dt::excerpt(previous, 1536)
+                ));
+            }
+        }
+        if self.script_only() {
+            parts.push("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks. The host runs it on real input again at finish.</verification>".to_string());
+            parts.push("Start now: inspect what you need, implement the request, run it on real input, and call finish when it is complete.".to_string());
+        } else {
+            parts.push("Start now: inspect what you need, implement the request with tests, run the checks, and call finish when it is complete.".to_string());
+        }
+        let system = if self.a().shell { dt::TOOL_INSTRUCTION } else { dt::NO_SHELL_INSTRUCTION };
+        Ok(json!([{"role": "system", "content": system}, {"role": "user", "content": parts.join("\n\n")}]))
+    }
+
+    /// `_skills()`: the skills index, or nothing when it cannot be read.
+    fn skills(&self) -> Vec<(String, String)> {
+        let dir = self.cfg().scripts_dir.join("developer-skills");
+        earendel_core::developer_skills::index(&dir).unwrap_or_default()
+    }
+
+    /// pairs: [(full_message, elided_message)] appended as one sticky unit.
+    pub fn add_exchange(&self, pairs: Vec<(Value, Option<Value>)>) {
+        self.tl(|t| t.exchanges.push(pairs));
+    }
+
+    /// `self.messages`: the complete transcript, never shortened.
+    pub fn messages(&self) -> Vec<Value> {
+        let st = self.st();
+        let mut out = st.tl.opening.clone();
+        for exchange in &st.tl.exchanges {
+            out.extend(exchange.iter().map(|(full, _)| full.clone()));
+        }
+        out
+    }
+
+    pub fn render(&self) -> Vec<Value> {
+        let st = self.st();
+        render_state(&st.tl)
+    }
+
+    /// Sticky elision: shorten the oldest exchanges in one batch so the prefix stays stable.
+    pub fn view(&self) -> JR<Value> {
+        let mut st = self.st();
+        let t = &mut st.tl;
+        let cfg = t.cfg.clone();
+        let view = Value::Array(render_state(t));
+        if dt::size(&view)? <= cfg.tool_context_bytes {
+            return Ok(view);
+        }
+        let target = (cfg.tool_context_bytes as f64 * cfg.elide_target).trunc() as usize;
+        let upper = t.exchanges.len().saturating_sub(cfg.keep_recent_exchanges).max(t.dropped);
+        for index in t.dropped..upper {
+            if !t.elided.contains(&index) {
+                t.elided.insert(index);
+                if dt::size(&Value::Array(render_state(t)))? <= target {
+                    break;
+                }
+            }
+        }
+        // Dropping shifts the prefix, so it is only a last resort over the hard budget.
+        while dt::size(&Value::Array(render_state(t)))? > cfg.tool_context_bytes
+            && (t.dropped as i64) < t.exchanges.len() as i64 - cfg.keep_recent_exchanges as i64
+        {
+            t.dropped += 1;
+        }
+        let view = Value::Array(render_state(t));
+        if dt::size(&view)? > cfg.tool_context_bytes {
+            return Err(JobError::value("project_context_too_large"));
+        }
+        Ok(view)
+    }
+
+    // Tools --------------------------------------------------------------
+
+    pub fn tool_arguments(&self, name: &str, arguments: &Value) -> JR<Value> {
+        let Some((required, optional)) = dt::tool_contract(name) else {
+            return Err(JobError::value("unknown_tool"));
+        };
+        let mut arguments = arguments.clone();
+        if let Some(t) = pyobj::py_str(&arguments).map(|t| t.lossy()) {
+            arguments = if text::strip(&t).is_empty() {
+                json!({})
+            } else {
+                pyobj::loads(&s(&t), &pyobj::Loads::default()).map_err(|_| JobError::value("invalid_arguments"))?
+            };
+        }
+        if !py::is_dict(&arguments) {
+            return Err(JobError::value("invalid_arguments"));
+        }
+        let keys: Vec<String> = match py::plain_dict(&arguments) {
+            Some(m) => m.keys().cloned().collect(),
+            None => vec!["\u{0}nonstr".into()],
+        };
+        let fits = required.iter().all(|r| keys.iter().any(|k| k == r))
+            && keys.iter().all(|k| required.contains(&k.as_str()) || optional.contains(&k.as_str()));
+        if !fits {
+            return Err(JobError::value("arguments_mismatch"));
+        }
+        if name == "update_plan" {
+            if let Some(steps) = arguments["steps"].as_str() {
+                let parsed = pyobj::loads(&s(steps), &pyobj::Loads::default()).map_err(|_| JobError::value("invalid_arguments"))?;
+                arguments = dict(vec![("steps", parsed)]);
+            }
+        }
+        if !py::plain_dict(&arguments).expect("dict").iter().all(|(k, v)| k == "steps" || py::is_str(v)) {
+            return Err(JobError::value("arguments_must_be_strings"));
+        }
+        Ok(arguments)
+    }
+
+    pub fn check_feedback(&self, h: &Host<'_>, check: &Value, result: &Value) -> JR<Value> {
+        let root = self.root_prefix(h)?;
+        let clean = |v: &Value| py::str_or_empty(v).replace(&root, "");
+        let mut feedback = dict(vec![
+            ("profile", py::idx(check, "profile")?.clone()),
+            ("path", py::idx(check, "path")?.clone()),
+            ("ok", json!(py::truthy(get(result, "ok")))),
+            ("exit_code", get(result, "exit_code").clone()),
+            ("timed_out", json!(py::truthy(get(result, "timed_out")))),
+        ]);
+        if py::truthy(get(result, "host_note")) {
+            py::set(&mut feedback, "host_note", get(result, "host_note").clone());
+        }
+        if py::truthy(get(result, "reason")) {
+            py::set(&mut feedback, "reason", get(result, "reason").clone());
+            if get(result, "reason").as_str().is_some_and(|r| ["no_test_summary", "no_tests_executed", "tests_failed_despite_exit_0"].contains(&r)) {
+                py::set(&mut feedback, "detail", s(dj::TEST_EVIDENCE_NOTE));
+            }
+        }
+        let mut cap = self.tcfg().output_excerpt_bytes;
+        let profile = py::str_of(py::idx(check, "profile")?);
+        if profile.starts_with("rust_") && !py::truthy(get(result, "ok")) {
+            let merged = py::merge(check, result);
+            let summary = dj::rust_error_summary(&[merged], h.workspace.root()?.as_deref(), 4096)?;
+            if py::truthy(&summary["errors"]) {
+                py::set(&mut feedback, "compiler_errors", summary["errors"].clone());
+                py::set(&mut feedback, "omitted_error_count", summary["omitted_error_count"].clone());
+                cap = 1024;
+            }
+        }
+        for stream in ["stdout", "stderr"] {
+            if py::truthy(get(result, stream)) {
+                let t = clean(get(result, stream));
+                let shown = if py::truthy(get(result, "ok")) || py::has(&feedback, "compiler_errors") { dt::excerpt(&t, cap) } else { dt::failure_focus(&t) };
+                py::set(&mut feedback, stream, s(&shown));
+            }
+        }
+        if profile == "rust_build" && py::truthy(get(result, "ok")) {
+            // Run 2: an empty result could not tell "no warnings" from "output not shown".
+            let stderr = py::str_or_empty(get(result, "stderr"));
+            let warnings = pycompat::pyre!(r"^warning(\[\w+\])?: (?!\d+ warnings? emitted)", pycompat::re::M).finditer(&stderr).len();
+            py::set(&mut feedback, "built", s(dt::RUST_BUILD_NOTE));
+            if warnings > 0 {
+                py::set(&mut feedback, "warnings", json!(warnings));
+            } else if text::strip(&stderr).is_empty() {
+                py::set(&mut feedback, "compiler_output", s("none: no errors and no warnings"));
+            }
+        } else if py::truthy(get(result, "ok")) && !py::truthy(get(result, "stdout")) && !py::truthy(get(result, "stderr")) {
+            py::set(&mut feedback, "output", s("none"));
+        }
+        let out = py::str_or_empty(get(result, "stdout"));
+        if !py::truthy(get(result, "ok"))
+            && profile == "rust_test"
+            && pycompat::pyre!(r"running \d+ tests?").is_search(&out)
+            && !out.contains("test result:")
+        {
+            py::set(&mut feedback, "detail", s("The test process ended before the test summary: a test or the code it calls exited the process (std::process::exit, abort, a panic outside a test)."));
+        }
+        Ok(feedback)
+    }
+
+    pub fn stray_note(&self, h: &Host<'_>) -> JR<Option<String>> {
+        if !h.workspace.has("remove_stray_outputs") {
+            return Ok(None);
+        }
+        let removed = h.workspace.remove_stray_outputs()?;
+        if !py::truthy(&removed) {
+            return Ok(None);
+        }
+        self.history_push(dict(vec![("phase", s("stray_outputs_removed")), ("paths", removed.clone())]));
+        let names: Vec<String> = py::items(&removed).cloned().unwrap_or_default().iter().map(py::str_of).collect();
+        Ok(Some(format!(
+            "The host removed {}: tests and programs may write only under build/ at the project root (for example build/test-data/).",
+            names.join(", ")
+        )))
+    }
+
+    pub async fn run_one_check(&self, h: &Host<'_>, check: &Value, turn: i64, origin: &str) -> JR<Value> {
+        let checking = monotonic();
+        let raw = async {
+            let remaining = self.remaining(h)?;
+            self.check(h, check, remaining).await
+        }
+        .await;
+        self.spent("checks", checking);
+        let mut result = dj::guard_test_result(get(check, "profile"), &raw?);
+        if let Some(note) = self.stray_note(h)? {
+            result = py::merge(&result, &dict(vec![("host_note", s(&note))]));
+        }
+        let row = py::merge(&dict(vec![("profile", get(check, "profile").clone()), ("path", get(check, "path").clone())]), &result);
+        if get(check, "profile").as_str() == Some("rust_build") && py::truthy(get(&result, "ok")) && origin != "previous" {
+            let state = self.source_state(h)?;
+            self.tl(|t| t.app_state = Some(state));
+        }
+        let mut history_row = dict(vec![("step", json!(turn)), ("phase", s("check")), ("origin", s(origin))]);
+        for (k, v) in py::plain_dict(&row).expect("dict") {
+            if k != "artifacts" {
+                py::set(&mut history_row, k, v.clone());
+            }
+        }
+        self.history_push(history_row);
+        let key = if py::truthy(get(&result, "ok")) { "checks_passed" } else { "checks_failed" };
+        self.progress_event(h, None, true, vec![("checks_completed", self.bump("checks_completed")), (key, self.bump(key))]);
+        if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
+            return Err(JobError::cancelled());
+        }
+        Ok(row)
+    }
+
+    pub fn write(&self, h: &Host<'_>, plan: &Value) -> JR<Option<Value>> {
+        let support = self.st().support.clone();
+        let cfg = self.cfg();
+        let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: false };
+        match dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) {
+            Ok(()) => {}
+            Err(error) if error.is("OSError") || error.is("ValueError") => {
+                let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
+                if let Some(detail) = error.attr("plan_error") {
+                    py::set(&mut failure, "detail", detail.clone());
+                }
+                return Ok(Some(failure));
+            }
+            Err(error) => return Err(error),
+        }
+        self.current_review(h)?; // a changed source invalidates any earlier review
+        Ok(None)
+    }
+
+    pub fn live(&self, h: &Host<'_>, kind: &str, t: &str) {
+        if let Some(sink) = h.live_sink {
+            let _ = sink.call_sync(vec![s(kind), s(t)], Map::new());
+        }
+    }
+
+    pub fn source_state(&self, h: &Host<'_>) -> JR<String> {
+        let files = h.workspace.list_files()?;
+        let mut rows = Vec::new();
+        for row in py::list(&files) {
+            rows.push((py::str_of(py::idx(row, "path")?), py::idx(row, "sha256")?.clone()));
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| py::str_of(&a.1).cmp(&py::str_of(&b.1))));
+        let value = Value::Array(rows.into_iter().map(|(p, h)| json!([p, h])).collect());
+        Ok(py::sha256_hex(py::dumps_default(&value)?.as_bytes()))
+    }
+
+    /// Loop breaker (2026-10-20): 13 of 15 unfinished runs repeated one call, or toggled two
+    /// edits, for dozens of turns. A call identical to an earlier one on the same source cannot
+    /// give new information, so it is not run; an edit that restores an earlier source is named.
+    pub async fn guarded_call(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
+        let key = (name.to_string(), arguments_key(arguments)?);
+        let state = self.source_state(h)?;
+        let seen = self.st().tl.calls_seen.get(&key).cloned();
+        if name != "finish" {
+            if let Some((seen_state, seen_turn, short)) = &seen {
+                if *seen_state == state {
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("repeat")), ("tool", s(name)), ("of_turn", json!(seen_turn))]));
+                    return Ok((
+                        dict(vec![
+                            ("ok", json!(false)),
+                            ("reason", s("repeated_call")),
+                            ("detail", s(&format!("Identical to your call in turn {seen_turn}, and no file changed since: it would give the same result ({short}). Change the code or do something different."))),
+                        ]),
+                        None,
+                    ));
+                }
+            }
+        }
+        self.tl(|t| {
+            t.states_seen.entry(state.clone()).or_insert(turn);
+            let count = t.tool_counts.get(name).and_then(Value::as_i64).unwrap_or(0);
+            t.tool_counts.insert(name.into(), json!(count + 1));
+        });
+        let changes = ["write_file", "apply_edit", "delete_file"].contains(&name);
+        let before_change = if changes { Some(self.source_snapshot(h)?) } else { None };
+        let (result, final_) = self.call_tool(h, name, arguments, turn).await?;
+        let mut result = match result {
+            Some(result) => result,
+            None => {
+                let f = final_.clone().unwrap_or(Value::Null);
+                dict(vec![("ok", json!(false)), ("reason", get(&f, "reason").clone()), ("detail", get(&f, "detail").clone())])
+            }
+        };
+        self.live(h, "step", &dt::step_text(name, arguments, &result));
+        let after = self.source_state(h)?;
+        if changes && after != state {
+            self.tl(|t| t.previous_sources = before_change);
+        }
+        let mut short_map = Map::new();
+        for k in ["ok", "reason", "exit_code"] {
+            if py::has(&result, k) {
+                short_map.insert(k.into(), result[k].clone());
+            }
+        }
+        let short = py::dumps_default(&Value::Object(short_map))?;
+        self.tl(|t| {
+            t.calls_seen.insert(key, (after.clone(), turn, short));
+        });
+        if name == "run_check" {
+            if py::truthy(get(&result, "ok")) {
+                self.tl(|t| t.failing_checks = 0);
+            } else {
+                let failing = self.tl(|t| {
+                    t.failing_checks += 1;
+                    t.failing_checks
+                });
+                if failing % 3 == 0 {
+                    result = py::merge(&result, &dict(vec![(
+                        "reflect",
+                        s(&format!("Checks have now failed {failing} times in a row. Stop editing for one turn: list 3 to 5 different possible causes of this failure, check the likeliest by reading the code or running the program on a small input, then change one thing. If a test itself may be wrong, compare it with the request, not with your code.")),
+                    )]));
+                }
+            }
+        }
+        if (name == "write_file" || name == "apply_edit") && py::truthy(get(&result, "ok")) && after != state && self.script_only() && !h.cancel.is_set() {
+            if let Some(rerun) = self.run_after_edit(h).await? {
+                result = py::merge(&result, &dict(vec![("program_after_edit", rerun)]));
+            }
+        }
+        if after != state {
+            let earlier = self.st().tl.states_seen.get(&after).copied();
+            if let Some(earlier) = earlier.filter(|e| *e < turn) {
+                result = py::merge(&result, &dict(vec![(
+                    "note",
+                    s(&format!("The project files are now exactly as they were in turn {earlier}: this change undoes your later changes. Decide what the real cause of the failure is before editing again.")),
+                )]));
+            }
+            self.tl(|t| {
+                t.states_seen.entry(after.clone()).or_insert(turn);
+            });
+        }
+        Ok((result, final_))
+    }
+
+    /// Returns (result, final_job_result_or_None).
+    pub async fn call_tool(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        let rows = h.workspace.list_files()?;
+        let mut paths: Vec<(String, Value)> = Vec::new();
+        for row in py::list(&rows) {
+            let path = py::str_of(py::idx(row, "path")?);
+            match paths.iter_mut().find(|(p, _)| *p == path) {
+                Some(slot) => slot.1 = row.clone(),
+                None => paths.push((path, row.clone())),
+            }
+        }
+        let find = |p: &str| paths.iter().find(|(k, _)| k == p).map(|(_, r)| r.clone());
+        let sorted_paths = || {
+            let mut v: Vec<String> = paths.iter().map(|(p, _)| p.clone()).collect();
+            v.sort();
+            json!(v)
+        };
+        let arg = |k: &str| get(arguments, k).clone();
+        let support = self.st().support.clone();
+        // arguments.get('on', 'current'), read only by run_check and run_command (after delete_file).
+        let on = if py::has(arguments, "on") { py::str_of(&arg("on")) } else { "current".to_string() };
+        match name {
+            "list_files" => {
+                let files: Vec<Value> = paths
+                    .iter()
+                    .map(|(p, r)| {
+                        let mut item = dict(vec![("path", s(p)), ("bytes", get(r, "bytes").clone()), ("sha256", get(r, "sha256").clone())]);
+                        if py::truthy(&support) && support["path"].as_str() == Some(p.as_str()) {
+                            py::set(&mut item, "read_only", json!(true));
+                        }
+                        item
+                    })
+                    .collect();
+                return Ok((Some(dict(vec![("ok", json!(true)), ("files", Value::Array(files))])), None));
+            }
+            "read_file" => {
+                let path = arg("path");
+                let Some(row) = find(&py::str_of(&path)) else {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("file_missing")), ("files", sorted_paths())])), None));
+                };
+                let content = h.workspace.read_file(&path)?;
+                let t = py::text_of(&content).unwrap_or_default();
+                let limit = self.tcfg().read_limit_bytes;
+                let mut out = dict(vec![("ok", json!(true)), ("path", path.clone()), ("sha256", get(&row, "sha256").clone()), ("content", s(&dt::excerpt(&t, limit)))]);
+                if py::encode(&content)?.len() > limit {
+                    py::set(&mut out, "truncated", json!(true));
+                }
+                return Ok((Some(out), None));
+            }
+            _ => {}
+        }
+        if name == "write_file" || name == "apply_edit" {
+            let candidate = if py::truthy(&arg("content")) { arg("content") } else if py::truthy(&arg("new")) { arg("new") } else { s("") };
+            if dt::elided_marker(&py::str_of(&candidate)) {
+                // 2026-10-20 native test: the model copied the history placeholder "[10264 bytes
+                // elided]" into a source file. Shortened history is never content.
+                return Ok((
+                    Some(dict(vec![
+                        ("ok", json!(false)),
+                        ("reason", s("placeholder_content")),
+                        ("path", arg("path")),
+                        ("detail", s("The text \"[N bytes elided]\" only marks an earlier call that was shortened in your history; it is not file content. Read the file with read_file and write the real, complete content.")),
+                    ])),
+                    None,
+                ));
+            }
+        }
+        match name {
+            "write_file" => {
+                let (path, content) = (arg("path"), arg("content"));
+                let before = find(&py::str_of(&path)).map(|r| get(&r, "sha256").clone()).unwrap_or(Value::Null);
+                let after = py::sha_text(&content)?;
+                if py::eq(&before, &s(&after)) {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("no_change")), ("path", path), ("detail", s("The file already has exactly this content."))])), None));
+                }
+                let plan = dict(vec![("files", json!([{"path": path.clone(), "content": content.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
+                if let Some(failure) = self.write(h, &plan)? {
+                    return Ok((Some(failure), None));
+                }
+                Ok((
+                    Some(dict(vec![
+                        ("ok", json!(true)),
+                        ("path", path),
+                        ("bytes", json!(py::encode(&content)?.len())),
+                        ("sha256", s(&after)),
+                        ("changed", json!(!py::eq(&before, &s(&after)))),
+                    ])),
+                    None,
+                ))
+            }
+            "apply_edit" => {
+                let path = arg("path");
+                let Some(row) = find(&py::str_of(&path)) else {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("edit_file_missing")), ("files", sorted_paths())])), None));
+                };
+                if py::eq(&arg("old"), &arg("new")) {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("no_change")), ("path", path), ("detail", s("old and new are identical: the edit would change nothing."))])), None));
+                }
+                let plan = dict(vec![
+                    ("files", json!([])),
+                    ("edits", json!([{"path": path.clone(), "before_sha256": get(&row, "sha256").clone(), "old": arg("old"), "new": arg("new")}])),
+                    ("checks", json!([])),
+                    ("finish", json!(false)),
+                    ("summary", s("")),
+                ]);
+                if let Some(mut failure) = self.write(h, &plan)? {
+                    let current = h.workspace.read_file(&path)?;
+                    let closest = dt::closest_fragment(&py::str_of(&current), &py::str_of(&arg("old")), 1);
+                    if !closest.is_empty() && py::dumps_default(&failure)?.contains("missing") {
+                        failure = py::merge(&failure, &dict(vec![
+                            ("did_you_mean", s(&closest)),
+                            ("detail", s("old does not occur in the file. These are the actual lines that look most like it: copy old exactly from them.")),
+                        ]));
+                    }
+                    return Ok((Some(failure), None));
+                }
+                let t = h.workspace.read_file(&path)?;
+                let bytes = py::encode(&t)?;
+                Ok((Some(dict(vec![("ok", json!(true)), ("path", path), ("bytes", json!(bytes.len())), ("sha256", s(&py::sha256_hex(&bytes)))])), None))
+            }
+            "delete_file" => Ok((Some(self.delete_file(h, &arg("path"), turn)?), None)),
+            "run_check" | "run_command" if !(on == "current" || on == "previous") => {
+                Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_on")), ("allowed", json!(["current", "previous"]))])), None))
+            }
+            "run_check" => {
+                let check = dict(vec![("profile", arg("profile")), ("path", if py::has(arguments, "path") { arg("path") } else { s("") })]);
+                if !arg("profile").as_str().is_some_and(|p| dt::TOOL_PROFILES.contains(&p)) {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("unsupported_profile")), ("allowed", json!(dt::TOOL_PROFILES))])), None));
+                }
+                if on == "previous" {
+                    let profile = py::str_of(&arg("profile"));
+                    if !(profile.ends_with("_test") || profile.ends_with("_check")) {
+                        // A build on the old files would leave build/app older than the source.
+                        return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("previous_only_for_tests_and_commands"))])), None));
+                    }
+                    let shown = self
+                        .on_previous(h, turn, || self.run_one_check(h, &check, turn, "previous"), |row| self.check_feedback(h, &check, &row))
+                        .await?;
+                    return Ok((Some(shown), None));
+                }
+                self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
+                let row = self.run_one_check(h, &check, turn, "actor").await?;
+                Ok((Some(self.check_feedback(h, &check, &row)?), None))
+            }
+            "run_command" => {
+                let stdin = if py::has(arguments, "stdin") { arg("stdin") } else { Value::Null };
+                let command = py::str_of(&arg("command"));
+                if on == "previous" {
+                    if dt::runs_app(&command) {
+                        return Ok((
+                            Some(dict(vec![
+                                ("ok", json!(false)),
+                                ("reason", s("previous_only_for_tests_and_commands")),
+                                ("detail", s("build/app is built from the current files; use run_check rust_test with on=previous to run tests on the old code.")),
+                            ])),
+                            None,
+                        ));
+                    }
+                    let shown = self.on_previous(h, turn, || self.run_command_with(h, &command, turn, &stdin, false), Ok).await?;
+                    return Ok((Some(shown), None));
+                }
+                Ok((Some(self.run_command(h, &command, turn, &stdin).await?), None))
+            }
+            "try_input_variants" => {
+                let how = if py::has(arguments, "how") { py::str_of(&arg("how")) } else { "file".into() };
+                Ok((Some(self.try_input_variants(h, &py::str_of(&arg("command")), &arg("input"), &how, turn).await?), None))
+            }
+            "observe_app" => {
+                let opt = |k: &str| if py::has(arguments, k) { arg(k) } else { s("") };
+                Ok((Some(self.observe_app(h, &opt("seconds"), &opt("keys"), &opt("screen"), &opt("screen_after"), turn).await?), None))
+            }
+            "update_plan" => {
+                let steps = arg("steps");
+                let valid = steps.as_array().is_some_and(|l| !l.is_empty() && l.len() <= 30 && l.iter().all(|x| py::is_dict(x) && py::is_str(get(x, "step"))));
+                if !valid {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_plan"))])), None));
+                }
+                let plan: Vec<Value> = steps
+                    .as_array()
+                    .expect("list")
+                    .iter()
+                    .map(|x| {
+                        let status = if py::has(x, "status") { get(x, "status").clone() } else { s("todo") };
+                        dict(vec![("step", s(text::head(&py::str_of(get(x, "step")), 200))), ("status", status)])
+                    })
+                    .collect();
+                let plan = Value::Array(plan);
+                self.tl(|t| t.plan = plan.clone());
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("plan")), ("plan", plan.clone())]));
+                Ok((Some(dict(vec![("ok", json!(true)), ("plan", plan)])), None))
+            }
+            "read_skill" => {
+                let dir = self.cfg().scripts_dir.join("developer-skills");
+                match earendel_core::developer_skills::read(&dir, &arg("name")) {
+                    Ok(content) => {
+                        // Which skills a job read, for its outcome per skill (M1.24, skill_usage).
+                        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("skill_read")), ("name", arg("name"))]));
+                        Ok((Some(dict(vec![("ok", json!(true)), ("name", arg("name")), ("content", s(&content))])), None))
+                    }
+                    Err(_) => {
+                        let names: Vec<Value> = self.skills().into_iter().map(|(n, _)| s(&n)).collect();
+                        Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("unknown_skill")), ("skills", Value::Array(names))])), None))
+                    }
+                }
+            }
+            "install_package" => {
+                let ecosystem = if py::has(arguments, "ecosystem") { arg("ecosystem") } else { s("") };
+                Ok((Some(h.workspace.install_package(&arg("name"), &ecosystem)?), None))
+            }
+            _ => {
+                let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
+                self.tl(|t| {
+                    t.memory_note = memory;
+                    t.finish_summary = arg("summary");
+                });
+                self.finish(h, &arg("summary"), turn).await
+            }
+        }
+    }
+
+    /// Remove one project source (run 1b: a sample written for try_input_variants shipped in the zip).
+    /// Only sources: the workspace refuses build/, host files and anything that is not a regular file.
+    pub fn delete_file(&self, h: &Host<'_>, path: &Value, turn: i64) -> JR<Value> {
+        let rows = h.workspace.list_files()?;
+        let mut paths: Vec<String> = Vec::new();
+        for row in py::list(&rows) {
+            paths.push(py::str_of(py::idx(row, "path")?));
+        }
+        paths.sort();
+        paths.dedup();
+        let support = self.st().support.clone();
+        if py::truthy(&support) && py::eq(path, py::idx(&support, "path")?) {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("read_only_host_support")), ("path", path.clone())]));
+        }
+        if !path.as_str().is_some_and(|p| paths.iter().any(|q| q == p)) {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("file_missing")), ("files", json!(paths))]));
+        }
+        let outcome = if h.workspace.has("delete_file") { h.workspace.delete_file(path).map(|_| ()) } else { Err(JobError::value("delete_unavailable")) };
+        match outcome {
+            Ok(()) => {}
+            Err(error) if error.is("OSError") || error.is("ValueError") => {
+                let reason = error.message().to_string();
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
+                return Ok(dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]));
+            }
+            Err(error) => return Err(error),
+        }
+        self.current_review(h)?; // a changed source invalidates any earlier review
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(true))]));
+        Ok(dict(vec![("ok", json!(true)), ("path", path.clone()), ("deleted", json!(true))]))
+    }
+
+    /// Run a test or command on the files as they were before the last change, then put the current
+    /// files back (run 2: a regression test could not be shown to fail on the old code).
+    pub async fn on_previous<'s, F, R>(&'s self, h: &Host<'_>, turn: i64, run: F, shown: impl FnOnce(Value) -> JR<Value>) -> JR<Value>
+    where
+        F: FnOnce() -> R,
+        R: std::future::Future<Output = JR<Value>> + 's,
+    {
+        let previous = self.st().tl.previous_sources.clone();
+        let Some(previous) = previous.filter(|p| !p.is_empty()) else {
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("no_previous_source")),
+                ("detail", s("No earlier version yet: on=previous needs a change made with write_file, apply_edit or delete_file in this job.")),
+            ]));
+        };
+        let current = self.source_snapshot(h)?;
+        let mut files: Vec<&String> = previous.keys().collect();
+        files.sort();
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("previous_source")), ("files", json!(files))]));
+        let ran = match self.replace_sources(h, &previous) {
+            Ok(()) => run().await,
+            Err(error) => Err(error),
+        };
+        let restored = self.replace_sources(h, &current);
+        if restored.is_err() {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("previous_source")), ("ok", json!(false)), ("reason", s("restore_failed"))]));
+        }
+        restored?;
+        let result = shown(ran?)?;
+        Ok(py::merge(&result, &dict(vec![("on", s("previous")), ("note", s(dt::PREVIOUS_NOTE))])))
+    }
+
+    fn replace_sources(&self, h: &Host<'_>, files: &Map<String, Value>) -> JR<()> {
+        let present = self.source_snapshot(h)?;
+        let mut gone: Vec<&String> = present.keys().filter(|p| !files.contains_key(*p)).collect();
+        gone.sort();
+        for path in gone {
+            h.workspace.delete_file(&s(path))?;
+        }
+        let mut wanted: Vec<(&String, &Value)> = files.iter().collect();
+        wanted.sort_by(|a, b| a.0.cmp(b.0));
+        for (path, text) in wanted {
+            if present.get(path) != Some(text) {
+                h.workspace.write_file(&s(path), text)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// build/app older than the source (run 1b: rust_test does not rebuild it, and an old binary ran):
+    /// the host runs rust_build first. Returns (note, failure feedback or None).
+    pub async fn rebuild_if_stale(&self, h: &Host<'_>, turn: i64) -> JR<(Option<String>, Option<Value>)> {
+        if self.contract_get("runtime").as_str() != Some("rust") {
+            return Ok((None, None));
+        }
+        let state = self.source_state(h)?;
+        if self.st().tl.app_state.as_deref() == Some(state.as_str()) {
+            return Ok((None, None));
+        }
+        let check = dict(vec![("profile", s("rust_build")), ("path", s(""))]);
+        let row = self.run_one_check(h, &check, turn, "rebuild").await?;
+        if !py::truthy(get(&row, "ok")) {
+            let feedback = self.check_feedback(h, &check, &row)?;
+            return Ok((None, Some(py::merge(&feedback, &dict(vec![("note", s("build/app was older than the source, and rebuilding it failed: fix the build."))])))));
+        }
+        Ok((Some("build/app was older than the source: the host ran rust_build first.".to_string()), None))
+    }
+
+    /// `_build_text(path)`: a text file a run wrote under build/ (Workspace.read_output never follows a
+    /// link), or None.
+    pub fn build_text(&self, h: &Host<'_>, path: &Value) -> JR<Option<String>> {
+        if !h.workspace.has("read_output") {
+            return Ok(None);
+        }
+        match h.workspace.read_output(path, self.a().max_input_bytes) {
+            Ok(text) => Ok(Some(py::str_of(&text))),
+            Err(error) if error.is("OSError") || error.is("ValueError") || error.is("UnicodeError") => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {
+        if !py::truthy(&self.contract_get("needs_launch")) || !h.workspace.has("observe_app") {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_window_app"))]));
+        }
+        let raw = py::str_of(seconds);
+        let seconds = if text::strip(&raw).is_empty() {
+            py::float(6.0)
+        } else {
+            match parse_float(&raw) {
+                Some(x) => py::float(x),
+                None => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_seconds"))])),
+            }
+        };
+        let (rebuilt, failure) = self.rebuild_if_stale(h, turn).await?;
+        if let Some(failure) = failure {
+            return Ok(failure);
+        }
+        let state = self.source_state(h)?;
+        let clean = |v: &Value| s(&py::str_of(v).replace([' ', '#'], ""));
+        let observing = monotonic();
+        let result = h
+            .workspace
+            .observe_app(seconds, s(&py::str_of(keys).replace(' ', "")), h.cancel.as_value(), clean(screen), clean(screen_after))
+            .await?;
+        self.spent("observe", observing);
+        let frames = if py::truthy(get(&result, "frames")) { py::list(get(&result, "frames")).to_vec() } else { Vec::new() };
+        self.history_push(dict(vec![
+            ("phase", s("observe")),
+            ("ok", get(&result, "ok").clone()),
+            ("frames", json!(frames.len())),
+            ("reason", get(&result, "reason").clone()),
+        ]));
+        if py::truthy(get(&result, "ok")) && !frames.is_empty() {
+            self.tl(|t| t.observed_state = Some(state));
+        }
+        let mut feedback = dict(vec![("ok", json!(py::truthy(get(&result, "ok")))), ("frames_recorded", json!(frames.len()))]);
+        for key in ["reason", "exit_code", "timed_out"] {
+            let v = get(&result, key);
+            if !(v.is_null() || py::eq(v, &json!(false))) {
+                py::set(&mut feedback, key, v.clone());
+            }
+        }
+        let noise = ["Connection invalid", "NSXPCSharedListener", "hiservices-xpcservice", "sandbox_extension_issue"];
+        let stderr_text = py::str_or_empty(get(&result, "stderr"));
+        let stderr: Vec<&str> = py::splitlines(&stderr_text).into_iter().filter(|line| !noise.iter().any(|w| line.contains(w))).collect();
+        let stderr = stderr.join("\n");
+        if let Some(rebuilt) = &rebuilt {
+            py::set(&mut feedback, "rebuilt_first", s(rebuilt));
+        }
+        py::set(&mut feedback, "timeline", Value::Array(dt::frame_timeline(&frames, 8)?));
+        let sizes: Vec<(Value, Value)> = frames
+            .iter()
+            .filter(|f| py::is_dict(f) && (get(f, "width").is_number() || get(f, "width").is_boolean()))
+            .map(|f| (get(f, "width").clone(), get(f, "height").clone()))
+            .collect();
+        if let Some((width, height)) = sizes.last() {
+            py::set(&mut feedback, "window", dict(vec![("width", dt::py_round(width)?), ("height", dt::py_round(height)?)]));
+        }
+        let captures: Vec<Value> = match get(&result, "captures") {
+            v if py::truthy(v) => py::list(v).iter().filter(|c| py::is_dict(c) && get(c, "colors").is_array()).cloned().collect(),
+            _ => Vec::new(),
+        };
+        if !captures.is_empty() {
+            // What the app's own capture_screen received (run 2: the agent had to infer its window was in it).
+            let mut picked: Vec<&Value> = vec![&captures[0]];
+            let rest = &captures[1..];
+            picked.extend(rest[rest.len().saturating_sub(2)..].iter());
+            let mut shown_captures = Vec::new();
+            for c in picked {
+                let t = if py::has(c, "t") { get(c, "t").clone() } else { json!(0) };
+                let t = dt::py_float(&t)?;
+                let mut colors = Vec::new();
+                for pair in py::list(get(c, "colors")).iter().take(8) {
+                    let items = crate::developer_review_v2::pyv::iter(pair).map_err(JobError::from)?;
+                    if items.len() != 2 {
+                        let n = items.len();
+                        return Err(JobError::value(if n > 2 { "too many values to unpack (expected 2)".to_string() } else { format!("not enough values to unpack (expected 2, got {n})") }));
+                    }
+                    colors.push(format!("{} {}%", py::fstr(&items[0]), dt::format_g(&items[1])?));
+                }
+                shown_captures.push(dict(vec![
+                    ("t", py::float(dt::round1(t))),
+                    ("size", s(&format!("{}x{}", py::fstr(get(c, "width")), py::fstr(get(c, "height"))))),
+                    ("colors", s(&colors.join(", "))),
+                ]));
+            }
+            py::set(&mut feedback, "screen_captures", Value::Array(shown_captures));
+        }
+        let screen_text = py::str_of(screen).replace([' ', '#'], "");
+        let shown: Vec<&str> = screen_text.split(',').filter(|c| !c.is_empty()).collect();
+        if !shown.is_empty() && py::truthy(get(&result, "ok")) {
+            let mut phases = vec![format!("from the start: exactly {} flat colors #{}", shown.len(), shown.join(", #"))];
+            if py::truthy(screen_after) {
+                let after_text = py::str_of(screen_after).replace([' ', '#'], "");
+                let Some((at, after)) = after_text.split_once(':') else {
+                    return Err(JobError::value("not enough values to unpack (expected 2, got 1)"));
+                };
+                let later: Vec<&str> = after.split(',').filter(|c| !c.is_empty()).collect();
+                phases.push(format!("from second {at}: exactly {} flat colors #{}", later.len(), later.join(", #")));
+            }
+            let received = if captures.is_empty() { "" } else { "screen_captures shows the colours the app's capture really received. " };
+            py::set(&mut feedback, "known_input", s(&format!("The host covered the display with {} (equal vertical stripes). The menu bar, the Dock when shown and the app's own window stay above the stripes, and a capture of the screen includes them: {received}Compare the window's answers in the timeline with this, value by value. If they do not match what the request asks the app to report about this screen, the app is wrong: find the cause and fix it before finish.", phases.join("; "))));
+        }
+        if !text::strip(&stderr).is_empty() {
+            py::set(&mut feedback, "stderr", s(&tail(&dt::failure_focus(&stderr), 1500)));
+        }
+        Ok(feedback)
+    }
+
+    /// A recorded run: ['/bin/sh', '-c', line] goes through the shell, anything else is one
+    /// program.
+    pub async fn run_argv(&self, h: &Host<'_>, argv: &[Value], timeout: Value, stdin: Value) -> JR<Value> {
+        if argv.len() == 3 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]) {
+            return h.workspace.run_shell(argv[2].clone(), h.cancel.as_value(), timeout, stdin).await;
+        }
+        h.workspace.run_command(Value::Array(argv.to_vec()), Some(h.cancel.as_value()), timeout, Some(stdin)).await
+    }
+
+    /// The run for a command line: one allowlisted program with plain arguments keeps the direct
+    /// path (python -I, argument checks); with the shell on, anything else is a shell line,
+    /// including what shlex cannot split (a here-document with an apostrophe). ValueError when
+    /// neither fits.
+    pub fn command_argv(&self, command: &str) -> JR<Vec<Value>> {
+        let argv = pycompat::shlex::split(command, false).ok();
+        let plain = argv.as_ref().is_some_and(|a| !a.is_empty() && (dt::COMMAND_TOOLS.contains(&a[0].as_str()) || a[0] == "build/app"));
+        if self.a().shell && !text::strip(command).is_empty() && (argv.is_none() || !plain || dt::shell_syntax(command)) {
+            // argv[0] of an empty split raises IndexError in Python; an empty command line never
+            // reaches here (strip() is empty).
+            if argv.as_ref().is_some_and(|a| a.is_empty()) {
+                return Err(JobError::raise("IndexError", "list index out of range"));
+            }
+            return Ok(vec![s(dt::SHELL_ARGV[0]), s(dt::SHELL_ARGV[1]), s(command)]);
+        }
+        match argv {
+            None => Err(JobError::value("invalid_command")),
+            Some(a) => Ok(a.into_iter().map(Value::String).collect()),
+        }
+    }
+
+    pub async fn run_command(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value) -> JR<Value> {
+        self.run_command_with(h, command, turn, stdin, true).await
+    }
+
+    /// `run_command(command, turn, stdin, rebuild)`.
+    pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool) -> JR<Value> {
+        let argv = match self.command_argv(command) {
+            Ok(argv) => argv,
+            Err(e) if e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command"))])),
+            Err(e) => return Err(e),
+        };
+        if !stdin.is_null() && !py::is_str(stdin) {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input"))]));
+        }
+        let mut rebuilt = None;
+        if rebuild && dt::runs_app(command) {
+            let (note, failure) = self.rebuild_if_stale(h, turn).await?;
+            if let Some(failure) = failure {
+                return Ok(failure);
+            }
+            rebuilt = note;
+        }
+        let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
+        let timeout = py_min(json!(120), py::float(self.remaining(h)?));
+        let result = self.run_argv(h, &argv, timeout, stdin_bytes).await?;
+        let is_shell = argv.len() >= 2 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]);
+        let program = if is_shell { s("sh") } else { argv.first().cloned().unwrap_or(s("")) };
+        let mut row = dict(vec![("step", json!(turn)), ("phase", s("command")), ("program", program)]);
+        if let Some(m) = py::plain_dict(&result) {
+            for (k, v) in m {
+                if !["artifacts", "stdout", "stderr"].contains(&k.as_str()) {
+                    py::set(&mut row, k, v.clone());
+                }
+            }
+        }
+        self.history_push(row);
+        if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
+            return Err(JobError::cancelled());
+        }
+        let blocked = ["command_not_allowed", "invalid_command", "missing_built_program", "command_path_outside_project", "workspace_busy"];
+        if !argv.is_empty() && !get(&result, "reason").as_str().is_some_and(|r| blocked.contains(&r)) {
+            self.note_input_run(h, &argv, stdin)?;
+            if argv.len() > 1 && argv[0].as_str().is_some_and(|p| ["python3", "python", "node"].contains(&p)) {
+                let snapshot = self.source_snapshot(h)?;
+                if snapshot.contains_key(&py::str_of(&argv[1])) {
+                    let run = dict(vec![("argv", Value::Array(argv.clone())), ("stdin", stdin.clone())]);
+                    self.tl(|t| t.program_run = Some(run));
+                }
+            }
+        }
+        let root = self.root_prefix(h)?;
+        let mut feedback = dict(vec![
+            ("ok", json!(py::truthy(get(&result, "ok")))),
+            ("exit_code", get(&result, "exit_code").clone()),
+            ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
+        ]);
+        if let Some(rebuilt) = &rebuilt {
+            py::set(&mut feedback, "rebuilt_first", s(rebuilt));
+        }
+        if let Some(note) = self.stray_note(h)? {
+            py::set(&mut feedback, "host_note", s(&note));
+        } else if is_shell
+            && get(&result, "reason").as_str() != Some("command_not_allowed")
+            && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
+        {
+            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and have no network. Change sources with write_file or apply_edit."));
+        }
+        for key in ["reason", "commands"] {
+            if py::truthy(get(&result, key)) {
+                py::set(&mut feedback, key, get(&result, key).clone());
+            }
+        }
+        let cap = self.tcfg().output_excerpt_bytes;
+        for stream in ["stdout", "stderr"] {
+            if py::truthy(get(&result, stream)) {
+                py::set(&mut feedback, stream, s(&dt::excerpt(&without_root(get(&result, stream), &root), cap)));
+            }
+        }
+        Ok(feedback)
+    }
+
+    /// Metamorphic input test (M1.12): the same data written as real exports differ, so a weak
+    /// model sees a concrete wrong output instead of having to imagine the variation.
+    pub async fn try_input_variants(&self, h: &Host<'_>, command: &str, path: &Value, how: &str, turn: i64) -> JR<Value> {
+        use earendel_core::developer_variants as variants;
+        if how != "file" && how != "stdin" {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_how")), ("allowed", json!(["file", "stdin"]))]));
+        }
+        let rows = h.workspace.list_files()?;
+        let mut files: Vec<String> = py::list(&rows).iter().map(|r| py::str_of(get(r, "path"))).collect();
+        files.sort();
+        files.dedup();
+        let path_text = py::str_of(path);
+        let in_files = files.contains(&path_text);
+        if !in_files && !(path_text.starts_with("build/") && self.build_text(h, path)?.is_some()) {
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("file_missing")),
+                ("files", json!(files)),
+                ("detail", s("input must be a project file or a text file you wrote under build/.")),
+            ]));
+        }
+        let Ok(argv) = pycompat::shlex::split(command, false) else {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command"))]));
+        };
+        if how == "file" && !argv.contains(&path_text) {
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("input_not_in_command")),
+                ("detail", s(&format!("{path_text} must appear as its own argument of command, or pass how=stdin."))),
+            ]));
+        }
+        let read = if in_files { h.workspace.read_file(path).map(|t| Some(py::str_of(&t))) } else { self.build_text(h, path) };
+        let content = match read {
+            Ok(Some(t)) => t,
+            // str(None) of a build/ file that went away between the two reads, as Python would use it.
+            Ok(None) => "None".to_string(),
+            Err(e) if e.is("OSError") || e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", s("unreadable_input"))])),
+            Err(e) => return Err(e),
+        };
+        if argv.iter().any(|a| a == "build/app") {
+            let (_, failure) = self.rebuild_if_stale(h, turn).await?;
+            if let Some(failure) = failure {
+                return Ok(failure);
+            }
+        }
+        let run = |name: String, payload: Vec<u8>| {
+            let args: Vec<Value> = if how == "file" { argv.iter().map(|a| s(if *a == path_text { &name } else { a })).collect() } else { argv.iter().map(|a| s(a)).collect() };
+            async move {
+                let timeout = py_min(json!(120), py::float(self.remaining(h)?));
+                let stdin = if how == "stdin" { py::bytes_value(&payload) } else { Value::Null };
+                let result = h.workspace.run_command(Value::Array(args), Some(h.cancel.as_value()), timeout, Some(stdin)).await?;
+                if h.cancel.is_set() || py::truthy(get(&result, "cancelled")) {
+                    return Err(JobError::cancelled());
+                }
+                Ok::<Value, JobError>(result)
+            }
+        };
+        let original = run(path_text.clone(), content.clone().into_bytes()).await?;
+        let original_stdout = py::str_or_empty(get(&original, "stdout"));
+        if !py::truthy(get(&original, "ok")) || variants::lines(&original_stdout).is_empty() {
+            let mut out = dict(vec![
+                ("ok", json!(false)),
+                ("reason", s(if !py::truthy(get(&original, "ok")) { "original_input_failed" } else { "no_output" })),
+                ("exit_code", get(&original, "exit_code").clone()),
+                ("timed_out", json!(py::truthy(get(&original, "timed_out")))),
+            ]);
+            if py::truthy(get(&original, "reason")) {
+                py::set(&mut out, "run_reason", get(&original, "reason").clone());
+            }
+            py::set(&mut out, "stderr", s(&dt::excerpt(&py::str_or_empty(get(&original, "stderr")), 1024)));
+            py::set(&mut out, "detail", s("The program must first work on this input and print its result: this tool compares what it prints on the original input with what it prints on each variant."));
+            return Ok(out);
+        }
+        let (made, skipped) = variants::variants(&content);
+        let folder = "build/input-variants";
+        let mut rows_out: Vec<String> = Vec::new();
+        let mut differences: Vec<Value> = Vec::new();
+        let mut unrun: Vec<Value> = Vec::new();
+        let base_name = path_text.rsplit('/').next().unwrap_or(&path_text).to_string();
+        let outcome: JR<()> = async {
+            h.workspace.remove_output(folder)?;
+            for variant in &made {
+                if self.remaining(h)? < 60.0 {
+                    unrun.push(variant["name"].clone());
+                    continue;
+                }
+                let target = format!("{folder}/{}/{base_name}", py::str_of(&variant["name"]));
+                let vtext = py::str_of(&variant["text"]);
+                h.workspace.write_output(&target, &py::bytes_value(vtext.as_bytes()))?;
+                let result = run(target.clone(), vtext.clone().into_bytes()).await?;
+                let output = py::str_or_empty(get(&result, "stdout")).replace(&target, &path_text);
+                let subs = variant["subs"].as_object().cloned().unwrap_or_default();
+                let status = if py::truthy(get(&result, "timed_out")) {
+                    "timed out".to_string()
+                } else if !py::truthy(get(&result, "ok")) {
+                    format!("failed (exit {})", py::fstr(get(&result, "exit_code")))
+                } else if variants::same_output(&original_stdout, &output, &subs) {
+                    "same".to_string()
+                } else {
+                    "changed".to_string()
+                };
+                rows_out.push(format!("{} | {} | {}", py::str_of(&variant["name"]), status, py::str_of(&variant["what"])));
+                if status != "same" && differences.len() < 3 {
+                    let shown: String = py::splitlines_keepends(vtext.trim_start_matches('\u{feff}')).into_iter().take(3).collect();
+                    let mut diff = dict(vec![("variant", variant["name"].clone()), ("input_starts", s(text::head(&shown, 300)))]);
+                    if status == "changed" {
+                        py::set(&mut diff, "output_diff", json!(variants::diff(&original_stdout, &output, 12)));
+                    } else {
+                        py::set(&mut diff, "stderr", s(&tail(&dt::failure_focus(&py::str_or_empty(get(&result, "stderr"))), 800)));
+                    }
+                    differences.push(diff);
+                }
+            }
+            Ok(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => {}
+            Err(e) if e.is("OSError") || e.is("ValueError") => {
+                return Ok(dict(vec![("ok", json!(false)), ("reason", s("variants_not_written")), ("detail", s(text::head(e.message(), 200)))]));
+            }
+            Err(e) => return Err(e),
+        }
+        let bad: Vec<String> = rows_out.iter().filter(|r| !r.contains(" | same | ")).map(|r| r.split(" | ").next().unwrap_or("").to_string()).collect();
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("input_variants")), ("run", json!(rows_out.len())), ("not_same", json!(bad))]));
+        let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
+        for item in &skipped {
+            let why = py::str_of(&item["why"]);
+            let name = py::str_of(&item["name"]);
+            match grouped.iter_mut().find(|(w, _)| *w == why) {
+                Some(slot) => slot.1.push(name),
+                None => grouped.push((why, vec![name])),
+            }
+        }
+        let mut feedback = dict(vec![
+            ("ok", json!(bad.is_empty() && unrun.is_empty())),
+            ("variants", s(&format!("variant | output | what\n{}", rows_out.join("\n")))),
+        ]);
+        if !differences.is_empty() {
+            py::set(&mut feedback, "differences", Value::Array(differences));
+            py::set(&mut feedback, "note", s(&format!("{} Each variant stays in {folder}/<variant>/ for run_command.", dt::VARIANTS_NOTE)));
+        }
+        if !skipped.is_empty() {
+            py::set(&mut feedback, "not_applicable", Value::Array(grouped.iter().map(|(why, names)| s(&format!("{}: {}", names.join(", "), why))).collect()));
+        }
+        if !unrun.is_empty() {
+            py::set(&mut feedback, "not_run", Value::Array(unrun));
+        }
+        Ok(feedback)
+    }
+
+    /// Run the delivered program as its user would (developer_acceptance); blocking failures.
+    pub async fn acceptance(&self, h: &Host<'_>, turn: i64) -> JR<Vec<Value>> {
+        use crate::developer_acceptance as acc;
+        if !self.st().tl.acceptance_asked {
+            self.tl(|t| t.acceptance_asked = true);
+            let contract = self.contract();
+            let messages = acc::spec_messages(py::idx(&contract, "request")?, py::idx(&contract, "runtime")?);
+            let generator = SpecGenerator { job: self, h, messages };
+            let outcome = async {
+                let (value, metrics) = py::unpack2(self.generation(h, &generator, json!([])).await?)?;
+                let spec = acc::validate_spec(&value).map_err(JobError::from)?;
+                Ok::<_, JobError>((value, metrics, spec))
+            }
+            .await;
+            match outcome {
+                Ok((value, metrics, spec)) => {
+                    self.tl(|t| t.acceptance_spec = spec.clone());
+                    let examples = get(&value, "examples");
+                    let listed = |v: &Value| -> JR<Value> {
+                        if py::truthy(v) { Ok(Value::Array(crate::developer_review_v2::pyv::iter(v).map_err(JobError::from)?)) } else { Ok(json!([])) }
+                    };
+                    let command = listed(get(&value, "command"))?;
+                    let mut example_args = Vec::new();
+                    if py::truthy(examples) {
+                        for e in crate::developer_review_v2::pyv::iter(examples).map_err(JobError::from)? {
+                            if py::is_dict(&e) {
+                                example_args.push(listed(get(&e, "args"))?);
+                            }
+                        }
+                    }
+                    example_args.truncate(10);
+                    self.history_push(dict(vec![
+                        ("step", json!(turn)),
+                        ("phase", s("acceptance_spec")),
+                        ("ok", json!(true)),
+                        ("applicable", json!(!spec.is_null())),
+                        ("metrics", metrics),
+                        ("examples", json!(if py::truthy(examples) { py::list(examples).len() } else { 0 })),
+                        ("oracle", json!(py::truthy(get(&value, "oracle")))),
+                        // Kept so a refusal can be replayed (session C: Medium ml-kmeans, 2026-10-26).
+                        ("command", command),
+                        ("example_args", Value::Array(example_args)),
+                        ("spec_examples", spec_examples(&value)?),
+                    ]));
+                }
+                Err(error) if error.is("ValueError") || error.is("OSError") => {
+                    if error.message() == "developer_deadline" {
+                        return Err(error);
+                    }
+                    let reason = py::or(error.message(), &error.type_name()).to_string();
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("acceptance_spec")), ("ok", json!(false)), ("reason", s(&reason))]));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let spec = self.st().tl.acceptance_spec.clone();
+        if spec.is_null() {
+            return Ok(Vec::new());
+        }
+        self.phase(h, "Progetto: provo il programma come lo userebbe la persona.").await?;
+        let workspace = crate::jobs_bridge::AccWorkspace(h.workspace);
+        let factory = crate::jobs_bridge::AccFactory(h.workspace);
+        let report = acc::check(&workspace, &spec, &h.cancel.as_value(), &factory).await.map_err(JobError::from)?;
+        let snapshot = Value::Object(self.source_snapshot(h)?);
+        let fingerprint = acc::source_fingerprint(&snapshot).map_err(JobError::from)?;
+        let mut failures: Vec<Value> = py::list(&report["examples"]).to_vec();
+        let disagreements = py::list(&report["disagreements"]).to_vec();
+        let waived = !disagreements.is_empty() && !self.st().tl.acceptance_waived.is_empty();
+        if !disagreements.is_empty() && !waived {
+            failures.extend(disagreements.iter().cloned());
+            self.tl(|t| {
+                t.acceptance_waived.insert(fingerprint.clone());
+            });
+        }
+        let unvalidated = if py::has(&report, "unvalidated") { report["unvalidated"].clone() } else { json!([]) };
+        let mut row = vec![
+            ("step", json!(turn)),
+            ("phase", s("acceptance")),
+            ("ok", json!(failures.is_empty())),
+            ("ran", report["ran"].clone()),
+            ("oracle", report["oracle"].clone()),
+        ];
+        // Why an oracle was rejected, when it was (S2 analysis: 9 rejections, no reason kept).
+        if py::truthy(get(&report, "oracle_reason")) {
+            row.push(("oracle_reason", report["oracle_reason"].clone()));
+        }
+        row.extend([
+            ("example_failures", report["examples"].clone()),
+            ("disagreements", report["disagreements"].clone()),
+            ("waived", json!(waived)),
+            ("unvalidated_disagreements", unvalidated),
+        ]);
+        self.history_push(dict(row));
+        if !failures.is_empty() {
+            let blocks = self.tl(|t| {
+                t.acceptance_blocks += 1;
+                t.acceptance_blocks
+            });
+            if blocks > self.tcfg().acceptance_blocks_per_job {
+                let joined: Vec<String> = failures.iter().map(py::str_of).collect();
+                let concern = format!("Prova sugli esempi della richiesta non superata: {}", text::head(&joined.join("; "), 900));
+                self.tl(|t| t.review_concerns = s(&concern));
+                self.history_push(dict(vec![
+                    ("step", json!(turn)),
+                    ("phase", s("acceptance_overridden")),
+                    ("blocks", json!(blocks)),
+                    ("concern", s(text::head(&concern, 500))),
+                ]));
+                return Ok(Vec::new());
+            }
+        }
+        Ok(failures)
+    }
+
+    pub async fn finish(&self, h: &Host<'_>, summary: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        let chars = pyobj::py_str(summary).map(|t| t.units().len()).unwrap_or(0);
+        if chars > dt::SUMMARY_MAX_CHARS {
+            let over = chars - dt::SUMMARY_MAX_CHARS;
+            return Ok((
+                Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("reason", s("summary_too_long")),
+                    ("limits", json!({"max_chars": dt::SUMMARY_MAX_CHARS})),
+                    ("chars", json!(chars)),
+                    ("detail", s(&format!("The summary has {chars} characters, at most {}: shorten it by at least {over}.", dt::SUMMARY_MAX_CHARS))),
+                ])),
+                None,
+            ));
+        }
+        if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
+            return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("source_creation_required"))])), None));
+        }
+        self.tl(|t| t.finish_attempts += 1);
+        self.progress_event(h, Some("check"), true, vec![]);
+        self.phase(h, "Progetto: eseguo build e test.").await?;
+        self.st().feedback = Vec::new();
+        let mut seen = BTreeSet::new();
+        for check in self.mandatory_checks(h)? {
+            let identity = self.canonical_check(h, &check)?;
+            if seen.contains(&identity) {
+                continue;
+            }
+            seen.insert(identity);
+            self.progress_event(h, None, true, vec![("checks_started", self.bump("checks_started"))]);
+            let row = self.run_one_check(h, &check, turn, "finish").await?;
+            self.st().feedback.push(row);
+        }
+        let feedback = self.st().feedback.clone();
+        let failing: Vec<&Value> = feedback.iter().filter(|row| !py::truthy(get(row, "ok"))).collect();
+        if !failing.is_empty() && failing.iter().all(|row| dt::host_problem(get(row, "reason"))) {
+            // The model cannot fix the Mac (2026-10-20: 43 finish calls on an old Node): stop clearly.
+            let reason = py::idx(failing[0], "reason")?.clone();
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("failure")), ("ok", json!(false)), ("reason", s("host_prerequisite")), ("detail", reason.clone())]));
+            let st = self.st();
+            return Ok((
+                None,
+                Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("reason", s("host_prerequisite")),
+                    ("detail", reason),
+                    ("history", Value::Array(st.history.clone())),
+                    ("review_status", s(&st.review_status)),
+                    ("model_review", st.review_report.clone()),
+                ])),
+            ));
+        }
+        if !feedback.iter().all(|row| py::truthy(get(row, "ok"))) {
+            let mut checks = Vec::new();
+            for row in &feedback {
+                checks.push(self.check_feedback(h, row, row)?);
+            }
+            return Ok((Some(dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks))])), None));
+        }
+        let observed = self.st().tl.observed_state.clone();
+        if py::truthy(&self.contract_get("needs_launch")) && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
+            // A window app is seen running before it is delivered (2026-10-20: two colour apps
+            // were delivered showing a constant or unstable count nobody had looked at).
+            return Ok((Some(dict(vec![
+                ("ok", json!(false)),
+                ("verified", json!(false)),
+                ("stage", s("observe_required")),
+                ("note", s("Before finish, run observe_app on the current code and check what the window shows against the request: every number and element, and the keys it names. If the app reads its input from the desktop, give it an input you know and check the answer.")),
+            ])), None));
+        }
+        // The person's own file (M1.13): the program ran on it, and runs on it once more here.
+        let refusal = match self.real_input_gate(h)? {
+            Some(r) => Some(r),
+            None => self.real_input_check(h, turn).await?,
+        };
+        if let Some(refusal) = refusal.filter(py::truthy) {
+            return Ok((Some(refusal), None));
+        }
+        if self.a().acceptance_first {
+            let accepting = monotonic();
+            let failures = self.acceptance(h, turn).await;
+            self.spent("acceptance", accepting);
+            let failures = failures?;
+            if !failures.is_empty() {
+                return Ok((Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("verified", json!(false)),
+                    ("stage", s("acceptance")),
+                    ("failures", Value::Array(failures)),
+                    ("note", s(dt::ACCEPTANCE_NOTE)),
+                ])), None));
+            }
+        }
+        let mut reconsideration = Value::Null;
+        if self.review_no_progress(h)? {
+            reconsideration = self.reconsideration(summary);
+            self.history_push(dict(vec![
+                ("step", json!(turn)),
+                ("phase", s("review_progress")),
+                ("scope", s("model_static_review")),
+                ("ok", json!(false)),
+                ("reason", s("review_no_progress")),
+                ("reconsideration_requested", json!(!reconsideration.is_null())),
+            ]));
+            if reconsideration.is_null() {
+                let concern = py::idx(&self.st().review_report, "summary")?.clone();
+                return Ok((Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("verified", json!(false)),
+                    ("stage", s("static_review")),
+                    ("reason", s("review_no_progress")),
+                    ("concern", concern),
+                    ("next", s("The source is unchanged since this concern was confirmed. Change the source to resolve it; finishing again on the same source cannot pass.")),
+                ])), None));
+            }
+        }
+        let reviewing = monotonic();
+        let reviewed = self.review(h, json!(turn), summary.clone(), reconsideration).await;
+        if reviewed.as_ref().is_ok() || reviewed.as_ref().is_err_and(|e| e.is("ValueError")) {
+            self.spent("review", reviewing);
+        }
+        let passed = match reviewed {
+            Ok(passed) => passed,
+            Err(error) if error.is("ValueError") && dt::REVIEW_BREAKDOWNS.contains(&error.message()) => {
+                // The review model broke down (Ollama: "token repeat limit reached"), not the program,
+                // which built and passed its checks and acceptance: it is delivered with that fact
+                // written in the message (Claude inside Earendel, run 1: a program the hidden verifier
+                // passed was lost).
+                let metrics = error.metrics();
+                let metrics = if py::truthy(&metrics) { metrics } else { json!({}) };
+                let upstream = get(&metrics, "upstream_error").clone();
+                let detail = if py::truthy(&upstream) {
+                    match upstream.as_str() {
+                        Some(text) => text.to_string(),
+                        None => return Err(JobError::raise("TypeError", "can only concatenate str to str")),
+                    }
+                } else {
+                    error.message().to_string()
+                };
+                let concerns = format!(
+                    "La revisione automatica del codice non si \u{e8} completata ({}): il programma ha superato build, controlli e prove, ma nessuno ne ha riletto il codice.",
+                    text::head(&detail, 160)
+                );
+                self.tl(|t| t.review_concerns = s(&concerns));
+                self.history_push(dict(vec![
+                    ("step", json!(turn)),
+                    ("phase", s("review_unavailable")),
+                    ("reason", s(error.message())),
+                    ("detail", s(text::head(&detail, 300))),
+                ]));
+                let state = self.source_state(h)?;
+                self.tl(|t| t.review_unavailable = Some(state));
+                return self.deliver(h, turn).await;
+            }
+            Err(error) => return Err(error),
+        };
+        if !passed {
+            let blocks = self.tl(|t| {
+                t.review_blocks += 1;
+                t.review_blocks
+            });
+            let concern = py::idx(&self.st().review_report, "summary")?.clone();
+            if blocks > self.tcfg().review_blocks_per_job {
+                // The static review reads code without running it. Twice its concerns went back to
+                // the actor; now the program, which built, passed its checks and ran on the
+                // person's file, is delivered with the concerns written in the message (repair
+                // runs 2026-10-24: correct programs rejected 6 and 5 times, each time for another
+                // reading, and lost).
+                self.tl(|t| t.review_concerns = concern.clone());
+                self.history_push(dict(vec![
+                    ("step", json!(turn)),
+                    ("phase", s("review_overridden")),
+                    ("blocks", json!(blocks)),
+                    ("concern", s(text::head(&py::str_of(&concern), 500))),
+                ]));
+                return self.deliver(h, turn).await;
+            }
+            return Ok((Some(dict(vec![
+                ("ok", json!(false)),
+                ("verified", json!(false)),
+                ("stage", s("static_review")),
+                ("concern", concern),
+                ("note", s("A separate model read the source statically; this is not an executed test. Compare the concern with the actual code and the request. Fix real defects with source changes. If it is mistaken, call finish again and explain why.")),
+            ])), None));
+        }
+        self.deliver(h, turn).await
+    }
+
+    pub async fn deliver(&self, h: &Host<'_>, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        self.remaining(h)?;
+        let contract = self.contract();
+        if get(&contract, "runtime").as_str() == Some("rust") && py::truthy(get(&contract, "needs_launch")) {
+            h.workspace.package_app()?;
+        }
+        self.progress_event(h, Some("export"), true, vec![]);
+        self.phase(h, "Progetto: verifico gli artefatti.").await?;
+        // Delivery needs the review of exactly this source, or its recorded breakdown on exactly this source.
+        let unreviewed = || -> JR<bool> {
+            if !self.current_review(h)?.is_null() {
+                return Ok(false);
+            }
+            let unavailable = self.st().tl.review_unavailable.clone();
+            let state = self.source_state(h)?;
+            Ok(unavailable.as_deref() != Some(state.as_str()))
+        };
+        if unreviewed()? {
+            return Err(JobError::value("review_source_changed"));
+        }
+        let payload = h.workspace.export_zip()?;
+        if unreviewed()? {
+            return Err(JobError::value("review_source_changed"));
+        }
+        self.save_memory(h, turn)?;
+        let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
+        let st = self.st();
+        let mut final_ = dict(vec![
+            ("ok", json!(true)),
+            ("payload", payload),
+            ("name", s("progetto.zip")),
+            ("sha256", s(&py::sha256_hex(&bytes))),
+            ("bytes", json!(bytes.len())),
+            ("history", Value::Array(st.history.clone())),
+            ("model_review", st.review_report.clone()),
+            ("host_support", st.support.clone()),
+            ("launch_observed", json!(false)),
+            ("desktop_saved", json!(false)),
+        ]);
+        if py::truthy(&st.tl.review_concerns) {
+            py::set(&mut final_, "review_concerns", st.tl.review_concerns.clone());
+        }
+        Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(true))])), Some(final_)))
+    }
+
+    /// A Python or Node command-line program: verified by running it, not by tests it wrote
+    /// itself. The Claude Code comparison (2026-10-23) saw 80 turns lost fighting self-written
+    /// tests.
+    pub fn script_only(&self) -> bool {
+        let st = self.st();
+        let c = &st.contract;
+        let role = if py::has(c, "role") { get(c, "role").clone() } else { s("development") };
+        get(c, "runtime").as_str().is_some_and(|r| r == "python" || r == "node")
+            && role.as_str() == Some("development")
+            && !py::truthy(get(c, "needs_launch"))
+            && st.migration_binding.is_null()
+    }
+
+    /// The turns ran out: the host asks for the final verification once on the current source
+    /// (checks, observation, acceptance, review) instead of discarding it. M1.11: two programs
+    /// that were correct by hand were thrown away at the limit; SWE-agent submits on its cost
+    /// limit.
+    pub async fn finish_at_limit(&self, h: &Host<'_>, turn: i64) -> JR<Option<Value>> {
+        if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
+            return Ok(None);
+        }
+        let (result, final_) = match self.finish(h, &s("The turns ran out; the host verifies the current source."), turn).await {
+            Ok(pair) => pair,
+            Err(error) if error.is("ValueError") || error.is("TimeoutError") => {
+                if error.message() == "developer_deadline" {
+                    return Err(error);
+                }
+                (Some(dict(vec![("reason", s(error.message()))])), None)
+            }
+            Err(error) => return Err(error),
+        };
+        let ok = final_.as_ref().is_some_and(|f| py::truthy(get(f, "ok")));
+        let mut row = dict(vec![("step", json!(turn)), ("phase", s("limit_finish")), ("ok", json!(ok))]);
+        if let Some(result) = result.filter(py::truthy) {
+            let stage = if py::truthy(get(&result, "stage")) { get(&result, "stage").clone() } else { get(&result, "reason").clone() };
+            py::set(&mut row, "stage", stage);
+        }
+        self.history_push(row);
+        Ok(final_)
+    }
+
+    // Loop ---------------------------------------------------------------
+
+    pub fn summary_fields(&self) -> Vec<(&'static str, Value)> {
+        let st = self.st();
+        let turns = st.history.iter().filter(|row| get(row, "phase").as_str() == Some("turn")).count();
+        vec![
+            ("actor", s("tool_loop")),
+            ("turns", json!(turns)),
+            ("finish_attempts", json!(st.tl.finish_attempts)),
+            ("tool_counts", Value::Object(st.tl.tool_counts.clone())),
+            (
+                "phase_seconds",
+                Value::Object(st.tl.phase_seconds.iter().map(|(k, v)| (k.clone(), py::float(dt::round1(*v)))).collect()),
+            ),
+        ]
+    }
+
+    /// `spent(phase, since)`.
+    pub fn spent(&self, phase: &str, since: f64) {
+        let now = monotonic();
+        self.tl(|t| *t.phase_seconds.entry(phase.to_string()).or_insert(0.0) += now - since);
+    }
+
+    /// Once, when every measured turn so far was slower than SLOW_ACTOR_TOKENS_PER_S.
+    pub fn stretch_deadline(&self) {
+        let mut st = self.st();
+        let speeds = st.tl.speeds.clone();
+        let fastest = speeds.iter().copied().fold(f64::NAN, |a, b| if a.is_nan() || b > a { b } else { a });
+        if st.tl.stretched || speeds.len() < 2 || fastest >= dt::SLOW_ACTOR_TOKENS_PER_S {
+            return;
+        }
+        st.tl.stretched = true;
+        let before = st.deadline - st.started;
+        st.deadline = st.started + before * dt::DEADLINE_STRETCH;
+        let limit = (st.deadline - st.started).round_ties_even();
+        st.history.push(dict(vec![
+            ("phase", s("deadline_stretched")),
+            ("tokens_per_s", py::float(dt::round1(fastest))),
+            ("limit_s", json!(limit as i64)),
+        ]));
+    }
+
+    fn with_summary(&self, mut value: Value) -> Value {
+        for (k, v) in self.summary_fields() {
+            py::set(&mut value, k, v);
+        }
+        value
+    }
+
+    fn stop_result(&self, reason: &str) -> Value {
+        let st = self.st();
+        dict(vec![
+            ("ok", json!(false)),
+            ("reason", s(reason)),
+            ("history", Value::Array(st.history.clone())),
+            ("review_status", s(&st.review_status)),
+            ("model_review", st.review_report.clone()),
+        ])
+    }
+
+    /// A host note rides on the latest tool result, not yet sent to the model. As a user message
+    /// it made Qwen's renderer drop every earlier reasoning block and re-read the whole prompt
+    /// (M1.15); a user message is used only when the last exchange has no tool result.
+    pub fn host_note(&self, t: &str) {
+        let mut st = self.st();
+        if let Some(last) = st.tl.exchanges.last_mut() {
+            if let Some((full, elided)) = last.last_mut() {
+                if get(full, "role").as_str() == Some("tool") {
+                    let content = py::str_of(get(full, "content"));
+                    full["content"] = s(&format!("{content}\n[host] {t}"));
+                    if let Some(elided) = elided {
+                        let content = py::str_of(get(elided, "content"));
+                        elided["content"] = s(&format!("{content}\n[host] {t}"));
+                    }
+                    return;
+                }
+            }
+        }
+        let message = dict(vec![("role", s("user")), ("content", s(&format!("[host] {t}")))]);
+        st.tl.exchanges.push(vec![(message, None)]);
+    }
+
+    /// Spec first: a brief from the request before any code; never blocks on its own failure.
+    pub async fn make_brief(&self, h: &Host<'_>) -> JR<Option<Value>> {
+        self.progress_event(h, Some("preparing"), true, vec![]);
+        self.phase(h, "Progetto: preparo il brief della richiesta.").await?;
+        let generator = BriefGenerator { job: self, h };
+        let briefing = monotonic();
+        let outcome = async { py::unpack2(self.generation(h, &generator, json!([])).await?) }.await;
+        let (brief, metrics) = match outcome {
+            Ok(pair) => pair,
+            Err(error) if error.is("ValueError") || error.is("OSError") => {
+                if error.message() == "developer_deadline" {
+                    return Err(error);
+                }
+                let reason = py::or(error.message(), &error.type_name()).to_string();
+                self.history_push(dict(vec![("phase", s("brief")), ("ok", json!(false)), ("reason", s(&reason))]));
+                self.tl(|t| t.brief = Value::Null);
+                self.spent("brief", briefing);
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        self.spent("brief", briefing);
+        self.tl(|t| t.brief = brief.clone());
+        self.history_push(dict(vec![("phase", s("brief")), ("ok", json!(true)), ("brief", brief.clone()), ("metrics", metrics)]));
+        let blocking = crate::developer_brief::blocking_questions(&brief).map_err(JobError::from)?;
+        if !blocking.is_empty() && !py::truthy(&self.contract_get("clarified")) {
+            let st = self.st();
+            let mut out = dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("needs_clarification")),
+                ("brief", brief),
+                ("history", Value::Array(st.history.clone())),
+                ("review_status", s(&st.review_status)),
+                ("model_review", st.review_report.clone()),
+            ]);
+            drop(st);
+            out = self.with_summary(out);
+            return Ok(Some(out));
+        }
+        let line = crate::developer_brief::understood(&brief, 10).map_err(JobError::from)?;
+        self.phase(h, &line).await?;
+        Ok(None)
+    }
+
+    // Project memory and the person's preferences (M1.16) ------------------
+
+    /// A continued turn reads the project's ARC.md, then the host records the person's reply in
+    /// it, whatever this job's outcome. A new project never sees a note left in the same folder.
+    pub fn load_memory(&self, h: &Host<'_>) -> JR<()> {
+        if !h.workspace.has("read_memory") || !py::truthy(&self.contract_get("continues")) {
+            return Ok(());
+        }
+        let memory = h.workspace.read_memory()?;
+        self.tl(|t| t.memory_text = memory.clone());
+        let request = if py::has(&self.contract(), "request") { self.contract_get("request") } else { s("") };
+        let reply = earendel_core::developer_memory::follow_up(&request).map_err(JobError::value)?;
+        if let Some(reply) = reply {
+            let written = earendel_core::developer_memory::with_correction(&memory, &s(&reply), &today())
+                .map_err(JobError::value)
+                .and_then(|text_value| h.workspace.write_memory(&text_value));
+            match written {
+                Ok(()) => self.history_push(dict(vec![("phase", s("memory")), ("ok", json!(true)), ("wrote", s("correction"))])),
+                Err(error) if error.is("OSError") || error.is("ValueError") => {
+                    self.history_push(dict(vec![("phase", s("memory")), ("ok", json!(false)), ("reason", s(error.message()))]))
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// At delivery the host writes the facts it has: Arc's finish summary, the last run on the
+    /// person's file and its first output lines, the review verdict, Arc's optional note, earlier
+    /// corrections. A fact this turn did not produce (no file run, no note) keeps its value from
+    /// the earlier turn.
+    pub fn save_memory(&self, h: &Host<'_>, turn: i64) -> JR<()> {
+        if !h.workspace.has("write_memory") {
+            return Ok(());
+        }
+        let outcome = (|| -> JR<()> {
+            let previous = if py::truthy(&self.contract_get("continues")) {
+                Value::Object(earendel_core::developer_memory::parse(&h.workspace.read_memory()?).map_err(JobError::value)?)
+            } else {
+                json!({})
+            };
+            let (note, summary, run, output, review) = {
+                let st = self.st();
+                let run = st.tl.input_run.as_ref().map(|r| s(&dt::shown(py::list(get(r, "argv"))))).unwrap_or(Value::Null);
+                (st.tl.memory_note.clone(), st.tl.finish_summary.clone(), run, st.tl.input_output.clone(), get(&st.review_report, "summary").clone())
+            };
+            let mut fields = Map::new();
+            for (key, value) in [("note", note), ("summary", summary), ("run", run), ("output", output), ("review", review)] {
+                let value = if py::truthy(&value) { value } else { get(&previous, key).clone() };
+                fields.insert(key.into(), value);
+            }
+            let corrections = if py::has(&previous, "corrections") { py::list(&previous["corrections"]).to_vec() } else { Vec::new() };
+            let rendered = earendel_core::developer_memory::render(&Value::Object(fields), &corrections).map_err(JobError::value)?;
+            h.workspace.write_memory(&rendered)?;
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("memory")), ("ok", json!(true)), ("wrote", s("delivery"))]));
+            Ok(())
+        })();
+        match outcome {
+            Ok(()) => Ok(()),
+            Err(error) if error.is("OSError") || error.is("ValueError") => {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("memory")), ("ok", json!(false)), ("reason", s(error.message()))]));
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The person's language and formats, derived by the host from the request and kept per
+    /// account.
+    pub fn load_preferences(&self) -> JR<()> {
+        let path = self.st().tl.preferences_path.clone();
+        if !py::truthy(&path) {
+            return Ok(());
+        }
+        let path = py::str_of(&path);
+        let stored = crate::jobs_bridge::read_preferences(&path);
+        let request = if py::has(&self.contract(), "request") { self.contract_get("request") } else { s("") };
+        let language = crate::developer_brief::request_language(&request).map(s).unwrap_or(Value::Null);
+        let preferences = earendel_core::developer_memory::derive_preferences(&language, &stored);
+        self.tl(|t| t.preferences = preferences.clone());
+        if py::truthy(&preferences) && !py::eq(&preferences, &stored) {
+            if let Err(error) = crate::jobs_bridge::write_preferences(&path, &preferences) {
+                if error.is("OSError") || error.is("ValueError") {
+                    self.history_push(dict(vec![("phase", s("preferences")), ("ok", json!(false)), ("reason", s(error.message()))]));
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A Python or Node project that reads the person's files starts with leggi_dati.py or .js
+    /// (native tests 2026-10-20..23: data programs broke on real headers, date formats or
+    /// separators).
+    pub fn seed_data_helper(&self, h: &Host<'_>) -> JR<()> {
+        let runtime = self.contract_get("runtime");
+        let name = match runtime.as_str() {
+            Some("python") => "leggi_dati.py",
+            Some("node") => "leggi_dati.js",
+            _ => return Ok(()),
+        };
+        let request = if py::has(&self.contract(), "request") { py::str_of(&self.contract_get("request")) } else { String::new() };
+        if self.st().tl.inputs.is_empty() && !dt::file_words(&request) {
+            return Ok(());
+        }
+        let rows = h.workspace.list_files()?;
+        if py::list(&rows).iter().any(|row| get(row, "path").as_str() != Some(name)) {
+            return Ok(());
+        }
+        let source = self.cfg().scripts_dir.join("developer-support").join(name);
+        let written = std::fs::read_to_string(&source)
+            .map_err(|e| JobError::raise("OSError", e.to_string()))
+            .and_then(|t| h.workspace.write_file(&s(name), &s(&t)));
+        match written {
+            Ok(()) => self.tl(|t| t.data_helper = s(name)),
+            Err(error) if error.is("OSError") || error.is("ValueError") => self.tl(|t| t.data_helper = json!(false)),
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    /// `ToolLoopJob.run`.
+    pub async fn run_tool_loop(&self, h: &Host<'_>) -> JR<Value> {
+        match self.run_turns(h).await {
+            Ok(value) => Ok(value),
+            Err(error) if error.is_cancelled() => {
+                {
+                    let mut st = self.st();
+                    if st.review_status == "pending" {
+                        st.review_status = "incomplete".into();
+                    }
+                }
+                h.cancel.set();
+                Err(error)
+            }
+            Err(error) if error.is_exception() => {
+                {
+                    let mut st = self.st();
+                    if st.review_status == "pending" {
+                        st.review_status = "incomplete".into();
+                    }
+                }
+                let error = if !(error.is("TimeoutError") || error.is("OSError") || error.is("ValueError")) {
+                    // 2026-10-20: an unexpected exception escaped the job and left the chat on
+                    // "eseguo build e test" forever. Record its type and place, then fail visibly.
+                    self.history_push(dict(vec![
+                        ("phase", s("internal_error")),
+                        ("type", s(&error.type_name())),
+                        ("where", s(&format!("{}: {}", error.type_name(), error.message()))),
+                    ]));
+                    JobError::value("internal_error")
+                } else {
+                    error
+                };
+                let deadline = self.st().deadline;
+                let reason = if error.message().is_empty() {
+                    if monotonic() >= deadline { "developer_deadline".to_string() } else { "local_model_timeout".to_string() }
+                } else {
+                    error.message().to_string()
+                };
+                let metrics = error.metrics_or_cause();
+                self.history_push(dict(vec![("phase", s("failure")), ("ok", json!(false)), ("reason", s(&reason)), ("metrics", metrics.clone())]));
+                let out = {
+                    let st = self.st();
+                    dict(vec![
+                        ("ok", json!(false)),
+                        ("reason", s(&reason)),
+                        ("metrics", metrics),
+                        ("history", Value::Array(st.history.clone())),
+                        ("review_status", s(&st.review_status)),
+                        ("model_review", st.review_report.clone()),
+                    ])
+                };
+                Ok(self.with_summary(out))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn run_turns(&self, h: &Host<'_>) -> JR<Value> {
+        self.prepare_support(h, false)?;
+        self.reuse_inputs(h)?;
+        self.seed_data_helper(h)?;
+        self.load_memory(h)?;
+        self.load_preferences()?;
+        self.capture_previous_output(h).await?;
+        if self.a().brief_first && self.st().tl.brief.is_null() {
+            if let Some(stopped) = self.make_brief(h).await? {
+                return Ok(stopped);
+            }
+        }
+        let opening = self.opening(h)?;
+        self.tl(|t| {
+            t.opening = py::list(&opening).to_vec();
+            t.exchanges.clear();
+            t.elided.clear();
+            t.dropped = 0;
+        });
+        let model = self.st().model.clone();
+        let thinks = match h.thinking_supported {
+            Some(f) => f.call(vec![model.clone()], Map::new(), Scope::default()).await?,
+            None => json!(h.transport.thinking_supported(&model).await?),
+        };
+        let generator = ActorGenerator { job: self, h, thinks };
+        let mut no_tool_streak = 0;
+        let max_turns = self.st().tl.max_turns;
+        for turn in 1..=max_turns {
+            self.remaining(h)?;
+            self.progress_event(h, Some("generation"), true, vec![("round", json!(turn))]);
+            self.phase(h, if turn == 1 { "Progetto: genero le modifiche." } else { "Progetto: correggo e verifico." }).await?;
+            let mut view = self.view()?;
+            self.live(h, "turn", &turn.to_string());
+            let left = max_turns - turn + 1;
+            if left == 10 || left == 3 {
+                // 2026-10-21: correct programs were lost because the actor kept polishing
+                // until the turn limit without calling finish again.
+                self.host_note(&format!("{left} turns are left. If the program already does what the request asks on its examples, call finish now; otherwise fix only the most important remaining problem, then call finish."));
+                view = self.view()?;
+            }
+            self.st().live_active = h.live_sink.is_some();
+            let generating = monotonic();
+            let outcome = async { py::unpack2(self.generation(h, &generator, view.clone()).await?) }.await;
+            self.spent("actor", generating);
+            self.st().live_active = false;
+            let (reply, metrics) = match outcome {
+                Ok(pair) => pair,
+                Err(error) if error.is("TimeoutError") => {
+                    if error.message() != "local_model_timeout" {
+                        return Err(error);
+                    }
+                    // One turn ran past its limit: keep the job, act without reasoning next.
+                    let limit = self.st().generation_limit_s.clone().unwrap_or(Value::Null);
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s("turn_timeout")), ("limit_s", limit)]));
+                    self.tl(|t| t.act_now = true);
+                    self.host_note("Your previous turn took too long and was stopped before any tool call. Act now: make the single most useful tool call for the next step.");
+                    continue;
+                }
+                Err(error) if error.is("ValueError") => {
+                    if error.message() == "project_context_too_large" || error.message() == "host_support_changed" {
+                        return Err(error);
+                    }
+                    if error.message() == "thinking_budget" {
+                        // Reasoning ran past its budget before any output (M1.15: 1.6 % of turns
+                        // took 24 % of generation): act now, without reasoning, on the next turn.
+                        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s("thinking_budget"))]));
+                        self.tl(|t| t.act_now = true);
+                        self.host_note("Your previous turn reasoned past its budget and was stopped before any tool call. Act now: make the single most useful tool call for the next step.");
+                        continue;
+                    }
+                    self.history_push(dict(vec![
+                        ("step", json!(turn)),
+                        ("phase", s("turn")),
+                        ("ok", json!(false)),
+                        ("reason", s(error.message())),
+                        ("metrics", error.metrics()),
+                        ("context_bytes", json!(dt::size(&view)?)),
+                    ]));
+                    let history = self.history();
+                    let recent: Vec<&Value> = history.iter().filter(|row| get(row, "phase").as_str() == Some("turn")).collect();
+                    let recent: Vec<&Value> = recent.iter().rev().take(3).rev().copied().collect();
+                    if recent.len() == 3 && recent.iter().all(|row| !py::truthy(get(row, "ok")) && get(row, "reason").as_str() == Some(error.message())) {
+                        // The engine refuses every turn the same way (2026-10-24: 80 turns in
+                        // seconds on a 400).
+                        return Ok(self.with_summary(self.stop_result(error.message())));
+                    }
+                    self.host_note(&format!("Your previous turn failed on the host ({}). Make smaller tool calls: keep each write_file under about 400 lines and prefer apply_edit.", error.message()));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            self.tl(|t| t.act_now = false);
+            let (eval_count, eval_duration) = (get(&metrics, "eval_count").clone(), get(&metrics, "eval_duration").clone());
+            if py::truthy(&eval_count) && py::truthy(&eval_duration) {
+                let speed = py::num(&eval_count).unwrap_or(0.0) / (py::num(&eval_duration).unwrap_or(0.0) / 1e9);
+                let cfg = self.tcfg();
+                let limit = self.tl(|t| {
+                    t.speeds.push(speed);
+                    if t.speeds.len() > 5 {
+                        let cut = t.speeds.len() - 5;
+                        t.speeds.drain(..cut);
+                    }
+                    let lowest = t.speeds.iter().copied().skip(1).fold(t.speeds[0], |a, b| if b < a { b } else { a });
+                    dt::turn_limit_for(Some(lowest), &cfg)
+                });
+                self.st().generation_limit_s = Some(json!(limit));
+                self.stretch_deadline();
+            }
+            let calls = py::list(py::idx(&reply, "tool_calls")?).to_vec();
+            let truncated = get(&reply, "done_reason").as_str() == Some("length");
+            let mut names = Vec::new();
+            for c in &calls {
+                if !py::is_dict(c) {
+                    return Err(JobError::raise("AttributeError", format!("'{}' object has no attribute 'get'", pyobj::type_name(c))));
+                }
+                let function = if py::has(c, "function") { get(c, "function").clone() } else { json!({}) };
+                if !py::is_dict(&function) {
+                    return Err(JobError::raise("AttributeError", format!("'{}' object has no attribute 'get'", pyobj::type_name(&function))));
+                }
+                names.push(get(&function, "name").clone());
+            }
+            self.history_push(dict(vec![
+                ("step", json!(turn)),
+                ("phase", s("turn")),
+                ("ok", json!(!truncated)),
+                ("metrics", metrics.clone()),
+                ("context_bytes", json!(dt::size(&view)?)),
+                ("done_reason", get(&reply, "done_reason").clone()),
+                ("tools", Value::Array(names)),
+            ]));
+            let content = py::str_of(py::idx(&reply, "content")?);
+            if truncated {
+                let t = dt::excerpt(&content, 512);
+                self.add_exchange(vec![(json!({"role": "assistant", "content": t}), Some(json!({"role": "assistant", "content": text::head(&t, 160)})))]);
+                if calls.is_empty() && text::strip(&content).is_empty() {
+                    // Reasoning ran to the cap without acting: the next turn acts without thinking.
+                    self.tl(|t| t.act_now = true);
+                    self.host_note("Your reasoning reached the output limit before any tool call. Act now: make the single most useful tool call for the next step.");
+                } else {
+                    let tokens = self.tcfg().actor_output_tokens;
+                    self.host_note(&format!("Your previous turn hit the {tokens}-token output limit and was cut off, so none of its tool calls ran. Write smaller files or use apply_edit."));
+                }
+                continue;
+            }
+            if calls.is_empty() {
+                no_tool_streak += 1;
+                let t = dt::excerpt(&content, 2048);
+                self.add_exchange(vec![(json!({"role": "assistant", "content": t}), Some(json!({"role": "assistant", "content": text::head(&t, 160)})))]);
+                if no_tool_streak >= self.tcfg().no_tool_streak_limit {
+                    return Ok(self.with_summary(self.stop_result("no_tool_calls")));
+                }
+                self.host_note("No tool was called. Continue with tool calls; call finish when the complete request is implemented and verified by your checks.");
+                continue;
+            }
+            no_tool_streak = 0;
+            let assistant = dict(vec![("role", s("assistant")), ("content", s(&content)), ("tool_calls", Value::Array(calls.clone()))]);
+            // Ollama's Qwen renderers read earlier reasoning only from this field: without it the
+            // model sees itself acting without thinking (Qwen3.8 preserves thinking by default).
+            let thought = get(&reply, "thinking");
+            let mut full = assistant.clone();
+            if py::truthy(thought) {
+                py::set(&mut full, "thinking", thought.clone());
+            }
+            let mut elided_calls = Vec::new();
+            for c in &calls {
+                elided_calls.push(dt::elided_call(c)?);
+            }
+            let mut elided = assistant.clone();
+            py::set(&mut elided, "content", s(text::head(&content, 160)));
+            py::set(&mut elided, "tool_calls", Value::Array(elided_calls));
+            let mut pairs = vec![(full, Some(elided))];
+            let mut final_: Option<Value> = None;
+            let cfg = self.tcfg();
+            for (index, call) in calls.iter().enumerate() {
+                let function = get(call, "function").clone();
+                let name = get(&function, "name").as_str().unwrap_or("").to_string();
+                let result = if final_.is_some() || index >= cfg.max_calls_per_turn {
+                    not_executed(&cfg)
+                } else {
+                    if !py::is_dict(&function) {
+                        return Err(JobError::raise("AttributeError", format!("'{}' object has no attribute 'get'", pyobj::type_name(&function))));
+                    }
+                    let raw_arguments = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
+                    match self.tool_arguments(&name, &raw_arguments) {
+                        Err(error) if error.is("ValueError") => {
+                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names())]);
+                            if let Some((required, optional)) = dt::tool_contract(&name) {
+                                py::set(&mut result, "expected", json!({"required": required, "optional": optional}));
+                            }
+                            result
+                        }
+                        Err(error) => return Err(error),
+                        Ok(arguments) => {
+                            let (result, f) = self.guarded_call(h, &name, &arguments, turn).await?;
+                            final_ = f;
+                            result
+                        }
+                    }
+                };
+                let mut row = dict(vec![("step", json!(turn)), ("phase", s("tool")), ("tool", s(&name)), ("ok", get(&result, "ok").clone())]);
+                for key in ["reason", "path", "stage", "changed"] {
+                    if py::has(&result, key) {
+                        py::set(&mut row, key, result[key].clone());
+                    }
+                }
+                self.history_push(row);
+                let text_value = py::dumps_utf8(&result)?;
+                let mut short = Map::new();
+                for key in ["ok", "reason", "path", "stage", "profile", "exit_code", "sha256"] {
+                    if py::has(&result, key) {
+                        short.insert(key.into(), result[key].clone());
+                    }
+                }
+                let short = py::dumps_utf8(&Value::Object(short))?;
+                pairs.push((
+                    dict(vec![("role", s("tool")), ("tool_name", s(&name)), ("content", s(&text_value))]),
+                    Some(dict(vec![("role", s("tool")), ("tool_name", s(&name)), ("content", s(&format!("{short} [earlier result shortened]")))])),
+                ));
+            }
+            self.add_exchange(pairs);
+            if let Some(final_) = final_ {
+                return Ok(self.with_summary(final_));
+            }
+        }
+        if let Some(final_) = self.finish_at_limit(h, max_turns + 1).await? {
+            return Ok(self.with_summary(final_));
+        }
+        Ok(self.with_summary(self.stop_result("turn_limit")))
+    }
+}
+
+/// The view: opening, the drop note, and every kept exchange (elided where marked).
+/// The spec's examples as the acceptance_spec history row keeps them, so a refusal can be replayed
+/// (S2 analysis, 2026-10-27: without the expected outputs no refusal could be): args and exit_code as
+/// given, stdin and stdout as `str(...)[:500]`, dict examples only, at most ten.
+fn spec_examples(value: &Value) -> JR<Value> {
+    use crate::developer_review_v2::pyv;
+    let examples = get(value, "examples");
+    let mut kept = Vec::new();
+    if py::truthy(examples) {
+        for e in pyv::iter(examples).map_err(JobError::from)? {
+            if !py::is_dict(&e) {
+                continue;
+            }
+            let mut row = Map::new();
+            for key in ["args", "stdin", "stdout", "exit_code"] {
+                let field = pyv::get_or_null(&e, key).map_err(JobError::from)?;
+                let field = if key == "stdin" || key == "stdout" { s(text::head(&pyv::fstr(field), 500)) } else { field.clone() };
+                row.insert(key.into(), field);
+            }
+            kept.push(Value::Object(row));
+        }
+    }
+    kept.truncate(10);
+    Ok(Value::Array(kept))
+}
+
+fn render_state(t: &ToolState) -> Vec<Value> {
+    let mut view: Vec<Value> = t.opening.iter().take(2).cloned().collect();
+    if t.dropped > 0 {
+        view.push(dict(vec![
+            ("role", s("user")),
+            ("content", s(&format!("[host] {} earlier steps were omitted to fit the context. Read files again for their current content.", t.dropped))),
+        ]));
+    }
+    for index in t.dropped..t.exchanges.len() {
+        for (full, elided) in &t.exchanges[index] {
+            if t.elided.contains(&index) {
+                view.push(elided.clone().unwrap_or_else(|| full.clone()));
+            } else {
+                view.push(full.clone());
+            }
+        }
+    }
+    view
+}
+
+/// `float(text)` as Python parses it (surrounding whitespace, underscores between digits,
+/// inf/nan spellings).
+pub(crate) fn parse_float(raw: &str) -> Option<f64> {
+    let t = text::strip(raw);
+    let lower = t.to_ascii_lowercase();
+    let plain = lower.trim_start_matches(['+', '-']);
+    if ["inf", "infinity", "nan"].contains(&plain) {
+        let negative = lower.starts_with('-');
+        let x = if plain == "nan" { f64::NAN } else { f64::INFINITY };
+        return Some(if negative { -x } else { x });
+    }
+    if t.contains("__") || t.starts_with('_') || t.ends_with('_') {
+        return None;
+    }
+    let cleaned = t.replace('_', "");
+    if cleaned.is_empty() || !cleaned.chars().all(|c| c.is_ascii_digit() || "+-.eE".contains(c)) {
+        return None;
+    }
+    cleaned.parse::<f64>().ok()
+}
+
+/// A regular file's bytes (never through a link), or None.
+fn read_regular(path: &std::path::Path, max: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() || meta.len() as usize > max {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.take(max as u64 + 1).read_to_end(&mut data).ok()?;
+    Some(data)
+}
+
+/// `date.today().isoformat()` (local time).
+fn today() -> String {
+    // SAFETY: time and localtime_r only write into values we own.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+    }
+}
+
+#[cfg(test)]
+mod acceptance_history_tests {
+    use super::*;
+
+    /// tests/test_acceptance_evidence.py (main b55c24ad): the acceptance_spec row keeps the spec's examples,
+    /// stdin and stdout cut to 500 characters (str() of what is there), dicts only, at most ten.
+    #[test]
+    fn the_spec_row_keeps_the_examples_cut_to_500_characters() {
+        let long = "é".repeat(501);
+        let value = json!({"examples": [
+            {"args": ["build", "1"], "stdin": long, "stdout": "01 03", "exit_code": 0, "extra": 1},
+            "not a dict",
+            {"stdout": 5}
+        ]});
+        let kept = spec_examples(&value).unwrap();
+        assert_eq!(kept, json!([
+            {"args": ["build", "1"], "stdin": "é".repeat(500), "stdout": "01 03", "exit_code": 0},
+            {"args": null, "stdin": "None", "stdout": "5", "exit_code": null}
+        ]));
+        let many = json!({"examples": vec![json!({"args": []}); 12]});
+        assert_eq!(spec_examples(&many).unwrap().as_array().map(Vec::len), Some(10));
+        assert_eq!(spec_examples(&json!({"examples": null})).unwrap(), json!([]));
+    }
+}

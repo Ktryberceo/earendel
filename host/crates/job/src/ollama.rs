@@ -1,0 +1,1276 @@
+//! The developer job's model transport, ported from `developer_tools.chat_turn`,
+//! `developer_tools.thinking_supported` and the transport of `developer_jobs.generate_plan`
+//! (its HTTP exchange and stream; plan schemas and validators stay with their own modules and
+//! are reached through [`PlanHooks`]).
+//!
+//! Python's `asyncio` streams become a tokio `TcpStream` read in pieces of at most 64 KiB, as
+//! `_read_http_body` reads them; the decoders are `earendel_core::ollama_stream`. Every outcome
+//! is the exception the Python code raises, with the same `metrics` attached where Python
+//! attaches them ([`Raised`]).
+
+use earendel_core::developer_context::pyobj;
+use earendel_core::ollama_stream::{
+    self as stream, code, dict_get, BodyReader, ChatStream, Fail, HookRaise, PlanStream, Sink, MAX_PLAN_BYTES, READER_LIMIT,
+    READ_PIECE,
+};
+use earendel_core::py;
+use earendel_core::rpc::PyObject;
+use pycompat::json::Dumps;
+use pycompat::text;
+use serde_json::{json, Map, Value};
+use std::future::Future;
+use std::io;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+/// The default; `developer_tools::actor_num_ctx()` is what chat_turn uses.
+pub const ACTOR_NUM_CTX: i64 = 65536;
+pub const KEEP_ALIVE: &str = "30m";
+/// `urllib` sends its own version; the app ships CPython 3.12 (D6).
+pub const URLLIB_AGENT: &str = "Python-urllib/3.12";
+const SHOW_TIMEOUT: Duration = Duration::from_secs(5);
+const MAXLINE: usize = 65536;
+const MAXHEADERS: usize = 100;
+
+/// Why a step stopped, before the Python except clauses decide what is raised.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stop {
+    Fail(Fail),
+    /// `asyncio.timeout` expired.
+    Timeout,
+    /// `asyncio.IncompleteReadError` / `LimitOverrunError` from the stream reader.
+    Truncated,
+    /// The awaiting task was cancelled.
+    Cancelled,
+    /// An `OSError` (`OSError(errno, strerror)` picks the subclass).
+    Os { errno: i32, strerror: String },
+    /// Any other Python exception, by class name and arguments.
+    Py { kind: &'static str, args: Vec<Value> },
+}
+
+impl From<Fail> for Stop {
+    fn from(f: Fail) -> Self {
+        Stop::Fail(f)
+    }
+}
+
+/// The exception a call ends with, as `{kind, args, metrics?, object?, attrs?, …}` for the bridge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Raised(pub Value);
+
+fn raised(kind: &str, args: Vec<Value>) -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("kind".into(), Value::String(kind.into()));
+    m.insert("args".into(), Value::Array(args));
+    m
+}
+
+fn with_metrics(mut m: Map<String, Value>, metrics: Option<Map<String, Value>>) -> Raised {
+    if let Some(metrics) = metrics {
+        m.insert("metrics".into(), Value::Object(metrics));
+    }
+    Raised(Value::Object(m))
+}
+
+/// The Python except clauses shared by `chat_turn` and `generate_plan`:
+/// `TimeoutError` → `TimeoutError('local_model_timeout')`, IncompleteRead/LimitOverrun →
+/// `ValueError('local_model_truncated')`, any `ValueError` keeps its class; those three carry
+/// the metrics, everything else propagates as it is. `cancel_metrics`: generate_plan also
+/// attaches them to `CancelledError`.
+fn raise_for(stop: Stop, metrics: Map<String, Value>, cancel_metrics: bool) -> Raised {
+    match stop {
+        Stop::Timeout => with_metrics(raised("TimeoutError", vec![json!("local_model_timeout")]), Some(metrics)),
+        Stop::Os { errno, .. } if errno == libc_etimedout() => {
+            with_metrics(raised("TimeoutError", vec![json!("local_model_timeout")]), Some(metrics))
+        }
+        Stop::Truncated => with_metrics(raised("ValueError", vec![json!(stream::TRUNCATED)]), Some(metrics)),
+        Stop::Fail(Fail::Value(message)) => with_metrics(raised("ValueError", vec![Value::String(message)]), Some(metrics)),
+        Stop::Fail(Fail::Encode { text, start, end }) => {
+            let mut m = raised("UnicodeEncodeError", vec![]);
+            m.insert("text".into(), pyobj::units_value(text));
+            m.insert("start".into(), start.into());
+            m.insert("end".into(), end.into());
+            with_metrics(m, Some(metrics))
+        }
+        Stop::Fail(Fail::Hook(h)) => hook_raise(h, metrics),
+        Stop::Cancelled => with_metrics(raised("CancelledError", vec![]), cancel_metrics.then_some(metrics)),
+        Stop::Os { errno, strerror } => with_metrics(raised("OSError", vec![errno.into(), Value::String(strerror)]), None),
+        Stop::Py { kind, args } => with_metrics(raised(kind, args), None),
+    }
+}
+
+/// A callback's own exception, through the same except clauses.
+fn hook_raise(h: HookRaise, metrics: Map<String, Value>) -> Raised {
+    if h.timeout {
+        return with_metrics(raised("TimeoutError", vec![json!("local_model_timeout")]), Some(metrics));
+    }
+    if h.incomplete {
+        return with_metrics(raised("ValueError", vec![json!(stream::TRUNCATED)]), Some(metrics));
+    }
+    let mut m = raised("object", vec![]);
+    m.insert("object".into(), h.object);
+    with_metrics(m, h.value_error.then_some(metrics))
+}
+
+/// macOS `ETIMEDOUT`: an `OSError` with it is a `TimeoutError`.
+fn libc_etimedout() -> i32 {
+    60
+}
+
+fn os_stop(e: &io::Error) -> Stop {
+    let errno = e.raw_os_error().unwrap_or(0);
+    let text = e.to_string();
+    let strerror = text.split(" (os error").next().unwrap_or(&text).to_string();
+    Stop::Os { errno, strerror }
+}
+
+// ---- connection ------------------------------------------------------------------------------
+
+/// A connection with Python's StreamReader buffering: bytes received and not consumed yet.
+struct Conn {
+    s: TcpStream,
+    buf: Vec<u8>,
+    eof: bool,
+    scratch: Vec<u8>,
+}
+
+impl Conn {
+    /// `asyncio.open_connection('127.0.0.1', port)`.
+    async fn open(port: u16) -> Result<Conn, Stop> {
+        match TcpStream::connect(("127.0.0.1", port)).await {
+            Ok(s) => Ok(Conn { s, buf: Vec::new(), eof: false, scratch: vec![0; READ_PIECE] }),
+            Err(e) => {
+                let mut stop = os_stop(&e);
+                if let Stop::Os { errno, strerror } = &mut stop {
+                    if *errno != libc_etimedout() {
+                        *strerror = format!("Connect call failed ('127.0.0.1', {port})");
+                    }
+                }
+                Err(stop)
+            }
+        }
+    }
+
+    async fn send(&mut self, bytes: &[u8]) -> Result<(), Stop> {
+        self.s.write_all(bytes).await.map_err(|e| os_stop(&e))
+    }
+
+    /// One read of at most 64 KiB; an empty result is the end of the stream.
+    async fn read_piece(&mut self) -> Result<Vec<u8>, Stop> {
+        if self.eof {
+            return Ok(Vec::new());
+        }
+        let n = self.s.read(&mut self.scratch).await.map_err(|e| os_stop(&e))?;
+        if n == 0 {
+            self.eof = true;
+        }
+        Ok(self.scratch[..n].to_vec())
+    }
+
+    async fn fill(&mut self) -> Result<bool, Stop> {
+        let piece = self.read_piece().await?;
+        self.buf.extend_from_slice(&piece);
+        Ok(!piece.is_empty())
+    }
+
+    /// `reader.readuntil(b'\r\n\r\n')` with the StreamReader `limit`.
+    async fn read_head(&mut self, limit: usize) -> Result<Vec<u8>, Stop> {
+        let mut from = 0;
+        loop {
+            if let Some(i) = find(&self.buf[from..], b"\r\n\r\n").map(|i| i + from) {
+                if i > limit {
+                    return Err(Stop::Truncated);
+                }
+                return Ok(self.buf.drain(..i + 4).collect());
+            }
+            if self.buf.len() > limit + 3 {
+                return Err(Stop::Truncated);
+            }
+            from = self.buf.len().saturating_sub(3);
+            if !self.fill().await? {
+                return Err(Stop::Truncated);
+            }
+        }
+    }
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn latin1(b: &[u8]) -> String {
+    b.iter().map(|&c| c as char).collect()
+}
+
+/// `str.isdigit()` for ISO-8859-1 text: ASCII digits and the superscripts ¹²³.
+fn latin1_isdigit(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || matches!(c, '\u{b2}' | '\u{b3}' | '\u{b9}'))
+}
+
+/// `int(token) == 200` for a token that passed `isdigit()`; int() refuses superscripts and
+/// more than 4,300 digits with a ValueError.
+fn status_is_200(token: &str) -> Result<bool, Fail> {
+    if !token.chars().all(|c| c.is_ascii_digit()) {
+        return Err(Fail::Value(format!("invalid literal for int() with base 10: '{token}'")));
+    }
+    if token.len() > 4300 {
+        return Err(Fail::Value(format!(
+            "Exceeds the limit (4300 digits) for integer string conversion: value has {} digits; use sys.set_int_max_str_digits() to increase the limit",
+            token.len()
+        )));
+    }
+    Ok(token.trim_start_matches('0') == "200")
+}
+
+/// The response head of `chat_turn` (`strict` = false) or `generate_plan` (`strict` = true:
+/// at most 64 KiB, HTTP/1.0 or 1.1, no repeated header).
+fn parse_head(head: &[u8], strict: bool) -> Result<Map<String, Value>, Fail> {
+    if strict && head.len() > 65536 {
+        return Err(code(stream::INVALID_UPSTREAM));
+    }
+    let decoded = latin1(head);
+    let lines: Vec<&str> = decoded.split("\r\n").collect();
+    let status = text::split_ws(lines[0]);
+    if status.len() < 2 || (strict && !matches!(status[0], "HTTP/1.0" | "HTTP/1.1")) || !latin1_isdigit(status[1]) {
+        return Err(code(stream::INVALID_UPSTREAM));
+    }
+    if !status_is_200(status[1])? {
+        return Err(code(stream::MODEL_FAILED));
+    }
+    let mut headers = Map::new();
+    let end = lines.len().saturating_sub(2);
+    for line in lines.iter().take(end).skip(1) {
+        let Some((key, value)) = line.split_once(':') else {
+            return Err(code(stream::INVALID_UPSTREAM));
+        };
+        let key = text::strip(&text::lower(key)).to_string();
+        if strict && headers.contains_key(&key) {
+            return Err(code(stream::INVALID_UPSTREAM));
+        }
+        headers.insert(key, Value::String(text::strip(value).to_string()));
+    }
+    Ok(headers)
+}
+
+/// The decoders both streams share: feed one decoded piece, or finish.
+trait Lines {
+    fn feed(&mut self, piece: &[u8], elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail>;
+    fn finish(&mut self, elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail>;
+}
+
+impl Lines for ChatStream {
+    fn feed(&mut self, piece: &[u8], elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
+        ChatStream::feed(self, piece, elapsed_ms, sink)
+    }
+    fn finish(&mut self, elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
+        ChatStream::finish(self, elapsed_ms, sink)
+    }
+}
+
+impl Lines for PlanStream {
+    fn feed(&mut self, piece: &[u8], elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
+        PlanStream::feed(self, piece, elapsed_ms, sink)
+    }
+    fn finish(&mut self, elapsed_ms: f64, sink: &mut dyn Sink) -> Result<(), Fail> {
+        PlanStream::finish(self, elapsed_ms, sink)
+    }
+}
+
+fn ms(started: Instant) -> f64 {
+    started.elapsed().as_secs_f64() * 1000.0
+}
+
+/// POST `/api/chat`, read the head and stream the body through `lines`.
+#[allow(clippy::too_many_arguments)]
+async fn exchange(
+    port: u16,
+    request: &[u8],
+    reader_limit: usize,
+    body_limit: usize,
+    strict: bool,
+    lines: &mut dyn Lines,
+    sink: &mut dyn Sink,
+    started: Instant,
+) -> Result<(), Stop> {
+    let mut conn = Conn::open(port).await?;
+    let mut wire = format!(
+        "POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        request.len()
+    )
+    .into_bytes();
+    wire.extend_from_slice(request);
+    conn.send(&wire).await?;
+    let head = conn.read_head(reader_limit).await?;
+    let headers = parse_head(&head, strict)?;
+    let mut body = BodyReader::new(&headers, body_limit, reader_limit)?;
+    let mut input = std::mem::take(&mut conn.buf);
+    loop {
+        let mut out = Vec::new();
+        let framing = body.feed(&input, &mut out);
+        for piece in out.chunks(READ_PIECE) {
+            lines.feed(piece, ms(started), sink)?;
+        }
+        framing?;
+        if body.done() {
+            break;
+        }
+        input = conn.read_piece().await?;
+        if input.is_empty() {
+            body.eof()?;
+            break;
+        }
+    }
+    lines.finish(ms(started), sink)?;
+    Ok(())
+}
+
+/// `asyncio.timeout(timeout)` around `work`, raced against cancellation of the awaiting task.
+async fn bounded<F: Future<Output = Result<(), Stop>>>(timeout: Option<f64>, cancel: impl Future<Output = ()>, work: F) -> Result<(), Stop> {
+    let timed = async {
+        match timeout {
+            Some(t) => {
+                let t = if t.is_finite() && t > 0.0 { t } else { 0.0 };
+                tokio::time::timeout(Duration::from_secs_f64(t), work).await.unwrap_or(Err(Stop::Timeout))
+            }
+            None => work.await,
+        }
+    };
+    tokio::select! {
+        biased;
+        r = timed => r,
+        () = cancel => Err(Stop::Cancelled),
+    }
+}
+
+// ---- chat_turn ---------------------------------------------------------------------------------
+
+/// `developer_tools.chat_turn` arguments, with the module constants it reads.
+#[derive(Debug, Clone)]
+pub struct ChatTurn {
+    pub model: String,
+    pub messages: Value,
+    pub tools: Value,
+    pub timeout: Option<f64>,
+    pub port: u16,
+    pub format_schema: Option<Value>,
+    pub think: Value,
+    pub num_predict: Value,
+    pub num_ctx: Value,
+    pub model_sampling: bool,
+    pub think_budget: Option<f64>,
+    pub actor_num_ctx: Value,
+    pub keep_alive: Value,
+    pub stream_limit: usize,
+    pub max_plan_bytes: usize,
+}
+
+impl ChatTurn {
+    /// The request body, byte for byte `json.dumps(body, ensure_ascii=False).encode()`.
+    pub fn request(&self) -> Vec<u8> {
+        let mut options = Map::new();
+        options.insert("num_ctx".into(), if py::truthy(&self.num_ctx) { self.num_ctx.clone() } else { self.actor_num_ctx.clone() });
+        options.insert("num_predict".into(), self.num_predict.clone());
+        if !self.model_sampling {
+            options.insert("temperature".into(), json!(0));
+        }
+        let mut body = Map::new();
+        body.insert("model".into(), Value::String(self.model.clone()));
+        body.insert("messages".into(), self.messages.clone());
+        body.insert("tools".into(), self.tools.clone());
+        body.insert("stream".into(), json!(true));
+        body.insert("think".into(), self.think.clone());
+        body.insert("options".into(), Value::Object(options));
+        body.insert("keep_alive".into(), self.keep_alive.clone());
+        if let Some(f) = &self.format_schema {
+            body.insert("format".into(), f.clone());
+        }
+        Dumps::new().ascii(false).dumps(&Value::Object(body)).into_bytes()
+    }
+}
+
+/// One streamed `/api/chat` turn; only a complete `done:true` stream counts.
+/// Returns `(reply, metrics)` or the exception chat_turn raises.
+pub async fn chat_turn(t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>) -> Result<(Value, Map<String, Value>), Raised> {
+    let request = t.request();
+    let started = Instant::now();
+    let mut lines = ChatStream::new(&t.model, t.think_budget, t.max_plan_bytes);
+    let outcome = bounded(
+        t.timeout,
+        cancel,
+        exchange(t.port, &request, 2 * t.max_plan_bytes, t.stream_limit, false, &mut lines, sink, started),
+    )
+    .await;
+    let mut metrics = lines.metrics();
+    if let Err(stop) = outcome {
+        return Err(raise_for(stop, metrics, false));
+    }
+    lines.final_metrics(&mut metrics);
+    metrics.insert("elapsed_ms".into(), pycompat::json::float(ms(started)));
+    let final_frame = lines.final_frame.as_ref().unwrap_or(&py::NULL);
+    let mut reply = Map::new();
+    reply.insert("content".into(), Value::String(lines.content.clone()));
+    reply.insert("tool_calls".into(), Value::Array(lines.calls.clone()));
+    reply.insert("thinking".into(), Value::String(lines.reasoning.clone()));
+    reply.insert("done_reason".into(), dict_get(final_frame, "done_reason").cloned().unwrap_or(Value::Null));
+    Ok((Value::Object(reply), metrics))
+}
+
+// ---- generate_plan -----------------------------------------------------------------------------
+
+/// The plan engine's own checks and schemas, which live with the plan modules.
+pub trait PlanHooks {
+    /// `review_schema(PLAN_SCHEMA)` or `plan_schema_for_messages(messages)`.
+    fn schema(&mut self, profile: &str) -> Result<Value, Raised>;
+    /// `response_validator(value)` (structured) or `validate_plan(value, migration_allowed=…)`
+    /// plus `validate_review` (review): the result, or the exception it raised.
+    fn finish(&mut self, value: Value, migration_allowed: Option<bool>) -> Result<Value, HookRaise>;
+}
+
+/// `generate_plan` arguments; `validator` is `"none"`, `"callable"` or `"other"`.
+#[derive(Debug, Clone)]
+pub struct PlanCall {
+    pub model: String,
+    pub messages: Value,
+    pub timeout: Option<f64>,
+    pub port: u16,
+    pub model_default_thinking: Value,
+    pub response_profile: Value,
+    pub response_schema: Value,
+    pub validator: String,
+    pub structured_presence_penalty: Value,
+    pub structured_thinking: Value,
+    pub max_plan_bytes: usize,
+}
+
+fn value_error(c: &str) -> Raised {
+    with_metrics(raised("ValueError", vec![json!(c)]), None)
+}
+
+fn is_number(v: &Value) -> bool {
+    v.is_number() || pyobj::kind(v) == Some("float")
+}
+
+fn is_zero(v: &Value) -> bool {
+    v.as_f64() == Some(0.0) || v.as_i64() == Some(0)
+}
+
+/// `any('sqlite_migrate' in branch['properties']['checks']['items']['properties']['profile']['enum'] …)`.
+fn migration_allowed(schema: &Value) -> Result<bool, Stop> {
+    let branches: Vec<&Value> = match dict_get(schema, "anyOf") {
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(other) => vec![other],
+        None => vec![schema],
+    };
+    for branch in branches {
+        let mut node = branch;
+        for key in ["properties", "checks", "items", "properties", "profile", "enum"] {
+            node = dict_get(node, key).ok_or_else(|| Stop::Py { kind: "KeyError", args: vec![json!(key)] })?;
+        }
+        let found = match node {
+            Value::Array(items) => items.iter().any(|i| i.as_str() == Some("sqlite_migrate")),
+            Value::String(s) => s.contains("sqlite_migrate"),
+            _ => return Err(Stop::Py { kind: "TypeError", args: vec![json!("argument of type is not iterable")] }),
+        };
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Selected local model; only a complete done:true stream can yield a plan.
+/// Returns `(validated, snapshot)` or the exception generate_plan raises.
+pub async fn generate_plan(
+    c: &PlanCall,
+    hooks: &mut dyn PlanHooks,
+    sink: &mut dyn Sink,
+    cancel: impl Future<Output = ()>,
+) -> Result<(Value, Map<String, Value>), Raised> {
+    if !c.model_default_thinking.is_boolean() {
+        return Err(value_error("invalid_generation_settings"));
+    }
+    let profile = match c.response_profile.as_str() {
+        Some(p @ ("implement" | "review" | "structured")) => p,
+        _ => return Err(value_error("invalid_response_profile")),
+    };
+    let structured = profile == "structured";
+    let penalty = &c.structured_presence_penalty;
+    if !penalty.is_null() && (!structured || !is_number(penalty) || !is_zero(penalty)) {
+        return Err(value_error("invalid_generation_settings"));
+    }
+    let thinking = &c.structured_thinking;
+    if !thinking.is_null() && (!structured || *thinking != Value::Bool(true)) {
+        return Err(value_error("invalid_generation_settings"));
+    }
+    let schema = if structured {
+        if !pyobj::is_dict(&c.response_schema) || c.validator != "callable" {
+            return Err(value_error("invalid_response_profile"));
+        }
+        c.response_schema.clone()
+    } else {
+        if !c.response_schema.is_null() || c.validator != "none" {
+            return Err(value_error("invalid_response_profile"));
+        }
+        hooks.schema(profile)?
+    };
+    let mut options = Map::new();
+    options.insert("temperature".into(), json!(0));
+    options.insert("num_ctx".into(), json!(32768));
+    if !penalty.is_null() {
+        options.insert("presence_penalty".into(), json!(0));
+    }
+    let think = if !thinking.is_null() {
+        thinking.clone()
+    } else if c.model_default_thinking == Value::Bool(true) {
+        Value::Null
+    } else {
+        json!(false)
+    };
+    let mut body = Map::new();
+    body.insert("model".into(), Value::String(c.model.clone()));
+    body.insert("messages".into(), c.messages.clone());
+    body.insert("format".into(), schema.clone());
+    body.insert("stream".into(), json!(true));
+    body.insert("think".into(), think);
+    body.insert("options".into(), Value::Object(options));
+    let request = Dumps::new().ascii(false).dumps(&Value::Object(body)).into_bytes();
+    let started = Instant::now();
+    let mut lines = PlanStream::new(&c.model, c.max_plan_bytes);
+    let outcome = bounded(
+        c.timeout,
+        cancel,
+        exchange(c.port, &request, 2 * c.max_plan_bytes, READER_LIMIT, true, &mut lines, sink, started),
+    )
+    .await;
+    if let Err(stop) = outcome {
+        return Err(raise_for(stop, lines.snapshot(ms(started)), true));
+    }
+    let units: Vec<u32> = lines.content.chars().map(|ch| ch as u32).collect();
+    let Ok(value) = pyobj::loads_units(&units, &pyobj::Loads::default()) else {
+        let mut m = raised("ValueError", vec![json!("invalid_plan")]);
+        m.insert("attrs".into(), json!({"plan_error": {"field": "$", "reason": "invalid_json"}}));
+        return Err(with_metrics(m, Some(lines.snapshot(ms(started)))));
+    };
+    let allowed = if structured {
+        None
+    } else {
+        match migration_allowed(&schema) {
+            Ok(a) => Some(a),
+            Err(stop) => return Err(raise_for(stop, lines.snapshot(ms(started)), true)),
+        }
+    };
+    match hooks.finish(value, allowed) {
+        Ok(validated) => Ok((validated, lines.snapshot(ms(started)))),
+        Err(h) => Err(hook_raise(h, lines.snapshot(ms(started)))),
+    }
+}
+
+// ---- thinking_supported ------------------------------------------------------------------------
+
+/// What `thinking_supported` returns, and whether it is cached in `_THINKS`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thinks {
+    pub value: bool,
+    pub cache: bool,
+}
+
+/// `urllib.request.urlopen` reading with a 5 s socket timeout, as `http.client` parses replies.
+struct Show {
+    conn: Conn,
+}
+
+impl Show {
+    async fn more(&mut self) -> Result<bool, Stop> {
+        match tokio::time::timeout(SHOW_TIMEOUT, self.conn.fill()).await {
+            Ok(r) => r,
+            Err(_) => Err(Stop::Os { errno: 60, strerror: "timed out".into() }),
+        }
+    }
+
+    /// `fp.readline(limit)`: up to `limit` bytes, through the first newline.
+    async fn readline(&mut self, limit: usize) -> Result<Vec<u8>, Stop> {
+        loop {
+            if let Some(i) = self.conn.buf.iter().take(limit).position(|&b| b == b'\n') {
+                return Ok(self.conn.buf.drain(..=i).collect());
+            }
+            if self.conn.buf.len() >= limit {
+                return Ok(self.conn.buf.drain(..limit).collect());
+            }
+            if !self.more().await? {
+                return Ok(std::mem::take(&mut self.conn.buf));
+            }
+        }
+    }
+
+    /// `fp.read(n)` (all remaining bytes for `None`).
+    async fn read(&mut self, n: Option<usize>) -> Result<Vec<u8>, Stop> {
+        loop {
+            if let Some(n) = n {
+                if self.conn.buf.len() >= n {
+                    return Ok(self.conn.buf.drain(..n).collect());
+                }
+            }
+            if !self.more().await? {
+                return Ok(std::mem::take(&mut self.conn.buf));
+            }
+        }
+    }
+
+    /// `_safe_read(amt)`: IncompleteRead(partial, missing) when the stream ends early.
+    async fn safe_read(&mut self, amt: usize) -> Result<Vec<u8>, Stop> {
+        let data = self.read(Some(amt)).await?;
+        if data.len() < amt {
+            return Err(incomplete(data.len(), Some(amt - data.len())));
+        }
+        Ok(data)
+    }
+
+    /// `_read_headers`: lines through the empty one; 3.12 counts the terminator.
+    async fn headers(&mut self) -> Result<Vec<Vec<u8>>, Stop> {
+        let mut lines = Vec::new();
+        loop {
+            let line = self.readline(MAXLINE + 1).await?;
+            if line.len() > MAXLINE {
+                return Err(http_error("http.client.LineTooLong", "header line"));
+            }
+            let end = matches!(line.as_slice(), b"\r\n" | b"\n" | b"");
+            lines.push(line);
+            if lines.len() > MAXHEADERS {
+                return Err(http_error("http.client.HTTPException", &format!("got more than {MAXHEADERS} headers")));
+            }
+            if end {
+                return Ok(lines);
+            }
+        }
+    }
+}
+
+fn http_error(kind: &'static str, message: &str) -> Stop {
+    Stop::Py { kind, args: vec![Value::String(message.into())] }
+}
+
+fn incomplete(read: usize, expected: Option<usize>) -> Stop {
+    Stop::Py { kind: "http.client.IncompleteRead", args: vec![read.into(), expected.map(Value::from).unwrap_or(Value::Null)] }
+}
+
+/// `email` header lookup as `HTTPMessage.get(name)`: the first field with that name, its value
+/// stripped of leading blanks and trailing CR/LF, continuation lines appended.
+fn header_get(lines: &[Vec<u8>], name: &str) -> Option<String> {
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for raw in lines {
+        let line = latin1(raw);
+        if matches!(line.as_str(), "\r\n" | "\n" | "") {
+            break;
+        }
+        if line.starts_with([' ', '\t']) {
+            if let Some(last) = fields.last_mut() {
+                last.1.push_str(&line);
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else { break };
+        if !key.chars().all(|c| ('\x21'..='\x7e').contains(&c) && c != ':') {
+            break;
+        }
+        fields.push((key.to_string(), value.trim_start_matches([' ', '\t']).to_string()));
+    }
+    fields
+        .into_iter()
+        .find(|(k, _)| k.to_lowercase() == name)
+        .map(|(_, v)| v.trim_end_matches(['\r', '\n']).to_string())
+}
+
+/// Python `int(text)` for ASCII text: blanks, a sign, digits with single underscores.
+fn py_int(text: &str, radix: u32) -> Option<i128> {
+    let t = text.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b');
+    let (negative, t) = match t.as_bytes().first() {
+        Some(b'-') => (true, &t[1..]),
+        Some(b'+') => (false, &t[1..]),
+        _ => (false, t),
+    };
+    let t = if radix == 16 { t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).map(|r| r.strip_prefix('_').unwrap_or(r)).unwrap_or(t) } else { t };
+    if t.is_empty() || t.starts_with('_') || t.ends_with('_') || t.contains("__") {
+        return None;
+    }
+    let digits: String = t.chars().filter(|&c| c != '_').collect();
+    if radix == 10 && digits.len() > 4300 {
+        return None;
+    }
+    if !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    let value = i128::from_str_radix(&digits, radix).unwrap_or(i128::MAX);
+    Some(if negative { -value } else { value })
+}
+
+/// `urlopen(Request(.../api/show, json.dumps({'model': model}).encode(), …), timeout=5)` and
+/// `json.load(response)`: the decoded reply, or the exception on the way.
+async fn show(port: u16, model: &str) -> Result<Value, Stop> {
+    let body = pycompat::json::dumps(&json!({"model": model}));
+    let request = format!(
+        "POST /api/show HTTP/1.1\r\nAccept-Encoding: identity\r\nContent-Length: {}\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: {URLLIB_AGENT}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let conn = match tokio::time::timeout(SHOW_TIMEOUT, Conn::open(port)).await {
+        Ok(c) => c?,
+        Err(_) => return Err(Stop::Os { errno: 60, strerror: "timed out".into() }),
+    };
+    let mut r = Show { conn };
+    match tokio::time::timeout(SHOW_TIMEOUT, r.conn.send(request.as_bytes())).await {
+        Ok(sent) => sent?,
+        Err(_) => return Err(Stop::Os { errno: 60, strerror: "timed out".into() }),
+    }
+    // begin(): status lines until one is not 100 Continue.
+    let mut interim = 0;
+    let (version, status) = loop {
+        let raw = r.readline(MAXLINE + 1).await?;
+        let line = latin1(&raw);
+        if raw.len() > MAXLINE {
+            return Err(http_error("http.client.LineTooLong", "status line"));
+        }
+        if raw.is_empty() {
+            return Err(Stop::Os { errno: 0, strerror: "Remote end closed connection without response".into() });
+        }
+        let parts = text::split_ws(&line);
+        // line.split(None, 2), else split(None, 1), else version = ''.
+        let (version, status) = if parts.len() >= 2 { (parts[0], parts[1]) } else { ("", "") };
+        let bad = || http_error("http.client.BadStatusLine", &line);
+        if !version.starts_with("HTTP/") {
+            return Err(bad());
+        }
+        let status = match py_int(status, 10) {
+            Some(s) if (100..=999).contains(&s) => s,
+            _ => return Err(bad()),
+        };
+        if status != 100 {
+            break (version.to_string(), status);
+        }
+        r.headers().await?;
+        interim += 1;
+        if interim >= 100 {
+            return Err(http_error("http.client.HTTPException", "got more than 100 interim responses"));
+        }
+    };
+    if !(version == "HTTP/1.0" || version == "HTTP/0.9" || version.starts_with("HTTP/1.")) {
+        return Err(http_error("http.client.UnknownProtocol", &version));
+    }
+    let headers = r.headers().await?;
+    let chunked = header_get(&headers, "transfer-encoding").map(|v| !v.is_empty() && text::lower(&v) == "chunked").unwrap_or(false);
+    let mut length = match header_get(&headers, "content-length") {
+        Some(v) if !v.is_empty() && !chunked => py_int(text::strip(&v), 10).filter(|n| *n >= 0),
+        _ => None,
+    };
+    if status == 204 || status == 304 || (100..200).contains(&status) {
+        length = Some(0);
+    }
+    // urllib: anything but 2xx is an HTTPError (an OSError); redirects are not followed here.
+    if !(200..300).contains(&status) {
+        return Err(Stop::Os { errno: 0, strerror: format!("HTTP Error {status}") });
+    }
+    let data = if chunked {
+        let mut value: Vec<u8> = Vec::new();
+        let mut chunk_left: Option<i128> = None;
+        loop {
+            let left = match chunk_left {
+                Some(n) if n != 0 => n,
+                _ => {
+                    if chunk_left.is_some() {
+                        r.safe_read(2).await.map_err(|e| match e {
+                            Stop::Py { kind: "http.client.IncompleteRead", .. } => incomplete(value.len(), None),
+                            other => other,
+                        })?;
+                    }
+                    let mut line = r.readline(MAXLINE + 1).await?;
+                    if line.len() > MAXLINE {
+                        return Err(http_error("http.client.LineTooLong", "chunk size"));
+                    }
+                    if let Some(i) = line.iter().position(|&b| b == b';') {
+                        line.truncate(i);
+                    }
+                    let size = std::str::from_utf8(&line).ok().and_then(|t| py_int(t, 16)).ok_or_else(|| incomplete(value.len(), None))?;
+                    if size == 0 {
+                        // _read_and_discard_trailer
+                        let mut trailers = 0;
+                        loop {
+                            let t = r.readline(MAXLINE + 1).await?;
+                            if t.len() > MAXLINE {
+                                return Err(http_error("http.client.LineTooLong", "trailer line"));
+                            }
+                            if matches!(t.as_slice(), b"\r\n" | b"\n" | b"") {
+                                break;
+                            }
+                            trailers += 1;
+                            if trailers > MAXHEADERS {
+                                return Err(http_error("http.client.HTTPException", &format!("got more than {MAXHEADERS} trailers")));
+                            }
+                        }
+                        break;
+                    }
+                    size
+                }
+            };
+            if left < 0 {
+                // _safe_read(negative) reads to the end; the next CRLF is then missing.
+                value.extend(r.read(None).await?);
+                return Err(incomplete(value.len(), None));
+            }
+            let piece = r.safe_read(left as usize).await.map_err(|e| match e {
+                Stop::Py { kind: "http.client.IncompleteRead", .. } => incomplete(value.len(), None),
+                other => other,
+            })?;
+            value.extend(piece);
+            chunk_left = Some(0);
+        }
+        value
+    } else {
+        match length {
+            None => r.read(None).await?,
+            Some(n) => r.safe_read(n as usize).await?,
+        }
+    };
+    pyobj::loads_bytes(&data, &pyobj::Loads::default()).map_err(|e| match e.kind {
+        "RecursionError" => Stop::Py { kind: "RecursionError", args: vec![Value::String(e.msg.clone())] },
+        _ => Stop::Fail(Fail::Value(e.msg.clone())),
+    })
+}
+
+/// Whether the model reasons (Ollama's declared capabilities); Ollama refuses think=true for a
+/// model that does not (Qwen3-Coder-Next, 2026-10-24). Unknown or unreachable: True, as before.
+pub async fn thinking_supported(model: &str, port: u16, cache: &Map<String, Value>) -> Result<Thinks, Raised> {
+    if let Some(v) = cache.get(model) {
+        return Ok(Thinks { value: py::truthy(v), cache: false });
+    }
+    let reply = match show(port, model).await {
+        Ok(v) => v,
+        // except (OSError, ValueError, AttributeError): return True
+        Err(Stop::Os { .. } | Stop::Fail(_)) => return Ok(Thinks { value: true, cache: false }),
+        Err(stop) => return Err(raise_for(stop, Map::new(), false)),
+    };
+    if !pyobj::is_dict(&reply) {
+        return Ok(Thinks { value: true, cache: false }); // AttributeError: no .get
+    }
+    match dict_get(&reply, "capabilities") {
+        Some(Value::Array(items)) => Ok(Thinks { value: items.iter().any(|i| i.as_str() == Some("thinking")), cache: true }),
+        _ => Ok(Thinks { value: true, cache: false }),
+    }
+}
+
+// ---- bridge ------------------------------------------------------------------------------------
+
+/// The live view, progress observer and cancellation probe passed by handle.
+struct PySink {
+    live: Option<PyObject>,
+    observer: Option<PyObject>,
+}
+
+fn hook_from(v: &Value) -> HookRaise {
+    HookRaise {
+        object: v["raised"].clone(),
+        value_error: v["value_error"].as_bool().unwrap_or(false),
+        timeout: v["timeout"].as_bool().unwrap_or(false),
+        incomplete: v["incomplete"].as_bool().unwrap_or(false),
+    }
+}
+
+impl Sink for PySink {
+    fn live(&mut self, kind: &'static str, text: &str) {
+        if let Some(live) = &self.live {
+            // The view never breaks a turn.
+            let _ = live.invoke(vec![json!(kind), json!(text)], Map::new());
+        }
+    }
+
+    fn progress(&mut self, outputbytes: usize, thinkingbytes: usize) -> Result<(), Fail> {
+        let Some(observer) = &self.observer else { return Ok(()) };
+        match observer.invoke(vec![json!({"outputbytes": outputbytes, "thinkingbytes": thinkingbytes})], Map::new()) {
+            Ok(Value::Null) => Ok(()),
+            Ok(v) => Err(Fail::Hook(hook_from(&v))),
+            Err(e) => Err(Fail::Value(format!("observer callback failed: {e}"))),
+        }
+    }
+}
+
+/// Resolves when the probe (`threading.Event.is_set`) says the awaiting task was cancelled.
+async fn cancelled(probe: Option<PyObject>) {
+    let Some(probe) = probe else {
+        return std::future::pending().await;
+    };
+    loop {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        if probe.invoke(vec![], Map::new()).ok().and_then(|v| v.as_bool()) == Some(true) {
+            return;
+        }
+    }
+}
+
+struct PyPlanHooks {
+    schema: Option<PyObject>,
+    finish: Option<PyObject>,
+}
+
+impl PlanHooks for PyPlanHooks {
+    fn schema(&mut self, profile: &str) -> Result<Value, Raised> {
+        let hook = self.schema.as_ref().ok_or_else(|| Raised(json!({"kind": "RuntimeError", "args": ["no schema hook"]})))?;
+        match hook.invoke(vec![json!(profile)], Map::new()) {
+            Ok(v) if v.get("raised").is_some() => {
+                let h = hook_from(&v);
+                let mut m = raised("object", vec![]);
+                m.insert("object".into(), h.object);
+                Err(Raised(Value::Object(m)))
+            }
+            Ok(v) => Ok(v["ok"].clone()),
+            Err(e) => Err(Raised(json!({"kind": "RuntimeError", "args": [e.to_string()]}))),
+        }
+    }
+
+    fn finish(&mut self, value: Value, migration_allowed: Option<bool>) -> Result<Value, HookRaise> {
+        let fail = |message: String| HookRaise { object: json!(message), value_error: false, timeout: false, incomplete: false };
+        let hook = self.finish.as_ref().ok_or_else(|| fail("no finish hook".into()))?;
+        match hook.invoke(vec![value, json!(migration_allowed)], Map::new()) {
+            Ok(v) if v.get("raised").is_some() => Err(hook_from(&v)),
+            Ok(v) => Ok(v["ok"].clone()),
+            Err(e) => Err(fail(e.to_string())),
+        }
+    }
+}
+
+fn handle(p: &Value, name: &str) -> Option<PyObject> {
+    PyObject::from_value(&p[name])
+}
+
+/// Ollama's own port. The bridge is test tooling: a test that falls through to the default port
+/// (the tool-loop tests call `thinking_supported(model)`) must not reach the Ollama that other
+/// sessions' model jobs use, so the bridge sends it nowhere (port 1: connection refused)
+/// unless `EARENDEL_BRIDGE_ALLOW_OLLAMA=1`. For those tests the outcome is the same as an
+/// unknown model on a live Ollama (HTTP 404, an OSError).
+const OLLAMA_PORT: u16 = 11434;
+
+fn port_of(p: &Value) -> Result<u16, String> {
+    let port = p["port"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or("port must be an int in 0..65535")?;
+    if port == OLLAMA_PORT && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1") {
+        return Ok(1);
+    }
+    Ok(port)
+}
+
+fn seconds(v: &Value) -> Result<Option<f64>, String> {
+    match v {
+        Value::Null => Ok(None),
+        Value::Number(n) => Ok(n.as_f64()),
+        _ => Err("timeout must be a number or None".into()),
+    }
+}
+
+fn limit(state: &Value, name: &str, default: usize) -> usize {
+    state[name].as_u64().map(|n| n as usize).unwrap_or(default)
+}
+
+fn reply(outcome: Result<Value, Raised>) -> Value {
+    match outcome {
+        Ok(v) => json!({"result": v}),
+        Err(Raised(e)) => json!({"raise": e}),
+    }
+}
+
+fn chat_turn_bridge(p: &Value, state: &Value) -> Result<Value, String> {
+    let think_budget = match &p["think_budget"] {
+        Value::Null | Value::Bool(false) => None,
+        Value::Bool(true) => Some(1.0),
+        Value::Number(n) => n.as_f64(),
+        _ => return Err("think_budget must be a number or None".into()),
+    };
+    let t = ChatTurn {
+        model: p["model"].as_str().ok_or("model must be a str")?.to_string(),
+        messages: p["messages"].clone(),
+        tools: p["tools"].clone(),
+        timeout: seconds(&p["timeout"])?,
+        port: port_of(p)?,
+        format_schema: (!p["format_schema"].is_null()).then(|| p["format_schema"].clone()),
+        think: p["think"].clone(),
+        num_predict: p["num_predict"].clone(),
+        num_ctx: p["num_ctx"].clone(),
+        model_sampling: py::truthy(&p["model_sampling"]),
+        think_budget,
+        actor_num_ctx: if state["ACTOR_NUM_CTX"].is_null() { json!(crate::developer_tools::actor_num_ctx()) } else { state["ACTOR_NUM_CTX"].clone() },
+        keep_alive: if state["KEEP_ALIVE"].is_null() { json!(KEEP_ALIVE) } else { state["KEEP_ALIVE"].clone() },
+        stream_limit: limit(state, "STREAM_LIMIT_BYTES", stream::STREAM_LIMIT_BYTES),
+        max_plan_bytes: limit(state, "MAX_PLAN_BYTES", MAX_PLAN_BYTES),
+    };
+    let mut sink = PySink { live: handle(p, "_live"), observer: handle(p, "_observer") };
+    let outcome = crate::bridge::block_on(chat_turn(&t, &mut sink, cancelled(handle(p, "_cancelled"))));
+    Ok(reply(outcome.map(|(r, m)| json!([r, Value::Object(m)]))))
+}
+
+fn generate_plan_bridge(p: &Value, state: &Value) -> Result<Value, String> {
+    let c = PlanCall {
+        model: p["model"].as_str().ok_or("model must be a str")?.to_string(),
+        messages: p["messages"].clone(),
+        timeout: seconds(&p["timeout"])?,
+        port: port_of(p)?,
+        model_default_thinking: p["model_default_thinking"].clone(),
+        response_profile: p["response_profile"].clone(),
+        response_schema: p["response_schema"].clone(),
+        validator: p["_validator"].as_str().unwrap_or("none").to_string(),
+        structured_presence_penalty: p["structured_presence_penalty"].clone(),
+        structured_thinking: p["structured_thinking"].clone(),
+        max_plan_bytes: limit(state, "MAX_PLAN_BYTES", MAX_PLAN_BYTES),
+    };
+    let mut hooks = PyPlanHooks { schema: handle(p, "_schema"), finish: handle(p, "_finish") };
+    let mut sink = PySink { live: None, observer: handle(p, "_observer") };
+    let outcome = crate::bridge::block_on(generate_plan(&c, &mut hooks, &mut sink, cancelled(handle(p, "_cancelled"))));
+    Ok(reply(outcome.map(|(r, m)| json!([r, Value::Object(m)]))))
+}
+
+fn thinking_supported_bridge(p: &Value, state: &Value) -> Result<Value, String> {
+    let model = p["model"].as_str().ok_or("model must be a str")?;
+    let cache = state["_THINKS"].as_object().cloned().unwrap_or_default();
+    let outcome = crate::bridge::block_on(thinking_supported(model, port_of(p)?, &cache));
+    Ok(reply(outcome.map(|t| json!({"value": t.value, "cache": t.cache}))))
+}
+
+pub fn bridge(function: &str, params: &Value, state: &Value) -> Result<Value, String> {
+    // Python's json.loads nests ~10,000 levels; parse and drop such values on a big stack.
+    pyobj::with_big_stack(|| match function {
+        "chat_turn" => chat_turn_bridge(params, state),
+        "generate_plan" => generate_plan_bridge(params, state),
+        "thinking_supported" => thinking_supported_bridge(params, state),
+        _ => Err(format!("ollama.{function} is not ported")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use earendel_core::ollama_stream::NoSink;
+    use tokio::net::TcpListener;
+
+    /// A fake Ollama: reads one request, sends `reply` in small pieces, then closes or, with
+    /// `stall`, waits for the client to close. Returns the request and whether the client closed.
+    async fn serve(reply: Vec<u8>, stall: bool) -> (u16, tokio::task::JoinHandle<(Vec<u8>, bool)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") || !body_complete(&request) {
+                let n = s.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..n]);
+            }
+            for piece in reply.chunks(13) {
+                if s.write_all(piece).await.is_err() {
+                    return (request, true);
+                }
+            }
+            let mut closed = !stall;
+            if stall {
+                closed = matches!(s.read(&mut buf).await, Ok(0) | Err(_));
+            }
+            (request, closed)
+        });
+        (port, task)
+    }
+
+    fn body_complete(request: &[u8]) -> bool {
+        let text = String::from_utf8_lossy(request);
+        let Some((head, body)) = text.split_once("\r\n\r\n") else { return false };
+        let length = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+        body.len() >= length
+    }
+
+    fn turn(port: u16, timeout: f64) -> ChatTurn {
+        ChatTurn {
+            model: "m".into(),
+            messages: json!([{"role": "user", "content": "caffè"}]),
+            tools: json!([]),
+            timeout: Some(timeout),
+            port,
+            format_schema: None,
+            think: json!(false),
+            num_predict: json!(8192),
+            num_ctx: Value::Null,
+            model_sampling: false,
+            think_budget: None,
+            actor_num_ctx: json!(crate::developer_tools::actor_num_ctx()),
+            keep_alive: json!(KEEP_ALIVE),
+            stream_limit: stream::STREAM_LIMIT_BYTES,
+            max_plan_bytes: MAX_PLAN_BYTES,
+        }
+    }
+
+    fn chunked(body: &[u8]) -> Vec<u8> {
+        let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        for piece in body.chunks(11) {
+            out.extend(format!("{:x};fixture=yes\r\n", piece.len()).bytes());
+            out.extend_from_slice(piece);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0\r\nX-Fixture: done\r\n\r\n");
+        out
+    }
+
+    fn never() -> impl Future<Output = ()> {
+        std::future::pending()
+    }
+
+    /// test_developer_tools.ChatTransportTests.test_stream_accumulates_tool_calls_and_metrics,
+    /// with a chunked body and the exact request bytes.
+    #[test]
+    fn chat_turn_streams_tool_calls_and_sends_python_bytes() {
+        crate::bridge::block_on(async {
+            let body = b"{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"ok \"}}\n{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"list_files\",\"arguments\":{}}}]}}\n{\"model\":\"m\",\"done\":true,\"done_reason\":\"stop\",\"eval_count\":9,\"message\":{\"content\":\"\"}}\n";
+            let (port, server) = serve(chunked(body), false).await;
+            let (reply, metrics) = chat_turn(&turn(port, 5.0), &mut NoSink, never()).await.unwrap();
+            assert_eq!(reply["content"], "ok ");
+            assert_eq!(reply["tool_calls"][0]["function"]["name"], "list_files");
+            assert_eq!((reply["done_reason"].clone(), metrics["eval_count"].clone()), (json!("stop"), json!(9)));
+            // Python counts json.dumps(tool_calls or []) for every frame: "[]" is 2 bytes.
+            assert_eq!(metrics["outputbytes"], json!(3 + 2 + "[{\"function\": {\"name\": \"list_files\", \"arguments\": {}}}]".len() + 2));
+            let (request, _) = server.await.unwrap();
+            let body = "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"caffè\"}], \"tools\": [], \"stream\": true, \"think\": false, \"options\": {\"num_ctx\": 65536, \"num_predict\": 8192, \"temperature\": 0}, \"keep_alive\": \"30m\"}";
+            let head = format!("POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            assert_eq!(String::from_utf8(request).unwrap(), head + body);
+        });
+    }
+
+    /// test_developer_tools.ChatTransportTests.test_stream_error_and_incomplete_stream_fail.
+    #[test]
+    fn error_frame_after_200_and_incomplete_stream() {
+        crate::bridge::block_on(async {
+            let body = b"{\"error\":\"runner crashed\"}\n";
+            let mut reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
+            reply.extend_from_slice(body);
+            let (port, _) = serve(reply, false).await;
+            let Raised(e) = chat_turn(&turn(port, 5.0), &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(e["args"], json!(["local_model_failed"]));
+            assert_eq!(e["metrics"]["upstream_error"], "runner crashed");
+            let (port, _) = serve(b"HTTP/1.1 200 OK\r\n\r\n{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"x\"}}\n".to_vec(), false).await;
+            let Raised(e) = chat_turn(&turn(port, 5.0), &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(e["args"], json!(["local_model_incomplete"]));
+        });
+    }
+
+    struct Structured;
+
+    impl PlanHooks for Structured {
+        fn schema(&mut self, _profile: &str) -> Result<Value, Raised> {
+            unreachable!("structured calls bring their schema")
+        }
+        fn finish(&mut self, value: Value, _m: Option<bool>) -> Result<Value, HookRaise> {
+            Ok(value)
+        }
+    }
+
+    fn plan(port: u16, timeout: f64) -> PlanCall {
+        PlanCall {
+            model: "m".into(),
+            messages: json!([]),
+            timeout: Some(timeout),
+            port,
+            model_default_thinking: json!(false),
+            response_profile: json!("structured"),
+            response_schema: json!({"type": "object"}),
+            validator: "callable".into(),
+            structured_presence_penalty: Value::Null,
+            structured_thinking: json!(true),
+            max_plan_bytes: MAX_PLAN_BYTES,
+        }
+    }
+
+    /// test_developer_transport: test_cancellation_after_partial_output_closes_socket_no_plan and
+    /// test_outer_owner_timeout_preserves_partial_counts_in_cancellation_cause (the Python
+    /// CancelledError carries the snapshot): cancelling drops the socket and keeps the counts.
+    #[test]
+    fn cancellation_closes_the_socket_and_keeps_the_snapshot() {
+        crate::bridge::block_on(async {
+            let (port, server) = serve(b"HTTP/1.1 200 OK\r\n\r\n{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"{\",\"thinking\":\"t\"}}\n".to_vec(), true).await;
+            let cancel = tokio::time::sleep(Duration::from_millis(100));
+            let Raised(e) = generate_plan(&plan(port, 60.0), &mut Structured, &mut NoSink, cancel).await.unwrap_err();
+            assert_eq!(e["kind"], "CancelledError");
+            assert_eq!(e["metrics"]["outputbytes"], 1);
+            assert_eq!(e["metrics"]["thinkingbytes"], 1);
+            assert!(!e["metrics"]["firstcontent_ms"].is_null());
+            let (_, closed) = tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
+            assert!(closed);
+        });
+    }
+
+    /// test_developer_transport.test_timeout_has_safe_partial_metrics_and_closes_owned_socket
+    /// (chunked framing case).
+    #[test]
+    fn timeout_keeps_partial_metrics_and_closes() {
+        crate::bridge::block_on(async {
+            let (port, server) = serve(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000\r\n{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"{\\\"files\\\":\",\"thinking\":\"secret thought\"}}\n".to_vec(), true).await;
+            let Raised(e) = generate_plan(&plan(port, 0.1), &mut Structured, &mut NoSink, never()).await.unwrap_err();
+            assert_eq!((e["kind"].clone(), e["args"].clone()), (json!("TimeoutError"), json!(["local_model_timeout"])));
+            assert_eq!(e["metrics"]["outputbytes"], "{\"files\":".len());
+            assert_eq!(e["metrics"]["thinkingbytes"], "secret thought".len());
+            assert_eq!(e["metrics"]["thinking_sha256"], pycompat::text::sha256_hex(b"secret thought"));
+            assert!(tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap().1);
+        });
+    }
+
+    /// test_rea_generation_options.test_invalid_options_and_nonstructured_profile_fail_before_socket.
+    #[test]
+    fn settings_fail_before_connecting() {
+        crate::bridge::block_on(async {
+            for bad in [json!(true), json!(1), json!(1.5), json!(-1), json!("0"), json!({}), json!([])] {
+                let mut c = plan(1, 5.0);
+                c.structured_presence_penalty = bad;
+                let Raised(e) = generate_plan(&c, &mut Structured, &mut NoSink, never()).await.unwrap_err();
+                assert_eq!(e["args"], json!(["invalid_generation_settings"]));
+            }
+            let mut c = plan(1, 5.0);
+            c.response_profile = json!("shell");
+            let Raised(e) = generate_plan(&c, &mut Structured, &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(e["args"], json!(["invalid_response_profile"]));
+        });
+    }
+
+    /// test_developer_tools.ChatTransportTests.test_reasoning_is_asked_only_of_models_that_reason.
+    #[test]
+    fn thinking_supported_reads_chunked_capabilities() {
+        crate::bridge::block_on(async {
+            let body = b"{\"capabilities\": [\"completion\", \"tools\"]}";
+            let mut reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n", body.len()).into_bytes();
+            reply.extend_from_slice(body);
+            reply.extend_from_slice(b"\r\n0\r\n\r\n");
+            let (port, server) = serve(reply, false).await;
+            assert_eq!(thinking_supported("coder", port, &Map::new()).await.unwrap(), Thinks { value: false, cache: true });
+            let (request, _) = server.await.unwrap();
+            assert!(request.starts_with(b"POST /api/show HTTP/1.1\r\nAccept-Encoding: identity\r\nContent-Length: 18\r\n"));
+            assert!(request.ends_with(b"User-Agent: Python-urllib/3.12\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"model\": \"coder\"}"));
+            // Unreachable: True, not cached.
+            assert_eq!(thinking_supported("unknown", 1, &Map::new()).await.unwrap(), Thinks { value: true, cache: false });
+            let cached: Map<String, Value> = [("coder".to_string(), json!(false))].into_iter().collect();
+            assert_eq!(thinking_supported("coder", 1, &cached).await.unwrap(), Thinks { value: false, cache: false });
+        });
+    }
+
+    #[test]
+    fn heads_parse_like_python() {
+        assert!(parse_head(b"HTTP/1.1 0200 OK\r\nA: 1\r\n\r\n", true).is_ok());
+        assert_eq!(parse_head(b"HTTP/1.1 \xb200 OK\r\n\r\n", false).unwrap_err(), Fail::Value("invalid literal for int() with base 10: '\u{b2}00'".into()));
+        assert_eq!(parse_head(b"HTTP/2 200 OK\r\n\r\n", true).unwrap_err(), code(stream::INVALID_UPSTREAM));
+        assert!(parse_head(b"HTTP/2 200 OK\r\n\r\n", false).is_ok());
+        assert_eq!(parse_head(b"HTTP/1.1 200 OK\r\nA: 1\r\na: 2\r\n\r\n", true).unwrap_err(), code(stream::INVALID_UPSTREAM));
+        assert_eq!(parse_head(b"HTTP/1.1 200 OK\r\nA: 1\r\na: 2\r\n\r\n", false).unwrap()["a"], "2");
+        assert_eq!(parse_head(b"HTTP/1.1 404 Not Found\r\n\r\n", false).unwrap_err(), code(stream::MODEL_FAILED));
+        assert_eq!(parse_head(b"HTTP/1.1 200 OK\r\nno colon\r\n\r\n", false).unwrap_err(), code(stream::INVALID_UPSTREAM));
+        assert_eq!(parse_head(b"HTTP/1.1 200 OK\r\nX: caf\xe9\xa0\r\n\r\n", false).unwrap()["x"], "caf\u{e9}");
+    }
+
+    #[test]
+    fn refused_connection_is_python_oserror() {
+        crate::bridge::block_on(async {
+            let Raised(e) = chat_turn(&turn(1, 5.0), &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(e["kind"], "OSError");
+            assert_eq!(e["args"], json!([61, "Connect call failed ('127.0.0.1', 1)"]));
+            assert!(e.get("metrics").is_none());
+        });
+    }
+}

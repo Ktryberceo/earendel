@@ -1,0 +1,1 @@
+Before finish, run the current program on at least one of the person's files in build/in/ with run_command, the way they will run it (the file as an argument, or its content as stdin), and check its output against the request.

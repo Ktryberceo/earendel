@@ -1,0 +1,24 @@
+import importlib.util, json, sys
+sys.setrecursionlimit(10000)
+out = {"examples": [], "cases": [], "error": None}
+try:
+    spec = importlib.util.spec_from_file_location("oracle", "oracle.py")
+    oracle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(oracle)
+    pending = json.load(open("examples.json"))
+    def answer(args, stdin):
+        stdout, code = oracle.expected([str(a) for a in args], str(stdin))
+        return {"stdout": str(stdout), "exit_code": int(code)}
+    for item in pending:
+        try:
+            out["examples"].append(answer(item["args"], item["stdin"]))
+        except Exception as error:
+            out["examples"].append({"error": type(error).__name__})
+    for args, stdin in list(oracle.cases())[:30]:
+        try:
+            out["cases"].append({"args": [str(a) for a in args], "stdin": str(stdin), **answer(args, stdin)})
+        except Exception as error:
+            out["cases"].append({"args": [str(a) for a in args], "stdin": str(stdin), "error": type(error).__name__})
+except Exception as error:
+    out["error"] = type(error).__name__ + ": " + str(error)[:300]
+open("build/oracle.json", "w").write(json.dumps(out))

@@ -1,0 +1,763 @@
+//! Port of `scripts/chat_commands.py`.
+//!
+//! Chat-side commands: one allowlisted program run on the chat's attachments (M1.4).
+//!
+//! "Converti questo video", "estrai l'audio", "conta le righe di questo CSV" are not projects:
+//! the chat agent's `run_command` tool sends them here instead of to the developer job.
+//!
+//! - Each chat has its own sandbox folder (a Workspace under Application Support). The turn's
+//!   attachments are copied into `build/in/` (never the originals) and the program runs with
+//!   `build/` as its directory: it reads `in/`, writes `out/`, with the workspace policy (no
+//!   network, writes only in build/, allowlisted programs, time and file-size limits).
+//! - Every file the program leaves in `out/` is published through the same authenticated storage
+//!   as project archives: uploaded, read back and compared byte for byte, then attached to the
+//!   reply. The reply text is written by the host from the real exit code, output and files,
+//!   never by a model.
+//! - The turn shows its phase and elapsed time like any other (task_loop progress and the
+//!   in-chat event line).
+//!
+//! The task loop, its turns, the diagnostics trace and the workspace are traits ([`TaskLoop`],
+//! [`Turn`], [`Trace`], [`CommandWorkspace`]): the Python task loop and Workspace objects in the
+//! bridge, the Rust host's own types once they are ported.
+
+mod b64;
+mod bridge_impl;
+mod mime_defaults;
+pub mod mimetypes;
+mod sandbox;
+
+use crate::chat_agent::support::{monotonic, path_name, py_path, py_str, truthy, Raise};
+use earendel_core::developer_context::pyobj;
+use earendel_core::py::get;
+pub use b64::{b64decode_validate, b64encode};
+pub use bridge_impl::bridge;
+use pycompat::{pyre, text};
+pub use sandbox::{read_outputs, ChatSandbox, CommandWorkspace, Limits};
+use serde_json::{json, Map, Value};
+
+pub const COMMAND_TIMEOUT_S: f64 = 600.0;
+pub const MAX_INPUT_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_OUTPUT_FILE_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_OUTPUTS: usize = 8;
+pub const MAX_TOTAL_OUTPUT_BYTES: u64 = 1024 * 1024 * 1024;
+pub const OUTPUT_EXCERPT_CHARS: usize = 3000;
+pub const CANCELLED: &str = "Comando annullato. Nessun file è stato pubblicato.";
+
+/// What a step raised, grouped as `run_turn`'s `except` clauses see it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChatError {
+    /// `OSError` (TimeoutError included) with `str(error)`.
+    Os(String),
+    /// `ValueError` with `str(error)`.
+    Value(String),
+    /// `asyncio.CancelledError`.
+    Cancelled,
+    /// Anything else: not caught.
+    Raise(Raise),
+}
+
+impl From<Raise> for ChatError {
+    fn from(r: Raise) -> Self {
+        ChatError::Raise(r)
+    }
+}
+
+impl ChatError {
+    /// `str(error)` for the reasons `run_turn` names.
+    fn text(&self) -> String {
+        match self {
+            ChatError::Os(t) | ChatError::Value(t) => t.clone(),
+            _ => String::new(),
+        }
+    }
+}
+
+fn value_error(text: &str) -> ChatError {
+    ChatError::Value(text.into())
+}
+
+pub fn sandboxes_root() -> String {
+    let root = match std::env::var("EARENDEL_CHAT_SANDBOX_DIR") {
+        Ok(dir) => py_path(&dir),
+        Err(_) => py_path(&format!("{}/Library/Application Support/Earendel/ChatSandboxes", earendel_sandbox::workspace::home())),
+    };
+    crate::resident_model::io::guard_support(std::path::Path::new(&root));
+    root
+}
+
+/// A plain file name for the sandbox: letters, digits, dot, dash, underscore; unique.
+pub fn safe_name(name: &Value, taken: &[String]) -> String {
+    let base = path_name(&if truthy(name) { py_str(name) } else { "file".into() });
+    let (stem, suffix) = mimetypes::splitext(&base);
+    let stem = pyre!(r"[^A-Za-z0-9._-]+").sub("_", stem, 0);
+    let stem = text::head(text::strip_chars(&stem, "._-"), 60).to_string();
+    let stem = if stem.is_empty() { "file".to_string() } else { stem };
+    let suffix = pyre!(r"[^A-Za-z0-9.]+").sub("", suffix, 0);
+    let suffix = text::head(&suffix, 10).to_string();
+    let (mut candidate, mut index) = (format!("{stem}{suffix}"), 2);
+    while taken.contains(&candidate) {
+        candidate = format!("{stem}-{index}{suffix}");
+        index += 1;
+    }
+    candidate
+}
+
+fn dict_get<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Raise> {
+    match value {
+        Value::Object(_) => Ok(get(value, key)),
+        other => Err(Raise::no_get(other)),
+    }
+}
+
+/// The current turn's attachments as [{'id'|'data', 'name', 'sandbox_name'}], in order.
+pub fn attachments(body: &Value) -> Result<Vec<Value>, Raise> {
+    let mut groups: Vec<&Vec<Value>> = Vec::new();
+    if let Value::Array(files) = dict_get(body, "files")? {
+        groups.push(files);
+    }
+    let direct = get(body, "user_message");
+    if let Some(Value::Array(files)) = direct.as_object().and_then(|d| d.get("files")) {
+        groups.push(files);
+    }
+    let (mut found, mut seen, mut taken): (Vec<Value>, Vec<String>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
+    for item in groups.iter().flat_map(|g| g.iter()).filter(|r| pyobj::is_dict(r)) {
+        let nested = match get(item, "file") {
+            v if pyobj::is_dict(v) => v.clone(),
+            _ => json!({}),
+        };
+        let identity = if truthy(get(item, "id")) { get(item, "id").clone() } else { get(&nested, "id").clone() };
+        let url = get(item, "url").as_str().unwrap_or("");
+        let (key, mut entry, name) = if get(item, "type") == &json!("image") && url.starts_with("data:") {
+            let name = if truthy(get(item, "name")) {
+                get(item, "name").clone()
+            } else {
+                let kind = text::slice(url, 5, usize::MAX).split(';').next().unwrap_or("");
+                let ext = mimetypes::guess_extension(kind).unwrap_or_else(|| ".bin".into());
+                json!(format!("immagine{}{}", found.len() + 1, ext))
+            };
+            (text::head(url, 64).to_string(), json!({"data": url}), name)
+        } else if let Some(identity) = identity.as_str().filter(|s| !s.is_empty()) {
+            let mut name = get(item, "name").clone();
+            if !truthy(&name) {
+                name = get(&nested, "filename").clone();
+            }
+            if !truthy(&name) {
+                let meta = get(&nested, "meta");
+                let meta = if truthy(meta) { meta.clone() } else { json!({}) };
+                name = dict_get(&meta, "name")?.clone();
+            }
+            if !truthy(&name) {
+                name = json!("file");
+            }
+            (identity.to_string(), json!({"id": identity}), name)
+        } else {
+            continue;
+        };
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let sandbox_name = safe_name(&name, &taken);
+        taken.push(sandbox_name.clone());
+        entry["name"] = json!(py_str(&name));
+        entry["sandbox_name"] = json!(sandbox_name);
+        found.push(entry);
+    }
+    Ok(found)
+}
+
+/// What the chat agent is told about the files it can work on.
+pub fn attachment_note(body: &Value) -> Result<String, Raise> {
+    let files = attachments(body)?;
+    if files.is_empty() {
+        return Ok(String::new());
+    }
+    // Naming run_command here made Light rewrite requested programs inside it (2026-10-24).
+    let names: Vec<String> = files.iter().map(|f| format!("in/{}", f["sandbox_name"].as_str().unwrap_or(""))).collect();
+    Ok(format!("[File allegati: {}]", names.join(", ")))
+}
+
+/// `_size(count)`.
+pub fn size_text(count: f64) -> String {
+    let mut count = count;
+    for unit in ["B", "KB", "MB"] {
+        if count < 1024.0 {
+            return if unit == "B" { format!("{count:.0} {unit}") } else { format!("{count:.1} {unit}").replace('.', ",") };
+        }
+        count /= 1024.0;
+    }
+    format!("{count:.1} GB").replace('.', ",")
+}
+
+/// `Path(base) / name`.
+fn join(base: &str, name: &str) -> String {
+    let base = py_path(base);
+    if base.ends_with('/') { format!("{base}{name}") } else { format!("{base}/{name}") }
+}
+
+fn size_of(value: &Value) -> Result<String, Raise> {
+    match value.as_f64() {
+        Some(n) if value.is_number() => Ok(size_text(n)),
+        _ => Err(Raise::new("TypeError", format!("'<' not supported between instances of '{}' and 'int'", pyobj::type_name(value)))),
+    }
+}
+
+fn str_field(result: &Value, key: &str) -> Result<String, Raise> {
+    let v = dict_get(result, key)?;
+    if !truthy(v) {
+        return Ok(String::new());
+    }
+    v.as_str()
+        .map(|s| text::strip(s).to_string())
+        .ok_or_else(|| Raise::new("AttributeError", format!("'{}' object has no attribute 'strip'", pyobj::type_name(v))))
+}
+
+/// The reply, from facts only: command, exit code, real output, published files.
+pub fn describe(command: &str, result: &Value, cards: &[Value], seconds: f64) -> Result<String, Raise> {
+    let shown = if text::len(command) <= 300 { command.to_string() } else { format!("{}...", text::head(command, 297)) };
+    let reason = dict_get(result, "reason")?;
+    let named = ["command_not_allowed", "invalid_command", "command_path_outside_project", "invalid_command_directory"];
+    let missing = match reason {
+        v if !truthy(v) => false,
+        Value::String(s) => s.starts_with("missing_"),
+        other => return Err(Raise::new("AttributeError", format!("'{}' object has no attribute 'startswith'", pyobj::type_name(other)))),
+    };
+    if reason.as_str().is_some_and(|r| named.contains(&r)) || missing {
+        let reason = reason.as_str().unwrap_or("");
+        let why = match reason {
+            "command_not_allowed" => "il programma non è tra quelli consentiti (python3, node, rustc, ffmpeg, ffprobe)".to_string(),
+            "invalid_command" => "il comando non è scritto correttamente".to_string(),
+            "command_path_outside_project" => "il comando usa un percorso fuori dalla cartella della chat".to_string(),
+            "invalid_command_directory" => "la cartella della chat non è disponibile".to_string(),
+            other => format!("{} non è installato su questo Mac", other.strip_prefix("missing_").unwrap_or(other)),
+        };
+        return Ok(format!("Non ho eseguito `{shown}`: {why}. Nessun file è stato creato."));
+    }
+    let output = str_field(result, "stdout")?;
+    let errors = str_field(result, "stderr")?;
+    if !truthy(get(result, "ok")) {
+        let state = if truthy(get(result, "timed_out")) {
+            "è scaduto il tempo".to_string()
+        } else {
+            format!("uscita {}", py_str(get(result, "exit_code")))
+        };
+        let mut out = format!("Il comando `{shown}` non è riuscito ({state}, {seconds:.1} s). Nessun file è stato pubblicato.");
+        let detail = if errors.is_empty() { &output } else { &errors };
+        if !detail.is_empty() {
+            out.push_str(&format!("\n\n```\n{}\n```", text::tail(detail, OUTPUT_EXCERPT_CHARS)));
+        }
+        return Ok(out);
+    }
+    let mut out = format!("Ho eseguito `{shown}` nella cartella della chat (uscita 0, {seconds:.1} s).");
+    if !cards.is_empty() {
+        let mut listed = Vec::new();
+        for card in cards {
+            let name = card.get("name").ok_or_else(|| Raise::key("name"))?;
+            let size = card.get("size").ok_or_else(|| Raise::key("size"))?;
+            listed.push(format!("{} ({})", py_str(name), size_of(size)?));
+        }
+        out.push_str(&format!(" File creati: {}. Usa Scarica per salvarli sul Mac.", listed.join(", ")));
+    } else {
+        out.push_str(" Non ha creato file.");
+    }
+    if !output.is_empty() {
+        let more = if text::len(&output) > OUTPUT_EXCERPT_CHARS { "\n..." } else { "" };
+        out.push_str(&format!("\n\n```\n{}{more}\n```", text::head(&output, OUTPUT_EXCERPT_CHARS)));
+    }
+    Ok(out)
+}
+
+// Task module integration --------------------------------------------------------------------
+
+/// A response body as `loop.exchange` returns it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    Bytes(Vec<u8>),
+    Str(String),
+    /// Neither bytes nor str (`isinstance(payload, (bytes, bytearray))` fails).
+    Other,
+}
+
+impl Body {
+    /// `json.loads(body)`; JSON errors are ValueErrors.
+    fn loads(&self) -> Result<Value, ChatError> {
+        let parsed = match self {
+            Body::Bytes(b) => pyobj::loads_bytes(b, &pyobj::Loads::default()),
+            Body::Str(s) => pyobj::loads_units(&s.chars().map(|c| c as u32).collect::<Vec<_>>(), &pyobj::Loads::default()),
+            Body::Other => return Err(Raise::new("TypeError", "the JSON object must be str, bytes or bytearray").into()),
+        };
+        parsed.map_err(|e| match e.kind {
+            "JSONDecodeError" => ChatError::Value(json_message(&e)),
+            "ValueError" | "UnicodeDecodeError" => ChatError::Value(e.msg),
+            kind => ChatError::Raise(Raise::new(kind, e.msg)),
+        })
+    }
+}
+
+/// `str(JSONDecodeError)`: `msg: line L column C (char P)`.
+fn json_message(e: &pyobj::PyErr) -> String {
+    let pos = e.pos();
+    let doc = e.detail.as_ref().and_then(|d| d.doc.clone()).unwrap_or_default();
+    let before = &doc[..pos.min(doc.len())];
+    let line = before.iter().filter(|&&u| u == 10).count() + 1;
+    let column = match before.iter().rposition(|&u| u == 10) {
+        Some(i) => pos - i,
+        None => pos + 1,
+    };
+    format!("{}: line {line} column {column} (char {pos})", e.msg)
+}
+
+/// `(status, headers, body)` of `loop.exchange` (headers are not read here).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Response {
+    pub status: Value,
+    pub body: Body,
+}
+
+impl Response {
+    fn ok(&self) -> bool {
+        self.status == json!(200)
+    }
+}
+
+/// The diagnostics trace of a turn (`turn['diagnostics']`).
+pub trait Trace {
+    fn emit(&self, kind: &str, fields: Map<String, Value>) -> Result<(), ChatError>;
+    fn finish(&self, outcome: &str) -> Result<(), ChatError>;
+}
+
+/// A task-loop turn: Python's turn dict, shared with the task loop.
+pub trait Turn {
+    type Event;
+    type Trace: Trace;
+    /// `turn.get(key)` for data fields.
+    fn get(&self, key: &str) -> Result<Value, ChatError>;
+    /// `turn[key]` (KeyError when missing).
+    fn item(&self, key: &str) -> Result<Value, ChatError>;
+    fn update(&self, fields: Map<String, Value>) -> Result<(), ChatError>;
+    /// `turn['cancel_event']`.
+    fn cancel_event(&self) -> Result<Self::Event, ChatError>;
+    /// `turn.get('diagnostics')`, when truthy.
+    fn trace(&self) -> Result<Option<Self::Trace>, ChatError>;
+    /// `if turn.get('cancel_event'): turn['cancel_event'].set()`.
+    fn set_cancel_event(&self) -> Result<(), ChatError>;
+    /// `task = turn.get('task'); if task and not task.done(): task.cancel()`.
+    fn cancel_task(&self) -> Result<(), ChatError>;
+}
+
+/// The task module as `chat_commands` uses it (`task_loop` passes its own module).
+pub trait TaskLoop {
+    type Turn: Turn;
+    type Writer;
+    type Reply;
+    fn auth_from(&self, headers: &Value) -> Result<Value, ChatError>;
+    fn reply(&self, status: u16, body: &str) -> Result<Self::Reply, ChatError>;
+    /// `writer.write(reply); await writer.drain()`.
+    fn send(&self, writer: &Self::Writer, reply: Self::Reply) -> Result<(), ChatError>;
+    /// `await loop.exchange(method, path, headers, body, timeout=…)`; `None` leaves the
+    /// exchange's default timeout.
+    fn exchange(&self, method: &str, path: &str, headers: &Value, body: Option<&[u8]>, timeout: Option<f64>) -> Result<Response, ChatError>;
+    fn begin_turn(&self, message_id: &str, chat_id: &Value, headers: &Value) -> Result<(bool, Option<Self::Turn>), ChatError>;
+    /// `loop.ACTIVE.pop(message_id, None)`.
+    fn active_pop(&self, message_id: &str) -> Result<(), ChatError>;
+    /// `await loop.declare_message(chat_id, message_id, auth, text, files=…, file_event=True)`, truthy.
+    fn declare_message(&self, chat_id: &Value, message_id: &Value, auth: &Value, text: &str, files: &[Value]) -> Result<bool, ChatError>;
+    fn remember(&self, turn: &Self::Turn) -> Result<(), ChatError>;
+    /// `turn.update(fields, provider_tasks={task_id}, cancel_event=asyncio.Event(), diagnostics=trace)`.
+    fn start_turn(&self, turn: &Self::Turn, fields: Map<String, Value>, task_id: &str, trace: &Value) -> Result<(), ChatError>;
+    /// `turn['task'] = asyncio.create_task(run_turn(loop, turn, body, command, owner))`, and
+    /// when the task ends: `if loop.ACTIVE.get(message_id) is turn: loop.ACTIVE.pop(message_id)`.
+    fn spawn_turn(&self, turn: &Self::Turn, message_id: &str, body: &Value, command: &str, owner: &str) -> Result<(), ChatError>;
+}
+
+/// `urllib.parse.quote(text, safe='')`.
+pub fn quote(text: &str) -> String {
+    let mut out = String::new();
+    for &b in text.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn quote_value(v: &Value) -> Result<String, ChatError> {
+    v.as_str().map(quote).ok_or_else(|| Raise::new("TypeError", "quote() doesn't support 'int' objects").into())
+}
+
+/// `{**auth, extra…}`.
+fn headers_with(auth: &Value, extra: &[(&str, &str)]) -> Result<Value, ChatError> {
+    let Value::Object(map) = auth else {
+        return Err(Raise::new("TypeError", format!("'{}' object is not a mapping", pyobj::type_name(auth))).into());
+    };
+    let mut map = map.clone();
+    for (k, v) in extra {
+        map.insert((*k).into(), json!(v));
+    }
+    Ok(Value::Object(map))
+}
+
+/// The multipart request `upload` sends, for `boundary`.
+pub fn multipart(name: &str, content_type: &str, boundary: &str, payload: &[u8]) -> Vec<u8> {
+    let mut raw = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {content_type}\r\n\r\n"
+    )
+    .into_bytes();
+    raw.extend_from_slice(payload);
+    raw.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    raw
+}
+
+/// Store bytes through Open WebUI's authenticated files API and read them back.
+pub fn upload<L: TaskLoop>(lp: &L, turn: &L::Turn, name: &str, payload: &[u8], boundary: Option<&str>) -> Result<Value, ChatError> {
+    if safe_name(&json!(name), &[]) != name {
+        return Err(value_error("unsafe_output_name")); // never into a multipart header
+    }
+    let content_type = mimetypes::guess_type(name).unwrap_or_else(|| "application/octet-stream".into());
+    let boundary = match boundary {
+        Some(b) => b.to_string(),
+        None => format!("earendel-{}", earendel_sandbox::exec::uuid4_hex()),
+    };
+    let raw = multipart(name, &content_type, &boundary, payload);
+    let auth = turn.item("auth")?;
+    let headers = headers_with(&auth, &[("content-type", &format!("multipart/form-data; boundary={boundary}"))])?;
+    let response = lp.exchange("POST", "/api/v1/files/?process=false", &headers, Some(&raw), Some(120.0))?;
+    if response.status != json!(200) {
+        return Err(value_error("artifact_storage_failed"));
+    }
+    let stored = response.body.loads()?;
+    let identity = dict_get(&stored, "id")?;
+    let Some(identity) = identity.as_str().filter(|s| !s.is_empty()) else { return Err(value_error("artifact_storage_failed")) };
+    let auth = turn.item("auth")?;
+    let back = lp.exchange("GET", &format!("/api/v1/files/{}/content", quote(identity)), &auth, None, Some(120.0))?;
+    let actual = match &back.body {
+        Body::Bytes(b) if back.ok() => b.clone(),
+        _ => return Err(value_error("artifact_verification_failed")),
+    };
+    if actual != payload {
+        return Err(value_error("artifact_verification_failed"));
+    }
+    Ok(json!({"type": "file", "id": identity, "name": name, "size": actual.len(), "content_type": content_type,
+              "sha256": text::sha256_hex(&actual)}))
+}
+
+pub fn fetch_input<L: TaskLoop>(lp: &L, turn: &L::Turn, item: &Value) -> Result<Vec<u8>, ChatError> {
+    if let Some(data) = item.as_object().and_then(|o| o.get("data")) {
+        let data = data.as_str().ok_or_else(|| Raise::new("AttributeError", "object has no attribute 'partition'"))?;
+        let (header, encoded) = data.split_once(',').unwrap_or((data, ""));
+        if !header.contains(";base64") {
+            return Err(value_error("attachment_unreadable"));
+        }
+        return b64decode_validate(encoded).map_err(ChatError::Value);
+    }
+    let identity = item.as_object().and_then(|o| o.get("id")).ok_or_else(|| Raise::key("id"))?;
+    let path = format!("/api/v1/files/{}/content", quote_value(identity)?);
+    let auth = turn.item("auth")?;
+    let response = lp.exchange("GET", &path, &auth, None, Some(120.0))?;
+    match response.body {
+        Body::Bytes(b) if response.ok() => Ok(b),
+        _ => Err(value_error("attachment_unreadable")),
+    }
+}
+
+pub fn progress<L: TaskLoop>(lp: &L, turn: &L::Turn, notice: &str) -> Result<(), ChatError> {
+    turn.update(fields(vec![("notice", json!(notice)), ("phase", json!("strumento"))]))?;
+    let route = format!(
+        "/api/v1/chats/{}/messages/{}/event",
+        quote_value(&turn.item("chat_id")?)?,
+        quote_value(&turn.item("message_id")?)?
+    );
+    let auth = turn.item("auth")?;
+    let headers = headers_with(&auth, &[("content-type", "application/json")])?;
+    let body = pycompat::json::dumps(&json!({"type": "chat:completion", "data": {"content": notice, "done": false}}));
+    match lp.exchange("POST", &route, &headers, Some(body.as_bytes()), Some(3.0)) {
+        Ok(_) | Err(ChatError::Os(_)) | Err(ChatError::Value(_)) => Ok(()), // The task-loop progress line still shows the phase.
+        Err(other) => Err(other),
+    }
+}
+
+fn fields(pairs: Vec<(&str, Value)>) -> Map<String, Value> {
+    pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+}
+
+/// `run_turn(loop, turn, body, command, owner)`. `open_workspace` is `Workspace(root)`;
+/// `cancelled()` says whether the task was cancelled (CancelledError at the next await).
+#[allow(clippy::too_many_arguments)]
+pub fn run_turn<L, W>(
+    lp: &L,
+    turn: &L::Turn,
+    body: &Value,
+    command: &str,
+    owner: &str,
+    open_workspace: &dyn Fn(&str) -> Result<W, ChatError>,
+    limits: Limits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), ChatError>
+where
+    L: TaskLoop,
+    W: CommandWorkspace<Cancel = <L::Turn as Turn>::Event>,
+{
+    let started = monotonic();
+    let checkpoint = || if cancelled() { Err(ChatError::Cancelled) } else { Ok(()) };
+    let trace = turn.trace()?;
+    let outcome = (|| -> Result<(), ChatError> {
+        progress(lp, turn, "Comando: preparo gli allegati nella cartella della chat.")?;
+        checkpoint()?;
+        // Construction resets in/ and out/ (never following links a previous command left).
+        let chat_id = turn.item("chat_id")?;
+        let chat_id = chat_id.as_str().ok_or_else(|| Raise::new("AttributeError", "object has no attribute 'encode'"))?;
+        let root = join(owner, &text::sha256_hex(chat_id.as_bytes())[..24]);
+        let sandbox = ChatSandbox::open(&root, |r| open_workspace(r))?;
+        checkpoint()?;
+        let mut total = 0u64;
+        for item in attachments(body)? {
+            let data = fetch_input(lp, turn, &item)?;
+            checkpoint()?;
+            total += data.len() as u64;
+            if total > MAX_INPUT_BYTES {
+                return Err(value_error("attachments_too_large"));
+            }
+            sandbox.add_input(item["sandbox_name"].as_str().unwrap_or(""), &data)?;
+            checkpoint()?;
+        }
+        let program = if text::strip(command).is_empty() {
+            String::new()
+        } else {
+            let argv = pycompat::shlex::split(command, false).map_err(ChatError::Value)?;
+            argv.into_iter().next().unwrap_or_default()
+        };
+        progress(lp, turn, &format!("Comando: eseguo {program} nella cartella della chat (senza rete)."))?;
+        checkpoint()?;
+        if let Some(trace) = &trace {
+            trace.emit("phase", fields(vec![("phase", json!("tool")), ("operation", json!("tool"))]))?;
+        }
+        let event = turn.cancel_event()?;
+        let (result, outputs) = sandbox.run(command, Some(&event), COMMAND_TIMEOUT_S, limits)?;
+        checkpoint()?;
+        if truthy(&turn.get("cancelled")?) {
+            return Err(ChatError::Cancelled);
+        }
+        let mut cards = Vec::new();
+        if !outputs.is_empty() {
+            progress(lp, turn, &format!("Comando: salvo e verifico {} file.", outputs.len()))?;
+            checkpoint()?;
+            for (name, data) in &outputs {
+                cards.push(upload(lp, turn, name, data, None)?);
+                checkpoint()?;
+            }
+        }
+        let reply = describe(command, &result, &cards, monotonic() - started)?;
+        let ok = lp.declare_message(&turn.item("chat_id")?, &turn.item("message_id")?, &turn.item("auth")?, &reply, &cards)?;
+        checkpoint()?;
+        let outcome = if ok && truthy(get(&result, "ok")) { "risposta" } else { "fallita" };
+        turn.update(fields(vec![
+            ("outcome", json!(outcome)),
+            ("phase", json!(outcome)),
+            ("notice", json!(if outcome == "risposta" { "" } else { reply.as_str() })),
+            ("settled", json!(true)),
+        ]))?;
+        if let Some(trace) = &trace {
+            let tool_outcome = if !cards.is_empty() { "verified" } else if truthy(get(&result, "ok")) { "completed" } else { "failed" };
+            trace.emit("artifact", fields(vec![("tool", json!("other")), ("tool_outcome", json!(tool_outcome))]))?;
+            trace.finish(if outcome == "risposta" { "succeeded" } else { "failed" })?;
+        }
+        Ok(())
+    })();
+    let handled = match outcome {
+        Ok(()) => Ok(()),
+        Err(ChatError::Cancelled) => (|| {
+            turn.update(fields(vec![
+                ("outcome", json!("annullata")),
+                ("phase", json!("annullata")),
+                ("notice", json!(CANCELLED)),
+                ("settled", json!(true)),
+            ]))?;
+            lp.declare_message(&turn.item("chat_id")?, &turn.item("message_id")?, &turn.item("auth")?, CANCELLED, &[])?;
+            if let Some(trace) = &trace {
+                trace.finish("cancelled")?;
+            }
+            Ok(())
+        })(),
+        Err(error @ (ChatError::Os(_) | ChatError::Value(_))) => (|| {
+            let named = ["attachments_too_large", "attachment_unreadable", "unsafe_chat_sandbox", "artifact_storage_failed",
+                         "artifact_verification_failed", "unsafe_output_name"];
+            let text = error.text();
+            let reason = if named.contains(&text.as_str()) { text.as_str() } else { "io_error" };
+            let reply = match reason {
+                "attachments_too_large" => "Gli allegati superano 512 MB: non li ho copiati. Nessun comando eseguito.",
+                "attachment_unreadable" => "Non sono riuscito a leggere un allegato della chat. Nessun comando eseguito.",
+                _ => "Il comando non è stato completato e nessun file verificato è stato pubblicato.",
+            };
+            turn.update(fields(vec![
+                ("outcome", json!("fallita")),
+                ("phase", json!("fallita")),
+                ("notice", json!(reply)),
+                ("settled", json!(true)),
+            ]))?;
+            lp.declare_message(&turn.item("chat_id")?, &turn.item("message_id")?, &turn.item("auth")?, reply, &[])?;
+            if let Some(trace) = &trace {
+                trace.emit("error", fields(vec![("error", json!("io"))]))?;
+                trace.finish("failed")?;
+            }
+            Ok(())
+        })(),
+        Err(other) => Err(other),
+    };
+    // finally:
+    lp.remember(turn)?;
+    handled
+}
+
+/// Own the turn, save the reply placeholder, answer the request, run in the background.
+pub fn dispatch<L: TaskLoop>(lp: &L, writer: &L::Writer, body: &Value, headers: &Value, trace: &Value, route: &Value) -> Result<bool, ChatError> {
+    let refuse = |status: u16, detail: &str| -> Result<bool, ChatError> {
+        let reply = lp.reply(status, &pycompat::json::dumps(&json!({"detail": detail})))?;
+        lp.send(writer, reply)?;
+        Ok(true)
+    };
+    let auth = lp.auth_from(headers)?;
+    let message_id = if truthy(dict_get(body, "assistant_message_id")?) { get(body, "assistant_message_id") } else { get(body, "id") };
+    let direct = get(body, "user_message");
+    let message_id = match message_id.as_str() {
+        Some(m) if truthy(&auth) && !m.is_empty() && pyobj::is_dict(direct) => m.to_string(),
+        _ => return refuse(403, "Accesso Earendel richiesto per eseguire comandi."),
+    };
+    let response = lp.exchange("GET", "/api/v1/auths/", &auth, None, Some(3.0))?;
+    let user_id = if response.ok() {
+        match response.body.loads() {
+            Ok(v) => dict_get(&v, "id")?.clone(),
+            Err(ChatError::Value(_)) => Value::Null,
+            Err(other) => return Err(other),
+        }
+    } else {
+        Value::Null
+    };
+    let Some(user_id) = user_id.as_str().map(str::to_string) else { return refuse(403, "Utente locale non disponibile.") };
+    let chat_id = if truthy(get(body, "chat_id")) { get(body, "chat_id").clone() } else { json!("") };
+    let (owned, turn) = lp.begin_turn(&message_id, &chat_id, headers)?;
+    let Some(turn) = turn.filter(|_| owned) else {
+        return refuse(409, "Una richiesta è già in corso. Arrestala o attendi il risultato.");
+    };
+    let mut chat_id = chat_id;
+    let mut user = Map::new();
+    for key in ["id", "role", "content", "parentId", "files", "timestamp"] {
+        if let Some(v) = direct.get(key) {
+            user.insert(key.into(), v.clone());
+        }
+    }
+    user.entry("role").or_insert(json!("user"));
+    let (Some(user_key), true) = (user.get("id").and_then(Value::as_str).map(str::to_string), user.get("content").is_some_and(Value::is_string))
+    else {
+        lp.active_pop(&message_id)?;
+        return refuse(400, "Messaggio non valido.");
+    };
+    let auth_json = headers_with(&auth, &[("content-type", "application/json")])?;
+    if !truthy(&chat_id) {
+        let mut history_messages = Map::new();
+        history_messages.insert(user_key.clone(), Value::Object(user.clone()));
+        let chat = json!({"title": "Comando", "models": [get(body, "model")], "messages": [],
+                          "history": {"currentId": user_key, "messages": history_messages}, "tags": []});
+        let response = lp.exchange("POST", "/api/v1/chats/new", &auth_json, Some(pycompat::json::dumps(&json!({"chat": chat})).as_bytes()), None)?;
+        chat_id = if response.ok() { dict_get(&response.body.loads()?, "id")?.clone() } else { Value::Null };
+        if !truthy(&chat_id) {
+            lp.active_pop(&message_id)?;
+            return refuse(409, "Chat non disponibile.");
+        }
+    }
+    let response = lp.exchange("GET", &format!("/api/v1/chats/{}", quote_value(&chat_id)?), &auth, None, None)?;
+    let saved = if response.ok() { dict_get(&response.body.loads()?, "chat")?.clone() } else { Value::Null };
+    let (Value::Object(mut saved), true) = (saved.clone(), pyobj::is_dict(&saved)) else {
+        lp.active_pop(&message_id)?;
+        return refuse(409, "Chat non disponibile.");
+    };
+    let no_setdefault = |v: &Value| Raise::new("AttributeError", format!("'{}' object has no attribute 'setdefault'", pyobj::type_name(v)));
+    let history_value = saved.entry("history").or_insert(json!({}));
+    let Value::Object(history_map) = history_value else { return Err(no_setdefault(history_value).into()) };
+    let messages_value = history_map.entry("messages").or_insert(json!({}));
+    let Value::Object(history) = messages_value else { return Err(no_setdefault(messages_value).into()) };
+    let existing = match history.get(&user_key) {
+        Some(v) if truthy(v) => v.clone(),
+        _ => json!({}),
+    };
+    let children_value = dict_get(&existing, "childrenIds")?;
+    let children: Vec<Value> = match children_value {
+        v if !truthy(v) => Vec::new(),
+        Value::Array(items) => items.iter().filter(|c| c.is_string()).cloned().collect(),
+        Value::String(s) => s.chars().map(|c| json!(c.to_string())).collect(),
+        Value::Object(m) => m.keys().map(|k| json!(k)).collect(),
+        other => return Err(Raise::new("TypeError", format!("'{}' object is not iterable", pyobj::type_name(other))).into()),
+    };
+    let mut unique: Vec<Value> = Vec::new();
+    for child in children.into_iter().chain(std::iter::once(json!(message_id))) {
+        if !unique.contains(&child) {
+            unique.push(child);
+        }
+    }
+    let mut merged = existing.as_object().cloned().unwrap_or_default();
+    for (k, v) in &user {
+        merged.insert(k.clone(), v.clone());
+    }
+    merged.insert("childrenIds".into(), Value::Array(unique));
+    history.insert(user_key.clone(), Value::Object(merged));
+    history.insert(
+        message_id.clone(),
+        json!({"id": message_id, "parentId": user_key, "childrenIds": [], "role": "assistant",
+               "model": get(body, "model"), "content": "Preparo il comando.", "done": false}),
+    );
+    if let Some(Value::Object(h)) = saved.get_mut("history") {
+        h.insert("currentId".into(), json!(message_id));
+    }
+    let response = lp.exchange(
+        "POST",
+        &format!("/api/v1/chats/{}", quote_value(&chat_id)?),
+        &auth_json,
+        Some(pycompat::json::dumps(&json!({"chat": Value::Object(saved)})).as_bytes()),
+        None,
+    )?;
+    if !response.ok() {
+        lp.active_pop(&message_id)?;
+        return refuse(409, "Chat non disponibile.");
+    }
+    let task_id = format!("earendel-command-{}", earendel_sandbox::exec::uuid4_hex());
+    let now = monotonic();
+    let Some(route_map) = route.as_object() else { return Err(Raise::no_get(route).into()) };
+    let route_of = |key: &str, default: &str| route_map.get(key).cloned().unwrap_or_else(|| json!(default));
+    lp.start_turn(
+        &turn,
+        fields(vec![
+            ("chat_id", chat_id.clone()),
+            ("chat_command", json!(true)),
+            ("kind", json!("command")),
+            ("phase", json!("strumento")),
+            ("outcome", json!("")),
+            ("notice", json!("Comando: preparo gli allegati nella cartella della chat.")),
+            ("started_at", pycompat::json::float(now)),
+            ("limit_s", json!(COMMAND_TIMEOUT_S as i64 + 120)),
+            ("deadline", pycompat::json::float(now + COMMAND_TIMEOUT_S + 120.0)),
+            ("pending_forward", json!(false)),
+            ("route", route_of("route", "command")),
+            ("route_source", route_of("source", "model")),
+        ]),
+        &task_id,
+        trace,
+    )?;
+    let owner = join(&sandboxes_root(), &text::sha256_hex(user_id.as_bytes())[..24]);
+    let command = route.as_object().and_then(|r| r.get("command")).filter(|c| truthy(c)).map(py_str).unwrap_or_default();
+    lp.spawn_turn(&turn, &message_id, body, &command, &owner)?;
+    let reply = lp.reply(200, &pycompat::json::dumps(&json!({"status": true, "chat_id": chat_id, "task_ids": [task_id]})))?;
+    lp.send(writer, reply)?;
+    Ok(true)
+}
+
+/// Stop button: cancel the command (its process group is killed by the workspace).
+pub fn stop<T: Turn>(turn: &T) -> Result<bool, ChatError> {
+    turn.set_cancel_event()?;
+    turn.cancel_task()?;
+    turn.update(fields(vec![("stop_ok", json!(true))]))?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests;

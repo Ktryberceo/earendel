@@ -1,0 +1,861 @@
+//! Port of `scripts/pin-chat-models.py`: show only the Earendel chat models in the menu. Ollama
+//! keeps every model.
+//!
+//! The Open WebUI plug-ins stay Python (STATE D5, D7): [`file_tool_source`] and
+//! [`budget_source`] build their source text from the same `scripts/*.py` files, byte for byte as
+//! the Python functions do (universal-newline reads, the same `import` lines dropped by prefix,
+//! the same one-shot `str.replace` calls).
+
+use crate::http::{self, PyResult, Request};
+use crate::py::{self, dict, s};
+use crate::pyjson;
+use earendel_data::pyjson::{py_eq, Val};
+use earendel_host::chat_context::{self, Docker, Profile};
+use earendel_host::resident_model::io::{self, PyExc};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding"];
+/// Menu labels. The id stays the Ollama model, so the weights stay recognizable.
+pub const VISIBLE_NAMES: [(&str, &str); 3] = [("qwen3.5:9b", "Arc Light"), ("qwen3.8:27b", "Arc Medium"), ("qwen3.6:35b-coding", "Arc Heavy")];
+pub const RETIRED_MODELS: [&str; 1] = ["qwen3.5:4b"];
+pub const DEFAULT_MODEL: &str = CHAT_MODELS[0];
+pub const FILE_TOOL_ID: &str = "write_file";
+pub const SEE_IMAGE_ID: &str = "see_image";
+pub const BUDGET_ID: &str = "context_budget";
+pub const FILE_SYSTEM: &str = concat!(
+    "Sei Arc su questo Mac. Rispondi nella lingua del messaggio. ",
+    "Quando la richiesta dice di rispondere soltanto con un testo preciso, scrivi esattamente quel testo e fermati. ",
+    "Quando ti chiedono di creare, salvare o esportare un file, chiama write_file. ",
+    "Il file compare nella chat. Scarica chiede dove salvarlo. Non chiedere tu una cartella, ",
+    "non dire che lo scrivi sulla Scrivania e non spiegare come copiare il testo. ",
+    "Vale per testo, markdown, PDF, Word, fogli di calcolo, CSV, HTML, codice e JSON. ",
+    "Per un PDF, un documento Word o un foglio di calcolo, passa il testo; write_file produce il file. ",
+    "Dopo, indica il nome del file. ",
+    "Ricordi poche cose di chi parla: restano su questo Mac. ",
+    "Se nel messaggio c'è una foto, guardala. Se c'è già una lettura, usala. Non dire di cambiare modello. ",
+    "Dopo search_web scrivi la risposta e non chiudere il turno sui risultati."
+);
+
+pub const TITLE_PROMPT: &str = "### Task:
+Give this chat a short title in the same language as the user.
+### Rules:
+- The title comes from what the user actually wrote.
+- A greeting stays a greeting. Ciao stays Ciao. Hello stays Hello.
+- Do not invent a topic that is not in the message.
+- Two to five words.
+- No emojis and no quotation marks.
+- Reply with only this JSON object: {\"title\":\"...\"}
+### Chat History:
+<chat_history>
+{{MESSAGES:END:2}}
+</chat_history>";
+
+const PSQL: [&str; 11] = chat_context::PSQL;
+
+const ENABLE_MEMORY_SQL: &str = "
+UPDATE config SET value = 'true'::json WHERE key = 'memories.enable';
+UPDATE config SET value = 'false'::json WHERE key = 'memories.background_review.enable';
+UPDATE config SET value = '5'::json WHERE key = 'memories.review_interval_turns';
+UPDATE \"user\"
+   SET settings = jsonb_set(
+     CASE
+       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
+       ELSE settings::jsonb
+     END,
+     '{memory}',
+     'true'::jsonb
+   );
+";
+
+const FULL_FILE_CONTEXT_SQL: &str = "
+UPDATE \"user\"
+   SET settings = jsonb_set(
+     CASE
+       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
+       ELSE settings::jsonb
+     END,
+     '{ui,defaultUploadContext}',
+     '\"full\"'::jsonb,
+     true
+   );
+";
+
+const RETIRE_SAVED_MODEL_SQL: &str = "
+UPDATE \"user\"
+   SET settings = jsonb_set(
+     CASE
+       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
+       ELSE settings::jsonb
+     END,
+     '{ui,models}',
+     '[\"qwen3.5:9b\"]'::jsonb
+   )
+ WHERE settings::jsonb #>> '{ui,models,0}' = 'qwen3.5:4b';
+";
+
+fn public_read() -> Val {
+    Val::List(vec![dict(vec![("principal_type", s("anyone")), ("principal_id", s("*")), ("permission", s("read"))])])
+}
+
+fn prompt(title: [&str; 2], content: &str) -> Val {
+    dict(vec![("title", Val::List(vec![s(title[0]), s(title[1])])), ("content", s(content))])
+}
+
+fn italian_prompts() -> Val {
+    Val::List(vec![
+        prompt(["Riassumi un testo", "in poche frasi"], "Riassumi in poche frasi quello che ti incollo."),
+        prompt(["Cerca sul web", "e dimmi solo il punto"], "Cerca sul web e dimmi solo il punto, in una frase."),
+        prompt(["Fammi una nota", "da scaricare"], "Crea una nota breve, con un titolo e tre righe."),
+    ])
+}
+
+fn english_prompts() -> Val {
+    Val::List(vec![
+        prompt(["Summarize a text", "in a few sentences"], "Summarize, in a few sentences, whatever I paste."),
+        prompt(["Search the web", "and give me the point"], "Search the web and give me only the point, in one sentence."),
+        prompt(["Make a note", "I can download"], "Create a short note, with a title and three lines."),
+    ])
+}
+
+// ----------------------------------------------------------------------------- plug-in sources
+
+/// `Path.read_text(encoding="utf-8")`: strict UTF-8, universal newlines.
+pub fn read_text(path: &Path) -> PyResult<String> {
+    let data = std::fs::read(path).map_err(|e| PyExc::from_io(&e, Some(path)))?;
+    let text = match std::str::from_utf8(&data) {
+        Ok(t) => t.to_string(),
+        Err(e) => return Err(pyjson::unicode_error("utf-8", &data, e.valid_up_to(), e.error_len(), 0)),
+    };
+    Ok(io::universal_newlines(&text))
+}
+
+/// `'\n'.join(line for line in text.split('\n') if not line.startswith(prefixes))`.
+fn drop_lines(text: &str, prefixes: &[&str]) -> String {
+    text.split('\n').filter(|line| !prefixes.iter().any(|p| line.starts_with(p))).collect::<Vec<_>>().join("\n")
+}
+
+/// `str.replace(old, new, 1)`.
+fn replace_once(text: &str, old: &str, new: &str) -> String {
+    text.replacen(old, new, 1)
+}
+
+/// `file_tool_source()`: the `write_file` Open WebUI tool.
+pub fn file_tool_source(scripts: &Path) -> PyResult<String> {
+    let developer = read_text(&scripts.join("developer_intent.py"))?;
+    let frontend = read_text(&scripts.join("frontend_prototype.py"))?;
+    let contract = read_text(&scripts.join("file_contract.py"))?;
+    let contract = drop_lines(&contract, &["from frontend_prototype import ", "from developer_intent import "]);
+    let writer = read_text(&scripts.join("write_file_tool.py"))?;
+    let writer = drop_lines(&writer, &["from file_contract import ", "from frontend_prototype import "]);
+    Ok(format!("{developer}\n{frontend}\n{contract}\n{writer}"))
+}
+
+/// `budget_source()`: the chat runs this filter by itself. The choice and the calculator go with
+/// it. `chat_num_ctx` is the module global `CHAT_NUM_CTX` (a test may patch it).
+pub fn budget_source(scripts: &Path, chat_num_ctx: i128) -> PyResult<String> {
+    let developer = read_text(&scripts.join("developer_intent.py"))?;
+    let frontend = read_text(&scripts.join("frontend_prototype.py"))?;
+    let contract = read_text(&scripts.join("file_contract.py"))?;
+    let contract = drop_lines(&contract, &["from frontend_prototype import ", "from developer_intent import "]);
+    let calculator = read_text(&scripts.join("calculator.py"))?;
+    let rea = read_text(&scripts.join("rea_intent.py"))?;
+    let reasoning = read_text(&scripts.join("reasoning.py"))?;
+    let budget = read_text(&scripts.join("context_budget.py"))?;
+    let budget = replace_once(&budget, "CHAT_NUM_CTX = 32768", &format!("CHAT_NUM_CTX = {chat_num_ctx}"));
+    let reasoning = replace_once(&reasoning, "from calculator import answer_matches, extract\n", "");
+    let reasoning = replace_once(
+        &reasoning,
+        "from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n",
+        "",
+    );
+    let reasoning = drop_lines(&reasoning, &["from developer_intent import ", "from rea_intent import "]);
+    let budget = replace_once(&budget, "from reasoning import _text_of, apply_request, choose\n", "");
+    let budget = replace_once(&budget, "from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE\n", "");
+    let budget = drop_lines(&budget, &["from file_contract import ", "from frontend_prototype import ", "from developer_intent import "]);
+    Ok(format!("{developer}\n{rea}\n{frontend}\n{contract}\n{calculator}\n{reasoning}\n{budget}"))
+}
+
+/// The scripts folder: `$EARENDEL_SCRIPTS_DIR`, else the executable's folder when it holds the
+/// plug-in sources, else `../Resources` beside it (the app bundle).
+pub fn scripts_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("EARENDEL_SCRIPTS_DIR") {
+        return PathBuf::from(d);
+    }
+    let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
+    if exe.join("context_budget.py").is_file() {
+        return exe;
+    }
+    let resources = exe.join("../Resources");
+    if resources.join("context_budget.py").is_file() {
+        return resources;
+    }
+    exe
+}
+
+// ----------------------------------------------------------------------------- admin requests
+
+/// What `request()` returns as payload: decoded JSON, `None` for an empty body, or the raw text of
+/// an error body that is not JSON.
+#[derive(Debug, Clone)]
+pub enum Payload {
+    None,
+    Json(Val),
+    Text(String),
+}
+
+impl Payload {
+    pub fn dict(&self) -> Option<&Val> {
+        match self {
+            Payload::Json(v @ Val::Dict(_)) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+/// The module globals and its I/O.
+pub struct Pins<'a> {
+    pub chat_url: String,
+    pub ollama_url: String,
+    pub email: String,
+    pub password: String,
+    pub scripts: PathBuf,
+    pub profile: Profile,
+    pub docker: &'a dyn Docker,
+    /// Lines written to stderr, in order (also echoed when `echo`).
+    pub messages: RefCell<Vec<String>>,
+    pub echo: bool,
+}
+
+fn decode(raw: &[u8]) -> PyResult<String> {
+    std::str::from_utf8(raw).map(str::to_string).map_err(|e| pyjson::unicode_error("utf-8", raw, e.valid_up_to(), e.error_len(), 0))
+}
+
+/// The `str()` of a value used in an f-string or a header.
+fn text_of(v: &Val) -> String {
+    py::str_of(v)
+}
+
+impl Pins<'_> {
+    /// As the module computes its globals at import (`CHAT_URL`, `OLLAMA_URL`, credentials).
+    pub fn from_env(docker: &dyn Docker) -> PyResult<Pins<'_>> {
+        let profile = Profile::from_env()?;
+        let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+        Ok(Pins {
+            chat_url: env("CHAT_URL", "http://127.0.0.1:47321").trim_end_matches('/').to_string(),
+            ollama_url: env("OLLAMA_URL", "http://127.0.0.1:11434").trim_end_matches('/').to_string(),
+            email: env("EARENDEL_EMAIL", ""),
+            password: env("EARENDEL_PASSWORD", ""),
+            scripts: scripts_dir(),
+            profile,
+            docker,
+            messages: RefCell::new(Vec::new()),
+            echo: true,
+        })
+    }
+
+    fn say(&self, text: &str) {
+        if self.echo {
+            eprintln!("{text}");
+        }
+        self.messages.borrow_mut().push(text.to_string());
+    }
+
+    /// `request(method, url, body=None, token=None, timeout=20)`.
+    pub fn request(&self, method: &str, url: &str, body: Option<&Val>, token: Option<&str>, timeout: f64) -> PyResult<(u16, Payload)> {
+        let data = body.map(|b| py::dumps(b, true, None).into_bytes());
+        let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        if let Some(t) = token.filter(|t| !t.is_empty()) {
+            headers.push(("Authorization".into(), format!("Bearer {t}")));
+        }
+        let req = Request { url: url.into(), method: Some(method.into()), data, headers, timeout: Some(timeout) };
+        match http::urlopen(&req) {
+            Ok(mut response) => {
+                let raw = decode(&response.read_all()?)?;
+                let payload = if raw.is_empty() { Payload::None } else { Payload::Json(pyjson::loads_str(&raw)?) };
+                Ok((response.status, payload))
+            }
+            Err(e) if e.http.is_some() => {
+                let (_, code, _, body) = e.http.clone().unwrap_or_default();
+                let raw = decode(&body)?;
+                let parsed = if raw.is_empty() {
+                    Payload::None
+                } else {
+                    match pyjson::loads_str(&raw) {
+                        Ok(v) => Payload::Json(v),
+                        Err(j) if j.kind() == "JSONDecodeError" => Payload::Text(raw),
+                        Err(other) => return Err(other),
+                    }
+                };
+                Ok((code, parsed))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn post(&self, path: &str, body: &Val, token: &str) -> PyResult<(u16, Payload)> {
+        self.request("POST", &format!("{}{path}", self.chat_url), Some(body), Some(token), 20.0)
+    }
+
+    fn get(&self, path: &str, token: &str) -> PyResult<(u16, Payload)> {
+        self.request("GET", &format!("{}{path}", self.chat_url), None, Some(token), 20.0)
+    }
+
+    fn post_empty(&self, path: &str, token: &str) -> PyResult<(u16, Payload)> {
+        self.request("POST", &format!("{}{path}", self.chat_url), None, Some(token), 20.0)
+    }
+
+    pub fn sign_in(&self) -> PyResult<Option<String>> {
+        let body = dict(vec![("email", s(&self.email)), ("password", s(&self.password))]);
+        let (status, payload) = self.request("POST", &format!("{}/api/v1/auths/signin", self.chat_url), Some(&body), None, 20.0)?;
+        let token = payload.dict().and_then(|d| d.get("token")).filter(|t| t.truthy());
+        match token {
+            Some(t) if status == 200 => Ok(Some(text_of(t))),
+            _ => {
+                self.say("Non sono riuscito a entrare nella chat per sistemare il menu.");
+                Ok(None)
+            }
+        }
+    }
+
+    pub fn ollama_names(&self) -> PyResult<Vec<Val>> {
+        let (status, payload) = self.request("GET", &format!("{}/api/tags", self.ollama_url), None, None, 5.0)?;
+        let Some(d) = payload.dict().filter(|_| status == 200) else { return Ok(vec![]) };
+        let mut names = Vec::new();
+        let models = d.get("models").filter(|m| m.truthy()).cloned().unwrap_or(Val::List(vec![]));
+        for model in iterate(&models)? {
+            let name = match get(&model, "name")? {
+                Some(n) if n.truthy() => Some(n),
+                _ => get(&model, "model")?,
+            };
+            if let Some(n) = name.filter(|n| n.truthy()) {
+                names.push(n);
+            }
+        }
+        Ok(names)
+    }
+
+    pub fn model_body(&self, model_id: &Val, active: bool, with_files: bool) -> Val {
+        let mut meta = Val::Dict(vec![]);
+        if active && with_files {
+            meta.set("toolIds", Val::List(vec![s(FILE_TOOL_ID)]));
+        }
+        if active {
+            meta.set("capabilities", dict(vec![("web_search", Val::Bool(true)), ("file_upload", Val::Bool(true)), ("vision", Val::Bool(true))]));
+            meta.set("defaultFeatureIds", Val::List(vec![s("web_search")]));
+            // The chat only uses these. The others are large schemas the model
+            // reread on every message.
+            meta.set("profile_image_url", s("/static/favicon.png"));
+            let tools: Vec<(&str, Val)> = [
+                ("web_search", true),
+                ("memory", true),
+                ("files", true),
+                ("time", false),
+                ("user_input", false),
+                ("knowledge", false),
+                ("chats", false),
+                ("subagents", false),
+                ("image_generation", false),
+                ("code_interpreter", false),
+                ("notes", false),
+                ("channels", false),
+                ("tasks", false),
+                ("automations", false),
+                ("calendar", false),
+                ("notifications", false),
+            ]
+            .iter()
+            .map(|(k, v)| (*k, Val::Bool(*v)))
+            .collect();
+            meta.set("builtinTools", dict(tools));
+        }
+        let mut params = Val::Dict(vec![]);
+        if active {
+            // Thinking is chosen per request by the context filter. It is not a
+            // property of Arc Light, Medium, or Heavy, and it is not "off" for
+            // every attached file.
+            params = dict(vec![
+                ("num_ctx", Val::Int(self.profile.chat_num_ctx.into())),
+                ("keep_alive", Val::int(-1)),
+                ("compact_token_threshold", Val::Int(self.profile.compact_at.into())),
+                ("function_calling", s("native")),
+            ]);
+            if with_files {
+                params.set("system", s(FILE_SYSTEM));
+            }
+        }
+        let name = match model_id {
+            Val::Str(id) => VISIBLE_NAMES.iter().find(|(k, _)| k == id).map(|(_, v)| s(v)).unwrap_or_else(|| model_id.clone()),
+            other => other.clone(),
+        };
+        dict(vec![
+            ("id", model_id.clone()),
+            ("name", name),
+            ("base_model_id", Val::Null),
+            ("meta", meta),
+            ("params", params),
+            ("is_active", Val::Bool(active)),
+            ("access_grants", if active { public_read() } else { Val::List(vec![]) }),
+        ])
+    }
+
+    fn upsert(&self, get_path: &str, update_path: &str, create_path: &str, body: &Val, token: &str) -> PyResult<(u16, Payload)> {
+        let (status, _) = self.get(get_path, token)?;
+        if status == 200 {
+            self.post(update_path, body, token)
+        } else {
+            self.post(create_path, body, token)
+        }
+    }
+
+    pub fn ensure_file_tool(&self, token: &str) -> PyResult<bool> {
+        if !self.scripts.join("write_file_tool.py").is_file() {
+            self.say("Manca lo strumento che scrive i file.");
+            return Ok(false);
+        }
+        let body = dict(vec![
+            ("id", s(FILE_TOOL_ID)),
+            ("name", s("Scrivi un file")),
+            ("content", Val::Str(file_tool_source(&self.scripts)?)),
+            ("meta", dict(vec![("description", s("Crea un file nella chat, pronto da scaricare."))])),
+            ("access_grants", public_read()),
+        ]);
+        let id = FILE_TOOL_ID;
+        let (status, payload) =
+            self.upsert(&format!("/api/v1/tools/id/{id}"), &format!("/api/v1/tools/id/{id}/update"), "/api/v1/tools/create", &body, token)?;
+        if status != 200 || payload.dict().is_none() {
+            self.say("Non sono riuscito a installare lo strumento che scrive i file.");
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn ensure_function(&self, id: &str, body: &Val, token: &str, failure: &str) -> PyResult<bool> {
+        let (status, payload) = self.upsert(
+            &format!("/api/v1/functions/id/{id}"),
+            &format!("/api/v1/functions/id/{id}/update"),
+            "/api/v1/functions/create",
+            body,
+            token,
+        )?;
+        let Some(d) = payload.dict().filter(|_| status == 200) else {
+            self.say(failure);
+            return Ok(false);
+        };
+        if !d.get("is_active").is_some_and(Val::truthy) {
+            self.post_empty(&format!("/api/v1/functions/id/{id}/toggle"), token)?;
+        }
+        if !d.get("is_global").is_some_and(Val::truthy) {
+            self.post_empty(&format!("/api/v1/functions/id/{id}/toggle/global"), token)?;
+        }
+        Ok(true)
+    }
+
+    pub fn ensure_vision_filter(&self, token: &str) -> PyResult<bool> {
+        let path = self.scripts.join("see_image_filter.py");
+        if !path.is_file() {
+            self.say("Manca il filtro che legge le foto.");
+            return Ok(false);
+        }
+        let body = dict(vec![
+            ("id", s(SEE_IMAGE_ID)),
+            ("name", s("Vede le foto")),
+            ("content", Val::Str(read_text(&path)?)),
+            ("meta", dict(vec![("description", s("Legge le foto allegate e le passa al modello della chat."))])),
+        ]);
+        self.ensure_function(SEE_IMAGE_ID, &body, token, "Non sono riuscito a installare il filtro che legge le foto.")
+    }
+
+    pub fn ensure_budget_filter(&self, token: &str) -> PyResult<bool> {
+        if !self.scripts.join("context_budget.py").is_file() {
+            self.say("Manca il filtro che tiene il prompt nella finestra.");
+            return Ok(false);
+        }
+        let body = dict(vec![
+            ("id", s(BUDGET_ID)),
+            ("name", s("Tiene il prompt nella finestra")),
+            ("content", Val::Str(budget_source(&self.scripts, self.profile.chat_num_ctx)?)),
+            ("meta", dict(vec![("description", s("Accorcia solo la richiesta inviata al modello. La chat salvata resta intera."))])),
+        ]);
+        self.ensure_function(BUDGET_ID, &body, token, "Non sono riuscito a installare il filtro del contesto.")
+    }
+
+    /// Prefer full file text over embedding retrieval on this Mac.
+    ///
+    /// qwen3-embedding:4b plus the chat model together thrash unified memory.
+    /// Full context keeps document questions on the chat model alone.
+    pub fn ensure_retrieval_config(&self, token: &str) -> PyResult<bool> {
+        let (status, cfg) = self.get("/api/v1/retrieval/config", token)?;
+        let Some(cfg) = cfg.dict().filter(|_| status == 200) else {
+            self.say("Non sono riuscito a leggere la configurazione dei documenti.");
+            return Ok(false);
+        };
+        if cfg.get("RAG_FULL_CONTEXT").is_some_and(Val::truthy) && cfg.get("BYPASS_EMBEDDING_AND_RETRIEVAL").is_some_and(Val::truthy) {
+            return Ok(true);
+        }
+        let mut body = cfg.clone();
+        body.set("RAG_FULL_CONTEXT", Val::Bool(true));
+        body.set("BYPASS_EMBEDDING_AND_RETRIEVAL", Val::Bool(true));
+        let (status, payload) = self.request("POST", &format!("{}/api/v1/retrieval/config/update", self.chat_url), Some(&body), Some(token), 30.0)?;
+        if status != 200 || payload.dict().is_none() {
+            self.say("Non sono riuscito a impostare il contesto pieno per i documenti.");
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    pub fn ensure(&self, token: &str, existing: &[(Val, Val)], model_id: &Val, active: bool, with_files: bool) -> PyResult<()> {
+        let body = self.model_body(model_id, active, with_files);
+        let known = existing.iter().any(|(k, _)| py_eq(k, model_id));
+        let path = if known { "/api/v1/models/model/update" } else { "/api/v1/models/create" };
+        let (status, payload) = self.post(path, &body, token)?;
+        let Some(d) = payload.dict().filter(|_| status == 200) else {
+            self.say(&format!("Menu: non ho potuto aggiornare {}.", text_of(model_id)));
+            return Ok(());
+        };
+        if !matches!(d.get("is_active"), Some(Val::Bool(b)) if *b == active) {
+            self.say(&format!("Menu: {} non è nello stato atteso.", text_of(model_id)));
+        }
+        Ok(())
+    }
+
+    pub fn ensure_titles(&self, token: &str) -> PyResult<()> {
+        let (status, current) = self.get("/api/v1/tasks/config", token)?;
+        let Some(current) = current.dict().filter(|_| status == 200) else {
+            self.say("Non sono riuscito a leggere i titoli.");
+            return Ok(());
+        };
+        let mut current = current.clone();
+        current.set("TITLE_GENERATION_PROMPT_TEMPLATE", s(TITLE_PROMPT));
+        current.set("ENABLE_TITLE_GENERATION", Val::Bool(true));
+        let (status, _) = self.post("/api/v1/tasks/config/update", &current, token)?;
+        if status != 200 {
+            self.say("Non sono riuscito a scrivere i titoli.");
+        }
+        Ok(())
+    }
+
+    pub fn ensure_suggestions(&self, token: &str) -> PyResult<()> {
+        let english = english_prompts();
+        let italian = italian_prompts();
+        let body = dict(vec![
+            ("suggestions", english.clone()),
+            ("i18n", dict(vec![("en-US", english.clone()), ("en", english), ("it-IT", italian.clone()), ("it", italian)])),
+        ]);
+        let (status, payload) = self.post("/api/v1/configs/suggestions", &body, token)?;
+        if status != 200 || payload.dict().is_none() {
+            self.say("Non sono riuscito a scrivere i suggerimenti.");
+        }
+        Ok(())
+    }
+
+    fn psql(&self, sql: &str, failure: &str) -> PyResult<()> {
+        let completed = self.docker.psql(&PSQL, sql.as_bytes())?;
+        if completed.returncode != 0 {
+            self.say(failure);
+        }
+        Ok(())
+    }
+
+    pub fn enable_memory(&self) -> PyResult<()> {
+        self.psql(ENABLE_MEMORY_SQL, "Non sono riuscito ad accendere la memoria.")
+    }
+
+    /// The window otherwise asks the model to search a file it already extracted.
+    pub fn prefer_full_file_context(&self) -> PyResult<()> {
+        self.psql(FULL_FILE_CONTEXT_SQL, "Non sono riuscito a impostare il contesto pieno dei file.")
+    }
+
+    /// A profile can still name a model that left the menu.
+    pub fn retire_saved_model(&self) -> PyResult<()> {
+        self.psql(RETIRE_SAVED_MODEL_SQL, "Non sono riuscito a togliere il modello ritirato dal profilo.")
+    }
+
+    pub fn main(&self) -> PyResult<i32> {
+        if self.email.is_empty() || self.password.is_empty() {
+            return Ok(0);
+        }
+        let Some(token) = self.sign_in()? else { return Ok(1) };
+        let mut failed = false;
+        let names = self.ollama_names()?;
+        let available: Vec<&str> = CHAT_MODELS.iter().copied().filter(|m| names.iter().any(|n| py_eq(n, &s(m)))).collect();
+        if available.is_empty() {
+            self.say("Nessun modello della chat è installato. Riapri Earendel per completare il download.");
+            return Ok(1);
+        }
+        self.post("/api/v1/evaluations/config", &dict(vec![("ENABLE_EVALUATION_ARENA_MODELS", Val::Bool(false))]), &token)?;
+        let order = Val::List(available.iter().map(|m| s(m)).collect());
+        self.post(
+            "/api/v1/configs/models",
+            &dict(vec![
+                ("DEFAULT_MODELS", s(available[0])),
+                ("DEFAULT_PINNED_MODELS", s(&available.join(","))),
+                ("MODEL_ORDER_LIST", order),
+                ("DEFAULT_MODEL_METADATA", Val::Dict(vec![])),
+                (
+                    "DEFAULT_MODEL_PARAMS",
+                    dict(vec![
+                        ("num_ctx", Val::Int(self.profile.chat_num_ctx.into())),
+                        ("compact_token_threshold", Val::Int(self.profile.compact_at.into())),
+                    ]),
+                ),
+            ]),
+            &token,
+        )?;
+        let (status, records) = self.get("/api/v1/models/all", &token)?;
+        let mut existing: Vec<(Val, Val)> = Vec::new();
+        if let (200, Payload::Json(Val::List(items))) = (status, &records) {
+            for item in items.iter().filter(|i| matches!(i, Val::Dict(_))) {
+                let id = item.get("id").cloned().unwrap_or(Val::Null);
+                hashable(&id)?;
+                match existing.iter_mut().find(|(k, _)| py_eq(k, &id)) {
+                    Some(slot) => slot.1 = item.clone(),
+                    None => existing.push((id, item.clone())),
+                }
+            }
+        }
+        let with_files = self.ensure_file_tool(&token)?;
+        failed |= !with_files;
+        failed |= !self.ensure_vision_filter(&token)?;
+        failed |= !self.ensure_budget_filter(&token)?;
+        failed |= !self.ensure_retrieval_config(&token)?;
+        // dict.fromkeys([*names, *CHAT_MODELS])
+        let mut order: Vec<Val> = Vec::new();
+        for name in names.iter().cloned().chain(CHAT_MODELS.iter().map(|m| s(m))) {
+            hashable(&name)?;
+            if !order.iter().any(|o| py_eq(o, &name)) {
+                order.push(name);
+            }
+        }
+        for name in &order {
+            let chosen = available.iter().any(|a| py_eq(&s(a), name));
+            self.ensure(&token, &existing, name, chosen, with_files)?;
+        }
+        for name in RETIRED_MODELS {
+            if existing.iter().any(|(k, _)| py_eq(k, &s(name))) {
+                self.ensure(&token, &existing, &s(name), false, false)?;
+            }
+        }
+        self.enable_memory()?;
+        self.retire_saved_model()?;
+        self.prefer_full_file_context()?;
+        match chat_context::apply_chat_context(&self.profile, &chat_context::CHAT_MODELS, chat_context::SUMMARY_PROMPT, self.docker) {
+            Ok(()) => {}
+            Err(e) if e.kind() == "SystemExit" => {
+                self.say("Non sono riuscito a fissare la finestra di contesto.");
+                failed = true;
+            }
+            Err(e) => return Err(e),
+        }
+        self.ensure_titles(&token)?;
+        self.ensure_suggestions(&token)?;
+        let (status, listed) = self.get("/api/models?refresh=true", &token)?;
+        match listed.dict().filter(|_| status == 200) {
+            Some(d) => {
+                let data = d.get("data").filter(|v| v.truthy()).cloned().unwrap_or(Val::List(vec![]));
+                let mut ids = Vec::new();
+                for item in iterate(&data)? {
+                    if matches!(item, Val::Dict(_)) {
+                        ids.push(item.get("id").cloned().unwrap_or(Val::Null));
+                    }
+                }
+                let joined = ids.iter().enumerate().map(|(i, v)| join_item(i, v)).collect::<PyResult<Vec<_>>>()?;
+                self.say(&format!("Nel menu: {}", if ids.is_empty() { "(vuoto)".to_string() } else { joined.join(", ") }));
+            }
+            None => failed = true,
+        }
+        Ok(if failed { 1 } else { 0 })
+    }
+}
+
+/// `", ".join(ids)`: every item must be a str.
+fn join_item(index: usize, v: &Val) -> PyResult<String> {
+    match v {
+        Val::Str(t) => Ok(t.clone()),
+        other => Err(PyExc::new("TypeError", format!("sequence item {index}: expected str instance, {} found", io::val_type(other)))),
+    }
+}
+
+/// A dict key must be hashable: lists and dicts are not.
+fn hashable(v: &Val) -> PyResult<()> {
+    match v {
+        Val::List(_) => Err(PyExc::new("TypeError", "unhashable type: 'list'")),
+        Val::Dict(_) => Err(PyExc::new("TypeError", "unhashable type: 'dict'")),
+        _ => Ok(()),
+    }
+}
+
+/// `for item in value` for a JSON value: list items, dict keys, str characters.
+fn iterate(v: &Val) -> PyResult<Vec<Val>> {
+    match v {
+        Val::List(items) => Ok(items.clone()),
+        Val::Dict(pairs) => Ok(pairs.iter().map(|(k, _)| s(k)).collect()),
+        Val::Str(text) => Ok(text.chars().map(|c| Val::Str(c.to_string())).collect()),
+        other => Err(PyExc::new("TypeError", format!("'{}' object is not iterable", io::val_type(other)))),
+    }
+}
+
+/// `item.get(key)`: AttributeError when the item is not a dict.
+fn get(item: &Val, key: &str) -> PyResult<Option<Val>> {
+    match item {
+        Val::Dict(_) => Ok(item.get(key).cloned()),
+        other => Err(PyExc::new("AttributeError", format!("'{}' object has no attribute 'get'", io::val_type(other)))),
+    }
+}
+
+/// `python3 pin-chat-models.py`.
+pub fn cli() -> i32 {
+    let docker = chat_context::NativeDocker;
+    let outcome = Pins::from_env(&docker).and_then(|p| p.main());
+    match outcome {
+        Ok(code) => code,
+        Err(e) => py::exit_with(&e),
+    }
+}
+
+/// `earendel-setup plugin-source budget|file-tool [--num-ctx N]` prints the plug-in source (no
+/// newline added); `plugin-source model-body ID-JSON ACTIVE WITH_FILES [--num-ctx N]
+/// [--compact-at N]` prints `model_body(...)` as JSON. `--num-ctx`/`--compact-at` stand for the
+/// module globals `CHAT_NUM_CTX`/`COMPACT_AT` (a test may patch them); by default they come
+/// from `EARENDEL_NUM_CTX` as at import.
+pub fn plugin_source_cli(args: &[String]) -> i32 {
+    let scripts = scripts_dir();
+    let option = |name: &str| -> Option<i128> {
+        let i = args.iter().position(|a| a == name)?;
+        args.get(i + 1).and_then(|v| io::py_int(v))
+    };
+    let outcome = (|| -> PyResult<String> {
+        let mut profile = Profile::from_env()?;
+        if let Some(n) = option("--num-ctx") {
+            profile.chat_num_ctx = n;
+        }
+        if let Some(n) = option("--compact-at") {
+            profile.compact_at = n;
+        }
+        match args.first().map(String::as_str) {
+            Some("budget") => budget_source(&scripts, profile.chat_num_ctx),
+            Some("file-tool") => file_tool_source(&scripts),
+            Some("model-body") => {
+                let id = pyjson::loads_str(args.get(1).map(String::as_str).unwrap_or("null"))?;
+                let truthy = |i: usize| pyjson::loads_str(args.get(i).map(String::as_str).unwrap_or("false")).map(|v| v.truthy());
+                let docker = chat_context::NativeDocker;
+                let pins = Pins {
+                    chat_url: String::new(),
+                    ollama_url: String::new(),
+                    email: String::new(),
+                    password: String::new(),
+                    scripts: scripts.clone(),
+                    profile,
+                    docker: &docker,
+                    messages: RefCell::new(vec![]),
+                    echo: false,
+                };
+                Ok(py::dumps(&pins.model_body(&id, truthy(2)?, truthy(3)?), false, None))
+            }
+            _ => Err(PyExc::new("SystemExit", "usage: earendel-setup plugin-source budget|file-tool|model-body ...")),
+        }
+    })();
+    match outcome {
+        Ok(text) => {
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(text.as_bytes());
+            let _ = out.flush();
+            0
+        }
+        Err(e) if e.kind() == "SystemExit" => {
+            eprintln!("{}", e.message);
+            2
+        }
+        Err(e) => py::exit_with(&e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_scripts() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts")
+    }
+
+    #[test]
+    fn plugin_sources_drop_only_their_import_lines() {
+        let budget = budget_source(&repo_scripts(), 8192).unwrap();
+        assert!(budget.contains("CHAT_NUM_CTX = 8192"));
+        assert!(!budget.contains("from reasoning import _text_of, apply_request, choose\n"));
+        assert!(!budget.lines().any(|l| l.starts_with("from developer_intent import ")));
+        let tool = file_tool_source(&repo_scripts()).unwrap();
+        assert!(!tool.lines().any(|l| l.starts_with("from file_contract import ")));
+    }
+
+    /// psql always succeeds (the Python test patches every docker-touching function).
+    struct OkDocker;
+    impl Docker for OkDocker {
+        fn psql(&self, _argv: &[&str], _input: &[u8]) -> PyResult<io::Completed> {
+            Ok(io::Completed { returncode: 0, stdout: vec![], stderr: vec![] })
+        }
+    }
+
+    /// `test_first_launch.FirstLaunchTests.test_only_installed_chat_models_are_enabled`: Ollama
+    /// holds Light and the vision model; only Light is pinned and only Light is made active.
+    #[test]
+    fn test_only_installed_chat_models_are_enabled() {
+        use crate::testing::{respond, FakeServer};
+        let server = FakeServer::start(|seen, stream| {
+            let body: &[u8] = match seen.path.as_str() {
+                "/api/v1/auths/signin" => b"{\"token\": \"test\"}",
+                "/api/tags" => b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3-vl:8b\"}]}",
+                "/api/v1/models/all" => b"[]",
+                "/api/v1/models/create" => b"{\"is_active\": true}",
+                _ => b"{\"data\": [{\"id\": \"qwen3.5:9b\"}], \"RAG_FULL_CONTEXT\": true, \"BYPASS_EMBEDDING_AND_RETRIEVAL\": true}",
+            };
+            respond(stream, 200, body);
+        });
+        let docker = OkDocker;
+        let pins = Pins {
+            chat_url: server.url.clone(),
+            ollama_url: server.url.clone(),
+            email: "test".into(),
+            password: "test".into(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+        };
+        pins.main().unwrap();
+        let requests = server.requests();
+        let config = requests.iter().find(|r| r.path.ends_with("/configs/models")).unwrap().json();
+        assert_eq!(config["DEFAULT_PINNED_MODELS"], "qwen3.5:9b");
+        let active: Vec<String> = requests
+            .iter()
+            .filter(|r| r.path.starts_with("/api/v1/models/create") || r.path.starts_with("/api/v1/models/model/update"))
+            .map(|r| r.json())
+            .filter(|b| b["is_active"] == true)
+            .map(|b| b["id"].as_str().unwrap_or("").to_string())
+            .collect();
+        assert_eq!(active, vec!["qwen3.5:9b"]);
+    }
+
+    #[test]
+    fn model_body_for_inactive_models_is_bare() {
+        let docker = chat_context::NativeDocker;
+        let pins = Pins {
+            chat_url: String::new(),
+            ollama_url: String::new(),
+            email: String::new(),
+            password: String::new(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+        };
+        let body = pins.model_body(&s("qwen3.5:4b"), false, false);
+        assert_eq!(
+            py::dumps(&body, true, None),
+            "{\"id\": \"qwen3.5:4b\", \"name\": \"qwen3.5:4b\", \"base_model_id\": null, \"meta\": {}, \"params\": {}, \"is_active\": false, \"access_grants\": []}"
+        );
+    }
+}

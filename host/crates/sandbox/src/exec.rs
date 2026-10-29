@@ -1,0 +1,876 @@
+//! `Workspace._execute` and `Workspace._environment`: one program under `sandbox-exec -f <policy>`.
+//!
+//! Python's semantics, kept exactly: a new session, the four rlimits of its `preexec_fn`, only
+//! `pass_fds` inherited (here every other descriptor is closed by `POSIX_SPAWN_CLOEXEC_DEFAULT`,
+//! see [`crate::ffi::spawn`]), stdout and stderr drained separately into head and tail within
+//! [`MAX_OUTPUT_BYTES`], the direct child observed by its own exit (descendants may hold the
+//! pipes), the whole process group killed after every run, the leftover sweep before the output is
+//! drained, and the result fields and their mapping as Python returns them.
+//!
+//! The call is blocking (an async host runs it on a blocking thread). Python's `cancel_event`
+//! and the workspace `_lease_cancel` are [`Event`]s in [`Request::cancel`]; Python's task
+//! cancellation (`asyncio.CancelledError`) is [`Request::abort`], answered with
+//! [`ExecError::Aborted`] after the same cleanup.
+
+use std::collections::BTreeSet;
+use std::ffi::CString;
+use std::io;
+use std::os::fd::{AsFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use rustix::event::{PollFd, PollFlags};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, WaitOptions};
+
+use crate::fsops::{FsError, Root};
+use crate::policy::{self, Host, Options, PyPath};
+use crate::ports::TestPorts;
+use crate::{ffi, sweep, WorkspaceError, MAX_ARCHIVE_BYTES, TEST_PORTS_ENV};
+
+/// `MAX_OUTPUT_BYTES = 32768`: the most a run's stdout (and, separately, stderr) keeps.
+pub const MAX_OUTPUT_BYTES: usize = 32768;
+/// How long the output may still be read after the program ended (`asyncio.wait(drains, timeout=10)`).
+pub const DRAIN_SECONDS: u64 = 10;
+
+// ---------------------------------------------------------------------------------------------
+// Events
+
+#[derive(Default)]
+struct Wake {
+    state: Mutex<WakeState>,
+    signal: Condvar,
+}
+
+#[derive(Default)]
+struct WakeState {
+    exited: Option<i32>,
+}
+
+impl Wake {
+    fn notify(&self) {
+        let _held = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.signal.notify_all();
+    }
+}
+
+#[derive(Default)]
+struct EventInner {
+    set: AtomicBool,
+    watchers: Mutex<Vec<Weak<Wake>>>,
+}
+
+/// A settable flag a run watches (`asyncio.Event`): setting it wakes every run that watches it.
+#[derive(Clone, Default)]
+pub struct Event(Arc<EventInner>);
+
+impl Event {
+    pub fn new() -> Event {
+        Event::default()
+    }
+
+    pub fn set(&self) {
+        self.0.set.store(true, Ordering::SeqCst);
+        let watchers = self.0.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        for watcher in watchers.iter().filter_map(Weak::upgrade) {
+            watcher.notify();
+        }
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.0.set.load(Ordering::SeqCst)
+    }
+
+    fn watch(&self, wake: &Arc<Wake>) {
+        let mut watchers = self.0.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        watchers.retain(|w| w.strong_count() > 0);
+        watchers.push(Arc::downgrade(wake));
+    }
+}
+
+impl std::fmt::Debug for Event {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Event({})", self.is_set())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Output capture
+
+/// One output stream's `drain`: the first and the last `MAX_OUTPUT_BYTES / 2` bytes and the count.
+#[derive(Debug, Clone, Default)]
+pub struct Capture {
+    head: Vec<u8>,
+    tail: Vec<u8>,
+    seen: usize,
+}
+
+impl Capture {
+    const HALF: usize = MAX_OUTPUT_BYTES / 2;
+
+    pub fn push(&mut self, chunk: &[u8]) {
+        self.seen += chunk.len();
+        let take = Self::HALF.saturating_sub(self.head.len()).min(chunk.len());
+        self.head.extend_from_slice(&chunk[..take]);
+        self.tail.extend_from_slice(chunk);
+        if self.tail.len() > Self::HALF {
+            let excess = self.tail.len() - Self::HALF;
+            self.tail.drain(..excess);
+        }
+    }
+
+    /// The text `drain` returns: everything when it fits, else both ends around
+    /// `\n[... N bytes omitted ...]\n`. Invalid UTF-8 becomes U+FFFD (`decode('utf-8', 'replace')`
+    /// is `String::from_utf8_lossy`, measured); it may expand, so each end is trimmed by original
+    /// bytes until its decoded text fits its share of the budget.
+    pub fn text(&self) -> String {
+        if self.seen <= MAX_OUTPUT_BYTES {
+            let overlap = (self.head.len() + self.tail.len()).saturating_sub(self.seen);
+            let mut joined = self.head.clone();
+            joined.extend_from_slice(&self.tail[overlap.min(self.tail.len())..]);
+            let decoded = String::from_utf8_lossy(&joined).into_owned();
+            if decoded.len() <= MAX_OUTPUT_BYTES {
+                return decoded;
+            }
+        }
+        // Reserve space for the omission count and retain both ends.
+        let budget = ((MAX_OUTPUT_BYTES - 128) / 2) as i64;
+        let piece = |raw: &[u8], first: bool| -> (usize, String) {
+            let mut raw = raw;
+            loop {
+                let decoded = String::from_utf8_lossy(raw).into_owned();
+                let excess = decoded.len() as i64 - budget;
+                if excess <= 0 {
+                    return (raw.len(), decoded);
+                }
+                let remove = (((excess + 2) / 3).max(1) as usize).min(raw.len());
+                raw = if first { &raw[..raw.len() - remove] } else { &raw[remove..] };
+            }
+        };
+        let (first, first_text) = piece(&self.head, true);
+        let (last, last_text) = piece(&self.tail, false);
+        let omitted = self.seen as i64 - first as i64 - last as i64;
+        format!("{first_text}\n[... {omitted} bytes omitted ...]\n{last_text}")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Request and result
+
+/// `sweep=`: False, True (the allowed homes only) or a set of real program paths (run_shell).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Sweep {
+    #[default]
+    No,
+    Homes,
+    Programs(BTreeSet<String>),
+}
+
+/// What the spawn callback (`_on_spawn`) may fail with: an `OSError` becomes the result reason
+/// `process_unavailable`; anything else propagates after the process group is killed and reaped.
+#[derive(Debug)]
+pub enum CallbackError {
+    Os(io::Error),
+    Other(Box<dyn std::error::Error + Send + Sync>),
+}
+
+type OnSpawn<'a> = Box<dyn FnMut(i32) -> Result<(), CallbackError> + 'a>;
+
+/// The arguments of `_execute(argv, policy, private, timeout, cancel_event, *, _inherited_fds,
+/// _on_spawn, sweep, cwd, file_limit, stdin, probe_env, test_ports, path)`.
+pub struct Request<'a> {
+    pub argv: Vec<String>,
+    pub policy: String,
+    pub private: PathBuf,
+    pub timeout: f64,
+    /// `cancel_event` and `self._lease_cancel` (whichever exist).
+    pub cancel: Vec<Event>,
+    /// Python's task cancellation.
+    pub abort: Option<Event>,
+    pub inherited_fds: Vec<RawFd>,
+    pub on_spawn: Option<OnSpawn<'a>>,
+    pub sweep: Sweep,
+    pub cwd: Option<PathBuf>,
+    pub file_limit: u64,
+    pub stdin: Option<Vec<u8>>,
+    pub probe_env: Vec<(String, String)>,
+    pub test_ports: Option<&'a mut TestPorts>,
+    pub path: Option<String>,
+}
+
+impl<'a> Request<'a> {
+    pub fn new(argv: Vec<String>, policy: String, private: impl Into<PathBuf>, timeout: f64) -> Request<'a> {
+        Request {
+            argv,
+            policy,
+            private: private.into(),
+            timeout,
+            cancel: Vec::new(),
+            abort: None,
+            inherited_fds: Vec::new(),
+            on_spawn: None,
+            sweep: Sweep::No,
+            cwd: None,
+            file_limit: MAX_ARCHIVE_BYTES as u64,
+            stdin: None,
+            probe_env: Vec::new(),
+            test_ports: None,
+            path: None,
+        }
+    }
+}
+
+/// The dict `_execute` returns: `{'ok', 'exit_code', 'stdout', 'stderr', 'timed_out',
+/// 'cancelled'}` and, when set, `'reason'` (`output_held_by_child`, `process_unavailable`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outcome {
+    pub ok: bool,
+    /// `process.returncode`: the exit status, or minus the signal that ended the program.
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    pub reason: Option<&'static str>,
+}
+
+/// What `_execute` raises instead of returning.
+#[derive(Debug)]
+pub enum ExecError {
+    /// `asyncio.CancelledError` (the run was aborted; the group is killed and reaped).
+    Aborted,
+    /// A non-`OSError` exception of the spawn callback.
+    Callback(Box<dyn std::error::Error + Send + Sync>),
+    /// Writing the policy failed (Python lets `_atomic`'s error escape, it is outside the `try`).
+    Policy(FsError),
+    /// An argument or environment value holds NUL (Python's `ValueError: embedded null byte`).
+    Value,
+}
+
+// ---------------------------------------------------------------------------------------------
+// The workspace state `_execute` reads
+
+/// The part of `Workspace` `_execute`, `_environment`, `_policy`, `_sweep` and `_probe` read.
+#[derive(Debug, Clone)]
+pub struct Sandbox {
+    pub root: Root,
+    /// `str(self.root)`, `self._tools` and the live lease ports (for `_policy`).
+    pub host: Host,
+    /// `self._sdk`: the macOS SDK path, when xcrun found one.
+    pub sdk: Option<String>,
+    /// `platform.machine() == 'arm64'`.
+    pub arm64: bool,
+}
+
+/// A uuid4's hex (`uuid.uuid4().hex`), from the system's random source.
+pub fn uuid4_hex() -> String {
+    let mut bytes = [0u8; 16];
+    io::Read::read_exact(&mut std::fs::File::open("/dev/urandom").expect("/dev/urandom"), &mut bytes).expect("random bytes");
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn mkdir_private(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+fn path_text(path: &Path) -> String {
+    PyPath::new(&path.to_string_lossy()).as_string()
+}
+
+impl Sandbox {
+    /// `Workspace._policy(private, **options)`.
+    pub fn policy(&self, private: &Path, options: &Options) -> Result<String, WorkspaceError> {
+        policy::policy(&self.host, &path_text(private), options)
+    }
+
+    /// `Workspace._environment(private, test_ports, path)`: the complete environment of a run, in
+    /// Python's insertion order. Creates `private/home` and `private/tmp` (mode 0o700); fails if
+    /// they exist.
+    pub fn environment(&self, private: &Path, test_ports: &[u16], path: Option<&str>) -> io::Result<Vec<(String, String)>> {
+        let private = PyPath::new(&private.to_string_lossy());
+        let home = private.join("home");
+        let temporary = private.join("tmp");
+        mkdir_private(Path::new(&home.as_string()))?;
+        mkdir_private(Path::new(&temporary.as_string()))?;
+        let tool_dirs: BTreeSet<String> =
+            self.host.tools.items().into_iter().filter_map(|(_, p)| p.map(|p| PyPath::new(p).parent().as_string())).collect();
+        let mut environment: Vec<(String, String)> = vec![
+            ("PATH".into(), tool_dirs.into_iter().collect::<Vec<_>>().join(":") + ":/usr/bin:/bin"),
+            ("HOME".into(), home.as_string()),
+            ("TMPDIR".into(), temporary.as_string() + "/"),
+            ("LANG".into(), "en_US.UTF-8".into()),
+            ("LC_ALL".into(), "en_US.UTF-8".into()),
+            ("PYTHONNOUSERSITE".into(), "1".into()),
+            ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
+            ("CARGO_NET_OFFLINE".into(), "true".into()),
+            ("OPENSSL_CONF".into(), "/dev/null".into()),
+            ("CARGO_HOME".into(), home.join(".cargo").as_string()),
+        ];
+        if let Some(path) = path.filter(|p| !p.is_empty()) {
+            set(&mut environment, "PATH", path.to_owned());
+            set(&mut environment, "TMPPREFIX", temporary.join("zsh").as_string());
+        }
+        if let Some(sdk) = self.sdk.as_deref().filter(|s| !s.is_empty()) {
+            set(&mut environment, "SDKROOT", sdk.to_owned());
+        }
+        if !test_ports.is_empty() {
+            set(&mut environment, TEST_PORTS_ENV, test_ports.iter().map(u16::to_string).collect::<Vec<_>>().join(","));
+        }
+        if let Some(clang) = self.host.tools.clang.as_deref().filter(|c| !c.is_empty()) {
+            let architecture = if self.arm64 { "AARCH64" } else { "X86_64" };
+            set(&mut environment, &format!("CARGO_TARGET_{architecture}_APPLE_DARWIN_LINKER"), clang.to_owned());
+        }
+        Ok(environment)
+    }
+
+    /// `Workspace._sweep(programs)` for this workspace.
+    pub fn sweep(&self, programs: &BTreeSet<String>) -> Vec<i32> {
+        sweep::sweep(&self.host.root, &self.host.tools, programs)
+    }
+
+    /// `Workspace._execute(...)`.
+    pub fn execute(&self, mut request: Request<'_>) -> Result<Outcome, ExecError> {
+        UNAVAILABLE.with(|cause| cause.borrow_mut().take());
+        let stopped = |request: &Request<'_>| request.cancel.iter().any(Event::is_set);
+        if stopped(&request) {
+            return Ok(Outcome { cancelled: true, ..Outcome::default() });
+        }
+        let relative = format!(".earendel/policy-{}", uuid4_hex());
+        self.root.atomic(&relative, request.policy.as_bytes(), true, 0o600).map_err(ExecError::Policy)?;
+        let policy_path = self.root.path().join(&relative);
+        let result = self.run(&mut request, &policy_path);
+        let result = result.map(|mut outcome| {
+            if stopped(&request) {
+                outcome.ok = false;
+                outcome.cancelled = true;
+            }
+            outcome
+        });
+        match std::fs::remove_file(&policy_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            // Python: only FileNotFoundError is caught; another OSError escapes the finally.
+            Err(_) => {}
+        }
+        result
+    }
+
+    fn run(&self, request: &mut Request<'_>, policy_path: &Path) -> Result<Outcome, ExecError> {
+        let mut result = Outcome::default();
+        let ports: Vec<u16> = request.test_ports.as_ref().map(|p| p.ports.clone()).unwrap_or_default();
+        let mut environment = match self.environment(&request.private, &ports, request.path.as_deref()) {
+            Ok(environment) => environment,
+            Err(error) => return Ok(unavailable(result, format!("environment: {error}"))),
+        };
+        for (key, value) in &request.probe_env {
+            if key.starts_with("EARENDEL_PROBE") {
+                set(&mut environment, key, value.clone());
+            }
+        }
+        if let Some(test_ports) = request.test_ports.as_deref_mut() {
+            test_ports.hand_over();
+        }
+        let sandbox_exec = self.host.tools.sandbox_exec.clone().unwrap_or_default();
+        let mut argv = vec![sandbox_exec.clone(), "-f".into(), policy_path.to_string_lossy().into_owned()];
+        argv.extend(request.argv.iter().cloned());
+        let cwd = request.cwd.clone().unwrap_or_else(|| self.root.path().to_path_buf());
+        let child = match Child::start(&sandbox_exec, &argv, &environment, &cwd, request) {
+            Ok(child) => child,
+            Err(StartError::Value) => return Err(ExecError::Value),
+            Err(StartError::Os(cause)) => return Ok(unavailable(result, cause)),
+        };
+        let Child { pid, wake, waiter, io: drains } = child;
+        // D10 (M1): this run's processes are found by the marker of its profile, whatever group,
+        // session or directory they moved to; swept on every way out, before the caller releases
+        // test ports or leases.
+        let marker = policy::policy_marker(&request.policy);
+        let sweep_run = || {
+            if let Some(marker) = marker.as_deref() {
+                sweep::sweep_marker(marker);
+            }
+        };
+        let finish_killed = |drains: Drains, waiter: std::thread::JoinHandle<i32>| {
+            // Spawn callbacks and startup setup may fail after the real child exists. Always
+            // terminate/reap before releasing policy/capability.
+            kill_group(pid);
+            let _ = waiter.join();
+            sweep_run();
+            let _ = drains.collect(Duration::from_secs(DRAIN_SECONDS));
+        };
+        if let Some(callback) = request.on_spawn.as_mut() {
+            match callback(pid.as_raw_nonzero().get()) {
+                Ok(()) => {}
+                Err(CallbackError::Os(error)) => {
+                    finish_killed(drains, waiter);
+                    return Ok(unavailable(result, format!("spawn callback: {error}")));
+                }
+                Err(CallbackError::Other(error)) => {
+                    finish_killed(drains, waiter);
+                    return Err(ExecError::Callback(error));
+                }
+            }
+        }
+        for event in request.cancel.iter().chain(request.abort.iter()) {
+            event.watch(&wake);
+        }
+        // Wait for the direct child's own exit (asyncio Process.wait can await pipe EOF held by
+        // descendants), a stop event, or the timeout.
+        let deadline = Instant::now().checked_add(Duration::try_from_secs_f64(request.timeout.max(0.0)).unwrap_or(Duration::MAX));
+        let (exited, cancelled, aborted) = {
+            let mut state = wake.state.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                let cancelled = request.cancel.iter().any(Event::is_set);
+                let aborted = request.abort.as_ref().is_some_and(Event::is_set);
+                if state.exited.is_some() || cancelled || aborted {
+                    break (state.exited.is_some(), cancelled, aborted);
+                }
+                let now = Instant::now();
+                let remaining = match deadline {
+                    Some(deadline) if deadline <= now => break (false, false, false),
+                    Some(deadline) => deadline - now,
+                    None => Duration::from_secs(3600),
+                };
+                state = wake.signal.wait_timeout(state, remaining).unwrap_or_else(|e| e.into_inner()).0;
+            }
+        };
+        if aborted {
+            finish_killed(drains, waiter);
+            return Err(ExecError::Aborted);
+        }
+        result.cancelled = cancelled;
+        result.timed_out = !exited && !cancelled;
+        // Kill descendants too even if the direct process exited normally.
+        if let Err(error) = kill_group_after_exit(pid) {
+            // Python: an OSError other than ProcessLookupError leaves the try with the flags set.
+            let members = ffi::group_members(pid.as_raw_nonzero().get());
+            let alive: Option<Vec<(i32, bool)>> =
+                members.map(|m| m.into_iter().map(|p| (p, Pid::from_raw(p).is_some_and(|p| rustix::process::test_kill_process(p).is_ok()))).collect());
+            finish_killed(drains, waiter);
+            return Ok(unavailable(result, format!("killpg after exit: {error}; group members (pid, signalable) {alive:?}")));
+        }
+        let code = waiter.join().unwrap_or(-libc::SIGKILL);
+        sweep_run();
+        match &request.sweep {
+            Sweep::No => {}
+            // A child that left the group still holds the output pipes: kill it before reading
+            // to EOF, and never wait on output for long after the program ended.
+            Sweep::Homes => {
+                self.sweep(&BTreeSet::new());
+            }
+            Sweep::Programs(programs) if programs.is_empty() => {}
+            Sweep::Programs(programs) => {
+                self.sweep(programs);
+            }
+        }
+        let (stdout, stderr) = drains.collect(Duration::from_secs(DRAIN_SECONDS));
+        if stdout.is_none() || stderr.is_none() {
+            result.reason = Some("output_held_by_child");
+        }
+        result.stdout = stdout.unwrap_or_default();
+        result.stderr = stderr.unwrap_or_default();
+        result.exit_code = Some(code);
+        result.ok = code == 0 && !result.cancelled && !result.timed_out && result.reason != Some("output_held_by_child");
+        Ok(result)
+    }
+}
+
+thread_local! {
+    static UNAVAILABLE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Why the last `execute` on this thread answered `process_unavailable` (the stage and the OS
+/// error), for logs and tests; None when it did not. Python reports only the reason; the cause is
+/// what the security review's L5 needed to find (D10).
+pub fn unavailable_cause() -> Option<String> {
+    UNAVAILABLE.with(|cause| cause.borrow().clone())
+}
+
+fn unavailable(result: Outcome, cause: String) -> Outcome {
+    UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(cause));
+    Outcome { reason: Some("process_unavailable"), ..result }
+}
+
+fn set(environment: &mut Vec<(String, String)>, key: &str, value: String) {
+    match environment.iter_mut().find(|(k, _)| k == key) {
+        Some(entry) => entry.1 = value,
+        None => environment.push((key.to_owned(), value)),
+    }
+}
+
+/// `os.killpg(pid, SIGKILL)` ignoring ProcessLookupError, after the direct child may have been
+/// reaped. Measured on macOS 27 (about 1 in 500 runs with 4 concurrent spawners, load ~350):
+/// right after the leader is reaped, killpg fails with EPERM for a while before it turns into
+/// ESRCH. Python polls the exit every 20 ms and so usually kills after that window, and treats a
+/// PermissionError as `process_unavailable`.
+///
+/// D10 (security review L5): under load (4 parallel fd_leak runs, load ~190-240, 2026-10-25) the
+/// window outlasted a 250 ms retry 15 times in 8 runs (every run failed), and each time libproc
+/// listed no member at all in the group (`proc_listpgrppids` empty): the kernel's group outlives its last member.
+///
+/// Main `8f4cef51` (`_kill_group`, 2026-10-27): Darwin also answers EPERM while the group holds
+/// only zombies, and Python now treats every EPERM like ESRCH: the members descend from the host's
+/// own child under the same user, so EPERM means none is left to signal. Rust follows. The 250 ms
+/// retry for a group that still listed a member made a finished command `process_unavailable`
+/// under load. The run marker sweep runs after this either way.
+fn kill_group_after_exit(pid: Pid) -> Result<(), Errno> {
+    killpg_outcome(rustix::process::kill_process_group(pid, Signal::KILL))
+}
+
+/// The meaning of `killpg`'s answer for a group the host is ending: done unless it is neither
+/// success, ESRCH nor EPERM (Python's `_kill_group`).
+fn killpg_outcome(answer: Result<(), Errno>) -> Result<(), Errno> {
+    match answer {
+        Ok(()) | Err(Errno::SRCH) | Err(Errno::PERM) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn kill_group(pid: Pid) {
+    let _ = rustix::process::kill_process_group(pid, Signal::KILL);
+}
+
+/// `process.returncode` from a wait status: the exit code, or minus the terminating signal.
+fn return_code(status: rustix::process::WaitStatus) -> i32 {
+    status.exit_status().or_else(|| status.terminating_signal().map(|s| -s)).unwrap_or(-1)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The child and its I/O
+
+enum StartError {
+    Value,
+    /// The stage and the error, for [`unavailable_cause`].
+    Os(String),
+}
+
+struct Child {
+    pid: Pid,
+    wake: Arc<Wake>,
+    waiter: std::thread::JoinHandle<i32>,
+    io: Drains,
+}
+
+fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    let (reader, writer) = rustix::pipe::pipe()?;
+    rustix::io::fcntl_setfd(&reader, rustix::io::FdFlags::CLOEXEC)?;
+    rustix::io::fcntl_setfd(&writer, rustix::io::FdFlags::CLOEXEC)?;
+    Ok((reader, writer))
+}
+
+impl Child {
+    fn start(program: &str, argv: &[String], environment: &[(String, String)], cwd: &Path, request: &Request<'_>) -> Result<Child, StartError> {
+        let c = |text: &str| CString::new(text).map_err(|_| StartError::Value);
+        let args: Vec<CString> = argv.iter().map(|a| c(a)).collect::<Result<_, _>>()?;
+        let envp: Vec<CString> = environment.iter().map(|(k, v)| c(&format!("{k}={v}"))).collect::<Result<_, _>>()?;
+        let path = c(program)?;
+        let directory = CString::new(cwd.as_os_str().as_bytes()).map_err(|_| StartError::Value)?;
+        let os = |error: io::Error| StartError::Os(format!("start: {error}"));
+        let (out_r, out_w) = cloexec_pipe().map_err(os)?;
+        let (err_r, err_w) = cloexec_pipe().map_err(os)?;
+        let (wake_r, wake_w) = cloexec_pipe().map_err(os)?;
+        let input = match &request.stdin {
+            Some(bytes) => {
+                let (in_r, in_w) = cloexec_pipe().map_err(os)?;
+                ffi::no_sigpipe(in_w.as_fd()).map_err(os)?;
+                rustix::fs::fcntl_setfl(&in_w, rustix::fs::OFlags::NONBLOCK).map_err(|e| os(e.into()))?;
+                Some((in_r, in_w, bytes.clone()))
+            }
+            None => None,
+        };
+        let cpu = (request.timeout.ceil() as i64).max(1) + 2;
+        let spawned = ffi::spawn(&ffi::Spawn {
+            path: &path,
+            argv: &args,
+            envp: &envp,
+            cwd: Some(&directory),
+            stdin: match &input {
+                Some((in_r, _, _)) => ffi::Stdin::Fd(in_r.as_fd()),
+                None => ffi::Stdin::DevNull,
+            },
+            stdout: out_w.as_fd(),
+            stderr: err_w.as_fd(),
+            inherit: &request.inherited_fds,
+            new_session: true,
+            limits: Some(ffi::Limits { core: 0, file_size: request.file_limit, open_files: 256, cpu_seconds: cpu.max(0) as u64 }),
+        });
+        let raw = spawned.map_err(os)?;
+        drop(out_w);
+        drop(err_w);
+        let input = input.map(|(in_r, in_w, bytes)| {
+            drop(in_r);
+            (in_w, bytes)
+        });
+        let pid = Pid::from_raw(raw).ok_or_else(|| StartError::Os("start: pid 0".into()))?;
+        let wake = Arc::new(Wake::default());
+        let io = match Drains::start(out_r, err_r, input, wake_r, wake_w) {
+            Ok(io) => io,
+            Err(error) => {
+                kill_group(pid);
+                reap(pid);
+                return Err(StartError::Os(format!("output thread: {error}")));
+            }
+        };
+        let notify = wake.clone();
+        let waiter = std::thread::Builder::new().name("earendel-exec-wait".into()).spawn(move || {
+            let code = reap(pid);
+            notify.state.lock().unwrap_or_else(|e| e.into_inner()).exited = Some(code);
+            notify.signal.notify_all();
+            code
+        });
+        match waiter {
+            Ok(waiter) => Ok(Child { pid, wake, waiter, io }),
+            Err(error) => {
+                kill_group(pid);
+                reap(pid);
+                let _ = io.collect(Duration::from_secs(DRAIN_SECONDS));
+                Err(StartError::Os(format!("wait thread: {error}")))
+            }
+        }
+    }
+}
+
+/// Block until `pid` is reaped; its return code.
+fn reap(pid: Pid) -> i32 {
+    loop {
+        match rustix::process::waitpid(Some(pid), WaitOptions::empty()) {
+            Ok(Some((_, status))) => return return_code(status),
+            Ok(None) => continue,
+            Err(Errno::INTR) => continue,
+            Err(_) => return -libc::SIGKILL,
+        }
+    }
+}
+
+/// The I/O thread: stdout and stderr read to EOF into [`Capture`]s, stdin fed (and then closed),
+/// until both outputs end or the wake pipe says stop.
+struct Drains {
+    thread: std::thread::JoinHandle<(Option<String>, Option<String>)>,
+    done: mpsc::Receiver<()>,
+    wake: OwnedFd,
+}
+
+impl Drains {
+    fn start(out_r: OwnedFd, err_r: OwnedFd, input: Option<(OwnedFd, Vec<u8>)>, wake_r: OwnedFd, wake_w: OwnedFd) -> io::Result<Drains> {
+        let (sender, done) = mpsc::channel();
+        let thread = std::thread::Builder::new().name("earendel-exec-io".into()).spawn(move || {
+            let result = pump(out_r, err_r, input, wake_r);
+            let _ = sender.send(());
+            result
+        })?;
+        Ok(Drains { thread, done, wake: wake_w })
+    }
+
+    /// `asyncio.wait(drains, timeout)`: each stream's text when it reached EOF in time.
+    fn collect(self, timeout: Duration) -> (Option<String>, Option<String>) {
+        if self.done.recv_timeout(timeout).is_err() {
+            let _ = rustix::io::write(&self.wake, b"x");
+        }
+        self.thread.join().unwrap_or((None, None))
+    }
+}
+
+fn pump(out_r: OwnedFd, err_r: OwnedFd, input: Option<(OwnedFd, Vec<u8>)>, wake_r: OwnedFd) -> (Option<String>, Option<String>) {
+    let mut outputs = [(Some(out_r), Capture::default()), (Some(err_r), Capture::default())];
+    let (mut writer, payload) = match input {
+        Some((fd, bytes)) => (Some(fd), bytes),
+        None => (None, Vec::new()),
+    };
+    let mut written = 0usize;
+    if writer.is_some() && payload.is_empty() {
+        writer = None;
+    }
+    let mut buffer = vec![0u8; 8192];
+    loop {
+        if outputs.iter().all(|(fd, _)| fd.is_none()) {
+            break;
+        }
+        // Slots: wake, stdout, stderr, stdin (those still open).
+        let mut kinds: Vec<usize> = vec![0];
+        let mut fds: Vec<PollFd<'_>> = vec![PollFd::new(&wake_r, PollFlags::IN)];
+        for (index, (fd, _)) in outputs.iter().enumerate() {
+            if let Some(fd) = fd {
+                kinds.push(1 + index);
+                fds.push(PollFd::new(fd, PollFlags::IN));
+            }
+        }
+        if let Some(fd) = &writer {
+            kinds.push(3);
+            fds.push(PollFd::new(fd, PollFlags::OUT));
+        }
+        match rustix::event::poll(&mut fds, None) {
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(_) => break,
+        }
+        let ready: Vec<(usize, PollFlags)> = kinds.iter().copied().zip(fds.iter().map(PollFd::revents)).filter(|(_, r)| !r.is_empty()).collect();
+        drop(fds);
+        let mut stop = false;
+        for (kind, _revents) in ready {
+            match kind {
+                0 => stop = true,
+                1 | 2 => {
+                    let (fd, capture) = &mut outputs[kind - 1];
+                    let Some(open) = fd.as_ref() else { continue };
+                    match rustix::io::read(open, &mut buffer) {
+                        Ok(0) => *fd = None,
+                        Ok(n) => capture.push(&buffer[..n]),
+                        Err(Errno::INTR) | Err(Errno::AGAIN) => {}
+                        Err(_) => *fd = None,
+                    }
+                }
+                _ => {
+                    let Some(open) = writer.as_ref() else { continue };
+                    match rustix::io::write(open, &payload[written..]) {
+                        Ok(n) => {
+                            written += n;
+                            if written >= payload.len() {
+                                writer = None;
+                            }
+                        }
+                        Err(Errno::INTR) | Err(Errno::AGAIN) => {}
+                        // BrokenPipeError, ConnectionResetError: stop feeding.
+                        Err(_) => writer = None,
+                    }
+                }
+            }
+        }
+        if stop {
+            break;
+        }
+    }
+    let [(out_fd, out), (err_fd, err)] = outputs;
+    (out_fd.is_none().then(|| out.text()), err_fd.is_none().then(|| err.text()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// test_developer_workspace (main 8f4cef51): EPERM from killpg on a finished group (empty, or
+    /// only zombies) is not a failure; anything else still is.
+    #[test]
+    fn killpg_eperm_on_a_finished_group_is_done() {
+        assert_eq!(killpg_outcome(Ok(())), Ok(()));
+        assert_eq!(killpg_outcome(Err(Errno::SRCH)), Ok(()));
+        assert_eq!(killpg_outcome(Err(Errno::PERM)), Ok(()));
+        assert_eq!(killpg_outcome(Err(Errno::INVAL)), Err(Errno::INVAL));
+    }
+
+    /// tests/test_developer_workspace.py (same name), with real processes: a holder leads a new
+    /// group, starts a child that exits, keeps it unreaped (a zombie) and moves itself back to this
+    /// process's group, so the zombie is the group's only member. Darwin answers killpg there with
+    /// EPERM; the host's final killpg treats that group, and a group that does not exist, as done.
+    #[test]
+    fn test_a_group_left_with_only_zombies_is_already_gone() {
+        use std::io::BufRead;
+        use std::os::unix::process::CommandExt;
+        let home = rustix::process::getpgrp();
+        let mut holder = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "exec::tests::zombie_group_holder", "--ignored", "--nocapture", "--test-threads=1"])
+            .env(HOLDER_ENV, home.as_raw_nonzero().to_string())
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(holder.stdout.take().unwrap()).lines();
+        let ready = lines.any(|line| line.is_ok_and(|l| l.trim_end().ends_with("zombie-group-ready")));
+        let group = Pid::from_raw(holder.id() as i32).unwrap();
+        let outcome = std::panic::catch_unwind(|| {
+            assert!(ready, "the holder did not make its zombie group");
+            // The holder left the group, and the group still exists with only the zombie in it:
+            // the platform answers EPERM, the behaviour this guards against. Were the holder (or
+            // any live member) still in it, killpg would succeed and prove nothing.
+            assert_eq!(rustix::process::getpgid(Some(group)), Ok(home));
+            #[cfg(target_os = "macos")]
+            assert_eq!(rustix::process::kill_process_group(group, Signal::KILL), Err(Errno::PERM));
+            assert_eq!(kill_group_after_exit(group), Ok(()));
+            // no such group: also nothing to do
+            assert_eq!(kill_group_after_exit(Pid::from_raw((1 << 22) + 12345).unwrap()), Ok(()));
+        });
+        drop(holder.stdin.take());
+        let status = holder.wait().unwrap();
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+        assert!(status.success(), "holder {status:?}");
+    }
+
+    const HOLDER_ENV: &str = "EARENDEL_ZOMBIE_GROUP_HOME";
+
+    /// The holder process of the test above (this test binary started again); without its
+    /// environment variable it does nothing.
+    #[test]
+    #[ignore = "helper process of test_a_group_left_with_only_zombies_is_already_gone"]
+    fn zombie_group_holder() {
+        use rustix::process::{waitid, WaitId, WaitIdOptions};
+        use std::io::{Read, Write};
+        let Ok(home) = std::env::var(HOLDER_ENV) else { return };
+        let home = Pid::from_raw(home.parse().unwrap()).unwrap();
+        // in this process's own new group (process_group(0) above)
+        let child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let child = Pid::from_raw(child.id() as i32).unwrap();
+        // it has exited but stays unreaped: a zombie
+        waitid(WaitId::Pid(child), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).unwrap().unwrap();
+        // leave the group: only the zombie remains in it
+        rustix::process::setpgid(None, Some(home)).unwrap();
+        let mut out = std::io::stdout();
+        writeln!(out, "zombie-group-ready").unwrap();
+        out.flush().unwrap();
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    }
+
+    fn capture(bytes: &[u8], chunk: usize) -> String {
+        let mut c = Capture::default();
+        for piece in bytes.chunks(chunk.max(1)) {
+            c.push(piece);
+        }
+        c.text()
+    }
+
+    #[test]
+    fn small_output_is_returned_whole() {
+        assert_eq!(capture(b"hello\xffworld", 3), "hello\u{fffd}world");
+        assert_eq!(capture(b"", 8192), "");
+    }
+
+    #[test]
+    fn chunking_does_not_change_the_text() {
+        let payload: Vec<u8> = (0..100_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        let whole = capture(&payload, 8192);
+        for chunk in [1, 7, 4096, 16384, 65536] {
+            assert_eq!(capture(&payload, chunk), whole, "chunk {chunk}");
+        }
+        assert!(whole.len() <= MAX_OUTPUT_BYTES);
+    }
+
+    #[test]
+    fn large_output_keeps_both_ends_and_counts_the_rest() {
+        let payload = format!("FIRST\n{}\nLAST", "x".repeat(100_000));
+        let text = capture(payload.as_bytes(), 8192);
+        assert!(text.starts_with("FIRST\n") && text.ends_with("\nLAST"));
+        assert!(text.len() <= MAX_OUTPUT_BYTES);
+        let marker = text.find("\n[... ").unwrap();
+        let end = text[marker..].find(" bytes omitted ...]\n").unwrap() + marker;
+        let omitted: usize = text[marker + 6..end].parse().unwrap();
+        let retained = text.len() - (end + " bytes omitted ...]\n".len() - marker);
+        assert_eq!(payload.len(), retained + omitted);
+    }
+
+    #[test]
+    fn events_wake_watchers() {
+        let event = Event::new();
+        let wake = Arc::new(Wake::default());
+        event.watch(&wake);
+        assert!(!event.is_set());
+        event.set();
+        assert!(event.is_set());
+    }
+}

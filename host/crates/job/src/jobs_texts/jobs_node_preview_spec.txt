@@ -1,0 +1,15 @@
+Native Node preview serves index.html and its local HTML/CSS/JS assets. For a
+local API, server.mjs exports function handleRequest(req,res), using standard
+Node HTTP request/response objects. The host imports that handler and owns the
+listener: do not call listen(), choose ports, or start another server process.
+Frontend requests use same-origin /api/... paths. Existing backend files remain
+unchanged unless the user explicitly asks to change them. Missing local modules
+must be reported; do not install dependencies or invent placeholder responses.
+For changes spanning several frontend files, use small complete plans, changing
+one or two source paths per iteration. Return the current batch, not every file.
+Keep finish:false while any requested behavior or meaningful tests are incomplete,
+even when current checks pass. Subsequent iterations receive the actual source
+snapshot and check feedback: preserve completed work, implement remaining parts
+and repair observed failures. Use finish:true only after the full original
+request is implemented. Do not narrow the request or substitute TODOs,
+placeholder responses or prose for working code.

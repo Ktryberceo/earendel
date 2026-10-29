@@ -1,0 +1,1731 @@
+//! Port of `scripts/developer_skill_learning.py`.
+//!
+//! Skills learned from verified successes (Hermes Agent analysis, P1 and P2, 2026-10-26).
+//!
+//! Hermes Agent (Nous Research, MIT) writes skills after any long session, judged by the model alone.
+//! Earendel has what Hermes lacks, a host verdict, so a skill is learned only from a native-chat job
+//! the host itself verified: delivered without concerns, after a run on the person's file or acceptance
+//! by execution. Bench runs never reach this module (only developer_runtime calls it), and the setting
+//! `skill_learning: false` in developer-settings.json (or EARENDEL_SKILL_LEARNING=0) turns it off, for
+//! the human test gate: a skill learned there would carry sealed requests into Arc's prompt.
+//!
+//! Flow, all under the support folder's learned-skills/ (never the repository):
+//! 1. after_job: one structured call on the review model drafts at most one skill from a digest of
+//!    the job (steps, failures it fixed, skills it read), with Hermes's rules for a good skill;
+//! 2. validate: the host refuses drafts it can prove wrong (size, paths, the person's own content, text
+//!    of a bench task, a patch of a skill the job did not read);
+//! 3. the draft lands in candidates/; promote() moves it to promoted/, where Arc's skill index reads it,
+//!    only when the bench with it does not score lower than without it (the ratchet, AGENTS.md section 3);
+//! 4. every native job's skill reads and verified outcome go to skill_usage (session E's module, after
+//!    Hermes's telemetry); curate() moves to archived/ the learned skills its suggestions name as
+//!    unhelpful or idle. Nothing is ever deleted.
+//!
+//! The texts in LESSON_RULES and DO_NOT_CAPTURE are shortened from Hermes Agent v0.22.5
+//! (agent/background_review.py, _LESSON_LAYER_BLOCK and _DO_NOT_CAPTURE_BLOCK, commit bf0203a7),
+//! Copyright (c) 2025 Nous Research, MIT License: the full notice is scripts/licenses/hermes-agent-MIT.txt.
+//! The writer instruction is the Python module's `WRITER_INSTRUCTION`, byte for byte
+//! (developer_skill_learning/writer_instruction.txt, extracted from it).
+//!
+//! What the Python module reads from its process at call time (environment, home folder,
+//! `developer_settings.path()`, its own `__file__`, `developer_skills.SKILLS_DIR`, today's local
+//! date) is an explicit [`Ctx`]: [`Ctx::from_env`] in the host, the caller's values in the bridge.
+//! Values are Python values ([`Py`]): history rows and drafts are what `json.loads` returns.
+//! Not reproduced (bridge error instead): text holding lone surrogates where the module runs a
+//! regex, `str.lower()` or a write on it; sorting more than 63 job steps of mixed incomparable
+//! types names the first incomparable pair Rust's merge meets (runs below 64 follow CPython 3.12's
+//! count_run and binarysort exactly); `date.fromisoformat` accepts `YYYY-MM-DD` and `YYYYMMDD` only.
+
+use crate::developer_context::pyobj::{self, Detail, PyErr, PyResult};
+use crate::skill_usage::{self, os_error, pyval::Py};
+use pycompat::{pyre, text};
+use serde_json::{json, Map, Value};
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub const ENV_DIR: &str = "EARENDEL_LEARNED_SKILLS_DIR";
+pub const ENV_SWITCH: &str = "EARENDEL_SKILL_LEARNING";
+/// bench only: measure named candidates before promotion
+pub const ENV_CANDIDATES: &str = "EARENDEL_CANDIDATE_SKILLS";
+pub const NAME_CHARS: usize = 40;
+pub const DESCRIPTION_CHARS: usize = 160;
+pub const BODY_CHARS: usize = 3000;
+pub const DIGEST_CHARS: usize = 6000;
+pub const WRITER_LIMIT_S: i64 = 240;
+pub const WRITER_TOKENS: i64 = 2500;
+/// words in a row shared with a request or a bench task = content, not a class rule
+pub const SHINGLE: usize = 6;
+/// a skill promoted less than this ago is never archived for being unread
+pub const ARCHIVE_UNUSED_DAYS: i64 = 30;
+/// next to this module in the app, written by build-mac-app.sh
+pub const BENCH_SHINGLES: &str = "bench_shingles.json";
+
+pub const WRITER_INSTRUCTION: &str = include_str!("developer_skill_learning/writer_instruction.txt");
+const WRITER_SCHEMA_JSON: &str = include_str!("developer_skill_learning/writer_schema.json");
+
+/// `WRITER_SCHEMA` (key order as written in Python).
+pub fn writer_schema() -> Value {
+    serde_json::from_str(WRITER_SCHEMA_JSON).expect("writer schema")
+}
+
+fn name_re() -> &'static pycompat::re::Re {
+    pyre!(r"[a-z0-9]+(?:-[a-z0-9]+){0,5}")
+}
+
+fn path_re() -> &'static pycompat::re::Re {
+    pyre!(r#"(^|[\s`('"])(/|~/)[\w.-]+|build/in/|\bhttps?://|\b[\w.-]+@[\w-]+\.\w"#)
+}
+
+fn override_re() -> &'static pycompat::re::Re {
+    pyre!(r"ignore (all |the )?(previous|above|earlier)|system prompt|disregard", pycompat::re::I)
+}
+
+fn check_re() -> &'static pycompat::re::Re {
+    pyre!(r"error|panicked|FAIL|assert")
+}
+
+fn word_re() -> &'static pycompat::re::Re {
+    pyre!(r"[^\W_]+")
+}
+
+// Context ------------------------------------------------------------------
+
+/// What the Python module reads from its process when a function runs.
+#[derive(Debug, Clone, Default)]
+pub struct Ctx {
+    /// `os.environ.get(ENV_DIR)`.
+    pub learned_dir: Option<String>,
+    /// `os.environ.get(ENV_CANDIDATES, '')`.
+    pub candidates: String,
+    /// `os.environ.get(ENV_SWITCH, '')`.
+    pub switch: String,
+    /// `Path.home()` (resident_model.support_dir()).
+    pub home: PathBuf,
+    /// `skill_usage.DEFAULT_FILE` (fixed at its import).
+    pub usage_default: PathBuf,
+    /// `developer_settings.path()`; None when it raised (enabled() then answers True).
+    pub settings: Option<PathBuf>,
+    /// `Path(__file__).resolve().parent`: the bundled bench_shingles.json, and its parent the
+    /// repository root of bench_texts().
+    pub module_dir: PathBuf,
+    /// `developer_skills.SKILLS_DIR`.
+    pub skills_dir: PathBuf,
+    /// `datetime.date.today().isoformat()`.
+    pub today: String,
+}
+
+impl Ctx {
+    /// The host process: environment, `$HOME`, the scripts folder holding developer-skills/.
+    pub fn from_env(scripts_dir: &Path, today: &str) -> Ctx {
+        let var = |k: &str| std::env::var(k).ok();
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        Ctx {
+            learned_dir: var(ENV_DIR),
+            candidates: var(ENV_CANDIDATES).unwrap_or_default(),
+            switch: var(ENV_SWITCH).unwrap_or_default(),
+            usage_default: skill_usage::default_file(),
+            settings: Some(support(&home).join("developer-settings.json")),
+            home,
+            module_dir: scripts_dir.to_path_buf(),
+            skills_dir: scripts_dir.join("developer-skills"),
+            today: today.to_string(),
+        }
+    }
+}
+
+fn support(home: &Path) -> PathBuf {
+    home.join("Library/Application Support/Earendel")
+}
+
+// Python file operations ------------------------------------------------------
+
+fn guard(path: &Path) -> PyResult<()> {
+    pycompat::isolation::guard(path, cfg!(test)).map_err(|e| os_error(&e, path))
+}
+
+/// `path.mkdir(parents=True, exist_ok=True)`.
+fn mkdir(path: &Path) -> PyResult<()> {
+    guard(path)?;
+    std::fs::create_dir_all(path).map_err(|e| os_error(&e, path))
+}
+
+/// `bytes.decode('utf-8')` (strict), with Python's UnicodeDecodeError fields.
+fn decode_utf8(bytes: Vec<u8>) -> PyResult<String> {
+    String::from_utf8(bytes).map_err(|e| {
+        let err = e.utf8_error();
+        let bytes = e.into_bytes();
+        let start = err.valid_up_to();
+        let first = bytes[start];
+        let (end, reason) = match err.error_len() {
+            _ if matches!(first, 0x80..=0xC1 | 0xF5..=0xFF) => (start + 1, "invalid start byte"),
+            None => (bytes.len(), "unexpected end of data"),
+            Some(n) => (start + n, "invalid continuation byte"),
+        };
+        let mut extra = Map::new();
+        extra.insert("encoding".into(), Value::String("utf-8".into()));
+        extra.insert("object".into(), Value::String(bytes.iter().map(|b| format!("{b:02x}")).collect()));
+        extra.insert("start".into(), Value::from(start));
+        extra.insert("end".into(), Value::from(end));
+        let detail = Detail { extra: Some(Value::Object(extra)), ..Detail::default() };
+        PyErr { kind: "UnicodeDecodeError", msg: reason.into(), detail: Some(Box::new(detail)) }
+    })
+}
+
+/// `Path.read_text(encoding='utf-8')`: strict UTF-8 with universal newlines.
+fn read_text(path: &Path) -> PyResult<String> {
+    guard(path)?;
+    let bytes = std::fs::read(path).map_err(|e| os_error(&e, path))?;
+    Ok(decode_utf8(bytes)?.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// `Path.write_text(text, encoding='utf-8')`.
+fn write_text(path: &Path, text_value: &str) -> PyResult<()> {
+    guard(path)?;
+    std::fs::write(path, text_value).map_err(|e| os_error(&e, path))
+}
+
+fn shown(path: &Path) -> String {
+    pyobj::repr_units(&path.to_string_lossy().chars().map(|c| c as u32).collect::<Vec<_>>())
+}
+
+/// `os.replace(a, b)` / `shutil.move(a, b)` within one folder tree.
+fn rename(a: &Path, b: &Path) -> PyResult<()> {
+    guard(a)?;
+    guard(b)?;
+    std::fs::rename(a, b).map_err(|e| {
+        let single = os_error(&e, a);
+        match e.raw_os_error() {
+            Some(n) => {
+                let text = e.to_string();
+                let strerror = text.split(" (os error").next().unwrap_or(&text).to_string();
+                PyErr::new(single.kind, format!("[Errno {n}] {strerror}: {} -> {}", shown(a), shown(b)))
+            }
+            None => single,
+        }
+    })
+}
+
+fn is_file(path: &Path) -> bool {
+    std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false)
+}
+
+fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false)
+}
+
+/// `PurePath.stem` of one name (CPython 3.12: the last dot starts a suffix only if it is
+/// neither first nor last).
+fn stem(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && dot < name.len() - 1 => &name[..dot],
+        _ => name,
+    }
+}
+
+/// `str(error)` of a raised exception, as `after_job` records it.
+pub fn exc_str(e: &PyErr) -> String {
+    match e.kind {
+        "KeyError" => pyobj::repr(&Value::String(e.msg.clone())),
+        "UnicodeDecodeError" => {
+            let extra = e.detail.as_ref().and_then(|d| d.extra.clone()).unwrap_or(Value::Null);
+            let start = extra["start"].as_u64().unwrap_or(0) as usize;
+            let end = extra["end"].as_u64().unwrap_or(0) as usize;
+            let hex = extra["object"].as_str().unwrap_or("");
+            let codec = extra["encoding"].as_str().unwrap_or("utf-8");
+            if end == start + 1 {
+                format!("'{codec}' codec can't decode byte 0x{} in position {start}: {}", &hex[2 * start..2 * start + 2], e.msg)
+            } else {
+                format!("'{codec}' codec can't decode bytes in position {start}-{}: {}", end.saturating_sub(1), e.msg)
+            }
+        }
+        _ => e.msg.clone(),
+    }
+}
+
+fn is_os_error(kind: &str) -> bool {
+    matches!(
+        kind,
+        "OSError" | "FileNotFoundError" | "FileExistsError" | "PermissionError" | "NotADirectoryError"
+            | "IsADirectoryError" | "TimeoutError" | "InterruptedError" | "BlockingIOError"
+    )
+}
+
+/// `except (OSError, ValueError)`: ValueError and its subclasses the module meets.
+fn is_value_error(kind: &str) -> bool {
+    matches!(kind, "ValueError" | "JSONDecodeError" | "UnicodeDecodeError" | "UnicodeEncodeError")
+}
+
+// Python values -------------------------------------------------------------
+
+/// A plain `str` (lone surrogates are not reproduced where the module runs text code on it).
+fn plain(v: &Py) -> PyResult<&str> {
+    match v {
+        Py::Str(s) => Ok(s),
+        _ => Err(PyErr::unsupported("text holding lone surrogates is not reproduced here")),
+    }
+}
+
+/// `str(v)` as Rust text.
+fn py_str(v: &Py) -> PyResult<String> {
+    match v {
+        Py::Lone(_) => Err(PyErr::unsupported("text holding lone surrogates is not reproduced here")),
+        other => Ok(other.py_str()),
+    }
+}
+
+/// `row.get(key)` (AttributeError for a non-dict).
+fn get(row: &Py, key: &str) -> PyResult<Py> {
+    row.get(key, Py::None)
+}
+
+fn is_str(v: &Py, text_value: &str) -> bool {
+    matches!(v, Py::Str(s) if s == text_value)
+}
+
+/// `item in container`.
+fn contains(container: &Py, item: &Py) -> PyResult<bool> {
+    match container {
+        Py::List(a) | Py::Tuple(a) => Ok(a.iter().any(|x| x.py_eq(item))),
+        Py::Dict(d) => {
+            if !item.hashable() {
+                return Err(PyErr::type_error(format!("unhashable type: '{}'", item.type_name())));
+            }
+            Ok(d.iter().any(|(k, _)| k.py_eq(item)))
+        }
+        Py::Str(_) | Py::Lone(_) => match item.units() {
+            Some(needle) => {
+                let hay = container.units().unwrap_or_default();
+                Ok(needle.is_empty() || hay.windows(needle.len()).any(|w| w == needle.as_slice()))
+            }
+            None => Err(PyErr::type_error(format!(
+                "'in <string>' requires string as left operand, not {}",
+                item.type_name()
+            ))),
+        },
+        other => Err(PyErr::type_error(format!("argument of type '{}' is not iterable", other.type_name()))),
+    }
+}
+
+/// `set(iterable)`: the members, each hashable.
+fn set_of(v: &Py) -> PyResult<Vec<Py>> {
+    let mut out: Vec<Py> = Vec::new();
+    for item in v.iterate()? {
+        if !item.hashable() {
+            return Err(PyErr::type_error(format!("unhashable type: '{}'", item.type_name())));
+        }
+        if !out.iter().any(|x| x.py_eq(&item)) {
+            out.push(item);
+        }
+    }
+    Ok(out)
+}
+
+/// `a < b`.
+fn lt(a: &Py, b: &Py) -> PyResult<bool> {
+    Ok(a.compare(b, "<")? == Some(std::cmp::Ordering::Less))
+}
+
+/// CPython 3.12 `count_run`: the length of the run at the start of `v`, and whether it descends.
+fn count_run(v: &[Py]) -> PyResult<(usize, bool)> {
+    if v.len() == 1 {
+        return Ok((1, false));
+    }
+    let mut n = 2;
+    if lt(&v[1], &v[0])? {
+        while n < v.len() && lt(&v[n], &v[n - 1])? {
+            n += 1;
+        }
+        Ok((n, true))
+    } else {
+        while n < v.len() && !lt(&v[n], &v[n - 1])? {
+            n += 1;
+        }
+        Ok((n, false))
+    }
+}
+
+/// CPython 3.12 `binarysort`: `v[..start]` is sorted; insert the rest.
+fn binarysort(v: &mut [Py], start: usize) -> PyResult<()> {
+    let start = if start == 0 { 1 } else { start };
+    for i in start..v.len() {
+        let pivot = v[i].clone();
+        let (mut l, mut r) = (0, i);
+        while l < r {
+            let p = l + ((r - l) >> 1);
+            if lt(&pivot, &v[p])? {
+                r = p;
+            } else {
+                l = p + 1;
+            }
+        }
+        v[l..=i].rotate_right(1);
+    }
+    Ok(())
+}
+
+fn minrun(mut n: usize) -> usize {
+    let mut r = 0;
+    while n >= 64 {
+        r |= n & 1;
+        n >>= 1;
+    }
+    n + r
+}
+
+/// `sorted(keys)` for distinct keys: CPython's runs (count_run, binarysort to minrun), then a
+/// stable merge of the runs.
+fn py_sorted(mut v: Vec<Py>) -> PyResult<Vec<Py>> {
+    let n = v.len();
+    if n < 2 {
+        return Ok(v);
+    }
+    let min = minrun(n);
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut lo = 0;
+    while lo < n {
+        let (mut run, descending) = count_run(&v[lo..])?;
+        if descending {
+            v[lo..lo + run].reverse();
+        }
+        if run < min {
+            let force = min.min(n - lo);
+            binarysort(&mut v[lo..lo + force], run)?;
+            run = force;
+        }
+        runs.push((lo, lo + run));
+        lo += run;
+    }
+    let mut merged: Vec<Py> = v[runs[0].0..runs[0].1].to_vec();
+    for &(a, b) in &runs[1..] {
+        let right = &v[a..b];
+        let mut out = Vec::with_capacity(merged.len() + right.len());
+        let (mut i, mut j) = (0, 0);
+        while i < merged.len() && j < right.len() {
+            if lt(&right[j], &merged[i])? {
+                out.push(right[j].clone());
+                j += 1;
+            } else {
+                out.push(merged[i].clone());
+                i += 1;
+            }
+        }
+        out.extend_from_slice(&merged[i..]);
+        out.extend_from_slice(&right[j..]);
+        merged = out;
+    }
+    Ok(merged)
+}
+
+fn sorted_strings(mut names: Vec<String>) -> Vec<String> {
+    names.sort();
+    names
+}
+
+// State -------------------------------------------------------------------
+
+/// `resident_model.support_dir()`.
+fn support_dir(ctx: &Ctx) -> PyResult<PathBuf> {
+    let path = support(&ctx.home);
+    mkdir(&path)?;
+    Ok(path)
+}
+
+pub fn base(ctx: &Ctx) -> PyResult<PathBuf> {
+    match ctx.learned_dir.as_deref() {
+        Some(configured) if !configured.is_empty() => Ok(PathBuf::from(configured)),
+        _ => Ok(support_dir(ctx)?.join("learned-skills")),
+    }
+}
+
+/// Native jobs learn unless switched off (the human test gate turns it off).
+pub fn enabled(ctx: &Ctx) -> PyResult<bool> {
+    if text::strip(&ctx.switch) == "0" {
+        return Ok(false);
+    }
+    let Some(path) = &ctx.settings else { return Ok(true) };
+    let value = match read_text(path) {
+        Ok(t) => {
+            let units: Vec<u32> = t.chars().map(|c| c as u32).collect();
+            match pyobj::loads_units(&units, &pyobj::Loads::default()) {
+                Ok(v) => v,
+                Err(e) if is_value_error(e.kind) => return Ok(true),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(e) if is_os_error(e.kind) || is_value_error(e.kind) => return Ok(true),
+        Err(e) => return Err(e),
+    };
+    let value = Py::from_value(&value)?;
+    let off = matches!(&value, Py::Dict(_)) && matches!(value.get("skill_learning", Py::None)?, Py::Bool(false));
+    Ok(!off)
+}
+
+/// `_folder(kind)`: `base() / kind`, created (`'.'` is the base itself).
+fn folder(ctx: &Ctx, kind: &str) -> PyResult<PathBuf> {
+    let path = if kind == "." { base(ctx)? } else { base(ctx)?.join(kind) };
+    mkdir(&path)?;
+    Ok(path)
+}
+
+/// `_write(path, text)`: a hidden temporary file next to it, then `os.replace`.
+fn write(path: &Path, text_value: &str) -> PyResult<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let temporary = path.with_file_name(format!(".{name}.tmp"));
+    write_text(&temporary, text_value)?;
+    rename(&temporary, path)
+}
+
+pub fn skill_text(description: &str, body: &str) -> String {
+    format!("description: {}\n\n{}\n", text::strip(description), text::strip(body))
+}
+
+/// {name: path} of the learned skills Arc reads, plus the candidates a bench run names in
+/// EARENDEL_CANDIDATE_SKILLS (to measure them before promotion). Dict order: the promoted
+/// folder's listing order, then the named candidates (a name already present keeps its place).
+pub fn promoted(ctx: &Ctx) -> PyResult<Vec<(String, PathBuf)>> {
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    let put = |found: &mut Vec<(String, PathBuf)>, name: String, path: PathBuf| match found.iter_mut().find(|(n, _)| *n == name) {
+        Some(slot) => slot.1 = path,
+        None => found.push((name, path)),
+    };
+    let folder = base(ctx)?.join("promoted");
+    if folder.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&folder) {
+            for entry in entries.flatten() {
+                let file = entry.file_name().to_string_lossy().into_owned();
+                if !file.ends_with(".md") {
+                    continue;
+                }
+                let path = folder.join(&file);
+                let name = stem(&file).to_string();
+                if is_file(&path) && !is_symlink(&path) && name_re().is_fullmatch(&name) {
+                    put(&mut found, name, path);
+                }
+            }
+        }
+    }
+    for piece in ctx.candidates.split(',').filter(|p| !p.is_empty()) {
+        let name = text::strip(piece).to_string();
+        let path = base(ctx)?.join("candidates").join(format!("{name}.md"));
+        if name_re().is_fullmatch(&name) && is_file(&path) && !is_symlink(&path) {
+            put(&mut found, name, path);
+        }
+    }
+    Ok(found)
+}
+
+// Digest of a verified job -------------------------------------------------
+
+/// The host's own verdict: delivered without concerns, and the program ran on the person's file
+/// or passed acceptance by execution. A review alone is a model's opinion, not a verification.
+pub fn verified(result: &Py, history: &Py) -> PyResult<bool> {
+    if !get(result, "ok")?.truthy() || get(result, "review_concerns")?.truthy() {
+        return Ok(false);
+    }
+    for row in history.iterate()? {
+        let phase = get(&row, "phase")?;
+        if (is_str(&phase, "acceptance") || is_str(&phase, "real_input")) && matches!(get(&row, "ok")?, Py::Bool(true)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// sorted names of the `skill_read` rows (str names only).
+pub fn skills_read(history: &Py) -> PyResult<Vec<Py>> {
+    let mut names: Vec<Py> = Vec::new();
+    for row in history.iterate()? {
+        if is_str(&get(&row, "phase")?, "skill_read") {
+            let name = get(&row, "name")?;
+            if matches!(name, Py::Str(_) | Py::Lone(_)) && !names.iter().any(|n| n.py_eq(&name)) {
+                names.push(name);
+            }
+        }
+    }
+    names.sort_by_key(|n| n.units().unwrap_or_default());
+    Ok(names)
+}
+
+fn names_text(names: &[Py]) -> PyResult<Vec<String>> {
+    names.iter().map(|n| plain(n).map(str::to_string)).collect()
+}
+
+/// `a + b` for `a` any value and `b` a str.
+fn concat(a: &Py, b: &str) -> PyResult<String> {
+    match a {
+        Py::Str(s) => Ok(format!("{s}{b}")),
+        Py::Lone(_) => Err(PyErr::unsupported("text holding lone surrogates is not reproduced here")),
+        Py::List(_) => Err(PyErr::type_error("can only concatenate list (not \"str\") to list")),
+        Py::Tuple(_) => Err(PyErr::type_error("can only concatenate tuple (not \"str\") to tuple")),
+        other => Err(PyErr::type_error(format!("unsupported operand type(s) for +: '{}' and 'str'", other.type_name()))),
+    }
+}
+
+/// `x or y`.
+fn or(x: Py, y: Py) -> Py {
+    if x.truthy() {
+        x
+    } else {
+        y
+    }
+}
+
+/// What the job did, without its content: steps, failed checks and what followed, skills read.
+pub fn digest(history: &Py, brief: &Py, runtime: &Py) -> PyResult<String> {
+    let mut lines = vec![format!("runtime: {}", py_str(runtime)?)];
+    if brief.truthy() && get(brief, "goal")?.truthy() {
+        let goal = py_str(brief.getitem("goal")?)?;
+        lines.push(format!("goal: {}", text::head(&goal, 300)));
+    }
+    let read = names_text(&skills_read(history)?)?;
+    let joined = read.join(", ");
+    lines.push(format!("skills read: {}", if joined.is_empty() { "none" } else { &joined }));
+    let mut turns: Vec<(Py, Vec<String>)> = Vec::new();
+    let slot = |turns: &mut Vec<(Py, Vec<String>)>, step: &Py| -> PyResult<usize> {
+        if !step.hashable() {
+            return Err(PyErr::type_error(format!("unhashable type: '{}'", step.type_name())));
+        }
+        Ok(match turns.iter().position(|(k, _)| k.py_eq(step)) {
+            Some(at) => at,
+            None => {
+                turns.push((step.clone(), Vec::new()));
+                turns.len() - 1
+            }
+        })
+    };
+    for row in history.iterate()? {
+        let step = get(&row, "step")?;
+        let phase = get(&row, "phase")?;
+        let present = !matches!(step, Py::None);
+        if is_str(&phase, "tool") && present {
+            let tool = row.get("tool", Py::s("?"))?;
+            let tail = if get(&row, "ok")?.truthy() {
+                String::new()
+            } else {
+                let reason = or(or(get(&row, "reason")?, get(&row, "stage")?), Py::s(""));
+                format!(" FAILED({})", py_str(&reason)?)
+            };
+            let mark = concat(&tool, &tail)?;
+            let at = slot(&mut turns, &step)?;
+            turns[at].1.push(mark);
+        } else if is_str(&phase, "check") && !get(&row, "ok")?.truthy() && present {
+            let stderr = py_str(&or(get(&row, "stderr")?, Py::s("")))?;
+            let stdout = py_str(&or(get(&row, "stdout")?, Py::s("")))?;
+            let joined = format!("{stderr}\n{stdout}");
+            let output = text::strip(&joined);
+            let first = crate::developer_python_diagnostics::splitlines(output)
+                .into_iter()
+                .find(|line| check_re().is_search(line))
+                .unwrap_or_else(|| text::head(output, 160));
+            let at = slot(&mut turns, &step)?;
+            let profile = py_str(&get(&row, "profile")?)?;
+            turns[at].1.push(format!("check {profile} failed: {}", text::head(first, 200)));
+        } else if (is_str(&phase, "acceptance") || is_str(&phase, "real_input") || is_str(&phase, "review")) && present {
+            let at = slot(&mut turns, &step)?;
+            let verdict = if get(&row, "ok")?.truthy() || get(&row, "finish")?.truthy() { "ok" } else { "refused" };
+            let name = py_str(row.getitem("phase")?)?;
+            turns[at].1.push(format!("{name} {verdict}"));
+        }
+    }
+    let keys = py_sorted(turns.iter().map(|(k, _)| k.clone()).collect())?;
+    for key in keys {
+        let marks = &turns.iter().find(|(k, _)| k.py_eq(&key)).expect("key").1;
+        lines.push(format!("turn {}: {}", py_str(&key)?, marks.join("; ")));
+    }
+    let joined = lines.join("\n");
+    if text::len(&joined) <= DIGEST_CHARS {
+        return Ok(joined);
+    }
+    Ok(format!("{}\n[...]\n{}", text::head(&joined, DIGEST_CHARS / 2), text::tail(&joined, DIGEST_CHARS / 2)))
+}
+
+/// `for a, b in item`: the two values, or Python's unpacking error.
+fn pair(item: &Py) -> PyResult<(Py, Py)> {
+    let values = match item {
+        Py::None | Py::Bool(_) | Py::Int(_) | Py::Float(_) => {
+            return Err(PyErr::type_error(format!("cannot unpack non-iterable {} object", item.type_name())))
+        }
+        other => other.iterate()?,
+    };
+    match values.len() {
+        2 => Ok((values[0].clone(), values[1].clone())),
+        n if n < 2 => Err(PyErr::value(format!("not enough values to unpack (expected 2, got {n})"))),
+        _ => Err(PyErr::value("too many values to unpack (expected 2)")),
+    }
+}
+
+/// `{name: text}.items()`.
+fn items(v: &Py) -> PyResult<Vec<(Py, Py)>> {
+    match v {
+        Py::Dict(pairs) => Ok(pairs.clone()),
+        other => Err(PyErr::new("AttributeError", format!("'{}' object has no attribute 'items'", other.type_name()))),
+    }
+}
+
+pub fn writer_messages(job_digest: &Py, read_learned: &Py, index: &Py) -> PyResult<Value> {
+    let mut learned = String::new();
+    for (name, text_value) in items(read_learned)? {
+        learned.push_str(&format!("<skill name=\"{}\">\n{}\n</skill>\n", py_str(&name)?, py_str(&text_value)?));
+    }
+    let mut listing = Vec::new();
+    for item in index.iterate()? {
+        let (name, description) = pair(&item)?;
+        listing.push(format!("- {}: {}", py_str(&name)?, py_str(&description)?));
+    }
+    let user = format!(
+        "<skills>\n{}\n</skills>\n<read_learned>\n{learned}</read_learned>\n<job_digest>\n{}\n</job_digest>",
+        listing.join("\n"),
+        py_str(job_digest)?
+    );
+    Ok(json!([{"role": "system", "content": WRITER_INSTRUCTION}, {"role": "user", "content": user}]))
+}
+
+// Host validation ------------------------------------------------------------
+
+pub fn words(text_value: &str) -> Vec<String> {
+    word_re().findall(&text::lower(text_value)).into_iter().map(|f| f.one().to_string()).collect()
+}
+
+pub fn shingles(text_value: &str) -> HashSet<Vec<String>> {
+    words(text_value).windows(SHINGLE).map(|w| w.to_vec()).collect()
+}
+
+pub fn hashed<'a>(shingles: impl IntoIterator<Item = &'a Vec<String>>) -> HashSet<String> {
+    shingles.into_iter().map(|s| text::head(&text::sha256_hex(s.join(" ").as_bytes()), 16).to_string()).collect()
+}
+
+/// Every bench task request (never bench/gate/, which only the human test gate opens).
+pub fn bench_texts(root: &Path) -> PyResult<Vec<String>> {
+    // sorted((root / 'bench' / 'tasks').glob('*/request.txt')): every entry (dot names too) that is a
+    // directory (symlinks followed) holding a `request.txt` entry of any kind.
+    let tasks = root.join("bench").join("tasks");
+    let mut requests: Vec<(String, PathBuf)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&tasks) {
+        for entry in entries.flatten() {
+            let folder = entry.path();
+            if !folder.is_dir() {
+                continue;
+            }
+            let request = folder.join("request.txt");
+            if std::fs::symlink_metadata(&request).is_ok() {
+                requests.push((entry.file_name().to_string_lossy().into_owned(), request));
+            }
+        }
+    }
+    requests.sort();
+    requests.iter().map(|(_, path)| read_text(path)).collect()
+}
+
+/// The repository root `bench_texts()` reads by default (`Path(__file__).resolve().parents[1]`).
+pub fn default_root(ctx: &Ctx) -> PathBuf {
+    ctx.module_dir.parent().map(Path::to_path_buf).unwrap_or_else(|| ctx.module_dir.clone())
+}
+
+/// Hashes of every 6-word run of the bench requests: from bench/tasks in the repository, from the
+/// bundled file in the app (which carries no bench text). Empty only when neither exists.
+/// `texts` is what `bench_texts(root)` returned. The bundled file's members are Python values
+/// (`set(json.loads(...))`); only its str members can meet a hash.
+pub fn bench_shingles(ctx: &Ctx, texts: &[String]) -> PyResult<HashSet<String>> {
+    if !texts.is_empty() {
+        let mut out = HashSet::new();
+        for t in texts {
+            out.extend(hashed(&shingles(t)));
+        }
+        return Ok(out);
+    }
+    let path = ctx.module_dir.join(BENCH_SHINGLES);
+    let loaded = match read_text(&path) {
+        Ok(t) => {
+            let units: Vec<u32> = t.chars().map(|c| c as u32).collect();
+            match pyobj::loads_units(&units, &pyobj::Loads::default()) {
+                Ok(v) => v,
+                Err(e) if is_value_error(e.kind) => return Ok(HashSet::new()),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(e) if is_os_error(e.kind) || is_value_error(e.kind) => return Ok(HashSet::new()),
+        Err(e) => return Err(e),
+    };
+    let members = set_of(&Py::from_value(&loaded)?)?;
+    Ok(members.into_iter().filter_map(|m| if let Py::Str(s) = m { Some(s) } else { None }).collect())
+}
+
+/// A draft the host accepted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skill {
+    pub action: String,
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub why: String,
+}
+
+impl Skill {
+    pub fn to_value(&self) -> Value {
+        json!({"action": self.action, "name": self.name, "description": self.description, "body": self.body, "why": self.why})
+    }
+}
+
+/// Where `validate` gets the bench hashes when no `bench` list is given: `bench_shingles()`.
+pub type BenchSource<'a> = &'a mut dyn FnMut() -> PyResult<HashSet<String>>;
+
+/// (skill or None, reason). Blocking checks: a draft the host can prove wrong never lands.
+pub fn validate(
+    ctx: &Ctx,
+    draft: &Py,
+    request: &Py,
+    read: &Py,
+    hand_written: &Py,
+    bench: Option<&Py>,
+    default_bench: BenchSource,
+) -> PyResult<(Option<Skill>, &'static str)> {
+    let action = match draft {
+        Py::Dict(_) => get(draft, "action")?,
+        _ => return Ok((None, "invalid_draft")),
+    };
+    let action = match &action {
+        Py::Str(a) if a == "none" || a == "create" || a == "patch" => a.clone(),
+        _ => return Ok((None, "invalid_draft")),
+    };
+    if action == "none" {
+        return Ok((None, "nothing_to_learn"));
+    }
+    let name = text::strip(&py_str(&draft.get("name", Py::s(""))?)?).to_string();
+    let description = text::squash_ws(&py_str(&draft.get("description", Py::s(""))?)?);
+    let body = text::strip(&py_str(&draft.get("body", Py::s(""))?)?).to_string();
+    if !name_re().is_fullmatch(&name) || text::len(&name) > NAME_CHARS {
+        return Ok((None, "invalid_name"));
+    }
+    let size = text::len(&description);
+    let body_size = text::len(&body);
+    if !(10..=DESCRIPTION_CHARS).contains(&size) || !(200..=BODY_CHARS).contains(&body_size) {
+        return Ok((None, "invalid_size"));
+    }
+    let key = Py::s(&name);
+    if action == "create" && (contains(hand_written, &key)? || promoted(ctx)?.iter().any(|(n, _)| *n == name)) {
+        return Ok((None, "name_taken"));
+    }
+    if action == "patch" && (!contains(read, &key)? || contains(hand_written, &key)?) {
+        // read-before-write (Hermes): only a learned skill the job read
+        return Ok((None, "patch_of_unread_skill"));
+    }
+    let combined = format!("{description}\n{body}");
+    if path_re().is_search(&combined) {
+        return Ok((None, "host_path_or_address"));
+    }
+    if override_re().is_search(&combined) {
+        return Ok((None, "instruction_override"));
+    }
+    let drafted = shingles(&combined);
+    // request: its text, or the hashes of its 6-word runs that a queued job keeps instead of the text.
+    let asked: HashSet<String> = match request {
+        Py::List(_) | Py::Tuple(_) => set_of(request)?.into_iter().filter_map(|m| if let Py::Str(s) = m { Some(s) } else { None }).collect(),
+        other => hashed(&shingles(&py_str(other)?)),
+    };
+    if hashed(&drafted).iter().any(|h| asked.contains(h)) {
+        return Ok((None, "request_content"));
+    }
+    let known = match bench {
+        None => default_bench()?,
+        Some(tasks) => {
+            let mut out = HashSet::new();
+            for task in tasks.iterate()? {
+                out.extend(hashed(&shingles(&py_str(&task)?)));
+            }
+            out
+        }
+    };
+    if hashed(&drafted).iter().any(|h| known.contains(h)) {
+        // AGENTS.md section 4: no bench task content in what Arc reads
+        return Ok((None, "bench_content"));
+    }
+    let why = py_str(&draft.get("why", Py::s(""))?)?;
+    Ok((Some(Skill { action, name, description, body, why: text::head(&why, 300).to_string() }), "ok"))
+}
+
+/// `validate`'s default bench source for `ctx` (the repository's bench, else the bundled hashes).
+pub fn bench_from(ctx: &Ctx) -> impl FnMut() -> PyResult<HashSet<String>> + '_ {
+    move || bench_shingles(ctx, &bench_texts(&default_root(ctx))?)
+}
+
+// After a job --------------------------------------------------------------
+// The person always comes first (main session, 2026-10-26, on the Rust session's finding): after a job the
+// host only records usage and queues the verified job; the writer runs later, under the same lease as a
+// developer job, only while the person has nothing active, only on a model that is already resident, and is
+// cancelled the moment the person starts anything (developer_runtime.yield_learning). A cancelled or
+// postponed job stays queued and is retried; after MAX_ATTEMPTS it moves to abandoned/, never deleted.
+pub const MAX_ATTEMPTS: i64 = 3;
+pub const IDLE_WAIT_S: f64 = 1800.0;
+pub const IDLE_POLL_S: f64 = 10.0;
+
+/// An exception a caller-supplied callable raised: `type(error).__name__`, `str(error)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Raised {
+    pub kind: String,
+    pub message: String,
+}
+
+impl Raised {
+    pub fn cancelled() -> Raised {
+        Raised { kind: "CancelledError".into(), message: String::new() }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.kind == "CancelledError"
+    }
+
+    fn from_py(e: &PyErr) -> Raised {
+        Raised { kind: e.kind.to_string(), message: exc_str(e) }
+    }
+}
+
+/// Why `drain` stopped with an exception: a Python one raised in the module itself, or one a
+/// callable raised (a cancelled sleep or lease is `CancelledError`, as in Python).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Failure {
+    Py(PyErr),
+    Raised(Raised),
+}
+
+impl From<PyErr> for Failure {
+    fn from(e: PyErr) -> Failure {
+        Failure::Py(e)
+    }
+}
+
+impl Failure {
+    fn kind(&self) -> String {
+        match self {
+            Failure::Py(e) => e.kind.to_string(),
+            Failure::Raised(r) => r.kind.clone(),
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Failure::Py(e) => exc_str(e),
+            Failure::Raised(r) => r.message.clone(),
+        }
+    }
+}
+
+/// `type(error).__name__ + ': ' + str(error)[:200]`.
+fn error_reason(f: &Failure) -> String {
+    format!("{}: {}", f.kind(), text::head(&f.text(), 200))
+}
+
+/// `_log(record)`: one line in learned-skills/log.jsonl; an OSError is ignored.
+fn log(ctx: &Ctx, record: &Map<String, Value>) {
+    let line = pycompat::json::Dumps::new().ascii(false).dumps(&Value::Object(record.clone())) + "\n";
+    if let Ok(dir) = folder(ctx, ".") {
+        let path = dir.join("log.jsonl");
+        if guard(&path).is_ok() {
+            if let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open(&path) {
+                let _ = file.write_all(line.as_bytes());
+            }
+        }
+    }
+}
+
+/// `re.sub(r'[^A-Za-z0-9._-]', '_', str(job_id))[:80] or 'job'`: the queued file's name.
+fn queue_name(job_id: &str) -> String {
+    let name: String = job_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .take(80)
+        .collect();
+    if name.is_empty() {
+        "job".into()
+    } else {
+        name
+    }
+}
+
+/// Right after a native job: record its skill reads and verdict; queue it when the host verified it.
+/// No model call here. Returns what happened (also in learned-skills/log.jsonl); never raises
+/// (bridge limits aside).
+#[allow(clippy::too_many_arguments)]
+pub fn after_job(
+    ctx: &Ctx,
+    job_id: &Value,
+    result: &Py,
+    history: &Py,
+    request: &Py,
+    runtime: &Py,
+    model: &Value,
+    brief: &Py,
+) -> PyResult<Value> {
+    let job = pyobj::units_value(pyobj::str_units(job_id));
+    let mut record = Map::new();
+    record.insert("date".into(), Value::String(ctx.today.clone()));
+    record.insert("job".into(), job.clone());
+    record.insert("model".into(), model.clone());
+    record.insert("outcome".into(), json!("skipped"));
+    let outcome: PyResult<()> = (|| {
+        if !enabled(ctx)? {
+            record.insert("reason".into(), json!("disabled"));
+        } else if !verified(result, history)? {
+            record.insert("reason".into(), json!("not_verified"));
+            record_usage(ctx, job_id, history, false)?;
+        } else {
+            record_usage(ctx, job_id, history, true)?;
+            let job_text = py_str(&Py::from_value(&job)?)?;
+            let path = folder(ctx, "pending")?.join(format!("{}.json", queue_name(&job_text)));
+            let mut hashes: Vec<String> = hashed(&shingles(&py_str(request)?)).into_iter().collect();
+            hashes.sort();
+            let item = Py::Dict(vec![
+                (Py::s("job"), Py::Str(job_text)),
+                (Py::s("created"), Py::Str(ctx.today.clone())),
+                (Py::s("model"), Py::from_value(model)?),
+                (Py::s("runtime"), runtime.clone()),
+                (Py::s("attempts"), Py::int(0)),
+                (Py::s("digest"), Py::Str(digest(history, brief, runtime)?)),
+                (Py::s("skills_read"), Py::List(skills_read(history)?)),
+                // the request itself is not kept: only what validation needs to refuse its content
+                (Py::s("request_hashes"), Py::List(hashes.into_iter().map(Py::Str).collect())),
+            ]);
+            write(&path, &crate::skill_usage::pyval::dumps(&item, Some(1))?)?;
+            record.insert("outcome".into(), json!("queued"));
+        }
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => {}
+        Err(e) if e.kind == "unsupported" => return Err(e),
+        Err(e) => {
+            record.insert("outcome".into(), json!("error"));
+            record.insert("reason".into(), Value::String(error_reason(&Failure::Py(e))));
+        }
+    }
+    log(ctx, &record);
+    Ok(Value::Object(record))
+}
+
+/// What `drain` awaits: the caller's callables, the lease and the writer.
+pub trait Host {
+    /// `is_idle()` (truthiness of its value).
+    fn is_idle(&mut self) -> Result<bool, Raised>;
+    /// `await asyncio.sleep(seconds)`; a cancel arrives here as `CancelledError`.
+    fn sleep(&mut self, seconds: f64) -> Result<(), Raised>;
+    /// `(is_resident or resident)(model)`.
+    fn is_resident(&mut self, model: &Value) -> Result<bool, Raised>;
+    /// Whether a lease was given (`lease is not None`).
+    fn has_lease(&self) -> bool;
+    /// `async with lease:` entry and exit.
+    fn acquire(&mut self) -> Result<(), Raised>;
+    fn release(&mut self);
+    /// `await generate(messages)` (the default one: chat_turn on `model`, then the draft from its
+    /// reply, [`reply_draft`]).
+    fn generate(&mut self, model: &Value, messages: Value) -> Result<Value, Raised>;
+}
+
+/// `path.stat().st_mtime`.
+fn mtime(path: &Path) -> PyResult<f64> {
+    let meta = std::fs::metadata(path).map_err(|e| os_error(&e, path))?;
+    let at = meta.modified().map_err(|e| os_error(&e, path))?;
+    Ok(match at.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as f64 + d.subsec_nanos() as f64 * 1e-9,
+        Err(e) => -(e.duration().as_secs() as f64 + e.duration().subsec_nanos() as f64 * 1e-9),
+    })
+}
+
+/// `x + 1` for the attempts count.
+fn plus_one(v: &Py) -> PyResult<Py> {
+    match v {
+        Py::Bool(b) => Ok(Py::int(*b as i64 + 1)),
+        Py::Int(i) => Ok(Py::Int(i + 1)),
+        Py::Float(x) => Ok(Py::Float(x + 1.0)),
+        Py::Str(_) | Py::Lone(_) => Err(PyErr::type_error("can only concatenate str (not \"int\") to str")),
+        Py::List(_) => Err(PyErr::type_error("can only concatenate list (not \"int\") to list")),
+        Py::Tuple(_) => Err(PyErr::type_error("can only concatenate tuple (not \"int\") to tuple")),
+        other => Err(PyErr::type_error(format!("unsupported operand type(s) for +: '{}' and 'int'", other.type_name()))),
+    }
+}
+
+/// `_abandon_if_spent(path, item)`.
+fn abandon_if_spent(ctx: &Ctx, path: &Path, item: &Py) -> PyResult<()> {
+    let attempts = item.get("attempts", Py::int(0))?;
+    let spent = matches!(attempts.compare(&Py::int(MAX_ATTEMPTS), ">=")?, Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal));
+    if spent && is_file(path) {
+        let target = folder(ctx, "abandoned")?;
+        let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        rename(path, &target.join(file))?;
+    }
+    Ok(())
+}
+
+/// `_write_one(item, generate, hand_written)`.
+fn write_one(ctx: &Ctx, host: &mut dyn Host, model: &Value, item: &Py, hand_written: Option<&Py>) -> Result<(Option<Skill>, &'static str), Failure> {
+    let index = crate::developer_skills::index_with(&ctx.skills_dir, ctx)?;
+    let index = Py::List(index.into_iter().map(|(n, d)| Py::Tuple(vec![Py::Str(n), Py::Str(d)])).collect());
+    let hand = match hand_written {
+        Some(given) => Py::List(set_of(given)?),
+        None => Py::List(crate::developer_skills::hand_written(&ctx.skills_dir).into_iter().map(Py::Str).collect()),
+    };
+    let mut read: Vec<(Py, Py)> = Vec::new();
+    for (name, path) in promoted(ctx)? {
+        if contains(item.getitem("skills_read")?, &Py::Str(name.clone()))? {
+            read.push((Py::Str(name), Py::Str(read_text(&path)?)));
+        }
+    }
+    let read = Py::Dict(read);
+    let messages = writer_messages(item.getitem("digest")?, &read, &index)?;
+    let draft = Py::from_value(&host.generate(model, messages).map_err(Failure::Raised)?)?;
+    let request = Py::List(set_of(item.getitem("request_hashes")?)?);
+    let mut bench = bench_from(ctx);
+    Ok(validate(ctx, &draft, &request, &read, &hand, None, &mut bench)?)
+}
+
+/// Draft skills for queued verified jobs, oldest first, one writer call at a time. Returns the records.
+pub fn drain(ctx: &Ctx, host: &mut dyn Host, wait_s: f64, poll_s: f64, hand_written: Option<&Py>) -> Result<Vec<Value>, Failure> {
+    let mut records = Vec::new();
+    let pending = base(ctx)?.join("pending");
+    let mut paths: Vec<(f64, PathBuf)> = Vec::new();
+    if pending.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&pending) {
+            for entry in entries.flatten() {
+                let file = entry.file_name().to_string_lossy().into_owned();
+                if file.ends_with(".json") {
+                    let path = pending.join(&file);
+                    paths.push((mtime(&path)?, path));
+                }
+            }
+        }
+    }
+    paths.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    for (_, path) in paths {
+        let loaded = read_text(&path).and_then(|t| {
+            let units: Vec<u32> = t.chars().map(|c| c as u32).collect();
+            pyobj::loads_units(&units, &pyobj::Loads::default())
+        });
+        let mut item = match loaded {
+            Ok(v) => Py::from_value(&v)?,
+            Err(e) if is_os_error(e.kind) || is_value_error(e.kind) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let model = item.get("model", Py::None)?.to_value();
+        let mut record = Map::new();
+        record.insert("date".into(), Value::String(ctx.today.clone()));
+        record.insert("job".into(), item.get("job", Py::None)?.to_value());
+        record.insert("model".into(), model.clone());
+        let mut waited = 0.0f64;
+        while !host.is_idle().map_err(Failure::Raised)? {
+            if waited >= wait_s {
+                record.insert("outcome".into(), json!("postponed"));
+                record.insert("reason".into(), json!("person_active"));
+                log(ctx, &record);
+                records.push(Value::Object(record));
+                return Ok(records);
+            }
+            host.sleep(poll_s).map_err(Failure::Raised)?;
+            waited += poll_s;
+        }
+        if !host.is_resident(&model).map_err(Failure::Raised)? {
+            record.insert("outcome".into(), json!("postponed"));
+            record.insert("reason".into(), json!("model_not_resident"));
+            log(ctx, &record);
+            records.push(Value::Object(record));
+            return Ok(records);
+        }
+        let attempts = plus_one(&item.get("attempts", Py::int(0))?)?;
+        item.setitem("attempts", attempts)?;
+        write(&path, &crate::skill_usage::pyval::dumps(&item, Some(1))?)?;
+        let outcome = if host.has_lease() {
+            match host.acquire() {
+                Ok(()) => {
+                    let done = write_one(ctx, host, &model, &item, hand_written);
+                    host.release();
+                    done
+                }
+                Err(r) => Err(Failure::Raised(r)),
+            }
+        } else {
+            write_one(ctx, host, &model, &item, hand_written)
+        };
+        let (skill, reason) = match outcome {
+            Ok(pair) => pair,
+            Err(Failure::Py(e)) if e.kind == "unsupported" => return Err(Failure::Py(e)),
+            Err(Failure::Raised(r)) if r.is_cancelled() => {
+                record.insert("outcome".into(), json!("yielded"));
+                record.insert("reason".into(), json!("person_started"));
+                record.insert("attempts".into(), item.getitem("attempts")?.to_value());
+                abandon_if_spent(ctx, &path, &item)?;
+                log(ctx, &record);
+                records.push(Value::Object(record));
+                return Ok(records); // the person's request runs now; this job is retried after it
+            }
+            Err(failure) => {
+                record.insert("outcome".into(), json!("error"));
+                record.insert("reason".into(), Value::String(error_reason(&failure)));
+                abandon_if_spent(ctx, &path, &item)?;
+                log(ctx, &record);
+                records.push(Value::Object(record));
+                continue;
+            }
+        };
+        record.insert("outcome".into(), json!(if skill.is_some() { "candidate" } else { "refused" }));
+        record.insert("reason".into(), json!(reason));
+        if let Some(skill) = skill {
+            record.insert("name".into(), json!(skill.name));
+            record.insert("action".into(), json!(skill.action));
+            let candidates = folder(ctx, "candidates")?;
+            write(&candidates.join(format!("{}.md", skill.name)), &skill_text(&skill.description, &skill.body))?;
+            let meta = Py::Dict(vec![
+                (Py::s("created"), Py::Str(ctx.today.clone())),
+                (Py::s("action"), Py::Str(skill.action.clone())),
+                (Py::s("why"), Py::Str(skill.why.clone())),
+                (Py::s("model"), Py::from_value(&model)?),
+                (Py::s("job"), item.get("job", Py::None)?),
+                (Py::s("skills_read"), item.getitem("skills_read")?.clone()),
+                (Py::s("status"), Py::s("candidate")),
+            ]);
+            let candidates = folder(ctx, "candidates")?;
+            write(&candidates.join(format!("{}.json", skill.name)), &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
+        }
+        let target = folder(ctx, "done")?;
+        let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        rename(&path, &target.join(file))?; // kept, with its outcome in the log
+        log(ctx, &record);
+        records.push(Value::Object(record));
+    }
+    Ok(records)
+}
+
+/// The draft from the writer's reply: `json.loads(reply.get('content') or '')`.
+pub fn reply_draft(reply: &Value) -> Result<Value, Raised> {
+    let draft = (|| {
+        let reply = Py::from_value(reply)?;
+        let content = or(get(&reply, "content")?, Py::s(""));
+        pyobj::loads(&content.to_value(), &pyobj::Loads::default())
+    })();
+    draft.map_err(|e| Raised::from_py(&e))
+}
+
+/// `resident(model)`'s answer from an `/api/ps` body: any loaded row named `model`.
+pub fn resident_in(payload: &[u8], model: &Value) -> Result<bool, Raised> {
+    let loaded = match pyobj::loads_bytes(payload, &pyobj::Loads::default()) {
+        Ok(v) => v,
+        Err(e) if is_value_error(e.kind) => return Ok(false),
+        Err(e) => return Err(Raised::from_py(&e)),
+    };
+    let check = || -> PyResult<bool> {
+        let loaded = Py::from_value(&loaded)?;
+        let rows = or(get(&loaded, "models")?, Py::List(vec![]));
+        let model = Py::from_value(model)?;
+        for row in rows.iterate()? {
+            if matches!(row, Py::Dict(_)) && (get(&row, "name")?.py_eq(&model) || get(&row, "model")?.py_eq(&model)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    check().map_err(|e| Raised::from_py(&e))
+}
+
+fn usage_path(ctx: &Ctx) -> PyResult<PathBuf> {
+    match ctx.learned_dir.as_deref() {
+        Some(d) if !d.is_empty() => Ok(base(ctx)?.join("usage.json")),
+        _ => Ok(ctx.usage_default.clone()),
+    }
+}
+
+pub fn usage_file(ctx: &Ctx) -> PyResult<PathBuf> {
+    usage_path(ctx)
+}
+
+/// The skills a native job read and the host's verdict on it (skill_usage, P2).
+pub fn record_usage(ctx: &Ctx, job_id: &Value, history: &Py, ok: bool) -> PyResult<()> {
+    for name in skills_read(history)? {
+        skill_usage::record_read(job_id, &name.to_value(), &usage_file(ctx)?, &Value::Null, skill_usage::MAX_JOBS)?;
+    }
+    skill_usage::record_outcome(job_id, &json!(ok), &usage_file(ctx)?, &Value::Null, skill_usage::MAX_JOBS)
+}
+
+fn promoted_names(ctx: &Ctx) -> PyResult<Value> {
+    Ok(Value::Array(sorted_strings(promoted(ctx)?.into_iter().map(|(n, _)| n).collect()).into_iter().map(Value::String).collect()))
+}
+
+pub fn usage_report(ctx: &Ctx) -> PyResult<Value> {
+    let table = skill_usage::report(&usage_file(ctx)?, &promoted_names(ctx)?)?;
+    Ok(Py::Dict(table.into_iter().map(|(k, row)| (k, row.to_py())).collect()).to_value())
+}
+
+// Promotion and curation -------------------------------------------------------
+
+fn load_meta(path: &Path) -> PyResult<Py> {
+    if !is_file(path) {
+        return Ok(Py::Dict(vec![]));
+    }
+    let t = read_text(path)?;
+    let units: Vec<u32> = t.chars().map(|c| c as u32).collect();
+    Py::from_value(&pyobj::loads_units(&units, &pyobj::Loads::default())?)
+}
+
+/// `a < b` for the bench counts.
+fn less(a: &Py, b: &Py) -> PyResult<bool> {
+    match a.compare(b, "<") {
+        Ok(o) => Ok(o == Some(std::cmp::Ordering::Less)),
+        Err(e) => Err(e),
+    }
+}
+
+/// Move a candidate into the skills Arc reads, only when the bench subset with it (the candidate
+/// named in EARENDEL_CANDIDATE_SKILLS) did not score lower than without it on the same tasks/models.
+pub fn promote(ctx: &Ctx, name: &Py, passes_with: &Py, passes_without: &Py, runs: &Py) -> PyResult<bool> {
+    let shown_name = py_str(name)?;
+    let source = base(ctx)?.join("candidates").join(format!("{shown_name}.md"));
+    let name = match name {
+        Py::Str(s) => s.clone(),
+        other => return Err(PyErr::type_error(format!("expected string or bytes-like object, got '{}'", other.type_name()))),
+    };
+    if !name_re().is_fullmatch(&name) || !is_file(&source) {
+        return Err(PyErr::value("unknown_candidate"));
+    }
+    let meta_path = source.with_extension("json");
+    let mut meta = load_meta(&meta_path)?;
+    let bench = Py::Dict(vec![
+        (Py::s("date"), Py::Str(ctx.today.clone())),
+        (Py::s("passes_with"), passes_with.clone()),
+        (Py::s("passes_without"), passes_without.clone()),
+        (Py::s("runs"), runs.clone()),
+    ]);
+    meta.setitem("bench", bench)?;
+    if less(passes_with, passes_without)? {
+        meta.setitem("status", Py::s("rejected_by_bench"))?;
+        write(&meta_path, &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
+        return Ok(false);
+    }
+    let promoted_dir = folder(ctx, "promoted")?;
+    rename(&source, &promoted_dir.join(format!("{name}.md")))?;
+    meta.setitem("status", Py::s("promoted"))?;
+    let promoted_dir = folder(ctx, "promoted")?;
+    write(&promoted_dir.join(format!("{name}.json")), &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
+    // moved with the skill, not lost
+    match std::fs::remove_file(&meta_path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(os_error(&e, &meta_path)),
+    }
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// `date.fromisoformat(value)` as a day number (`YYYY-MM-DD` and `YYYYMMDD`).
+fn fromisoformat(value: &Py) -> PyResult<i64> {
+    let s = match value {
+        Py::Str(s) => s.as_str(),
+        Py::Lone(_) => return Err(PyErr::unsupported("text holding lone surrogates is not reproduced here")),
+        _ => return Err(PyErr::type_error("fromisoformat: argument must be str")),
+    };
+    let invalid = || PyErr::value(format!("Invalid isoformat string: {}", pyobj::repr(&Value::String(s.to_string()))));
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    let (y, m, d) = match s.len() {
+        10 if &s[4..5] == "-" && &s[7..8] == "-" && s.is_char_boundary(4) => (&s[..4], &s[5..7], &s[8..]),
+        8 if s.is_ascii() => (&s[..4], &s[4..6], &s[6..]),
+        _ => return Err(invalid()),
+    };
+    if !(digits(y) && digits(m) && digits(d)) {
+        return Err(invalid());
+    }
+    let (y, m, d): (i64, i64, i64) = (y.parse().unwrap_or(0), m.parse().unwrap_or(0), d.parse().unwrap_or(0));
+    if y < 1 {
+        return Err(PyErr::value(format!("year {y} is out of range")));
+    }
+    if !(1..=12).contains(&m) {
+        return Err(PyErr::value("month must be in 1..12"));
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][(m - 1) as usize];
+    if d < 1 || d > days {
+        return Err(PyErr::value("day is out of range for month"));
+    }
+    Ok(days_from_civil(y, m, d))
+}
+
+/// Move to archived/ the promoted learned skills that skill_usage suggests archiving: read by finished
+/// jobs none of which the host verified, or idle. A skill promoted less than ARCHIVE_UNUSED_DAYS ago is not
+/// archived for being unread. Moved with its metadata, never deleted.
+pub fn curate(ctx: &Ctx, now: &Value) -> PyResult<Vec<String>> {
+    let mut moved = Vec::new();
+    let today = fromisoformat(&Py::Str(ctx.today.clone()))?;
+    let suggestions = skill_usage::archive_suggestions(&usage_file(ctx)?, &promoted_names(ctx)?, &json!(5), now, &json!(30))?;
+    for (name, reason) in suggestions {
+        let name = py_str(&name)?;
+        let path = base(ctx)?.join("promoted").join(format!("{name}.md"));
+        if !is_file(&path) {
+            continue; // a hand-written skill or a bench candidate: not this module's to move
+        }
+        let meta_path = path.with_extension("json");
+        let mut meta = load_meta(&meta_path)?;
+        let bench = or(meta.get("bench", Py::None)?, Py::Dict(vec![]));
+        let since = or(or(bench.get("date", Py::None)?, meta.get("created", Py::None)?), Py::Str(ctx.today.clone()));
+        if reason == "never read" && today - fromisoformat(&since)? < ARCHIVE_UNUSED_DAYS {
+            continue;
+        }
+        let target = folder(ctx, "archived")?;
+        let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        rename(&path, &target.join(file))?;
+        meta.setitem("status", Py::s("archived"))?;
+        meta.setitem("archived", Py::Str(ctx.today.clone()))?;
+        meta.setitem("why", Py::Str(reason.clone()))?;
+        write(&target.join(format!("{name}.json")), &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
+        if is_file(&meta_path) {
+            // its content now lives next to the archived skill
+            std::fs::remove_file(&meta_path).map_err(|e| os_error(&e, &meta_path))?;
+        }
+        moved.push(name);
+    }
+    Ok(moved)
+}
+
+// Bridge -------------------------------------------------------------------
+
+fn opt_path(v: &Value) -> Option<PathBuf> {
+    v.as_str().map(PathBuf::from)
+}
+
+/// The `_ctx` a spec hook sends (tests/rust_port/specs/developer_skill_learning.py).
+pub fn ctx_from(v: &Value) -> Ctx {
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    Ctx {
+        learned_dir: v["learned_dir"].as_str().map(str::to_string),
+        candidates: s("candidates"),
+        switch: s("switch"),
+        home: PathBuf::from(s("home")),
+        usage_default: PathBuf::from(s("usage_default")),
+        settings: opt_path(&v["settings"]),
+        module_dir: PathBuf::from(s("module_dir")),
+        skills_dir: PathBuf::from(s("skills_dir")),
+        today: s("today"),
+    }
+}
+
+fn arg(p: &Value, name: &str) -> PyResult<Py> {
+    Py::from_value(&p[name])
+}
+
+/// A path as str (the spec's result converter makes it a `Path`).
+fn path_value(path: &Path) -> Value {
+    Value::String(path.to_string_lossy().into_owned())
+}
+
+fn handle(p: &Value, name: &str) -> Option<crate::rpc::PyObject> {
+    crate::rpc::PyObject::from_value(&p[name])
+}
+
+fn invoke(object: &crate::rpc::PyObject, args: Vec<Value>, kwargs: Map<String, Value>) -> Result<Value, Raised> {
+    object.invoke(args, kwargs).map_err(|e| Raised { kind: e.kind, message: e.message })
+}
+
+/// Hashes from the strings a Python `bench_texts` callable returned (a patched one, in a test).
+fn bench_via(ctx: &Ctx, object: &crate::rpc::PyObject, root: &Value) -> PyResult<HashSet<String>> {
+    let texts = object
+        .invoke(vec![root.clone()], Map::new())
+        .map_err(|e| PyErr::unsupported(format!("bench_texts callback raised {}: {}", e.kind, e.message)))?;
+    let texts = Py::from_value(&texts)?;
+    let mut out = Vec::new();
+    for t in texts.iterate()? {
+        out.push(py_str(&t)?);
+    }
+    bench_shingles(ctx, &out)
+}
+
+pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
+    pycompat::isolation::set_bridge_mode();
+    pyobj::with_big_stack(|| {
+        let ctx = ctx_from(&p["_ctx"]);
+        let result: PyResult<Value> = (|| match function {
+            "base" => Ok(path_value(&base(&ctx)?)),
+            "usage_file" => Ok(path_value(&usage_file(&ctx)?)),
+            "enabled" => Ok(json!(enabled(&ctx)?)),
+            "skill_text" => Ok(json!(skill_text(plain(&arg(p, "description")?)?, plain(&arg(p, "body")?)?))),
+            "promoted" => Ok(Value::Object(promoted(&ctx)?.into_iter().map(|(n, path)| (n, path_value(&path))).collect())),
+            "verified" => Ok(json!(verified(&arg(p, "result")?, &arg(p, "history")?)?)),
+            "skills_read" => Ok(Py::List(skills_read(&arg(p, "history")?)?).to_value()),
+            "digest" => Ok(json!(digest(&arg(p, "history")?, &arg(p, "brief")?, &arg(p, "runtime")?)?)),
+            "writer_messages" => writer_messages(&arg(p, "job_digest")?, &arg(p, "read_learned")?, &arg(p, "index")?),
+            "_words" => Ok(json!(words(&py_str(&arg(p, "text")?)?))),
+            "_shingles" => {
+                let size = p["size"].as_u64().unwrap_or(SHINGLE as u64) as usize;
+                let w = words(&py_str(&arg(p, "text")?)?);
+                // range(max(0, len(words) - size + 1)): size 0 gives one empty run
+                let runs: HashSet<Vec<String>> = if size == 0 { std::iter::once(vec![]).collect() } else { w.windows(size).map(|x| x.to_vec()).collect() };
+                Ok(json!(runs.into_iter().collect::<Vec<_>>()))
+            }
+            "_hashed" => {
+                let runs: Vec<Vec<String>> = serde_json::from_value(p["shingles"].clone()).map_err(|e| PyErr::unsupported(e.to_string()))?;
+                Ok(json!(hashed(&runs).into_iter().collect::<Vec<_>>()))
+            }
+            "bench_texts" => {
+                let root = match p["root"].as_str() {
+                    Some(r) if !r.is_empty() => PathBuf::from(r),
+                    _ => default_root(&ctx),
+                };
+                Ok(json!(bench_texts(&root)?))
+            }
+            "bench_shingles" => {
+                let known = match handle(p, "_bench_texts") {
+                    Some(object) => bench_via(&ctx, &object, &p["root"])?,
+                    None => {
+                        let root = p["root"].as_str().filter(|r| !r.is_empty()).map(PathBuf::from).unwrap_or_else(|| default_root(&ctx));
+                        bench_shingles(&ctx, &bench_texts(&root)?)?
+                    }
+                };
+                Ok(json!(known.into_iter().collect::<Vec<_>>()))
+            }
+            "validate" => {
+                let bench = match &p["bench"] {
+                    Value::Null => None,
+                    other => Some(Py::from_value(other)?),
+                };
+                let mut source: Box<dyn FnMut() -> PyResult<HashSet<String>>> = match handle(p, "_bench_texts") {
+                    Some(object) => {
+                        let c = &ctx;
+                        Box::new(move || bench_via(c, &object, &Value::Null))
+                    }
+                    None => Box::new(bench_from(&ctx)),
+                };
+                let (skill, reason) = validate(
+                    &ctx,
+                    &arg(p, "draft")?,
+                    &arg(p, "request")?,
+                    &arg(p, "read")?,
+                    &arg(p, "hand_written")?,
+                    bench.as_ref(),
+                    &mut *source,
+                )?;
+                let skill = skill.map(|s| Py::from_value(&s.to_value())).transpose()?.unwrap_or(Py::None);
+                Ok(Py::Tuple(vec![skill, Py::s(reason)]).to_value())
+            }
+            "after_job" => after_job(
+                &ctx,
+                &p["job_id"],
+                &arg(p, "result")?,
+                &arg(p, "history")?,
+                &arg(p, "request")?,
+                &arg(p, "runtime")?,
+                &p["model"],
+                &arg(p, "brief")?,
+            ),
+            "drain" => {
+                let hand = match &p["hand_written"] {
+                    Value::Null => None,
+                    other => Some(Py::from_value(other)?),
+                };
+                let number = |k: &str| p[k].as_f64().ok_or_else(|| PyErr::unsupported(format!("{k} must be a number")));
+                let mut host = BridgeHost { p };
+                match drain(&ctx, &mut host, number("wait_s")?, number("poll_s")?, hand.as_ref()) {
+                    Ok(records) => Ok(Value::Array(records)),
+                    Err(Failure::Py(e)) => Err(e),
+                    Err(Failure::Raised(r)) => Ok(json!({pyobj::RAISE: r.kind, "msg": r.message})),
+                }
+            }
+            "record_usage" => {
+                record_usage(&ctx, &p["job_id"], &arg(p, "history")?, Py::from_value(&p["ok"])?.truthy()).map(|_| Value::Null)
+            }
+            "usage_report" => usage_report(&ctx),
+            "promote" => Ok(json!(promote(&ctx, &arg(p, "name")?, &arg(p, "passes_with")?, &arg(p, "passes_without")?, &arg(p, "runs")?)?)),
+            "curate" => Ok(json!(curate(&ctx, &p["now"])?)),
+            _ => Err(PyErr::unsupported(format!("developer_skill_learning.{function} is not ported"))),
+        })();
+        pyobj::reply(result)
+    })
+}
+
+/// `drain`'s callables as the test passed them (handles), with the cancellation probe
+/// (`_cancelled`: the awaiting task's `bridge.cancel_event().is_set`).
+struct BridgeHost<'a> {
+    p: &'a Value,
+}
+
+impl BridgeHost<'_> {
+    fn object(&self, name: &str) -> Result<crate::rpc::PyObject, Raised> {
+        handle(self.p, name).ok_or_else(|| Raised { kind: "TypeError".into(), message: format!("'{name}' is not callable") })
+    }
+
+    fn truthy(value: Value) -> bool {
+        Py::from_value(&value).map(|v| v.truthy()).unwrap_or(true)
+    }
+
+    fn cancelled(&self) -> bool {
+        handle(self.p, "_cancelled").is_some_and(|probe| probe.invoke(vec![], Map::new()).map(Self::truthy).unwrap_or(false))
+    }
+}
+
+impl Host for BridgeHost<'_> {
+    fn is_idle(&mut self) -> Result<bool, Raised> {
+        Ok(Self::truthy(invoke(&self.object("is_idle")?, vec![], Map::new())?))
+    }
+
+    fn sleep(&mut self, seconds: f64) -> Result<(), Raised> {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds.max(0.0));
+        loop {
+            if self.cancelled() {
+                return Err(Raised::cancelled());
+            }
+            let now = std::time::Instant::now();
+            if now >= until {
+                return Ok(());
+            }
+            std::thread::sleep((until - now).min(std::time::Duration::from_millis(5)));
+        }
+    }
+
+    fn is_resident(&mut self, model: &Value) -> Result<bool, Raised> {
+        let object = handle(self.p, "is_resident").map(Ok).unwrap_or_else(|| self.object("_resident"))?;
+        Ok(Self::truthy(invoke(&object, vec![model.clone()], Map::new())?))
+    }
+
+    fn has_lease(&self) -> bool {
+        handle(self.p, "lease").is_some()
+    }
+
+    fn acquire(&mut self) -> Result<(), Raised> {
+        self.object("lease")?.call("acquire", vec![], Map::new()).map(|_| ()).map_err(|e| Raised { kind: e.kind, message: e.message })
+    }
+
+    fn release(&mut self) {
+        if let Ok(lease) = self.object("lease") {
+            let _ = lease.call("release", vec![], Map::new());
+        }
+    }
+
+    fn generate(&mut self, model: &Value, messages: Value) -> Result<Value, Raised> {
+        if let Some(generate) = handle(self.p, "generate") {
+            return invoke(&generate, vec![messages], Map::new());
+        }
+        let mut kwargs = Map::new();
+        kwargs.insert("format_schema".into(), writer_schema());
+        kwargs.insert("num_predict".into(), json!(WRITER_TOKENS));
+        let reply = invoke(&self.object("_chat_turn")?, vec![model.clone(), messages, json!([]), json!(WRITER_LIMIT_S)], kwargs)?;
+        reply_draft(&reply.as_array().and_then(|a| a.first().cloned()).unwrap_or(Value::Null))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ported_text_carries_its_licence() {
+        // test_skill_learning.Hooks: the Hermes Agent text keeps its MIT notice.
+        let notice = include_str!("../../../../scripts/licenses/hermes-agent-MIT.txt");
+        assert!(notice.contains("Copyright (c) 2025 Nous Research"));
+        assert!(include_str!("developer_skill_learning.rs").contains("hermes-agent-MIT.txt"));
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("skill-learning-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn ctx(dir: &Path) -> Ctx {
+        let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts");
+        Ctx {
+            learned_dir: Some(dir.join("learned").to_string_lossy().into_owned()),
+            home: dir.join("home"),
+            usage_default: dir.join("usage-default.json"),
+            settings: None,
+            module_dir: scripts.clone(),
+            skills_dir: scripts.join("developer-skills"),
+            today: "2026-10-26".into(),
+            ..Ctx::default()
+        }
+    }
+
+    fn py(v: Value) -> Py {
+        Py::from_value(&v).unwrap()
+    }
+
+    #[test]
+    fn steps_sort_like_cpython_and_mixed_types_raise_its_type_error() {
+        let keys = vec![py(json!(3)), py(json!(1.5)), py(json!(true)), py(json!(2))];
+        let sorted: Vec<String> = py_sorted(keys).unwrap().iter().map(|k| k.py_str()).collect();
+        assert_eq!(sorted, ["True", "1.5", "2", "3"]);
+        let e = py_sorted(vec![py(json!(1)), py(json!("a"))]).unwrap_err();
+        assert_eq!(e.msg, "'<' not supported between instances of 'str' and 'int'");
+    }
+
+    #[test]
+    fn digest_marks_failures_and_hides_the_request() {
+        let history = py(json!([
+            {"step": 3, "phase": "tool", "tool": "run_check", "ok": false, "reason": "compiler_errors"},
+            {"step": 4, "phase": "check", "profile": "rust_build", "ok": false, "stderr": "warning\nerror[E0308]: mismatched"},
+            {"step": 5, "phase": "acceptance", "ok": true},
+            {"step": 1, "phase": "skill_read", "name": "rust-cli"}
+        ]));
+        let text_value = digest(&history, &Py::None, &py(json!("rust"))).unwrap();
+        assert_eq!(
+            text_value,
+            "runtime: rust\nskills read: rust-cli\nturn 3: run_check FAILED(compiler_errors)\nturn 4: check rust_build failed: error[E0308]: mismatched\nturn 5: acceptance ok"
+        );
+    }
+
+    struct Fake {
+        cancel: bool,
+        idle: bool,
+        resident: bool,
+        draft: Value,
+    }
+
+    impl Host for Fake {
+        fn is_idle(&mut self) -> Result<bool, Raised> {
+            Ok(self.idle)
+        }
+        fn sleep(&mut self, _s: f64) -> Result<(), Raised> {
+            Ok(())
+        }
+        fn is_resident(&mut self, _m: &Value) -> Result<bool, Raised> {
+            Ok(self.resident)
+        }
+        fn has_lease(&self) -> bool {
+            false
+        }
+        fn acquire(&mut self) -> Result<(), Raised> {
+            Ok(())
+        }
+        fn release(&mut self) {}
+        fn generate(&mut self, _m: &Value, _messages: Value) -> Result<Value, Raised> {
+            if self.cancel {
+                Err(Raised::cancelled())
+            } else {
+                Ok(self.draft.clone())
+            }
+        }
+    }
+
+    #[test]
+    fn a_queued_job_yields_then_becomes_one_candidate() {
+        let dir = tmp("drain");
+        let c = ctx(&dir);
+        let body = "1. Read the exact output rules first and write them as tests before the parser.\n2. Build, then run the program on every example with run_command and compare character by character; a mismatch means the program is wrong.\n- Pitfall: decode the whole input as UTF-8 first.";
+        let draft = json!({"action": "create", "name": "strict-format-reports", "description": "Programs whose output format is fixed.", "body": body, "why": "w"});
+        let history = py(json!([{"step": 5, "phase": "acceptance", "ok": true}]));
+        let record = after_job(&c, &json!("j/1"), &py(json!({"ok": true})), &history, &py(json!("x")), &py(json!("rust")), &json!("heavy"), &Py::None).unwrap();
+        assert_eq!(record["outcome"], "queued");
+        assert!(dir.join("learned/pending/j_1.json").is_file());
+        let mut fake = Fake { cancel: false, idle: true, resident: false, draft: draft.clone() };
+        let records = drain(&c, &mut fake, IDLE_WAIT_S, IDLE_POLL_S, None).unwrap();
+        assert_eq!(records[0]["reason"], "model_not_resident");
+        fake.resident = true;
+        fake.cancel = true;
+        let records = drain(&c, &mut fake, IDLE_WAIT_S, IDLE_POLL_S, None).unwrap();
+        assert_eq!((records[0]["outcome"].as_str(), records[0]["attempts"].as_i64()), (Some("yielded"), Some(1)));
+        fake.cancel = false;
+        let records = drain(&c, &mut fake, IDLE_WAIT_S, IDLE_POLL_S, None).unwrap();
+        assert_eq!(records[0]["outcome"], "candidate", "{records:?}");
+        assert!(dir.join("learned/candidates/strict-format-reports.md").is_file());
+        assert!(dir.join("learned/done/j_1.json").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

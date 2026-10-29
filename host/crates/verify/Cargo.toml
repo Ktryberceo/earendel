@@ -1,0 +1,44 @@
+[package]
+name = "earendel-verify"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The EAR-003/004 portable verification runner (seam S4), ported from
+# scripts/portable_verification.py: report allowlist, export archive, the runner and its
+# production backend, and the small WebSocket/Engine.IO/Socket.IO client it uses. Frames are
+# written by hand on std::net (decision in src/socket.rs): no rust_socketio, no tungstenite.
+[lib]
+path = "src/lib.rs"
+
+# Same arguments, outputs and exit codes as `python3 -B portable_verification.py export ...`.
+[[bin]]
+name = "earendel-verify"
+path = "src/bin/earendel-verify.rs"
+
+# The task module (`python3 task_loop.py`), with this crate's verification backend. The source
+# stays beside the host crate it drives; it is a binary of this package because the verification
+# backend depends on the host (a host binary cannot depend on it).
+[[bin]]
+name = "earendel-host"
+path = "../host/src/bin/earendel-host.rs"
+
+# Test tooling only: earendel-core-bridge plus this crate's entry points (`portable_verification.*`).
+[[bin]]
+name = "earendel-verify-bridge"
+path = "src/bin/earendel-verify-bridge.rs"
+
+[dependencies]
+earendel-core = { path = "../core" }
+earendel-job = { path = "../job" }
+earendel-host = { path = "../host" }
+earendel-data = { path = "../data" }
+pycompat = { path = "../pycompat" }
+serde_json.workspace = true
+num-bigint.workspace = true
+num-traits.workspace = true
+sha2.workspace = true
+libc.workspace = true
+# native.rs: the pump that runs the backend's awaited calls on the task loop (same pin as earendel-host).
+tokio = { version = "=1.54.1", features = ["rt", "sync", "macros", "time"] }

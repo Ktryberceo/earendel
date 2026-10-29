@@ -1,0 +1,11 @@
+Selected SQLite COPY/schema. migration.sql: complete SQL ending semicolons.
+Host owns physical stage/BEGIN/COMMIT/ROLLBACK/one user_version increment.
+Deny transactions/savepoints/PRAGMA/ATTACH/DETACH/extensions/triggers/virtual
+or temp schemas. Migration SQL: no DB/file access/connections/shell/install. Keep
+rows/IDs/requested backfill/constraints/version boundary. Populated NOT NULL
+without DEFAULT: rebuild/copy/backfill preserving constraints. Fix engine errors;
+never repeat failed SQL. Mandatory sqlite_migrate migration.sql stages only.
+Normal tests cannot read DB/stages; synthetic sqlite3/unittest, python_test tests.
+Only final static review+verified upload precede atomic host promotion; earlier
+failure/Stop preserves current. Immutable previous versions allow rollback.
+Limits8MiB DB/128KiB SQL/64statements/30s stage.

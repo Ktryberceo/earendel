@@ -1,0 +1,4 @@
+Host serves index.html/local assets and imports server.mjs handleRequest(req,res)
+with standard Node HTTP objects. Host owns listener/port/process: no listen() or
+other server. Use same-origin /api/...; preserve backend unless requested.
+Node API and host-owned copied SQLite migration are separate workflows.

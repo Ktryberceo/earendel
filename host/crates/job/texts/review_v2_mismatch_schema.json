@@ -1,0 +1,1 @@
+{"type": "object", "additionalProperties": false, "required": ["difference_found", "difference", "quote"], "properties": {"difference_found": {"type": "boolean"}, "difference": {"type": "string", "maxLength": 1500}, "quote": {"type": "string", "maxLength": 400}}}

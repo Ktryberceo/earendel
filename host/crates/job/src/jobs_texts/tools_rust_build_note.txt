@@ -1,0 +1,1 @@
+build/app, compiled with rustc --edition=2021 main.rs (debug: no -O)

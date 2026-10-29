@@ -199,16 +199,37 @@ def _explicit(text):
                 and _DEV_ACTION.search(intent) and _TARGET.search(intent))
 
 
+_UNSUPPORTED = re.compile(r'\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))', re.I)
+
+
+def _named_runtimes(intent):
+    return {runtime for runtime, pattern in [('rust', r'\brust\b'), ('python', r'\bpython(?:3)?\b'),
+                                             ('node', r'\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b')]
+            if re.search(pattern, intent, re.I)}
+
+
+def _default_runtime(request, role, route):
+    """The runtime of a project whose language nobody named, or None when someone named one.
+
+    People rarely say "in Python" for a small converter (S4, 2026-10-28: such a request was refused
+    with the input help). A program with a window gets Rust, because the host's macOS kit is Rust;
+    anything else gets Python. Two languages, an unsupported one, or a frontend/backend role
+    keep their own outcome.
+    """
+    if route.get('runtime') in ('rust', 'python', 'node') or role != 'development':
+        return None
+    intent = _selection_intent(request)
+    if _named_runtimes(intent) or _UNSUPPORTED.search(intent):
+        return None
+    return 'rust' if route.get('graphical') else 'python'
+
+
 def _contract(request):
     intent = _selection_intent(request)
     front = bool(re.search(r'\b(?:frontend|front[ -]end|sito|website|interfaccia)\b', intent, re.I))
     back = bool(re.search(r'\b(?:backend|back[ -]end|api|server|servizio|service)\b', intent, re.I))
     role = 'frontend' if front and not back else 'backend' if back and not front else 'development'
-    runtimes = set()
-    for runtime, pattern in [('rust', r'\brust\b'), ('python', r'\bpython(?:3)?\b'),
-                             ('node', r'\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b')]:
-        if re.search(pattern, intent, re.I):
-            runtimes.add(runtime)
+    runtimes = _named_runtimes(intent)
     runtime = next(iter(runtimes)) if len(runtimes) == 1 else (None if runtimes else 'node' if role == 'frontend' else 'python' if role == 'backend' else None)
     graphical = runtime == 'rust' and bool(_RUST_VISIBLE.search(intent)) and not _RUST_CLI.search(intent)
     result = {'skill_id': DEVELOPER_ID, 'skill_version': DEVELOPER_VERSION,
@@ -228,8 +249,7 @@ def _contract(request):
             result['project_slug'] = names[0]
         else:
             result.update(skill_error='input_invalid', help=DEVELOPER_INPUT_HELP)
-    unsupported = re.search(r'\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))', intent, re.I)
-    if len(runtimes) > 1 or runtime is None or unsupported or re.search(r'(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]', intent):
+    if len(runtimes) > 1 or runtime is None or _UNSUPPORTED.search(intent) or re.search(r'(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/]', intent):
         result.update(skill_error='input_invalid', help=DEVELOPER_INPUT_HELP)
     return result
 
@@ -307,6 +327,7 @@ def _routed_contract(request, route):
     """
     result = _contract(request)
     runtime = route.get('runtime') if route.get('runtime') in ('rust', 'python', 'node') else None
+    runtime = runtime or _default_runtime(request, result['role'], route)
     if runtime:
         result['runtime'] = runtime
         result['prerequisites'] = {'rust': ['cargo', 'rustc'], 'python': ['python3'], 'node': ['node']}[runtime]
@@ -383,7 +404,10 @@ def _routed_request(body, current, route):
         if continued is not None:
             return continued
         selected = _routed_contract(current, route)
-        if selected['runtime'] is not None or not selected.get('skill_error'):
+        # A bare continuation ("procedi") keeps its ancestor's runtime before any default.
+        defaulted = _default_runtime(current, selected['role'], route) is not None
+        if (selected['runtime'] is not None or not selected.get('skill_error')) \
+                and not (defaulted and _FOLLOW.search(_selection_intent(current))):
             return selected
     else:
         selected = None

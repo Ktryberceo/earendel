@@ -1,0 +1,1 @@
+The host ran your program on the person's own file, as you last ran it. It must work on that file as it is and print its result: fix how the program reads it. The file stays in build/in/ for run_command.

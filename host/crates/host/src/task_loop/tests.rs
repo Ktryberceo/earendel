@@ -1,0 +1,824 @@
+//! Rust tests named after the Python tests they replace (`tests/rust_port/task_loop/mapping.tsv`),
+//! plus the test-isolation guard.
+
+use crate::resident_model::io;
+use std::path::PathBuf;
+
+fn real_support() -> PathBuf {
+    // The account's home, as the guard reads it (not $HOME).
+    let home = unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        std::ffi::CStr::from_ptr((*pw).pw_dir).to_string_lossy().into_owned()
+    };
+    PathBuf::from(home).join("Library/Application Support/Earendel")
+}
+
+#[test]
+fn isolation_is_on_in_unit_tests() {
+    assert!(io::test_isolation());
+}
+
+#[test]
+fn isolation_refuses_the_real_support_folder_in_every_spelling() {
+    let real = real_support();
+    for path in [
+        real.clone(),
+        real.join("native-project-access"),
+        real.join("Projects/.earendel-routes.json"),
+        real.join("Projects/../RuntimeDiagnostics"),
+        PathBuf::from(real.to_string_lossy().to_uppercase()),
+    ] {
+        assert!(io::in_real_support(&path), "{}", path.display());
+        assert!(io::guard_path(&path).is_err(), "{}", path.display());
+    }
+    let scratch = super::testing::scratch("isolation");
+    assert!(!io::in_real_support(&scratch));
+    assert!(io::guard_path(&scratch.join("Library/Application Support/Earendel")).is_ok());
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn isolation_stops_sessions_and_projects_resolvers_before_any_access() {
+    let real = real_support();
+    let host = earendel_sandbox::HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let caught = std::panic::catch_unwind(|| {
+        crate::developer_sessions::ProjectSessions::new(&real.join("Projects"), &real.join("native-project-access"), host, PathBuf::new())
+    });
+    assert!(caught.is_err());
+    let caught = std::panic::catch_unwind(|| io::guard_support(&real.join("ChatSandboxes")));
+    assert!(caught.is_err());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ports of the Python tests that patch task_loop internals (names kept; see mapping.tsv)
+
+use super::completion::{handle_completion, prepare_completion, route_entry};
+use super::http::Exchanged;
+use super::recall::{apply_decision, declare_message, recall, verify_file_message, Declare};
+use super::services::{Writer, *};
+use super::state::{lock, Host, LocalFuture, Task, TraceRef, Turn, TurnRef};
+use super::testing::{host_slow, host_with, ok, quiet_services, run, scratch, Call};
+use super::turns::{begin_turn, cancel_turns, single_forward, stop_window};
+use super::view::Headers;
+use super::{monotonic, Res};
+use earendel_core::reasoning::{self, CANCELLED, EXPIRED};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+type Calls = Arc<Mutex<Vec<Call>>>;
+
+fn fixture(answer: impl Fn(&Call) -> Res<Exchanged> + Send + Sync + 'static) -> (Arc<Host>, Calls, PathBuf) {
+    let dir = scratch("tests");
+    let (host, calls) = host_with(&dir, quiet_services(), Box::new(answer));
+    (host, calls, dir)
+}
+
+fn headers(pairs: &[(&str, &str)]) -> Headers {
+    pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()
+}
+
+fn paths(calls: &Calls) -> Vec<String> {
+    lock(calls).iter().map(|c| c.path.clone()).collect()
+}
+
+fn body_json(call: &Call) -> Value {
+    serde_json::from_slice(call.body.as_deref().unwrap_or(b"null")).unwrap_or(Value::Null)
+}
+
+fn chat_turn(kind: &str, limit: f64, now: f64) -> TurnRef {
+    Turn::new(
+        json!({"cancelled": false, "pending_forward": false, "chat_id": "chat", "message_id": "asst",
+               "auth": {"authorization": "Bearer test"}, "kind": kind, "verified": "", "deadline": now + limit,
+               "started_at": now, "limit_s": limit, "phase": "attesa", "outcome": "", "notice": "", "settled": false,
+               "window_id": ""}),
+        true,
+    )
+}
+
+fn saved_chat(content: &str, done: bool) -> Vec<u8> {
+    super::view::dumps(&json!({"chat": {"history": {"messages": {"asst": {"role": "assistant", "content": content, "done": done, "output": []}}}}}))
+}
+
+fn saved_text(calls: &Calls) -> Option<String> {
+    lock(calls)
+        .iter()
+        .find(|c| c.method == "POST" && c.path.starts_with("/api/v1/chats/") && !c.path.ends_with("/event") && c.body.is_some())
+        .map(|c| body_json(c)["chat"]["history"]["messages"]["asst"]["content"].as_str().unwrap_or("").to_string())
+}
+
+/// The Python OutcomeTests' scripted Open WebUI: saved reply frames (the last repeats).
+fn streamed(frames: Vec<(&'static str, bool)>) -> impl Fn(&Call) -> Res<Exchanged> + Send + Sync + 'static {
+    let fetch = Mutex::new(0usize);
+    move |call: &Call| {
+        if call.method == "GET" && call.path.starts_with("/api/v1/chats/") {
+            let mut n = lock(&fetch);
+            let (content, done) = frames[(*n).min(frames.len() - 1)];
+            *n += 1;
+            return ok(200, &saved_chat(content, done));
+        }
+        if call.path.ends_with("/event") {
+            return ok(200, b"true");
+        }
+        ok(200, br#"{"status": true}"#)
+    }
+}
+
+// test_stability.CancelTests ------------------------------------------------------------------
+
+#[test]
+fn test_close_before_ack_cancels_late_provider_task() {
+    let (host, calls, _dir) = fixture(|_| ok(200, br#"{"status":true}"#));
+    run(&host, async {
+        let entered = Arc::new(super::state::Event::new());
+        let release = Arc::new(super::state::Event::new());
+        let (e, r) = (entered.clone(), release.clone());
+        let raw = br#"{"id":"msg","chat_id":"chat"}"#.to_vec();
+        let h = host.clone();
+        let call = tokio::task::spawn_local(async move {
+            let hd = headers(&[("authorization", "Bearer test"), ("x-earendel-window", "window")]);
+            single_forward(&h, &raw, || async move {
+                e.set();
+                r.wait().await;
+                ok(200, br#"{"task_ids":["late"],"chat_id":"chat"}"#)
+            }, Some(&hd), false, None)
+            .await
+        });
+        entered.wait().await;
+        let h2 = host.clone();
+        let stop = tokio::task::spawn_local(async move { stop_window(&h2, "window").await });
+        tokio::task::yield_now().await;
+        release.set();
+        call.await.unwrap().unwrap();
+        let result = stop.await.unwrap().unwrap();
+        assert_eq!(result["stopped"], json!(true));
+    });
+    assert_eq!(paths(&calls), vec!["/api/tasks/chat/chat/stop"]);
+}
+
+#[test]
+fn test_other_windows_are_not_stopped() {
+    let (host, calls, _dir) = fixture(|_| ok(200, br#"{"status":true}"#));
+    run(&host, async {
+        begin_turn(&host, "other", "chat", Some(&headers(&[("authorization", "Bearer test"), ("x-earendel-window", "other")])));
+        assert_eq!(stop_window(&host, "mine").await.unwrap(), json!({"stopped": true, "turns": 0}));
+        assert!(!host.active_get("other").unwrap().truthy("cancelled"));
+    });
+    assert!(lock(&calls).is_empty());
+}
+
+#[test]
+fn test_provider_failure_is_not_success() {
+    let (host, _calls, _dir) = fixture(|_| ok(401, b"{}"));
+    run(&host, async {
+        let (_, turn) = begin_turn(&host, "id", "chat", Some(&headers(&[("authorization", "Bearer expired"), ("x-earendel-window", "mine")])));
+        turn.unwrap().set("pending_forward", json!(false));
+        assert_eq!(stop_window(&host, "mine").await.unwrap()["stopped"], json!(false));
+    });
+}
+
+// test_first_launch.DeliveryTests -------------------------------------------------------------
+
+#[test]
+fn test_auxiliary_generations_stay_off_on_existing_chats() {
+    let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
+    let body = json!({"chat_id": "existing", "messages": [{"role": "user", "content": "Ciao"}],
+                      "background_tasks": {"title_generation": true, "follow_up_generation": true, "tags_generation": true}});
+    let prepared: Value = serde_json::from_slice(&prepare_completion(&host, &super::view::dumps(&body)).unwrap()).unwrap();
+    assert_eq!(prepared["background_tasks"], json!({"title_generation": false, "follow_up_generation": false, "tags_generation": false}));
+}
+
+#[test]
+fn test_replacement_is_saved_and_sent_to_the_window() {
+    let (host, calls, _dir) = fixture(|c| {
+        if c.method == "GET" {
+            return ok(200, &super::view::dumps(&json!({"chat": {"history": {"messages": {"reply": {"content": "", "done": false, "output": [{"wrong": true}]}}}}})));
+        }
+        ok(200, b"true")
+    });
+    run(&host, async { assert!(declare_message(&host, "chat", "reply", &Headers::new(), "391", Declare::default()).await.unwrap()) });
+    let calls = lock(&calls).clone();
+    let saved = body_json(&calls[1])["chat"]["history"]["messages"]["reply"].clone();
+    assert_eq!(saved["content"], json!("391"));
+    assert_eq!(saved["output"][0]["content"][0]["text"], json!("391"));
+    assert_eq!(saved["done"], json!(true));
+    assert_eq!(calls[2].path, "/api/v1/chats/chat/messages/reply/event");
+    assert_eq!(body_json(&calls[2]), json!({"type": "chat:completion", "data": {"content": "391", "output": saved["output"], "done": true}}));
+}
+
+#[test]
+fn test_correct_calculation_is_published_after_provider_shutdown() {
+    // Python replaces stop_provider/declare_message; here the turn owns a chat and the upstream
+    // acknowledges both, so the order of the requests is the observable.
+    let (host, calls, _dir) = fixture(|c| {
+        if c.path.ends_with("/stop") {
+            return ok(200, br#"{"status": true}"#);
+        }
+        if c.method == "GET" {
+            return ok(200, &super::view::dumps(&json!({"chat": {"history": {"messages": {"reply": {"content": "391"}}}}})));
+        }
+        ok(200, b"true")
+    });
+    let turn = Turn::new(json!({"kind": "calculation", "chat_id": "chat", "auth": {"authorization": "Bearer t"}}), true);
+    run(&host, async {
+        let decided = json!({"text": "391", "outcome": "risposta", "accept": true, "replaced": false});
+        apply_decision(&host, &turn, &Headers::new(), "chat", "reply", Some(&json!({"content": "391"})), &decided).await.unwrap();
+    });
+    let p = paths(&calls);
+    assert_eq!(p[0], "/api/tasks/chat/chat/stop");
+    assert_eq!(&p[1..], &["/api/v1/chats/chat", "/api/v1/chats/chat", "/api/v1/chats/chat/messages/reply/event"]);
+    assert_eq!(turn.get("outcome"), json!("risposta"));
+}
+
+#[test]
+fn test_refused_save_does_not_emit_success() {
+    let (host, calls, _dir) = fixture(|_| ok(401, b"{}"));
+    run(&host, async { assert!(!declare_message(&host, "chat", "reply", &Headers::new(), "391", Declare::default()).await.unwrap()) });
+    assert_eq!(lock(&calls).len(), 1);
+}
+
+#[test]
+fn test_ordinary_final_response_remounts_text_and_preserves_tool_receipts() {
+    let original = json!([
+        {"type": "reasoning", "id": "reason", "summary": []},
+        {"type": "function_call", "id": "call", "call_id": "tool-1", "name": "lookup"},
+        {"type": "function_call_output", "call_id": "tool-1", "output": "result"},
+        {"type": "message", "id": "msg_stream", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "TRACE-OK"}]},
+    ]);
+    let chat = Arc::new(Mutex::new(json!({"history": {"messages": {"reply": {"content": "TRACE-OK", "done": true, "output": original,
+        "files": [{"id": "existing"}], "usage": {"total_tokens": 7}}}}})));
+    let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let (c2, e2) = (chat.clone(), events.clone());
+    let (host, calls, _dir) = fixture(move |c| {
+        if c.path.ends_with("/stop") {
+            return ok(200, br#"{"status": true}"#);
+        }
+        if c.method == "GET" {
+            return ok(200, &super::view::dumps(&json!({"chat": lock(&c2).clone()})));
+        }
+        let payload = body_json(c);
+        if c.path.ends_with("/event") {
+            lock(&e2).push(payload);
+        } else {
+            *lock(&c2) = payload["chat"].clone();
+        }
+        ok(200, b"true")
+    });
+    let turn = Turn::new(json!({"kind": "ordinary", "chat_id": "chat", "auth": {"authorization": "Bearer t"}}), true);
+    run(&host, async {
+        let message = lock(&chat)["history"]["messages"]["reply"].clone();
+        let decided = json!({"text": "TRACE-OK", "outcome": "risposta", "accept": true, "replaced": false});
+        assert!(apply_decision(&host, &turn, &Headers::new(), "chat", "reply", Some(&message), &decided).await.unwrap());
+        let saved = lock(&chat)["history"]["messages"]["reply"].clone();
+        assert_eq!(saved["output"].as_array().unwrap()[..3], original.as_array().unwrap()[..3]);
+        assert_eq!(saved["output"][3]["content"], original[3]["content"]);
+        assert_eq!(saved["output"][3]["id"], json!("reply:final:3"));
+        assert_eq!(saved["files"], json!([{"id": "existing"}]));
+        assert_eq!(saved["usage"], json!({"total_tokens": 7}));
+        assert_eq!(lock(&events)[0]["data"]["output"], saved["output"]);
+        assert_eq!(lock(&events).len(), 1);
+        declare_message(&host, "chat", "reply", &Headers::new(), "TRACE-OK", Declare { preserve_output: true, ..Default::default() }).await.unwrap();
+        let ev = lock(&events).clone();
+        assert_eq!(ev[1], ev[0]);
+        assert_eq!(lock(&chat)["history"]["messages"].as_object().unwrap().len(), 1);
+    });
+    assert_eq!(paths(&calls).iter().filter(|p| p.ends_with("/stop")).count(), 1);
+}
+
+#[test]
+fn test_stop_wins_over_final_response_and_publication_errors_fail() {
+    for (cancelled, published) in [(true, true), (false, false)] {
+        let turn = Turn::new(json!({"kind": "ordinary", "chat_id": "chat", "auth": {"authorization": "Bearer t"}}), true);
+        let t2 = turn.clone();
+        let (host, calls, _dir) = fixture(move |c| {
+            if c.path.ends_with("/stop") {
+                t2.set("cancelled", json!(cancelled));
+                return ok(200, br#"{"status": true}"#);
+            }
+            if c.method == "GET" {
+                return ok(200, &super::view::dumps(&json!({"chat": {"history": {"messages": {"reply": {"content": "OK"}}}}})));
+            }
+            ok(200, if published { b"true" } else { b"false" })
+        });
+        run(&host, async {
+            let decided = json!({"text": "OK", "outcome": "risposta", "accept": true});
+            assert!(!apply_decision(&host, &turn, &Headers::new(), "chat", "reply", Some(&json!({"content": "OK"})), &decided).await.unwrap());
+        });
+        if cancelled {
+            assert_eq!(paths(&calls), vec!["/api/tasks/chat/chat/stop"]);
+        } else {
+            assert_eq!(turn.get("outcome"), json!("fallita"));
+        }
+    }
+}
+
+// test_reasoning ----------------------------------------------------------------------------
+
+#[test]
+fn test_a_growing_answer_gets_its_limit_again_up_to_the_ceiling() {
+    // The task-loop half: the ceiling fits inside the recall budget.
+    assert!(reasoning::CEILING_S < super::recall_budget() as f64);
+}
+
+#[test]
+fn test_wrong_number_is_replaced_by_the_calculator() {
+    let (host, calls, _dir) = fixture(streamed(vec![("105", true)]));
+    let now = monotonic();
+    let turn = chat_turn("calculation", 20.0, now);
+    turn.update(&[("verified", json!("55")), ("phase", json!("calcolo"))]);
+    run(&host, async {
+        let body = json!({"id": "asst", "messages": [{"role": "user", "content": "Quanto fa 5 per 11?"}]});
+        recall(host.clone(), body, headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert_eq!(saved_text(&calls).as_deref(), Some("55"));
+    assert_eq!(turn.get("outcome"), json!("risposta"));
+}
+
+#[test]
+fn test_expired_request_is_declared_and_stops() {
+    let (host, calls, _dir) = fixture(streamed(vec![("ancora", false)]));
+    let now = monotonic();
+    let turn = chat_turn("analysis", -1.0, now - 129.0);
+    turn.set("deadline", pycompat::json::float(now - 1.0));
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert_eq!(turn.get("outcome"), json!("scaduta"));
+    assert_eq!(turn.get("notice"), json!(EXPIRED));
+    assert_eq!(saved_text(&calls).as_deref(), Some(EXPIRED));
+    assert!(paths(&calls).iter().any(|p| p.ends_with("/stop")));
+}
+
+fn fast(host: &Host) {
+    *lock(&host.polls) = (0.02, 0.02);
+}
+
+#[test]
+fn test_an_answer_still_streaming_is_not_cut_at_the_first_limit() {
+    let words = ["Il", "Il codice", "Il codice riportato", "Il codice riportato nel", "Il codice riportato nel documento",
+                 "Il codice riportato nel documento è", "Il codice riportato nel documento è A-17"];
+    let mut frames: Vec<(&'static str, bool)> = words.iter().flat_map(|w| std::iter::repeat_n((*w, false), 3)).collect();
+    frames.push(("Il codice riportato nel documento è A-17 pagina.", true));
+    let (host, calls, _dir) = fixture(streamed(frames));
+    fast(&host);
+    let now = monotonic();
+    let turn = chat_turn("extraction", 0.3, now);
+    let started = monotonic();
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert!(monotonic() - started > 0.3);
+    assert_eq!(turn.get("outcome"), json!("risposta"));
+    assert!(!saved_text(&calls).unwrap_or_default().contains(EXPIRED));
+}
+
+#[test]
+fn test_a_stalled_answer_is_shown_as_it_was_and_declared_incomplete() {
+    let (host, calls, _dir) = fixture(streamed(vec![("Ecco lo script:\n\n```python\nimport csv\n", false)]));
+    fast(&host);
+    let now = monotonic();
+    // Python shortens LIMIT_S to 0.3 s; here the turn sits 0.3 s before its ceiling, so the
+    // growing answer cannot extend it further (same deadline, no patched constant).
+    let turn = chat_turn("analysis", 0.3, now - reasoning::CEILING_S + 0.3);
+    turn.set("deadline", pycompat::json::float(now + 0.3));
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert_eq!(turn.get("outcome"), json!("scaduta"));
+    let saved = saved_text(&calls).unwrap();
+    assert!(saved.starts_with("Ecco lo script:\n\n```python\nimport csv\n```"), "{saved}");
+    assert!(saved.contains("Risposta incompleta"));
+    assert!(paths(&calls).iter().any(|p| p.ends_with("/stop")));
+    assert!(!turn.str("notice").contains("Ecco lo script"));
+}
+
+#[test]
+fn test_reasoning_that_never_answers_expires_with_what_happened() {
+    let (host, calls, _dir) = fixture(streamed(vec![("<details type=\"reasoning\" done=\"false\">\n<summary>Thinking…</summary>\n&gt; Devo scrivere il programma...\n</details>", false)]));
+    fast(&host);
+    let turn = chat_turn("analysis", 0.3, monotonic());
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert_eq!(turn.get("outcome"), json!("scaduta"));
+    let saved = saved_text(&calls).unwrap();
+    assert!(saved.contains("ragionando"));
+    assert!(!saved.contains("Devo scrivere"));
+}
+
+#[test]
+fn test_cancel_stops_the_wait() {
+    let dir = scratch("cancel");
+    let fetches = Mutex::new(0usize);
+    let (host, _calls) = host_slow(
+        &dir,
+        quiet_services(),
+        Box::new(|c| if c.path.ends_with("/stop") { ok(200, br#"{"status": true}"#) } else { ok(200, b"{}") }),
+        Box::new(move |c| {
+            if c.path.ends_with("/stop") {
+                return 0.0;
+            }
+            let mut n = lock(&fetches);
+            *n += 1;
+            if *n == 1 { 30.0 } else { 0.0 }
+        }),
+    );
+    let started = monotonic();
+    let turn = chat_turn("analysis", 120.0, monotonic());
+    turn.set("window_id", json!("11111111-1111-1111-1111-111111111111"));
+    run(&host, async {
+        host.active_set("asst", turn.clone());
+        let task = Task::new();
+        turn.set_task(Some(task.clone()));
+        let (h, t, tk) = (host.clone(), turn.clone(), task.clone());
+        let watcher = tokio::task::spawn_local(async move {
+            let r = recall(h, json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), t, tk.clone()).await;
+            tk.finish(matches!(r, Ok(true)));
+            r
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let result = stop_window(&host, "11111111-1111-1111-1111-111111111111").await.unwrap();
+        assert!(watcher.await.unwrap().unwrap(), "CancelledError re-raised");
+        assert_eq!(turn.get("outcome"), json!("annullata"));
+        assert_eq!(turn.get("notice"), json!(CANCELLED));
+        assert!(result["stopped"] == json!(true) || turn.truthy("cancelled"));
+    });
+    assert!(monotonic() - started < 2.0);
+}
+
+#[test]
+fn test_progress_has_kind_and_limit_without_the_question() {
+    let now = monotonic();
+    let turn = json!({"kind": "analysis", "phase": "pensiero", "outcome": "", "notice": "", "started_at": now - 2.0, "limit_s": 120});
+    let view = super::handle::progress_of(&turn, monotonic(), None);
+    assert_eq!(view["kind"], json!("analysis"));
+    assert_eq!(view["limit_s"], json!(120));
+    assert!(view["elapsed_ms"].as_i64().unwrap() > 0);
+    assert!(view.get("question").is_none());
+    assert!(view["label"].as_str().unwrap().to_lowercase().contains("ragionando"));
+}
+
+// test_runtime_diagnostics.IntegrationTests ---------------------------------------------------
+
+#[test]
+fn test_error_then_success_and_cancel_then_success() {
+    let (host, _calls, dir) = fixture(|_| ok(200, b"{}"));
+    run(&host, async {
+        let raw = br#"{"id":"private-message","chat_id":"private-chat","model":"qwen3.5:9b"}"#.to_vec();
+        let failed = single_forward(&host, &raw, || async { Err(super::Fail::timeout()) }, None, true, None).await;
+        assert!(failed.is_err_and(|e| e.kind == "TimeoutError"));
+        single_forward(&host, &raw, || async { ok(200, b"{}") }, None, true, None).await.unwrap();
+        let (_, turn) = begin_turn(&host, "cancel", "private-chat", None);
+        *lock(&turn.unwrap().diagnostics) = Some(host.new_trace(None));
+        cancel_turns(&host, "chat", "private-chat");
+        single_forward(&host, &raw, || async { ok(200, b"{}") }, None, true, None).await.unwrap();
+    });
+    let (events, _) = lock(&host.diagnostics.store).read(&crate::runtime_diagnostics::NativeSeams).unwrap();
+    let outcomes: Vec<String> = events
+        .iter()
+        .filter(|e| e.iter().any(|(k, v)| k == "event" && matches!(v, earendel_data::pyjson::Val::Str(s) if s == "terminal")))
+        .filter_map(|e| e.iter().find(|(k, _)| k == "outcome").map(|(_, v)| v.as_str().unwrap_or("").to_string()))
+        .collect();
+    assert_eq!(outcomes, vec!["timed_out", "unobservable", "cancelled", "unobservable"]);
+    let text = std::fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default();
+    assert!(!text.contains("private"));
+}
+
+#[test]
+fn test_duplicate_and_partial_export_during_request() {
+    let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
+    run(&host, async {
+        let entered = Arc::new(super::state::Event::new());
+        let release = Arc::new(super::state::Event::new());
+        let raw = br#"{"id":"same","chat_id":"private"}"#.to_vec();
+        let sender = |e: Arc<super::state::Event>, r: Arc<super::state::Event>| move || async move {
+            e.set();
+            r.wait().await;
+            ok(200, b"{}")
+        };
+        let (h1, h2, r1, r2) = (host.clone(), host.clone(), raw.clone(), raw.clone());
+        let s1 = sender(entered.clone(), release.clone());
+        let a = tokio::task::spawn_local(async move { single_forward(&h1, &r1, s1, None, true, None).await });
+        entered.wait().await;
+        let s2 = sender(entered.clone(), release.clone());
+        let b = tokio::task::spawn_local(async move { single_forward(&h2, &r2, s2, None, true, None).await });
+        tokio::task::yield_now().await;
+        release.set();
+        a.await.unwrap().unwrap();
+        b.await.unwrap().unwrap();
+    });
+    let (events, _) = lock(&host.diagnostics.store).read(&crate::runtime_diagnostics::NativeSeams).unwrap();
+    let forwards = events.iter().filter(|e| e.iter().any(|(k, v)| k == "event" && matches!(v, earendel_data::pyjson::Val::Str(s) if s == "forward"))).count();
+    assert_eq!(forwards, 1);
+}
+
+// test_heavy_discovery.HeavyAdmissionTests ----------------------------------------------------
+
+struct Absent(Value);
+
+impl HeavyStatus for Absent {
+    fn installed(&self) -> Res<Value> {
+        Ok(self.0.clone())
+    }
+    fn status(&self, _details: bool) -> Res<Value> {
+        Ok(json!({"installed": self.0}))
+    }
+}
+
+#[test]
+fn test_absent_and_unobservable_are_rejected_before_provider_or_tools() {
+    for installed in [json!(false), Value::Null] {
+        let dir = scratch("heavy");
+        let mut services = quiet_services();
+        services.heavy = Box::new(Absent(installed));
+        let (host, calls) = host_with(&dir, services, Box::new(|_| ok(200, b"{}")));
+        let written = run(&host, async {
+            let writer = Writer::buffer();
+            let raw = super::view::dumps(&json!({"model": crate::heavy_model::MODEL}));
+            handle_completion(&host, &writer, "/api/chat/completions", &Headers::new(), raw).await.unwrap();
+            writer.written().await
+        });
+        assert!(String::from_utf8_lossy(&written).starts_with("HTTP/1.1 409"));
+        assert!(lock(&calls).is_empty(), "no provider, no tools");
+    }
+}
+
+// test_chat_agent / test_developer_brief: route_entry ------------------------------------------
+
+struct Recording(Arc<Mutex<Vec<bool>>>);
+
+impl RouteModel for Recording {
+    fn route_request(&self, _host: &Host, body: &mut Value, project_mode: bool, _history: Option<&Value>) -> Res<Option<Value>> {
+        lock(&self.0).push(project_mode);
+        body[crate::chat_agent::ROUTE_KEY] = json!({"route": "chat"});
+        Ok(Some(json!({"route": "chat", "source": "model", "keyword": "chat"})))
+    }
+}
+
+#[test]
+fn test_task_module_asks_the_model_only_for_authenticated_requests() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let dir = scratch("route");
+    let mut services = quiet_services();
+    services.route_model = Box::new(Recording(seen.clone()));
+    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(404, b"{}")));
+    let raw = super::view::dumps(&json!({"user_message": "Ciao", "model": "qwen3.5:9b", "earendel_route": {"route": "develop"}}));
+    run(&host, async {
+        let anonymous: Value = serde_json::from_slice(&route_entry(&host, &raw, &Headers::new(), None).await.unwrap()).unwrap();
+        assert!(lock(&seen).is_empty());
+        assert!(anonymous.get("earendel_route").is_none());
+        let signed = route_entry(&host, &raw, &headers(&[("authorization", "Bearer t"), ("x-earendel-project", "1")]), None).await.unwrap();
+        let signed: Value = serde_json::from_slice(&signed).unwrap();
+        assert_eq!(*lock(&seen), vec![true]);
+        assert_eq!(signed["earendel_route"], json!({"route": "chat"}));
+        assert!(host.routing_values().is_empty());
+    });
+}
+
+struct Receipt;
+
+impl DeveloperRuntime for Receipt {
+    fn pending_clarification<'a>(&'a self, _h: &'a Arc<Host>, _b: &'a Value, _hd: &'a Headers) -> LocalFuture<'a, Res<Option<Value>>> {
+        Box::pin(async {
+            Ok(Some(json!({"state": "needs_clarification", "chat_id": "chat-1", "request": "Originale in Python", "runtime": "python",
+                           "graphical": false, "desktop": true})))
+        })
+    }
+    fn dispatch<'a>(&'a self, _h: &'a Arc<Host>, _w: &'a Writer, _b: &'a Value, _hd: &'a Headers, _t: &'a TraceRef) -> LocalFuture<'a, Res<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn stop_owned<'a>(&'a self, _h: &'a Arc<Host>, _t: &'a TurnRef) -> LocalFuture<'a, Res<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+struct NeverAsk;
+
+impl RouteModel for NeverAsk {
+    fn route_request(&self, _host: &Host, _body: &mut Value, _project_mode: bool, _history: Option<&Value>) -> Res<Option<Value>> {
+        panic!("model asked");
+    }
+}
+
+#[test]
+fn test_task_module_routes_an_answer_by_receipt_without_asking_the_model() {
+    let dir = scratch("clarify");
+    let mut services = quiet_services();
+    services.runtime = Box::new(Receipt);
+    services.route_model = Box::new(NeverAsk);
+    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(404, b"{}")));
+    let raw = super::view::dumps(&json!({"chat_id": "chat-1", "model": "qwen3.5:9b", "user_message": {"id": "u2", "parentId": "assistant-1", "content": "Per macOS."}}));
+    let body: Value = run(&host, async { serde_json::from_slice(&route_entry(&host, &raw, &headers(&[("authorization", "Bearer t")]), None).await.unwrap()).unwrap() });
+    let route = &body["earendel_route"];
+    assert_eq!((route["route"].clone(), route["source"].clone(), route["clarifies"].clone()), (json!("develop"), json!("clarification"), json!("Originale in Python")));
+    let contract = earendel_core::developer_intent::developer_request(&body, true, &host.routes()).unwrap();
+    assert_eq!(contract["clarified"], json!(true));
+}
+
+// test_file_actions ----------------------------------------------------------------------------
+
+fn pdf_proof() -> (Value, Vec<u8>, Value) {
+    let payload = b"%PDF-1.4\nprocedimento\n%%EOF\n".to_vec();
+    let card = json!({"type": "file", "id": "file-1", "name": "procedimento.pdf", "size": payload.len(), "content_type": "application/pdf"});
+    let receipt = json!({"ok": true, "operation": "write_file", "file": card, "sha256": pycompat::text::sha256_hex(&payload)});
+    let message = json!({"content": "", "done": true, "files": [card], "output": [
+        {"type": "function_call", "name": "write_file", "call_id": "call", "status": "completed"},
+        {"type": "function_call_output", "call_id": "call", "status": "completed",
+         "output": [{"type": "input_text", "text": String::from_utf8(super::view::dumps(&receipt)).unwrap()}]}]});
+    (message, payload, card)
+}
+
+#[test]
+fn test_authorized_download_metadata_hash_and_pdf_required() {
+    let (message, payload, card) = pdf_proof();
+    let state = Arc::new(Mutex::new((200i128, payload.clone(), card.clone())));
+    let s2 = state.clone();
+    let name = card["name"].clone();
+    let (host, calls, _dir) = fixture(move |c| {
+        let st = lock(&s2);
+        if c.path.ends_with("/content") {
+            return ok(st.0, &st.1);
+        }
+        ok(200, &super::view::dumps(&json!({"filename": name, "meta": st.2})))
+    });
+    let auth = headers(&[("authorization", "Bearer fixture")]);
+    run(&host, async {
+        let contract = json!({"suffix": ".pdf"});
+        assert_eq!(verify_file_message(&host, &message, &contract, &auth).await.unwrap(), Some(vec![card.clone()]));
+        lock(&state).0 = 403;
+        assert_eq!(verify_file_message(&host, &message, &contract, &auth).await.unwrap(), None);
+        lock(&state).0 = 200;
+        lock(&state).1 = b"not a PDF".to_vec();
+        assert_eq!(verify_file_message(&host, &message, &contract, &auth).await.unwrap(), None);
+        lock(&state).1 = payload.clone();
+        lock(&state).2["size"] = json!(1);
+        assert_eq!(verify_file_message(&host, &message, &contract, &auth).await.unwrap(), None);
+    });
+    assert!(lock(&calls).iter().all(|c| c.headers.get("authorization") == Some(&json!("Bearer fixture"))));
+}
+
+#[test]
+fn test_native_elliptical_request_reads_only_its_branch() {
+    let history = json!({"parent": {"role": "assistant", "content": "Posso creare un PDF.", "parentId": null},
+                         "other": {"role": "assistant", "content": "CSV unrelated branch."}});
+    let (host, _calls, _dir) = fixture(move |_| ok(200, &super::view::dumps(&json!({"chat": {"history": {"messages": history}}}))));
+    let native = json!({"id": "reply", "chat_id": "chat", "messages": [], "user_message": {"content": "Sì, crealo.", "parentId": "parent"}});
+    let resolved: Value = run(&host, async {
+        serde_json::from_slice(&super::completion::file_context(&host, super::view::dumps(&native), &Headers::new()).await.unwrap()).unwrap()
+    });
+    assert_eq!(earendel_core::file_contract::requested_file(&resolved, &host.routes()).unwrap()["suffix"], json!(".pdf"));
+    assert!(!String::from_utf8(super::view::dumps(&resolved)).unwrap().contains("unrelated"));
+}
+
+#[test]
+fn test_rea_turn_busy_while_cleanup_unconfirmed() {
+    // test_rea_runtime.test_unconfirmed_cleanup_retains_busy_claim_until_owned_retry_confirms,
+    // the task-loop half: a blocked cleanup keeps the claim busy whatever its task.
+    let turn = Turn::new(json!({"rea_cleanup_blocked": true, "cancelled": true}), true);
+    assert!(super::state::turn_busy(Some(&turn)));
+    turn.set("rea_cleanup_blocked", json!(false));
+    assert!(!super::state::turn_busy(Some(&turn)));
+}
+
+#[test]
+fn test_portable_revision_covers_runner_and_suite() {
+    let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../scripts");
+    assert_eq!(super::module_revision(&scripts).unwrap().len(), 64);
+    for name in ["portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json"] {
+        assert!(super::REVISION_SOURCES.contains(&name));
+    }
+}
+
+#[test]
+fn pins_match_the_setup_port() {
+    let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../scripts");
+    assert_eq!(super::pins::file_tool_source(&scripts).unwrap(), earendel_setup::pin_chat_models::file_tool_source(&scripts).unwrap());
+    for ctx in [8192, 32768] {
+        assert_eq!(super::pins::budget_source(&scripts, ctx).unwrap(), earendel_setup::pin_chat_models::budget_source(&scripts, ctx).unwrap());
+    }
+    assert_eq!(
+        super::pins::builtin_tools().as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["web_search", "memory", "files", "time", "user_input", "knowledge", "chats", "subagents", "image_generation", "code_interpreter", "notes",
+         "channels", "tasks", "automations", "calendar", "notifications"].iter().collect::<Vec<_>>()
+    );
+}
+
+// test_extended_verification: the route's profile parsing ------------------------------------
+
+struct Starting(Arc<Mutex<Vec<Value>>>);
+
+impl Verification for Starting {
+    fn unsafe_backend(&self) -> bool {
+        false
+    }
+    fn backend_stop<'a>(&'a self) -> LocalFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+    fn busy(&self) -> bool {
+        false
+    }
+    fn stop<'a>(&'a self, _reason: &'a str) -> LocalFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+    fn wait_task<'a>(&'a self, _seconds: f64) -> LocalFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+    fn owner(&self) -> Value {
+        Value::Null
+    }
+    fn status(&self) -> Value {
+        json!({"state": "idle"})
+    }
+    fn start<'a>(&'a self, _host: &'a Arc<Host>, _auth: &'a Headers, _window: &'a str, profile: &'a Value) -> LocalFuture<'a, (i64, Value)> {
+        lock(&self.0).push(profile.clone());
+        Box::pin(async { (202, json!({"state": "running"})) })
+    }
+}
+
+#[test]
+fn test_http_profile_body_and_invalid_profile() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let dir = scratch("verify");
+    let mut services = quiet_services();
+    services.verification = Box::new(Starting(seen.clone()));
+    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(200, b"{}")));
+    for (body, expected) in [(json!({"profile": "extended"}), json!("extended")), (json!({}), json!("quick")), (json!([]), json!("invalid"))] {
+        let payload = super::view::dumps(&body);
+        let mut request = format!(
+            "POST /earendel/verification/start HTTP/1.1\r\nAuthorization: Bearer fixture\r\nX-Earendel-Window: 0f0e0d0c-0b0a-4908-8706-050403020100\r\nContent-Length: {}\r\n\r\n",
+            payload.len()
+        )
+        .into_bytes();
+        request.extend(payload);
+        let answer = run(&host, async {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let h = host.clone();
+            tokio::task::spawn_local(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                super::handle::connection(h, stream).await;
+            });
+            let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            client.write_all(&request).await.unwrap();
+            let mut out = Vec::new();
+            client.read_to_end(&mut out).await.unwrap();
+            out
+        });
+        assert!(answer.starts_with(b"HTTP/1.1 202"), "{}", String::from_utf8_lossy(&answer));
+        assert_eq!(lock(&seen).last().cloned().unwrap(), expected);
+    }
+}
+
+// test_text_export: diagnostics of a skill turn (skill_flow_diff.py te-e2e, DIAG) ----------------
+
+/// The developer runtime as `earendel-host` runs it: a coroutine on the runtime's own thread, so
+/// `dispatch` suspends even when it declines the request. Python's `dispatch` declines a skill
+/// request without suspending.
+struct Suspending;
+
+impl DeveloperRuntime for Suspending {
+    fn pending_clarification<'a>(&'a self, _h: &'a Arc<Host>, _b: &'a Value, _hd: &'a Headers) -> LocalFuture<'a, Res<Option<Value>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn dispatch<'a>(&'a self, _h: &'a Arc<Host>, _w: &'a Writer, _b: &'a Value, _hd: &'a Headers, _t: &'a TraceRef) -> LocalFuture<'a, Res<bool>> {
+        Box::pin(async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            Ok(false)
+        })
+    }
+    fn stop_owned<'a>(&'a self, _h: &'a Arc<Host>, _t: &'a TurnRef) -> LocalFuture<'a, Res<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+/// Python starts the `sample` thread only when `complete_traced` first suspends, after
+/// `trace.skill` is set, so a skill turn's sample event always carries the skill identity.
+#[test]
+fn test_skill_turn_sample_event_carries_the_skill_identity() {
+    let dir = scratch("sample-skill");
+    let mut services = quiet_services();
+    services.runtime = Box::new(Suspending);
+    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(404, b"{}")));
+    let text = "Crea un file TXT chiamato nota.txt con questo testo esatto:\n```text\n\n```";
+    let raw = super::view::dumps(&json!({"id": "m", "chat_id": "c", "model": "qwen3.5:9b", "messages": [{"role": "user", "content": text}]}));
+    let samples = run(&host, async {
+        let writer = Writer::buffer();
+        handle_completion(&host, &writer, "/api/chat/completions", &Headers::new(), raw).await.unwrap();
+        assert!(writer.written().await.starts_with(b"HTTP/1.1 400"));
+        for _ in 0..200 {
+            let (events, _) = lock(&host.diagnostics.store).read(&crate::runtime_diagnostics::NativeSeams).unwrap();
+            let samples: Vec<_> = events.into_iter()
+                .filter(|e| e.iter().any(|(k, v)| k == "event" && matches!(v, earendel_data::pyjson::Val::Str(s) if s == "sample")))
+                .collect();
+            if !samples.is_empty() {
+                return samples;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        vec![]
+    });
+    assert_eq!(samples.len(), 1);
+    let skill = samples[0].iter().find(|(k, _)| k == "skill_id").map(|(_, v)| v.clone());
+    assert!(matches!(&skill, Some(earendel_data::pyjson::Val::Str(s)) if s == "document.text.export"), "{:?}", samples[0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

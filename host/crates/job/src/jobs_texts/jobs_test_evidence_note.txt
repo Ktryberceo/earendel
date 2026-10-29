@@ -1,0 +1,1 @@
+The test run printed no summary of executed tests, so it proves nothing. A test check must run the tests to completion and report them: no early exit, nothing that waits for a resource the sandbox does not provide.

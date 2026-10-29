@@ -1,0 +1,40 @@
+Use mod earendel_macos; use earendel_macos::{Application,Canvas,Color,Key};
+impl Application for YourState: fn render(&mut self, canvas:&Canvas)->() required;
+fn tick(&mut self, elapsed_seconds:f64)->() and fn key(&mut self,key:Key)->() optional.
+tick receives the elapsed DELTA for this frame (0..0.25 seconds), not total time.
+Key callbacks run on the main thread as events; several key callbacks may occur
+before the next tick. The application owns coherent pending input state; a key
+callback does not imply a tick.
+Accumulate delta in application state for slower timed actions. Canvas is only
+available in render; store application dimensions/state needed by tick or key.
+Keep state and drawing coordinate units consistent. Tests must call actual
+application methods, including repeated small deltas, rather than copied logic.
+Canvas fields width:f64,height:f64. Origin top-left. Methods clear(Color),
+rect(x:f64,y:f64,width:f64,height:f64,Color),
+text(x:f64,y:f64,size:f64,value:&str,Color). Color::rgb(f64,f64,f64),
+Color::rgba(f64,f64,f64,f64), components 0..1.
+Key enum Up,Down,Left,Right,W,A,S,D,Space,R,Escape,Enter,Tab,Backspace,Digit(u8)
+(PartialEq,Clone,Copy; Digit(n) is the number key n).
+earendel_macos::local_time()->LocalTime{year:i32,month,day,hour,minute,second,weekday:u32}
+is the Mac's local time (time zone applied); SystemTime alone is UTC.
+earendel_macos::random_seed()->u64 differs on every call and run: seed random choices with it.
+earendel_macos::run(title:&str,width:f64,height:f64,state:impl Application+'static)
+->Result<(),String>. Timer ~60Hz; window resizable; Escape/close ends the loop.
+Screen reading (main display, needs macOS Screen Recording permission):
+earendel_macos::ScreenSampler::start(max_width:usize,max_height:usize,
+interval_seconds:f64)->ScreenSampler captures on a background thread, never
+blocking tick/render; sizes 1..=1024, interval 0.1..=10 s. Store it in state.
+sampler.latest()->Option<Result<ScreenSample,String>> takes the newest result
+(None if nothing new since the previous call); Err text explains a missing
+permission, show it in the window. ScreenSample{width:usize,height:usize,
+pixels:Vec<[u8;3]>} row-major from top-left, RGB 0..=255; get(x,y)->Option<[u8;3]>.
+earendel_macos::capture_screen(max_width,max_height)->Result<ScreenSample,String>
+is the blocking single capture (100-400 ms): never call it from tick or render.
+Put pixel analysis in pure functions over &[[u8;3]] and unit test them with
+synthetic pixels; tests must not start a sampler or capture the screen.
+ScreenSampler is not Clone/Copy/Default/Debug/PartialEq: never derive those on
+a struct holding it. Pattern: field sampler:Option<ScreenSampler> (None in tests);
+main: App{sampler:Some(ScreenSampler::start(160,100,0.5)),..}; in tick:
+match self.sampler.as_ref().and_then(|s| s.latest()) { Some(Ok(sample)) =>
+analyze &sample.pixels, Some(Err(text)) => store text, None => keep values }.
+This immutable prepared tool contains no game logic or application tests.

@@ -1,0 +1,282 @@
+//! Port of `scripts/setup-runner.py`: own setup, stream progress and export diagnostics
+//! automatically on failure.
+//!
+//! Runs `/bin/bash <script> [args]` in a new session with stdout and stderr on one pipe, turns
+//! its `EARENDEL_STAGE`/`EARENDEL_FAILURE`/`EARENDEL_MODEL`/`EARENDEL_SETUP` lines into
+//! `EARENDEL_SETUP` events, every other line into `EARENDEL_DETAIL`, emits an
+//! `EARENDEL_HEARTBEAT` each second, and on SIGTERM/SIGINT or when its parent goes away stops the
+//! whole process group (TERM, then KILL after 3 s) and exits 130.
+
+use crate::py;
+use crate::pyjson;
+use crate::setup_diagnostics::{redact, Diagnostics};
+use crate::spawn;
+use earendel_data::pyjson::Val;
+use earendel_host::resident_model::io::{self, PyExc};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static STOPPING: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn stop(_: libc::c_int) {
+    STOPPING.store(true, Ordering::SeqCst);
+}
+
+/// `emit(prefix, body)`: one line, a closed stdout ignored (BrokenPipeError).
+pub fn emit(prefix: &str, body: &Val) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{prefix} {}", py::dumps(body, false, None));
+    let _ = out.flush();
+}
+
+/// `str.strip()`
+fn strip(s: &str) -> &str {
+    pycompat::text::strip(s)
+}
+
+struct Runner {
+    diagnostics: Diagnostics,
+}
+
+impl Runner {
+    fn line_received(&mut self, raw: &[u8]) -> Result<(), PyExc> {
+        let decoded = String::from_utf8_lossy(raw);
+        let line = redact(strip(&decoded));
+        if line.is_empty() {
+            return Ok(());
+        }
+        if let Some(rest) = line.strip_prefix("EARENDEL_STAGE\t") {
+            let mut parts = rest.splitn(2, '\t');
+            let stage = parts.next().unwrap_or("");
+            let Some(message) = parts.next() else {
+                return Err(PyExc::new("ValueError", "not enough values to unpack (expected 3, got 2)"));
+            };
+            let body = self.diagnostics.event(&py::dict(vec![("stage", py::s(stage)), ("phase", py::s("active")), ("message", py::s(message)), ("detail", py::s(""))]))?;
+            emit("EARENDEL_SETUP", &body);
+        } else if let Some(message) = line.strip_prefix("EARENDEL_FAILURE\t") {
+            let stage = self.diagnostics.stage.clone();
+            let body = self.diagnostics.event(&py::dict(vec![("stage", stage), ("phase", py::s("error")), ("message", py::s(message)), ("detail", py::s(""))]))?;
+            emit("EARENDEL_SETUP", &body);
+        } else if line.starts_with("EARENDEL_MODEL ") || line.starts_with("EARENDEL_SETUP ") {
+            let data = line.split_once(' ').map(|(_, d)| d).unwrap_or("");
+            match pyjson::loads_str(data) {
+                Ok(mut body @ Val::Dict(_)) => {
+                    if body.get("stage").is_none() {
+                        body.set("stage", py::s("models"));
+                    }
+                    let body = self.diagnostics.event(&body)?;
+                    emit("EARENDEL_SETUP", &body);
+                }
+                Ok(_) => {
+                    self.diagnostics.event(&py::dict(vec![("kind", py::s("output")), ("text", py::s(&line))]))?;
+                }
+                Err(e) if e.is("ValueError") || e.kind() == "JSONDecodeError" => {
+                    self.diagnostics.event(&py::dict(vec![("kind", py::s("output")), ("text", py::s(&line))]))?;
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            self.diagnostics.event(&py::dict(vec![("kind", py::s("output")), ("text", py::s(&line))]))?;
+            emit("EARENDEL_DETAIL", &py::dict(vec![("text", py::s(&line))]));
+        }
+        Ok(())
+    }
+}
+
+fn killpg(pid: i32, signal: libc::c_int) {
+    // SAFETY: plain syscall; ESRCH (already gone) is ignored as ProcessLookupError is.
+    unsafe { libc::killpg(pid, signal) };
+}
+
+/// `os.killpg(pid, TERM)`, `child.wait(timeout=3)`, then KILL and wait.
+fn terminate_group(pid: libc::pid_t) -> i32 {
+    killpg(pid, libc::SIGTERM);
+    let deadline = io::monotonic() + 3.0;
+    loop {
+        if let Some(code) = spawn::try_wait(pid) {
+            return code;
+        }
+        if io::monotonic() >= deadline {
+            killpg(pid, libc::SIGKILL);
+            return spawn::wait(pid);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// `main()`: the exit status (negative for a child killed by a signal, as Python returns it).
+pub fn main(args: &[String], diagnostics: Diagnostics) -> i32 {
+    // SAFETY: getppid has no preconditions; signal installs an async-signal-safe handler.
+    let parent = unsafe { libc::getppid() };
+    unsafe {
+        libc::signal(libc::SIGTERM, stop as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        libc::signal(libc::SIGINT, stop as extern "C" fn(libc::c_int) as libc::sighandler_t);
+    }
+    let mut runner = Runner { diagnostics };
+    emit(
+        "EARENDEL_SESSION",
+        &py::dict(vec![("run_id", py::s(&runner.diagnostics.run_id)), ("path", py::s(&runner.diagnostics.directory.to_string_lossy()))]),
+    );
+    if let Err(e) = runner.diagnostics.event(&py::dict(vec![("kind", py::s("start")), ("stage", py::s("check")), ("phase", py::s("starting"))])) {
+        return py::exit_with(&e);
+    }
+    let mut code = 1;
+    let mut child: Option<libc::pid_t> = None;
+    let mut reaped = false;
+    let outcome = (|| -> Result<(), PyExc> {
+        let mut fds = [0i32; 2];
+        // SAFETY: pipe fills two descriptors; both get FD_CLOEXEC (only the spawn's dup2 passes
+        // the write end on, as stdout and stderr).
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(PyExc::last_os(None));
+        }
+        for fd in fds {
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+        use std::os::fd::FromRawFd;
+        // SAFETY: the descriptors are ours and owned exactly once each.
+        let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+        let write_end = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[1]) };
+        let mut argv: Vec<std::ffi::OsString> = vec!["/bin/bash".into()];
+        argv.extend(args.iter().map(std::ffi::OsString::from));
+        let w = std::os::fd::AsRawFd::as_raw_fd(&write_end);
+        let pid = spawn::spawn(&argv, None, [spawn::Stdio::Inherit, spawn::Stdio::Fd(w), spawn::Stdio::Fd(w)], true)?;
+        drop(write_end);
+        child = Some(pid);
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&read_end);
+        let mut pending: Vec<u8> = Vec::new();
+        let mut tick = 0.0f64;
+        let mut open = true;
+        let mut buf = vec![0u8; 65536];
+        while open {
+            if STOPPING.load(Ordering::SeqCst) || unsafe { libc::getppid() } != parent {
+                if let Some(pid) = child {
+                    terminate_group(pid);
+                    reaped = true;
+                }
+                code = 130;
+                break;
+            }
+            let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            // SAFETY: one valid pollfd.
+            let ready = unsafe { libc::poll(&mut poll, 1, 200) };
+            if ready > 0 {
+                // SAFETY: reading into our buffer.
+                let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+                if n < 0 {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(PyExc::from_io(&e, None));
+                    }
+                } else if n == 0 {
+                    open = false;
+                } else {
+                    pending.extend(buf[..n as usize].iter().map(|b| if *b == b'\r' { b'\n' } else { *b }));
+                    while let Some(i) = pending.iter().position(|b| *b == b'\n') {
+                        let line: Vec<u8> = pending.drain(..=i).collect();
+                        runner.line_received(&line[..line.len() - 1])?;
+                    }
+                    if pending.len() > 65536 {
+                        let all = std::mem::take(&mut pending);
+                        runner.line_received(&all)?;
+                    }
+                }
+            }
+            let now = io::monotonic();
+            if now - tick >= 1.0 {
+                emit(
+                    "EARENDEL_HEARTBEAT",
+                    &py::dict(vec![
+                        ("elapsed_s", Val::int((now - runner.diagnostics.started).round_ties_even() as i64)),
+                        ("quiet_s", Val::int((now - runner.diagnostics.last_activity).round_ties_even() as i64)),
+                    ]),
+                );
+                tick = now;
+            }
+        }
+        if !pending.is_empty() {
+            let all = std::mem::take(&mut pending);
+            runner.line_received(&all)?;
+        }
+        drop(read_end);
+        if code != 130 {
+            if let Some(pid) = child {
+                code = spawn::wait(pid);
+                reaped = true;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = outcome {
+        if let (Some(pid), false) = (child, reaped) {
+            if spawn::try_wait(pid).is_none() {
+                terminate_group(pid);
+            }
+        }
+        if let Err(e) = runner.diagnostics.event(&py::dict(vec![("kind", py::s("error")), ("text", py::s(&error.message))])) {
+            return py::exit_with(&e);
+        }
+    }
+    if let Err(e) = runner.diagnostics.event(&py::dict(vec![("kind", py::s("exit")), ("exit_code", Val::int(i64::from(code)))])) {
+        return py::exit_with(&e);
+    }
+    if let Err(e) = runner.diagnostics.finish(code) {
+        return py::exit_with(&e);
+    }
+    if code != 0 {
+        let stage = runner.diagnostics.stage.clone();
+        let export_dir = std::env::var_os("EARENDEL_DIAGNOSTIC_EXPORT_DIR").map(PathBuf::from);
+        match runner.diagnostics.export_failure(export_dir.as_deref()) {
+            Ok(archive) => emit(
+                "EARENDEL_DIAGNOSTIC",
+                &py::dict(vec![
+                    ("path", py::s(&archive.to_string_lossy())),
+                    ("run_id", py::s(&runner.diagnostics.run_id)),
+                    ("stage", stage),
+                    ("exit_code", Val::int(i64::from(code))),
+                ]),
+            ),
+            Err(e) if !e.is("OSError") => return py::exit_with(&e),
+            Err(_) => emit(
+                "EARENDEL_DIAGNOSTIC",
+                &py::dict(vec![
+                    ("path", py::s(&runner.diagnostics.directory.to_string_lossy())),
+                    ("run_id", py::s(&runner.diagnostics.run_id)),
+                    ("stage", stage),
+                    ("exit_code", Val::int(i64::from(code))),
+                    ("uncompressed", Val::Bool(true)),
+                ]),
+            ),
+        }
+    }
+    code
+}
+
+/// `python3 setup-runner.py <script> [args]`
+pub fn cli(args: &[String]) -> i32 {
+    let root = std::env::var_os("EARENDEL_DIAGNOSTIC_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from);
+    match Diagnostics::new(root.as_deref()) {
+        Ok(d) => main(args, d),
+        Err(e) => py::exit_with(&e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+
+    /// `test_runner_failure_exports_and_streams_heartbeat` / `test_cancel_setup_stops_its_child_processes`
+    /// run the real binary (stdout is the protocol); see `tests/runner.rs`.
+    #[test]
+    fn stage_lines_need_three_fields() {
+        let temp = TempDir::new("runner");
+        let mut d = Diagnostics::new(Some(temp.path())).unwrap();
+        d.services = || Val::Dict(vec![]);
+        let mut r = Runner { diagnostics: d };
+        assert!(r.line_received(b"EARENDEL_STAGE\tonly").is_err());
+        assert!(r.line_received(b"EARENDEL_STAGE\tollama\tPreparo").is_ok());
+        assert_eq!(r.diagnostics.stage.as_str(), Some("ollama"));
+    }
+}

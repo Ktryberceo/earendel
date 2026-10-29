@@ -1,0 +1,809 @@
+//! Port of `developer_brief`: spec first (M1.8), a structured brief before any project code.
+//!
+//! The first step of a project job turns the person's request into a brief: goal, numbered
+//! requirements, interfaces, constraints, acceptance checks and open questions. The original
+//! request is never replaced: the developer and the reviewer read both, and the request stays
+//! authoritative. The chat shows "Ecco cosa preparo: …". When an open question would change what
+//! gets built and has no reasonable default, the job asks before writing code; every other gap
+//! gets a stated default.
+//!
+//! One local-model call with structured output, on the job's model. If it fails or times out the
+//! job continues from the request alone: the brief helps, it never blocks.
+//!
+//! The brief contradicted the request in all three runs of Claude inside Earendel (2026-10-25): a
+//! reworded record numbering, a typo in an exact header, defaults the request ruled out, a constraint
+//! cut at the schema's length limit, cargo commands where there is no Cargo. So the host then drops
+//! what it can prove wrong (sanitize) and asks the model once to point at items that contradict the
+//! request (check_brief); every dropped item is recorded. The request is shown first anyway.
+
+use std::collections::BTreeSet;
+use std::sync::OnceLock;
+
+use earendel_core::developer_context::pyobj;
+use earendel_core::py::truthy;
+use pycompat::json::Dumps;
+use pycompat::text;
+use serde_json::{json, Map, Value};
+
+use crate::developer_review_v2::{handle, pyv, Chat, ChatCall, PyChat, PyFail};
+
+/// Medium writes about 8 tokens/s (LEARNINGS 2026-10-16). Its briefs measured 2,000-2,600 tokens and one hit
+/// the old fixed 240 s (session C, bench 2026-10-26), so the limit is the token cap at 8 tokens/s plus prompt time.
+pub const SLOWEST_TOKENS_PER_S: i64 = 8;
+pub const BRIEF_TOKENS: i64 = 3000;
+pub const BRIEF_LIMIT_S: i64 = BRIEF_TOKENS / SLOWEST_TOKENS_PER_S + 60;
+pub const MAX_ITEMS: usize = 30;
+/// An item the model wrote up to this length was cut by the schema mid-word (run 2: "forbids 'e").
+pub const ITEM_CHARS: usize = 600;
+pub const CHECK_TOKENS: i64 = 1500;
+pub const CHECK_LIMIT_S: i64 = CHECK_TOKENS / SLOWEST_TOKENS_PER_S + 60;
+pub const CHECK_MAX_FLAGGED: usize = 3;
+
+pub const BRIEF_INSTRUCTION: &str = include_str!("../texts/brief_instruction.txt");
+
+pub const CHECK_INSTRUCTION: &str = include_str!("../texts/brief_check_instruction.txt");
+
+pub fn check_schema() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    CELL.get_or_init(|| serde_json::from_str(include_str!("../texts/brief_check_schema.json")).expect("embedded schema"))
+}
+
+pub fn brief_schema() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    CELL.get_or_init(|| serde_json::from_str(include_str!("../texts/brief_schema.json")).expect("embedded schema"))
+}
+
+/// `ENVIRONMENT`: defaults shown to the user must be buildable here.
+pub const ENVIRONMENT: [(&str, &str); 3] = [
+    ("rust", include_str!("../texts/brief_environment_rust.txt")),
+    ("python", include_str!("../texts/brief_environment_python.txt")),
+    ("node", include_str!("../texts/brief_environment_node.txt")),
+];
+
+const ITALIAN: [&str; 23] = [
+    "che", "il", "la", "di", "per", "con", "una", "un", "mi", "non", "voglio", "deve", "gli", "dei", "delle", "nella",
+    "sono", "fammi", "scrivi", "serve", "cartella", "quando", "anche",
+];
+const ENGLISH: [&str; 20] = [
+    "the", "and", "with", "that", "for", "should", "must", "write", "want", "need", "from", "each", "when", "into",
+    "which", "file", "make", "build", "this", "every",
+];
+
+/// The language the person wrote in (2026-10-20: Heavy answered Italian requests in English
+/// although the prompt said "the language of the request"; naming it is followed far better).
+pub fn request_language(text: &Value) -> Option<&'static str> {
+    let lowered = text::lower(&pyv::fstr(text));
+    let words: Vec<&str> = pycompat::pyre!(r"[a-zàèéìòù]+").finditer(&lowered).iter().map(|m| m.as_str()).collect();
+    let scores = [
+        ("Italian", words.iter().filter(|w| ITALIAN.contains(w)).count()),
+        ("English", words.iter().filter(|w| ENGLISH.contains(w)).count()),
+    ];
+    // max() keeps the first of equal scores, as Python's max does.
+    let (best, top) = scores.iter().fold(scores[0], |best, &item| if item.1 > best.1 { item } else { best });
+    let low = scores.iter().map(|s| s.1).min().unwrap_or(0);
+    // scores[best] > 1.5 * min(...), in integers.
+    if top >= 3 && 2 * top > 3 * low {
+        Some(best)
+    } else {
+        None
+    }
+}
+
+/// `brief_messages(request, runtime, files)`, reading `EARENDEL_BRIEF_LANGUAGE` from the
+/// environment, which lets the bench compare another language than English.
+pub fn brief_messages(request: &Value, runtime: &Value, files: &Value) -> Result<Value, PyFail> {
+    let written = std::env::var("EARENDEL_BRIEF_LANGUAGE").ok();
+    brief_messages_with(request, runtime, files, written.as_deref())
+}
+
+/// files: [(path, first lines)] of the files attached to the request (M1.13), or None.
+/// `written`: the value of `EARENDEL_BRIEF_LANGUAGE`.
+pub fn brief_messages_with(request: &Value, runtime: &Value, files: &Value, written: Option<&str>) -> Result<Value, PyFail> {
+    // Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
+    let mut environment = match runtime.as_str() {
+        Some(name) => ENVIRONMENT.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string()).unwrap_or_default(),
+        None => String::new(),
+    };
+    let language = request_language(request);
+    // The brief guides the work in English, whatever the person's language: on Italian requests it passed
+    // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
+    // Italian one did (2026-10-25). What the person reads (summary, questions) stays in their language.
+    // EARENDEL_BRIEF_LANGUAGE lets the bench compare another language.
+    let written = written.filter(|w| !w.is_empty()).unwrap_or("English");
+    match language {
+        Some(language) if written == language => {
+            environment += &format!(" The person writes in {language}: write every field of the brief in {language}.");
+        }
+        _ => {
+            let language = language.unwrap_or("the language of the request");
+            environment += &format!(
+                " The person writes in {language}: write the brief in {written}, except the summary and the open \
+                 questions (question and default) in {language}: those are shown to the person."
+            );
+        }
+    }
+    let mut attached = String::new();
+    if truthy(files) {
+        let mut entries = Vec::new();
+        for item in pyv::iter(files)? {
+            let parts = pyv::iter(&item)?;
+            if parts.len() != 2 {
+                return Err(PyFail::raise("ValueError", unpack_message(parts.len())));
+            }
+            entries.push(format!("{}, first lines:\n{}", pyv::fstr(&parts[0]), pyv::fstr(&parts[1])));
+        }
+        attached = "\n<attached_files note=\"The user's real files; the program reads them.\">\n".to_string()
+            + &entries.join("\n")
+            + "\n</attached_files>";
+    }
+    let mut user = format!("<request>\n{}\n</request>\n<runtime>{}</runtime>", pyv::fstr(request), pyv::fstr(runtime));
+    if !environment.is_empty() {
+        user += &format!("\n<environment>{environment} Every default you choose must fit this environment.</environment>");
+    }
+    user += &attached;
+    Ok(json!([{"role": "system", "content": BRIEF_INSTRUCTION}, {"role": "user", "content": user}]))
+}
+
+fn unpack_message(n: usize) -> String {
+    if n > 2 {
+        "too many values to unpack (expected 2)".into()
+    } else {
+        format!("not enough values to unpack (expected 2, got {n})")
+    }
+}
+
+fn invalid() -> PyFail {
+    PyFail::raise("ValueError", "invalid_brief")
+}
+
+/// `text(item, limit)`: the stripped, cut string, or None for a non-string.
+fn clean(item: &Value, limit: usize) -> Value {
+    match item.as_str() {
+        Some(s) => Value::String(text::head(text::strip(s), limit).to_string()),
+        None => match pyobj::py_str(item) {
+            // A str with lone surrogates (bridge only): strip and cut code points.
+            Some(s) => {
+                let units = s.units();
+                let is_space = |u: &u32| char::from_u32(*u).is_some_and(text::is_space);
+                let start = units.iter().position(|u| !is_space(u)).unwrap_or(units.len());
+                let end = units.iter().rposition(|u| !is_space(u)).map(|i| i + 1).unwrap_or(start);
+                let cut: Vec<u32> = units[start..end].iter().take(limit).copied().collect();
+                pyobj::units_value(cut)
+            }
+            None => Value::Null,
+        },
+    }
+}
+
+/// A complete brief with clean strings, or ValueError('invalid_brief').
+pub fn validate(value: &Value) -> Result<Value, PyFail> {
+    if !pyobj::is_dict(value) {
+        return Err(invalid());
+    }
+    let get = |key: &str| -> Value { pyv::get_or_null(value, key).cloned().unwrap_or(Value::Null) };
+    let mut brief = Map::new();
+    brief.insert("goal".into(), clean(&get("goal"), 400));
+    let summary = clean(&get("summary"), 600);
+    if truthy(&summary) {
+        brief.insert("summary".into(), summary);
+    }
+    for (key, limit) in [("requirements", MAX_ITEMS), ("interfaces", 12), ("constraints", 12), ("acceptance", 12)] {
+        let Value::Array(items) = get(key) else { return Err(invalid()) };
+        let kept: Vec<Value> = items.iter().take(limit).map(|item| clean(item, ITEM_CHARS)).filter(truthy).collect();
+        brief.insert(key.into(), Value::Array(kept));
+    }
+    let Value::Array(questions) = get("open_questions") else { return Err(invalid()) };
+    let mut asked = Vec::new();
+    for q in questions.iter().take(5) {
+        if !pyobj::is_dict(q) {
+            continue;
+        }
+        let field = |key: &str| pyv::get_or_null(q, key).cloned().unwrap_or(Value::Null);
+        let question = clean(&field("question"), 300);
+        if !truthy(&question) {
+            continue;
+        }
+        let default = clean(&field("default"), 300);
+        asked.push(json!({
+            "question": question,
+            "changes_result": field("changes_result") == Value::Bool(true),
+            "default": if truthy(&default) { default } else { json!("") },
+        }));
+    }
+    brief.insert("open_questions".into(), Value::Array(asked));
+    if !truthy(&brief["goal"]) || !truthy(&brief["requirements"]) {
+        return Err(invalid());
+    }
+    Ok(Value::Object(brief))
+}
+
+/// Programs that do not exist in the environment of each runtime (the brief wrote `cargo run` in runs 1, 1b, 2).
+fn unavailable() -> &'static pycompat::re::Re {
+    pycompat::pyre!(r"\b(cargo|Cargo\.toml|npm|npx|yarn|pip3?|pipenv|poetry|brew|apt(-get)?|docker)\b")
+}
+
+fn quoted_re() -> &'static pycompat::re::Re {
+    pycompat::pyre!("'([^'\\n]{4,})'|\"([^\"\\n]{4,})\"|`([^`\\n]{4,})`|\u{201c}([^\u{201d}\\n]{4,})\u{201d}")
+}
+
+const FIELDS: [(&str, &str); 4] = [("requirements", "R"), ("interfaces", "I"), ("constraints", "C"), ("acceptance", "A")];
+
+/// `json.loads(json.dumps(value))`: a deep copy with tuples as lists.
+fn deep_copy(value: &Value) -> Value {
+    pyv::json_ready(value)
+}
+
+fn compact(t: &str) -> String {
+    pycompat::pyre!(r"\s+").sub("", &t.replace("\\t", "\t").replace("\\n", "\n"), 0)
+}
+
+/// `str.isspace()` of one character.
+fn is_space(c: char) -> bool {
+    text::is_space(c)
+}
+
+/// Quoted exact texts that differ from the request only in white space get the request's own text
+/// (runs 1 and 1b: the header 'gruppo\\tconteggio\\t somma\\tmedia' had an extra space).
+fn repair_literals(item: &str, request: &str) -> String {
+    let chars: Vec<char> = request.chars().collect();
+    let kept: Vec<(char, usize)> = chars.iter().enumerate().filter(|(_, c)| !is_space(**c)).map(|(i, c)| (*c, i)).collect();
+    let flat: String = kept.iter().map(|(c, _)| *c).collect();
+    let mut repaired = item.to_string();
+    for found in quoted_re().finditer(item) {
+        let Some(quoted) = (1..=4).find_map(|g| found.group(g)) else { continue };
+        let plain = quoted.replace("\\t", "\t").replace("\\n", "\n");
+        let wanted = compact(quoted);
+        if request.contains(&plain) || text::len(&wanted) < 6 || flat.matches(wanted.as_str()).count() != 1 {
+            continue;
+        }
+        let byte = flat.find(wanted.as_str()).expect("counted once");
+        let at = flat[..byte].chars().count();
+        let (start, end) = (kept[at].1, kept[at + text::len(&wanted) - 1].1 + 1);
+        let mut original: String = chars[start..end].iter().collect();
+        if original == plain {
+            continue;
+        }
+        if quoted.contains("\\t") || quoted.contains("\\n") {
+            original = original.replace('\t', "\\t").replace('\n', "\\n");
+        }
+        repaired = repaired.replacen(quoted, &original, 1);
+    }
+    repaired
+}
+
+fn not_str(v: &Value, what: &str) -> PyFail {
+    PyFail::raise("TypeError", format!("{what}, not '{}'", pyv::type_name(v)))
+}
+
+/// `brief.get(field, [])` iterated.
+fn field_items(brief: &Value, field: &str) -> Result<Vec<Value>, PyFail> {
+    match pyv::get(brief, field)? {
+        Some(v) => pyv::iter(v),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// (brief, dropped): items the host can prove wrong are removed or repaired, each one recorded.
+pub fn sanitize(brief: &Value, request: &Value, _runtime: &Value) -> Result<(Value, Vec<Value>), PyFail> {
+    let mut brief = deep_copy(brief);
+    let mut dropped: Vec<Value> = Vec::new();
+    let request = request.as_str().ok_or_else(|| not_str(request, "expected string or bytes-like object, got"))?;
+    let asked: BTreeSet<String> = unavailable().finditer(request).iter().filter_map(|m| m.group(1)).map(text::lower).collect();
+    let clean = |field: &str, item: &Value, dropped: &mut Vec<Value>| -> Result<Value, PyFail> {
+        let Some(t) = item.as_str() else {
+            return Err(PyFail::raise("TypeError", format!("object of type '{}' has no len()", pyv::type_name(item))));
+        };
+        if text::len(t) >= ITEM_CHARS {
+            dropped.push(json!({"field": field, "item": t, "why": "cut_at_limit"}));
+            return Ok(Value::Null);
+        }
+        let found: Vec<String> =
+            unavailable().finditer(t).iter().filter_map(|m| m.group(1)).filter(|g| !asked.contains(&text::lower(g))).map(str::to_string).collect();
+        if !found.is_empty() {
+            let tools: BTreeSet<String> = found.into_iter().collect();
+            dropped.push(json!({"field": field, "item": t, "why": "unavailable_tool", "tools": tools.into_iter().collect::<Vec<_>>()}));
+            return Ok(Value::Null);
+        }
+        let repaired = repair_literals(t, request);
+        if repaired != t {
+            dropped.push(json!({"field": field, "item": t, "why": "literal_repaired", "now": repaired}));
+        }
+        Ok(Value::String(repaired))
+    };
+    for (field, _) in FIELDS {
+        let mut kept = Vec::new();
+        for item in field_items(&brief, field)? {
+            let cleaned = clean(field, &item, &mut dropped)?;
+            if truthy(&cleaned) {
+                kept.push(cleaned);
+            }
+        }
+        match brief.as_object_mut() {
+            Some(m) => {
+                m.insert(field.into(), Value::Array(kept));
+            }
+            None => return Err(PyFail::raise("TypeError", "'list' object does not support item assignment")),
+        }
+    }
+    let questions = field_items(&brief, "open_questions")?;
+    let mut changed = Vec::new();
+    for mut question in questions {
+        if truthy(pyv::get_or_null(&question, "default")?) {
+            let cleaned = clean("default", &question["default"].clone(), &mut dropped)?;
+            question["default"] = if truthy(&cleaned) { cleaned } else { json!("") };
+        }
+        changed.push(question);
+    }
+    // The questions are changed in place: a list keeps its items, anything else stays as it was.
+    if brief.get("open_questions").is_some_and(Value::is_array) {
+        brief["open_questions"] = Value::Array(changed);
+    }
+    Ok((brief, dropped))
+}
+
+/// {'R1': text, ..., 'D1': default} as the contradiction check reads them.
+pub fn numbered_items(brief: &Value) -> Result<Map<String, Value>, PyFail> {
+    let mut numbered = Map::new();
+    for (field, prefix) in FIELDS {
+        for (index, t) in field_items(brief, field)?.into_iter().enumerate() {
+            numbered.insert(format!("{prefix}{}", index + 1), t);
+        }
+    }
+    let mut index = 0;
+    for q in field_items(brief, "open_questions")? {
+        if truthy(pyv::get_or_null(&q, "default")?) {
+            index += 1;
+            numbered.insert(format!("D{index}"), pyv::idx(&q, "default")?.clone());
+        }
+    }
+    Ok(numbered)
+}
+
+pub fn check_messages(request: &Value, brief: &Value, runtime: &Value) -> Result<Value, PyFail> {
+    let rows: Vec<String> = numbered_items(brief)?.iter().map(|(key, t)| format!("{key}. {}", pyv::fstr(t))).collect();
+    let environment = match runtime.as_str() {
+        Some(name) => ENVIRONMENT.iter().find(|(k, _)| *k == name).map(|(_, v)| *v).unwrap_or(""),
+        None => "",
+    };
+    let mut user = format!("<request>\n{}\n</request>\n", pyv::fstr(request));
+    if !environment.is_empty() {
+        user += &format!("<environment>{environment}</environment>\n");
+    }
+    user += &format!("<brief_items>\n{}\n</brief_items>", rows.join("\n"));
+    Ok(json!([{"role": "system", "content": CHECK_INSTRUCTION}, {"role": "user", "content": user}]))
+}
+
+/// The check's quote is the request's own text (white space and quote marks aside), as the
+/// reviewer's quotes must be: a paraphrase is the model's opinion, not the request.
+fn quoted_from(request: &str, says: &str) -> bool {
+    let strip = |t: &str| text::lower(&pycompat::pyre!("[\\s\"'\u{201c}\u{201d}\u{ab}\u{bb}`]+").sub("", t, 0));
+    let quote = strip(says);
+    text::len(&quote) >= 8 && strip(request).contains(&quote)
+}
+
+/// `says[:300]`.
+fn head_300(says: &Value) -> Result<Value, PyFail> {
+    match says {
+        Value::String(t) => Ok(json!(text::head(t, 300))),
+        Value::Array(items) => Ok(Value::Array(items.iter().take(300).cloned().collect())),
+        _ => Err(PyFail::raise("TypeError", format!("'{}' object is not subscriptable", pyv::type_name(says)))),
+    }
+}
+
+/// `min(timeout, limit)`: the first unless the second compares strictly smaller.
+fn py_min(timeout: &Value, limit: i64) -> Value {
+    match timeout.as_f64() {
+        Some(t) if (limit as f64) < t => json!(limit),
+        _ => timeout.clone(),
+    }
+}
+
+/// (brief, dropped): one structured call names the items that contradict the request, quoting it;
+/// an item is removed only when the quote is really in the request. Replayed on the recorded briefs
+/// (2026-10-25): without the quote rule Heavy dropped two environment rules on a paraphrase; with it,
+/// Heavy drops the reworded record numbering (3/3) and one default, Medium nothing. Thinking with the
+/// schema timed out or broke the JSON.
+pub async fn check_brief(model: &Value, request: &Value, brief: &Value, chat: &dyn Chat, timeout: &Value, runtime: &Value) -> Result<(Value, Vec<Value>), PyFail> {
+    let call = ChatCall {
+        timeout: timeout.clone(),
+        timeout_keyword: false,
+        port: None,
+        format_schema: check_schema().clone(),
+        think: None,
+        num_predict: json!(CHECK_TOKENS),
+    };
+    let messages = check_messages(request, brief, runtime)?;
+    let (reply, _) = chat.chat(model, messages, json!([]), call).await?;
+    let bad = || PyFail::raise("ValueError", "invalid_brief_check");
+    let content = match pyv::get(&reply, "content") {
+        Ok(content) => content.cloned().unwrap_or(Value::Null),
+        Err(error) if error.is("AttributeError") => return Err(bad()),
+        Err(error) => return Err(error),
+    };
+    let content = if truthy(&content) { content } else { json!("") };
+    let loaded = match pyobj::loads(&content, &pyobj::Loads::default()) {
+        Ok(value) => value,
+        Err(error) if PyFail::from(error.clone()).is("ValueError") => return Err(bad()),
+        Err(error) => return Err(error.into()),
+    };
+    let found = match pyv::get(&loaded, "contradictions") {
+        Ok(found) => found.cloned().unwrap_or(Value::Null),
+        Err(error) if error.is("AttributeError") => return Err(bad()),
+        Err(error) => return Err(error),
+    };
+    let numbered = numbered_items(brief)?;
+    let request_text = pyv::fstr(request);
+    let mut wrong: Vec<(String, Value)> = Vec::new();
+    let rows = if truthy(&found) { pyv::iter(&found)? } else { Vec::new() };
+    for row in rows {
+        if !(pyobj::is_dict(&row) && pyobj::kind(&row).is_none()) {
+            continue;
+        }
+        let Some(item) = row.get("item").and_then(Value::as_str) else { continue };
+        let key = text::rstrip_chars(text::strip(item), ".").to_string();
+        if !numbered.contains_key(&key) {
+            continue;
+        }
+        let says = row.get("request_says").cloned().unwrap_or(json!(""));
+        if !quoted_from(&request_text, &pyv::fstr(&says)) {
+            continue;
+        }
+        match wrong.iter_mut().find(|(k, _)| *k == key) {
+            Some(slot) => slot.1 = says,
+            None => wrong.push((key, says)),
+        }
+    }
+    if wrong.is_empty() {
+        return Ok((brief.clone(), Vec::new()));
+    }
+    if wrong.len() > CHECK_MAX_FLAGGED {
+        // Bench 2026-10-26: Heavy flagged 5 items of a sensor brief, 4 correct, each against the quote of
+        // its neighbour; real contradictions flagged 1 or 2 items. Many flags mean the check misread.
+        return Err(PyFail::raise("ValueError", "check_unreliable"));
+    }
+    let is_wrong = |key: &str| wrong.iter().any(|(k, _)| k == key);
+    let mut checked = deep_copy(brief);
+    for (field, prefix) in FIELDS {
+        let kept: Vec<Value> = field_items(brief, field)?
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| !is_wrong(&format!("{prefix}{}", index + 1)))
+            .map(|(_, t)| t)
+            .collect();
+        checked[field] = Value::Array(kept);
+    }
+    let mut index = 0;
+    if let Some(Value::Array(questions)) = checked.get_mut("open_questions") {
+        for question in questions.iter_mut() {
+            if truthy(pyv::get_or_null(question, "default")?) {
+                index += 1;
+                if is_wrong(&format!("D{index}")) {
+                    question["default"] = json!("");
+                }
+            }
+        }
+    }
+    if !truthy(&checked["requirements"]) {
+        return Ok((brief.clone(), Vec::new())); // never leave the developer a brief without requirements: the request is shown anyway
+    }
+    let mut dropped = Vec::new();
+    for (key, says) in &wrong {
+        dropped.push(json!({"item": key, "text": numbered[key], "why": "contradicts_request", "request_says": head_300(says)?}));
+    }
+    Ok((checked, dropped))
+}
+
+/// (brief, metrics); raises ValueError('invalid_brief') or the transport's error. The brief comes back
+/// sanitized and, when check is on, without the items a second call found contradicting the request; a
+/// failed check keeps the sanitized brief.
+#[allow(clippy::too_many_arguments)]
+pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout: &Value, chat: &dyn Chat, files: &Value, written: Option<&str>, check: bool) -> Result<(Value, Value), PyFail> {
+    let call = ChatCall {
+        timeout: timeout.clone(),
+        timeout_keyword: false,
+        port: None,
+        format_schema: brief_schema().clone(),
+        think: None,
+        num_predict: json!(BRIEF_TOKENS),
+    };
+    let messages = brief_messages_with(request, runtime, files, written)?;
+    let (reply, metrics) = chat.chat(model, messages, json!([]), call).await?;
+    let content = pyv::get_or_null(&reply, "content")?;
+    let content = if truthy(content) { content.clone() } else { json!("") };
+    let value = match pyobj::loads(&content, &pyobj::Loads::default()) {
+        Ok(value) => value,
+        Err(error) if PyFail::from(error.clone()).is("ValueError") => return Err(invalid()),
+        Err(error) => return Err(error.into()),
+    };
+    let (mut brief, mut dropped) = sanitize(&validate(&value)?, request, runtime)?;
+    let mut metrics = match &metrics {
+        Value::Object(m) if truthy(&metrics) && pyobj::kind(&metrics).is_none() => m.clone(),
+        _ => Map::new(),
+    };
+    if check {
+        match check_brief(model, request, &brief, chat, &py_min(timeout, CHECK_LIMIT_S), runtime).await {
+            Ok((checked, contradicted)) => {
+                brief = checked;
+                metrics.insert("check".into(), json!(format!("dropped {}", contradicted.len())));
+                dropped.extend(contradicted);
+            }
+            Err(error) if error.is("ValueError") || error.is("OSError") => {
+                metrics.insert("check".into(), json!(format!("failed: {}", error.message())));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if !dropped.is_empty() {
+        brief["dropped"] = Value::Array(dropped);
+    }
+    Ok((brief, Value::Object(metrics)))
+}
+
+fn questions(brief: &Value) -> Result<Vec<Value>, PyFail> {
+    match pyv::get(brief, "open_questions")? {
+        Some(v) => pyv::iter(v),
+        None => Ok(Vec::new()),
+    }
+}
+
+pub fn blocking_questions(brief: &Value) -> Result<Vec<Value>, PyFail> {
+    let brief = if truthy(brief) { brief.clone() } else { json!({}) };
+    let mut out = Vec::new();
+    for q in questions(&brief)? {
+        if truthy(pyv::get_or_null(&q, "changes_result")?) {
+            out.push(q);
+        }
+    }
+    Ok(out)
+}
+
+fn concat(prefix: &str, value: &Value) -> Result<String, PyFail> {
+    let s = value.as_str().ok_or_else(|| {
+        PyFail::raise("TypeError", format!("can only concatenate str (not \"{}\") to str", pyv::type_name(value)))
+    })?;
+    Ok(format!("{prefix}{s}"))
+}
+
+/// The chat line: "Ecco cosa preparo: …" with the goal and the numbered requirements.
+pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
+    let mut lines;
+    if truthy(pyv::get_or_null(brief, "summary")?) {
+        lines = vec![concat("Ecco cosa preparo: ", pyv::idx(brief, "summary")?)?];
+    } else {
+        lines = vec![concat("Ecco cosa preparo: ", pyv::idx(brief, "goal")?)?];
+        let requirements = pyv::idx(brief, "requirements")?;
+        for (i, item) in pyv::head_items(requirements, limit)?.iter().enumerate() {
+            lines.push(format!("{}. {}", i + 1, pyv::fstr(item)));
+        }
+        let total = pyv::len(requirements)? as i128;
+        if total > limit {
+            lines.push(format!("… e altri {} requisiti.", total - limit));
+        }
+    }
+    let mut assumed = Vec::new();
+    for q in questions(brief)? {
+        if !truthy(pyv::get_or_null(&q, "changes_result")?) && truthy(pyv::get_or_null(&q, "default")?) {
+            assumed.push(q);
+        }
+    }
+    if !assumed.is_empty() {
+        let mut defaults = Vec::new();
+        for (i, q) in assumed.iter().enumerate() {
+            let d = pyv::idx(q, "default")?;
+            defaults.push(
+                d.as_str()
+                    .ok_or_else(|| PyFail::raise("TypeError", format!("sequence item {i}: expected str instance, {} found", pyv::type_name(d))))?
+                    .to_string(),
+            );
+        }
+        lines.push(format!("Dove non l’hai detto, scelgo: {}.", defaults.join("; ")));
+    }
+    Ok(lines.join("\n"))
+}
+
+pub fn questions_text(brief: &Value) -> Result<String, PyFail> {
+    let asked = blocking_questions(brief)?;
+    let mut lines = vec![understood(brief, 10)?, String::new(), "Prima di scrivere il codice mi serve sapere:".to_string()];
+    for (i, q) in asked.iter().enumerate() {
+        let mut line = format!("{}. {}", i + 1, pyv::fstr(pyv::idx(q, "question")?));
+        let default = pyv::get_or_null(q, "default")?;
+        if truthy(default) {
+            line += &format!(" (altrimenti: {})", pyv::fstr(pyv::idx(q, "default")?));
+        }
+        lines.push(line);
+    }
+    lines.push("Rispondi qui e riprendo da questa richiesta.".to_string());
+    Ok(lines.join("\n"))
+}
+
+/// The brief as the developer and the reviewer read it, after the original request.
+pub fn render_for_model(brief: &Value) -> Result<String, PyFail> {
+    let mut out = Map::new();
+    for key in ["goal", "requirements", "interfaces", "constraints", "acceptance"] {
+        out.insert(key.into(), pyv::idx(brief, key)?.clone());
+    }
+    let mut defaults = Vec::new();
+    let list = match pyv::get(brief, "open_questions")? {
+        Some(v) => pyv::iter(v)?,
+        None => Vec::new(),
+    };
+    // Each default says which question it answers (run 2: defaults appeared alone, in another language).
+    for q in list {
+        if truthy(pyv::get_or_null(&q, "default")?) {
+            defaults.push(json!(format!("{} -> {}", pyv::fstr(pyv::idx(&q, "question")?), pyv::fstr(pyv::idx(&q, "default")?))));
+        }
+    }
+    out.insert("assumed_defaults".into(), Value::Array(defaults));
+    Ok(Dumps::new().ascii(false).indent(1).dumps(&pyv::json_ready(&Value::Object(out))))
+}
+
+/// The bridge's chat: the module's own BRIEF_SCHEMA and CHECK_SCHEMA objects as `format_schema`
+/// (the tests compare them), each for the call that sends that schema.
+struct BriefChat {
+    brief: PyChat,
+    check: PyChat,
+}
+
+impl Chat for BriefChat {
+    fn chat<'a>(&'a self, model: &'a Value, messages: Value, tools: Value, call: ChatCall) -> crate::developer_review_v2::Fut<'a, crate::developer_review_v2::Generated> {
+        if call.format_schema == *check_schema() {
+            self.check.chat(model, messages, tools, call)
+        } else {
+            self.brief.chat(model, messages, tools, call)
+        }
+    }
+}
+
+fn brief_chat(p: &Value) -> Result<BriefChat, String> {
+    let obj = handle(p, "chat")?;
+    let opaque = |key: &str| if p[key].is_null() { None } else { Some(p[key].clone()) };
+    Ok(BriefChat { brief: PyChat { obj: obj.clone(), schema: opaque("_schema") }, check: PyChat { obj, schema: opaque("_check_schema") } })
+}
+
+fn reply(result: Result<Value, PyFail>) -> Result<Value, String> {
+    Ok(result.unwrap_or_else(PyFail::into_reply))
+}
+
+fn constants() -> Value {
+    json!({
+        "BRIEF_LIMIT_S": BRIEF_LIMIT_S, "BRIEF_TOKENS": BRIEF_TOKENS, "MAX_ITEMS": MAX_ITEMS,
+        "BRIEF_INSTRUCTION": BRIEF_INSTRUCTION, "BRIEF_SCHEMA": brief_schema(),
+        "ITEM_CHARS": ITEM_CHARS, "CHECK_LIMIT_S": CHECK_LIMIT_S, "SLOWEST_TOKENS_PER_S": SLOWEST_TOKENS_PER_S, "CHECK_TOKENS": CHECK_TOKENS,
+        "CHECK_MAX_FLAGGED": CHECK_MAX_FLAGGED, "CHECK_INSTRUCTION": CHECK_INSTRUCTION, "CHECK_SCHEMA": check_schema(),
+        "ENVIRONMENT": Value::Object(ENVIRONMENT.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()),
+        "_WORDS": {"Italian": ITALIAN, "English": ENGLISH},
+    })
+}
+
+pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
+    match function {
+        "constants" => Ok(constants()),
+        "request_language" => Ok(json!(request_language(&p["text"]))),
+        "brief_messages" => reply(brief_messages_with(&p["request"], &p["runtime"], &p["files"], p["_brief_language"].as_str())),
+        "validate" => reply(validate(&p["value"])),
+        "make_brief" => {
+            let chat = brief_chat(p)?;
+            let check = !p.as_object().is_some_and(|m| m.contains_key("check")) || truthy(&p["check"]);
+            reply(crate::bridge::block_on(async {
+                let (brief, metrics) =
+                    make_brief(&p["model"], &p["request"], &p["runtime"], &p["timeout"], &chat, &p["files"], p["_brief_language"].as_str(), check).await?;
+                Ok(json!([brief, metrics]))
+            }))
+        }
+        "sanitize" => reply(sanitize(&p["brief"], &p["request"], &p["runtime"]).map(|(brief, dropped)| json!([brief, dropped]))),
+        "numbered_items" => reply(numbered_items(&p["brief"]).map(Value::Object)),
+        "check_messages" => reply(check_messages(&p["request"], &p["brief"], &p["runtime"])),
+        "check_brief" => {
+            let chat = brief_chat(p)?;
+            reply(crate::bridge::block_on(async {
+                let (brief, dropped) = check_brief(&p["model"], &p["request"], &p["brief"], &chat, &p["timeout"], &p["runtime"]).await?;
+                Ok(json!([brief, dropped]))
+            }))
+        }
+        "blocking_questions" => reply(blocking_questions(&p["brief"]).map(Value::Array)),
+        "understood" => reply((|| {
+            let limit = pyobj::int_i128(&p["limit"]).ok_or_else(|| PyFail::raise("TypeError", "limit must be an int"))?;
+            understood(&p["brief"], limit).map(Value::String)
+        })()),
+        "questions_text" => reply(questions_text(&p["brief"]).map(Value::String)),
+        "render_for_model" => reply(render_for_model(&p["brief"]).map(Value::String)),
+        _ => Err(format!("developer_brief.{function} is not ported")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_brief_limits_follow_the_slowest_measured_model() {
+        // test_environment_gaps.TimeLimits: Medium writes briefs at 8-9 tokens/s; limits follow measured speed.
+        assert!(BRIEF_LIMIT_S as f64 >= BRIEF_TOKENS as f64 / 8.0);
+        assert!(CHECK_LIMIT_S as f64 >= CHECK_TOKENS as f64 / 8.0);
+    }
+
+    #[test]
+    fn test_the_environment_says_there_is_no_cargo() {
+        // test_environment_gaps.BriefFaithful.
+        let rust = ENVIRONMENT.iter().find(|(k, _)| *k == "rust").map(|(_, v)| *v).unwrap();
+        assert!(rust.contains("no Cargo"), "{rust}");
+        assert!(rust.contains("build/app"), "{rust}");
+        let instruction = BRIEF_INSTRUCTION.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        assert!(instruction.contains("copy"));
+    }
+
+    fn brief() -> Value {
+        json!({"goal": "Uno strumento che conta i colori.", "requirements": ["Legge lo schermo due volte al secondo.",
+            "Mostra il conteggio in una finestra."], "interfaces": ["finestra"], "constraints": ["offline"],
+            "acceptance": ["Su quattro colori mostra 4."], "open_questions": [
+                {"question": "Che tema?", "changes_result": false, "default": "tema scuro"}]})
+    }
+
+    #[test]
+    fn test_validation_keeps_complete_briefs_and_rejects_empty_ones() {
+        assert_eq!(validate(&brief()).unwrap()["requirements"], brief()["requirements"]);
+        let mut cleaned = brief();
+        cleaned["open_questions"] = json!([{"question": " Q? ", "changes_result": "yes"}, "x"]);
+        assert_eq!(validate(&cleaned).unwrap()["open_questions"], json!([{"question": "Q?", "changes_result": false, "default": ""}]));
+        let mut bad = brief();
+        bad["acceptance"] = json!("x");
+        assert!(validate(&bad).is_err());
+        assert!(validate(&Value::Null).is_err());
+    }
+
+    #[test]
+    fn test_chat_texts_show_the_understanding_and_ask_only_blocking_questions() {
+        let text = understood(&brief(), 10).unwrap();
+        assert!(text.starts_with("Ecco cosa preparo: Uno strumento che conta i colori."));
+        assert!(text.contains("tema scuro"));
+        assert!(blocking_questions(&brief()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_italian_is_named() {
+        let text = json!("Mi fai uno script Python che prende una cartella di foto e le rinomina con la data?");
+        assert_eq!(request_language(&text), Some("Italian"));
+        assert_eq!(request_language(&json!("ok")), None);
+        let messages = brief_messages_with(&text, &json!("python"), &Value::Null, None).unwrap();
+        let content = messages[1]["content"].as_str().unwrap();
+        assert!(content.contains("The person writes in Italian"));
+        assert!(content.contains("write the brief in English"));
+        assert!(content.contains("the summary and the open questions (question and default) in Italian"));
+        let messages = brief_messages_with(&text, &json!("python"), &Value::Null, Some("Italian")).unwrap();
+        assert!(messages[1]["content"].as_str().unwrap().contains("write every field of the brief in Italian"));
+    }
+
+    #[test]
+    fn test_the_chat_shows_the_summary_in_the_persons_language() {
+        let brief = validate(&json!({"goal": "Rename photos by date.", "summary": "Rinomino le foto con la data.",
+            "requirements": ["Read EXIF dates."], "interfaces": [], "constraints": [], "acceptance": [], "open_questions": []}))
+        .unwrap();
+        let shown = understood(&brief, 10).unwrap();
+        assert!(shown.contains("Rinomino le foto con la data."));
+        assert!(!shown.contains("Read EXIF dates."));
+        let without = validate(&json!({"goal": "G", "requirements": ["R"], "interfaces": [], "constraints": [],
+            "acceptance": [], "open_questions": []}))
+        .unwrap();
+        assert!(understood(&without, 10).unwrap().contains("1. R"));
+    }
+
+    #[test]
+    fn sanitize_drops_tools_and_repairs_literals() {
+        let request = json!("L'intestazione \u{e8} 'gruppo\tconteggio\tsomma\tmedia' sempre.");
+        let brief = json!({"goal": "G", "requirements": ["Header 'gruppo\\tconteggio\\t somma\\tmedia'.", "Run cargo test."],
+            "interfaces": [], "constraints": ["x".repeat(600)], "acceptance": [], "open_questions": []});
+        let (clean, dropped) = sanitize(&brief, &request, &json!("rust")).unwrap();
+        assert_eq!(clean["requirements"], json!(["Header 'gruppo\\tconteggio\\tsomma\\tmedia'."]));
+        assert_eq!(clean["constraints"], json!([]));
+        let whys: Vec<&str> = dropped.iter().map(|row| row["why"].as_str().unwrap()).collect();
+        assert_eq!(whys, ["literal_repaired", "unavailable_tool", "cut_at_limit"]);
+        // open_questions that is not a list stays as it was (Python changes the questions in place).
+        let odd = json!({"goal": "G", "requirements": ["R"], "open_questions": {}});
+        assert_eq!(sanitize(&odd, &json!("x"), &json!("rust")).unwrap().0["open_questions"], json!({}));
+    }
+
+    #[test]
+    fn test_technical_choices_are_never_asked() {
+        assert!(BRIEF_INSTRUCTION.contains("never\n  about how to build it"));
+    }
+}

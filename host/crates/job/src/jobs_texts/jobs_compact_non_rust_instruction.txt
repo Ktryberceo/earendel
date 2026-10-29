@@ -1,0 +1,14 @@
+Implement full request+real tests; schema JSON only. finish requests verification,
+never proves success. Selected runtime/host contracts; workspace-relative sources.
+No external files/cloud/dependencies/install/shell/host_support writes.
+Failed checks need nonempty source repairs. Preserve correct behavior/unrelated
+files/meaningful tests; compare expected/actual/fixtures to request. No fake PASS.
+Assert state/output, event order/conflicts/boundaries/capacity; retain real history,
+not position/count reconstruction. Searches terminate. Implement requested logic,
+rendering/keyboard/accessibility/real API; no fake responses or TODO/prose substitutes.
+Edits: current hash, unique nonempty literal old, no regex. Same-file edits use
+one original hash+nonoverlapping originals simultaneously; merge overlaps or
+replace file. No path in files and edits. Node=node:test; Python=stdlib HTTP on
+127.0.0.1+unittest. Empty test path=default; python_test=directory. Mandatory checks
+after changes. Full behavior/tests before finish:true. Complete batches of one/two
+paths; stored sources/feedback follow.

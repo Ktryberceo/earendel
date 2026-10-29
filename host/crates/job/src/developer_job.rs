@@ -1,0 +1,1060 @@
+//! Port of `DeveloperJob` (scripts/developer_jobs.py): phases, progress, guarded writes,
+//! mandatory checks, the static review and the context the plan actor reads. The plan loop
+//! (`DeveloperJob.run`) is in `plan_engine.rs`; the tool-loop subclass in `tool_loop.rs`; the v2
+//! review mixin in `review_v2_job.rs`.
+//!
+//! One struct serves the three Python classes (`DeveloperJob`, `ToolLoopJob`, and either with
+//! `ReviewV2Mixin`): `Kind` says which methods are overridden. Mutable state lives behind one
+//! mutex that is never held across a call into the host, so a progress read can run while a
+//! generation is awaited (the Python job is read the same way from the event loop).
+
+use crate::developer_jobs::{self as dj, JobsConfig};
+use crate::developer_review_v2::Fut;
+use crate::jobs_host::{monotonic, Callable, Cancel, JobError, Scope, Workspace, JR};
+use crate::jobs_py::{self as py, dict, get, s};
+use earendel_core::developer_context::{self as dc, pyobj};
+use earendel_core::developer_review as review;
+use pycompat::json::Dumps;
+use pycompat::pyre;
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Mutex, MutexGuard};
+
+/// Which Python class this job is.
+#[derive(Debug, Clone, Default)]
+pub struct Kind {
+    pub tool_loop: bool,
+    pub review_v2: bool,
+}
+
+/// Class attributes a subclass may override (`type('X', (ToolLoopJob,), {...})`).
+#[derive(Debug, Clone)]
+pub struct ClassAttrs {
+    pub brief_first: bool,
+    pub shell: bool,
+    pub acceptance_first: bool,
+    pub input_dir: String,
+    pub check_dir: String,
+    pub max_input_files: usize,
+    pub max_input_bytes: usize,
+    pub input_preview_lines: usize,
+    pub input_preview_chars: usize,
+    pub refusals_per_source: i64,
+    pub review_v2_thinking: Value,
+    pub review_v2_model: Value,
+}
+
+impl Default for ClassAttrs {
+    fn default() -> Self {
+        ClassAttrs {
+            brief_first: false,
+            shell: true,
+            acceptance_first: false,
+            input_dir: "build/in".into(),
+            check_dir: "build/host-check".into(),
+            max_input_files: 4,
+            max_input_bytes: 1024 * 1024,
+            input_preview_lines: 8,
+            input_preview_chars: 1500,
+            refusals_per_source: 2,
+            review_v2_thinking: json!(true),
+            review_v2_model: Value::Null,
+        }
+    }
+}
+
+/// The objects one call works with. In the bridge they are the Python objects of the proxy,
+/// rebuilt for every call; in the host they are the job's Rust collaborators.
+pub struct Host<'a> {
+    pub workspace: &'a dyn Workspace,
+    pub cancel: &'a dyn Cancel,
+    pub generator: Option<&'a dyn Callable>,
+    pub reviewer: Option<&'a dyn Callable>,
+    pub chat: Option<&'a dyn Callable>,
+    pub notify: Option<&'a dyn Callable>,
+    pub briefer: Option<&'a dyn Callable>,
+    pub progress_observer: Option<&'a dyn Callable>,
+    pub live_sink: Option<&'a dyn Callable>,
+    pub acceptance_generate: Option<&'a dyn Callable>,
+    pub review_v2_generate: Option<&'a dyn Callable>,
+    /// Methods replaced on the instance (`job.wait_for_engine = f`, `patch.object(job, 'check')`).
+    pub overrides: HashMap<String, &'a dyn Callable>,
+    /// The engine probe of `wait_for_engine` when the host provides one (the bridge does).
+    pub engine_probe: Option<&'a dyn Callable>,
+    /// Module functions the job calls by global name, when the host provides them.
+    pub thinking_supported: Option<&'a dyn Callable>,
+    /// `developer_tools.chat_turn` as `make_brief` finds it at call time, and as
+    /// `ollama_generate` bound it at definition (review v2 and acceptance defaults).
+    pub chat_turn_module: Option<&'a dyn Callable>,
+    pub chat_turn_default: Option<&'a dyn Callable>,
+    pub transport: &'a dyn Transport,
+}
+
+/// The default model transport when no callable replaces it (production host).
+pub trait Transport {
+    /// `thinking_supported(model)`.
+    fn thinking_supported<'a>(&'a self, model: &'a Value) -> Fut<'a, JR<bool>>;
+    /// `wait_for_engine(limit)`'s probe of the local engine.
+    fn engine_answers<'a>(&'a self, limit: f64) -> Fut<'a, JR<bool>>;
+}
+
+/// `await generator(model, messages, timeout=...)`.
+pub trait Generator {
+    fn generate<'a>(&'a self, model: Value, messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>>;
+}
+
+/// A host callable used as a generator.
+pub struct CallableGenerator<'c>(pub Option<&'c dyn Callable>);
+
+impl Generator for CallableGenerator<'_> {
+    fn generate<'a>(&'a self, model: Value, messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let Some(f) = self.0 else {
+                return Err(JobError::raise("TypeError", "'NoneType' object is not callable"));
+            };
+            let mut kwargs = Map::new();
+            kwargs.insert("timeout".into(), timeout);
+            f.call(vec![model, messages], kwargs, scope).await
+        })
+    }
+}
+
+/// `_review_attempt`.
+#[derive(Debug, Clone)]
+pub struct ReviewAttempt {
+    pub identity: String,
+    pub checks: Vec<Value>,
+    /// Identity of the report object (`previous['report'] is report`), and the report.
+    pub report_gen: u64,
+    pub report: Value,
+    pub reviewer: Option<u64>,
+    pub actor_summary_sha256: String,
+}
+
+/// Every attribute of the Python job.
+#[derive(Debug, Clone)]
+pub struct State {
+    pub contract: Value,
+    pub model: Value,
+    pub review_report: Value,
+    pub report_gen: u64,
+    pub review_status: String,
+    pub review_attempt: Option<ReviewAttempt>,
+    pub review_reconsidered: BTreeSet<String>,
+    pub review_reconsideration_completed: BTreeSet<String>,
+    pub completed_check_batches: HashMap<String, BTreeSet<String>>,
+    pub started: f64,
+    pub deadline: f64,
+    pub history: Vec<Value>,
+    pub feedback: Vec<Value>,
+    pub progress: Map<String, Value>,
+    pub phase_at: f64,
+    pub last_event: f64,
+    pub last_fragment: Option<f64>,
+    pub progress_emitted_at: Option<f64>,
+    pub stream_previous: (i128, i128),
+    pub host_context_prerequisites: Option<Value>,
+    pub support: Value,
+    pub prepared_support: Value,
+    pub migration_binding: Value,
+    pub migration_stage: Value,
+    pub migration_ready: bool,
+    pub migration_result: Value,
+    pub source_readonly: bool,
+    /// `getattr(self, 'generation_limit_s', GENERATION_LIMIT_S)`.
+    pub generation_limit_s: Option<Value>,
+    /// Inside the tool loop's `LIVE.set(self.live_sink)`.
+    pub live_active: bool,
+    pub tl: crate::tool_loop::ToolState,
+    /// `_review_v2_refused` (ReviewV2Mixin).
+    pub review_v2_refused: Option<BTreeMap<String, i64>>,
+}
+
+pub struct Job {
+    pub kind: Kind,
+    /// Class attributes, refreshed by each bridge call (an instance may set one).
+    pub attrs: Mutex<ClassAttrs>,
+    pub cfg: Mutex<JobsConfig>,
+    pub state: Mutex<State>,
+}
+
+/// `min(a, b)` as Python returns it (the first minimal argument keeps its type).
+pub fn py_min(a: Value, b: Value) -> Value {
+    match (py::num(&a), py::num(&b)) {
+        (Some(x), Some(y)) if y < x => b,
+        _ => a,
+    }
+}
+
+/// `max(a, b)` as Python returns it.
+pub fn py_max(a: Value, b: Value) -> Value {
+    match (py::num(&a), py::num(&b)) {
+        (Some(x), Some(y)) if y > x => b,
+        _ => a,
+    }
+}
+
+impl Job {
+    pub fn st(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The class attributes (`self.shell`, `self.INPUT_DIR`, ...).
+    pub fn a(&self) -> ClassAttrs {
+        self.attrs.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn cfg(&self) -> JobsConfig {
+        self.cfg.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn contract(&self) -> Value {
+        self.st().contract.clone()
+    }
+
+    pub fn contract_get(&self, key: &str) -> Value {
+        get(&self.st().contract, key).clone()
+    }
+
+    /// `self.contract[key]` (KeyError when missing).
+    pub fn contract_idx(&self, key: &str) -> JR<Value> {
+        let contract = self.contract();
+        py::idx(&contract, key).cloned()
+    }
+
+    pub fn history_push(&self, row: Value) {
+        self.st().history.push(row);
+    }
+
+    pub fn history(&self) -> Vec<Value> {
+        self.st().history.clone()
+    }
+
+    /// `DeveloperJob.__init__` (and `ToolLoopJob.__init__` for a tool loop). `limit_s` arrives
+    /// as the contract's value; `round_limit` as MAX_ROUNDS at construction.
+    pub fn new(kind: Kind, attrs: ClassAttrs, cfg: JobsConfig, contract: Value, model: Value, prepared_support: Value) -> Job {
+        let started = monotonic();
+        let state = State {
+            contract,
+            model,
+            review_report: Value::Null,
+            report_gen: 0,
+            review_status: "not_started".into(),
+            review_attempt: None,
+            review_reconsidered: BTreeSet::new(),
+            review_reconsideration_completed: BTreeSet::new(),
+            completed_check_batches: HashMap::new(),
+            started,
+            deadline: started,
+            history: Vec::new(),
+            feedback: Vec::new(),
+            progress: Map::new(),
+            phase_at: started,
+            last_event: started,
+            last_fragment: None,
+            progress_emitted_at: None,
+            stream_previous: (0, 0),
+            host_context_prerequisites: None,
+            support: Value::Null,
+            prepared_support,
+            migration_binding: Value::Null,
+            migration_stage: Value::Null,
+            migration_ready: false,
+            migration_result: Value::Null,
+            source_readonly: false,
+            generation_limit_s: None,
+            live_active: false,
+            tl: crate::tool_loop::ToolState::default(),
+            review_v2_refused: None,
+        };
+        Job { kind, attrs: Mutex::new(attrs), cfg: Mutex::new(cfg), state: Mutex::new(state) }
+    }
+
+    /// The body of `DeveloperJob.__init__` that talks to the workspace.
+    pub async fn init(&self, h: &Host<'_>, migration_binding: Value) -> JR<()> {
+        let cfg = self.cfg();
+        let contract = self.contract();
+        {
+            let mut st = self.st();
+            let limit = if py::has(&contract, "limit_s") { get(&contract, "limit_s").clone() } else { json!(cfg.developer_limit_s as i64) };
+            let limit = py_min(limit, json!(cfg.developer_limit_s as i64));
+            st.deadline = st.started + py::num(&limit).unwrap_or(f64::NAN);
+            let mut progress = Map::new();
+            for (k, v) in [
+                ("phase", s("preparing")),
+                ("round", json!(0)),
+                ("round_limit", json!(cfg.max_rounds)),
+                ("output_bytes", json!(0)),
+                ("thinking_bytes", json!(0)),
+                ("checks_started", json!(0)),
+                ("checks_completed", json!(0)),
+                ("checks_passed", json!(0)),
+                ("checks_failed", json!(0)),
+            ] {
+                progress.insert(k.into(), v);
+            }
+            st.progress = progress;
+        }
+        if !migration_binding.is_null() {
+            if get(&contract, "needs_migration") != &json!(true) {
+                return Err(JobError::value("migration_not_requested"));
+            }
+            self.st().migration_binding = migration_binding;
+            self.validate_migration_binding(h)?;
+        } else if get(&contract, "needs_migration") == &json!(true) {
+            return Err(JobError::value("copied_data_selection_required"));
+        }
+        let readonly = get(&contract, "source_readonly") == &json!(true)
+            && get(&contract, "runtime").as_str().is_some_and(|r| r == "node" || r == "python");
+        self.st().source_readonly = readonly;
+        if readonly {
+            let snapshot = self.source_snapshot(h)?;
+            if !snapshot.values().any(|t| !pycompat::text::strip(&py::str_of(t)).is_empty()) {
+                return Err(JobError::value("source_verification_sources_required"));
+            }
+            let has_binding = !self.st().migration_binding.is_null();
+            let sql = snapshot.get("migration.sql").map(py::str_of).unwrap_or_default();
+            if has_binding && pycompat::text::strip(&sql).is_empty() {
+                return Err(JobError::value("source_verification_sql_required"));
+            }
+        }
+        if !self.st().prepared_support.is_null() {
+            self.prepare_support(h, false)
+        } else {
+            // An imported project has no ancestor job receipt. Recognize only
+            // the exact current host tool before admission builds its context.
+            self.prepare_support(h, true)
+        }
+    }
+
+    /// Only the authenticated host resolver supplies copied-data identity.
+    pub fn validate_migration_binding(&self, h: &Host<'_>) -> JR<()> {
+        let binding = self.st().migration_binding.clone();
+        let keys = ["data_id", "generation", "original_sha256", "current"];
+        let ok = py::plain_dict(&binding).is_some_and(|m| m.len() == keys.len() && keys.iter().all(|k| m.contains_key(*k)));
+        if !ok {
+            return Err(JobError::value("invalid_migration_binding"));
+        }
+        let actual = h.workspace.data_inspect(&binding["data_id"])?;
+        let mut picked = Map::new();
+        for key in binding.as_object().expect("dict").keys() {
+            picked.insert(key.clone(), py::idx(&actual, key)?.clone());
+        }
+        if !py::eq(&Value::Object(picked), &binding) {
+            return Err(JobError::value("copied_data_changed"));
+        }
+        Ok(())
+    }
+
+    pub fn close_migration(&self, h: &Host<'_>) -> JR<()> {
+        let stage = {
+            let mut st = self.st();
+            st.migration_ready = false;
+            std::mem::take(&mut st.migration_stage)
+        };
+        if !stage.is_null() {
+            h.workspace.discard_migration(&stage)?;
+        }
+        Ok(())
+    }
+
+    /// Runtime final phase, after reviewed sources were byte-verified/uploaded.
+    pub async fn commit_migration(&self, h: &Host<'_>) -> JR<Value> {
+        let (binding, result, ready, stage) = {
+            let st = self.st();
+            (st.migration_binding.clone(), st.migration_result.clone(), st.migration_ready, st.migration_stage.clone())
+        };
+        if binding.is_null() {
+            return Ok(Value::Null);
+        }
+        if !result.is_null() {
+            return Ok(result);
+        }
+        if !ready || stage.is_null() {
+            return Err(JobError::value("migration_not_verified"));
+        }
+        if h.cancel.is_set() {
+            return Err(JobError::raise("DataError", "cancelled"));
+        }
+        self.validate_migration_binding(h)?;
+        if self.current_review(h)?.is_null() {
+            return Err(JobError::value("review_source_changed"));
+        }
+        let result = match h.workspace.promote_migration(&stage, h.cancel.as_value()) {
+            Ok(result) => result,
+            Err(error) if error.is("DataError") && error.message() == "receipt_publication_failed" => {
+                match h.workspace.recover_migration_promotion(&stage) {
+                    Ok(result) => result,
+                    Err(recovery) if recovery.is("DataError") => {
+                        let observed = h.workspace.data_inspect(&binding["data_id"])?;
+                        let candidate = &stage["proof"]["candidate"];
+                        let generation = py::num(&binding["generation"]).map(|g| g + 1.0);
+                        if py::num(&observed["generation"]) == generation && py::eq(&observed["current"]["sha256"], &candidate["sha256"]) {
+                            let mut pending = observed.as_object().cloned().unwrap_or_default();
+                            pending.insert("publication_pending".into(), json!(true));
+                            self.st().migration_result = Value::Object(pending);
+                        }
+                        return Err(recovery);
+                    }
+                    Err(other) => return Err(other),
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        self.st().migration_result = result.clone();
+        Ok(result)
+    }
+
+    fn support_source(&self) -> JR<Vec<u8>> {
+        let path = self.cfg().scripts_dir.join("developer-support").join("earendel_macos.rs");
+        std::fs::read(&path).map_err(|e| JobError::raise("OSError", e.to_string()))
+    }
+
+    /// Seed empty projects or recognize an exact imported graphical Rust tool.
+    pub fn prepare_support(&self, h: &Host<'_>, imported_only: bool) -> JR<()> {
+        let contract = self.contract();
+        let prepared = self.st().prepared_support.clone();
+        let runtime = py::idx(&contract, "runtime")?.clone();
+        if !prepared.is_null() && runtime.as_str() != Some("rust") {
+            return Err(JobError::value("host_support_runtime_mismatch"));
+        }
+        if prepared.is_null() && (runtime.as_str() != Some("rust") || !py::truthy(get(&contract, "needs_launch"))) {
+            return Ok(());
+        }
+        let paths = h.workspace.list_files()?;
+        let paths = py::list(&paths).to_vec();
+        if prepared.is_null() {
+            if !paths.is_empty() && !paths.iter().any(|row| py::eq(get(row, "path"), &s("earendel_macos.rs"))) {
+                return Ok(());
+            }
+            if imported_only && paths.is_empty() {
+                return Ok(());
+            }
+        }
+        let original = self.support_source()?;
+        // SDK self-tests stay in the authoritative tool source. The application
+        // test executable must count only tests supplied for that application.
+        let marker = b"#[cfg(test)]\nmod tests {";
+        let cut = original.windows(marker.len()).position(|w| w == marker).unwrap_or(original.len());
+        let payload = String::from_utf8(original[..cut].to_vec())
+            .map_err(|_| JobError::raise("UnicodeDecodeError", "'utf-8' codec can't decode"))?;
+        let definition = dict(vec![
+            ("path", s("earendel_macos.rs")),
+            ("source_sha256", s(&py::sha256_hex(&original))),
+            ("workspace_sha256", s(&py::sha256_hex(payload.as_bytes()))),
+            ("api", s(dj::SUPPORT_API)),
+        ]);
+        if !prepared.is_null() {
+            let keys = ["path", "source_sha256", "workspace_sha256"];
+            let ok = py::plain_dict(&prepared).is_some_and(|m| m.len() == 3 && keys.iter().all(|k| m.contains_key(*k)));
+            if !ok {
+                return Err(JobError::value("host_support_receipt_invalid"));
+            }
+            if !py::eq(&prepared["path"], &definition["path"]) || !py::eq(&prepared["source_sha256"], &definition["source_sha256"]) {
+                return Err(JobError::value("host_support_version_unavailable"));
+            }
+            if !py::eq(&prepared["workspace_sha256"], &definition["workspace_sha256"]) {
+                return Err(JobError::value("host_support_receipt_invalid"));
+            }
+            let actual = py::encode(&h.workspace.read_file(&definition["path"])?)?;
+            if !py::eq(&s(&py::sha256_hex(&actual)), &prepared["workspace_sha256"]) {
+                return Err(JobError::value("host_support_changed"));
+            }
+        } else if !paths.is_empty() {
+            // Neither caller metadata nor a filename grants host-tool
+            // identity. Keep different versions as ordinary source; never
+            // replace, truncate or silently trust imported tool bytes.
+            if py::encode(&h.workspace.read_file(&definition["path"])?)? != payload.as_bytes() {
+                return Ok(());
+            }
+        } else {
+            h.workspace.write_file(&definition["path"], &s(&payload))?;
+        }
+        self.st().support = definition;
+        Ok(())
+    }
+
+    pub fn progress_snapshot(&self, now: Option<f64>) -> Value {
+        let now = now.unwrap_or_else(monotonic);
+        let st = self.st();
+        let age = |when: f64| -> Value {
+            let ms = ((now - when) * 1000.0).trunc();
+            json!((ms.max(0.0) as i64).min(3_600_000))
+        };
+        let mut value = st.progress.clone();
+        value.insert("phase_elapsed_ms".into(), age(st.phase_at));
+        value.insert("last_event_age_ms".into(), age(st.last_event));
+        value.insert("last_fragment_age_ms".into(), st.last_fragment.map(age).unwrap_or(Value::Null));
+        dj::clean_job_progress(&Value::Object(value))
+    }
+
+    pub fn progress_event(&self, h: &Host<'_>, phase: Option<&str>, force: bool, counts: Vec<(&str, Value)>) {
+        let now = monotonic();
+        let emit = {
+            let mut st = self.st();
+            if let Some(phase) = phase {
+                st.progress.insert("phase".into(), s(phase));
+                st.phase_at = now;
+            }
+            for (k, v) in counts {
+                st.progress.insert(k.into(), v);
+            }
+            st.last_event = now;
+            h.progress_observer.is_some() && (force || st.progress_emitted_at.is_none_or(|at| now - at >= 1.0))
+        };
+        if emit {
+            // Observability is never allowed to change generation/check outcomes.
+            let snapshot = self.progress_snapshot(Some(now));
+            if let Some(observer) = h.progress_observer {
+                let _ = observer.call_sync(vec![snapshot], Map::new());
+            }
+            self.st().progress_emitted_at = Some(now);
+        }
+    }
+
+    /// The current value of a progress counter, plus one.
+    pub fn bump(&self, key: &str) -> Value {
+        let n = py::num(get(&Value::Object(self.st().progress.clone()), key)).unwrap_or(0.0) as i64;
+        json!(n + 1)
+    }
+
+    pub fn stream_progress(&self, h: &Host<'_>, value: &Value) {
+        let max_plan_bytes = self.cfg().max_plan_bytes as i128;
+        let mut changed = false;
+        {
+            let mut st = self.st();
+            for (source, target) in [("outputbytes", "output_bytes"), ("thinkingbytes", "thinking_bytes")] {
+                let current = get(value, source);
+                let previous = if source == "outputbytes" { st.stream_previous.0 } else { st.stream_previous.1 };
+                if let Some(current) = pyobj::int_i128(current) {
+                    if previous <= current && current <= max_plan_bytes {
+                        let delta = current - previous;
+                        let base = pyobj::int_i128(st.progress.get(target).unwrap_or(&Value::Null)).unwrap_or(0);
+                        st.progress.insert(target.into(), json!(base + delta));
+                        if source == "outputbytes" {
+                            st.stream_previous.0 = current;
+                        } else {
+                            st.stream_previous.1 = current;
+                        }
+                        changed = changed || delta > 0;
+                    }
+                }
+            }
+            if changed {
+                st.last_fragment = Some(monotonic());
+            }
+        }
+        if changed {
+            self.progress_event(h, None, false, vec![]);
+        }
+    }
+
+    pub async fn phase(&self, h: &Host<'_>, value: &str) -> JR<()> {
+        if let Some(notify) = h.notify {
+            notify.call(vec![s(value)], Map::new(), Scope::default()).await?;
+        }
+        Ok(())
+    }
+
+    /// Seconds left before the deadline; CancelledError once cancelled.
+    pub fn remaining(&self, h: &Host<'_>) -> JR<f64> {
+        if h.cancel.is_set() {
+            return Err(JobError::cancelled());
+        }
+        let remaining = self.st().deadline - monotonic();
+        if remaining <= 0.0 {
+            return Err(JobError::timeout("developer_deadline"));
+        }
+        Ok(remaining)
+    }
+
+    pub fn source_snapshot(&self, h: &Host<'_>) -> JR<Map<String, Value>> {
+        let support = self.st().support.clone();
+        let mut snapshot = Map::new();
+        let files = h.workspace.list_files()?;
+        for entry in py::items(&files).cloned().unwrap_or_default() {
+            let path = if py::is_dict(&entry) { py::idx(&entry, "path")?.clone() } else { entry.clone() };
+            let text_path = py::str_of(&path);
+            if text_path.starts_with("build/") || text_path.starts_with("target/") {
+                continue;
+            }
+            if py::truthy(&support) && py::eq(&path, &support["path"]) {
+                let actual = py::encode(&h.workspace.read_file(&path)?)?;
+                if !py::eq(&s(&py::sha256_hex(&actual)), &support["workspace_sha256"]) {
+                    return Err(JobError::value("host_support_changed"));
+                }
+                continue;
+            }
+            let content = h.workspace.read_file(&path)?;
+            snapshot.insert(text_path, content);
+        }
+        Ok(snapshot)
+    }
+
+    fn support_check(&self) -> JR<()> {
+        let support = self.st().support.clone();
+        if py::truthy(&support) {
+            let original = self.support_source()?;
+            if !py::eq(&s(&py::sha256_hex(&original)), &support["source_sha256"]) {
+                return Err(JobError::value("host_support_changed"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn review_messages(&self, h: &Host<'_>) -> JR<Value> {
+        // Bind both immutable prepared bytes and the authoritative host SDK
+        // version; the API description alone never certifies that identity.
+        self.support_check()?;
+        let contract = self.contract();
+        let snapshot = Value::Object(self.source_snapshot(h)?);
+        let (support, binding) = {
+            let st = self.st();
+            (st.support.clone(), st.migration_binding.clone())
+        };
+        let cfg = self.cfg();
+        let migration = s(dj::SQLITE_MIGRATION_SPEC);
+        let input = review::ReviewInput {
+            request: py::idx(&contract, "request")?,
+            runtime: py::idx(&contract, "runtime")?,
+            role: py::idx(&contract, "role")?,
+            source: &snapshot,
+            host_support: &support,
+            context_bytes: &Value::Null,
+            selected_data: if binding.is_null() { &Value::Null } else { &binding },
+            migration_environment: if binding.is_null() { &Value::Null } else { &migration },
+        };
+        Ok(review::build_review_messages(&input, &cfg.job_specs(), &cfg.ws)?)
+    }
+
+    pub fn current_review(&self, h: &Host<'_>) -> JR<Value> {
+        if self.kind.review_v2 {
+            return self.current_review_v2(h);
+        }
+        if self.st().review_report.is_null() {
+            return Ok(Value::Null);
+        }
+        let messages = self.review_messages(h)?;
+        let current = dc::decode_context(&messages[1]["content"], &self.cfg().ws)?;
+        let mut st = self.st();
+        if !py::eq(py::idx(&current, "review_fingerprint")?, py::idx(&st.review_report, "review_fingerprint")?) {
+            st.review_report = Value::Null;
+            st.report_gen += 1;
+            st.review_status = "not_started".into();
+            return Ok(Value::Null);
+        }
+        Ok(st.review_report.clone())
+    }
+
+    /// Exact critic input and fixed review settings, without actor/timing noise.
+    pub fn review_identity(&self, messages: &Value) -> JR<String> {
+        let schema = review::review_schema(dj::plan_schema())?;
+        let value = dict(vec![
+            ("model", self.st().model.clone()),
+            ("response_profile", s("review")),
+            ("think", json!(false)),
+            ("temperature", json!(0)),
+            ("num_ctx", json!(32768)),
+            ("schema", schema),
+            ("messages", messages.clone()),
+        ]);
+        Ok(py::sha256_hex(py::canonical(&value)?.as_bytes()))
+    }
+
+    fn resolver_identity(&self, h: &Host<'_>, profile: &Value, path: &Value) -> JR<String> {
+        let identity = if h.workspace.has("check_identity") {
+            h.workspace.check_identity(profile, path)?
+        } else {
+            py::tuple(vec![profile.clone(), path.clone()])
+        };
+        // Actual host command identity keeps entrypoint aliases equivalent.
+        // JSON also orders valid command tuples alongside raw rejected paths.
+        py::dumps(&identity, &Dumps::new().sorted(true))
+    }
+
+    pub fn check_identity(&self, h: &Host<'_>) -> JR<Vec<Value>> {
+        let feedback = self.st().feedback.clone();
+        let mut rows = Vec::new();
+        for row in &feedback {
+            if !py::has(row, "profile") {
+                continue;
+            }
+            let path = if py::has(row, "path") { get(row, "path").clone() } else { s("") };
+            let identity = self.resolver_identity(h, py::idx(row, "profile")?, &path)?;
+            rows.push(json!([identity, get(row, "ok"), get(row, "exit_code"), py::truthy(get(row, "timed_out")), py::truthy(get(row, "cancelled"))]));
+        }
+        rows.sort_by_key(|r| py::dumps_default(r).unwrap_or_default());
+        Ok(rows)
+    }
+
+    pub fn review_no_progress(&self, h: &Host<'_>) -> JR<bool> {
+        if self.kind.review_v2 {
+            return self.review_no_progress_v2(h);
+        }
+        let report = self.current_review(h)?;
+        let (previous, report_gen) = {
+            let st = self.st();
+            (st.review_attempt.clone(), st.report_gen)
+        };
+        if report.is_null() || py::truthy(py::idx(&report, "finish")?) {
+            return Ok(false);
+        }
+        let Some(previous) = previous else { return Ok(false) };
+        if previous.report_gen != report_gen || previous.reviewer != h.reviewer.map(|r| r.identity()) {
+            return Ok(false);
+        }
+        if previous.identity != self.review_identity(&self.review_messages(h)?)? {
+            return Ok(false);
+        }
+        Ok(previous.checks == self.check_identity(h)?)
+    }
+
+    /// A completed unresolved contestation leaves repair, not another empty completion.
+    pub fn review_repair_required(&self, h: &Host<'_>) -> JR<bool> {
+        if self.kind.review_v2 {
+            return Ok(false);
+        }
+        let (readonly, status) = {
+            let st = self.st();
+            (st.source_readonly, st.review_status.clone())
+        };
+        if readonly || status != "concern" || !self.review_no_progress(h)? {
+            return Ok(false);
+        }
+        let st = self.st();
+        Ok(st.review_attempt.as_ref().is_some_and(|a| st.review_reconsideration_completed.contains(&a.identity)))
+    }
+
+    /// A changed, bounded response requests inspection; it never grants PASS.
+    pub fn reconsideration(&self, actor_summary: &Value) -> Value {
+        if self.kind.review_v2 {
+            return Value::Null;
+        }
+        let bytes = self.cfg().reconsideration_bytes;
+        let mut st = self.st();
+        let Some(previous) = st.review_attempt.clone() else { return Value::Null };
+        let Some(summary) = actor_summary.as_str().filter(|t| !pycompat::text::strip(t).is_empty()) else {
+            return Value::Null;
+        };
+        let digest = py::sha256_hex(summary.as_bytes());
+        let prior = get(&st.review_report, "summary").clone();
+        if summary.len() > bytes
+            || st.review_reconsidered.contains(&previous.identity)
+            || digest == previous.actor_summary_sha256
+            || prior.as_str() == Some(summary)
+        {
+            return Value::Null;
+        }
+        // Consume before constructing/calling the critic. Timeout, Stop or an
+        // invalid response cannot reopen the same unchanged project's allowance.
+        st.review_reconsidered.insert(previous.identity.clone());
+        dict(vec![
+            ("prior_concern", prior),
+            ("actor_response", s(summary)),
+            ("base_review_input_sha256", s(&previous.identity)),
+        ])
+    }
+
+    /// True once the local engine answers again (a restart or an update stops it briefly).
+    pub async fn wait_for_engine(&self, h: &Host<'_>, limit: Value) -> JR<bool> {
+        if let Some(f) = h.overrides.get("wait_for_engine") {
+            let value = f.call(vec![limit], Map::new(), Scope::default()).await?;
+            return Ok(py::truthy(&value));
+        }
+        if let Some(probe) = h.engine_probe {
+            let value = probe.call(vec![limit], Map::new(), Scope::default()).await?;
+            return Ok(py::truthy(&value));
+        }
+        h.transport.engine_answers(py::num(&limit).unwrap_or(0.0)).await
+    }
+
+    pub async fn generation(&self, h: &Host<'_>, generator: &dyn Generator, messages: Value) -> JR<Value> {
+        // A stream cut by an engine restart (0.2.10 native chat: Ollama updated itself during the
+        // review of a correct program) is retried once, after the engine answers again.
+        match self.generation_once(h, generator, messages.clone()).await {
+            Ok(value) => return Ok(value),
+            // TimeoutError is an OSError subclass, with its own handling (act-now turn, deadline).
+            Err(error) if error.is("TimeoutError") => return Err(error),
+            Err(error) if error.is("ValueError") || error.is("OSError") => {
+                let reason = if error.is("ValueError") { error.message().to_string() } else { "local_model_unreachable".into() };
+                if !["local_model_truncated", "local_model_incomplete", "local_model_failed", "local_model_unreachable"].contains(&reason.as_str()) {
+                    return Err(error);
+                }
+                let left = self.remaining(h)? - 60.0;
+                let limit = py_min(json!(180), py_max(json!(0), py::float(left)));
+                let back = self.wait_for_engine(h, limit).await?;
+                let upstream = get(&error.metrics(), "upstream_error").clone();
+                self.history_push(dict(vec![
+                    ("phase", s("engine_retry")),
+                    ("reason", s(&reason)),
+                    ("engine_back", json!(back)),
+                    ("upstream_error", upstream),
+                ]));
+                if !back {
+                    return Err(error);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        self.generation_once(h, generator, messages).await
+    }
+
+    async fn generation_once(&self, h: &Host<'_>, generator: &dyn Generator, messages: Value) -> JR<Value> {
+        let remaining = self.remaining(h)?;
+        if remaining <= 1.0 {
+            return Err(JobError::timeout("developer_deadline"));
+        }
+        let limit = self.st().generation_limit_s.clone().unwrap_or_else(|| {
+            let g = self.cfg().generation_limit_s;
+            if g.fract() == 0.0 { json!(g as i64) } else { py::float(g) }
+        });
+        let generation_timeout = py_min(limit.clone(), py::float(remaining - 1.0));
+        self.st().stream_previous = (0, 0);
+        let scope = Scope { deadline: Some(monotonic() + remaining), stream: true, live: self.st().live_active };
+        let model = self.st().model.clone();
+        // `async with asyncio.timeout(remaining)`: a Rust generator is cancelled (dropped) at the
+        // deadline; a Python one gets the same timeout from the bridge (`Scope::deadline`).
+        let outcome = match tokio::time::timeout(
+            std::time::Duration::from_secs_f64(remaining.max(0.0)),
+            generator.generate(model, messages, generation_timeout.clone(), scope),
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(_) => Err(JobError::timeout("")),
+        };
+        self.progress_event(h, None, true, vec![]);
+        let result = match outcome {
+            Ok(result) => result,
+            Err(error) if error.is("TimeoutError") => {
+                if py::num(&generation_timeout) < py::num(&limit) {
+                    let metrics = error.metrics_or_cause();
+                    return Err(JobError::timeout("developer_deadline").with("metrics", metrics));
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        self.remaining(h)?;
+        Ok(result)
+    }
+
+    /// The plan job's static review (`generate_review` or the injected reviewer).
+    pub async fn review(&self, h: &Host<'_>, step: Value, actor_summary: Value, reconsideration: Value) -> JR<bool> {
+        if self.kind.review_v2 {
+            return self.review_v2(h, step).await;
+        }
+        let cfg = self.cfg();
+        let base_messages = self.review_messages(h)?;
+        let captured = dc::decode_context(&base_messages[1]["content"], &cfg.ws)?;
+        let identity = self.review_identity(&base_messages)?;
+        let reviewer_id = h.reviewer.map(|r| r.identity());
+        let messages = if reconsideration.is_null() {
+            base_messages.clone()
+        } else {
+            review::with_reconsideration(&base_messages, &reconsideration, &cfg.job_specs(), &cfg.ws)?
+        };
+        let input_identity = self.review_identity(&messages)?;
+        self.st().review_status = "pending".into();
+        self.progress_event(h, Some("review"), true, vec![]);
+        self.phase(h, "Progetto: eseguo una review statica del comportamento.").await?;
+        let generated = self.generation(h, &CallableGenerator(h.reviewer), messages).await?;
+        let (plan, metrics) = py::unpack2(generated)?;
+        dj::validate_plan(&plan, false, cfg.max_plan_bytes)?;
+        let verdict = review::validate_review(&plan)?;
+        let actual_messages = self.review_messages(h)?;
+        let actual = dc::decode_context(&actual_messages[1]["content"], &cfg.ws)?;
+        if !py::eq(py::idx(&actual, "review_fingerprint")?, py::idx(&captured, "review_fingerprint")?)
+            || self.review_identity(&actual_messages)? != identity
+            || h.reviewer.map(|r| r.identity()) != reviewer_id
+        {
+            return Err(JobError::value("review_source_changed"));
+        }
+        let mut report = verdict.as_object().cloned().unwrap_or_default();
+        report.insert("model".into(), self.st().model.clone());
+        for key in ["review_fingerprint", "source_fingerprint", "request_sha256"] {
+            report.insert(key.into(), py::idx(&captured, key)?.clone());
+        }
+        report.insert("summary_sha256".into(), s(&py::sha_text(&verdict["summary"])?));
+        let report = Value::Object(report);
+        let finish = py::truthy(&verdict["finish"]);
+        let checks = self.check_identity(h)?;
+        {
+            let mut st = self.st();
+            st.review_report = report.clone();
+            st.report_gen += 1;
+            st.review_status = if finish { "completed".into() } else { "concern".into() };
+            let summary_sha = py::sha256_hex(py::str_or_empty(&actor_summary).as_bytes());
+            st.review_attempt = Some(ReviewAttempt {
+                identity: identity.clone(),
+                checks,
+                report_gen: st.report_gen,
+                report: report.clone(),
+                reviewer: reviewer_id,
+                actor_summary_sha256: summary_sha,
+            });
+            if !reconsideration.is_null() {
+                st.review_reconsideration_completed.insert(identity.clone());
+            }
+            let mut row = Map::new();
+            row.insert("step".into(), step);
+            row.insert("phase".into(), s("review"));
+            row.insert("scope".into(), s("model_static_review"));
+            for (k, v) in report.as_object().expect("dict") {
+                row.insert(k.clone(), v.clone());
+            }
+            row.insert("metrics".into(), metrics);
+            row.insert("review_input_sha256".into(), s(&input_identity));
+            row.insert("base_review_input_sha256".into(), s(&identity));
+            if !reconsideration.is_null() {
+                row.insert("reconsideration".into(), reconsideration);
+            }
+            st.history.push(Value::Object(row));
+        }
+        Ok(finish)
+    }
+
+    pub fn mandatory_checks(&self, h: &Host<'_>) -> JR<Vec<Value>> {
+        if let Some(f) = h.overrides.get("mandatory_checks") {
+            return Ok(py::list(&f.call_sync(vec![], Map::new())?).to_vec());
+        }
+        let contract = self.contract();
+        let runtime = py::idx(&contract, "runtime")?.clone();
+        let mut checks = Vec::new();
+        if runtime.as_str() == Some("rust") {
+            let files = h.workspace.list_files()?;
+            let paths: Vec<Value> = py::items(&files)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|x| if py::is_dict(&x) { get(&x, "path").clone() } else { x })
+                .collect();
+            let has = |p: &str| paths.iter().any(|x| x.as_str() == Some(p));
+            if has("main.rs") || !has("Cargo.toml") {
+                checks.push(json!({"profile": "rust_build", "path": "main.rs"}));
+                checks.push(json!({"profile": "rust_test", "path": "main.rs"}));
+            } else {
+                checks.push(json!({"profile": "cargo_build", "path": ""}));
+                checks.push(json!({"profile": "cargo_test", "path": ""}));
+            }
+        } else if runtime.as_str() == Some("python") {
+            checks.push(json!({"profile": "python_check", "path": ""}));
+            checks.push(json!({"profile": "python_test", "path": ""}));
+        } else {
+            let files = h.workspace.list_files()?;
+            let mut paths = Vec::new();
+            for row in py::list(&files) {
+                let path = py::idx(row, "path")?;
+                let t = py::str_of(path);
+                if t.ends_with(".js") || t.ends_with(".mjs") || t.ends_with(".cjs") {
+                    paths.push(path.clone());
+                }
+            }
+            if paths.is_empty() {
+                paths.push(s("main.js"));
+            }
+            for path in paths {
+                checks.push(dict(vec![("profile", s("node_check")), ("path", path)]));
+            }
+            checks.push(json!({"profile": "node_test", "path": ""}));
+        }
+        if !self.st().migration_binding.is_null() {
+            checks.push(json!({"profile": "sqlite_migrate", "path": "migration.sql"}));
+        }
+        if self.kind.tool_loop && self.script_only() {
+            checks.retain(|c| !py::str_of(&c["profile"]).ends_with("_test"));
+        }
+        Ok(checks)
+    }
+
+    pub async fn check(&self, h: &Host<'_>, check: &Value, remaining: f64) -> JR<Value> {
+        if let Some(f) = h.overrides.get("check") {
+            return f.call(vec![check.clone(), py::float(remaining)], Map::new(), Scope::default()).await;
+        }
+        if get(check, "profile").as_str() != Some("sqlite_migrate") {
+            let timeout = py_min(json!(120), py::float(remaining));
+            return h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout).await;
+        }
+        let binding = self.st().migration_binding.clone();
+        if binding.is_null() {
+            return Err(JobError::value("copied_data_selection_required"));
+        }
+        self.validate_migration_binding(h)?;
+        self.close_migration(h)?;
+        let stage = h
+            .workspace
+            .stage_migration(
+                binding["data_id"].clone(),
+                binding["current"]["user_version"].clone(),
+                s("migration.sql"),
+                h.cancel.as_value(),
+                py_min(json!(30), py::float(remaining)),
+            )
+            .await?;
+        if !py::truthy(get(&stage, "ok")) {
+            let mut stage = stage;
+            if let Some(m) = stage.as_object_mut() {
+                m.shift_remove("\u{0}stage");
+            }
+            return Ok(stage);
+        }
+        self.st().migration_stage = stage.clone();
+        // Only inert metadata goes to the model, history and receipt. The
+        // stage capability and private filesystem paths remain host-only.
+        let mut out = py::plain_dict(py::idx(&stage, "execution")?).cloned().unwrap_or_default();
+        out.insert("migration_proof".into(), py::idx(&stage, "proof")?.clone());
+        out.insert("promoted".into(), json!(false));
+        Ok(Value::Object(out))
+    }
+
+    pub fn verification_binding(&self, h: &Host<'_>) -> JR<Option<String>> {
+        // Migration staging has its own mutable data lifecycle. Do not suppress
+        // its checks using source-only observations; readonly requests also keep
+        // their established verification flow.
+        let (readonly, binding) = {
+            let st = self.st();
+            (st.source_readonly, st.migration_binding.clone())
+        };
+        if readonly || !binding.is_null() {
+            return Ok(None);
+        }
+        let source = self.source_snapshot(h)?;
+        self.support_check()?;
+        let mut hashes = Map::new();
+        for (path, text_value) in &source {
+            hashes.insert(path.clone(), s(&py::sha_text(text_value)?));
+        }
+        let contract = self.contract();
+        let (model, support) = {
+            let st = self.st();
+            (st.model.clone(), st.support.clone())
+        };
+        let value = dict(vec![
+            ("source", Value::Object(hashes)),
+            ("request", py::idx(&contract, "request")?.clone()),
+            ("runtime", py::idx(&contract, "runtime")?.clone()),
+            ("role", py::idx(&contract, "role")?.clone()),
+            ("model", model),
+            ("host_support", support),
+            ("prerequisites", h.workspace.prerequisites()?),
+        ]);
+        Ok(Some(py::sha256_hex(py::canonical(&value)?.as_bytes())))
+    }
+
+    pub fn canonical_check(&self, h: &Host<'_>, check: &Value) -> JR<String> {
+        self.resolver_identity(h, py::idx(check, "profile")?, py::idx(check, "path")?)
+    }
+
+    /// The plan actor's messages (`DeveloperJob.context`).
+    pub fn context(&self, h: &Host<'_>) -> JR<Value> {
+        if let Some(f) = h.overrides.get("context") {
+            return f.call_sync(vec![], Map::new());
+        }
+        crate::plan_context::context(self, h)
+    }
+}
+
+/// `re.fullmatch(r'edits\[\d+\]\.path', field)`.
+pub fn edit_path_field(field: &str) -> bool {
+    pyre!(r"edits\[\d+\]\.path").is_fullmatch(field)
+}

@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"contradictions": {"type": "array", "maxItems": 12, "items": {"type": "object", "properties": {"item": {"type": "string", "maxLength": 8}, "request_says": {"type": "string", "maxLength": 300}}, "required": ["item", "request_says"]}}}, "required": ["contradictions"]}

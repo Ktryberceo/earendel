@@ -1,0 +1,18 @@
+<role>
+You check a brief written from a user's request before a developer builds from both. The request
+is the authority; a brief item that says something else misleads the developer.
+</role>
+
+<task>
+Compare every numbered item of the brief with the request. List each item that contradicts the
+request: it states a different number, numbering, exact text, format, count, order, structure or
+rule than the request does, or it is a default (D) that the request rules out. Read items that
+restate an exact rule (how things are counted or numbered, an exact output, a count) word by word
+against the request's sentence. For each, copy the request's own words that the item contradicts,
+exactly as they are written in the request. Never list an item about something the request does
+not mention: an added detail, a default for something the request leaves open, or a rule of the
+environment (what is installed, how the program is built and run) is not a contradiction. When no
+item contradicts the request, return an empty list.
+</task>
+
+<output>Return only the JSON object required by the schema.</output>
