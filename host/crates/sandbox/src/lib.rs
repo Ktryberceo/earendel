@@ -39,9 +39,12 @@ pub mod runs;
 pub mod sessions;
 pub mod staging;
 pub mod sweep;
+pub mod web;
 pub mod workspace;
 #[cfg(test)]
 mod workspace_tests;
+#[cfg(test)]
+mod web_tests;
 
 pub use workspace::{HostConfig, Workspace};
 
@@ -105,6 +108,7 @@ pub enum WorkspaceError {
     ScreenPatternUnavailable,
     SourceCreationRequired,
     SourceLimit,
+    WebCheckUnavailable,
     SourcesChanged,
     StaleAppBundle,
     TestPortsUnavailable,
@@ -163,6 +167,7 @@ impl WorkspaceError {
         WorkspaceError::RestrictedFile,
         WorkspaceError::ScreenPatternUnavailable,
         WorkspaceError::SourceCreationRequired,
+        WorkspaceError::WebCheckUnavailable,
         WorkspaceError::SourceLimit,
         WorkspaceError::SourcesChanged,
         WorkspaceError::StaleAppBundle,
@@ -221,6 +226,7 @@ impl WorkspaceError {
             WorkspaceError::ProfilePathForbidden => "profile_path_forbidden",
             WorkspaceError::RestrictedFile => "restricted_file",
             WorkspaceError::ScreenPatternUnavailable => "screen_pattern_unavailable",
+            WorkspaceError::WebCheckUnavailable => "web_check_unavailable",
             WorkspaceError::SourceCreationRequired => "source_creation_required",
             WorkspaceError::SourceLimit => "source_limit",
             WorkspaceError::SourcesChanged => "sources_changed",

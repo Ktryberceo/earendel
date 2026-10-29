@@ -3,7 +3,7 @@
 // would (click a control by its accessible name, type into a field, press a key) and reports
 // what the page showed, its console errors and a screenshot.
 //
-//   web_check < request.json > result.json
+//   web_check request.json > result.json      (or the request on standard input)
 //
 // request: {"url": "http://127.0.0.1:PORT/", "steps": [{"action": "click|type|press",
 //           "target": "accessible name", "text": "..."}], "screenshot": "/path.png",
@@ -332,7 +332,13 @@ func emit(_ value: [String: Any]) -> Never {
     exit(0)
 }
 
-let input = FileHandle.standardInput.readDataToEndOfFile()
+let input: Data
+if CommandLine.arguments.count == 2 {
+    guard let data = FileManager.default.contents(atPath: CommandLine.arguments[1]) else { fail("cannot read \(CommandLine.arguments[1])") }
+    input = data
+} else {
+    input = FileHandle.standardInput.readDataToEndOfFile()
+}
 guard let request = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
       let address = request["url"] as? String, let url = URL(string: address),
       url.scheme == "http", url.host == "127.0.0.1", let port = url.port else { fail("request needs url http://127.0.0.1:PORT/...") }
@@ -390,8 +396,17 @@ func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
         var shooting = true
         check.webView.takeSnapshot(with: nil) { image, _ in shot = image; shooting = false }
         _ = wait(until: Date().addingTimeInterval(5)) { !shooting }
-        if let tiff = shot?.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
-           let png = bitmap.representation(using: .png, properties: [:]), (try? png.write(to: URL(fileURLWithPath: path))) != nil {
+        // One pixel per point: a Retina capture of a busy page can pass the host's 1 MiB limit.
+        let size = check.webView.bounds.size
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
+                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        if let shot, let bitmap, let context = NSGraphicsContext(bitmapImageRep: bitmap) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            shot.draw(in: NSRect(origin: .zero, size: size))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        if shot != nil, let png = bitmap?.representation(using: .png, properties: [:]), (try? png.write(to: URL(fileURLWithPath: path))) != nil {
             result["screenshot"] = true
         } else {
             result["screenshot"] = false

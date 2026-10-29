@@ -106,20 +106,32 @@ impl Workspace {
     /// `_screen_pattern_tool()`: the host's screen fixture (developer-support/screen_pattern.swift),
     /// compiled once into `~/Library/Caches/Earendel`.
     pub fn screen_pattern_tool(&self) -> Result<PathBuf> {
-        let source = self.support_dir.as_ref().map(|dir| dir.join("screen_pattern.swift"));
+        self.swift_tool("screen_pattern", WorkspaceError::ScreenPatternUnavailable)
+    }
+
+    /// A host tool written in Swift (`developer-support/<name>.swift`), compiled once per source
+    /// digest into `~/Library/Caches/Earendel`; `missing` when the source or swiftc is not there.
+    pub(crate) fn swift_tool(&self, name: &str, missing: WorkspaceError) -> Result<PathBuf> {
+        let source = self.support_dir.as_ref().map(|dir| dir.join(format!("{name}.swift")));
         let swiftc = which("swiftc").or_else(|| Path::new("/usr/bin/swiftc").exists().then(|| "/usr/bin/swiftc".to_owned()));
         let (Some(source), Some(swiftc)) = (source.filter(|s| s.is_file()), swiftc) else {
-            return Err(WorkspaceError::ScreenPatternUnavailable.into());
+            return Err(missing.into());
         };
         let tag = digest(&std::fs::read(&source)?)[..16].to_owned();
         let cache = PathBuf::from(PyPath::new(&home()).join("Library/Caches/Earendel").as_string());
-        let binary = cache.join(format!("screen_pattern-{tag}"));
+        let binary = cache.join(format!("{name}-{tag}"));
         if !binary.is_file() {
             std::fs::create_dir_all(&cache)?;
-            let built = host::run(&[&swiftc, "-O", &source.to_string_lossy(), "-o", &binary.to_string_lossy()], None, Duration::from_secs(300));
+            // Built under a private name and renamed: two checks compiling at once never run a
+            // half-written binary.
+            let partial = cache.join(format!("{name}-{tag}.{}", crate::exec::uuid4_hex()));
+            let built = host::run(&[&swiftc, "-O", &source.to_string_lossy(), "-o", &partial.to_string_lossy()], None, Duration::from_secs(300));
             match built {
-                Ok(output) if output.code == 0 && binary.is_file() => {}
-                Ok(_) => return Err(WorkspaceError::ScreenPatternUnavailable.into()),
+                Ok(output) if output.code == 0 && partial.is_file() => std::fs::rename(&partial, &binary)?,
+                Ok(_) => {
+                    let _ = std::fs::remove_file(&partial);
+                    return Err(missing.into());
+                }
                 Err(HostError::Os(errno)) => return Err(Error::Os(errno)),
                 Err(HostError::Value) => return Err(Error::Value),
                 Err(HostError::Timeout) => return Err(Error::Timeout),
