@@ -756,6 +756,9 @@ impl NativeEnv {
     fn call_live(&self, live: &Arc<Live>, view_ref: &Value, method: &str, args: &[Value]) -> R<Value> {
         let rt = Rt::new(self);
         let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Null);
+        if let Some(value) = live_view_extra(&live.view, method, args) {
+            return Ok(value);
+        }
         match method {
             "close" => live.view.close(&rt, view_ref).map(|_| Value::Null),
             "render" => live.view.render(&rt, view_ref).map(|s| json!(s)),
@@ -764,6 +767,22 @@ impl NativeEnv {
             "flush" => live.view.flush(&rt, view_ref, &arg(0)).map(|_| Value::Null),
             other => Err(attribute_error("LiveView", other)),
         }
+    }
+}
+
+/// The LiveView methods that need no runtime: `note(name, text)` (the delivery's folded "Cosa avevo
+/// previsto" step), `blocks()` and `answer_blocks()`, as the test bridge's LiveView dispatches them.
+/// None for any other method.
+fn live_view_extra(view: &LiveView, method: &str, args: &[Value]) -> Option<Value> {
+    let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Null);
+    match method {
+        "note" => {
+            view.note(&arg(0), &arg(1));
+            Some(Value::Null)
+        }
+        "blocks" => Some(json!(view.blocks())),
+        "answer_blocks" => Some(json!(view.answer_blocks())),
+        _ => None,
     }
 }
 
@@ -1449,3 +1468,23 @@ impl DeveloperRuntime for NativeRuntime {
 /// `Trace` and `Turn` re-exported for the tests of this module.
 pub type TraceAlias = Trace;
 pub type TurnAlias = Turn;
+
+#[cfg(test)]
+mod live_tests {
+    use super::live_view_extra;
+    use crate::developer_runtime::live::LiveView;
+    use serde_json::{json, Value};
+
+    /// 2026-10-29: every delivered project failed with internal_error:AttributeError on the native host,
+    /// because the delivery calls `live.note(...)` ("Cosa avevo previsto") and `live.answer_blocks()`,
+    /// which only the test bridge's LiveView dispatched.
+    #[test]
+    fn the_native_live_view_answers_note_blocks_and_answer_blocks() {
+        let view = LiveView::new();
+        assert_eq!(live_view_extra(&view, "note", &[json!("Cosa avevo previsto"), json!("una tabellina")]), Some(Value::Null));
+        let answer = live_view_extra(&view, "answer_blocks", &[]).expect("answer_blocks is dispatched");
+        assert!(answer.is_string() && answer.as_str().unwrap().contains("Cosa avevo previsto"), "{answer}");
+        assert!(live_view_extra(&view, "blocks", &[]).expect("blocks is dispatched").is_string());
+        assert_eq!(live_view_extra(&view, "teleport", &[]), None);
+    }
+}

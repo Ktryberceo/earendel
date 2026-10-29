@@ -102,15 +102,9 @@ def acceptance_steps(home, cid):
     return rows
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--host', required=True, help="earendel-host binary, or 'python' for task_loop.py")
-    parser.add_argument('--scratch', required=True)
-    parser.add_argument('--python', default=PY312)
-    parser.add_argument('--scripts', default=str(HERE.parents[2] / 'scripts'), help='EARENDEL_SCRIPTS_DIR')
-    parser.add_argument('--job-limit', type=int, default=300)
-    parser.add_argument('--case', choices=sorted(CASES), default='build-app')
-    args = parser.parse_args()
+def isolated_host(args, ollama, text, cid):
+    """Run one chat request through an isolated host (args.host, args.scratch, args.python, args.scripts,
+    args.job_limit) in front of `ollama` and a fake Open WebUI. Returns (state, final text, idle, home)."""
     scratch = Path(args.scratch).resolve()
     home, tmp = scratch / 'home', scratch / 'tmp'
     for sub in ('projects', 'diag', 'sandboxes', 'models'):
@@ -121,9 +115,9 @@ def main():
         real, link = Path.home() / name, home / name
         if real.is_dir() and not link.exists():
             link.symlink_to(real)
-    webui, ollama, port = StoreWebUI(), ExampleValueOllama(args.case), free_port()
+    webui, port = StoreWebUI(), free_port()
     assert port not in LIVE and ollama.port not in LIVE and webui.port not in LIVE
-    python = Path(args.python)
+    python = Path(args.python or PY312)
     env = {
         'PATH': f'{python.parent}:{home}/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(home),
         'TMPDIR': str(tmp) + '/', 'PYTHONDONTWRITEBYTECODE': '1',
@@ -132,7 +126,8 @@ def main():
         'EARENDEL_TEST_TASK_LOOP_PORT': str(port), 'EARENDEL_DIAGNOSTICS_DIR': str(home / 'diag'),
         'EARENDEL_PROJECTS_DIR': str(home / 'projects'),
         'EARENDEL_NATIVE_PROJECT_ACCESS': str(home / 'native-project-access'),
-        'EARENDEL_CHAT_SANDBOX_DIR': str(home / 'sandboxes'), 'EARENDEL_SCRIPTS_DIR': args.scripts,
+        'EARENDEL_CHAT_SANDBOX_DIR': str(home / 'sandboxes'),
+        'EARENDEL_SCRIPTS_DIR': args.scripts or str(HERE.parents[2] / 'scripts'),
         'EARENDEL_RESIDENT_ASSUME_OPEN': '1', 'EARENDEL_TEST_ISOLATION': '1', 'EARENDEL_AGENT_OFF': '1',
         'EARENDEL_PYTHON': str(python), 'EARENDEL_PYTHON_VERSION': '3.12.14',
     }
@@ -151,9 +146,8 @@ def main():
                 time.sleep(0.05)
         else:
             raise SystemExit(f'host did not answer; see {scratch / "host.log"}')
-        mid, cid = 'm-example-value', 'c-example-value'
+        mid = 'm-' + cid
         seed(webui, cid, mid, [])
-        text = f'costruiscimi un programma python che stampa la tabellina del {N}'  # leak_check's wording: it routes to the developer job
         request(port, post('/api/chat/completions', chat_body(mid, cid, text),
                            AUTH + f'x-earendel-window: {WINDOW}\r\n'.encode()), timeout=60)
         time.sleep(0.5)
@@ -168,8 +162,23 @@ def main():
         webui.close()
         ollama.close()
         log.close()
-    steps = acceptance_steps(home, cid)
     (scratch / 'answer.txt').write_text(final)
+    return state, final, idle, home
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--host', required=True, help="earendel-host binary, or 'python' for task_loop.py")
+    parser.add_argument('--scratch', required=True)
+    parser.add_argument('--python', default=PY312)
+    parser.add_argument('--scripts', default=str(HERE.parents[2] / 'scripts'), help='EARENDEL_SCRIPTS_DIR')
+    parser.add_argument('--job-limit', type=int, default=300)
+    parser.add_argument('--case', choices=sorted(CASES), default='build-app')
+    args = parser.parse_args()
+    ollama, cid = ExampleValueOllama(args.case), 'c-example-value'
+    text = f'costruiscimi un programma python che stampa la tabellina del {N}'  # leak_check's wording: it routes to the developer job
+    state, final, idle, home = isolated_host(args, ollama, text, cid)
+    steps = acceptance_steps(home, cid)
     print(f'state={state or "-"} idle={idle} ollama_chats={ollama.chats}')
     for row in steps:
         print('acceptance ' + json.dumps(row, ensure_ascii=False))
