@@ -68,6 +68,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-29 — Hermes's internal guide and the installed code disagree on loop budgets.** At
+  `bf0203a7`, `agent/AGENTS.md` says 500 iterations shared with children, but `run_agent.py:241`
+  sets `sys.maxsize` in the constructor and `tools/delegate_tool.py:306` gives children a fresh
+  budget. The effective limit still depends on caller configuration. Do not use a guide's number
+  as a measured runtime limit. The earlier Docker/subagent rejection was also superseded by the
+  founder's 2026-10-26 decision. Evidence: `docs/research/hermes-agent/installed-review-2026-10-29.md`.
+
 - **2026-10-26 — Hermes Agent's `custom` provider does not send `num_ctx` to Ollama.** With
   `provider: custom`, `base_url: …:11434/v1` and `model.ollama_num_ctx: 65536`, Ollama loaded the
   model at `predicted_num_ctx=32768`, while Hermes believed it had 65,536 tokens because of its

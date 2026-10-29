@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — Hermes installato: indagine e direzione offline (Codex)
+
+- Report: `docs/research/hermes-agent/installed-review-2026-10-29.md`; checkout Hermes e ASAR identificati, analisi statica REA con copertura semantica parziale.
+- Il gateway aveva una connessione HTTPS esterna nel campione: provider e contenuto non ispezionati; nessuna prova di isolamento della macchina.
+- Riconciliate le adozioni già presenti e le indicazioni superate del report precedente; priorità proposte: esiti verificabili, ambiente offline, continuità sui repository.
+- Nessuna modifica al prodotto, ai modelli o alla configurazione; nessuna nuova inferenza o misura comparativa.
+- `scripts/check.sh` verde: 1401 test Python (6 skip) + 33, 6 suite Node, SDK Rust; log accanto al report. Nessun sottoinsieme bench interessato da modifiche al codice.
+- Prossimo operativo invariato: S4 dello switch Rust; proposte del report da qualificare con prove dedicate.
+
 ## 2026-10-26 — M1.26: Claude dentro Earendel come misura permanente (Claude, sessione laterale B)
 
 - `bench/tools/claude_actor.py`: un agente Claude headless al posto dell'attore, tramite il bridge; nessuno strumento proprio

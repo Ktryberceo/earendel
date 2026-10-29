@@ -93,6 +93,12 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+Research update 2026-10-29: [installed Hermes review](docs/research/hermes-agent/installed-review-2026-10-29.md)
+reconciles the earlier research with current code and proposes offline-environment, continuity and
+verification work. Documentation only; no product/model/configuration change or new inference run.
+Next operational priority remains the Rust switch's S4 native flows below; the report's proposals
+do not replace the active task order or mark any runtime gate complete.
+
 | Task | Status | Owner | Objective | Done when |
 |---|---|---|---|---|
 | M0.1 | **done** 2026-10-18 | session `local_a7c8146e` | Finish the developer-loop comparison: current loop vs tool loop vs Goose, Heavy and Medium, U04 and U05 | Done: [docs/research/ear-104-developer-actor-2026-10/developer-review-v2.md](docs/research/ear-104-developer-actor-2026-10/developer-review-v2.md) (end-to-end table, recommendation: tool loop + reviewer v2 with Heavy reviewing); runs in `bench/results.jsonl` |
