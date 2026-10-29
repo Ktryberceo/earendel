@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Window apps keep their data when opened from the Finder
+
+- An app opened from the Finder starts in `/`, so a file saved by a relative name was never kept,
+  while Arc's own tests passed in the project folder. The Rust host now starts tests and window
+  runs in an empty folder of their own and stops a program that leaves data there; window apps get
+  `earendel_macos::data_dir` (`~/Library/Application Support/<name>`) and tests `test_dir`.
+
 ### Tests no longer write into your diagnostics
 
 - Running the test suite from a checkout could add fake events to the app's local runtime diagnostics.

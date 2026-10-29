@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — M1.28: programmi che non dipendono dalla cartella di lavoro (Claude, sessione laterale)
+
+- Causa del fallimento S4 delle spese (`progetto-fdbb519e1aa1`): app e test salvavano con nomi relativi; i test giravano
+  nella cartella del progetto e si sovrascrivevano a vicenda, l'app aperta dal Finder parte da `/` e non salva nulla.
+- Host Rust: test Rust, `launch_gui` e `observe_app` partono da una cartella vuota propria; ciò che vi resta fa fallire il
+  check o rifiuta il finish (al massimo due volte). Modulo `earendel_macos`: `data_dir` e `test_dir`, documentati nell'API.
+- Test: sandbox, job e SDK, rossi prima e verdi dopo; nessuna corsa di modelli (GPU riservata).
+- Prossimo: misura sul bench quick e un'app a finestra reale riaperta dal Finder; poi decidere per i test Python e Node.
+
 ## 2026-10-26 — M1.26: Claude dentro Earendel come misura permanente (Claude, sessione laterale B)
 
 - `bench/tools/claude_actor.py`: un agente Claude headless al posto dell'attore, tramite il bridge; nessuno strumento proprio
