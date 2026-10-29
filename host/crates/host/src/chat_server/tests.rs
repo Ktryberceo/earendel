@@ -5,8 +5,11 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new() -> Temp {
+        // Tests run in parallel and macOS's clock ticks in microseconds: a counter keeps names apart.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
-        let path = std::env::temp_dir().join(format!("earendel-chat-server-{}-{nanos}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("earendel-chat-server-{}-{n}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Temp(path)
     }
@@ -101,15 +104,6 @@ fn the_chat_downloads_nothing_and_uses_the_local_engine() {
     assert_eq!(get(&env, "RAG_OLLAMA_BASE_URL"), Some("http://127.0.0.1:11434"));
     assert_eq!(get(&env, "RAG_EMBEDDING_MODEL"), Some("qwen3-embedding:4b"));
     assert_eq!(get(&env, "ENABLE_OPENAI_API"), Some("false"));
-}
-
-#[test]
-fn the_name_stays_earendel_and_open_webui_adds_its_own() {
-    // Open WebUI 0.11.4 appends " (Open WebUI)" to any other name (env.py): the branding stays.
-    let temp = Temp::new();
-    let env = config(&temp.0, Search::Off).child_env(&[]);
-    assert_eq!(get(&env, "WEBUI_NAME"), Some("earendel"));
-    assert_eq!(get(&env, "WEBUI_AUTH"), Some("true"));
 }
 
 #[test]
@@ -230,16 +224,21 @@ fn a_leftover_named_in_the_pid_file_is_stopped_first_and_nothing_else() {
     leftover.args(["-c", "sleep 300; : ", &spec.marker]);
     std::os::unix::process::CommandExt::process_group(&mut leftover, 0);
     let mut leftover = leftover.spawn().unwrap();
+    let leftover_pid = leftover.id();
+    // Reaped at once, as launchd reaps a real leftover (an unreaped zombie would look alive).
+    let (ended, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || ended.send(leftover.wait().unwrap()).unwrap());
     let mut stranger = Command::new("/bin/sleep").arg("301").spawn().unwrap();
-    std::fs::write(&spec.pid_file, format!("{}\n", leftover.id())).unwrap();
+    std::fs::write(&spec.pid_file, format!("{leftover_pid}\n")).unwrap();
     let supervisor = Supervisor::start(spec.clone());
     assert!(supervisor.wait_starts(1, Duration::from_secs(20)));
-    assert!(leftover.try_wait().unwrap().is_some() || { std::thread::sleep(Duration::from_millis(500)); leftover.try_wait().unwrap().is_some() });
+    assert!(done.recv_timeout(Duration::from_secs(5)).is_ok(), "the leftover was not stopped");
     // A pid file naming another program never stops it.
     assert!(supervisor.stop(Duration::from_secs(5)));
     std::fs::write(&spec.pid_file, format!("{}\n", stranger.id())).unwrap();
+    let log = spec.log.clone();
     let second = Supervisor::start(spec);
-    assert!(second.wait_starts(1, Duration::from_secs(20)));
+    assert!(second.wait_starts(1, Duration::from_secs(20)), "{}", std::fs::read_to_string(&log).unwrap_or_default());
     assert!(second.stop(Duration::from_secs(5)));
     assert!(stranger.try_wait().unwrap().is_none(), "an unrelated process was stopped");
     let _ = stranger.kill();
@@ -257,4 +256,39 @@ fn the_chat_waits_for_its_port_to_be_free() {
     drop(listener);
     assert!(supervisor.wait_starts(1, Duration::from_secs(10)));
     assert!(supervisor.stop(Duration::from_secs(5)));
+}
+
+#[test]
+fn the_native_chat_shows_both_names_and_docker_keeps_its_rewrite() {
+    use crate::task_loop::view;
+    let config = br#"{"name": "Earendel (Open WebUI)", "version": "0.11.4"}"#;
+    let native: serde_json::Value = serde_json::from_slice(&view::shown_name_for(config, true)).unwrap();
+    assert_eq!(native["name"], "Earendel · Open WebUI");
+    assert_eq!(native["version"], "0.11.4");
+    let docker: serde_json::Value = serde_json::from_slice(&view::shown_name_for(config, false)).unwrap();
+    assert_eq!(docker["name"], "earendel");
+    assert_eq!(view::shown_name_for(b"not json", true), b"not json");
+    assert_eq!(view::shown_title(b"<head><title>Open WebUI</title>", true), b"<head><title>Earendel \xc2\xb7 Open WebUI</title>".to_vec());
+    assert_eq!(view::shown_title(b"<head><title>Open WebUI</title>", false), b"<head><title>earendel</title>".to_vec());
+}
+
+#[test]
+fn the_native_chat_is_named_earendel_with_open_webui() {
+    let temp = Temp::new();
+    let env = config(&temp.0, Search::Off).child_env(&[]);
+    // Open WebUI appends " (Open WebUI)": "Earendel (Open WebUI)" in its manifest and mails.
+    assert_eq!(get(&env, "WEBUI_NAME"), Some("Earendel"));
+}
+
+#[test]
+fn the_built_in_search_is_used_when_its_key_file_exists() {
+    let temp = Temp::new();
+    let file = temp.0.join("web-search-key");
+    assert_eq!(Search::built_in(&file, 47321), Search::Off);
+    std::fs::write(&file, "short\n").unwrap();
+    assert_eq!(Search::built_in(&file, 47321), Search::Off);
+    let key = "0123456789abcdef".repeat(4);
+    std::fs::write(&file, format!("{key}\n")).unwrap();
+    assert_eq!(Search::built_in(&file, 47321),
+        Search::External { url: "http://127.0.0.1:47321/earendel/web/search".into(), key });
 }

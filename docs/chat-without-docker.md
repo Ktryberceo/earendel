@@ -46,7 +46,10 @@ Earendel.app → mac-setup.sh (CHAT_MODE=native) → earendel-host :47321
   `EXTERNAL_WEB_SEARCH_API_KEY`; POST `{query, count}` with a Bearer key, answered by
   `[{link, title, snippet}]`, `retrieval/web/external.py`). The built-in search (session web-search,
   agreed with the coordinator) will serve `POST http://127.0.0.1:47321/earendel/web/search` with a
-  host-provisioned key. Otherwise `EARENDEL_SEARXNG_QUERY_URL` (SearXNG JSON); with neither, web
+  host-provisioned key (ready on branch ai/web-search, 8b380add). With neither variable set, the
+  host uses that endpoint when its key file `~/Library/Application Support/Earendel/web-search-key`
+  exists (`Search::built_in`; after that branch is merged, `web_search::local_key()` replaces the
+  read). Otherwise `EARENDEL_SEARXNG_QUERY_URL` (SearXNG JSON); with neither, web
   search is off. These are Open WebUI persistent settings: the environment counts until an admin
   saves them in the interface.
 - **Supervision.** A child that exits is started again after 1 s, doubling to 30 s, back to 1 s
@@ -85,14 +88,18 @@ pathspec, tqdm), used unmodified as separate Python packages with their license 
 sentencepiece 0.2.1 ships no license file in its wheel (upstream: Apache-2.0) — add its text to
 `Resources/licenses/` before a public release.
 
-## Branding: an open decision
+## Branding
 
-The task module (both hosts: `task_loop/view.rs` and `handle.rs`, `scripts/task_loop.py`) has
-always rewritten `/api/config`'s name and the page title from "earendel (Open WebUI)" to
-"earendel", in the Docker deployment too. Open WebUI itself serves "earendel (Open WebUI)"
-(measured on the bundled chat and on Docker's). That is allowed for one person (exception (i)) but
-does not keep the name visible. Not changed here: it is the coordinator's and founder's call, and it
-touches the frozen Python host. Removing the rewrite is two lines per host plus their parity tests.
+Open WebUI itself serves "<name> (Open WebUI)". On the chat without Docker (coordinator's
+decision 2026-10-29) the host shows **"Earendel · Open WebUI"** as the name (`/api/config`) and the
+page title (`task_loop::view::shown_name_for`, `shown_title`, chosen by `chat_server::native()`),
+and the child runs with `WEBUI_NAME=Earendel` (manifest, mails: "Earendel (Open WebUI)").
+
+The Docker path keeps its rewrite to "earendel" for now (a separate decision). It happens in:
+- Rust host: `host/crates/host/src/task_loop/view.rs` `shown_name` and the `<title>` replacement
+  in `view::shown_title(.., false)`, called from `task_loop/handle.rs` (proxy of GET responses);
+- Python host (frozen rollback): `scripts/task_loop.py` `shown_name` (line 318) and the title
+  replacement at line 1914.
 
 `scripts/check.sh` green on `4a424c66` (1482 + 33 Python, Node, Rust SDK, 623 host tests, differentials).
 
@@ -112,6 +119,34 @@ touches the frozen Python host. Removing the rewrite is two lines per host plus 
 | Memory | 750-790 MB RSS, one process. Docker today: 730 + 46 + 291 + 89 MiB in four containers plus Docker's VM |
 | Provisioning (`pin-chat-models.py` through the host, SQLite) | exit 0: tools `write_file`, functions `see_image`, `context_budget` (active, global), models Arc Light/Medium/Heavy active, memory and full file context on, compaction settings and `num_ctx` written; same ids as Docker's Postgres |
 
-Not measured yet (needs the coordinator's GPU and screen slot, Docker Desktop quit): the built app,
+Not measured yet (needs the coordinator's GPU and screen slot and Giuseppe's OK to quit Docker Desktop): the built app,
 a chat answer, a document answered from its content, quit and reopen with history, a project
 request; the size of the built app's zip.
+
+## App run plan (waits for the coordinator)
+
+Preconditions: Giuseppe's OK to quit Docker Desktop (it also stops other projects' containers:
+DISCTALE's Postgres, a Kubernetes cluster); the rc1 real-app test finished; no other inference
+(`/api/ps` empty, no bench process) and the build lock free.
+
+1. Build: `EARENDEL_DIST_DIR=<scratch dist> bash scripts/build-mac-app.sh` under the build lock
+   (signed; not notarized, not installed into /Applications). Record app size and zip size.
+2. Quit Docker Desktop. Check: `docker ps` fails, nothing listens on 47322.
+3. Open `<scratch dist>/Earendel.app`. Setup picks the native chat (`chat-mode` = native), replaces
+   the running host and starts Open WebUI. Measure: launch → "Earendel è pronto." (setup phases),
+   host start → `[earendel-host] started the chat` → first `GET /` 200 (`open-webui.log`).
+   Fresh chats: a new `open-webui/webui.db` in Application Support; nothing from Docker is moved.
+   The account is the one already in `~/Library/Application Support/Earendel/.env` (it exists on
+   this Mac), created anew in the fresh database at the first start; the window signs in with it.
+4. As a person, in the window (computer use):
+   a. chat: a short question in Italian, answered by Arc Light, with visible progress;
+   b. document: attach a small text file with one invented fact ("Il codice del magazzino è
+      ZEFIRO-4471") and ask for it; the answer must contain the code;
+   c. quit Earendel (Cmd-Q) and reopen: both chats listed and readable; then also stop
+      `earendel-host` (SIGTERM, as setup does) and reopen: history still there;
+   d. project: "Scrivimi un programma Python che conta le parole di un file di testo"; the
+      developer job runs and delivers as with Docker.
+   e. the name "Earendel · Open WebUI" is visible in the page title.
+5. Measure memory (`ps -o rss` and `footprint` of the host and its chat child) and record
+   everything in this file, ROADMAP E1 and PROGRESS.
+6. Leave Docker Desktop for Giuseppe to start again; delete nothing.

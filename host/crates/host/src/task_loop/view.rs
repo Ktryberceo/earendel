@@ -437,6 +437,29 @@ pub fn completion_path(path: &str) -> Res<bool> {
     Ok(COMPLETIONS.contains(&web::path_of(path)?.as_str()))
 }
 
+/// The name the chat without Docker shows: Open WebUI's license asks that its name stay visible.
+pub const NATIVE_NAME: &str = "Earendel · Open WebUI";
+
+/// `/api/config` as shown: [`NATIVE_NAME`] when this host runs the chat (`chat_server`), else
+/// "earendel" as the Docker path always did.
+pub fn shown_name_for(payload: &[u8], native: bool) -> Vec<u8> {
+    if !native {
+        return shown_name(payload);
+    }
+    let Ok(mut data) = loads_utf8(payload) else { return payload.to_vec() };
+    if is_dict(&data) && get(&data, "name").is_string() {
+        data["name"] = json!(NATIVE_NAME);
+        return dumps(&data);
+    }
+    payload.to_vec()
+}
+
+/// The page title, the same choice as [`shown_name_for`].
+pub fn shown_title(payload: &[u8], native: bool) -> Vec<u8> {
+    let title = if native { format!("<title>{NATIVE_NAME}</title>") } else { "<title>earendel</title>".into() };
+    super::handle::replace_all(payload, b"<title>Open WebUI</title>", title.as_bytes())
+}
+
 /// `/api/config`: the chat is shown as "earendel".
 pub fn shown_name(payload: &[u8]) -> Vec<u8> {
     let Ok(mut data) = loads_utf8(payload) else { return payload.to_vec() };

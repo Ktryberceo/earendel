@@ -654,6 +654,11 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `subprocess.run` to fail). Before pointing a setup script at a test instance, grep it for
   `docker`, `psql` and container names. Still Docker-only: `backup.sh`/`restore.sh`, the window's
   backup menu, the Rust ports in `earendel-setup` and `chat_context.rs` (not on the live path).
+- **2026-10-29 — Temporary folder names from the clock collide between parallel tests on macOS.**
+  `chat_server` tests named folders `pid-nanos`; macOS's `SystemTime` ticks in microseconds, so two
+  tests started together shared one folder and the first to finish deleted it under the other
+  (`fs::write` NotFound, or a supervisor waiting 20 s for a start). 2-3 failures in 10 parallel runs,
+  0 alone. A per-process counter in the name: 0 in 20 runs. Any test helper naming by time needs it.
 - **2026-10-29 — A parent watchdog must treat "already orphaned" as gone.** `open_webui_serve.py`
   stops when `os.getppid()` changes. Its test (a parent that exits at once) failed: the child read
   its parent after the parent had died, got 1 (launchd) and waited for 1 to change, forever. A host

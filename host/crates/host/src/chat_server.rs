@@ -55,6 +55,18 @@ pub enum Search {
 impl Search {
     /// `EARENDEL_WEB_SEARCH_URL` and `EARENDEL_WEB_SEARCH_KEY` (external) first, then
     /// `EARENDEL_SEARXNG_QUERY_URL`; nothing set means off.
+    /// The built-in search on this host (`/earendel/web/search`, branch ai/web-search) when its key
+    /// file exists: the same file its `web_search::local_key()` reads or creates (64 hex, 0600).
+    /// Once that branch is merged, `local_key()` can replace this read.
+    pub fn built_in(key_file: &Path, task_port: u16) -> Search {
+        match std::fs::read_to_string(key_file).map(|k| k.trim().to_string()) {
+            Ok(key) if key.len() >= 16 => {
+                Search::External { url: format!("http://127.0.0.1:{task_port}/earendel/web/search"), key }
+            }
+            _ => Search::Off,
+        }
+    }
+
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Search {
         match (var("EARENDEL_WEB_SEARCH_URL"), var("EARENDEL_WEB_SEARCH_KEY")) {
             (Some(url), Some(key)) => Search::External { url, key },
@@ -88,7 +100,13 @@ impl Config {
             data,
             port,
             ollama: var("EARENDEL_OLLAMA_URL").unwrap_or_else(|| "http://127.0.0.1:11434".into()),
-            search: Search::from_vars(var),
+            search: match Search::from_vars(&var) {
+                Search::Off => {
+                    let port = var("EARENDEL_TEST_TASK_LOOP_PORT").and_then(|p| p.parse().ok()).unwrap_or(crate::task_loop::LISTEN.1);
+                    Search::built_in(&support.join("web-search-key"), port)
+                }
+                chosen => chosen,
+            },
         };
         Some(config.check().map(|()| config))
     }
@@ -147,7 +165,7 @@ impl Config {
         set("RAG_OLLAMA_BASE_URL", &self.ollama);
         set("RAG_EMBEDDING_MODEL_AUTO_UPDATE", "false");
         set("ENABLE_OPENAI_API", "false");
-        set("WEBUI_NAME", "earendel");
+        set("WEBUI_NAME", "Earendel");
         set("WEBUI_AUTH", "true");
         set("DEFAULT_MODELS", "qwen3.5:9b");
         set("ENABLE_EVALUATION_ARENA_MODELS", "false");
@@ -460,6 +478,12 @@ pub fn stop_with_host(supervisor: Arc<Supervisor>) {
             std::thread::sleep(Duration::from_millis(100));
         })
         .expect("chat signal thread");
+}
+
+/// This host runs the chat (`EARENDEL_OPENWEBUI_DIR`): it then shows Open WebUI's name next to
+/// Earendel's instead of the Docker path's "earendel" (`task_loop::view::shown_name_for`).
+pub fn native() -> bool {
+    std::env::var_os("EARENDEL_OPENWEBUI_DIR").is_some_and(|v| !v.is_empty())
 }
 
 /// Called by the host's `main_with`: start the chat when this host owns it.

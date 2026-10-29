@@ -435,9 +435,9 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         response_headers.insert("cache-control".into(), json!("no-store"));
     }
     if method == "GET" && route == "/api/config" {
-        payload = view::shown_name(&payload);
+        payload = view::shown_name_for(&payload, crate::chat_server::native());
     } else if header(&response_headers, "content-type").contains("text/html") {
-        payload = replace_all(&payload, b"<title>Open WebUI</title>", b"<title>earendel</title>");
+        payload = view::shown_title(&payload, crate::chat_server::native());
         payload = literal_input::html(&payload);
         response_headers.retain(|k, _| k != "etag" && k != "last-modified");
         response_headers.insert("cache-control".into(), json!("no-store"));
