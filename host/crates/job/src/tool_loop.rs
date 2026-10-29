@@ -1158,6 +1158,31 @@ impl Job {
     /// edits, for dozens of turns. A call identical to an earlier one on the same source cannot
     /// give new information, so it is not run; an edit that restores an earlier source is named.
     pub async fn guarded_call(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
+        let Some(journal) = self.journal() else {
+            return self.guarded_call_unjournaled(h, name, arguments, turn).await;
+        };
+        // The action journal (journal.rs): the intent is durable before the tool runs; the files
+        // it changed, the checks it ran and its result right after. The call itself is unchanged.
+        let effect = crate::journal::effect(name);
+        let manifest = || if effect == "none" { None } else { crate::journal::manifest_of(h.workspace).ok() };
+        let before = manifest();
+        let rows = self.st().history.len();
+        let call = journal.intent(turn, name, arguments);
+        let outcome = self.guarded_call_unjournaled(h, name, arguments, turn).await;
+        let after = manifest();
+        let added: Vec<Value> = self.st().history.iter().skip(rows).cloned().collect();
+        for row in &added {
+            journal.check(Some(&call.call_id), row);
+        }
+        let shown = match &outcome {
+            Ok((result, _)) => result.clone(),
+            Err(error) => dict(vec![("ok", json!(false)), ("reason", s(&format!("error:{}", error.type_name())))]),
+        };
+        journal.result(&call, &shown, before.as_ref(), after.as_ref());
+        outcome
+    }
+
+    async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
         let seen = self.st().tl.calls_seen.get(&key).cloned();

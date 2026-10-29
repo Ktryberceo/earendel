@@ -1,0 +1,427 @@
+//! Tests of the action journal (journal.rs) and of review and restore of the last job: the real
+//! tool loop's `guarded_call` on a real sandbox workspace in a scratch folder, and child processes
+//! killed with SIGKILL for the crash cases.
+
+use crate::developer_job::{ClassAttrs, Host, Job, Kind, Transport};
+use crate::developer_jobs::JobsConfig;
+use crate::developer_review_v2::Fut;
+use crate::job_runner::RustWs;
+use crate::jobs_host::{Cancel, Workspace, JR};
+use crate::jobs_py::s;
+use crate::journal::{self, Journal, Refusal};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(name: &str) -> Temp {
+        let dir = std::env::temp_dir().join(format!("earendel-journal-{name}-{}-{}", std::process::id(), journal::new_job_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Temp(dir.canonicalize().unwrap())
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn python() -> String {
+    ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).expect("python3").to_string()
+}
+
+fn config() -> earendel_sandbox::HostConfig {
+    earendel_sandbox::HostConfig { python: python(), support_dir: None }
+}
+
+#[derive(Default)]
+struct Flag(AtomicBool);
+
+impl Cancel for Flag {
+    fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+    fn set(&self) {
+        self.0.store(true, Ordering::SeqCst)
+    }
+    fn as_value(&self) -> Value {
+        Value::Null
+    }
+}
+
+struct NoTransport;
+
+impl Transport for NoTransport {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+fn host<'a>(ws: &'a dyn Workspace, cancel: &'a Flag) -> Host<'a> {
+    Host {
+        workspace: ws,
+        cancel,
+        generator: None,
+        reviewer: None,
+        chat: None,
+        notify: None,
+        briefer: None,
+        progress_observer: None,
+        live_sink: None,
+        acceptance_generate: None,
+        contract_generate: None,
+        judge_generate: None,
+        vision: None,
+        review_v2_generate: None,
+        overrides: HashMap::new(),
+        engine_probe: None,
+        thinking_supported: None,
+        chat_turn_module: None,
+        chat_turn_default: None,
+        transport: &NoTransport,
+    }
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let full = root.join(path);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(full, text).unwrap();
+}
+
+fn read(root: &Path, path: &str) -> Option<String> {
+    std::fs::read_to_string(root.join(path)).ok()
+}
+
+/// One Arc job on the project at `root`: the journal opened as the native host opens it, each
+/// call through the tool loop's real `guarded_call`, then the end record. Returns the job id.
+fn run_job(root: &Path, calls: &[(&str, Value)]) -> String {
+    let ws = RustWs::open(root, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel);
+    let contract = json!({"request": "Correggi il programma.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract.clone(), s("fixture-model"), Value::Null);
+    let opened = journal::begin(&ws, json!({"model": "fixture-model", "request": contract["request"], "route": "developer"})).expect("journal");
+    job.attach_journal(opened.clone());
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    for (turn, (name, arguments)) in calls.iter().enumerate() {
+        let (result, _) = crate::bridge::block_on(job.guarded_call(&h, name, arguments, turn as i64 + 1)).unwrap();
+        assert!(result["ok"] == json!(true), "{name}: {result}");
+    }
+    journal::finish_job(&opened, &Ok(json!({"ok": true})), &ws);
+    opened.job_id().to_string()
+}
+
+fn records(root: &Path, job_id: &str) -> Vec<Value> {
+    let read = journal::read(&root.join(journal::DIR).join(format!("{job_id}.jsonl"))).unwrap();
+    assert!(!read.torn && read.invalid.is_none(), "{:?} {:?}", read.torn, read.invalid);
+    read.records
+}
+
+fn sha(text: &str) -> String {
+    crate::jobs_py::sha256_hex(text.as_bytes())
+}
+
+#[test]
+fn every_intent_has_one_result_and_file_hashes_match_the_project() {
+    let t = Temp::new("hashes");
+    write(&t.0, "main.py", "print(1)\n");
+    let job_id = run_job(
+        &t.0,
+        &[
+            ("read_file", json!({"path": "main.py"})),
+            ("write_file", json!({"path": "main.py", "content": "print(2)\n"})),
+            ("write_file", json!({"path": "util.py", "content": "X = 1\n"})),
+            ("apply_edit", json!({"path": "util.py", "old": "X = 1", "new": "X = 2"})),
+        ],
+    );
+    let rows = records(&t.0, &job_id);
+    let kinds: Vec<&str> = rows.iter().map(|r| r["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds.first(), Some(&"job_start"));
+    assert_eq!(kinds.last(), Some(&"end"));
+    let seqs: Vec<u64> = rows.iter().map(|r| r["seq"].as_u64().unwrap()).collect();
+    assert_eq!(seqs, (1..=rows.len() as u64).collect::<Vec<_>>(), "seq is gap-free");
+    let intents: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "intent").collect();
+    assert_eq!(intents.len(), 4);
+    for intent in &intents {
+        let results = rows.iter().filter(|r| r["kind"] == "result" && r["call_id"] == intent["call_id"]).count();
+        assert_eq!(results, 1, "one result for {}", intent["call_id"]);
+    }
+    // write_file content is never copied into the journal: its hash and size stand for it.
+    let write_intent = intents.iter().find(|r| r["tool"] == "write_file").unwrap();
+    assert_eq!(write_intent["args"]["content"], json!({"sha256": sha("print(2)\n"), "bytes": 9}));
+    assert_eq!(write_intent["effect"], "files");
+    assert_eq!(intents[0]["effect"], "none");
+    // The last after_sha256 of each path is the delivered file.
+    let mut last: HashMap<String, Value> = HashMap::new();
+    for row in rows.iter().filter(|r| r["kind"] == "file") {
+        last.insert(row["path"].as_str().unwrap().to_string(), row["after_sha256"].clone());
+    }
+    assert_eq!(last["main.py"], json!(sha(&read(&t.0, "main.py").unwrap())));
+    assert_eq!(last["util.py"], json!(sha("X = 2\n")));
+    let first_main = rows.iter().find(|r| r["kind"] == "file" && r["path"] == "main.py").unwrap();
+    assert_eq!(first_main["before_sha256"], json!(sha("print(1)\n")));
+    assert!(journal::open_intents(&rows).is_empty());
+}
+
+#[test]
+fn commands_record_cwd_exit_code_and_a_stream_with_the_same_exit() {
+    let t = Temp::new("commands");
+    write(&t.0, "main.py", "import sys\nprint('ciao')\nsys.exit(3)\n");
+    let job_id = run_job(&t.0, &[("write_file", json!({"path": "note.txt", "content": "x\n"}))]);
+    // A command run through the journaled workspace, as the tool loop's run_command does.
+    let ws = RustWs::open(&t.0, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    let opened = journal::begin(&ws, json!({"model": "m", "request": "r", "route": "developer"})).unwrap();
+    let journaled = journal::Journaled::new(&ws, opened.clone());
+    let report = crate::bridge::block_on(journaled.run_command(json!(["python3", "main.py"]), None, json!(30), None)).unwrap();
+    assert_eq!(report["exit_code"], json!(3), "{report}");
+    journal::finish_job(&opened, &Ok(json!({"ok": false})), &ws);
+    let rows = records(&t.0, opened.job_id());
+    let command = rows.iter().find(|r| r["kind"] == "command").expect("command record");
+    assert_eq!(command["exit_code"], json!(3));
+    assert_eq!(command["cwd"], ".");
+    assert_eq!(command["argv"], json!(["python3", "main.py"]));
+    let stream = std::fs::read_to_string(t.0.join(journal::DIR).join(opened.job_id()).join("streams").join(format!("{}.log", command["stream"]))).unwrap();
+    assert!(stream.contains("ciao"), "{stream}");
+    assert_eq!(journal::stream_exit(&stream), Some(3));
+    assert_ne!(job_id, opened.job_id());
+}
+
+#[test]
+fn a_torn_last_line_is_ignored_and_never_repaired() {
+    let t = Temp::new("torn");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    let call = opened.intent(1, "write_file", &json!({"path": "a.py", "content": "x"}));
+    opened.result(&call, &json!({"ok": true}), None, None);
+    let path = opened.path().to_path_buf();
+    let before = std::fs::read(&path).unwrap();
+    let mut torn = before.clone();
+    torn.extend_from_slice(b"{\"v\":1,\"seq\":99,\"kind\":\"res");
+    std::fs::write(&path, &torn).unwrap();
+    let read = journal::read(&path).unwrap();
+    assert!(read.torn);
+    assert_eq!(read.records.last().unwrap()["kind"], "result");
+    assert_eq!(std::fs::read(&path).unwrap(), torn, "the reader never rewrites the file");
+    // A line whose checksum does not match ends the valid part.
+    let mut forged = before.clone();
+    forged.extend_from_slice(b"{\"v\":1,\"seq\":5,\"kind\":\"end\",\"crc\":\"0000000000000000\"}\n");
+    std::fs::write(&path, &forged).unwrap();
+    let read = journal::read(&path).unwrap();
+    assert_eq!(read.invalid, Some(read.records.len() + 1));
+}
+
+/// The child half of the SIGKILL tests: does nothing unless the parent set the variables.
+#[test]
+#[ignore]
+fn kill_child() {
+    let (Ok(mode), Ok(root)) = (std::env::var("EARENDEL_JOURNAL_CHILD"), std::env::var("EARENDEL_JOURNAL_ROOT")) else { return };
+    let root = PathBuf::from(root);
+    let opened = Journal::start(&root, "child-job", json!({"request": "probe"}), &Default::default()).unwrap();
+    use std::io::Write as _;
+    let mut out = std::io::stdout();
+    match mode.as_str() {
+        "intent" => {
+            let call = opened.intent(1, "write_file", &json!({"path": "a.py", "content": "x"}));
+            writeln!(out, "READY {}", call.call_id).unwrap();
+        }
+        _ => {
+            for n in 1..=200i64 {
+                let call = opened.intent(n, "run_command", &json!({"command": "true"}));
+                writeln!(out, "ACK {}", opened.last_seq()).unwrap();
+                opened.result(&call, &json!({"ok": true, "exit_code": 0}), None, None);
+                writeln!(out, "ACK {}", opened.last_seq()).unwrap();
+                out.flush().unwrap();
+            }
+            writeln!(out, "DONE").unwrap();
+        }
+    }
+    out.flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(60));
+}
+
+/// Start `kill_child` in `mode`, read its lines until `stop` says so, then SIGKILL it.
+fn kill_after(mode: &str, root: &Path, mut stop: impl FnMut(&str) -> bool) -> Vec<String> {
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "journal_tests::kill_child", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("EARENDEL_JOURNAL_CHILD", mode)
+        .env("EARENDEL_JOURNAL_ROOT", root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = Vec::new();
+    let reader = BufReader::new(child.stdout.take().unwrap());
+    for line in reader.lines() {
+        // libtest prints "test journal_tests::kill_child ... " before the child's first line.
+        let line = line.unwrap();
+        let line = ["READY ", "ACK ", "DONE"].iter().filter_map(|m| line.find(m)).min().map_or(line.clone(), |i| line[i..].to_string());
+        let done = stop(&line);
+        lines.push(line);
+        if done {
+            break;
+        }
+    }
+    // SAFETY-free: kill(2) through std is SIGKILL on Unix.
+    child.kill().unwrap();
+    let status = child.wait().unwrap();
+    use std::os::unix::process::ExitStatusExt as _;
+    assert_eq!(status.signal(), Some(libc::SIGKILL));
+    lines
+}
+
+#[test]
+fn sigkill_between_intent_and_result_leaves_the_intent_open() {
+    let t = Temp::new("kill-intent");
+    let lines = kill_after("intent", &t.0, |line| line.starts_with("READY"));
+    let call_id = lines.last().unwrap().trim_start_matches("READY ").to_string();
+    let path = t.0.join(journal::DIR).join("child-job.jsonl");
+    let read = journal::read(&path).unwrap();
+    assert!(!read.torn && read.invalid.is_none());
+    assert_eq!(read.records.last().unwrap()["kind"], "intent");
+    let open = journal::open_intents(&read.records);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["call_id"], json!(call_id));
+    let inspected = journal::inspect(&path).unwrap();
+    assert_eq!(inspected["open_intents"][0]["call_id"], json!(call_id));
+    assert_eq!(inspected["ended"], json!(false));
+}
+
+#[test]
+fn two_hundred_fsynced_appends_survive_sigkill() {
+    let t = Temp::new("kill-appends");
+    let mut acked = 0u64;
+    // Kill while the child is still appending: after the 300th acknowledged line of 400.
+    kill_after("appends", &t.0, |line| {
+        if let Some(n) = line.strip_prefix("ACK ") {
+            acked = n.parse().unwrap();
+        }
+        acked >= 300 || line == "DONE"
+    });
+    let read = journal::read(&t.0.join(journal::DIR).join("child-job.jsonl")).unwrap();
+    assert!(read.invalid.is_none());
+    let seqs: Vec<u64> = read.records.iter().map(|r| r["seq"].as_u64().unwrap()).collect();
+    assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
+    assert!(seqs.len() as u64 >= acked, "every acknowledged line is there: {} < {acked}", seqs.len());
+}
+
+fn restore(root: &Path, job_id: &str) -> Result<Value, Refusal> {
+    let mut ws = earendel_sandbox::Workspace::new(root, &config()).unwrap();
+    journal::restore(root, job_id, &mut ws)
+}
+
+#[test]
+fn review_lists_the_last_jobs_files_with_diffs_and_restore_undoes_it() {
+    let t = Temp::new("restore-one");
+    write(&t.0, "main.py", "a = 1\nb = 2\n");
+    write(&t.0, "old.py", "VECCHIO = True\n");
+    write(&t.0, "untouched.py", "pass\n");
+    let job_id = run_job(
+        &t.0,
+        &[
+            ("apply_edit", json!({"path": "main.py", "old": "b = 2", "new": "b = 3"})),
+            ("write_file", json!({"path": "new.py", "content": "NUOVO = 1\n"})),
+            ("delete_file", json!({"path": "old.py"})),
+        ],
+    );
+    let review = journal::review(&t.0).unwrap();
+    assert_eq!(review["job_id"], json!(job_id));
+    assert_eq!(review["restorable"], json!(true), "{review}");
+    let files: Vec<(&str, &str)> = review["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap(), f["op"].as_str().unwrap())).collect();
+    assert_eq!(files, [("main.py", "modified"), ("new.py", "added"), ("old.py", "deleted")]);
+    let main = &review["files"][0];
+    assert_eq!((main["plus"].clone(), main["minus"].clone()), (json!(1), json!(1)));
+    assert!(main["diff"].as_str().unwrap().contains("-b = 2\n+b = 3\n"), "{}", main["diff"]);
+    assert_eq!(review["files"][2]["minus"], json!(1));
+
+    let restored = restore(&t.0, &job_id).unwrap();
+    assert_eq!(restored["job_id"], json!(job_id));
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("a = 1\nb = 2\n"));
+    assert_eq!(read(&t.0, "old.py").as_deref(), Some("VECCHIO = True\n"));
+    assert_eq!(read(&t.0, "new.py"), None);
+    assert_eq!(read(&t.0, "untouched.py").as_deref(), Some("pass\n"));
+    // Restored jobs leave the review; nothing earlier is left to undo.
+    let after = journal::review(&t.0).unwrap();
+    assert_eq!(after["job_id"], Value::Null);
+    assert_eq!(after["files"], json!([]));
+    assert!(matches!(restore(&t.0, &job_id), Err(Refusal::NotLastJob)));
+    // The restore is recorded beside the journal, which stays as the job left it.
+    assert!(t.0.join(journal::DIR).join(format!("{job_id}.restored.json")).is_file());
+    assert_eq!(records(&t.0, &job_id).last().unwrap()["kind"], "end");
+}
+
+#[test]
+fn restore_after_two_jobs_goes_back_one_job_at_a_time() {
+    let t = Temp::new("restore-two");
+    write(&t.0, "main.py", "v = 0\n");
+    let first = run_job(&t.0, &[("write_file", json!({"path": "main.py", "content": "v = 1\n"}))]);
+    let second = run_job(
+        &t.0,
+        &[("write_file", json!({"path": "main.py", "content": "v = 2\n"})), ("write_file", json!({"path": "extra.py", "content": "E = 1\n"}))],
+    );
+    assert!(second > first, "job ids sort by start");
+    assert_eq!(journal::review(&t.0).unwrap()["job_id"], json!(second));
+    // Only the last job can be restored.
+    assert!(matches!(restore(&t.0, &first), Err(Refusal::NotLastJob)));
+    restore(&t.0, &second).unwrap();
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("v = 1\n"));
+    assert_eq!(read(&t.0, "extra.py"), None);
+    let review = journal::review(&t.0).unwrap();
+    assert_eq!(review["job_id"], json!(first));
+    assert_eq!(review["files"][0]["path"], "main.py");
+    restore(&t.0, &first).unwrap();
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("v = 0\n"));
+}
+
+#[test]
+fn restore_is_refused_when_a_file_changed_outside_arc() {
+    let t = Temp::new("restore-outside");
+    write(&t.0, "main.py", "v = 0\n");
+    write(&t.0, "other.py", "o = 0\n");
+    let job_id = run_job(
+        &t.0,
+        &[("write_file", json!({"path": "main.py", "content": "v = 1\n"})), ("write_file", json!({"path": "other.py", "content": "o = 1\n"}))],
+    );
+    // The person edits one of the job's files after the job.
+    write(&t.0, "main.py", "v = 1  # mia modifica\n");
+    let review = journal::review(&t.0).unwrap();
+    assert_eq!(review["restorable"], json!(false));
+    assert_eq!(review["changed_outside"], json!(["main.py"]));
+    match restore(&t.0, &job_id) {
+        Err(Refusal::ChangedOutside(paths)) => assert_eq!(paths, ["main.py"]),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    // Nothing was touched: not even the file the person did not edit.
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("v = 1  # mia modifica\n"));
+    assert_eq!(read(&t.0, "other.py").as_deref(), Some("o = 1\n"));
+    // A file the job never touched may change freely.
+    write(&t.0, "main.py", "v = 1\n");
+    write(&t.0, "unrelated.py", "u = 1\n");
+    restore(&t.0, &job_id).unwrap();
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("v = 0\n"));
+    assert_eq!(read(&t.0, "unrelated.py").as_deref(), Some("u = 1\n"));
+}
+
+#[test]
+fn a_job_without_a_journal_runs_unchanged() {
+    // No journal attached (the bridge and the differentials): guarded_call writes nothing under
+    // .earendel/journal.
+    let t = Temp::new("off");
+    let ws = RustWs::open(&t.0, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), json!({"request": "r", "runtime": "python"}), s("m"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let (result, _) = crate::bridge::block_on(job.guarded_call(&h, "write_file", &json!({"path": "a.py", "content": "x\n"}), 1)).unwrap();
+    assert_eq!(result["ok"], json!(true));
+    assert!(!t.0.join(journal::DIR).exists());
+}

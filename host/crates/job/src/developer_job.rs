@@ -175,6 +175,8 @@ pub struct State {
     pub tl: crate::tool_loop::ToolState,
     /// `_review_v2_refused` (ReviewV2Mixin).
     pub review_v2_refused: Option<BTreeMap<String, i64>>,
+    /// The action journal (Rust host only; None in the bridge and the differentials).
+    pub journal: Option<std::sync::Arc<crate::journal::Journal>>,
 }
 
 pub struct Job {
@@ -233,6 +235,15 @@ impl Job {
         self.st().history.push(row);
     }
 
+    /// Record this job's tool calls in `journal` (journal.rs).
+    pub fn attach_journal(&self, journal: std::sync::Arc<crate::journal::Journal>) {
+        self.st().journal = Some(journal);
+    }
+
+    pub fn journal(&self) -> Option<std::sync::Arc<crate::journal::Journal>> {
+        self.st().journal.clone()
+    }
+
     pub fn history(&self) -> Vec<Value> {
         self.st().history.clone()
     }
@@ -273,6 +284,7 @@ impl Job {
             live_active: false,
             tl: crate::tool_loop::ToolState::default(),
             review_v2_refused: None,
+            journal: None,
         };
         Job { kind, attrs: Mutex::new(attrs), cfg: Mutex::new(cfg), state: Mutex::new(state) }
     }
