@@ -65,7 +65,7 @@ cp scripts/developer_skills.py "${APP}/Contents/Resources/developer_skills.py"
 cp scripts/developer_skill_learning.py "${APP}/Contents/Resources/developer_skill_learning.py"
 cp scripts/skill_usage.py "${APP}/Contents/Resources/skill_usage.py"
 mkdir -p "${APP}/Contents/Resources/licenses"
-cp scripts/licenses/hermes-agent-MIT.txt "${APP}/Contents/Resources/licenses/hermes-agent-MIT.txt"
+cp scripts/licenses/*.txt "${APP}/Contents/Resources/licenses/"
 # Learned skills refuse bench task text; the app carries only hashes of it (M1.24).
 "${PYTHON:-python3}" scripts/developer_skill_learning.py bench-shingles > "${APP}/Contents/Resources/bench_shingles.json"
 cp scripts/developer_acceptance.py "${APP}/Contents/Resources/developer_acceptance.py"
@@ -183,6 +183,11 @@ required=(
   developer_skill_learning.py
   skill_usage.py
   licenses/hermes-agent-MIT.txt
+  licenses/pdf-extract-MIT.txt
+  licenses/lopdf-MIT.txt
+  licenses/calamine-MIT.txt
+  licenses/zip-MIT.txt
+  licenses/quick-xml-MIT.txt
   bench_shingles.json
   developer-support/earendel_macos.rs
   developer-support/screen_pattern.swift

@@ -1,0 +1,17 @@
+[package]
+name = "earendel-documents"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Text out of the documents a person attaches to a project (PDF, Word, Excel, PowerPoint,
+# Jupyter notebooks), offline, for the developer job's read_file. Every crate below and its
+# dependencies are MIT or Apache-2.0, pinned here and in Cargo.lock (checksums); license texts in
+# scripts/licenses/, the full list in docs/third-party/documents.md.
+[dependencies]
+serde_json.workspace = true
+pdf-extract = "=0.12.1"
+calamine = { version = "=0.36.1", default-features = false }
+zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
+quick-xml = "=0.41.0"
