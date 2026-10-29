@@ -48,10 +48,10 @@ Earendel.app → mac-setup.sh (CHAT_MODE=native) → earendel-host :47321
   agreed with the coordinator) will serve `POST http://127.0.0.1:47321/earendel/web/search` with a
   host-provisioned key (ready on branch ai/web-search, 8b380add). With neither variable set, the
   host uses that endpoint when its key file `~/Library/Application Support/Earendel/web-search-key`
-  exists (`Search::built_in`). That file is created lazily by `web_search::local_key()` at the first
-  `/earendel/web/*` request, so on a fresh Mac search stays off until a later start. **When both
-  branches are merged:** call `web_search::local_key()` before `Supervisor::start` instead of the
-  read (it creates the file). Otherwise `EARENDEL_SEARXNG_QUERY_URL` (SearXNG JSON); with neither, web
+  exists (`Search::built_in`). ai/web-search (fdfbd29b) creates that file at host start
+  (`web_search::prepare()` before `serve()`). **When both branches are merged:** in `main_with`,
+  `web_search::prepare()` must run before `chat_server::start_from_env()`, or a fresh Mac starts the
+  chat with search off until the next start. Otherwise `EARENDEL_SEARXNG_QUERY_URL` (SearXNG JSON); with neither, web
   search is off. These are Open WebUI persistent settings: the environment counts until an admin
   saves them in the interface.
 - **Supervision.** A child that exits is started again after 1 s, doubling to 30 s, back to 1 s
