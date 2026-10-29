@@ -962,7 +962,11 @@ fn test_a_project_live_view_and_a_finished_turn_take_the_line_away() {
 // GET /earendel/jobs: the native app's notification when a developer job ends ---------------------
 
 fn get_jobs(host: &Arc<Host>) -> String {
-    let request = b"GET /earendel/jobs HTTP/1.1\r\nAuthorization: Bearer fixture\r\n\r\n".to_vec();
+    get_jobs_as(host, "fixture")
+}
+
+fn get_jobs_as(host: &Arc<Host>, token: &str) -> String {
+    let request = format!("GET /earendel/jobs HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n").into_bytes();
     let answer = run(host, async {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1026,4 +1030,30 @@ fn test_jobs_endpoint_needs_the_local_login() {
     let answer = get_jobs(&refused);
     assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
     assert!(!answer.contains("c1"), "{answer}");
+}
+
+#[test]
+fn test_jobs_endpoint_lists_only_chats_the_caller_can_open() {
+    // Open WebUI shows c1 only to alice and c2 only to bob; both are logged in.
+    let (host, calls, _dir) = fixture(|call| {
+        let who = call.headers.get("authorization").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        match (call.path.as_str(), who.as_str()) {
+            ("/api/v1/auths/", _) => ok(200, b"{}"),
+            ("/api/v1/chats/c1", "Bearer alice") | ("/api/v1/chats/c2", "Bearer bob") => ok(200, b"{}"),
+            _ => ok(404, b"{}"),
+        }
+    });
+    {
+        let mut last = lock(&host.last);
+        last.finish_job("m1", "c1", "verified");
+        last.finish_job("m2", "c2", "failed");
+        last.finish_job("m3", "c1", "reserved");
+    }
+    let alice = get_jobs_as(&host, "alice");
+    assert!(alice.ends_with(r#"{"finished": [{"seq": 1, "chat_id": "c1", "result": "verified"}, {"seq": 3, "chat_id": "c1", "result": "reserved"}]}"#), "{alice}");
+    let bob = get_jobs_as(&host, "bob");
+    assert!(bob.ends_with(r#"{"finished": [{"seq": 2, "chat_id": "c2", "result": "failed"}]}"#), "{bob}");
+    // One visibility question per chat, not per job.
+    let asked = lock(&calls).iter().filter(|c| c.path == "/api/v1/chats/c1" && c.headers.get("authorization") == Some(&json!("Bearer alice"))).count();
+    assert_eq!(asked, 1);
 }

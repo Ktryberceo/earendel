@@ -282,6 +282,29 @@ pub fn finished_jobs(host: &Host) -> Value {
     json!({"finished": jobs})
 }
 
+/// `finished_jobs` without the jobs of chats this caller cannot open (another account's chats).
+pub async fn visible_jobs(host: &Host, auth: &Headers) -> Res<Value> {
+    let listed = finished_jobs(host);
+    let mut seen: Vec<(String, bool)> = Vec::new();
+    let mut visible = Vec::new();
+    for job in listed["finished"].as_array().cloned().unwrap_or_default() {
+        let chat = job["chat_id"].as_str().unwrap_or("").to_string();
+        let shown = match seen.iter().find(|(c, _)| *c == chat) {
+            Some((_, shown)) => *shown,
+            None => {
+                let path = format!("/api/v1/chats/{}", web::quote(&chat));
+                let shown = !chat.is_empty() && host.exchange("GET", &path, auth, None, 3.0).await?.status == 200;
+                seen.push((chat, shown));
+                shown
+            }
+        };
+        if shown {
+            visible.push(job);
+        }
+    }
+    Ok(json!({"finished": visible}))
+}
+
 fn text(v: &Value) -> String {
     String::from_utf8(dumps(v)).unwrap_or_default()
 }
@@ -333,11 +356,12 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         return Ok(());
     }
     if method == "GET" && route == "/earendel/jobs" {
-        // The native app's notification: authenticated, because it names chats.
+        // The native app's notification: only jobs whose chat Open WebUI shows this caller.
         if !authenticated(host, &headers).await? {
             writer.write(&reply_json(403, "{}")).await?;
         } else {
-            writer.write(&reply_json(200, &text(&finished_jobs(host)))).await?;
+            let listed = visible_jobs(host, &auth_from(&headers)).await?;
+            writer.write(&reply_json(200, &text(&listed))).await?;
         }
         return Ok(());
     }

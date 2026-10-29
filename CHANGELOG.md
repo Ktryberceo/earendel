@@ -13,7 +13,7 @@
   crashes (macOS drops it with the process).
 - Both are on by default and can be turned off in the Earendel menu.
 - Host: the task module keeps the last 20 finished project jobs and lists them on
-  `GET /earendel/jobs` (local login required). The Python rollback host has no such list: with it the
+  `GET /earendel/jobs` (local login required; only jobs whose chat Open WebUI shows the caller). The Python rollback host has no such list: with it the
   Mac still stays awake, but no notification is shown.
 
 ### Fixes found while merging 0.3.1
