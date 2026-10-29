@@ -41,6 +41,7 @@ pub mod sessions;
 pub mod staging;
 pub mod sweep;
 pub mod web;
+pub mod toolchains;
 pub mod workspace;
 #[cfg(test)]
 mod workspace_tests;

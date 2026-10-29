@@ -139,6 +139,16 @@
 - Arc can do the same while working (`check_web`, only in web projects), and the final check before
   "Progetto verificato" uses it: a page whose button throws an error or does nothing is delivered with
   reservations. Rust host only.
+### Arc's builds no longer need Homebrew or rustup (M2, groundwork)
+
+- New `scripts/prepare_toolchains.py` installs a pinned toolchain pack (Node 24.19.0, Rust 1.97.1 with
+  only rustc, cargo and the standard library, ffmpeg 9.0.2) into
+  `~/Library/Application Support/Earendel/toolchains`, online or `--offline` from a kit folder. Every
+  archive is checked against its pinned SHA-256 before extraction; nothing downloaded is executed.
+- The Rust host takes `node`, `rustc`, `cargo`, `ffmpeg` and `ffprobe` from that pack before `PATH`,
+  and the sandbox may read the pack's folders. Without a pack nothing changes.
+- Inventory of every external resource Earendel needs, and the offline installer design:
+  `docs/offline/dependencies.md`, `docs/offline/installer.md`.
 
 ### Fixes found while merging 0.3.1
 

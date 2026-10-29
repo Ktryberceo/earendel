@@ -1,0 +1,184 @@
+//! The offline toolchain pack (M2): pinned Node, Rust and ffmpeg that
+//! `scripts/prepare-toolchains.py` installs into `~/Library/Application Support/Earendel/toolchains`
+//! (or the folder `EARENDEL_TOOLCHAINS` names). A tool its `manifest.json` lists is preferred over
+//! one found on `PATH` (Homebrew, rustup), so a Mac without either builds with the same versions
+//! and Arc's builds never depend on what else is installed.
+//!
+//! The preparation verified every archive against a pinned SHA-256; here a listed tool counts only
+//! when its path is relative, stays inside the pack after resolving links, is an executable file
+//! and still has the size the manifest recorded. Anything else falls back to the host's search.
+
+use std::path::{Component, Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::policy::PyPath;
+use crate::sweep::py_realpath;
+use crate::workspace::{executable_file, home};
+
+/// The environment variable that moves the pack (tests, the offline installer's dry run).
+pub const ENV: &str = "EARENDEL_TOOLCHAINS";
+/// The manifest's file name inside the pack.
+pub const MANIFEST: &str = "manifest.json";
+/// The manifest schema this host reads.
+pub const SCHEMA: u64 = 1;
+/// The tools a pack may provide. `sandbox-exec`, `clang` and the SDK always come from macOS.
+pub const PACK_TOOLS: &[&str] = &["rustc", "cargo", "node", "ffmpeg", "ffprobe"];
+
+/// The pack folder: `$EARENDEL_TOOLCHAINS`, else `~/Library/Application Support/Earendel/toolchains`.
+pub fn pack_dir() -> PathBuf {
+    match std::env::var_os(ENV).filter(|value| !value.is_empty()) {
+        Some(value) => PathBuf::from(value),
+        None => PathBuf::from(PyPath::new(&home()).join("Library/Application Support/Earendel/toolchains").as_string()),
+    }
+}
+
+/// The resolved path of `name` in the pack at `root`, when the manifest lists it and it passes
+/// the checks above.
+pub fn pack_tool(root: &Path, name: &str) -> Option<String> {
+    if !PACK_TOOLS.contains(&name) {
+        return None;
+    }
+    let manifest: Value = serde_json::from_slice(&std::fs::read(root.join(MANIFEST)).ok()?).ok()?;
+    if manifest.get("schema").and_then(Value::as_u64) != Some(SCHEMA) {
+        return None;
+    }
+    let row = manifest.get("tools")?.get(name)?;
+    let relative = Path::new(row.get("path")?.as_str()?);
+    let bytes = row.get("bytes")?.as_u64()?;
+    if relative.as_os_str().is_empty() || !relative.components().all(|part| matches!(part, Component::Normal(_))) {
+        return None;
+    }
+    let pack = py_realpath(&root.to_string_lossy());
+    let resolved = py_realpath(&root.join(relative).to_string_lossy());
+    if !resolved.starts_with(&format!("{pack}/")) || !executable_file(&resolved) {
+        return None;
+    }
+    (std::fs::metadata(&resolved).ok()?.len() == bytes).then_some(resolved)
+}
+
+/// The folder the sandbox may read for a tool at `path` (already resolved): its first-level
+/// folder inside the resolved `pack` (`<pack>/node` for `<pack>/node/bin/node`), or nothing when
+/// the tool is not inside the pack.
+pub fn pack_read(path: &str, pack: &str) -> Option<String> {
+    let rest = path.strip_prefix(pack)?.strip_prefix('/')?;
+    let (first, inner) = rest.split_once('/')?;
+    if first.is_empty() || first == "." || first == ".." || inner.is_empty() {
+        return None;
+    }
+    Some(format!("{pack}/{first}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Temp {
+            let path = std::env::temp_dir().join(format!("earendel-toolchains-test-{}", &crate::exec::uuid4_hex()[..12]));
+            std::fs::create_dir_all(&path).unwrap();
+            Temp(path.canonicalize().unwrap())
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn executable(path: &Path, body: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn manifest(root: &Path, tools: Value) {
+        std::fs::write(root.join(MANIFEST), serde_json::to_vec(&serde_json::json!({"schema": 1, "tools": tools})).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_listed_tool_resolves_inside_the_pack() {
+        let pack = Temp::new();
+        executable(&pack.0.join("node/bin/node"), b"#!/bin/sh\n");
+        executable(&pack.0.join("rust/bin/rustc"), b"#!/bin/sh\nexit 0\n");
+        manifest(&pack.0, serde_json::json!({
+            "node": {"path": "node/bin/node", "bytes": 10},
+            "rustc": {"path": "rust/bin/rustc", "bytes": 17},
+        }));
+        assert_eq!(pack_tool(&pack.0, "node"), Some(pack.0.join("node/bin/node").to_string_lossy().into_owned()));
+        assert_eq!(pack_tool(&pack.0, "rustc"), Some(pack.0.join("rust/bin/rustc").to_string_lossy().into_owned()));
+        // Listed nowhere: the host searches PATH as before.
+        assert_eq!(pack_tool(&pack.0, "ffmpeg"), None);
+    }
+
+    #[test]
+    fn no_pack_or_an_unreadable_manifest_means_no_pack_tool() {
+        let pack = Temp::new();
+        assert_eq!(pack_tool(&pack.0.join("missing"), "node"), None);
+        assert_eq!(pack_tool(&pack.0, "node"), None);
+        std::fs::write(pack.0.join(MANIFEST), b"{not json").unwrap();
+        assert_eq!(pack_tool(&pack.0, "node"), None);
+        executable(&pack.0.join("node/bin/node"), b"#!/bin/sh\n");
+        std::fs::write(pack.0.join(MANIFEST), br#"{"schema": 2, "tools": {"node": {"path": "node/bin/node", "bytes": 10}}}"#).unwrap();
+        assert_eq!(pack_tool(&pack.0, "node"), None, "an unknown schema is not trusted");
+    }
+
+    #[test]
+    fn paths_that_leave_the_pack_are_refused() {
+        let pack = Temp::new();
+        let outside = Temp::new();
+        executable(&outside.0.join("node"), b"#!/bin/sh\n");
+        std::fs::create_dir_all(pack.0.join("node/bin")).unwrap();
+        std::os::unix::fs::symlink(outside.0.join("node"), pack.0.join("node/bin/node")).unwrap();
+        let absolute = outside.0.join("node").to_string_lossy().into_owned();
+        for path in ["node/bin/node", "../outside/node", absolute.as_str(), "", "node/./bin/../bin/node"] {
+            manifest(&pack.0, serde_json::json!({"node": {"path": path, "bytes": 10}}));
+            assert_eq!(pack_tool(&pack.0, "node"), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_changed_or_non_executable_file_is_refused() {
+        let pack = Temp::new();
+        executable(&pack.0.join("ffmpeg/bin/ffmpeg"), b"#!/bin/sh\n");
+        manifest(&pack.0, serde_json::json!({"ffmpeg": {"path": "ffmpeg/bin/ffmpeg", "bytes": 11}}));
+        assert_eq!(pack_tool(&pack.0, "ffmpeg"), None, "size differs from the manifest");
+        manifest(&pack.0, serde_json::json!({"ffmpeg": {"path": "ffmpeg/bin/ffmpeg", "bytes": "10"}}));
+        assert_eq!(pack_tool(&pack.0, "ffmpeg"), None, "size must be a number");
+        manifest(&pack.0, serde_json::json!({"ffmpeg": {"path": "ffmpeg/bin/ffmpeg", "bytes": 10}}));
+        assert!(pack_tool(&pack.0, "ffmpeg").is_some());
+        std::fs::set_permissions(pack.0.join("ffmpeg/bin/ffmpeg"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(pack_tool(&pack.0, "ffmpeg"), None, "not executable");
+        std::fs::remove_file(pack.0.join("ffmpeg/bin/ffmpeg")).unwrap();
+        std::fs::create_dir_all(pack.0.join("ffmpeg/bin/ffmpeg")).unwrap();
+        assert_eq!(pack_tool(&pack.0, "ffmpeg"), None, "a directory is not a tool");
+    }
+
+    #[test]
+    fn the_readable_folder_is_the_tools_own_folder_inside_the_pack() {
+        assert_eq!(pack_read("/p/tc/node/bin/node", "/p/tc"), Some("/p/tc/node".into()));
+        assert_eq!(pack_read("/p/tc/ffmpeg/bin/ffprobe", "/p/tc"), Some("/p/tc/ffmpeg".into()));
+        for outside in ["/Users/x/bin/node", "/p/tcx/node/bin/node", "/p/tc/node", "/p/tc/../x/bin/node", "/p/tc//bin/node"] {
+            assert_eq!(pack_read(outside, "/p/tc"), None, "{outside}");
+        }
+    }
+
+    #[test]
+    fn only_pack_tools_are_ever_taken_from_the_pack() {
+        let pack = Temp::new();
+        executable(&pack.0.join("bin/sandbox-exec"), b"#!/bin/sh\n");
+        executable(&pack.0.join("bin/python3"), b"#!/bin/sh\n");
+        manifest(&pack.0, serde_json::json!({
+            "sandbox-exec": {"path": "bin/sandbox-exec", "bytes": 10},
+            "python3": {"path": "bin/python3", "bytes": 10},
+            "clang": {"path": "bin/python3", "bytes": 10},
+        }));
+        for name in ["sandbox-exec", "python3", "clang", "rustup"] {
+            assert_eq!(pack_tool(&pack.0, name), None, "{name}");
+        }
+    }
+}

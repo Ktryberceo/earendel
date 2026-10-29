@@ -175,6 +175,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   all those paths. Two more traps: content-rule `url-filter` rejects disjunctions (`^(data|blob):` fails
   to compile: one rule per scheme), and an off-screen WKWebView is a hidden page whose timers fire at
   most once a second (a 6-step check took 12 s) until `inactiveSchedulingPolicy = .none`.
+- **2026-10-29 — Arc's build tools were whatever the Mac had installed.** `earendel-host` inherits
+  `PATH=/usr/local/bin:/opt/homebrew/bin:…` from `mac-setup.sh`, and `workspace::tool` searched it, so
+  jobs ran Homebrew's node 26.13.0 (REA pins 24.19.0), Homebrew's ffmpeg and rustup's current stable:
+  a different Mac, or a `brew upgrade`, changes what Arc builds with, and a Mac without Homebrew and
+  rustup builds only Python. Homebrew's ffmpeg links 19 Homebrew dylibs (`otool -L`), so it cannot be
+  copied into a pack; static builds can. clang, `ld`, the SDK and swiftc come from Apple's Command Line
+  Tools, which may not be redistributed: an offline kit can only carry a `.pkg` the founder downloaded.
+  Fix: a pinned pack resolved before `PATH` (`toolchains.rs`, `prepare_toolchains.py`). Evidence:
+  [docs/offline/dependencies.md](offline/dependencies.md).
 
 - **2026-10-29 — Checks that run in the project folder hide programs that depend on the working
   directory.** S4 test, project `progetto-fdbb519e1aa1` (Heavy, Rust window app that saves expenses):

@@ -80,6 +80,14 @@ cambiato, risultato misurato, prossimo passo.
 - Arc ha `check_web` solo nei progetti web; il verificatore di accettazione ha il tipo `web` (errore in pagina = programma fallito).
 - Test: 7 sandbox (pulsante funzionante e rotto, trappola di rete: 0 connessioni), 5 checker, 1 tool loop. Nessun modello eseguito.
 - Prossimo: una richiesta reale di pagina web, verificata da capo a fondo, quando GPU e schermo sono liberi.
+## 2026-10-29 — M2.0: dipendenze esterne e pacchetto di strumenti offline (Claude, sessione laterale)
+
+- Inventario verificato (codice, `otool -L`, `which`, processi): 27 risorse esterne; i binari dell'app usano solo librerie di macOS.
+- Le build di Arc prendevano Node e ffmpeg da Homebrew e Rust da rustup: ora l'host Rust usa prima un pacchetto fissato
+  (Node 24.19.0, Rust 1.97.1, ffmpeg 9.0.2) preparato da `scripts/prepare_toolchains.py`, anche offline da un kit.
+- Test: 11 Python (archivi finti, nessuna rete) e Rust (risoluzione, link e percorsi rifiutati, policy invariata per Homebrew).
+- Progetto dell'installatore offline in `docs/offline/installer.md`.
+- Prossimo: preparare il pacchetto su questo Mac e provare job Rust, Node e ffmpeg dal pacchetto; poi mirror dei crate.
 
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 

@@ -148,6 +148,10 @@ terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` al
    `compile()` (syntax only), `clang -fsyntax-only`, `swiftc -typecheck` of all Swift files. The
    profile writes only its private folder and the Swift module cache in `$TMPDIR`. Off with
    `EARENDEL_WRITE_DIAGNOSTICS=off`; the Python host has no such profile and adds nothing.
+   **Toolchain pack** (M2, 2026-10-29) — node, rustc, cargo, ffmpeg and ffprobe come first from
+   `~/Library/Application Support/Earendel/toolchains/manifest.json` (`host/crates/sandbox/src/toolchains.rs`,
+   prepared by `scripts/prepare_toolchains.py` from pinned archives), then from `PATH` (Homebrew, rustup);
+   clang, the SDK and swiftc always come from Apple's tools. Inventory: `docs/offline/dependencies.md`.
    **Docker backend** (2026-10-26, off by default) — `developer_docker.py`: when
    `developer-settings.json` has `"docker": {"enabled": true}` (or bench `--docker`) and the job's
    runtime is listed (default python, node) or the contract sets `needs_linux`, `run_command`/`run_shell`
