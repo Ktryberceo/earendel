@@ -11,6 +11,16 @@
 - A command's printed brackets and dollar signs show as text, not as a formula.
 - A question about a long attachment gets the time to read it before the first word (a 212 KB
   register was cut off after 130 s).
+- Faster chat with Arc Heavy: Heavy chats with a 128K context (projects keep 256K), so it and the
+  model that chooses the path both stay loaded instead of swapping on every message.
+- Writing a project's id (as "Copia nome per la chat" gives it) continues that project.
+- A command Arc may not run no longer ends in "Non ho eseguito": in a project chat a change goes to
+  the project, a question is answered in the chat.
+- Project chats are named after their first request instead of "Progetto locale".
+- The delivery message gives the command to run a Python or Node program and says what Arc
+  changed; the file-reading helper is delivered only when the program uses it, and numbers with a
+  decimal comma are read with it.
+- The Scarica button next to an attachment keeps its own size.
 
 ### Arc Heavy reads up to 256K tokens
 

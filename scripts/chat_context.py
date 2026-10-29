@@ -21,9 +21,10 @@ if CHAT_NUM_CTX not in (8192, 32768):
 COMPACT_AT = min(24000, CHAT_NUM_CTX - 4096)
 COMPACT_CAP = min(28000, CHAT_NUM_CTX - 1024)
 CHAT_MODELS = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
-# Heavy chats at 262144, measured on this Mac on 2026-10-29 (developer_tools.MODEL_NUM_CTX). Light and
-# Medium keep the profile until measured; the 8192 profile keeps every model at 8192.
-MODEL_NUM_CTX = {"qwen3.6:35b-coding": 262144} if CHAT_NUM_CTX == 32768 else {}
+# Heavy chats at 131072 (rc1 trial 2026-10-29): at 262144 Heavy and Light, the router, did not fit together
+# in free memory and every message swapped them (25-62 s to the first word). Projects keep 262144
+# (developer_tools.MODEL_NUM_CTX). Light and Medium keep the profile; the 8192 profile keeps all at 8192.
+MODEL_NUM_CTX = {"qwen3.6:35b-coding": 131072} if CHAT_NUM_CTX == 32768 else {}
 
 
 def chat_num_ctx_for(model_id):

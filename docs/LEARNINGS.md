@@ -15,6 +15,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   asks for less than the chat. The chat's own limits also count silence only: a 212 KB attachment
   (≈76K tokens, 2.8 bytes per token) was still being read at 52K tokens when the 120 s analysis limit
   stopped it; the limit now adds the attachments' reading time at 80 tokens/s (`reasoning::read_s`).
+  Fix: Heavy chats at 131072 (projects keep 262144): ≈25 GiB predicted, which leaves room for Light's
+  9.2 GiB. After a project has loaded Heavy at 262144 the next chat message swaps once, then both stay.
+  Rejected: routing with Heavy itself (97/104 on h1, c1, a1, r1 against Light's 104/104; its misses
+  read attachments with cat, head or PyPDF2).
 
 - **2026-10-29 — Heavy at 262144, and what a larger context costs in time.** Heavy loads at n_ctx 262144
   on the M2 Max (KV 5,120 MiB + 512 MiB MTP, all on the GPU, 12.6 s, no swap growth; needle found at
@@ -505,8 +509,11 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `first_action` on Light gave develop 3/3 and chat 3/3. Row 38 (a new chat opening with
   "progetto-<id>:") went to chat 12 times out of 12, also with a note saying the id names a
   delivered project (four wordings): notes do not move Light there, so that note was not kept.
-  Before changing the router for these, capture the exact messages the host sends (they are not in
-  the diagnostics today).
+  Before changing the router for these, capture the exact messages the host sends
+  (`EARENDEL_ROUTER_CAPTURE=<file>`, a debugging launch with `open --env`). Meanwhile the host acts on
+  what is certain: a command the sandbox would refuse is never run (a project chat's change goes to
+  the project, a question to the chat), and a message naming one existing project id selects it
+  like the Progetto switch.
 - **2026-10-29 — Backslash escapes are formulas in the chat.** `plain_output` escaped `[` as `\[`;
   Open WebUI renders `\[ … \]` (and `$…$`) as math, so `['data;km;minuti', None]` showed in italics
   (row 42). Brackets and dollars are HTML entities now.
