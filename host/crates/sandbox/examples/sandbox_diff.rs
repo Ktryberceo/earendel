@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 
 use earendel_sandbox::exec::{Event, ExecError, Outcome, Request, Sandbox, Sweep};
 use earendel_sandbox::fsops::{FsError, Root};
-use earendel_sandbox::probe;
 use earendel_sandbox::policy::{self, Host, Options, Tools, Writes};
 use earendel_sandbox::ports::{local_addresses, LocalAddress};
+use earendel_sandbox::probe;
 use earendel_sandbox::{paths, WorkspaceError};
 use serde_json::{json, Value};
 
@@ -46,12 +46,24 @@ fn host(value: &Value) -> Host {
             ffmpeg: optional(&tools["ffmpeg"]),
             ffprobe: optional(&tools["ffprobe"]),
         },
-        lease_ports: value["lease_ports"].as_array().map(|ports| ports.iter().filter_map(|p| p.as_u64()).map(|p| p as u16).collect()).unwrap_or_default(),
+        lease_ports: value["lease_ports"]
+            .as_array()
+            .map(|ports| {
+                ports
+                    .iter()
+                    .filter_map(|p| p.as_u64())
+                    .map(|p| p as u16)
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
 fn ports(value: &Value) -> Vec<i64> {
-    value.as_array().map(|ports| ports.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
+    value
+        .as_array()
+        .map(|ports| ports.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default()
 }
 
 fn options(value: &Value) -> Options {
@@ -92,35 +104,63 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(text: &str) -> Vec<u8> {
-    (0..text.len() / 2).map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap_or(0)).collect()
+    (0..text.len() / 2)
+        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap_or(0))
+        .collect()
 }
 
 fn handle(request: &Value) -> Value {
     match request["op"].as_str().unwrap_or_default() {
         "parts" => answer(
-            paths::parts(request["relative"].as_str().unwrap_or_default(), request["internal"].as_bool().unwrap_or(false))
-                .map(|pieces| Value::from(pieces.into_iter().map(Value::from).collect::<Vec<_>>())),
+            paths::parts(
+                request["relative"].as_str().unwrap_or_default(),
+                request["internal"].as_bool().unwrap_or(false),
+            )
+            .map(|pieces| Value::from(pieces.into_iter().map(Value::from).collect::<Vec<_>>())),
         ),
-        "policy" => answer(policy::policy(&host(&request["host"]), &text(&request["private"]), &options(&request["options"]))),
+        "policy" => answer(policy::policy(
+            &host(&request["host"]),
+            &text(&request["private"]),
+            &options(&request["options"]),
+        )),
         "shell_policy" => {
-            let programs: Vec<String> = request["programs"].as_array().map(|p| p.iter().map(text).collect()).unwrap_or_default();
-            answer(policy::shell_policy(&host(&request["host"]), &text(&request["private"]), &programs, &ports(&request["test_ports"])))
+            let programs: Vec<String> = request["programs"]
+                .as_array()
+                .map(|p| p.iter().map(text).collect())
+                .unwrap_or_default();
+            answer(policy::shell_policy(
+                &host(&request["host"]),
+                &text(&request["private"]),
+                &programs,
+                &ports(&request["test_ports"]),
+            ))
         }
-        "migration_policy" => {
-            answer(policy::migration_policy(&host(&request["host"]), &text(&request["directory"]), &text(&request["sql"])))
-        }
+        "migration_policy" => answer(policy::migration_policy(
+            &host(&request["host"]),
+            &text(&request["directory"]),
+            &text(&request["sql"]),
+        )),
         "bytes" => {
             let root = Root::from_resolved(text(&request["root"]).into());
             fs_answer(
-                root.bytes(&text(&request["relative"]), request["internal"].as_bool().unwrap_or(false), request["limit"].as_u64().unwrap_or(131072) as usize)
-                    .map(|payload| hex(&payload)),
+                root.bytes(
+                    &text(&request["relative"]),
+                    request["internal"].as_bool().unwrap_or(false),
+                    request["limit"].as_u64().unwrap_or(131072) as usize,
+                )
+                .map(|payload| hex(&payload)),
             )
         }
         "atomic" => {
             let root = Root::from_resolved(text(&request["root"]).into());
             fs_answer(
-                root.atomic(&text(&request["relative"]), &unhex(&text(&request["payload_hex"])), request["internal"].as_bool().unwrap_or(false), 0o600)
-                    .map(|()| Value::Null),
+                root.atomic(
+                    &text(&request["relative"]),
+                    &unhex(&text(&request["payload_hex"])),
+                    request["internal"].as_bool().unwrap_or(false),
+                    0o600,
+                )
+                .map(|()| Value::Null),
             )
         }
         "local_addresses" => match local_addresses() {
@@ -136,16 +176,29 @@ fn handle(request: &Value) -> Value {
             let sandbox = sandbox(&request["sandbox"]);
             let flags = &request["flags"];
             let flag = |name: &str| flags[name].as_bool().unwrap_or(false);
-            match probe::probe(&sandbox, std::path::Path::new(&text(&request["private"])), flag("loopback"), flag("gui"), flag("compiler"), flag("children"), &[]) {
+            match probe::probe(
+                &sandbox,
+                std::path::Path::new(&text(&request["private"])),
+                flag("loopback"),
+                flag("gui"),
+                flag("compiler"),
+                flag("children"),
+                &[],
+            ) {
                 Ok(verified) => json!({"ok": verified}),
                 Err(error) => json!({"error": format!("{error:?}")}),
             }
         }
         "shell_command" => json!({"ok": earendel_sandbox::workspace::SHELL_COMMAND}),
-        "probe_code" => json!({"ok": probe::probe_code(&text(&request["outside"]), &text(&request["target"]), request["compiler"].as_bool().unwrap_or(false))}),
+        "probe_code" => {
+            json!({"ok": probe::probe_code(&text(&request["outside"]), &text(&request["target"]), request["compiler"].as_bool().unwrap_or(false))})
+        }
         "sweep" => {
             let sandbox = sandbox(&request["sandbox"]);
-            let programs: BTreeSet<String> = request["programs"].as_array().map(|p| p.iter().map(text).collect()).unwrap_or_default();
+            let programs: BTreeSet<String> = request["programs"]
+                .as_array()
+                .map(|p| p.iter().map(text).collect())
+                .unwrap_or_default();
             json!({"ok": sandbox.sweep(&programs)})
         }
         other => json!({"error": format!("unknown op {other}")}),
@@ -154,7 +207,12 @@ fn handle(request: &Value) -> Value {
 
 fn sandbox(value: &Value) -> Sandbox {
     let host = host(value);
-    Sandbox { root: Root::from_resolved(host.root.clone().into()), host, sdk: optional(&value["sdk"]), arm64: value["arm64"].as_bool().unwrap_or(false) }
+    Sandbox {
+        root: Root::from_resolved(host.root.clone().into()),
+        host,
+        sdk: optional(&value["sdk"]),
+        arm64: value["arm64"].as_bool().unwrap_or(false),
+    }
 }
 
 fn outcome(result: &Outcome) -> Value {
@@ -173,12 +231,23 @@ fn run_once(request: &Value, sandbox: &Sandbox) -> Result<Outcome, ExecError> {
     let policy = match request["shell_programs"].as_array() {
         Some(programs) => {
             let programs: Vec<String> = programs.iter().map(text).collect();
-            policy::shell_policy(&sandbox.host, &text(&request["private"]), &programs, &[]).expect("shell policy")
+            policy::shell_policy(&sandbox.host, &text(&request["private"]), &programs, &[])
+                .expect("shell policy")
         }
-        None => sandbox.policy(&private, &options(&request["options"])).expect("policy"),
+        None => sandbox
+            .policy(&private, &options(&request["options"]))
+            .expect("policy"),
     };
-    let argv: Vec<String> = request["argv"].as_array().map(|a| a.iter().map(text).collect()).unwrap_or_default();
-    let mut call = Request::new(argv, policy, private, request["timeout"].as_f64().unwrap_or(30.0));
+    let argv: Vec<String> = request["argv"]
+        .as_array()
+        .map(|a| a.iter().map(text).collect())
+        .unwrap_or_default();
+    let mut call = Request::new(
+        argv,
+        policy,
+        private,
+        request["timeout"].as_f64().unwrap_or(30.0),
+    );
     call.sweep = match &request["sweep"] {
         Value::Bool(true) => Sweep::Homes,
         Value::Array(programs) => Sweep::Programs(programs.iter().map(text).collect()),
@@ -194,9 +263,16 @@ fn run_once(request: &Value, sandbox: &Sandbox) -> Result<Outcome, ExecError> {
     call.cwd = optional(&request["cwd"]).map(Into::into);
     // A listener passed at descriptor 100 (the Python side dup2s to 100 too) and a host
     // descriptor above the child's RLIMIT_NOFILE (400) that is never passed.
-    let listener = request["inherit_listener"].as_bool().unwrap_or(false).then(|| std::net::TcpListener::bind("127.0.0.1:0").expect("listener"));
-    let passed = listener.as_ref().map(|l| rustix::io::fcntl_dupfd_cloexec(l, 100).expect("dup"));
-    let high = listener.as_ref().map(|l| rustix::io::fcntl_dupfd_cloexec(l, 400).expect("dup"));
+    let listener = request["inherit_listener"]
+        .as_bool()
+        .unwrap_or(false)
+        .then(|| std::net::TcpListener::bind("127.0.0.1:0").expect("listener"));
+    let passed = listener
+        .as_ref()
+        .map(|l| rustix::io::fcntl_dupfd_cloexec(l, 100).expect("dup"));
+    let high = listener
+        .as_ref()
+        .map(|l| rustix::io::fcntl_dupfd_cloexec(l, 400).expect("dup"));
     if let Some(passed) = &passed {
         call.inherited_fds = vec![passed.as_raw_fd()];
     }

@@ -60,16 +60,23 @@ impl Workspace {
         if !lease.belongs_to(&self.shared) || lease.revoked() {
             return None;
         }
-        let current = self.shared().loopback_leases.iter().any(|(token, sockets)| token == lease.token() && lease.is_sockets(sockets));
+        let current = self
+            .shared()
+            .loopback_leases
+            .iter()
+            .any(|(token, sockets)| token == lease.token() && lease.is_sockets(sockets));
         if !current {
             return None;
         }
         let (host, port) = lease.endpoint();
         let (listener_fd, guard_fd) = (lease.fileno(), lease.guard_fileno());
-        let listed = self
-            .lease_snapshot()
-            .into_iter()
-            .any(|row| row.token == lease.token() && row.listener_fd == listener_fd && row.guard_fd == guard_fd && row.host == host && row.port == port);
+        let listed = self.lease_snapshot().into_iter().any(|row| {
+            row.token == lease.token()
+                && row.listener_fd == listener_fd
+                && row.guard_fd == guard_fd
+                && row.host == host
+                && row.port == port
+        });
         listed.then_some((host, port))
     }
 
@@ -77,7 +84,14 @@ impl Workspace {
     pub fn lease_binding(lease: &LoopbackLease) -> Option<LeaseBinding> {
         let descriptors = lease.descriptor_ids()?;
         let (host, port) = lease.endpoint();
-        Some(LeaseBinding { token: lease.token().to_owned(), listener_fd: lease.fileno(), guard_fd: lease.guard_fileno(), host, port, descriptors })
+        Some(LeaseBinding {
+            token: lease.token().to_owned(),
+            listener_fd: lease.fileno(),
+            guard_fd: lease.guard_fileno(),
+            host,
+            port,
+            descriptors,
+        })
     }
 
     /// The `finally` of `OwnedAPI._run` (and its `_rollback_allocation`): `lease._revoked = True`,
@@ -86,8 +100,12 @@ impl Workspace {
     pub fn retire_lease(&self, lease: &LoopbackLease) {
         lease.retire();
         let mut state = self.shared();
-        state.api_sessions.retain(|(token, _)| token != lease.token());
-        state.loopback_leases.retain(|(token, _)| token != lease.token());
+        state
+            .api_sessions
+            .retain(|(token, _)| token != lease.token());
+        state
+            .loopback_leases
+            .retain(|(token, _)| token != lease.token());
         state.probe_cache.clear();
     }
 
@@ -102,13 +120,20 @@ impl Workspace {
         let mut result = Vec::with_capacity(rows.len());
         for row in rows {
             let identity = self.root.parent(&row.path, false, false, |parent, name| {
-                let fd = rustix::fs::openat(parent, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?;
+                let fd = rustix::fs::openat(
+                    parent,
+                    name,
+                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?;
                 let info = rustix::fs::fstat(&fd)?;
                 let mode = info.st_mode as u32;
                 if mode & libc::S_IFMT as u32 != libc::S_IFREG as u32 || info.st_nlink != 1 {
                     return Err(Failure::Workspace(WorkspaceError::UnsafePath));
                 }
-                let nanos = |seconds: i64, fraction: i64| i128::from(seconds) * 1_000_000_000 + i128::from(fraction);
+                let nanos = |seconds: i64, fraction: i64| {
+                    i128::from(seconds) * 1_000_000_000 + i128::from(fraction)
+                };
                 Ok(SourceIdentity {
                     path: row.path.clone(),
                     dev: info.st_dev as u64,
@@ -133,7 +158,17 @@ impl Workspace {
     /// The `_probe` cache key `(loopback, gui, False, False, lease snapshot if loopback)`, and
     /// whether that key is cached.
     pub(crate) fn probe_lookup(&self, loopback: bool, gui: bool) -> (ProbeKey, bool) {
-        let key = (loopback, gui, false, false, if loopback { self.lease_snapshot() } else { Vec::new() });
+        let key = (
+            loopback,
+            gui,
+            false,
+            false,
+            if loopback {
+                self.lease_snapshot()
+            } else {
+                Vec::new()
+            },
+        );
         let cached = self.shared().probe_cache.contains(&key);
         (key, cached)
     }
@@ -147,7 +182,12 @@ impl Workspace {
 /// `_probe(private, loopback, gui)` with the workspace lock held only around its cache: `lock`
 /// returns the workspace guard (the owner's mutex). Errors of the canary run are `False`, as
 /// Python's `_probe` maps them; an escaping policy write error is passed on.
-pub fn probe_unlocked<G: std::ops::Deref<Target = Workspace>>(lock: impl Fn() -> G, private: &std::path::Path, loopback: bool, gui: bool) -> Result<bool> {
+pub fn probe_unlocked<G: std::ops::Deref<Target = Workspace>>(
+    lock: impl Fn() -> G,
+    private: &std::path::Path,
+    loopback: bool,
+    gui: bool,
+) -> Result<bool> {
     let (key, sandbox) = {
         let workspace = lock();
         let (key, cached) = workspace.probe_lookup(loopback, gui);
@@ -179,16 +219,29 @@ pub fn probe_unlocked<G: std::ops::Deref<Target = Workspace>>(lock: impl Fn() ->
 /// `SO_REUSEADDR` next to an exact address on the same port; the exact-address rule gives the same
 /// protection (measured: `d10_m2_*` tests, `tests/rust_port/preview/lease_lan.py`).
 pub(crate) fn address_guards(port: u16) -> io::Result<Vec<Socket>> {
-    let mut addresses: Vec<SocketAddr> = vec![(Ipv4Addr::UNSPECIFIED, port).into(), (Ipv6Addr::UNSPECIFIED, port).into()];
+    let mut addresses: Vec<SocketAddr> = vec![
+        (Ipv4Addr::UNSPECIFIED, port).into(),
+        (Ipv6Addr::UNSPECIFIED, port).into(),
+    ];
     for address in local_addresses()? {
-        if address == LocalAddress::V4(Ipv4Addr::LOCALHOST) || address == LocalAddress::V6(Ipv6Addr::LOCALHOST, 0) {
+        if address == LocalAddress::V4(Ipv4Addr::LOCALHOST)
+            || address == LocalAddress::V6(Ipv6Addr::LOCALHOST, 0)
+        {
             continue;
         }
         addresses.push(address.with_port(port));
     }
     let mut guards = Vec::with_capacity(addresses.len());
     for address in addresses {
-        let socket = Socket::new(if address.is_ipv6() { Domain::IPV6 } else { Domain::IPV4 }, Type::STREAM, None)?;
+        let socket = Socket::new(
+            if address.is_ipv6() {
+                Domain::IPV6
+            } else {
+                Domain::IPV4
+            },
+            Type::STREAM,
+            None,
+        )?;
         if address.is_ipv6() {
             socket.set_only_v6(true)?;
         }
@@ -208,7 +261,15 @@ mod tests {
     use super::*;
 
     fn bind(address: SocketAddr, reuse: bool) -> io::Result<Socket> {
-        let socket = Socket::new(if address.is_ipv6() { Domain::IPV6 } else { Domain::IPV4 }, Type::STREAM, None)?;
+        let socket = Socket::new(
+            if address.is_ipv6() {
+                Domain::IPV6
+            } else {
+                Domain::IPV4
+            },
+            Type::STREAM,
+            None,
+        )?;
         if address.is_ipv6() {
             socket.set_only_v6(true)?;
         }
@@ -223,16 +284,37 @@ mod tests {
     fn d10_m2_leased_port_cannot_be_bound_on_other_addresses() {
         let held = bind((Ipv4Addr::LOCALHOST, 0).into(), false).unwrap();
         let port = held.local_addr().unwrap().as_socket().unwrap().port();
-        let mut others: Vec<SocketAddr> = vec![(Ipv4Addr::UNSPECIFIED, port).into(), (Ipv6Addr::UNSPECIFIED, port).into()];
-        others.extend(local_addresses().unwrap().into_iter().filter(|a| !matches!(a, LocalAddress::V4(ip) if ip.is_loopback()) && !matches!(a, LocalAddress::V6(ip, _) if ip.is_loopback())).map(|a| a.with_port(port)));
+        let mut others: Vec<SocketAddr> = vec![
+            (Ipv4Addr::UNSPECIFIED, port).into(),
+            (Ipv6Addr::UNSPECIFIED, port).into(),
+        ];
+        others.extend(
+            local_addresses()
+                .unwrap()
+                .into_iter()
+                .filter(|a| {
+                    !matches!(a, LocalAddress::V4(ip) if ip.is_loopback())
+                        && !matches!(a, LocalAddress::V6(ip, _) if ip.is_loopback())
+                })
+                .map(|a| a.with_port(port)),
+        );
         // The gap: without guards the wildcard is bindable next to 127.0.0.1:P.
-        assert!(bind(others[0], true).is_ok(), "the unguarded wildcard must be bindable (Python's behaviour)");
+        assert!(
+            bind(others[0], true).is_ok(),
+            "the unguarded wildcard must be bindable (Python's behaviour)"
+        );
         let guards = address_guards(port).unwrap();
         assert!(guards.len() >= 2);
         for address in &others {
             match bind(*address, true) {
                 Ok(_) => panic!("{address} was bindable under the guards"),
-                Err(error) => assert!(matches!(error.raw_os_error(), Some(libc::EADDRINUSE) | Some(libc::EADDRNOTAVAIL)), "{address}: {error}"),
+                Err(error) => assert!(
+                    matches!(
+                        error.raw_os_error(),
+                        Some(libc::EADDRINUSE) | Some(libc::EADDRNOTAVAIL)
+                    ),
+                    "{address}: {error}"
+                ),
             }
         }
         drop(guards);

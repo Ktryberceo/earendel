@@ -13,16 +13,24 @@ struct Fixture {
     modules: BTreeSet<&'static str>,
 }
 
-const ALL: &[&str] = &["cargo", "rustc", "python3", "node", "npm", "make", "cmake", "ctest", "swift", "go", "sh"];
+const ALL: &[&str] = &[
+    "cargo", "rustc", "python3", "node", "npm", "make", "cmake", "ctest", "swift", "go", "sh",
+];
 
 fn fixture(name: &str) -> Fixture {
     fixture_with(name, ALL, &["pytest"])
 }
 
 fn fixture_with(name: &str, programs: &[&'static str], modules: &[&'static str]) -> Fixture {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recipes").join(name);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/recipes")
+        .join(name);
     assert!(root.is_dir(), "missing fixture {name}");
-    Fixture { root, programs: programs.iter().copied().collect(), modules: modules.iter().copied().collect() }
+    Fixture {
+        root,
+        programs: programs.iter().copied().collect(),
+        modules: modules.iter().copied().collect(),
+    }
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -31,7 +39,12 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
         if path.is_dir() {
             walk(root, &path, out);
         } else {
-            out.push(path.strip_prefix(root).unwrap().to_string_lossy().into_owned());
+            out.push(
+                path.strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
         }
     }
 }
@@ -47,7 +60,9 @@ impl Project for Fixture {
         std::fs::read_to_string(self.root.join(path)).ok()
     }
     fn program(&self, name: &str) -> Option<String> {
-        self.programs.contains(name).then(|| format!("/opt/test/bin/{name}"))
+        self.programs
+            .contains(name)
+            .then(|| format!("/opt/test/bin/{name}"))
     }
     fn python_module(&self, name: &str) -> bool {
         self.modules.contains(name)
@@ -83,13 +98,28 @@ fn project_check_script_wins_for_tests_and_library_crates_have_no_run() {
     assert_eq!(line(&r, "test"), "sh scripts/check.sh");
     assert_eq!(source(&r, "test"), "scripts/check.sh");
     assert_eq!(line(&r, "build"), "cargo build --offline");
-    assert!(r["commands"].get("run").is_none(), "a library crate has nothing to run: {r}");
+    assert!(
+        r["commands"].get("run").is_none(),
+        "a library crate has nothing to run: {r}"
+    );
     // Declared crates must already be in the local cargo cache: said, not guessed.
     let deps = &r["dependencies"];
     assert_eq!(deps[0]["ecosystem"], "rust");
-    assert_eq!(deps[0]["names"], json!(["anyhow", "libc", "proptest", "serde"]));
-    assert!(r["documented"].as_array().unwrap().contains(&json!("cargo test --all-features")), "{r}");
-    assert!(r["instructions"].as_array().unwrap().contains(&json!("README.md")));
+    assert_eq!(
+        deps[0]["names"],
+        json!(["anyhow", "libc", "proptest", "serde"])
+    );
+    assert!(
+        r["documented"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("cargo test --all-features")),
+        "{r}"
+    );
+    assert!(r["instructions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("README.md")));
 }
 
 #[test]
@@ -99,7 +129,10 @@ fn python_with_pytest_declared_uses_pytest_and_lists_packages() {
     assert_eq!(line(&r, "test"), "python3 -m pytest -q -p no:cacheprovider");
     assert_eq!(source(&r, "test"), "pyproject.toml");
     assert_eq!(line(&r, "build"), "python3 -m compileall -q .");
-    assert_eq!(r["dependencies"][0]["names"], json!(["pytest", "pyyaml", "requests"]));
+    assert_eq!(
+        r["dependencies"][0]["names"],
+        json!(["pytest", "pyyaml", "requests"])
+    );
     assert_eq!(r["commands"]["test"]["available"], true);
 }
 
@@ -154,15 +187,25 @@ fn makefile_targets() {
 fn cmake_builds_out_of_tree_and_tests_with_ctest() {
     let r = recipe::detect(&fixture("cmake-proj"));
     assert_eq!(r["ecosystems"], json!(["cmake"]));
-    assert_eq!(line(&r, "build"), "cmake -S . -B build/cmake && cmake --build build/cmake");
+    assert_eq!(
+        line(&r, "build"),
+        "cmake -S . -B build/cmake && cmake --build build/cmake"
+    );
     assert_eq!(line(&r, "test"), "cmake -S . -B build/cmake && cmake --build build/cmake && ctest --test-dir build/cmake --output-on-failure");
 }
 
 #[test]
 fn cmake_missing_marks_every_step_that_needs_it() {
-    let tools: Vec<&'static str> = ALL.iter().copied().filter(|t| *t != "cmake" && *t != "ctest").collect();
+    let tools: Vec<&'static str> = ALL
+        .iter()
+        .copied()
+        .filter(|t| *t != "cmake" && *t != "ctest")
+        .collect();
     let r = recipe::detect(&fixture_with("cmake-proj", &tools, &[]));
-    assert_eq!(r["missing"], json!([{"tool": "cmake", "steps": ["build", "test"]}]));
+    assert_eq!(
+        r["missing"],
+        json!([{"tool": "cmake", "steps": ["build", "test"]}])
+    );
     assert_eq!(r["commands"]["build"]["available"], false);
 }
 
@@ -170,9 +213,18 @@ fn cmake_missing_marks_every_step_that_needs_it() {
 fn swift_package() {
     let r = recipe::detect(&fixture("swift-pkg"));
     assert_eq!(r["ecosystems"], json!(["swift"]));
-    assert_eq!(line(&r, "build"), "swift build --scratch-path build/swift --disable-sandbox");
-    assert_eq!(line(&r, "test"), "swift test --scratch-path build/swift --disable-sandbox");
-    assert_eq!(line(&r, "run"), "swift run --scratch-path build/swift --disable-sandbox");
+    assert_eq!(
+        line(&r, "build"),
+        "swift build --scratch-path build/swift --disable-sandbox"
+    );
+    assert_eq!(
+        line(&r, "test"),
+        "swift test --scratch-path build/swift --disable-sandbox"
+    );
+    assert_eq!(
+        line(&r, "run"),
+        "swift run --scratch-path build/swift --disable-sandbox"
+    );
 }
 
 #[test]
@@ -187,13 +239,20 @@ fn go_module_without_go_installed_says_so_explicitly() {
     for step in ["build", "test", "run"] {
         assert_eq!(r["commands"][step]["available"], false, "{step}");
     }
-    assert_eq!(r["missing"], json!([{"tool": "go", "steps": ["build", "test", "run"]}]));
+    assert_eq!(
+        r["missing"],
+        json!([{"tool": "go", "steps": ["build", "test", "run"]}])
+    );
     let doc = recipe::render(&r);
     assert!(doc.contains("`go` non è installato"), "{doc}");
     assert!(doc.contains("offline"), "{doc}");
     let block = recipe::prompt_block(&r);
     assert!(block.contains("go"), "{block}");
-    assert!(block.len() < 600, "prompt block must stay short: {} chars", block.len());
+    assert!(
+        block.len() < 600,
+        "prompt block must stay short: {} chars",
+        block.len()
+    );
 }
 
 #[test]
@@ -239,7 +298,12 @@ fn render_is_readable_markdown_with_every_command() {
     let r = recipe::detect(&fixture("rust-cli"));
     let doc = recipe::render(&r);
     assert!(doc.starts_with("# Ricetta del progetto"), "{doc}");
-    for text in ["cargo build --offline", "cargo test --offline", "cargo run --offline", "Cargo.toml"] {
+    for text in [
+        "cargo build --offline",
+        "cargo test --offline",
+        "cargo run --offline",
+        "Cargo.toml",
+    ] {
         assert!(doc.contains(text), "{text} missing in {doc}");
     }
 }
@@ -248,14 +312,25 @@ fn render_is_readable_markdown_with_every_command() {
 fn person_can_edit_commands_and_the_host_rechecks_tools() {
     let project = fixture_with("rust-cli", &["cargo", "rustc", "sh"], &[]);
     let r = recipe::detect(&project);
-    let edited = recipe::edit(&r, &json!({"test": "cargo test --offline -- --nocapture", "run": "", "build": "make"}), &project).unwrap();
+    let edited = recipe::edit(
+        &r,
+        &json!({"test": "cargo test --offline -- --nocapture", "run": "", "build": "make"}),
+        &project,
+    )
+    .unwrap();
     assert_eq!(line(&edited, "test"), "cargo test --offline -- --nocapture");
     assert_eq!(source(&edited, "test"), "persona");
     assert_eq!(edited["edited"], true);
-    assert!(edited["commands"].get("run").is_none(), "an empty line removes the step");
+    assert!(
+        edited["commands"].get("run").is_none(),
+        "an empty line removes the step"
+    );
     assert_eq!(edited["commands"]["build"]["tool"], "make");
     assert_eq!(edited["commands"]["build"]["available"], false);
-    assert_eq!(edited["missing"], json!([{"tool": "make", "steps": ["build"]}]));
+    assert_eq!(
+        edited["missing"],
+        json!([{"tool": "make", "steps": ["build"]}])
+    );
 }
 
 #[test]
@@ -281,5 +356,8 @@ fn stored_recipe_is_parsed_back_and_rejects_foreign_shapes() {
     assert_eq!(recipe::parse(&text).unwrap(), r);
     assert!(recipe::parse("{}").is_err());
     assert!(recipe::parse("[1]").is_err());
-    assert!(recipe::parse(&json!({"format": 1, "commands": {"test": {"line": 5}}}).to_string()).is_err());
+    assert!(
+        recipe::parse(&json!({"format": 1, "commands": {"test": {"line": 5}}}).to_string())
+            .is_err()
+    );
 }

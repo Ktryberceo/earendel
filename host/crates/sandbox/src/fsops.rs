@@ -55,15 +55,22 @@ impl From<WorkspaceError> for Failure {
     }
 }
 
-const DIRECTORY_FLAGS: OFlags =
-    OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
 
 /// `uuid.uuid4().hex`: 32 lowercase hex digits from the system CSPRNG, version 4 / RFC 4122 bits.
 fn uuid4_hex() -> Result<String, Errno> {
     let mut bytes = [0u8; 16];
     File::open("/dev/urandom")
         .and_then(|mut source| source.read_exact(&mut bytes))
-        .map_err(|error| error.raw_os_error().map(Errno::from_raw_os_error).unwrap_or(Errno::IO))?;
+        .map_err(|error| {
+            error
+                .raw_os_error()
+                .map(Errno::from_raw_os_error)
+                .unwrap_or(Errno::IO)
+        })?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
@@ -79,11 +86,18 @@ impl Root {
     /// The first lines of `Workspace.__init__`: refuse a symlinked root, create it, resolve it.
     pub fn create(root: &Path) -> Result<Root, FsError> {
         let incoming = std::path::absolute(root).map_err(|_| FsError::UnsafeRoot)?;
-        if incoming.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+        if incoming
+            .symlink_metadata()
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
             return Err(FsError::UnsafeRoot);
         }
-        std::fs::create_dir_all(&incoming)
-            .map_err(|e| FsError::Os(Errno::from_raw_os_error(e.raw_os_error().unwrap_or(libc::EIO))))?;
+        std::fs::create_dir_all(&incoming).map_err(|e| {
+            FsError::Os(Errno::from_raw_os_error(
+                e.raw_os_error().unwrap_or(libc::EIO),
+            ))
+        })?;
         let resolved = incoming.canonicalize().map_err(|_| FsError::UnsafeRoot)?;
         if !resolved.is_dir() {
             return Err(FsError::UnsafeRoot);
@@ -112,7 +126,8 @@ impl Root {
     ) -> Result<T, FsError> {
         let pieces = parts(relative, internal)?;
         // Outside the `try` in Python: an error here is a raw OSError.
-        let root = rustix::fs::open(&self.path, DIRECTORY_FLAGS, Mode::empty()).map_err(FsError::Os)?;
+        let root =
+            rustix::fs::open(&self.path, DIRECTORY_FLAGS, Mode::empty()).map_err(FsError::Os)?;
         let mut opened: Vec<OwnedFd> = vec![root];
         let walked = (|| -> Result<T, Failure> {
             for part in &pieces[..pieces.len() - 1] {
@@ -126,7 +141,10 @@ impl Root {
                 let next = rustix::fs::openat(current, *part, DIRECTORY_FLAGS, Mode::empty())?;
                 opened.push(next);
             }
-            body(opened.last().expect("root is open").as_fd(), pieces[pieces.len() - 1])
+            body(
+                opened.last().expect("root is open").as_fd(),
+                pieces[pieces.len() - 1],
+            )
         })();
         // `finally: for fd in reversed(opened): os.close(fd)`
         while let Some(fd) = opened.pop() {
@@ -146,7 +164,12 @@ impl Root {
                 Ok(()) | Err(Errno::EXIST) => {}
                 Err(error) => return Err(Failure::Os(error)),
             }
-            drop(rustix::fs::openat(parent, name, DIRECTORY_FLAGS, Mode::empty())?);
+            drop(rustix::fs::openat(
+                parent,
+                name,
+                DIRECTORY_FLAGS,
+                Mode::empty(),
+            )?);
             Ok(())
         })
     }
@@ -162,7 +185,9 @@ impl Root {
                 Err(error) => return Err(Failure::Os(error)),
             };
             let info = rustix::fs::fstat(&fd)?;
-            if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile || info.st_nlink != 1 {
+            if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile
+                || info.st_nlink != 1
+            {
                 return Err(Failure::Workspace(WorkspaceError::UnsafePath));
             }
             // `stream.read(limit + 1)`: read until limit + 1 bytes or end of file.
@@ -193,16 +218,31 @@ impl Root {
     /// `_atomic(relative, payload, internal, mode)`: replace (or create) a regular one-link file
     /// atomically. Missing directories are created (0700); an existing non-regular or multiply
     /// linked target is refused before anything is written.
-    pub fn atomic(&self, relative: &str, payload: &[u8], internal: bool, mode: u32) -> Result<(), FsError> {
-        self.parent(relative, true, internal, |parent, name| atomic_in(parent, name, payload, mode))
+    pub fn atomic(
+        &self,
+        relative: &str,
+        payload: &[u8],
+        internal: bool,
+        mode: u32,
+    ) -> Result<(), FsError> {
+        self.parent(relative, true, internal, |parent, name| {
+            atomic_in(parent, name, payload, mode)
+        })
     }
 }
 
 /// The body of `_atomic` once the parent descriptor is open.
-pub(crate) fn atomic_in(parent: BorrowedFd<'_>, name: &str, payload: &[u8], mode: u32) -> Result<(), Failure> {
+pub(crate) fn atomic_in(
+    parent: BorrowedFd<'_>,
+    name: &str,
+    payload: &[u8],
+    mode: u32,
+) -> Result<(), Failure> {
     match rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(previous) => {
-            if FileType::from_raw_mode(previous.st_mode as _) != FileType::RegularFile || previous.st_nlink != 1 {
+            if FileType::from_raw_mode(previous.st_mode as _) != FileType::RegularFile
+                || previous.st_nlink != 1
+            {
                 return Err(Failure::Workspace(WorkspaceError::UnsafePath));
             }
         }
@@ -211,7 +251,12 @@ pub(crate) fn atomic_in(parent: BorrowedFd<'_>, name: &str, payload: &[u8], mode
     }
     let temporary = format!(".earendel-write-{}", uuid4_hex()?);
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = rustix::fs::openat(parent, temporary.as_str(), flags, Mode::from_bits_truncate(mode as _))?;
+    let fd = rustix::fs::openat(
+        parent,
+        temporary.as_str(),
+        flags,
+        Mode::from_bits_truncate(mode as _),
+    )?;
     let written = (|| -> Result<(), Failure> {
         let mut rest = payload;
         while !rest.is_empty() {
@@ -241,7 +286,8 @@ mod tests {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     fn temp(tag: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!("earendel-sandbox-{tag}-{}", uuid4_hex().unwrap()));
+        let base =
+            std::env::temp_dir().join(format!("earendel-sandbox-{tag}-{}", uuid4_hex().unwrap()));
         std::fs::create_dir_all(&base).unwrap();
         base.canonicalize().unwrap()
     }
@@ -263,11 +309,23 @@ mod tests {
             atomic_in(parent, name, b"payload", 0o600)
         });
         assert_eq!(result, Ok(()));
-        assert!(std::fs::read_dir(&outside).unwrap().next().is_none(), "nothing written outside");
-        assert_eq!(std::fs::read(base.join("moved/file.txt")).unwrap(), b"payload");
+        assert!(
+            std::fs::read_dir(&outside).unwrap().next().is_none(),
+            "nothing written outside"
+        );
+        assert_eq!(
+            std::fs::read(base.join("moved/file.txt")).unwrap(),
+            b"payload"
+        );
         // The link now at sub/ is refused by the next walk.
-        assert_eq!(root.atomic("sub/file.txt", b"x", false, 0o600), Err(FsError::Workspace(WorkspaceError::UnsafePath)));
-        assert_eq!(root.read("sub/keep.txt", false), Err(FsError::Workspace(WorkspaceError::UnsafePath)));
+        assert_eq!(
+            root.atomic("sub/file.txt", b"x", false, 0o600),
+            Err(FsError::Workspace(WorkspaceError::UnsafePath))
+        );
+        assert_eq!(
+            root.read("sub/keep.txt", false),
+            Err(FsError::Workspace(WorkspaceError::UnsafePath))
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -288,8 +346,13 @@ mod tests {
         });
         assert_eq!(result, Err(FsError::Workspace(WorkspaceError::UnsafePath)));
         // atomic_in refuses to replace the link too.
-        let replaced = root.parent("a.txt", false, false, |parent, name| atomic_in(parent, name, b"x", 0o600));
-        assert_eq!(replaced, Err(FsError::Workspace(WorkspaceError::UnsafePath)));
+        let replaced = root.parent("a.txt", false, false, |parent, name| {
+            atomic_in(parent, name, b"x", 0o600)
+        });
+        assert_eq!(
+            replaced,
+            Err(FsError::Workspace(WorkspaceError::UnsafePath))
+        );
         assert_eq!(std::fs::read(base.join("secret")).unwrap(), b"outside");
         std::fs::remove_dir_all(&base).unwrap();
     }
@@ -300,10 +363,24 @@ mod tests {
         let base = temp("ro");
         let root = Root::create(&base.join("project")).unwrap();
         root.mkdir("ro").unwrap();
-        std::fs::set_permissions(root.path().join("ro"), std::fs::Permissions::from_mode(0o500)).unwrap();
-        assert_eq!(root.atomic("ro/x.txt", b"x", false, 0o600), Err(FsError::Workspace(WorkspaceError::UnsafePath)));
-        std::fs::set_permissions(root.path().join("ro"), std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(std::fs::read_dir(root.path().join("ro")).unwrap().next().is_none());
+        std::fs::set_permissions(
+            root.path().join("ro"),
+            std::fs::Permissions::from_mode(0o500),
+        )
+        .unwrap();
+        assert_eq!(
+            root.atomic("ro/x.txt", b"x", false, 0o600),
+            Err(FsError::Workspace(WorkspaceError::UnsafePath))
+        );
+        std::fs::set_permissions(
+            root.path().join("ro"),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        assert!(std::fs::read_dir(root.path().join("ro"))
+            .unwrap()
+            .next()
+            .is_none());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -312,6 +389,8 @@ mod tests {
         let hex = uuid4_hex().unwrap();
         assert_eq!(hex.len(), 32);
         assert_eq!(&hex[12..13], "4");
-        assert!(hex.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(hex
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     }
 }

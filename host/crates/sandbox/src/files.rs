@@ -11,7 +11,10 @@ use rustix::io::Errno;
 use crate::exec::uuid4_hex;
 use crate::fsops::Failure;
 use crate::paths::parts;
-use crate::workspace::{digest, Error, Kind, Result, Row, Workspace, MAX_FILES, MAX_SOURCE_BYTES, MEMORY_FILE, MEMORY_MAX_BYTES};
+use crate::workspace::{
+    digest, Error, Kind, Result, Row, Workspace, MAX_FILES, MAX_SOURCE_BYTES, MEMORY_FILE,
+    MEMORY_MAX_BYTES,
+};
 use crate::{WorkspaceError, MAX_FILE_BYTES};
 
 /// `read_output`'s default `limit` (`1024 * 1024`).
@@ -31,13 +34,20 @@ pub struct Written {
 /// A name that is not UTF-8 fails closed with `unsafe_path` (Python keeps it with surrogate
 /// escapes; D4).
 fn listing(directory: &Path) -> Result<Option<(Vec<String>, Vec<String>)>> {
-    let Ok(entries) = std::fs::read_dir(directory) else { return Ok(None) };
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Ok(None);
+    };
     let (mut dirs, mut names) = (Vec::new(), Vec::new());
     for entry in entries {
         let Ok(entry) = entry else { return Ok(None) };
-        let name = entry.file_name().into_string().map_err(|_| Error::Workspace(WorkspaceError::UnsafePath))?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| Error::Workspace(WorkspaceError::UnsafePath))?;
         let is_dir = match entry.file_type() {
-            Ok(kind) if kind.is_symlink() => std::fs::metadata(entry.path()).map(|m| m.is_dir()).unwrap_or(false),
+            Ok(kind) if kind.is_symlink() => std::fs::metadata(entry.path())
+                .map(|m| m.is_dir())
+                .unwrap_or(false),
             Ok(kind) => kind.is_dir(),
             Err(_) => false,
         };
@@ -53,7 +63,9 @@ fn listing(directory: &Path) -> Result<Option<(Vec<String>, Vec<String>)>> {
 /// [`listing`] through a directory descriptor (D10, L2): the same classification (`is_dir`
 /// follows links, like `DirEntry.is_dir()`) without naming the directory by path.
 fn listing_at(directory: BorrowedFd<'_>) -> Result<Option<(Vec<String>, Vec<String>)>> {
-    let Ok(entries) = rustix::fs::Dir::read_from(directory) else { return Ok(None) };
+    let Ok(entries) = rustix::fs::Dir::read_from(directory) else {
+        return Ok(None);
+    };
     let (mut dirs, mut names) = (Vec::new(), Vec::new());
     for entry in entries {
         let Ok(entry) = entry else { return Ok(None) };
@@ -61,12 +73,16 @@ fn listing_at(directory: BorrowedFd<'_>) -> Result<Option<(Vec<String>, Vec<Stri
         if raw == b"." || raw == b".." {
             continue;
         }
-        let name = std::str::from_utf8(raw).map_err(|_| Error::Workspace(WorkspaceError::UnsafePath))?.to_owned();
+        let name = std::str::from_utf8(raw)
+            .map_err(|_| Error::Workspace(WorkspaceError::UnsafePath))?
+            .to_owned();
         let is_dir = match entry.file_type() {
             FileType::Directory => true,
-            FileType::Symlink | FileType::Unknown => rustix::fs::statat(directory, name.as_str(), AtFlags::empty())
-                .map(|info| FileType::from_raw_mode(info.st_mode as _) == FileType::Directory)
-                .unwrap_or(false),
+            FileType::Symlink | FileType::Unknown => {
+                rustix::fs::statat(directory, name.as_str(), AtFlags::empty())
+                    .map(|info| FileType::from_raw_mode(info.st_mode as _) == FileType::Directory)
+                    .unwrap_or(false)
+            }
             _ => false,
         };
         if is_dir {
@@ -80,7 +96,9 @@ fn listing_at(directory: BorrowedFd<'_>) -> Result<Option<(Vec<String>, Vec<Stri
 
 /// `Path.is_symlink()` (False when it cannot be queried).
 pub(crate) fn is_symlink(path: &Path) -> bool {
-    path.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(false)
+    path.symlink_metadata()
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 /// The host directories `_sources` and `remove_stray_outputs` skip at the root.
@@ -114,13 +132,26 @@ impl Workspace {
         }
         let mut rows = Vec::new();
         let mut total = 0u64;
-        self.walk_sources(self.root.path().to_path_buf(), String::new(), &mut rows, &mut total)?;
+        self.walk_sources(
+            self.root.path().to_path_buf(),
+            String::new(),
+            &mut rows,
+            &mut total,
+        )?;
         rows.sort_by(|a: &Row, b: &Row| a.path.cmp(&b.path));
         Ok(rows)
     }
 
-    fn walk_sources(&self, base: PathBuf, relative: String, rows: &mut Vec<Row>, total: &mut u64) -> Result<()> {
-        let Some((mut dirs, mut names)) = listing(&base)? else { return Ok(()) };
+    fn walk_sources(
+        &self,
+        base: PathBuf,
+        relative: String,
+        rows: &mut Vec<Row>,
+        total: &mut u64,
+    ) -> Result<()> {
+        let Some((mut dirs, mut names)) = listing(&base)? else {
+            return Ok(());
+        };
         if relative.is_empty() {
             dirs.retain(|d| !ROOT_SKIPPED.contains(&d.as_str()));
         }
@@ -147,7 +178,14 @@ impl Workspace {
             if *total > max_source_bytes || rows.len() >= max_files {
                 return Err(WorkspaceError::SourceLimit.into());
             }
-            rows.push(Row { path, bytes: payload.len() as u64, sha256: digest(&payload), kind: Kind::Source, executable: false, mode: None });
+            rows.push(Row {
+                path,
+                bytes: payload.len() as u64,
+                sha256: digest(&payload),
+                kind: Kind::Source,
+                executable: false,
+                mode: None,
+            });
         }
         for name in dirs {
             let child = base.join(&name);
@@ -160,7 +198,11 @@ impl Workspace {
 
     /// `{row['path']: row['sha256'] for row in self._sources()}`
     pub(crate) fn source_hashes(&self) -> Result<Vec<(String, String)>> {
-        Ok(self.sources()?.into_iter().map(|row| (row.path, row.sha256)).collect())
+        Ok(self
+            .sources()?
+            .into_iter()
+            .map(|row| (row.path, row.sha256))
+            .collect())
     }
 
     /// `remove_stray_outputs()`: delete build/ directories a project's own tests or programs
@@ -176,36 +218,47 @@ impl Workspace {
     pub fn remove_stray_outputs(&mut self) -> Result<Vec<String>> {
         let mut removed = Vec::new();
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let Ok(root) = rustix::fs::open(self.root.path(), flags, Mode::empty()) else { return Ok(removed) };
-        let Some((mut dirs, _)) = listing_at(root.as_fd())? else { return Ok(removed) };
+        let Ok(root) = rustix::fs::open(self.root.path(), flags, Mode::empty()) else {
+            return Ok(removed);
+        };
+        let Some((mut dirs, _)) = listing_at(root.as_fd())? else {
+            return Ok(removed);
+        };
         dirs.retain(|d| !ROOT_SKIPPED.contains(&d.as_str()));
         let mut pending: Vec<(OwnedFd, String)> = Vec::new();
         for name in dirs {
             // A link (ELOOP) is not walked (`followlinks=False`); an unreadable one is skipped.
-            if let Ok(child) = rustix::fs::openat(root.as_fd(), name.as_str(), flags, Mode::empty()) {
+            if let Ok(child) = rustix::fs::openat(root.as_fd(), name.as_str(), flags, Mode::empty())
+            {
                 pending.push((child, name));
             }
         }
         // os.walk is depth first, top down: a stack of directories still to visit, in order.
         pending.reverse();
         while let Some((base, relative)) = pending.pop() {
-            let Some((dirs, _)) = listing_at(base.as_fd())? else { continue };
+            let Some((dirs, _)) = listing_at(base.as_fd())? else {
+                continue;
+            };
             let mut children = Vec::new();
             for name in dirs {
-                let is_link = rustix::fs::statat(base.as_fd(), name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
-                    .map(|info| FileType::from_raw_mode(info.st_mode as _) == FileType::Symlink)
-                    .unwrap_or(false);
+                let is_link =
+                    rustix::fs::statat(base.as_fd(), name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+                        .map(|info| FileType::from_raw_mode(info.st_mode as _) == FileType::Symlink)
+                        .unwrap_or(false);
                 if is_link {
                     continue;
                 }
                 if name == "build" {
                     // Inside the root by construction: every descriptor above was opened no-follow
                     // from it (Python's `resolve().is_relative_to(root)`).
-                    remove_tree_at(base.as_fd(), name.as_str()).map_err(|e| Error::Os(e.raw_os_error()))?;
+                    remove_tree_at(base.as_fd(), name.as_str())
+                        .map_err(|e| Error::Os(e.raw_os_error()))?;
                     removed.push(join(&relative, &name));
                     continue;
                 }
-                if let Ok(child) = rustix::fs::openat(base.as_fd(), name.as_str(), flags, Mode::empty()) {
+                if let Ok(child) =
+                    rustix::fs::openat(base.as_fd(), name.as_str(), flags, Mode::empty())
+                {
                     children.push((child, join(&relative, &name)));
                 }
             }
@@ -251,22 +304,39 @@ impl Workspace {
         parts(relative_path, false)?;
         let rows = self.sources()?;
         let old_row = rows.iter().find(|row| row.path == relative_path);
-        let size = rows.iter().map(|row| row.bytes).sum::<u64>() - old_row.map_or(0, |row| row.bytes) + payload.len() as u64;
+        let size = rows.iter().map(|row| row.bytes).sum::<u64>()
+            - old_row.map_or(0, |row| row.bytes)
+            + payload.len() as u64;
         if size > MAX_SOURCE_BYTES || (old_row.is_none() && rows.len() >= MAX_FILES) {
             return Err(WorkspaceError::SourceLimit.into());
         }
-        let previous = if old_row.is_some() { Some(self.root.read(relative_path, false)?) } else { None };
+        let previous = if old_row.is_some() {
+            Some(self.root.read(relative_path, false)?)
+        } else {
+            None
+        };
         match previous {
             Some(previous) => {
                 let snapshot = format!(".earendel/history/{}", uuid4_hex());
                 self.root.atomic(&snapshot, &previous, true, 0o600)?;
-                self.history.entry(relative_path.to_owned()).or_default().push(Some(snapshot));
+                self.history
+                    .entry(relative_path.to_owned())
+                    .or_default()
+                    .push(Some(snapshot));
             }
-            None => self.history.entry(relative_path.to_owned()).or_default().push(None),
+            None => self
+                .history
+                .entry(relative_path.to_owned())
+                .or_default()
+                .push(None),
         }
         self.root.atomic(relative_path, payload, false, 0o600)?;
         self.invalidate_artifacts();
-        Ok(Written { path: relative_path.to_owned(), bytes: payload.len() as u64, sha256: digest(payload) })
+        Ok(Written {
+            path: relative_path.to_owned(),
+            bytes: payload.len() as u64,
+            sha256: digest(payload),
+        })
     }
 
     /// `delete_file(relative_path)`: remove one source file (a regular file, never build/ or host
@@ -283,15 +353,19 @@ impl Workspace {
         let previous = self.root.read(relative_path, false)?;
         let snapshot = format!(".earendel/history/{}", uuid4_hex());
         self.root.atomic(&snapshot, &previous, true, 0o600)?;
-        self.root.parent(relative_path, false, false, |parent, name| {
-            let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
-            if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile {
-                return Err(Failure::Workspace(WorkspaceError::UnsafePath));
-            }
-            rustix::fs::unlinkat(parent, name, AtFlags::empty())?;
-            Ok(())
-        })?;
-        self.history.entry(relative_path.to_owned()).or_default().push(Some(snapshot));
+        self.root
+            .parent(relative_path, false, false, |parent, name| {
+                let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+                if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile {
+                    return Err(Failure::Workspace(WorkspaceError::UnsafePath));
+                }
+                rustix::fs::unlinkat(parent, name, AtFlags::empty())?;
+                Ok(())
+            })?;
+        self.history
+            .entry(relative_path.to_owned())
+            .or_default()
+            .push(Some(snapshot));
         self.invalidate_artifacts();
         Ok(serde_json::json!({"path": relative_path, "deleted": true}))
     }
@@ -303,23 +377,34 @@ impl Workspace {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
         parts(relative_path, false)?;
-        let previous = match self.history.get(relative_path).and_then(|versions| versions.last()) {
+        let previous = match self
+            .history
+            .get(relative_path)
+            .and_then(|versions| versions.last())
+        {
             None => return Err(WorkspaceError::NoPreviousVersion.into()),
             Some(previous) => previous.clone(),
         };
         match previous {
-            None => self.root.parent(relative_path, false, false, |parent, name| {
-                let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
-                if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile {
-                    return Err(Failure::Workspace(WorkspaceError::UnsafePath));
-                }
-                rustix::fs::unlinkat(parent, name, AtFlags::empty())?;
-                Ok(())
-            })?,
+            None => self
+                .root
+                .parent(relative_path, false, false, |parent, name| {
+                    let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+                    if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile {
+                        return Err(Failure::Workspace(WorkspaceError::UnsafePath));
+                    }
+                    rustix::fs::unlinkat(parent, name, AtFlags::empty())?;
+                    Ok(())
+                })?,
             Some(snapshot) => {
                 let payload = self.root.read(&snapshot, true)?;
                 let rows = self.sources()?;
-                let total = rows.iter().filter(|row| row.path != relative_path).map(|row| row.bytes).sum::<u64>() + payload.len() as u64;
+                let total = rows
+                    .iter()
+                    .filter(|row| row.path != relative_path)
+                    .map(|row| row.bytes)
+                    .sum::<u64>()
+                    + payload.len() as u64;
                 let existing = rows.iter().any(|row| row.path == relative_path);
                 if total > MAX_SOURCE_BYTES || (!existing && rows.len() >= MAX_FILES) {
                     return Err(WorkspaceError::SourceLimit.into());
@@ -382,7 +467,9 @@ impl Workspace {
         }
         self.root.parent(relative, false, true, |parent, name| {
             let removed = match rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
-                Ok(info) if FileType::from_raw_mode(info.st_mode as _) == FileType::Directory => remove_tree_at(parent, name),
+                Ok(info) if FileType::from_raw_mode(info.st_mode as _) == FileType::Directory => {
+                    remove_tree_at(parent, name)
+                }
                 Ok(_) => rustix::fs::unlinkat(parent, name, AtFlags::empty()),
                 Err(error) => Err(error),
             };
@@ -409,7 +496,12 @@ impl Workspace {
     pub fn write_memory(&mut self, text: Option<&str>) -> Result<()> {
         let payload = text.unwrap_or("").as_bytes();
         if payload.is_empty() || payload.len() > MEMORY_MAX_BYTES {
-            return Err(if payload.is_empty() { WorkspaceError::InvalidText } else { WorkspaceError::MemoryTooLarge }.into());
+            return Err(if payload.is_empty() {
+                WorkspaceError::InvalidText
+            } else {
+                WorkspaceError::MemoryTooLarge
+            }
+            .into());
         }
         self.root.atomic(MEMORY_FILE, payload, true, 0o600)?;
         Ok(())
@@ -418,7 +510,10 @@ impl Workspace {
 
 /// `shutil.rmtree(name, dir_fd=parent)`: remove a directory tree through descriptors, never
 /// following a link (a link inside is unlinked).
-pub fn remove_tree_at<P: rustix::path::Arg + Copy>(parent: BorrowedFd<'_>, name: P) -> std::result::Result<(), Errno> {
+pub fn remove_tree_at<P: rustix::path::Arg + Copy>(
+    parent: BorrowedFd<'_>,
+    name: P,
+) -> std::result::Result<(), Errno> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let directory = rustix::fs::openat(parent, name, flags, Mode::empty())?;
     // Names as the kernel gives them (a non-UTF-8 name is removed too, not skipped).
@@ -431,11 +526,12 @@ pub fn remove_tree_at<P: rustix::path::Arg + Copy>(parent: BorrowedFd<'_>, name:
             if child.as_bytes() == b"." || child.as_bytes() == b".." {
                 continue;
             }
-            let is_dir = match rustix::fs::statat(&directory, child.as_c_str(), AtFlags::SYMLINK_NOFOLLOW) {
-                Ok(info) => FileType::from_raw_mode(info.st_mode as _) == FileType::Directory,
-                Err(Errno::NOENT) => continue,
-                Err(error) => return Err(error),
-            };
+            let is_dir =
+                match rustix::fs::statat(&directory, child.as_c_str(), AtFlags::SYMLINK_NOFOLLOW) {
+                    Ok(info) => FileType::from_raw_mode(info.st_mode as _) == FileType::Directory,
+                    Err(Errno::NOENT) => continue,
+                    Err(error) => return Err(error),
+                };
             children.push((child, is_dir));
         }
     }

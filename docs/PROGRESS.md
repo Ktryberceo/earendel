@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-29 — M1.29: ricette dei progetti importati (Claude, sessione laterale)
+
+- All'importazione l'host Rust ricava senza modello come si compila, si prova e si avvia la copia (Cargo, pyproject/requirements,
+  package.json, Makefile, CMake, SwiftPM, go.mod, `scripts/check.sh`, README/AGENTS/CLAUDE) e scrive `.earendel/recipe.json` e `RECIPE.md`.
+- Uno strumento mancante è nominato («non è installato su questo Mac»), mai sostituito; Progetti → «Ricetta…» la mostra e la modifica.
+- I controlli obbligatori del lavoro sono build e test della ricetta, eseguiti offline nella sandbox su una copia in `build/recipe-src`.
+- Test: 19 di rilevazione su fixture per ecosistema, esecuzioni reali in sandbox (cargo, go, python), job e sessioni; nessuna corsa di modelli.
+- Prossimo: con la GPU libera, due progetti open source reali importati nell'app, una piccola modifica chiesta ad Arc in ciascuno.
+
 ## 2026-10-28 — M1.27: contratto di accettazione e verificatore indipendente (Claude, sessione laterale)
 
 - Causa: «Progetto verificato» voleva dire solo «nessuna riserva della revisione»; un programma che ignorava i dati è stato consegnato così.

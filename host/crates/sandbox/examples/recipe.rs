@@ -11,9 +11,19 @@ fn main() {
         eprintln!("usage: recipe <folder> [build|test|run ...]");
         std::process::exit(2);
     };
-    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("/usr/bin/python3");
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .unwrap_or("/usr/bin/python3");
     let root = Path::new(&folder).canonicalize().expect("folder");
-    let mut workspace = Workspace::new(&root, &HostConfig { python: python.into(), support_dir: None }).expect("workspace");
+    let mut workspace = Workspace::new(
+        &root,
+        &HostConfig {
+            python: python.into(),
+            support_dir: None,
+        },
+    )
+    .expect("workspace");
     let recipe = workspace.write_recipe().expect("recipe");
     println!("{}", earendel_sandbox::recipe::render(&recipe));
     let mut failed = false;

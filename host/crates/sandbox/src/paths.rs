@@ -3,10 +3,24 @@
 use crate::WorkspaceError;
 
 /// `_INTERNAL`: host-owned directory names a model path may never name.
-pub const INTERNAL: &[&str] = &[".earendel", ".earendel-tmp", "build", "__pycache__", "node_modules", "target"];
+pub const INTERNAL: &[&str] = &[
+    ".earendel",
+    ".earendel-tmp",
+    "build",
+    "__pycache__",
+    "node_modules",
+    "target",
+];
 /// `_SECRET_NAMES`
 pub const SECRET_NAMES: &[&str] = &[
-    "credentials", "secrets", "id_rsa", "id_ed25519", "id_dsa", "authorized_keys", "known_hosts", "keychain",
+    "credentials",
+    "secrets",
+    "id_rsa",
+    "id_ed25519",
+    "id_dsa",
+    "authorized_keys",
+    "known_hosts",
+    "keychain",
     "keychains",
 ];
 /// `_SECRET_SUFFIXES`
@@ -78,29 +92,65 @@ mod tests {
     #[test]
     fn paths_secrets_and_internal_names_fail() {
         for path in [
-            "../outside", "/tmp/x/outside", "a/../../outside", "a\\b", "a//b", "./a", ".env", "folder/.env.local",
-            "id_rsa", "credentials", "credentials.json", "secrets.json", "cert.pem", "build/app",
-            ".earendel/history/a", "node_modules/a", "target/a", "a:b",
+            "../outside",
+            "/tmp/x/outside",
+            "a/../../outside",
+            "a\\b",
+            "a//b",
+            "./a",
+            ".env",
+            "folder/.env.local",
+            "id_rsa",
+            "credentials",
+            "credentials.json",
+            "secrets.json",
+            "cert.pem",
+            "build/app",
+            ".earendel/history/a",
+            "node_modules/a",
+            "target/a",
+            "a:b",
         ] {
             assert!(parts(path, false).is_err(), "{path}");
         }
         assert_eq!(parts("src/main.rs", false), Ok(vec!["src", "main.rs"]));
-        assert_eq!(parts(".earendel/history/a", true), Ok(vec![".earendel", "history", "a"]));
+        assert_eq!(
+            parts(".earendel/history/a", true),
+            Ok(vec![".earendel", "history", "a"])
+        );
         assert_eq!(parts("a//b", true), Err(WorkspaceError::UnsafePath));
-        assert_eq!(parts("ID_RSA.pub", false), Err(WorkspaceError::RestrictedFile));
+        assert_eq!(
+            parts("ID_RSA.pub", false),
+            Err(WorkspaceError::RestrictedFile)
+        );
         // Kelvin sign lowercases to ASCII k, as in Python.
-        assert_eq!(parts("\u{212A}eychain", false), Err(WorkspaceError::RestrictedFile));
+        assert_eq!(
+            parts("\u{212A}eychain", false),
+            Err(WorkspaceError::RestrictedFile)
+        );
         assert_eq!(parts(&"a".repeat(240), false).map(|p| p.len()), Ok(1));
-        assert_eq!(parts(&"\u{e9}".repeat(241), false), Err(WorkspaceError::UnsafePath));
+        assert_eq!(
+            parts(&"\u{e9}".repeat(241), false),
+            Err(WorkspaceError::UnsafePath)
+        );
     }
 
     #[test]
     fn pathlib_suffix_and_stem() {
         for (name, stem, suffix) in [
-            ("a.", "a.", ""), ("a..", "a..", ""), ("...", "...", ""), ("a...pem", "a..", ".pem"),
-            (".pem", ".pem", ""), ("..x", ".", ".x"), ("foo.", "foo.", ""), (".a.b", ".a", ".b"),
-            ("a.keychain-db", "a", ".keychain-db"), ("id_rsa.pub", "id_rsa", ".pub"), ("a.b c", "a", ".b c"),
-            ("ab", "ab", ""), ("..", "..", ""),
+            ("a.", "a.", ""),
+            ("a..", "a..", ""),
+            ("...", "...", ""),
+            ("a...pem", "a..", ".pem"),
+            (".pem", ".pem", ""),
+            ("..x", ".", ".x"),
+            ("foo.", "foo.", ""),
+            (".a.b", ".a", ".b"),
+            ("a.keychain-db", "a", ".keychain-db"),
+            ("id_rsa.pub", "id_rsa", ".pub"),
+            ("a.b c", "a", ".b c"),
+            ("ab", "ab", ""),
+            ("..", "..", ""),
         ] {
             assert_eq!((py_stem(name), py_suffix(name)), (stem, suffix), "{name}");
         }

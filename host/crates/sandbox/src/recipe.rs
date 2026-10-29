@@ -34,18 +34,35 @@ pub trait Project {
 }
 
 const CHECK_SCRIPTS: &[&str] = &["scripts/check.sh", "check.sh", "scripts/test.sh", "test.sh"];
-const DOCS: &[&str] = &["AGENTS.md", "CLAUDE.md", "README.md", "README", "README.rst", "README.txt"];
+const DOCS: &[&str] = &[
+    "AGENTS.md",
+    "CLAUDE.md",
+    "README.md",
+    "README",
+    "README.rst",
+    "README.txt",
+];
 /// Programs counted as part of another (ctest ships with cmake).
-const ALIASES: &[(&str, &str)] = &[("ctest", "cmake"), ("npx", "npm"), ("python", "python3"), ("bash", "sh"), ("gofmt", "go")];
+const ALIASES: &[(&str, &str)] = &[
+    ("ctest", "cmake"),
+    ("npx", "npm"),
+    ("python", "python3"),
+    ("bash", "sh"),
+    ("gofmt", "go"),
+];
 /// Words in command position that are not tools a project needs installed.
 const BUILTINS: &[&str] = &[
-    "cd", "export", "echo", "test", "[", "true", "false", "set", "exit", "env", "mkdir", "rm", "cp", "mv", "ls", "cat", "printf", "time",
+    "cd", "export", "echo", "test", "[", "true", "false", "set", "exit", "env", "mkdir", "rm",
+    "cp", "mv", "ls", "cat", "printf", "time",
 ];
 /// First words of documented commands worth reading.
 const DOC_TOOLS: &[&str] = &[
-    "cargo", "python", "python3", "pytest", "npm", "npx", "pnpm", "yarn", "node", "make", "cmake", "ctest", "swift", "go", "sh", "bash",
+    "cargo", "python", "python3", "pytest", "npm", "npx", "pnpm", "yarn", "node", "make", "cmake",
+    "ctest", "swift", "go", "sh", "bash",
 ];
-const INSTALL_WORDS: &[&str] = &["install", "add", "ci", "clone", "publish", "login", "init", "fmt", "clippy", "lint", "format"];
+const INSTALL_WORDS: &[&str] = &[
+    "install", "add", "ci", "clone", "publish", "login", "init", "fmt", "clippy", "lint", "format",
+];
 
 struct Candidate {
     step: &'static str,
@@ -76,23 +93,43 @@ pub fn detect(project: &dyn Project) -> Value {
     let read = |path: &str| project.read(path).unwrap_or_default();
 
     if let Some(script) = CHECK_SCRIPTS.iter().find(|p| has(&paths, p)) {
-        explicit.push(Candidate { step: "test", line: format!("sh {script}"), source: (*script).into() });
+        explicit.push(Candidate {
+            step: "test",
+            line: format!("sh {script}"),
+            source: (*script).into(),
+        });
     }
     if has(&paths, "Cargo.toml") {
         ecosystems.push("rust");
         let manifest = read("Cargo.toml");
         let source = "Cargo.toml".to_string();
-        defaults.push(Candidate { step: "build", line: "cargo build --offline".into(), source: source.clone() });
-        defaults.push(Candidate { step: "test", line: "cargo test --offline".into(), source: source.clone() });
-        if has(&paths, "src/main.rs") || has_dir(&paths, "src/bin") || manifest.contains("[[bin]]") {
-            defaults.push(Candidate { step: "run", line: "cargo run --offline".into(), source });
+        defaults.push(Candidate {
+            step: "build",
+            line: "cargo build --offline".into(),
+            source: source.clone(),
+        });
+        defaults.push(Candidate {
+            step: "test",
+            line: "cargo test --offline".into(),
+            source: source.clone(),
+        });
+        if has(&paths, "src/main.rs") || has_dir(&paths, "src/bin") || manifest.contains("[[bin]]")
+        {
+            defaults.push(Candidate {
+                step: "run",
+                line: "cargo run --offline".into(),
+                source,
+            });
         }
         let names = toml_dependencies(&manifest);
         if !names.is_empty() {
             dependencies.push(json!({"ecosystem": "rust", "names": names}));
         }
     }
-    let python_manifests: Vec<&str> = ["pyproject.toml", "requirements.txt", "setup.py"].into_iter().filter(|p| has(&paths, p)).collect();
+    let python_manifests: Vec<&str> = ["pyproject.toml", "requirements.txt", "setup.py"]
+        .into_iter()
+        .filter(|p| has(&paths, p))
+        .collect();
     if !python_manifests.is_empty() {
         ecosystems.push("python");
         let mut names = BTreeSet::new();
@@ -105,42 +142,100 @@ pub fn detect(project: &dyn Project) -> Value {
             }
         }
         let source = python_manifests[0].to_string();
-        let pytest = names.contains("pytest") || has(&paths, "conftest.py") || has(&paths, "pytest.ini") || read("pyproject.toml").contains("[tool.pytest");
-        let tests_dir = paths.iter().any(|p| p.starts_with("tests/") && file_name(p).starts_with("test") && p.ends_with(".py"));
-        let root_tests = paths.iter().any(|p| !p.contains('/') && p.starts_with("test") && p.ends_with(".py"));
+        let pytest = names.contains("pytest")
+            || has(&paths, "conftest.py")
+            || has(&paths, "pytest.ini")
+            || read("pyproject.toml").contains("[tool.pytest");
+        let tests_dir = paths.iter().any(|p| {
+            p.starts_with("tests/") && file_name(p).starts_with("test") && p.ends_with(".py")
+        });
+        let root_tests = paths
+            .iter()
+            .any(|p| !p.contains('/') && p.starts_with("test") && p.ends_with(".py"));
         if pytest {
-            defaults.push(Candidate { step: "test", line: "python3 -m pytest -q -p no:cacheprovider".into(), source: source.clone() });
+            defaults.push(Candidate {
+                step: "test",
+                line: "python3 -m pytest -q -p no:cacheprovider".into(),
+                source: source.clone(),
+            });
         } else if tests_dir {
-            defaults.push(Candidate { step: "test", line: "python3 -m unittest discover -s tests".into(), source: source.clone() });
+            defaults.push(Candidate {
+                step: "test",
+                line: "python3 -m unittest discover -s tests".into(),
+                source: source.clone(),
+            });
         } else if root_tests {
-            defaults.push(Candidate { step: "test", line: "python3 -m unittest discover".into(), source: source.clone() });
+            defaults.push(Candidate {
+                step: "test",
+                line: "python3 -m unittest discover".into(),
+                source: source.clone(),
+            });
         }
         if paths.iter().any(|p| p.ends_with(".py")) {
-            defaults.push(Candidate { step: "build", line: "python3 -m compileall -q .".into(), source: source.clone() });
+            defaults.push(Candidate {
+                step: "build",
+                line: "python3 -m compileall -q .".into(),
+                source: source.clone(),
+            });
         }
-        if let Some(entry) = ["main.py", "app.py", "__main__.py"].into_iter().find(|p| has(&paths, p)) {
-            defaults.push(Candidate { step: "run", line: format!("python3 {entry}"), source });
+        if let Some(entry) = ["main.py", "app.py", "__main__.py"]
+            .into_iter()
+            .find(|p| has(&paths, p))
+        {
+            defaults.push(Candidate {
+                step: "run",
+                line: format!("python3 {entry}"),
+                source,
+            });
         }
         if !names.is_empty() {
-            dependencies.push(json!({"ecosystem": "python", "names": names.into_iter().collect::<Vec<_>>()}));
+            dependencies.push(
+                json!({"ecosystem": "python", "names": names.into_iter().collect::<Vec<_>>()}),
+            );
         }
     }
     if has(&paths, "package.json") {
         ecosystems.push("node");
         let package: Value = serde_json::from_str(&read("package.json")).unwrap_or(Value::Null);
         let scripts = package["scripts"].as_object().cloned().unwrap_or_default();
-        let script = |name: &str| scripts.get(name).and_then(Value::as_str).filter(|s| !s.trim().is_empty() && !s.contains("no test specified"));
+        let script = |name: &str| {
+            scripts
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty() && !s.contains("no test specified"))
+        };
         let source = "package.json".to_string();
         if script("build").is_some() {
-            explicit.push(Candidate { step: "build", line: "npm run build".into(), source: source.clone() });
+            explicit.push(Candidate {
+                step: "build",
+                line: "npm run build".into(),
+                source: source.clone(),
+            });
         }
         if script("test").is_some() {
-            explicit.push(Candidate { step: "test", line: "npm test".into(), source: source.clone() });
+            explicit.push(Candidate {
+                step: "test",
+                line: "npm test".into(),
+                source: source.clone(),
+            });
         }
         if script("start").is_some() {
-            explicit.push(Candidate { step: "run", line: "npm start".into(), source: source.clone() });
-        } else if let Some(main) = package["main"].as_str().filter(|m| has(&paths, m)).map(str::to_string).or_else(|| has(&paths, "index.js").then(|| "index.js".into())) {
-            defaults.push(Candidate { step: "run", line: format!("node {main}"), source: source.clone() });
+            explicit.push(Candidate {
+                step: "run",
+                line: "npm start".into(),
+                source: source.clone(),
+            });
+        } else if let Some(main) = package["main"]
+            .as_str()
+            .filter(|m| has(&paths, m))
+            .map(str::to_string)
+            .or_else(|| has(&paths, "index.js").then(|| "index.js".into()))
+        {
+            defaults.push(Candidate {
+                step: "run",
+                line: format!("node {main}"),
+                source: source.clone(),
+            });
         }
         let mut names = BTreeSet::new();
         for key in ["dependencies", "devDependencies"] {
@@ -149,19 +244,35 @@ pub fn detect(project: &dyn Project) -> Value {
             }
         }
         if !names.is_empty() {
-            dependencies.push(json!({"ecosystem": "node", "names": names.into_iter().collect::<Vec<_>>()}));
+            dependencies
+                .push(json!({"ecosystem": "node", "names": names.into_iter().collect::<Vec<_>>()}));
         }
     }
     if has(&paths, "go.mod") {
         ecosystems.push("go");
         let source = "go.mod".to_string();
-        defaults.push(Candidate { step: "build", line: "go build ./...".into(), source: source.clone() });
+        defaults.push(Candidate {
+            step: "build",
+            line: "go build ./...".into(),
+            source: source.clone(),
+        });
         if paths.iter().any(|p| p.ends_with("_test.go")) {
-            defaults.push(Candidate { step: "test", line: "go test ./...".into(), source: source.clone() });
+            defaults.push(Candidate {
+                step: "test",
+                line: "go test ./...".into(),
+                source: source.clone(),
+            });
         }
-        let main = paths.iter().filter(|p| !p.contains('/') && p.ends_with(".go")).any(|p| read(p).lines().any(|l| l.trim() == "package main"));
+        let main = paths
+            .iter()
+            .filter(|p| !p.contains('/') && p.ends_with(".go"))
+            .any(|p| read(p).lines().any(|l| l.trim() == "package main"));
         if main {
-            defaults.push(Candidate { step: "run", line: "go run .".into(), source });
+            defaults.push(Candidate {
+                step: "run",
+                line: "go run .".into(),
+                source,
+            });
         }
     }
     if has(&paths, "Package.swift") {
@@ -169,12 +280,28 @@ pub fn detect(project: &dyn Project) -> Value {
         let manifest = read("Package.swift");
         let source = "Package.swift".to_string();
         let flags = "--scratch-path build/swift --disable-sandbox";
-        defaults.push(Candidate { step: "build", line: format!("swift build {flags}"), source: source.clone() });
+        defaults.push(Candidate {
+            step: "build",
+            line: format!("swift build {flags}"),
+            source: source.clone(),
+        });
         if has_dir(&paths, "Tests") {
-            defaults.push(Candidate { step: "test", line: format!("swift test {flags}"), source: source.clone() });
+            defaults.push(Candidate {
+                step: "test",
+                line: format!("swift test {flags}"),
+                source: source.clone(),
+            });
         }
-        if manifest.contains(".executableTarget") || paths.iter().any(|p| p.starts_with("Sources/") && p.ends_with("/main.swift")) {
-            defaults.push(Candidate { step: "run", line: format!("swift run {flags}"), source });
+        if manifest.contains(".executableTarget")
+            || paths
+                .iter()
+                .any(|p| p.starts_with("Sources/") && p.ends_with("/main.swift"))
+        {
+            defaults.push(Candidate {
+                step: "run",
+                line: format!("swift run {flags}"),
+                source,
+            });
         }
     }
     if has(&paths, "CMakeLists.txt") {
@@ -182,30 +309,67 @@ pub fn detect(project: &dyn Project) -> Value {
         let manifest = read("CMakeLists.txt");
         let source = "CMakeLists.txt".to_string();
         let build = "cmake -S . -B build/cmake && cmake --build build/cmake";
-        defaults.push(Candidate { step: "build", line: build.into(), source: source.clone() });
+        defaults.push(Candidate {
+            step: "build",
+            line: build.into(),
+            source: source.clone(),
+        });
         if manifest.contains("enable_testing") || manifest.contains("add_test") {
-            defaults.push(Candidate { step: "test", line: format!("{build} && ctest --test-dir build/cmake --output-on-failure"), source });
+            defaults.push(Candidate {
+                step: "test",
+                line: format!("{build} && ctest --test-dir build/cmake --output-on-failure"),
+                source,
+            });
         }
     }
-    if let Some(makefile) = ["Makefile", "makefile", "GNUmakefile"].into_iter().find(|p| has(&paths, p)) {
+    if let Some(makefile) = ["Makefile", "makefile", "GNUmakefile"]
+        .into_iter()
+        .find(|p| has(&paths, p))
+    {
         ecosystems.push("make");
         let targets = make_targets(&read(makefile));
         let source = makefile.to_string();
         if targets.iter().any(|t| t == "build") {
-            explicit.push(Candidate { step: "build", line: "make build".into(), source: source.clone() });
+            explicit.push(Candidate {
+                step: "build",
+                line: "make build".into(),
+                source: source.clone(),
+            });
         } else if !targets.is_empty() {
-            explicit.push(Candidate { step: "build", line: "make".into(), source: source.clone() });
+            explicit.push(Candidate {
+                step: "build",
+                line: "make".into(),
+                source: source.clone(),
+            });
         }
-        if let Some(target) = ["test", "check"].into_iter().find(|t| targets.iter().any(|x| x == t)) {
-            explicit.push(Candidate { step: "test", line: format!("make {target}"), source: source.clone() });
+        if let Some(target) = ["test", "check"]
+            .into_iter()
+            .find(|t| targets.iter().any(|x| x == t))
+        {
+            explicit.push(Candidate {
+                step: "test",
+                line: format!("make {target}"),
+                source: source.clone(),
+            });
         }
         if targets.iter().any(|t| t == "run") {
-            explicit.push(Candidate { step: "run", line: "make run".into(), source });
+            explicit.push(Candidate {
+                step: "run",
+                line: "make run".into(),
+                source,
+            });
         }
     }
 
-    let instructions: Vec<String> =
-        DOCS.iter().filter_map(|d| paths.iter().find(|p| !p.contains('/') && p.eq_ignore_ascii_case(d)).cloned()).collect::<Vec<_>>();
+    let instructions: Vec<String> = DOCS
+        .iter()
+        .filter_map(|d| {
+            paths
+                .iter()
+                .find(|p| !p.contains('/') && p.eq_ignore_ascii_case(d))
+                .cloned()
+        })
+        .collect::<Vec<_>>();
     let mut instructions_unique: Vec<String> = Vec::new();
     for name in instructions {
         if !instructions_unique.contains(&name) {
@@ -218,17 +382,28 @@ pub fn detect(project: &dyn Project) -> Value {
         for (step, line) in documented_commands(&read(doc)) {
             if !documented.contains(&line) {
                 documented.push(line.clone());
-                documented_candidates.push(Candidate { step, line, source: doc.clone() });
+                documented_candidates.push(Candidate {
+                    step,
+                    line,
+                    source: doc.clone(),
+                });
             }
         }
     }
 
     let mut commands = Map::new();
-    for candidate in explicit.into_iter().chain(documented_candidates).chain(defaults) {
+    for candidate in explicit
+        .into_iter()
+        .chain(documented_candidates)
+        .chain(defaults)
+    {
         if commands.contains_key(candidate.step) {
             continue;
         }
-        commands.insert(candidate.step.into(), json!({"line": candidate.line, "source": candidate.source}));
+        commands.insert(
+            candidate.step.into(),
+            json!({"line": candidate.line, "source": candidate.source}),
+        );
     }
     let mut recipe = json!({
         "format": 1,
@@ -249,16 +424,27 @@ pub fn detect(project: &dyn Project) -> Value {
 pub fn tools_of(line: &str) -> Vec<String> {
     let mut tools: Vec<String> = Vec::new();
     for segment in line.split(|c| c == ';' || c == '|' || c == '&') {
-        let words: Vec<&str> = segment.split_whitespace().skip_while(|w| w.contains('=') && !w.starts_with('-')).collect();
+        let words: Vec<&str> = segment
+            .split_whitespace()
+            .skip_while(|w| w.contains('=') && !w.starts_with('-'))
+            .collect();
         let Some(first) = words.first() else { continue };
         if first.contains('/') || BUILTINS.contains(first) {
             continue;
         }
-        let name = ALIASES.iter().find(|(from, _)| from == first).map(|(_, to)| *to).unwrap_or(first).to_string();
+        let name = ALIASES
+            .iter()
+            .find(|(from, _)| from == first)
+            .map(|(_, to)| *to)
+            .unwrap_or(first)
+            .to_string();
         if !tools.contains(&name) {
             tools.push(name.clone());
         }
-        if name == "python3" && words.windows(2).any(|w| w == ["-m", "pytest"]) && !tools.iter().any(|t| t == "pytest") {
+        if name == "python3"
+            && words.windows(2).any(|w| w == ["-m", "pytest"])
+            && !tools.iter().any(|t| t == "pytest")
+        {
             tools.push("pytest".into());
         }
     }
@@ -276,10 +462,16 @@ fn available(tool: &str, project: &dyn Project) -> bool {
 fn assess_all(recipe: &mut Value, project: &dyn Project) {
     let mut missing: Vec<(String, Vec<&str>)> = Vec::new();
     for step in STEPS {
-        let Some(command) = recipe["commands"].get_mut(step) else { continue };
+        let Some(command) = recipe["commands"].get_mut(step) else {
+            continue;
+        };
         let line = command["line"].as_str().unwrap_or("").to_string();
         let tools = tools_of(&line);
-        let absent: Vec<String> = tools.iter().filter(|t| !available(t, project)).cloned().collect();
+        let absent: Vec<String> = tools
+            .iter()
+            .filter(|t| !available(t, project))
+            .cloned()
+            .collect();
         command["tool"] = json!(tools.first().cloned().unwrap_or_else(|| "sh".into()));
         command["available"] = json!(absent.is_empty());
         for tool in absent {
@@ -289,7 +481,12 @@ fn assess_all(recipe: &mut Value, project: &dyn Project) {
             }
         }
     }
-    recipe["missing"] = Value::Array(missing.into_iter().map(|(tool, steps)| json!({"tool": tool, "steps": steps})).collect());
+    recipe["missing"] = Value::Array(
+        missing
+            .into_iter()
+            .map(|(tool, steps)| json!({"tool": tool, "steps": steps}))
+            .collect(),
+    );
 }
 
 fn valid_line(line: &str) -> bool {
@@ -301,7 +498,10 @@ pub fn edit(recipe: &Value, changes: &Value, project: &dyn Project) -> Result<Va
     let changes = changes.as_object().ok_or("invalid_recipe_edit")?;
     let mut out = parse(&recipe.to_string())?;
     for (step, line) in changes {
-        let step = STEPS.iter().find(|s| *s == step).ok_or("invalid_recipe_step")?;
+        let step = STEPS
+            .iter()
+            .find(|s| *s == step)
+            .ok_or("invalid_recipe_step")?;
         let line = line.as_str().ok_or("invalid_recipe_line")?;
         if !valid_line(line) {
             return Err("invalid_recipe_line");
@@ -332,7 +532,13 @@ pub fn parse(text: &str) -> Result<Value, &'static str> {
             return Err("invalid_recipe");
         }
     }
-    for key in ["ecosystems", "missing", "dependencies", "documented", "instructions"] {
+    for key in [
+        "ecosystems",
+        "missing",
+        "dependencies",
+        "documented",
+        "instructions",
+    ] {
         if !(value[key].is_null() || value[key].is_array()) {
             return Err("invalid_recipe");
         }
@@ -349,7 +555,15 @@ fn step_label(step: &str) -> &'static str {
 }
 
 fn strings(value: &Value) -> Vec<String> {
-    value.as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+    value
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The readable `RECIPE.md` (Italian: the person reads it).
@@ -367,7 +581,11 @@ pub fn render(recipe: &Value) -> String {
         out.push('\n');
         for step in STEPS {
             if let Some(command) = commands.get(step) {
-                let mark = if command["available"] == json!(false) { " — non eseguibile qui" } else { "" };
+                let mark = if command["available"] == json!(false) {
+                    " — non eseguibile qui"
+                } else {
+                    ""
+                };
                 out.push_str(&format!(
                     "- **{}**: `{}` (da {}){mark}\n",
                     step_label(step),
@@ -381,7 +599,10 @@ pub fn render(recipe: &Value) -> String {
     if !missing.is_empty() {
         out.push_str("\n## Strumenti mancanti\n\n");
         for item in missing {
-            let steps: Vec<&str> = strings(&item["steps"]).iter().map(|s| step_label(s)).collect();
+            let steps: Vec<&str> = strings(&item["steps"])
+                .iter()
+                .map(|s| step_label(s))
+                .collect();
             out.push_str(&format!(
                 "- `{}` non è installato su questo Mac e offline non si può installare: {} non verificabile.\n",
                 item["tool"].as_str().unwrap_or("?"),
@@ -389,16 +610,26 @@ pub fn render(recipe: &Value) -> String {
             ));
         }
     }
-    let dependencies = recipe["dependencies"].as_array().cloned().unwrap_or_default();
+    let dependencies = recipe["dependencies"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     if !dependencies.is_empty() {
         out.push_str("\n## Dipendenze dichiarate\n\nOffline non si scaricano: devono essere già installate o nella cache locale.\n\n");
         for item in dependencies {
-            out.push_str(&format!("- {}: {}\n", item["ecosystem"].as_str().unwrap_or("?"), strings(&item["names"]).join(", ")));
+            out.push_str(&format!(
+                "- {}: {}\n",
+                item["ecosystem"].as_str().unwrap_or("?"),
+                strings(&item["names"]).join(", ")
+            ));
         }
     }
     let instructions = strings(&recipe["instructions"]);
     if !instructions.is_empty() {
-        out.push_str(&format!("\n## Istruzioni del progetto\n\n{}\n", instructions.join(", ")));
+        out.push_str(&format!(
+            "\n## Istruzioni del progetto\n\n{}\n",
+            instructions.join(", ")
+        ));
     }
     let documented = strings(&recipe["documented"]);
     if !documented.is_empty() {
@@ -415,17 +646,35 @@ pub fn prompt_block(recipe: &Value) -> String {
     let mut lines = Vec::new();
     for step in STEPS {
         if let Some(command) = recipe["commands"].get(step) {
-            let line: String = command["line"].as_str().unwrap_or("").chars().take(160).collect();
+            let line: String = command["line"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(160)
+                .collect();
             lines.push(format!("{step}: {line}"));
         }
     }
-    let missing: Vec<String> = recipe["missing"].as_array().map(|a| a.iter().filter_map(|m| m["tool"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let missing: Vec<String> = recipe["missing"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| m["tool"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     if !missing.is_empty() {
-        lines.push(format!("not installed, cannot be installed offline: {}", missing.join(", ")));
+        lines.push(format!(
+            "not installed, cannot be installed offline: {}",
+            missing.join(", ")
+        ));
     }
     let instructions = strings(&recipe["instructions"]);
     if !instructions.is_empty() {
-        lines.push(format!("project instructions to read first: {}", instructions.join(", ")));
+        lines.push(format!(
+            "project instructions to read first: {}",
+            instructions.join(", ")
+        ));
     }
     format!(
         "<project_recipe note=\"How this project builds and tests, from its own files. The host runs build and test as the mandatory checks; run_check with profile recipe and path build or test runs one.\">\n{}\n</project_recipe>",
@@ -467,7 +716,10 @@ fn toml_dependencies(text: &str) -> Vec<String> {
     for raw in text.lines() {
         let line = raw.trim();
         if line.starts_with('[') {
-            section = line.trim_matches(|c| c == '[' || c == ']').trim().to_string();
+            section = line
+                .trim_matches(|c| c == '[' || c == ']')
+                .trim()
+                .to_string();
             for table in ["dependencies.", "dev-dependencies.", "build-dependencies."] {
                 if let Some(name) = section.strip_prefix(table) {
                     names.insert(name.trim_matches('"').to_string());
@@ -476,7 +728,10 @@ fn toml_dependencies(text: &str) -> Vec<String> {
             continue;
         }
         // `[dependencies]` and platform tables such as `[target.'cfg(unix)'.dev-dependencies]`.
-        if ["dependencies", "dev-dependencies", "build-dependencies"].iter().any(|k| section == *k || section.ends_with(&format!(".{k}"))) {
+        if ["dependencies", "dev-dependencies", "build-dependencies"]
+            .iter()
+            .any(|k| section == *k || section.ends_with(&format!(".{k}")))
+        {
             if let Some((name, _)) = line.split_once('=') {
                 let name = name.trim().trim_matches('"');
                 if !name.is_empty() && !name.starts_with('#') {
@@ -494,7 +749,9 @@ fn requirement_name(line: &str) -> Option<String> {
     if line.is_empty() || line.starts_with('-') {
         return None;
     }
-    let end = line.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')).unwrap_or(line.len());
+    let end = line
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
+        .unwrap_or(line.len());
     let name = line[..end].to_ascii_lowercase().replace('_', "-");
     (!name.is_empty()).then_some(name)
 }
@@ -510,7 +767,8 @@ fn pyproject_dependencies(text: &str) -> Vec<String> {
             section = line.to_string();
             continue;
         }
-        let collects = section == "[project]" && line.starts_with("dependencies") || section == "[project.optional-dependencies]";
+        let collects = section == "[project]" && line.starts_with("dependencies")
+            || section == "[project.optional-dependencies]";
         if !in_list && collects && line.contains('[') {
             in_list = true;
         }
@@ -529,10 +787,15 @@ fn pyproject_dependencies(text: &str) -> Vec<String> {
 fn make_targets(text: &str) -> Vec<String> {
     let mut targets = Vec::new();
     for line in text.lines() {
-        if line.starts_with(|c: char| c.is_whitespace()) || line.starts_with('.') || line.starts_with('#') {
+        if line.starts_with(|c: char| c.is_whitespace())
+            || line.starts_with('.')
+            || line.starts_with('#')
+        {
             continue;
         }
-        let Some((head, rest)) = line.split_once(':') else { continue };
+        let Some((head, rest)) = line.split_once(':') else {
+            continue;
+        };
         if rest.starts_with('=') || head.contains('=') || head.contains('$') || head.contains('%') {
             continue;
         }
@@ -563,13 +826,31 @@ fn documented_commands(text: &str) -> Vec<(&'static str, String)> {
         let words: Vec<&str> = line.split_whitespace().collect();
         let Some(first) = words.first() else { continue };
         let script = first.starts_with("./") && !first.contains("..");
-        if !(DOC_TOOLS.contains(first) || script) || !valid_line(line) || words.iter().skip(1).take(2).any(|w| INSTALL_WORDS.contains(w)) {
+        if !(DOC_TOOLS.contains(first) || script)
+            || !valid_line(line)
+            || words
+                .iter()
+                .skip(1)
+                .take(2)
+                .any(|w| INSTALL_WORDS.contains(w))
+        {
             continue;
         }
         let lower = line.to_ascii_lowercase();
-        let any = |keys: &[&str]| keys.iter().any(|k| lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == *k));
-        let interpreter_on_file = ["python", "python3", "node"].contains(first) && words.get(1).is_some_and(|w| w.ends_with(".py") || w.ends_with(".js"));
-        let step = if any(&["test", "tests", "check", "pytest", "unittest", "ctest", "spec"]) {
+        let any = |keys: &[&str]| {
+            keys.iter().any(|k| {
+                lower
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|w| w == *k)
+            })
+        };
+        let interpreter_on_file = ["python", "python3", "node"].contains(first)
+            && words
+                .get(1)
+                .is_some_and(|w| w.ends_with(".py") || w.ends_with(".js"));
+        let step = if any(&[
+            "test", "tests", "check", "pytest", "unittest", "ctest", "spec",
+        ]) {
             "test"
         } else if any(&["build", "compile"]) || (*first == "make" && words.len() == 1) {
             "build"
@@ -608,7 +889,33 @@ fn program_dirs() -> Vec<String> {
 /// The folders a recipe tool runs its own helpers from (go's compiler, rustup's toolchain, the
 /// Command Line Tools behind /usr/bin shims). Never a folder that holds other software too.
 pub fn exec_roots<'a>(programs: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    // HOME, ~/.cargo and ~/.rustup may be links (or CARGO_HOME/RUSTUP_HOME elsewhere): compare
+    // resolved paths, or a linked ~/.cargo would pass as a folder outside the home.
     let home = home();
+    let env_dir = |name: &str, default: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| format!("{home}/{default}"))
+    };
+    let mut closed: Vec<String> = vec![
+        home.clone(),
+        py_realpath(&home),
+        py_realpath(&env_dir("CARGO_HOME", ".cargo")),
+    ];
+    closed.extend(
+        [format!("{home}/.cargo"), format!("{home}/.rustup")]
+            .iter()
+            .map(|p| py_realpath(p)),
+    );
+    let rustup = env_dir("RUSTUP_HOME", ".rustup");
+    let toolchains: Vec<String> = [
+        format!("{rustup}/toolchains"),
+        format!("{home}/.rustup/toolchains"),
+    ]
+    .iter()
+    .map(|p| py_realpath(p) + "/")
+    .collect();
     let mut roots = BTreeSet::new();
     for path in programs {
         let real = py_realpath(path);
@@ -622,10 +929,24 @@ pub fn exec_roots<'a>(programs: impl IntoIterator<Item = &'a String>) -> Vec<Str
         }
         let root = format!("/{}", parts[..parts.len() - 2].join("/"));
         // Under the home folder only a rustup toolchain: ~/.cargo holds credentials and config.
-        let toolchains = format!("{home}/.rustup/toolchains/");
-        let in_home = root == home || root.starts_with(&format!("{home}/"));
-        let toolchain = root.strip_prefix(&toolchains).is_some_and(|name| !name.is_empty() && !name.contains('/'));
-        if (!in_home || toolchain) && !["/opt/homebrew", "/opt/homebrew/lib", "/usr/local", "/usr/local/lib", "/usr", "/opt"].contains(&root.as_str()) {
+        let toolchain = toolchains.iter().any(|base| {
+            root.strip_prefix(base.as_str())
+                .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+        });
+        let in_closed = closed
+            .iter()
+            .any(|c| root == *c || root.starts_with(&format!("{c}/")));
+        if (!in_closed || toolchain)
+            && ![
+                "/opt/homebrew",
+                "/opt/homebrew/lib",
+                "/usr/local",
+                "/usr/local/lib",
+                "/usr",
+                "/opt",
+            ]
+            .contains(&root.as_str())
+        {
             roots.insert(root);
         }
     }
@@ -637,7 +958,10 @@ struct Sources<'a>(&'a Workspace);
 
 impl Project for Sources<'_> {
     fn paths(&self) -> Vec<String> {
-        self.0.list_files().map(|rows| rows.into_iter().map(|r| r.path).collect()).unwrap_or_default()
+        self.0
+            .list_files()
+            .map(|rows| rows.into_iter().map(|r| r.path).collect())
+            .unwrap_or_default()
     }
     fn read(&self, path: &str) -> Option<String> {
         self.0.read_file(path).ok()
@@ -648,7 +972,12 @@ impl Project for Sources<'_> {
     fn python_module(&self, name: &str) -> bool {
         let python = self.0.tools.python.clone();
         let code = "import importlib.util,sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)";
-        crate::host::run(&[&python, "-I", "-c", code, name], Some(&[("PATH", "/usr/bin:/bin")]), Duration::from_secs(10)).is_ok_and(|out| out.code == 0)
+        crate::host::run(
+            &[&python, "-I", "-c", code, name],
+            Some(&[("PATH", "/usr/bin:/bin")]),
+            Duration::from_secs(10),
+        )
+        .is_ok_and(|out| out.code == 0)
     }
 }
 
@@ -659,7 +988,15 @@ impl Workspace {
             "python3" | "python" => Some(self.tools.python.clone()).filter(|p| !p.is_empty()),
             "rustc" | "cargo" | "node" => self.tool_path(name),
             // Never the rustup proxy in ~/.cargo/bin: the binary next to the selected rustc.
-            "rustdoc" => self.tool_path("rustc").map(|rustc| format!("{}/rustdoc", rustc.rsplit_once('/').map(|(d, _)| d).unwrap_or(""))).filter(|p| executable_file(p)),
+            "rustdoc" => self
+                .tool_path("rustc")
+                .map(|rustc| {
+                    format!(
+                        "{}/rustdoc",
+                        rustc.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+                    )
+                })
+                .filter(|p| executable_file(p)),
             "sh" => Some(SHELL_COMMAND[0].to_owned()),
             _ if name.is_empty() || name.contains('/') => None,
             _ => program_dirs()
@@ -679,21 +1016,27 @@ impl Workspace {
     fn store_recipe(&mut self, recipe: &Value) -> Result<()> {
         let text = serde_json::to_string_pretty(recipe).unwrap_or_default() + "\n";
         self.root.atomic(FILE, text.as_bytes(), true, 0o600)?;
-        self.root.atomic(DOC, render(recipe).as_bytes(), true, 0o600)?;
+        self.root
+            .atomic(DOC, render(recipe).as_bytes(), true, 0o600)?;
         Ok(())
     }
 
     /// The stored recipe, None when there is none or it is not a valid recipe.
     pub fn read_recipe(&self) -> Result<Option<Value>> {
         match self.root.bytes(FILE, true, 64 * 1024) {
-            Ok(payload) => Ok(String::from_utf8(payload).ok().and_then(|text| parse(&text).ok())),
+            Ok(payload) => Ok(String::from_utf8(payload)
+                .ok()
+                .and_then(|text| parse(&text).ok())),
             Err(crate::fsops::FsError::Workspace(_)) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
 
     /// The person's edit (`{step: line}`); `Err` carries the refusal reason.
-    pub fn edit_recipe(&mut self, changes: &Value) -> Result<std::result::Result<Value, &'static str>> {
+    pub fn edit_recipe(
+        &mut self,
+        changes: &Value,
+    ) -> Result<std::result::Result<Value, &'static str>> {
         let current = match self.read_recipe()? {
             Some(recipe) => recipe,
             None => detect(&Sources(self)),
@@ -708,17 +1051,36 @@ impl Workspace {
 
     /// Run one recipe step in run_shell's sandbox (no network, writes only build/), with the
     /// step's tools on the PATH. Tools are checked again first: a missing one is reported by name.
-    pub fn run_recipe(&mut self, step: &str, cancel: Option<&crate::exec::Event>, timeout: f64) -> Result<Report> {
+    pub fn run_recipe(
+        &mut self,
+        step: &str,
+        cancel: Option<&crate::exec::Event>,
+        timeout: f64,
+    ) -> Result<Report> {
         let base = Report::base(true);
-        let Some(recipe) = self.read_recipe()? else { return Ok(base.with_reason("recipe_missing")) };
-        let Some(line) = recipe["commands"].get(step).and_then(|c| c["line"].as_str()).map(str::to_string) else {
+        let Some(recipe) = self.read_recipe()? else {
+            return Ok(base.with_reason("recipe_missing"));
+        };
+        let Some(line) = recipe["commands"]
+            .get(step)
+            .and_then(|c| c["line"].as_str())
+            .map(str::to_string)
+        else {
             return Ok(base.with_reason("recipe_step_missing"));
         };
         let tools = tools_of(&line);
         let project = Sources(self);
-        let absent: Vec<String> = tools.iter().filter(|t| !available(t, &project)).cloned().collect();
+        let absent: Vec<String> = tools
+            .iter()
+            .filter(|t| !available(t, &project))
+            .cloned()
+            .collect();
         if !absent.is_empty() {
-            let names = absent.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", ");
+            let names = absent
+                .iter()
+                .map(|t| format!("`{t}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
             return Ok(Report {
                 stderr: format!("{names}: non installato su questo Mac; offline non si può installare. `{line}` non è eseguibile."),
                 ..base.with_reason("recipe_tool_missing")
@@ -738,7 +1100,16 @@ impl Workspace {
         self.copy_sources()?;
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
         argv.push(script(&line));
-        self.run_command_as(&Argv::Strings(argv), cancel, timeout, COPY, Some(crate::MAX_ARCHIVE_BYTES as i128), &Input::None, true, &extra)
+        self.run_command_as(
+            &Argv::Strings(argv),
+            cancel,
+            timeout,
+            COPY,
+            Some(crate::MAX_ARCHIVE_BYTES as i128),
+            &Input::None,
+            true,
+            &extra,
+        )
     }
 
     /// Replace [`COPY`] with the current sources, through the no-follow writers (a run may have
@@ -747,7 +1118,12 @@ impl Workspace {
         self.remove_output(COPY)?;
         for row in self.list_files()? {
             let payload = self.root.read(&row.path, false)?;
-            self.root.atomic(&format!("{COPY}/{}", row.path), &payload, true, if row.executable { 0o700 } else { 0o600 })?;
+            self.root.atomic(
+                &format!("{COPY}/{}", row.path),
+                &payload,
+                true,
+                if row.executable { 0o700 } else { 0o600 },
+            )?;
         }
         self.root.mkdir(COPY)?;
         Ok(())

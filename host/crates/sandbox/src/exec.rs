@@ -148,7 +148,11 @@ impl Capture {
                     return (raw.len(), decoded);
                 }
                 let remove = (((excess + 2) / 3).max(1) as usize).min(raw.len());
-                raw = if first { &raw[..raw.len() - remove] } else { &raw[remove..] };
+                raw = if first {
+                    &raw[..raw.len() - remove]
+                } else {
+                    &raw[remove..]
+                };
             }
         };
         let (first, first_text) = piece(&self.head, true);
@@ -203,7 +207,12 @@ pub struct Request<'a> {
 }
 
 impl<'a> Request<'a> {
-    pub fn new(argv: Vec<String>, policy: String, private: impl Into<PathBuf>, timeout: f64) -> Request<'a> {
+    pub fn new(
+        argv: Vec<String>,
+        policy: String,
+        private: impl Into<PathBuf>,
+        timeout: f64,
+    ) -> Request<'a> {
         Request {
             argv,
             policy,
@@ -269,7 +278,11 @@ pub struct Sandbox {
 /// A uuid4's hex (`uuid.uuid4().hex`), from the system's random source.
 pub fn uuid4_hex() -> String {
     let mut bytes = [0u8; 16];
-    io::Read::read_exact(&mut std::fs::File::open("/dev/urandom").expect("/dev/urandom"), &mut bytes).expect("random bytes");
+    io::Read::read_exact(
+        &mut std::fs::File::open("/dev/urandom").expect("/dev/urandom"),
+        &mut bytes,
+    )
+    .expect("random bytes");
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -293,16 +306,29 @@ impl Sandbox {
     /// `Workspace._environment(private, test_ports, path)`: the complete environment of a run, in
     /// Python's insertion order. Creates `private/home` and `private/tmp` (mode 0o700); fails if
     /// they exist.
-    pub fn environment(&self, private: &Path, test_ports: &[u16], path: Option<&str>) -> io::Result<Vec<(String, String)>> {
+    pub fn environment(
+        &self,
+        private: &Path,
+        test_ports: &[u16],
+        path: Option<&str>,
+    ) -> io::Result<Vec<(String, String)>> {
         let private = PyPath::new(&private.to_string_lossy());
         let home = private.join("home");
         let temporary = private.join("tmp");
         mkdir_private(Path::new(&home.as_string()))?;
         mkdir_private(Path::new(&temporary.as_string()))?;
-        let tool_dirs: BTreeSet<String> =
-            self.host.tools.items().into_iter().filter_map(|(_, p)| p.map(|p| PyPath::new(p).parent().as_string())).collect();
+        let tool_dirs: BTreeSet<String> = self
+            .host
+            .tools
+            .items()
+            .into_iter()
+            .filter_map(|(_, p)| p.map(|p| PyPath::new(p).parent().as_string()))
+            .collect();
         let mut environment: Vec<(String, String)> = vec![
-            ("PATH".into(), tool_dirs.into_iter().collect::<Vec<_>>().join(":") + ":/usr/bin:/bin"),
+            (
+                "PATH".into(),
+                tool_dirs.into_iter().collect::<Vec<_>>().join(":") + ":/usr/bin:/bin",
+            ),
             ("HOME".into(), home.as_string()),
             ("TMPDIR".into(), temporary.as_string() + "/"),
             ("LANG".into(), "en_US.UTF-8".into()),
@@ -315,17 +341,33 @@ impl Sandbox {
         ];
         if let Some(path) = path.filter(|p| !p.is_empty()) {
             set(&mut environment, "PATH", path.to_owned());
-            set(&mut environment, "TMPPREFIX", temporary.join("zsh").as_string());
+            set(
+                &mut environment,
+                "TMPPREFIX",
+                temporary.join("zsh").as_string(),
+            );
         }
         if let Some(sdk) = self.sdk.as_deref().filter(|s| !s.is_empty()) {
             set(&mut environment, "SDKROOT", sdk.to_owned());
         }
         if !test_ports.is_empty() {
-            set(&mut environment, TEST_PORTS_ENV, test_ports.iter().map(u16::to_string).collect::<Vec<_>>().join(","));
+            set(
+                &mut environment,
+                TEST_PORTS_ENV,
+                test_ports
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
         }
         if let Some(clang) = self.host.tools.clang.as_deref().filter(|c| !c.is_empty()) {
             let architecture = if self.arm64 { "AARCH64" } else { "X86_64" };
-            set(&mut environment, &format!("CARGO_TARGET_{architecture}_APPLE_DARWIN_LINKER"), clang.to_owned());
+            set(
+                &mut environment,
+                &format!("CARGO_TARGET_{architecture}_APPLE_DARWIN_LINKER"),
+                clang.to_owned(),
+            );
         }
         Ok(environment)
     }
@@ -340,10 +382,15 @@ impl Sandbox {
         UNAVAILABLE.with(|cause| cause.borrow_mut().take());
         let stopped = |request: &Request<'_>| request.cancel.iter().any(Event::is_set);
         if stopped(&request) {
-            return Ok(Outcome { cancelled: true, ..Outcome::default() });
+            return Ok(Outcome {
+                cancelled: true,
+                ..Outcome::default()
+            });
         }
         let relative = format!(".earendel/policy-{}", uuid4_hex());
-        self.root.atomic(&relative, request.policy.as_bytes(), true, 0o600).map_err(ExecError::Policy)?;
+        self.root
+            .atomic(&relative, request.policy.as_bytes(), true, 0o600)
+            .map_err(ExecError::Policy)?;
         let policy_path = self.root.path().join(&relative);
         let result = self.run(&mut request, &policy_path);
         let result = result.map(|mut outcome| {
@@ -364,11 +411,16 @@ impl Sandbox {
 
     fn run(&self, request: &mut Request<'_>, policy_path: &Path) -> Result<Outcome, ExecError> {
         let mut result = Outcome::default();
-        let ports: Vec<u16> = request.test_ports.as_ref().map(|p| p.ports.clone()).unwrap_or_default();
-        let mut environment = match self.environment(&request.private, &ports, request.path.as_deref()) {
-            Ok(environment) => environment,
-            Err(error) => return Ok(unavailable(result, format!("environment: {error}"))),
-        };
+        let ports: Vec<u16> = request
+            .test_ports
+            .as_ref()
+            .map(|p| p.ports.clone())
+            .unwrap_or_default();
+        let mut environment =
+            match self.environment(&request.private, &ports, request.path.as_deref()) {
+                Ok(environment) => environment,
+                Err(error) => return Ok(unavailable(result, format!("environment: {error}"))),
+            };
         for (key, value) in &request.probe_env {
             if key.starts_with("EARENDEL_PROBE") {
                 set(&mut environment, key, value.clone());
@@ -378,15 +430,27 @@ impl Sandbox {
             test_ports.hand_over();
         }
         let sandbox_exec = self.host.tools.sandbox_exec.clone().unwrap_or_default();
-        let mut argv = vec![sandbox_exec.clone(), "-f".into(), policy_path.to_string_lossy().into_owned()];
+        let mut argv = vec![
+            sandbox_exec.clone(),
+            "-f".into(),
+            policy_path.to_string_lossy().into_owned(),
+        ];
         argv.extend(request.argv.iter().cloned());
-        let cwd = request.cwd.clone().unwrap_or_else(|| self.root.path().to_path_buf());
+        let cwd = request
+            .cwd
+            .clone()
+            .unwrap_or_else(|| self.root.path().to_path_buf());
         let child = match Child::start(&sandbox_exec, &argv, &environment, &cwd, request) {
             Ok(child) => child,
             Err(StartError::Value) => return Err(ExecError::Value),
             Err(StartError::Os(cause)) => return Ok(unavailable(result, cause)),
         };
-        let Child { pid, wake, waiter, io: drains } = child;
+        let Child {
+            pid,
+            wake,
+            waiter,
+            io: drains,
+        } = child;
         // D10 (M1): this run's processes are found by the marker of its profile, whatever group,
         // session or directory they moved to; swept on every way out, before the caller releases
         // test ports or leases.
@@ -422,7 +486,9 @@ impl Sandbox {
         }
         // Wait for the direct child's own exit (asyncio Process.wait can await pipe EOF held by
         // descendants), a stop event, or the timeout.
-        let deadline = Instant::now().checked_add(Duration::try_from_secs_f64(request.timeout.max(0.0)).unwrap_or(Duration::MAX));
+        let deadline = Instant::now().checked_add(
+            Duration::try_from_secs_f64(request.timeout.max(0.0)).unwrap_or(Duration::MAX),
+        );
         let (exited, cancelled, aborted) = {
             let mut state = wake.state.lock().unwrap_or_else(|e| e.into_inner());
             loop {
@@ -437,7 +503,11 @@ impl Sandbox {
                     Some(deadline) => deadline - now,
                     None => Duration::from_secs(3600),
                 };
-                state = wake.signal.wait_timeout(state, remaining).unwrap_or_else(|e| e.into_inner()).0;
+                state = wake
+                    .signal
+                    .wait_timeout(state, remaining)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
             }
         };
         if aborted {
@@ -450,10 +520,22 @@ impl Sandbox {
         if let Err(error) = kill_group_after_exit(pid) {
             // Python: an OSError other than ProcessLookupError leaves the try with the flags set.
             let members = ffi::group_members(pid.as_raw_nonzero().get());
-            let alive: Option<Vec<(i32, bool)>> =
-                members.map(|m| m.into_iter().map(|p| (p, Pid::from_raw(p).is_some_and(|p| rustix::process::test_kill_process(p).is_ok()))).collect());
+            let alive: Option<Vec<(i32, bool)>> = members.map(|m| {
+                m.into_iter()
+                    .map(|p| {
+                        (
+                            p,
+                            Pid::from_raw(p)
+                                .is_some_and(|p| rustix::process::test_kill_process(p).is_ok()),
+                        )
+                    })
+                    .collect()
+            });
             finish_killed(drains, waiter);
-            return Ok(unavailable(result, format!("killpg after exit: {error}; group members (pid, signalable) {alive:?}")));
+            return Ok(unavailable(
+                result,
+                format!("killpg after exit: {error}; group members (pid, signalable) {alive:?}"),
+            ));
         }
         let code = waiter.join().unwrap_or(-libc::SIGKILL);
         sweep_run();
@@ -476,7 +558,10 @@ impl Sandbox {
         result.stdout = stdout.unwrap_or_default();
         result.stderr = stderr.unwrap_or_default();
         result.exit_code = Some(code);
-        result.ok = code == 0 && !result.cancelled && !result.timed_out && result.reason != Some("output_held_by_child");
+        result.ok = code == 0
+            && !result.cancelled
+            && !result.timed_out
+            && result.reason != Some("output_held_by_child");
         Ok(result)
     }
 }
@@ -494,7 +579,10 @@ pub fn unavailable_cause() -> Option<String> {
 
 fn unavailable(result: Outcome, cause: String) -> Outcome {
     UNAVAILABLE.with(|slot| *slot.borrow_mut() = Some(cause));
-    Outcome { reason: Some("process_unavailable"), ..result }
+    Outcome {
+        reason: Some("process_unavailable"),
+        ..result
+    }
 }
 
 fn set(environment: &mut Vec<(String, String)>, key: &str, value: String) {
@@ -538,7 +626,10 @@ fn kill_group(pid: Pid) {
 
 /// `process.returncode` from a wait status: the exit code, or minus the terminating signal.
 fn return_code(status: rustix::process::WaitStatus) -> i32 {
-    status.exit_status().or_else(|| status.terminating_signal().map(|s| -s)).unwrap_or(-1)
+    status
+        .exit_status()
+        .or_else(|| status.terminating_signal().map(|s| -s))
+        .unwrap_or(-1)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -565,10 +656,19 @@ fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 }
 
 impl Child {
-    fn start(program: &str, argv: &[String], environment: &[(String, String)], cwd: &Path, request: &Request<'_>) -> Result<Child, StartError> {
+    fn start(
+        program: &str,
+        argv: &[String],
+        environment: &[(String, String)],
+        cwd: &Path,
+        request: &Request<'_>,
+    ) -> Result<Child, StartError> {
         let c = |text: &str| CString::new(text).map_err(|_| StartError::Value);
         let args: Vec<CString> = argv.iter().map(|a| c(a)).collect::<Result<_, _>>()?;
-        let envp: Vec<CString> = environment.iter().map(|(k, v)| c(&format!("{k}={v}"))).collect::<Result<_, _>>()?;
+        let envp: Vec<CString> = environment
+            .iter()
+            .map(|(k, v)| c(&format!("{k}={v}")))
+            .collect::<Result<_, _>>()?;
         let path = c(program)?;
         let directory = CString::new(cwd.as_os_str().as_bytes()).map_err(|_| StartError::Value)?;
         let os = |error: io::Error| StartError::Os(format!("start: {error}"));
@@ -579,7 +679,8 @@ impl Child {
             Some(bytes) => {
                 let (in_r, in_w) = cloexec_pipe().map_err(os)?;
                 ffi::no_sigpipe(in_w.as_fd()).map_err(os)?;
-                rustix::fs::fcntl_setfl(&in_w, rustix::fs::OFlags::NONBLOCK).map_err(|e| os(e.into()))?;
+                rustix::fs::fcntl_setfl(&in_w, rustix::fs::OFlags::NONBLOCK)
+                    .map_err(|e| os(e.into()))?;
                 Some((in_r, in_w, bytes.clone()))
             }
             None => None,
@@ -598,7 +699,12 @@ impl Child {
             stderr: err_w.as_fd(),
             inherit: &request.inherited_fds,
             new_session: true,
-            limits: Some(ffi::Limits { core: 0, file_size: request.file_limit, open_files: 256, cpu_seconds: cpu.max(0) as u64 }),
+            limits: Some(ffi::Limits {
+                core: 0,
+                file_size: request.file_limit,
+                open_files: 256,
+                cpu_seconds: cpu.max(0) as u64,
+            }),
         });
         let raw = spawned.map_err(os)?;
         drop(out_w);
@@ -618,14 +724,25 @@ impl Child {
             }
         };
         let notify = wake.clone();
-        let waiter = std::thread::Builder::new().name("earendel-exec-wait".into()).spawn(move || {
-            let code = reap(pid);
-            notify.state.lock().unwrap_or_else(|e| e.into_inner()).exited = Some(code);
-            notify.signal.notify_all();
-            code
-        });
+        let waiter = std::thread::Builder::new()
+            .name("earendel-exec-wait".into())
+            .spawn(move || {
+                let code = reap(pid);
+                notify
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .exited = Some(code);
+                notify.signal.notify_all();
+                code
+            });
         match waiter {
-            Ok(waiter) => Ok(Child { pid, wake, waiter, io }),
+            Ok(waiter) => Ok(Child {
+                pid,
+                wake,
+                waiter,
+                io,
+            }),
             Err(error) => {
                 kill_group(pid);
                 reap(pid);
@@ -657,14 +774,26 @@ struct Drains {
 }
 
 impl Drains {
-    fn start(out_r: OwnedFd, err_r: OwnedFd, input: Option<(OwnedFd, Vec<u8>)>, wake_r: OwnedFd, wake_w: OwnedFd) -> io::Result<Drains> {
+    fn start(
+        out_r: OwnedFd,
+        err_r: OwnedFd,
+        input: Option<(OwnedFd, Vec<u8>)>,
+        wake_r: OwnedFd,
+        wake_w: OwnedFd,
+    ) -> io::Result<Drains> {
         let (sender, done) = mpsc::channel();
-        let thread = std::thread::Builder::new().name("earendel-exec-io".into()).spawn(move || {
-            let result = pump(out_r, err_r, input, wake_r);
-            let _ = sender.send(());
-            result
-        })?;
-        Ok(Drains { thread, done, wake: wake_w })
+        let thread = std::thread::Builder::new()
+            .name("earendel-exec-io".into())
+            .spawn(move || {
+                let result = pump(out_r, err_r, input, wake_r);
+                let _ = sender.send(());
+                result
+            })?;
+        Ok(Drains {
+            thread,
+            done,
+            wake: wake_w,
+        })
     }
 
     /// `asyncio.wait(drains, timeout)`: each stream's text when it reached EOF in time.
@@ -676,8 +805,16 @@ impl Drains {
     }
 }
 
-fn pump(out_r: OwnedFd, err_r: OwnedFd, input: Option<(OwnedFd, Vec<u8>)>, wake_r: OwnedFd) -> (Option<String>, Option<String>) {
-    let mut outputs = [(Some(out_r), Capture::default()), (Some(err_r), Capture::default())];
+fn pump(
+    out_r: OwnedFd,
+    err_r: OwnedFd,
+    input: Option<(OwnedFd, Vec<u8>)>,
+    wake_r: OwnedFd,
+) -> (Option<String>, Option<String>) {
+    let mut outputs = [
+        (Some(out_r), Capture::default()),
+        (Some(err_r), Capture::default()),
+    ];
     let (mut writer, payload) = match input {
         Some((fd, bytes)) => (Some(fd), bytes),
         None => (None, Vec::new()),
@@ -708,7 +845,12 @@ fn pump(out_r: OwnedFd, err_r: OwnedFd, input: Option<(OwnedFd, Vec<u8>)>, wake_
             Ok(_) | Err(Errno::INTR) => {}
             Err(_) => break,
         }
-        let ready: Vec<(usize, PollFlags)> = kinds.iter().copied().zip(fds.iter().map(PollFd::revents)).filter(|(_, r)| !r.is_empty()).collect();
+        let ready: Vec<(usize, PollFlags)> = kinds
+            .iter()
+            .copied()
+            .zip(fds.iter().map(PollFd::revents))
+            .filter(|(_, r)| !r.is_empty())
+            .collect();
         drop(fds);
         let mut stop = false;
         for (kind, _revents) in ready {
@@ -725,7 +867,9 @@ fn pump(out_r: OwnedFd, err_r: OwnedFd, input: Option<(OwnedFd, Vec<u8>)>, wake_
                     }
                 }
                 _ => {
-                    let Some(open) = writer.as_ref() else { continue };
+                    let Some(open) = writer.as_ref() else {
+                        continue;
+                    };
                     match rustix::io::write(open, &payload[written..]) {
                         Ok(n) => {
                             written += n;
@@ -745,7 +889,10 @@ fn pump(out_r: OwnedFd, err_r: OwnedFd, input: Option<(OwnedFd, Vec<u8>)>, wake_
         }
     }
     let [(out_fd, out), (err_fd, err)] = outputs;
-    (out_fd.is_none().then(|| out.text()), err_fd.is_none().then(|| err.text()))
+    (
+        out_fd.is_none().then(|| out.text()),
+        err_fd.is_none().then(|| err.text()),
+    )
 }
 
 #[cfg(test)]
@@ -772,7 +919,13 @@ mod tests {
         use std::os::unix::process::CommandExt;
         let home = rustix::process::getpgrp();
         let mut holder = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "exec::tests::zombie_group_holder", "--ignored", "--nocapture", "--test-threads=1"])
+            .args([
+                "--exact",
+                "exec::tests::zombie_group_holder",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env(HOLDER_ENV, home.as_raw_nonzero().to_string())
             .process_group(0)
             .stdin(std::process::Stdio::piped())
@@ -781,7 +934,8 @@ mod tests {
             .spawn()
             .unwrap();
         let mut lines = std::io::BufReader::new(holder.stdout.take().unwrap()).lines();
-        let ready = lines.any(|line| line.is_ok_and(|l| l.trim_end().ends_with("zombie-group-ready")));
+        let ready =
+            lines.any(|line| line.is_ok_and(|l| l.trim_end().ends_with("zombie-group-ready")));
         let group = Pid::from_raw(holder.id() as i32).unwrap();
         let outcome = std::panic::catch_unwind(|| {
             assert!(ready, "the holder did not make its zombie group");
@@ -790,10 +944,16 @@ mod tests {
             // any live member) still in it, killpg would succeed and prove nothing.
             assert_eq!(rustix::process::getpgid(Some(group)), Ok(home));
             #[cfg(target_os = "macos")]
-            assert_eq!(rustix::process::kill_process_group(group, Signal::KILL), Err(Errno::PERM));
+            assert_eq!(
+                rustix::process::kill_process_group(group, Signal::KILL),
+                Err(Errno::PERM)
+            );
             assert_eq!(kill_group_after_exit(group), Ok(()));
             // no such group: also nothing to do
-            assert_eq!(kill_group_after_exit(Pid::from_raw((1 << 22) + 12345).unwrap()), Ok(()));
+            assert_eq!(
+                kill_group_after_exit(Pid::from_raw((1 << 22) + 12345).unwrap()),
+                Ok(())
+            );
         });
         drop(holder.stdin.take());
         let status = holder.wait().unwrap();
@@ -812,13 +972,20 @@ mod tests {
     fn zombie_group_holder() {
         use rustix::process::{waitid, WaitId, WaitIdOptions};
         use std::io::{Read, Write};
-        let Ok(home) = std::env::var(HOLDER_ENV) else { return };
+        let Ok(home) = std::env::var(HOLDER_ENV) else {
+            return;
+        };
         let home = Pid::from_raw(home.parse().unwrap()).unwrap();
         // in this process's own new group (process_group(0) above)
         let child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
         let child = Pid::from_raw(child.id() as i32).unwrap();
         // it has exited but stays unreaped: a zombie
-        waitid(WaitId::Pid(child), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).unwrap().unwrap();
+        waitid(
+            WaitId::Pid(child),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+        )
+        .unwrap()
+        .unwrap();
         // leave the group: only the zombie remains in it
         rustix::process::setpgid(None, Some(home)).unwrap();
         let mut out = std::io::stdout();
@@ -843,7 +1010,9 @@ mod tests {
 
     #[test]
     fn chunking_does_not_change_the_text() {
-        let payload: Vec<u8> = (0..100_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        let payload: Vec<u8> = (0..100_000u32)
+            .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+            .collect();
         let whole = capture(&payload, 8192);
         for chunk in [1, 7, 4096, 16384, 65536] {
             assert_eq!(capture(&payload, chunk), whole, "chunk {chunk}");

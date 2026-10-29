@@ -82,7 +82,9 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   first version took "two levels above the binary", which for a rustup proxy or a `cargo install`
   tool in `~/.cargo/bin` is `~/.cargo`, credentials included (automated security review). Under
   HOME only `~/.rustup/toolchains/<name>` is accepted, and `rustdoc` is resolved next to the real
-  `rustc` (`exec_roots_never_open_the_home_folder_or_cargo_home`).
+  `rustc` (`exec_roots_never_open_the_home_folder_or_cargo_home`). Compare resolved paths only:
+  `check.sh` links `~/.cargo` into its fresh HOME and `/var` is itself a link, so a string test on
+  HOME let the real `~/.cargo` through; that test caught it.
 
 - **2026-10-29 — Checks that run in the project folder hide programs that depend on the working
   directory.** S4 test, project `progetto-fdbb519e1aa1` (Heavy, Rust window app that saves expenses):

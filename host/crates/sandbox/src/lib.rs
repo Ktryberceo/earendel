@@ -22,10 +22,10 @@
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-#[allow(unsafe_code)]
-pub mod ffi;
 pub mod artifacts;
 pub mod exec;
+#[allow(unsafe_code)]
+pub mod ffi;
 pub mod files;
 pub mod fsops;
 pub mod host;
@@ -187,7 +187,9 @@ impl WorkspaceError {
             WorkspaceError::ArchiveLimit => "archive_limit",
             WorkspaceError::ArtifactChanged => "artifact_changed",
             WorkspaceError::BinarySource => "binary_source",
-            WorkspaceError::CargoDisabledUntrustedBuildScripts => "cargo_disabled_untrusted_build_scripts",
+            WorkspaceError::CargoDisabledUntrustedBuildScripts => {
+                "cargo_disabled_untrusted_build_scripts"
+            }
             WorkspaceError::CommandNotAllowed => "command_not_allowed",
             WorkspaceError::CommandPathOutsideProject => "command_path_outside_project",
             WorkspaceError::FileMissing => "file_missing",

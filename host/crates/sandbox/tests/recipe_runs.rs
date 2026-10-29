@@ -29,12 +29,34 @@ fn copy(from: &Path, to: &Path) {
 }
 
 fn project(name: &str) -> (Temp, Workspace) {
-    let id: String = format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+    let id: String = format!(
+        "{:x}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let root = std::env::temp_dir().join(format!("earendel-recipe-{name}-{id}"));
-    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recipes").join(name), &root);
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/recipes")
+            .join(name),
+        &root,
+    );
     let root = root.canonicalize().unwrap();
-    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).expect("python3").to_string();
-    let workspace = Workspace::new(&root, &HostConfig { python, support_dir: None }).expect("workspace");
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"]
+        .iter()
+        .find(|p| Path::new(p).exists())
+        .expect("python3")
+        .to_string();
+    let workspace = Workspace::new(
+        &root,
+        &HostConfig {
+            python,
+            support_dir: None,
+        },
+    )
+    .expect("workspace");
     (Temp(root), workspace)
 }
 
@@ -57,10 +79,17 @@ fn import_writes_both_files_and_python_steps_run_in_the_sandbox() {
     assert_eq!(recipe["commands"]["test"]["available"], true, "{recipe}");
     assert!(temp.0.join(recipe::FILE).is_file());
     let doc = std::fs::read_to_string(temp.0.join(recipe::DOC)).unwrap();
-    assert!(doc.contains("python3 -m unittest discover -s tests"), "{doc}");
+    assert!(
+        doc.contains("python3 -m unittest discover -s tests"),
+        "{doc}"
+    );
     assert_eq!(workspace.read_recipe().unwrap().unwrap(), recipe);
     // The recipe is host-owned: never a project source the model could rewrite.
-    assert!(workspace.list_files().unwrap().iter().all(|row| !row.path.starts_with(".earendel")));
+    assert!(workspace
+        .list_files()
+        .unwrap()
+        .iter()
+        .all(|row| !row.path.starts_with(".earendel")));
 
     let before = workspace.list_files().unwrap();
     let test = workspace.run_recipe("test", None, 60.0).unwrap();
@@ -70,7 +99,11 @@ fn import_writes_both_files_and_python_steps_run_in_the_sandbox() {
     assert!(run.ok && run.stdout.contains("hello"), "{run:?}");
     let build = workspace.run_recipe("build", None, 60.0).unwrap();
     assert!(build.ok, "{build:?}");
-    assert_eq!(workspace.list_files().unwrap(), before, "a recipe run must not change sources");
+    assert_eq!(
+        workspace.list_files().unwrap(),
+        before,
+        "a recipe run must not change sources"
+    );
 }
 
 #[test]
@@ -101,8 +134,14 @@ fn go_tests_run_offline_inside_the_sandbox() {
 fn a_missing_tool_is_reported_by_name_without_running_anything() {
     let (_temp, mut workspace) = project("python-unittest");
     workspace.write_recipe().unwrap();
-    let edited = workspace.edit_recipe(&json!({"test": "nosuchtool-earendel test"})).unwrap().unwrap();
-    assert_eq!(edited["missing"], json!([{"tool": "nosuchtool-earendel", "steps": ["test"]}]));
+    let edited = workspace
+        .edit_recipe(&json!({"test": "nosuchtool-earendel test"}))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        edited["missing"],
+        json!([{"tool": "nosuchtool-earendel", "steps": ["test"]}])
+    );
     let report = workspace.run_recipe("test", None, 30.0).unwrap();
     assert!(!report.ok);
     assert_eq!(report.reason.as_deref(), Some("recipe_tool_missing"));
@@ -119,18 +158,43 @@ fn recipe_tools_never_reach_the_models_shell() {
         return;
     }
     workspace.write_recipe().unwrap();
-    let report = workspace.run_shell(Some("cargo --version"), None, 30.0, &earendel_sandbox::runs::Input::None).unwrap();
+    let report = workspace
+        .run_shell(
+            Some("cargo --version"),
+            None,
+            30.0,
+            &earendel_sandbox::runs::Input::None,
+        )
+        .unwrap();
     assert!(!report.ok);
-    assert_eq!(report.reason.as_deref(), Some("command_not_allowed"), "{report:?}");
+    assert_eq!(
+        report.reason.as_deref(),
+        Some("command_not_allowed"),
+        "{report:?}"
+    );
 }
 
 #[test]
 fn steps_without_a_recipe_or_a_command_are_refused() {
     let (_temp, mut workspace) = project("python-unittest");
-    assert_eq!(workspace.run_recipe("test", None, 30.0).unwrap().reason.as_deref(), Some("recipe_missing"));
+    assert_eq!(
+        workspace
+            .run_recipe("test", None, 30.0)
+            .unwrap()
+            .reason
+            .as_deref(),
+        Some("recipe_missing")
+    );
     workspace.write_recipe().unwrap();
     workspace.edit_recipe(&json!({"run": ""})).unwrap().unwrap();
-    assert_eq!(workspace.run_recipe("run", None, 30.0).unwrap().reason.as_deref(), Some("recipe_step_missing"));
+    assert_eq!(
+        workspace
+            .run_recipe("run", None, 30.0)
+            .unwrap()
+            .reason
+            .as_deref(),
+        Some("recipe_step_missing")
+    );
 }
 
 #[test]
@@ -143,8 +207,15 @@ fn exec_roots_never_open_the_home_folder_or_cargo_home() {
         "/opt/homebrew/bin/x".to_string(),
         "/opt/homebrew/Cellar/go/1.23.2/libexec/bin/go".to_string(),
     ]);
+    // HOME and its tool folders may be links (check.sh links them): the toolchain comes back resolved.
+    let toolchain = earendel_sandbox::sweep::py_realpath(&format!(
+        "{home}/.rustup/toolchains/stable-aarch64-apple-darwin"
+    ));
     assert_eq!(
         roots,
-        [format!("{home}/.rustup/toolchains/stable-aarch64-apple-darwin"), "/opt/homebrew/Cellar/go/1.23.2/libexec".to_string()]
+        [
+            toolchain,
+            "/opt/homebrew/Cellar/go/1.23.2/libexec".to_string()
+        ]
     );
 }

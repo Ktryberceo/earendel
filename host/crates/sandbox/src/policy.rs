@@ -56,11 +56,18 @@ impl PyPath {
         } else {
             ""
         };
-        PyPath { anchor, parts: Self::split(value) }
+        PyPath {
+            anchor,
+            parts: Self::split(value),
+        }
     }
 
     fn split(value: &str) -> Vec<String> {
-        value.split('/').filter(|piece| !piece.is_empty() && *piece != ".").map(str::to_owned).collect()
+        value
+            .split('/')
+            .filter(|piece| !piece.is_empty() && *piece != ".")
+            .map(str::to_owned)
+            .collect()
     }
 
     /// `self / other` for a relative `other`.
@@ -105,7 +112,10 @@ impl Tools {
             value.as_deref().filter(|path| !path.is_empty())
         }
         vec![
-            ("python", Some(self.python.as_str()).filter(|path| !path.is_empty())),
+            (
+                "python",
+                Some(self.python.as_str()).filter(|path| !path.is_empty()),
+            ),
             ("rustc", present(&self.rustc)),
             ("cargo", present(&self.cargo)),
             ("node", present(&self.node)),
@@ -155,21 +165,52 @@ pub struct Options {
 }
 
 const READS: &[&str] = &[
-    "/System/Library", "/usr/lib", "/usr/bin", "/usr/share", "/usr/libexec", "/Library/Developer",
-    "/Library/Fonts", "/Library/Frameworks", "/Applications/Xcode.app", "/opt/homebrew/Cellar",
-    "/opt/homebrew/opt", "/opt/homebrew/lib", "/opt/homebrew/bin", "/opt/homebrew/Frameworks", "/private/etc/ssl",
+    "/System/Library",
+    "/usr/lib",
+    "/usr/bin",
+    "/usr/share",
+    "/usr/libexec",
+    "/Library/Developer",
+    "/Library/Fonts",
+    "/Library/Frameworks",
+    "/Applications/Xcode.app",
+    "/opt/homebrew/Cellar",
+    "/opt/homebrew/opt",
+    "/opt/homebrew/lib",
+    "/opt/homebrew/bin",
+    "/opt/homebrew/Frameworks",
+    "/private/etc/ssl",
 ];
-const EXTRA_EXECUTABLES: &[&str] = &["/usr/bin/clang", "/usr/bin/cc", "/usr/bin/ld", "/usr/bin/xcrun", "/usr/bin/codesign"];
+const EXTRA_EXECUTABLES: &[&str] = &[
+    "/usr/bin/clang",
+    "/usr/bin/cc",
+    "/usr/bin/ld",
+    "/usr/bin/xcrun",
+    "/usr/bin/codesign",
+];
 const GUI_SERVICES: &[&str] = &[
-    "com.apple.windowserver.active", "com.apple.windowserver", "com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent",
-    "com.apple.FontObjectsServer", "com.apple.fonts", "com.apple.coreservices.launchservicesd",
-    "com.apple.CARenderServer", "com.apple.windowmanager.server", "com.apple.tccd.system",
+    "com.apple.windowserver.active",
+    "com.apple.windowserver",
+    "com.apple.cfprefsd.daemon",
+    "com.apple.cfprefsd.agent",
+    "com.apple.FontObjectsServer",
+    "com.apple.fonts",
+    "com.apple.coreservices.launchservicesd",
+    "com.apple.CARenderServer",
+    "com.apple.windowmanager.server",
+    "com.apple.tccd.system",
 ];
 
 fn network_lines(lines: &mut Vec<String>, port: impl std::fmt::Display) {
     let endpoint = format!("localhost:{port}");
-    lines.push(format!("(allow network-inbound (local tcp {}))", quote(&endpoint)));
-    lines.push(format!("(allow network-outbound (remote tcp {}))", quote(&endpoint)));
+    lines.push(format!(
+        "(allow network-inbound (local tcp {}))",
+        quote(&endpoint)
+    ));
+    lines.push(format!(
+        "(allow network-outbound (remote tcp {}))",
+        quote(&endpoint)
+    ));
 }
 
 /// D10 (H1, stricter than Python): a program may not rename, replace or write `.earendel-tmp`
@@ -203,16 +244,23 @@ pub fn run_marker(private: &str) -> String {
 
 /// The marker rule of a profile for `private`.
 pub fn run_marker_line(private: &str) -> String {
-    format!("(allow mach-lookup (global-name {}))", quote(&run_marker(private)))
+    format!(
+        "(allow mach-lookup (global-name {}))",
+        quote(&run_marker(private))
+    )
 }
 
 /// The marker a policy text names, if any (the sweep's key; host-built policies always have one).
 pub fn policy_marker(policy: &str) -> Option<String> {
     policy.split('\n').find_map(|line| {
-        let rest = line.strip_prefix("(allow mach-lookup (global-name \"")?.strip_suffix("\"))")?;
+        let rest = line
+            .strip_prefix("(allow mach-lookup (global-name \"")?
+            .strip_suffix("\"))")?;
         (rest.starts_with(RUN_MARKER_PREFIX)
             && rest.len() == RUN_MARKER_PREFIX.len() + 32
-            && rest[RUN_MARKER_PREFIX.len()..].bytes().all(|b| b.is_ascii_hexdigit()))
+            && rest[RUN_MARKER_PREFIX.len()..]
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit()))
         .then(|| rest.to_owned())
     })
 }
@@ -225,12 +273,19 @@ pub fn d10_lines(root: &str, private: &str) -> Vec<String> {
 
 /// `Workspace._policy(private, loopback, gui, compiler, children, writes, screen_capture, test_ports)`.
 pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, WorkspaceError> {
-    if !options.test_ports.iter().all(|port| 0 < *port && *port < 65536) {
+    if !options
+        .test_ports
+        .iter()
+        .all(|port| 0 < *port && *port < 65536)
+    {
         return Err(WorkspaceError::InvalidTestPorts);
     }
     let root = PyPath::new(&host.root);
     let private = PyPath::new(private).as_string();
-    let python_home = PyPath::new(&host.tools.python).parent().parent().as_string();
+    let python_home = PyPath::new(&host.tools.python)
+        .parent()
+        .parent()
+        .as_string();
     let mut reads: Vec<String> = READS.iter().map(|path| (*path).to_owned()).collect();
     reads.push(root.as_string());
     reads.push(python_home.clone());
@@ -249,8 +304,20 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
         .filter_map(|(_, path)| path)
         .collect();
     executable.extend_from_slice(EXTRA_EXECUTABLES);
-    let literals = |paths: &[&str]| paths.iter().map(|path| format!("(literal {})", quote(path))).collect::<Vec<_>>().join(" ");
-    let subpaths = |paths: &[String]| paths.iter().map(|path| format!("(subpath {})", quote(path))).collect::<Vec<_>>().join(" ");
+    let literals = |paths: &[&str]| {
+        paths
+            .iter()
+            .map(|path| format!("(literal {})", quote(path)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let subpaths = |paths: &[String]| {
+        paths
+            .iter()
+            .map(|path| format!("(subpath {})", quote(path)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     let build = root.join("build").as_string();
     let mut lines: Vec<String> = vec![
         "(version 1)".into(),
@@ -307,11 +374,17 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
             // grant of the responsible host app. Network stays denied and writes are limited
             // to the run's private directory, so captured pixels can only reach the probe log.
             services.push("com.apple.replayd");
-            lines.push("(allow iokit-open (iokit-user-client-class \"IOSurfaceRootUserClient\"))".into());
+            lines.push(
+                "(allow iokit-open (iokit-user-client-class \"IOSurfaceRootUserClient\"))".into(),
+            );
         }
         lines.push(format!(
             "(allow mach-lookup {})",
-            services.iter().map(|s| format!("(global-name {})", quote(s))).collect::<Vec<_>>().join(" ")
+            services
+                .iter()
+                .map(|s| format!("(global-name {})", quote(s)))
+                .collect::<Vec<_>>()
+                .join(" ")
         ));
         // Own AX server registration lets the host inspect this app. Cross-process
         // AX lookups remain denied, even when host responsibility conveys TCC trust.
@@ -323,8 +396,18 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
 
 /// `Workspace._shell_policy(private, programs, test_ports)`: run_command's sandbox plus `/bin`
 /// reads and exec of the shell and exactly the PATH programs (their real paths).
-pub fn shell_policy<S: AsRef<str>>(host: &Host, private: &str, programs: &[S], test_ports: &[i64]) -> Result<String, WorkspaceError> {
-    let options = Options { children: true, writes: Writes::Build, test_ports: test_ports.to_vec(), ..Options::default() };
+pub fn shell_policy<S: AsRef<str>>(
+    host: &Host,
+    private: &str,
+    programs: &[S],
+    test_ports: &[i64],
+) -> Result<String, WorkspaceError> {
+    let options = Options {
+        children: true,
+        writes: Writes::Build,
+        test_ports: test_ports.to_vec(),
+        ..Options::default()
+    };
     let mut allowed: Vec<&str> = programs.iter().map(AsRef::as_ref).collect();
     allowed.push(SHELL_INTERPRETER);
     allowed.sort_unstable();
@@ -334,7 +417,11 @@ pub fn shell_policy<S: AsRef<str>>(host: &Host, private: &str, programs: &[S], t
         "(allow file-read* (subpath \"/bin\"))".to_owned(),
         format!(
             "(allow process-exec {})",
-            allowed.iter().map(|path| format!("(literal {})", quote(path))).collect::<Vec<_>>().join(" ")
+            allowed
+                .iter()
+                .map(|path| format!("(literal {})", quote(path)))
+                .collect::<Vec<_>>()
+                .join(" ")
         ),
     ]
     .join("\n"))
@@ -348,17 +435,27 @@ pub fn migration_policy(host: &Host, directory: &str, sql: &str) -> Result<Strin
     let directory = PyPath::new(directory).as_string();
     let sql = PyPath::new(sql).as_string();
     let base = policy(host, &directory, &Options::default())?;
-    let stage_denial = format!("(deny file-read* (subpath {}))", quote(&root.join(".earendel-tmp/data-stages").as_string()));
+    let stage_denial = format!(
+        "(deny file-read* (subpath {}))",
+        quote(&root.join(".earendel-tmp/data-stages").as_string())
+    );
     // D10 (H1): the migration writes inside its own stage, so the stage-write denial goes with
     // the stage-read denial; its writes stay limited to `directory` below.
     let stage_write_denial = stage_write_denial(&host.root);
     // `.splitlines()`: `quote` escapes every character Python splits lines on except "\n".
     let mut lines: Vec<String> = base
         .split('\n')
-        .filter(|line| !line.starts_with("(allow file-write*") && *line != stage_denial && *line != stage_write_denial)
+        .filter(|line| {
+            !line.starts_with("(allow file-write*")
+                && *line != stage_denial
+                && *line != stage_write_denial
+        })
         .map(str::to_owned)
         .collect();
-    lines.push(format!("(allow file-write* (subpath {}) (literal \"/dev/null\"))", quote(&directory)));
+    lines.push(format!(
+        "(allow file-write* (subpath {}) (literal \"/dev/null\"))",
+        quote(&directory)
+    ));
     lines.push(format!("(deny file-write* (literal {}))", quote(&sql)));
     lines.push(format!(
         "(deny file-read* (require-all (subpath {}) (require-not (subpath {}))))",
@@ -374,18 +471,28 @@ pub fn migration_policy(host: &Host, directory: &str, sql: &str) -> Result<Strin
 /// allows; the Rust runner is a binary beside the host, outside every allowed subpath.
 pub fn runner_lines(runner: &str) -> Vec<String> {
     let runner = quote(&PyPath::new(runner).as_string());
-    vec![format!("(allow process-exec (literal {runner}))"), format!("(allow file-read* (literal {runner}))")]
+    vec![
+        format!("(allow process-exec (literal {runner}))"),
+        format!("(allow file-read* (literal {runner}))"),
+    ]
 }
 
 /// [`migration_policy`] plus [`runner_lines`] for `runner`: an absolute path outside the
 /// workspace (inside it a program could replace the file the host then runs; it stays denied).
 /// `None`, a relative path or a path in the workspace gives exactly [`migration_policy`].
-pub fn migration_policy_with_runner(host: &Host, directory: &str, sql: &str, runner: Option<&str>) -> Result<String, WorkspaceError> {
+pub fn migration_policy_with_runner(
+    host: &Host,
+    directory: &str,
+    sql: &str,
+    runner: Option<&str>,
+) -> Result<String, WorkspaceError> {
     let mut text = migration_policy(host, directory, sql)?;
     let root = PyPath::new(&host.root).as_string();
     let outside = |path: &str| {
         let path = PyPath::new(path).as_string();
-        path.starts_with('/') && path != root && !path.starts_with(&format!("{}/", root.trim_end_matches('/')))
+        path.starts_with('/')
+            && path != root
+            && !path.starts_with(&format!("{}/", root.trim_end_matches('/')))
     };
     if let Some(runner) = runner.filter(|r| outside(r)) {
         for line in runner_lines(runner) {
@@ -403,7 +510,10 @@ mod tests {
     fn host() -> Host {
         Host {
             root: "/w/project".into(),
-            tools: Tools { python: "/py/bin/python3".into(), ..Tools::default() },
+            tools: Tools {
+                python: "/py/bin/python3".into(),
+                ..Tools::default()
+            },
             lease_ports: vec![],
         }
     }
@@ -412,8 +522,19 @@ mod tests {
     #[test]
     fn policy_names_only_the_exact_leased_ports() {
         let private = "/w/project/.earendel-tmp/policy";
-        let text = policy(&host(), private, &Options { test_ports: vec![40001, 40002], ..Options::default() }).unwrap();
-        let network: Vec<&str> = text.lines().filter(|line| line.contains("network")).collect();
+        let text = policy(
+            &host(),
+            private,
+            &Options {
+                test_ports: vec![40001, 40002],
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        let network: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("network"))
+            .collect();
         assert_eq!(
             network,
             [
@@ -423,10 +544,18 @@ mod tests {
                 "(allow network-outbound (remote tcp \"localhost:40002\"))",
             ]
         );
-        assert!(!policy(&host(), private, &Options::default()).unwrap().contains("network"));
+        assert!(!policy(&host(), private, &Options::default())
+            .unwrap()
+            .contains("network"));
         for invalid in [0, 70000, -1, 65536] {
-            let options = Options { test_ports: vec![invalid], ..Options::default() };
-            assert_eq!(policy(&host(), private, &options), Err(WorkspaceError::InvalidTestPorts));
+            let options = Options {
+                test_ports: vec![invalid],
+                ..Options::default()
+            };
+            assert_eq!(
+                policy(&host(), private, &options),
+                Err(WorkspaceError::InvalidTestPorts)
+            );
         }
     }
 
@@ -434,23 +563,53 @@ mod tests {
     #[test]
     fn gui_services_do_not_grant_cross_app_access_or_other_profiles() {
         let private = "/w/project/.earendel-tmp/test";
-        let gui = policy(&host(), private, &Options { gui: true, ..Options::default() }).unwrap();
+        let gui = policy(
+            &host(),
+            private,
+            &Options {
+                gui: true,
+                ..Options::default()
+            },
+        )
+        .unwrap();
         let plain = policy(&host(), private, &Options::default()).unwrap();
-        let compiler = policy(&host(), private, &Options { compiler: true, ..Options::default() }).unwrap();
-        for service in ["com.apple.coreservices.launchservicesd", "com.apple.CARenderServer", "com.apple.windowmanager.server", "com.apple.tccd.system"] {
+        let compiler = policy(
+            &host(),
+            private,
+            &Options {
+                compiler: true,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        for service in [
+            "com.apple.coreservices.launchservicesd",
+            "com.apple.CARenderServer",
+            "com.apple.windowmanager.server",
+            "com.apple.tccd.system",
+        ] {
             assert!(gui.contains(&format!("(global-name \"{service}\")")));
             assert!(!plain.contains(service) && !compiler.contains(service));
         }
         assert!(gui.contains("(allow mach-register (local-name \"com.apple.axserver\"))"));
         assert!(gui.contains("(deny appleevent-send)"));
-        for absent in ["(global-name \"com.apple.axserver\")", "com.apple.coreservices.appleevents", "com.apple.hiservices-xpcservice", "(allow process-info-setcontrol", "(allow process-fork)"] {
+        for absent in [
+            "(global-name \"com.apple.axserver\")",
+            "com.apple.coreservices.appleevents",
+            "com.apple.hiservices-xpcservice",
+            "(allow process-info-setcontrol",
+            "(allow process-fork)",
+        ] {
             assert!(!gui.contains(absent), "{absent}");
         }
     }
 
     #[test]
     fn quote_matches_json_ensure_ascii() {
-        assert_eq!(quote("a\"b\\c\n\u{1}\u{7f}\u{e8}\u{1F600}"), "\"a\\\"b\\\\c\\n\\u0001\\u007f\\u00e8\\ud83d\\ude00\"");
+        assert_eq!(
+            quote("a\"b\\c\n\u{1}\u{7f}\u{e8}\u{1F600}"),
+            "\"a\\\"b\\\\c\\n\\u0001\\u007f\\u00e8\\ud83d\\ude00\""
+        );
     }
 
     #[test]

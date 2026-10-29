@@ -14,7 +14,11 @@ struct Temp(PathBuf);
 impl Temp {
     fn new() -> Temp {
         let mut bytes = [0u8; 8];
-        std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom").unwrap(), &mut bytes).unwrap();
+        std::io::Read::read_exact(
+            &mut std::fs::File::open("/dev/urandom").unwrap(),
+            &mut bytes,
+        )
+        .unwrap();
         let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let path = std::env::temp_dir().join(format!("earendel-workspace-test-{name}"));
         std::fs::create_dir(&path).unwrap();
@@ -37,7 +41,10 @@ fn setup() -> (Temp, Root, PathBuf) {
 }
 
 fn entries(path: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(path).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(path)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
     names.sort();
     names
 }
@@ -48,15 +55,37 @@ fn paths_secrets_and_internal_names_fail_without_touching_outside() {
     let (_temp, root, outside) = setup();
     let absolute = outside.to_str().unwrap().to_owned();
     for path in [
-        "../outside", absolute.as_str(), "a/../../outside", "a\\b", "a//b", "./a", ".env", "folder/.env.local", "id_rsa",
-        "credentials", "credentials.json", "secrets.json", "cert.pem", "build/app", ".earendel/history/a", "node_modules/a",
-        "target/a", "a:b",
+        "../outside",
+        absolute.as_str(),
+        "a/../../outside",
+        "a\\b",
+        "a//b",
+        "./a",
+        ".env",
+        "folder/.env.local",
+        "id_rsa",
+        "credentials",
+        "credentials.json",
+        "secrets.json",
+        "cert.pem",
+        "build/app",
+        ".earendel/history/a",
+        "node_modules/a",
+        "target/a",
+        "a:b",
     ] {
         let result = root.atomic(path, b"bad", false, 0o600);
-        assert!(result == Err(UNSAFE) || result == Err(RESTRICTED), "{path}: {result:?}");
+        assert!(
+            result == Err(UNSAFE) || result == Err(RESTRICTED),
+            "{path}: {result:?}"
+        );
     }
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "unchanged");
-    assert!(entries(root.path()).is_empty(), "nothing created: {:?}", entries(root.path()));
+    assert!(
+        entries(root.path()).is_empty(),
+        "nothing created: {:?}",
+        entries(root.path())
+    );
 }
 
 /// tests/test_developer_workspace.py::FileSafety::test_symlink_directory_leaf_and_hardlink_are_rejected
@@ -70,7 +99,10 @@ fn symlink_directory_leaf_and_hardlink_are_rejected() {
     assert_eq!(root.atomic("link", b"bad", false, 0o600), Err(UNSAFE));
     std::fs::remove_file(root.path().join("link")).unwrap();
     std::os::unix::fs::symlink(&temp.0, root.path().join("folder")).unwrap();
-    assert_eq!(root.atomic("folder/outside", b"bad", false, 0o600), Err(UNSAFE));
+    assert_eq!(
+        root.atomic("folder/outside", b"bad", false, 0o600),
+        Err(UNSAFE)
+    );
     assert_eq!(root.read("folder/outside", false), Err(UNSAFE));
     std::fs::remove_file(root.path().join("folder")).unwrap();
     std::fs::hard_link(&outside, root.path().join("linked")).unwrap();
@@ -84,15 +116,24 @@ fn symlink_directory_leaf_and_hardlink_are_rejected() {
 #[test]
 fn symlink_at_each_level_is_refused() {
     let (temp, root, _outside) = setup();
-    root.atomic("a/b/c/file.txt", b"inside", false, 0o600).unwrap();
+    root.atomic("a/b/c/file.txt", b"inside", false, 0o600)
+        .unwrap();
     for (index, level) in ["a", "a/b", "a/b/c", "a/b/c/file.txt"].iter().enumerate() {
         let real = root.path().join(level);
         let saved = temp.0.join(format!("saved-{index}"));
         std::fs::rename(&real, &saved).unwrap();
         // The link points back at the genuine entry: even a link that stays inside is refused.
         std::os::unix::fs::symlink(&saved, &real).unwrap();
-        assert_eq!(root.read("a/b/c/file.txt", false), Err(UNSAFE), "link at {level}");
-        assert_eq!(root.atomic("a/b/c/file.txt", b"bad", false, 0o600), Err(UNSAFE), "link at {level}");
+        assert_eq!(
+            root.read("a/b/c/file.txt", false),
+            Err(UNSAFE),
+            "link at {level}"
+        );
+        assert_eq!(
+            root.atomic("a/b/c/file.txt", b"bad", false, 0o600),
+            Err(UNSAFE),
+            "link at {level}"
+        );
         std::fs::remove_file(&real).unwrap();
         std::fs::rename(&saved, &real).unwrap();
     }
@@ -105,16 +146,27 @@ fn symlink_at_each_level_is_refused() {
 fn fifo_and_directory_instead_of_file_are_refused() {
     let (_temp, root, _outside) = setup();
     let fifo = root.path().join("pipe");
-    let status = std::process::Command::new("/usr/bin/mkfifo").arg(&fifo).status().unwrap();
+    let status = std::process::Command::new("/usr/bin/mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
     assert!(status.success());
     assert_eq!(root.read("pipe", false), Err(UNSAFE));
     assert_eq!(root.atomic("pipe", b"bad", false, 0o600), Err(UNSAFE));
-    assert_eq!(root.read("pipe/x", false), Err(UNSAFE), "a FIFO is not a directory");
+    assert_eq!(
+        root.read("pipe/x", false),
+        Err(UNSAFE),
+        "a FIFO is not a directory"
+    );
     root.mkdir("folder").unwrap();
     assert_eq!(root.read("folder", false), Err(UNSAFE));
     assert_eq!(root.atomic("folder", b"bad", false, 0o600), Err(UNSAFE));
     root.atomic("file.txt", b"x", false, 0o600).unwrap();
-    assert_eq!(root.read("file.txt/x", false), Err(UNSAFE), "a file is not a directory");
+    assert_eq!(
+        root.read("file.txt/x", false),
+        Err(UNSAFE),
+        "a file is not a directory"
+    );
     assert_eq!(root.atomic("file.txt/x", b"x", false, 0o600), Err(UNSAFE));
 }
 
@@ -124,13 +176,24 @@ fn fifo_and_directory_instead_of_file_are_refused() {
 fn size_limits() {
     let (_temp, root, _outside) = setup();
     let exact = "\u{e9}".repeat(MAX_FILE_BYTES / 2);
-    root.atomic("utf8.txt", exact.as_bytes(), false, 0o600).unwrap();
+    root.atomic("utf8.txt", exact.as_bytes(), false, 0o600)
+        .unwrap();
     assert_eq!(root.read("utf8.txt", false).unwrap(), exact.as_bytes());
     let over = "\u{e9}".repeat(MAX_FILE_BYTES / 2 + 1);
-    root.atomic("utf8.txt", over.as_bytes(), false, 0o600).unwrap();
-    assert_eq!(root.read("utf8.txt", false), Err(FsError::Workspace(WorkspaceError::FileTooLarge)));
-    assert_eq!(root.bytes("utf8.txt", false, over.len()).unwrap().len(), over.len());
-    assert_eq!(root.bytes("utf8.txt", false, 0), Err(FsError::Workspace(WorkspaceError::FileTooLarge)));
+    root.atomic("utf8.txt", over.as_bytes(), false, 0o600)
+        .unwrap();
+    assert_eq!(
+        root.read("utf8.txt", false),
+        Err(FsError::Workspace(WorkspaceError::FileTooLarge))
+    );
+    assert_eq!(
+        root.bytes("utf8.txt", false, over.len()).unwrap().len(),
+        over.len()
+    );
+    assert_eq!(
+        root.bytes("utf8.txt", false, 0),
+        Err(FsError::Workspace(WorkspaceError::FileTooLarge))
+    );
     root.atomic("empty.txt", b"", false, 0o600).unwrap();
     assert_eq!(root.bytes("empty.txt", false, 0).unwrap(), b"");
 }
@@ -144,7 +207,10 @@ fn internal_receipt_links_are_refused() {
     let receipt = root.path().join(".earendel/app-seals.json");
     let outside = temp.0.join("receipt");
     std::fs::write(&outside, "{}").unwrap();
-    assert_eq!(root.read(".earendel/app-seals.json", true), Err(FsError::Workspace(WorkspaceError::FileNotFound)));
+    assert_eq!(
+        root.read(".earendel/app-seals.json", true),
+        Err(FsError::Workspace(WorkspaceError::FileNotFound))
+    );
     std::os::unix::fs::symlink(&outside, &receipt).unwrap();
     assert_eq!(root.read(".earendel/app-seals.json", true), Err(UNSAFE));
     std::fs::remove_file(&receipt).unwrap();
@@ -153,7 +219,11 @@ fn internal_receipt_links_are_refused() {
     std::fs::remove_file(&receipt).unwrap();
     std::fs::write(&receipt, "{}").unwrap();
     assert_eq!(root.read(".earendel/app-seals.json", true).unwrap(), b"{}");
-    assert_eq!(root.read(".earendel/app-seals.json", false), Err(RESTRICTED), "internal paths need internal=true");
+    assert_eq!(
+        root.read(".earendel/app-seals.json", false),
+        Err(RESTRICTED),
+        "internal paths need internal=true"
+    );
 }
 
 /// Missing leaf: file_not_found; missing directory or dangling link: unsafe_path (as in Python,
@@ -161,12 +231,18 @@ fn internal_receipt_links_are_refused() {
 #[test]
 fn missing_file_directory_and_dangling_link() {
     let (temp, root, _outside) = setup();
-    assert_eq!(root.read("missing.txt", false), Err(FsError::Workspace(WorkspaceError::FileNotFound)));
+    assert_eq!(
+        root.read("missing.txt", false),
+        Err(FsError::Workspace(WorkspaceError::FileNotFound))
+    );
     assert_eq!(root.read("missing/x.txt", false), Err(UNSAFE));
     std::os::unix::fs::symlink(temp.0.join("nowhere"), root.path().join("dangling")).unwrap();
     assert_eq!(root.read("dangling", false), Err(UNSAFE));
     assert_eq!(root.atomic("dangling", b"x", false, 0o600), Err(UNSAFE));
-    assert!(!temp.0.join("nowhere").exists(), "never created through the link");
+    assert!(
+        !temp.0.join("nowhere").exists(),
+        "never created through the link"
+    );
 }
 
 /// `_atomic`: creates missing directories 0700 and the file with the requested mode, replaces in
@@ -174,18 +250,30 @@ fn missing_file_directory_and_dangling_link() {
 #[test]
 fn atomic_creates_replaces_and_cleans_up() {
     let (_temp, root, _outside) = setup();
-    root.atomic("src/deep/main.rs", b"one", false, 0o600).unwrap();
-    root.atomic("src/deep/main.rs", b"two", false, 0o644).unwrap();
+    root.atomic("src/deep/main.rs", b"one", false, 0o600)
+        .unwrap();
+    root.atomic("src/deep/main.rs", b"two", false, 0o644)
+        .unwrap();
     let file = root.path().join("src/deep/main.rs");
     assert_eq!(std::fs::read(&file).unwrap(), b"two");
     let meta = std::fs::symlink_metadata(&file).unwrap();
     assert!(meta.file_type().is_file() && meta.nlink() == 1);
     for directory in ["src", "src/deep"] {
-        assert_eq!(std::fs::metadata(root.path().join(directory)).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            std::fs::metadata(root.path().join(directory))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
     }
     assert_eq!(entries(&root.path().join("src/deep")), ["main.rs"]);
     let missing_root = Root::from_resolved(root.path().join("absent"));
-    assert!(matches!(missing_root.read("a.txt", false), Err(FsError::Os(_))), "root open error is a raw OSError");
+    assert!(
+        matches!(missing_root.read("a.txt", false), Err(FsError::Os(_))),
+        "root open error is a raw OSError"
+    );
 }
 
 /// `Workspace.__init__`: a symlinked root is refused.
@@ -194,5 +282,8 @@ fn symlinked_root_is_refused() {
     let temp = Temp::new();
     std::fs::create_dir(temp.0.join("real")).unwrap();
     std::os::unix::fs::symlink(temp.0.join("real"), temp.0.join("alias")).unwrap();
-    assert_eq!(Root::create(&temp.0.join("alias")).unwrap_err(), FsError::UnsafeRoot);
+    assert_eq!(
+        Root::create(&temp.0.join("alias")).unwrap_err(),
+        FsError::UnsafeRoot
+    );
 }

@@ -5,8 +5,8 @@
 //! (`earendel_sandbox::exec`).
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::{Path, PathBuf};
 use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use earendel_sandbox::exec::{Request, Sandbox, Sweep};
@@ -38,7 +38,10 @@ fn spawn(command: &mut Command) -> std::process::Child {
 }
 
 fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap()
 }
 
 /// A program constant of tests/test_sandbox_test_ports.py, verbatim. They hold no backslash, so
@@ -50,7 +53,10 @@ fn python_constant(name: &str) -> String {
         if let Some(at) = source.find(&start) {
             let body = &source[at + start.len()..];
             let value = &body[..body.find(quote).unwrap()];
-            assert!(!value.contains('\\'), "{name} needs Python escape processing");
+            assert!(
+                !value.contains('\\'),
+                "{name} needs Python escape processing"
+            );
             return value.to_owned();
         }
     }
@@ -58,11 +64,21 @@ fn python_constant(name: &str) -> String {
 }
 
 fn which(name: &str) -> Option<String> {
-    let output = spawn(Command::new("/usr/bin/which").arg(name).env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin").stdout(Stdio::piped()))
-        .wait_with_output()
-        .ok()?;
+    let output = spawn(
+        Command::new("/usr/bin/which")
+            .arg(name)
+            .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+            .stdout(Stdio::piped()),
+    )
+    .wait_with_output()
+    .ok()?;
     let path = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-    (output.status.success() && !path.is_empty()).then(|| std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned())
+    (output.status.success() && !path.is_empty()).then(|| {
+        std::fs::canonicalize(path)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    })
 }
 
 struct Project {
@@ -75,7 +91,11 @@ struct Project {
 impl Project {
     fn new() -> Project {
         let mut bytes = [0u8; 8];
-        std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom").unwrap(), &mut bytes).unwrap();
+        std::io::Read::read_exact(
+            &mut std::fs::File::open("/dev/urandom").unwrap(),
+            &mut bytes,
+        )
+        .unwrap();
         let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let temp = std::env::temp_dir().join(format!("earendel-ports-test-{name}"));
         std::fs::create_dir(&temp).unwrap();
@@ -90,12 +110,23 @@ impl Project {
             sandbox_exec: Some(SANDBOX_EXEC.into()),
             ..Tools::default()
         };
-        let host = Host { root: root.path().to_string_lossy().into_owned(), tools, lease_ports: vec![] };
-        Project { _temp: temp, root, host, run: 0 }
+        let host = Host {
+            root: root.path().to_string_lossy().into_owned(),
+            tools,
+            lease_ports: vec![],
+        };
+        Project {
+            _temp: temp,
+            root,
+            host,
+            run: 0,
+        }
     }
 
     fn write(&self, relative: &str, text: &str) {
-        self.root.atomic(relative, text.as_bytes(), false, 0o600).unwrap();
+        self.root
+            .atomic(relative, text.as_bytes(), false, 0o600)
+            .unwrap();
     }
 
     /// `_execute` (the Rust port): the policy for this run's private directory, the ports handed
@@ -103,14 +134,28 @@ impl Project {
     fn execute(&mut self, argv: &[String], options: &Options, ports: &mut TestPorts) -> Output {
         self.run += 1;
         let private_relative = format!(".earendel-tmp/run-{}/step-0", self.run);
-        self.root.mkdir(&format!(".earendel-tmp/run-{}", self.run)).unwrap();
+        self.root
+            .mkdir(&format!(".earendel-tmp/run-{}", self.run))
+            .unwrap();
         self.root.mkdir(&private_relative).unwrap();
         let private = self.root.path().join(&private_relative);
-        let options = Options { test_ports: ports.ports.iter().map(|p| i64::from(*p)).collect(), ..options.clone() };
-        let sandbox = Sandbox { root: self.root.clone(), host: self.host.clone(), sdk: None, arm64: cfg!(target_arch = "aarch64") };
+        let options = Options {
+            test_ports: ports.ports.iter().map(|p| i64::from(*p)).collect(),
+            ..options.clone()
+        };
+        let sandbox = Sandbox {
+            root: self.root.clone(),
+            host: self.host.clone(),
+            sdk: None,
+            arm64: cfg!(target_arch = "aarch64"),
+        };
         let text = sandbox.policy(&private, &options).unwrap();
         let mut request = Request::new(argv.to_vec(), text, &private, 120.0);
-        request.sweep = if options.children { Sweep::Homes } else { Sweep::No };
+        request.sweep = if options.children {
+            Sweep::Homes
+        } else {
+            Sweep::No
+        };
         request.test_ports = Some(&mut *ports);
         let result = sandbox.execute(request).unwrap();
         ports.close();
@@ -118,7 +163,11 @@ impl Project {
         let code = result.exit_code.expect("exit code");
         // `ExitStatus` from the wait status the return code came from.
         let status = if code >= 0 { code << 8 } else { -code };
-        Output { status: std::process::ExitStatus::from_raw(status), stdout: result.stdout.into_bytes(), stderr: result.stderr.into_bytes() }
+        Output {
+            status: std::process::ExitStatus::from_raw(status),
+            stdout: result.stdout.into_bytes(),
+            stderr: result.stderr.into_bytes(),
+        }
     }
 
     /// The python_test profile's command (`_commands`): unittest discovery of `tests/`.
@@ -127,8 +176,20 @@ impl Project {
                     count=suite.countTestCases(); result=unittest.TextTestRunner(verbosity=2).run(suite); \
                     sys.exit(0 if count and result.wasSuccessful() else 1)";
         let root = self.root.path().to_string_lossy().into_owned();
-        let argv = [self.host.tools.python.clone(), "-I".into(), "-B".into(), "-c".into(), code.into(), root.clone(), format!("{root}/tests")];
-        let options = Options { loopback: true, children: true, ..Options::default() };
+        let argv = [
+            self.host.tools.python.clone(),
+            "-I".into(),
+            "-B".into(),
+            "-c".into(),
+            code.into(),
+            root.clone(),
+            format!("{root}/tests"),
+        ];
+        let options = Options {
+            loopback: true,
+            children: true,
+            ..Options::default()
+        };
         let mut ports = lease();
         let leased = ports.ports.clone();
         let output = self.execute(&argv, &options, &mut ports);
@@ -138,12 +199,28 @@ impl Project {
 
     fn node_test(&mut self, file: &str) -> Option<Output> {
         let node = self.host.tools.node.clone()?;
-        let help = spawn(Command::new(&node).arg("--help").stdout(Stdio::piped()).stderr(Stdio::null())).wait_with_output().ok()?;
+        let help = spawn(
+            Command::new(&node)
+                .arg("--help")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )
+        .wait_with_output()
+        .ok()?;
         if !String::from_utf8_lossy(&help.stdout).contains("--test-isolation") {
             return None;
         }
-        let argv = [node, "--test".into(), "--test-isolation=none".into(), self.root.path().join(file).to_string_lossy().into_owned()];
-        let options = Options { loopback: true, children: true, ..Options::default() };
+        let argv = [
+            node,
+            "--test".into(),
+            "--test-isolation=none".into(),
+            self.root.path().join(file).to_string_lossy().into_owned(),
+        ];
+        let options = Options {
+            loopback: true,
+            children: true,
+            ..Options::default()
+        };
         let mut ports = lease();
         let leased = ports.ports.clone();
         let output = self.execute(&argv, &options, &mut ports);
@@ -159,7 +236,10 @@ impl Drop for Project {
 }
 
 fn text(output: &Output) -> (String, String) {
-    (String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned())
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
 }
 
 fn tail(value: &str) -> &str {
@@ -174,10 +254,20 @@ fn assert_released(ports: &[u16]) {
 
 fn assert_released_locked(ports: &[u16]) {
     for port in ports {
-        for address in [IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)] {
-            let socket = Socket::new(Domain::for_address(SocketAddr::new(address, *port)), Type::STREAM, None).unwrap();
+        for address in [
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ] {
+            let socket = Socket::new(
+                Domain::for_address(SocketAddr::new(address, *port)),
+                Type::STREAM,
+                None,
+            )
+            .unwrap();
             socket.set_reuse_address(true).unwrap(); // closed connections may linger
-            socket.bind(&SocketAddr::new(address, *port).into()).unwrap_or_else(|e| panic!("{address}:{port} still held: {e}"));
+            socket
+                .bind(&SocketAddr::new(address, *port).into())
+                .unwrap_or_else(|e| panic!("{address}:{port} still held: {e}"));
         }
     }
 }
@@ -188,7 +278,10 @@ fn other_addresses() -> (Vec<LocalAddress>, String) {
     let others: Vec<LocalAddress> = local_addresses()
         .unwrap()
         .into_iter()
-        .filter(|a| *a != LocalAddress::V4(Ipv4Addr::LOCALHOST) && *a != LocalAddress::V6(Ipv6Addr::LOCALHOST, 0))
+        .filter(|a| {
+            *a != LocalAddress::V4(Ipv4Addr::LOCALHOST)
+                && *a != LocalAddress::V6(Ipv6Addr::LOCALHOST, 0)
+        })
         .collect();
     let repr: Vec<String> = others
         .iter()
@@ -223,20 +316,33 @@ fn std_listener_sets_reuseaddr_which_is_why_the_lease_uses_socket2() {
 fn wildcard_guards_have_reuseaddr_zero_and_specific_addresses_one() {
     let lease = lease();
     assert_eq!(lease.ports.len(), TEST_PORT_COUNT);
-    assert_eq!(lease.ports.iter().collect::<BTreeSet<_>>().len(), TEST_PORT_COUNT);
+    assert_eq!(
+        lease.ports.iter().collect::<BTreeSet<_>>().len(),
+        TEST_PORT_COUNT
+    );
     let states = lease.sockets().unwrap();
     let (others, _) = other_addresses();
     for port in &lease.ports {
         let on_port: Vec<_> = states.iter().filter(|s| s.local.port() == *port).collect();
-        let wildcards: Vec<_> = on_port.iter().filter(|s| s.local.ip().is_unspecified()).collect();
+        let wildcards: Vec<_> = on_port
+            .iter()
+            .filter(|s| s.local.ip().is_unspecified())
+            .collect();
         assert_eq!(wildcards.len(), 2, "0.0.0.0 and [::] on {port}");
         for state in &wildcards {
             assert_eq!(state.role, Role::Guard);
-            assert!(!state.reuse_address, "SO_REUSEADDR must be 0 on wildcard {}", state.local);
+            assert!(
+                !state.reuse_address,
+                "SO_REUSEADDR must be 0 on wildcard {}",
+                state.local
+            );
         }
         let holders: Vec<_> = on_port.iter().filter(|s| s.role == Role::Holder).collect();
         assert_eq!(holders.len(), 1);
-        assert_eq!(holders[0].local, SocketAddr::from((Ipv4Addr::LOCALHOST, *port)));
+        assert_eq!(
+            holders[0].local,
+            SocketAddr::from((Ipv4Addr::LOCALHOST, *port))
+        );
         for state in on_port.iter().filter(|s| !s.local.ip().is_unspecified()) {
             assert!(state.reuse_address, "{}", state.local);
         }
@@ -244,9 +350,15 @@ fn wildcard_guards_have_reuseaddr_zero_and_specific_addresses_one() {
             assert_eq!(state.only_v6, state.local.is_ipv6().then_some(true));
         }
         // ::1 and every LAN/link-local address are guarded on the port.
-        for address in others.iter().chain([LocalAddress::V6(Ipv6Addr::LOCALHOST, 0)].iter()) {
+        for address in others
+            .iter()
+            .chain([LocalAddress::V6(Ipv6Addr::LOCALHOST, 0)].iter())
+        {
             let wanted = address.with_port(*port);
-            assert!(on_port.iter().any(|s| s.local.ip() == wanted.ip()), "{wanted} not guarded");
+            assert!(
+                on_port.iter().any(|s| s.local.ip() == wanted.ip()),
+                "{wanted} not guarded"
+            );
         }
     }
 }
@@ -262,10 +374,17 @@ fn leased_port_cannot_be_bound_on_the_lan_address_or_any_wildcard() {
     let _exclusive = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
     let mut lease = TestPorts::lease().unwrap();
     let ports = lease.ports.clone();
-    let mut denied = vec![SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)), SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)), SocketAddr::from((Ipv6Addr::LOCALHOST, 0))];
+    let mut denied = vec![
+        SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
+        SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+    ];
     denied.extend(others.iter().map(|a| a.with_port(0)));
     for port in &ports {
-        for template in denied.iter().chain([SocketAddr::from((Ipv4Addr::LOCALHOST, 0))].iter()) {
+        for template in denied
+            .iter()
+            .chain([SocketAddr::from((Ipv4Addr::LOCALHOST, 0))].iter())
+        {
             let mut address = *template;
             address.set_port(*port);
             let error = strong_bind(address).expect_err(&format!("{address} was bindable"));
@@ -274,11 +393,17 @@ fn leased_port_cannot_be_bound_on_the_lan_address_or_any_wildcard() {
     }
     lease.hand_over();
     for port in &ports {
-        drop(strong_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, *port))).expect("127.0.0.1 handed over"));
+        drop(
+            strong_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, *port)))
+                .expect("127.0.0.1 handed over"),
+        );
         for template in &denied {
             let mut address = *template;
             address.set_port(*port);
-            assert!(strong_bind(address).is_err(), "{address} bindable after hand_over");
+            assert!(
+                strong_bind(address).is_err(),
+                "{address} bindable after hand_over"
+            );
         }
     }
     lease.close();
@@ -300,7 +425,13 @@ fn python_test_starts_a_real_server_on_a_leased_port() {
     let (others, repr) = other_addresses();
     assert!(!others.is_empty());
     let mut project = Project::new();
-    project.write("tests/test_server.py", &format!("OTHER_ADDRESSES = {repr}\n{}", python_constant("PYTHON_SERVER_TEST")));
+    project.write(
+        "tests/test_server.py",
+        &format!(
+            "OTHER_ADDRESSES = {repr}\n{}",
+            python_constant("PYTHON_SERVER_TEST")
+        ),
+    );
     let output = project.python_test();
     let (_, stderr) = text(&output);
     assert!(output.status.success(), "{}", tail(&stderr));
@@ -320,8 +451,17 @@ fn node_test_starts_a_real_server_on_a_leased_port() {
         return;
     };
     let (stdout, stderr) = text(&output);
-    assert!(output.status.success(), "{}{}", tail(&stdout), tail(&stderr));
-    assert!(stdout.contains("\u{2139} pass 2") || stdout.contains("# pass 2"), "{}", tail(&stdout));
+    assert!(
+        output.status.success(),
+        "{}{}",
+        tail(&stdout),
+        tail(&stderr)
+    );
+    assert!(
+        stdout.contains("\u{2139} pass 2") || stdout.contains("# pass 2"),
+        "{}",
+        tail(&stdout)
+    );
 }
 
 /// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_run_command_gets_leased_ports_too
@@ -333,8 +473,17 @@ fn run_command_gets_leased_ports_too() {
     let mut project = Project::new();
     project.write("serve.py", &python_constant("COMMAND_SERVER"));
     // command_argv(['python3', 'serve.py']) and run_command's policy (children, writes build).
-    let argv = [project.host.tools.python.clone(), "-I".into(), "-B".into(), "serve.py".into()];
-    let options = Options { children: true, writes: Writes::Build, ..Options::default() };
+    let argv = [
+        project.host.tools.python.clone(),
+        "-I".into(),
+        "-B".into(),
+        "serve.py".into(),
+    ];
+    let options = Options {
+        children: true,
+        writes: Writes::Build,
+        ..Options::default()
+    };
     let mut ports = lease();
     let leased = ports.ports.clone();
     let output = project.execute(&argv, &options, &mut ports);
@@ -352,7 +501,10 @@ fn a_test_stops_its_own_child_server_but_cannot_signal_other_processes() {
     }
     let mut other = spawn(Command::new("/bin/sleep").arg("60"));
     let mut project = Project::new();
-    project.write("tests/test_child.py", &python_constant("SIGNAL_TEST").replace("OTHER_PID", &other.id().to_string()));
+    project.write(
+        "tests/test_child.py",
+        &python_constant("SIGNAL_TEST").replace("OTHER_PID", &other.id().to_string()),
+    );
     let output = project.python_test();
     let still_running = other.try_wait().unwrap().is_none();
     let _ = other.kill();
@@ -371,7 +523,8 @@ fn verified_js_blocks(markdown: &str) -> Vec<(String, String)> {
         let line_end = rest.find('\n').unwrap_or(rest.len());
         let line = &rest[..line_end];
         let name: String = line.chars().take_while(|c| !c.is_whitespace()).collect();
-        if line[name.len()..].starts_with(" (verified") && rest[line_end..].starts_with("\n```js\n") {
+        if line[name.len()..].starts_with(" (verified") && rest[line_end..].starts_with("\n```js\n")
+        {
             let body = &rest[line_end + 7..];
             blocks.push((name, body[..body.find("```").unwrap()].to_owned()));
         }
@@ -385,10 +538,18 @@ fn the_node_skill_snippets_pass_in_the_sandbox() {
     if !require_sandbox() {
         return;
     }
-    let markdown = std::fs::read_to_string(repo().join("scripts/developer-skills/node-http-server.md")).unwrap();
+    let markdown =
+        std::fs::read_to_string(repo().join("scripts/developer-skills/node-http-server.md"))
+            .unwrap();
     let mut blocks = verified_js_blocks(&markdown);
     blocks.sort();
-    assert_eq!(blocks.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["server.js", "server.test.js"]);
+    assert_eq!(
+        blocks
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["server.js", "server.test.js"]
+    );
     let mut project = Project::new();
     for (name, code) in &blocks {
         project.write(name, code);
@@ -398,8 +559,17 @@ fn the_node_skill_snippets_pass_in_the_sandbox() {
         return;
     };
     let (stdout, stderr) = text(&output);
-    assert!(output.status.success(), "{}{}", tail(&stdout), tail(&stderr));
-    assert!(stdout.contains("\u{2139} pass 4") || stdout.contains("# pass 4"), "{}", tail(&stdout));
+    assert!(
+        output.status.success(),
+        "{}{}",
+        tail(&stdout),
+        tail(&stderr)
+    );
+    assert!(
+        stdout.contains("\u{2139} pass 4") || stdout.contains("# pass 4"),
+        "{}",
+        tail(&stdout)
+    );
 }
 
 /// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_the_sandbox_rules_python_snippet_passes
@@ -408,7 +578,8 @@ fn the_sandbox_rules_python_snippet_passes() {
     if !require_sandbox() {
         return;
     }
-    let markdown = std::fs::read_to_string(repo().join("scripts/developer-skills/sandbox-rules.md")).unwrap();
+    let markdown =
+        std::fs::read_to_string(repo().join("scripts/developer-skills/sandbox-rules.md")).unwrap();
     let start = markdown.find("```python\n").unwrap() + "```python\n".len();
     let code = &markdown[start..start + markdown[start..].find("```").unwrap()];
     let mut project = Project::new();

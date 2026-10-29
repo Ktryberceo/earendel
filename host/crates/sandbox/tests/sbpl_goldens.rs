@@ -38,12 +38,20 @@ fn host(entry: &Value, placeholder: &str) -> Host {
             ffmpeg: optional(&tools["ffmpeg"], placeholder),
             ffprobe: optional(&tools["ffprobe"], placeholder),
         },
-        lease_ports: entry["lease_ports"].as_array().unwrap().iter().map(|p| p.as_u64().unwrap() as u16).collect(),
+        lease_ports: entry["lease_ports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_u64().unwrap() as u16)
+            .collect(),
     }
 }
 
 fn ports(value: &Value) -> Vec<i64> {
-    value.as_array().map(|p| p.iter().map(|v| v.as_i64().unwrap()).collect()).unwrap_or_default()
+    value
+        .as_array()
+        .map(|p| p.iter().map(|v| v.as_i64().unwrap()).collect())
+        .unwrap_or_default()
 }
 
 fn options(value: &Value) -> Options {
@@ -85,7 +93,9 @@ fn without_d10(produced: &str, private: &str, migration: bool) -> Result<String,
 
 #[test]
 fn every_profile_matches_its_python_golden_byte_for_byte() {
-    let cases: Value = serde_json::from_str(&std::fs::read_to_string(goldens().join("cases.json")).unwrap()).unwrap();
+    let cases: Value =
+        serde_json::from_str(&std::fs::read_to_string(goldens().join("cases.json")).unwrap())
+            .unwrap();
     let placeholder = cases["placeholder"].as_str().unwrap();
     let mut compared = 0;
     let mut differences = Vec::new();
@@ -93,22 +103,50 @@ fn every_profile_matches_its_python_golden_byte_for_byte() {
         let host = host(entry, placeholder);
         for (profile, case) in entry["profiles"].as_object().unwrap() {
             let kind = case["kind"].as_str().unwrap();
-            let private = text(if kind == "migration_policy" { &case["directory"] } else { &case["private"] }, placeholder);
+            let private = text(
+                if kind == "migration_policy" {
+                    &case["directory"]
+                } else {
+                    &case["private"]
+                },
+                placeholder,
+            );
             let produced = match kind {
-                "policy" => policy::policy(&host, &text(&case["private"], placeholder), &options(&case["options"])),
+                "policy" => policy::policy(
+                    &host,
+                    &text(&case["private"], placeholder),
+                    &options(&case["options"]),
+                ),
                 "shell_policy" => {
-                    let programs: Vec<String> = case["programs"].as_array().unwrap().iter().map(|p| text(p, placeholder)).collect();
-                    policy::shell_policy(&host, &text(&case["private"], placeholder), &programs, &ports(&case["test_ports"]))
+                    let programs: Vec<String> = case["programs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|p| text(p, placeholder))
+                        .collect();
+                    policy::shell_policy(
+                        &host,
+                        &text(&case["private"], placeholder),
+                        &programs,
+                        &ports(&case["test_ports"]),
+                    )
                 }
-                "migration_policy" => {
-                    policy::migration_policy(&host, &text(&case["directory"], placeholder), &text(&case["sql"], placeholder))
-                }
+                "migration_policy" => policy::migration_policy(
+                    &host,
+                    &text(&case["directory"], placeholder),
+                    &text(&case["sql"], placeholder),
+                ),
                 other => panic!("kind {other}"),
             }
             .unwrap();
-            let golden = std::fs::read_to_string(goldens().join(case["file"].as_str().unwrap())).unwrap();
+            let golden =
+                std::fs::read_to_string(goldens().join(case["file"].as_str().unwrap())).unwrap();
             compared += 1;
-            match without_d10(&produced, &PyPath::new(&private).as_string(), kind == "migration_policy") {
+            match without_d10(
+                &produced,
+                &PyPath::new(&private).as_string(),
+                kind == "migration_policy",
+            ) {
                 Ok(python) if python.replace(ROOT, placeholder) == golden => {}
                 Ok(_) => differences.push(format!("{name}/{profile}")),
                 Err(missing) => differences.push(format!("{name}/{profile}: {missing}")),
@@ -126,12 +164,18 @@ fn every_profile_matches_its_python_golden_byte_for_byte() {
                     continue;
                 }
             };
-            let digest: String = Sha256::digest(python.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            let digest: String = Sha256::digest(python.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
             if digest != row["sha256"].as_str().unwrap() {
                 differences.push(format!("{name}/matrix {}", row["options"]));
             }
         }
     }
     assert!(compared >= 84 + 576, "compared {compared}");
-    assert!(differences.is_empty(), "SECURITY FINDING: SBPL differs from Python for {differences:#?}");
+    assert!(
+        differences.is_empty(),
+        "SECURITY FINDING: SBPL differs from Python for {differences:#?}"
+    );
 }

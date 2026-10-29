@@ -33,7 +33,9 @@ impl LocalAddress {
     pub fn with_port(&self, port: u16) -> SocketAddr {
         match self {
             LocalAddress::V4(address) => SocketAddr::V4(SocketAddrV4::new(*address, port)),
-            LocalAddress::V6(address, scope) => SocketAddr::V6(SocketAddrV6::new(*address, port, 0, *scope)),
+            LocalAddress::V6(address, scope) => {
+                SocketAddr::V6(SocketAddrV6::new(*address, port, 0, *scope))
+            }
         }
     }
 }
@@ -59,7 +61,9 @@ pub fn local_addresses() -> io::Result<BTreeSet<LocalAddress>> {
     for entry in ffi::getifaddrs()? {
         let raw = &entry.sockaddr;
         if i32::from(entry.family) == libc::AF_INET && raw.len() >= 8 {
-            found.insert(LocalAddress::V4(Ipv4Addr::new(raw[4], raw[5], raw[6], raw[7])));
+            found.insert(LocalAddress::V4(Ipv4Addr::new(
+                raw[4], raw[5], raw[6], raw[7],
+            )));
         } else if i32::from(entry.family) == libc::AF_INET6 && raw.len() >= 28 {
             let mut address: [u8; 16] = raw[8..24].try_into().expect("16 bytes");
             // `int.from_bytes(raw[24:28], sys.byteorder)`
@@ -131,10 +135,17 @@ impl TestPorts {
     }
 
     /// The constructor body with the address list given (sorted, without 127.0.0.1).
-    pub fn with_addresses(count: usize, addresses: &[LocalAddress]) -> Result<TestPorts, WorkspaceError> {
+    pub fn with_addresses(
+        count: usize,
+        addresses: &[LocalAddress],
+    ) -> Result<TestPorts, WorkspaceError> {
         let mut addresses = addresses.to_vec();
         addresses.sort();
-        let mut lease = TestPorts { ports: Vec::new(), holders: Vec::new(), guards: Vec::new() };
+        let mut lease = TestPorts {
+            ports: Vec::new(),
+            holders: Vec::new(),
+            guards: Vec::new(),
+        };
         for _ in 0..8 * count {
             if lease.ports.len() == count {
                 break;
@@ -155,7 +166,11 @@ impl TestPorts {
     /// `bound(family, address, reuse)`: a new TCP socket, IPv6-only for IPv6, `SO_REUSEADDR`
     /// exactly as asked (explicitly off for the wildcards), bound, not listening.
     fn bound(address: SocketAddr, reuse: bool) -> io::Result<Socket> {
-        let domain = if address.is_ipv6() { Domain::IPV6 } else { Domain::IPV4 };
+        let domain = if address.is_ipv6() {
+            Domain::IPV6
+        } else {
+            Domain::IPV4
+        };
         let socket = Socket::new(domain, Type::STREAM, None)?;
         if address.is_ipv6() {
             socket.set_only_v6(true)?;
@@ -170,9 +185,16 @@ impl TestPorts {
         let attempt = || -> io::Result<(u16, Socket, Vec<Socket>)> {
             let mut opened = Vec::new();
             let wildcard = Self::bound(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)), false)?;
-            let port = wildcard.local_addr()?.as_socket().map(|a| a.port()).ok_or(io::ErrorKind::InvalidData)?;
+            let port = wildcard
+                .local_addr()?
+                .as_socket()
+                .map(|a| a.port())
+                .ok_or(io::ErrorKind::InvalidData)?;
             opened.push(wildcard);
-            opened.push(Self::bound(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)), false)?);
+            opened.push(Self::bound(
+                SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+                false,
+            )?);
             for address in addresses {
                 match Self::bound(address.with_port(port), true) {
                     Ok(socket) => opened.push(socket),
@@ -200,11 +222,27 @@ impl TestPorts {
 
     /// The kernel's view of every socket still held (address, `SO_REUSEADDR`, `IPV6_V6ONLY`).
     pub fn sockets(&self) -> io::Result<Vec<SocketState>> {
-        let rows = self.holders.iter().map(|s| (Role::Holder, s)).chain(self.guards.iter().map(|s| (Role::Guard, s)));
+        let rows = self
+            .holders
+            .iter()
+            .map(|s| (Role::Holder, s))
+            .chain(self.guards.iter().map(|s| (Role::Guard, s)));
         rows.map(|(role, socket)| {
-            let local = socket.local_addr()?.as_socket().ok_or(io::ErrorKind::InvalidData)?;
-            let only_v6 = if local.is_ipv6() { Some(socket.only_v6()?) } else { None };
-            Ok(SocketState { role, local, reuse_address: socket.reuse_address()?, only_v6 })
+            let local = socket
+                .local_addr()?
+                .as_socket()
+                .ok_or(io::ErrorKind::InvalidData)?;
+            let only_v6 = if local.is_ipv6() {
+                Some(socket.only_v6()?)
+            } else {
+                None
+            };
+            Ok(SocketState {
+                role,
+                local,
+                reuse_address: socket.reuse_address()?,
+                only_v6,
+            })
         })
         .collect()
     }

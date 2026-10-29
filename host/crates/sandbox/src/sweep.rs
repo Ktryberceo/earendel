@@ -76,9 +76,15 @@ pub(crate) fn py_strip(text: &str) -> &str {
 /// its stdout, or None on a spawn error or timeout (the child is then killed and reaped).
 /// Spawned like every host child: no descriptor but 0, 1, 2 reaches it.
 pub fn capture(argv: &[&str], env: Option<&[(&str, &str)]>, timeout: Duration) -> Option<Vec<u8>> {
-    let args: Vec<CString> = argv.iter().map(|a| CString::new(*a).ok()).collect::<Option<_>>()?;
+    let args: Vec<CString> = argv
+        .iter()
+        .map(|a| CString::new(*a).ok())
+        .collect::<Option<_>>()?;
     let envp: Vec<CString> = match env {
-        Some(pairs) => pairs.iter().map(|(k, v)| CString::new(format!("{k}={v}")).ok()).collect::<Option<_>>()?,
+        Some(pairs) => pairs
+            .iter()
+            .map(|(k, v)| CString::new(format!("{k}={v}")).ok())
+            .collect::<Option<_>>()?,
         None => std::env::vars_os()
             .filter_map(|(k, v)| {
                 use std::os::unix::ffi::OsStrExt;
@@ -120,9 +126,14 @@ pub fn capture(argv: &[&str], env: Option<&[(&str, &str)]>, timeout: Duration) -
             break;
         }
         let open: Vec<usize> = (0..outputs.len()).filter(|i| !outputs[*i].2).collect();
-        let mut fds: Vec<rustix::event::PollFd<'_>> =
-            open.iter().map(|i| rustix::event::PollFd::new(&outputs[*i].0, rustix::event::PollFlags::IN)).collect();
-        let wait = rustix::event::Timespec { tv_sec: remaining.as_secs() as i64, tv_nsec: i64::from(remaining.subsec_nanos()) };
+        let mut fds: Vec<rustix::event::PollFd<'_>> = open
+            .iter()
+            .map(|i| rustix::event::PollFd::new(&outputs[*i].0, rustix::event::PollFlags::IN))
+            .collect();
+        let wait = rustix::event::Timespec {
+            tv_sec: remaining.as_secs() as i64,
+            tv_nsec: i64::from(remaining.subsec_nanos()),
+        };
         match rustix::event::poll(&mut fds, Some(&wait)) {
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
             Err(_) => break,
@@ -146,7 +157,9 @@ pub fn capture(argv: &[&str], env: Option<&[(&str, &str)]>, timeout: Duration) -
     if timed_out {
         let _ = rustix::process::kill_process(child, rustix::process::Signal::KILL);
     }
-    while let Err(rustix::io::Errno::INTR) = rustix::process::waitpid(Some(child), rustix::process::WaitOptions::empty()) {}
+    while let Err(rustix::io::Errno::INTR) =
+        rustix::process::waitpid(Some(child), rustix::process::WaitOptions::empty())
+    {}
     if timed_out {
         return None;
     }
@@ -157,14 +170,31 @@ pub fn capture(argv: &[&str], env: Option<&[(&str, &str)]>, timeout: Duration) -
 /// The lsof fallback of `_sweep` when libproc is unavailable; None when lsof cannot run.
 pub fn lsof_directories() -> Option<Directories> {
     let uid = rustix::process::getuid().as_raw().to_string();
-    let listing = capture(&["/usr/sbin/lsof", "-nP", "-a", "-d", "cwd", "-u", &uid, "-Fpn"], Some(&[("PATH", "/usr/bin:/bin")]), Duration::from_secs(10))?;
+    let listing = capture(
+        &[
+            "/usr/sbin/lsof",
+            "-nP",
+            "-a",
+            "-d",
+            "cwd",
+            "-u",
+            &uid,
+            "-Fpn",
+        ],
+        Some(&[("PATH", "/usr/bin:/bin")]),
+        Duration::from_secs(10),
+    )?;
     let listing = String::from_utf8_lossy(&listing);
     let mut directories = Directories::default();
     let mut pid: Option<i32> = None;
     for line in py_splitlines(&listing) {
         if let Some(rest) = line.strip_prefix('p') {
             // `int(line[1:]) if line[1:].isdigit() else None`; a pid of 0 is falsy below.
-            pid = if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) { rest.parse().ok() } else { None };
+            pid = if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                rest.parse().ok()
+            } else {
+                None
+            };
         } else if let Some(rest) = line.strip_prefix('n') {
             if let Some(found) = pid.filter(|p| *p != 0) {
                 directories.insert(found, rest.to_owned());
@@ -180,7 +210,18 @@ pub(crate) fn py_splitlines(text: &str) -> Vec<&str> {
     let mut start = 0;
     let mut chars = text.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
-        let boundary = matches!(c, '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+        let boundary = matches!(
+            c,
+            '\n' | '\r'
+                | '\u{0b}'
+                | '\u{0c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        );
         if boundary {
             lines.push(&text[start..at]);
             let mut end = at + c.len_utf8();
@@ -203,12 +244,22 @@ pub(crate) fn py_splitlines(text: &str) -> Vec<&str> {
 /// component, `..` applied to the resolved prefix, a component that cannot be queried kept as is.
 /// Symlink loops end after 40 links with the unresolved link kept (Python: on the revisit).
 pub fn py_realpath(path: &str) -> String {
-    let mut rest: Vec<String> = path.trim_end_matches('/').split('/').rev().map(str::to_owned).collect();
+    let mut rest: Vec<String> = path
+        .trim_end_matches('/')
+        .split('/')
+        .rev()
+        .map(str::to_owned)
+        .collect();
     let mut resolved: Vec<String> = if path.starts_with('/') {
         Vec::new()
     } else {
-        let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        cwd.split('/').filter(|p| !p.is_empty()).map(str::to_owned).collect()
+        let cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        cwd.split('/')
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .collect()
     };
     let mut links = 0;
     while let Some(name) = rest.pop() {
@@ -221,11 +272,15 @@ pub fn py_realpath(path: &str) -> String {
         }
         resolved.push(name);
         let candidate = format!("/{}", resolved.join("/"));
-        let Ok(meta) = std::fs::symlink_metadata(&candidate) else { continue };
+        let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
+            continue;
+        };
         if !meta.file_type().is_symlink() || links >= 40 {
             continue;
         }
-        let Ok(target) = std::fs::read_link(&candidate) else { continue };
+        let Ok(target) = std::fs::read_link(&candidate) else {
+            continue;
+        };
         links += 1;
         resolved.pop();
         let target = target.to_string_lossy().into_owned();
@@ -244,8 +299,16 @@ pub fn homes(root: &str, tools: &Tools) -> BTreeSet<String> {
     let mut homes: BTreeSet<String> = tools
         .items()
         .into_iter()
-        .filter(|(name, path)| path.is_some() && matches!(*name, "python" | "node" | "ffmpeg" | "ffprobe"))
-        .map(|(_, path)| PyPath::new(path.unwrap_or_default()).parent().parent().as_string() + "/")
+        .filter(|(name, path)| {
+            path.is_some() && matches!(*name, "python" | "node" | "ffmpeg" | "ffprobe")
+        })
+        .map(|(_, path)| {
+            PyPath::new(path.unwrap_or_default())
+                .parent()
+                .parent()
+                .as_string()
+                + "/"
+        })
         .collect();
     homes.insert(PyPath::new(root).join("build").as_string() + "/"); // the project's own programs (launch_cli)
     homes
@@ -270,7 +333,12 @@ pub fn sweep(root: &str, tools: &Tools, programs: &BTreeSet<String>) -> Vec<i32>
 }
 
 /// The sweep over a given directory table (libproc's or lsof's).
-pub fn sweep_directories(root: &str, tools: &Tools, programs: &BTreeSet<String>, directories: &Directories) -> Vec<i32> {
+pub fn sweep_directories(
+    root: &str,
+    tools: &Tools,
+    programs: &BTreeSet<String>,
+    directories: &Directories,
+) -> Vec<i32> {
     let homes = homes(root, tools);
     let own = std::process::id() as i32;
     let inside = format!("{root}/");
@@ -282,7 +350,11 @@ pub fn sweep_directories(root: &str, tools: &Tools, programs: &BTreeSet<String>,
         }
         let program = match ffi::program_path(pid) {
             Some(raw) => String::from_utf8_lossy(&raw).into_owned(),
-            None => match capture(&["/bin/ps", "-o", "comm=", "-p", &pid.to_string()], None, Duration::from_secs(5)) {
+            None => match capture(
+                &["/bin/ps", "-o", "comm=", "-p", &pid.to_string()],
+                None,
+                Duration::from_secs(5),
+            ) {
                 Some(out) => py_strip(&String::from_utf8_lossy(&out)).to_owned(),
                 None => continue,
             },
@@ -291,7 +363,9 @@ pub fn sweep_directories(root: &str, tools: &Tools, programs: &BTreeSet<String>,
             continue;
         }
         let real = py_realpath(&program);
-        if (homes.iter().any(|home| real.starts_with(home.as_str())) || programs.contains(&real)) && ffi::sandboxed(pid) {
+        if (homes.iter().any(|home| real.starts_with(home.as_str())) || programs.contains(&real))
+            && ffi::sandboxed(pid)
+        {
             if let Some(target) = rustix::process::Pid::from_raw(pid) {
                 // ProcessLookupError and PermissionError are ignored, like Python.
                 if rustix::process::kill_process(target, rustix::process::Signal::KILL).is_ok() {
@@ -318,20 +392,28 @@ pub fn sweep_directories(root: &str, tools: &Tools, programs: &BTreeSet<String>,
 pub fn sweep_marker(marker: &str) -> Vec<i32> {
     let uid = rustix::process::getuid().as_raw();
     let own = std::process::id() as i32;
-    let control = format!("{}control-{}", crate::policy::RUN_MARKER_PREFIX, crate::exec::uuid4_hex());
+    let control = format!(
+        "{}control-{}",
+        crate::policy::RUN_MARKER_PREFIX,
+        crate::exec::uuid4_hex()
+    );
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut killed: Vec<i32> = Vec::new();
     let mut quiet_rounds = 0;
     // A process may still fork while its SIGKILL is pending: two consecutive rounds without a
     // new match, a few milliseconds apart, end the sweep.
     while quiet_rounds < 2 && Instant::now() < deadline {
-        let Some(pids) = ffi::list_user_pids(uid) else { break };
+        let Some(pids) = ffi::list_user_pids(uid) else {
+            break;
+        };
         let mut found = false;
         for pid in pids {
             if pid <= 0 || pid == own || killed.contains(&pid) || !ffi::sandboxed(pid) {
                 continue;
             }
-            if ffi::sandbox_allows_lookup(pid, marker) != Some(true) || ffi::sandbox_allows_lookup(pid, &control) != Some(false) {
+            if ffi::sandbox_allows_lookup(pid, marker) != Some(true)
+                || ffi::sandbox_allows_lookup(pid, &control) != Some(false)
+            {
                 continue;
             }
             if let Some(target) = rustix::process::Pid::from_raw(pid) {
@@ -353,7 +435,10 @@ mod tests {
 
     #[test]
     fn splitlines_matches_python_boundaries() {
-        assert_eq!(py_splitlines("a\nb\r\nc\rd\u{85}e\u{2028}f\u{1c}g\n"), ["a", "b", "c", "d", "e", "f", "g"]);
+        assert_eq!(
+            py_splitlines("a\nb\r\nc\rd\u{85}e\u{2028}f\u{1c}g\n"),
+            ["a", "b", "c", "d", "e", "f", "g"]
+        );
         assert_eq!(py_splitlines(""), Vec::<&str>::new());
         assert_eq!(py_splitlines("\n\n"), ["", ""]);
         assert_eq!(py_splitlines("x"), ["x"]);
@@ -367,7 +452,10 @@ mod tests {
     #[test]
     fn realpath_resolves_links_and_keeps_missing_tails() {
         assert_eq!(py_realpath("/tmp"), "/private/tmp");
-        assert_eq!(py_realpath("/tmp/earendel-missing-x/../y"), "/private/tmp/y");
+        assert_eq!(
+            py_realpath("/tmp/earendel-missing-x/../y"),
+            "/private/tmp/y"
+        );
         assert_eq!(py_realpath("/"), "/");
         assert_eq!(py_realpath("/usr/bin/../bin/true"), "/usr/bin/true");
     }

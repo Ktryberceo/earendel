@@ -40,7 +40,10 @@ pub enum HostError {
 /// The environment a host child gets: exactly `env`, or the host's own when `None`.
 fn environment(env: Option<&[(&str, &str)]>) -> Result<Vec<CString>, HostError> {
     match env {
-        Some(pairs) => pairs.iter().map(|(k, v)| CString::new(format!("{k}={v}")).map_err(|_| HostError::Value)).collect(),
+        Some(pairs) => pairs
+            .iter()
+            .map(|(k, v)| CString::new(format!("{k}={v}")).map_err(|_| HostError::Value))
+            .collect(),
         None => Ok(std::env::vars_os()
             .filter_map(|(k, v)| {
                 let mut entry = k.as_bytes().to_vec();
@@ -55,7 +58,8 @@ fn environment(env: Option<&[(&str, &str)]>) -> Result<Vec<CString>, HostError> 
 fn cloexec_pipe() -> Result<(OwnedFd, OwnedFd), HostError> {
     let (reader, writer) = rustix::pipe::pipe().map_err(|e| HostError::Os(e.raw_os_error()))?;
     for fd in [&reader, &writer] {
-        rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC).map_err(|e| HostError::Os(e.raw_os_error()))?;
+        rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC)
+            .map_err(|e| HostError::Os(e.raw_os_error()))?;
     }
     Ok((reader, writer))
 }
@@ -67,21 +71,41 @@ fn executable(argv0: &str, env: Option<&[(&str, &str)]>) -> Option<String> {
         return Some(argv0.to_owned());
     }
     let path = match env {
-        Some(pairs) => pairs.iter().find(|(k, _)| *k == "PATH").map(|(_, v)| (*v).to_owned()),
+        Some(pairs) => pairs
+            .iter()
+            .find(|(k, _)| *k == "PATH")
+            .map(|(_, v)| (*v).to_owned()),
         None => std::env::var("PATH").ok(),
     }
     .unwrap_or_else(|| "/bin:/usr/bin".to_owned());
-    path.split(':').map(|dir| if dir.is_empty() { argv0.to_owned() } else { format!("{dir}/{argv0}") }).find(|candidate| {
-        rustix::fs::access(candidate.as_str(), rustix::fs::Access::EXEC_OK).is_ok() && !Path::new(candidate).is_dir()
-    })
+    path.split(':')
+        .map(|dir| {
+            if dir.is_empty() {
+                argv0.to_owned()
+            } else {
+                format!("{dir}/{argv0}")
+            }
+        })
+        .find(|candidate| {
+            rustix::fs::access(candidate.as_str(), rustix::fs::Access::EXEC_OK).is_ok()
+                && !Path::new(candidate).is_dir()
+        })
 }
 
 /// `subprocess.run(argv, capture_output=True, timeout=timeout, env=env)`: both outputs read to
 /// end of file; on timeout the child is killed, reaped and [`HostError::Timeout`] returned.
-pub fn run(argv: &[&str], env: Option<&[(&str, &str)]>, timeout: Duration) -> Result<HostOutput, HostError> {
-    let args: Vec<CString> = argv.iter().map(|a| CString::new(*a).map_err(|_| HostError::Value)).collect::<Result<_, _>>()?;
+pub fn run(
+    argv: &[&str],
+    env: Option<&[(&str, &str)]>,
+    timeout: Duration,
+) -> Result<HostOutput, HostError> {
+    let args: Vec<CString> = argv
+        .iter()
+        .map(|a| CString::new(*a).map_err(|_| HostError::Value))
+        .collect::<Result<_, _>>()?;
     let envp = environment(env)?;
-    let program = executable(argv.first().copied().unwrap_or(""), env).ok_or(HostError::Os(libc::ENOENT))?;
+    let program =
+        executable(argv.first().copied().unwrap_or(""), env).ok_or(HostError::Os(libc::ENOENT))?;
     let path = CString::new(program).map_err(|_| HostError::Value)?;
     let (out_r, out_w) = cloexec_pipe()?;
     let (err_r, err_w) = cloexec_pipe()?;
@@ -111,8 +135,14 @@ pub fn run(argv: &[&str], env: Option<&[(&str, &str)]>, timeout: Duration) -> Re
             break;
         }
         let open: Vec<usize> = (0..outputs.len()).filter(|i| !outputs[*i].2).collect();
-        let mut fds: Vec<PollFd<'_>> = open.iter().map(|i| PollFd::new(&outputs[*i].0, PollFlags::IN)).collect();
-        let wait = Timespec { tv_sec: remaining.as_secs() as i64, tv_nsec: i64::from(remaining.subsec_nanos()) };
+        let mut fds: Vec<PollFd<'_>> = open
+            .iter()
+            .map(|i| PollFd::new(&outputs[*i].0, PollFlags::IN))
+            .collect();
+        let wait = Timespec {
+            tv_sec: remaining.as_secs() as i64,
+            tv_nsec: i64::from(remaining.subsec_nanos()),
+        };
         match rustix::event::poll(&mut fds, Some(&wait)) {
             Ok(_) | Err(Errno::INTR) => {}
             Err(_) => break,
@@ -141,7 +171,11 @@ pub fn run(argv: &[&str], env: Option<&[(&str, &str)]>, timeout: Duration) -> Re
         return Err(HostError::Timeout);
     }
     let [(_, stdout, _), (_, stderr, _)] = outputs;
-    Ok(HostOutput { code, stdout, stderr })
+    Ok(HostOutput {
+        code,
+        stdout,
+        stderr,
+    })
 }
 
 /// Block until `pid` is reaped; `Popen.returncode` (the exit status, or minus the signal).
@@ -149,7 +183,10 @@ fn reap(pid: Pid) -> i32 {
     loop {
         match rustix::process::waitpid(Some(pid), WaitOptions::empty()) {
             Ok(Some((_, status))) => {
-                return status.exit_status().or_else(|| status.terminating_signal().map(|s| -s)).unwrap_or(-1)
+                return status
+                    .exit_status()
+                    .or_else(|| status.terminating_signal().map(|s| -s))
+                    .unwrap_or(-1)
             }
             Ok(None) | Err(Errno::INTR) => continue,
             Err(_) => return -libc::SIGKILL,
@@ -167,12 +204,20 @@ pub struct Detached {
 
 impl Detached {
     pub fn spawn(argv: &[&str]) -> Result<Detached, HostError> {
-        let args: Vec<CString> = argv.iter().map(|a| CString::new(*a).map_err(|_| HostError::Value)).collect::<Result<_, _>>()?;
+        let args: Vec<CString> = argv
+            .iter()
+            .map(|a| CString::new(*a).map_err(|_| HostError::Value))
+            .collect::<Result<_, _>>()?;
         let envp = environment(None)?;
-        let program = executable(argv.first().copied().unwrap_or(""), None).ok_or(HostError::Os(libc::ENOENT))?;
+        let program = executable(argv.first().copied().unwrap_or(""), None)
+            .ok_or(HostError::Os(libc::ENOENT))?;
         let path = CString::new(program).map_err(|_| HostError::Value)?;
-        let null = rustix::fs::open("/dev/null", rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::CLOEXEC, rustix::fs::Mode::empty())
-            .map_err(|e| HostError::Os(e.raw_os_error()))?;
+        let null = rustix::fs::open(
+            "/dev/null",
+            rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(|e| HostError::Os(e.raw_os_error()))?;
         let pid = ffi::spawn(&ffi::Spawn {
             path: &path,
             argv: &args,
@@ -186,7 +231,10 @@ impl Detached {
             limits: None,
         })
         .map_err(|e| HostError::Os(e.raw_os_error().unwrap_or(libc::EIO)))?;
-        Ok(Detached { pid: Pid::from_raw(pid).ok_or(HostError::Os(libc::ECHILD))?, reaped: false })
+        Ok(Detached {
+            pid: Pid::from_raw(pid).ok_or(HostError::Os(libc::ECHILD))?,
+            reaped: false,
+        })
     }
 
     /// `terminate()`, then `wait(timeout=5)`, then `kill()` when it did not end in time.
@@ -202,7 +250,9 @@ impl Detached {
                     self.reaped = true;
                     return;
                 }
-                Ok(None) | Err(Errno::INTR) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+                Ok(None) | Err(Errno::INTR) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
                 _ => break,
             }
         }
