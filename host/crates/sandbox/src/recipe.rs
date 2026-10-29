@@ -31,6 +31,11 @@ pub trait Project {
     fn program(&self, name: &str) -> Option<String>;
     /// Whether the Python the sandbox runs can import this module.
     fn python_module(&self, name: &str) -> bool;
+    /// Whether a declared dependency is available offline (local cache or installed), None when
+    /// the host cannot tell for this ecosystem.
+    fn package(&self, _ecosystem: &str, _name: &str) -> Option<bool> {
+        None
+    }
 }
 
 const CHECK_SCRIPTS: &[&str] = &["scripts/check.sh", "check.sh", "scripts/test.sh", "test.sh"];
@@ -410,7 +415,7 @@ pub fn detect(project: &dyn Project) -> Value {
         "ecosystems": ecosystems,
         "commands": Value::Object(commands),
         "missing": [],
-        "dependencies": dependencies,
+        "dependencies": dependencies.into_iter().map(|item| with_uncached(project, item)).collect::<Vec<_>>(),
         "documented": documented,
         "instructions": instructions_unique,
         "edited": false,
@@ -567,6 +572,19 @@ fn strings(value: &Value) -> Vec<String> {
 }
 
 /// The readable `RECIPE.md` (Italian: the person reads it).
+/// Adds `uncached`: the declared names the host knows are not available offline.
+fn with_uncached(project: &dyn Project, mut item: Value) -> Value {
+    let ecosystem = item["ecosystem"].as_str().unwrap_or("").to_string();
+    let uncached: Vec<String> = strings(&item["names"])
+        .into_iter()
+        .filter(|name| project.package(&ecosystem, name) == Some(false))
+        .collect();
+    if !uncached.is_empty() {
+        item["uncached"] = json!(uncached);
+    }
+    item
+}
+
 pub fn render(recipe: &Value) -> String {
     let mut out = String::from("# Ricetta del progetto\n\n");
     out.push_str(if recipe["edited"] == json!(true) {
@@ -622,6 +640,13 @@ pub fn render(recipe: &Value) -> String {
                 item["ecosystem"].as_str().unwrap_or("?"),
                 strings(&item["names"]).join(", ")
             ));
+            let uncached = strings(&item["uncached"]);
+            if !uncached.is_empty() {
+                out.push_str(&format!(
+                    "  Non sono nella cache locale, quindi build e test offline non possono riuscire: {}.\n",
+                    uncached.join(", ")
+                ));
+            }
         }
     }
     let instructions = strings(&recipe["instructions"]);
@@ -667,6 +692,16 @@ pub fn prompt_block(recipe: &Value) -> String {
         lines.push(format!(
             "not installed, cannot be installed offline: {}",
             missing.join(", ")
+        ));
+    }
+    let uncached: Vec<String> = recipe["dependencies"]
+        .as_array()
+        .map(|a| a.iter().flat_map(|d| strings(&d["uncached"])).collect())
+        .unwrap_or_default();
+    if !uncached.is_empty() {
+        lines.push(format!(
+            "dependencies not in the local cache, offline build and test cannot succeed: {}",
+            uncached.join(", ")
         ));
     }
     let instructions = strings(&recipe["instructions"]);
@@ -979,6 +1014,67 @@ impl Project for Sources<'_> {
         )
         .is_ok_and(|out| out.code == 0)
     }
+    fn package(&self, ecosystem: &str, name: &str) -> Option<bool> {
+        match ecosystem {
+            "rust" => {
+                // Path, git, renamed or workspace dependencies are not crates.io downloads: no claim.
+                let special = |line: &str| {
+                    ["path", "git", "package", "workspace"].iter().any(|k| {
+                        line.contains(&format!("{k} =")) || line.contains(&format!("{k}="))
+                    })
+                };
+                let manifests = self
+                    .paths()
+                    .into_iter()
+                    .filter(|p| p == "Cargo.toml" || p.ends_with("/Cargo.toml"));
+                for manifest in manifests {
+                    let text = self.read(&manifest).unwrap_or_default();
+                    if text.contains(&format!(".{name}]"))
+                        || text.lines().any(|l| {
+                            l.trim_start().starts_with(&format!("{name} ")) && special(l)
+                                || l.trim() == format!("name = \"{name}\"")
+                        })
+                    {
+                        return None;
+                    }
+                }
+                Some(cargo_cached(name))
+            }
+            "python" => {
+                let code = "import importlib.metadata as m,sys\ntry: m.distribution(sys.argv[1])\nexcept Exception: sys.exit(1)";
+                let out = crate::host::run(
+                    &[&self.0.tools.python, "-I", "-c", code, name],
+                    Some(&[("PATH", "/usr/bin:/bin")]),
+                    Duration::from_secs(10),
+                )
+                .ok()?;
+                Some(out.code == 0)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Whether cargo's local registry cache holds any version of this crate (`<name>-<version>.crate`).
+fn cargo_cached(name: &str) -> bool {
+    let cargo_home = std::env::var("CARGO_HOME")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| format!("{}/.cargo", home()));
+    let Ok(registries) = std::fs::read_dir(format!("{cargo_home}/registry/cache")) else {
+        return false;
+    };
+    let prefix = format!("{name}-");
+    registries.flatten().any(|registry| {
+        std::fs::read_dir(registry.path()).is_ok_and(|files| {
+            files.flatten().any(|f| {
+                let file = f.file_name().to_string_lossy().into_owned();
+                file.strip_prefix(&prefix).is_some_and(|rest| {
+                    rest.starts_with(|c: char| c.is_ascii_digit()) && rest.ends_with(".crate")
+                })
+            })
+        })
+    })
 }
 
 impl Workspace {

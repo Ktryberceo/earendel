@@ -67,6 +67,10 @@ impl Project for Fixture {
     fn python_module(&self, name: &str) -> bool {
         self.modules.contains(name)
     }
+    fn package(&self, ecosystem: &str, name: &str) -> Option<bool> {
+        // This "Mac" caches every rust and python package except those named `uncached-*` or libc.
+        (ecosystem != "node").then(|| !(name.starts_with("uncached-") || name == "libc"))
+    }
 }
 
 fn line(recipe: &Value, step: &str) -> Value {
@@ -360,4 +364,24 @@ fn stored_recipe_is_parsed_back_and_rejects_foreign_shapes() {
         recipe::parse(&json!({"format": 1, "commands": {"test": {"line": 5}}}).to_string())
             .is_err()
     );
+}
+
+#[test]
+fn dependencies_missing_from_the_local_cache_are_named_before_anything_runs() {
+    let r = recipe::detect(&fixture("check-script"));
+    assert_eq!(r["dependencies"][0]["uncached"], json!(["libc"]), "{r}");
+    let doc = recipe::render(&r);
+    assert!(
+        doc.contains("Non sono nella cache locale") && doc.contains("libc"),
+        "{doc}"
+    );
+    let block = recipe::prompt_block(&r);
+    assert!(
+        block.contains("not in the local cache") && block.contains("libc"),
+        "{block}"
+    );
+    // Where the host cannot tell (node here), nothing is claimed.
+    let node = recipe::detect(&fixture("node-scripts"));
+    assert!(node["dependencies"][0].get("uncached").is_none(), "{node}");
+    assert!(!recipe::prompt_block(&node).contains("local cache"));
 }
