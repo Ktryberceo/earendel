@@ -19,10 +19,8 @@ CHAT_NUM_CTX = 32768
 REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
 # Additional room for the model's chat template and provider-added metadata.
 PROMPT_BUDGET = CHAT_NUM_CTX - REPLY_RESERVE - 1024
-# Heavy chats at 131072 (rc1 trial 2026-10-29): at 262144 Heavy and Light, the router, did not fit together
-# in free memory and every message swapped them (25-62 s to the first word). Projects keep 262144
-# (developer_tools.MODEL_NUM_CTX). Light and Medium keep the profile; the 8192 profile keeps all at 8192.
-MODEL_NUM_CTX = {"qwen3.6:35b-coding": 131072} if CHAT_NUM_CTX == 32768 else {}
+# Heavy chats at 262144 with the standard profile (chat_context.MODEL_NUM_CTX, measured 2026-10-29).
+MODEL_NUM_CTX = {"qwen3.6:35b-coding": 262144} if CHAT_NUM_CTX == 32768 else {}
 
 
 def prompt_budget(model=None):

@@ -194,14 +194,22 @@ class FirstLaunchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             namespace['fit_messages']([{'role': 'user', 'content': 'x' * 6000}])
 
+    def test_no_configured_context_is_below_256k(self):
+        # Founder decision 2026-10-29: "256k è il minimo per ogni servizio" (chat and projects).
+        import chat_context, context_budget, developer_tools
+        for name, table in (('chat_context', chat_context.MODEL_NUM_CTX), ('context_budget', context_budget.MODEL_NUM_CTX),
+                            ('developer_tools', developer_tools.MODEL_NUM_CTX)):
+            self.assertTrue(table, name)
+            for model, n in table.items():
+                self.assertGreaterEqual(n, 262144, f'{name}: {model}')
+
     def test_heavy_chats_at_its_measured_context(self):
-        # 2026-10-29: Heavy chats at 131072 so Light (the router) stays loaded beside it (rc1 trial);
-        # Light and Medium keep the profile until measured.
-        self.assertEqual(pin.model_body('qwen3.6:35b-coding', True, False)['params']['num_ctx'], 131072)
+        # 2026-10-29: Heavy at 262144 verified on this Mac; Light and Medium keep the profile until measured.
+        self.assertEqual(pin.model_body('qwen3.6:35b-coding', True, False)['params']['num_ctx'], 262144)
         self.assertEqual(pin.model_body('qwen3.5:9b', True, False)['params']['num_ctx'], pin.CHAT_NUM_CTX)
         namespace = {}
         exec(compile(pin.budget_source(), 'bundle-filter', 'exec'), namespace)
-        long = [{'role': 'user', 'content': ' '.join(f'w{i}' for i in range(15000))}]
+        long = [{'role': 'user', 'content': ' '.join(f'w{i}' for i in range(30000))}]
         with self.assertRaises(ValueError):
             namespace['fit_messages'](long, 0, namespace['prompt_budget']('qwen3.5:9b'))
         self.assertEqual(namespace['fit_messages'](long, 0, namespace['prompt_budget']('qwen3.6:35b-coding'))[0], long)
