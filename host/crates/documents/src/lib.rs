@@ -10,7 +10,7 @@
 //! extraction, and the text one read returns ([`PAGE_CHARS`], [`READ_CHARS`]).
 
 use std::io::{Cursor, Read};
-use std::sync::mpsc;
+use std::sync::{mpsc, Condvar, Mutex};
 use std::time::Duration;
 
 /// A natural unit (a PDF page, a sheet, a slide, a cell) longer than this is split into several
@@ -32,6 +32,36 @@ pub struct Limits {
     pub max_pages: usize,
     pub page_chars: usize,
     pub seconds: u64,
+}
+
+/// Extractions running at once. A timed-out parser cannot be stopped, only abandoned on its
+/// thread; with every byte it may inflate bounded ([`Limits::max_unpacked`]) its work is finite,
+/// and this keeps abandoned ones from piling up. Memory is not capped by the OS (a process of
+/// its own with rlimits would be the next step).
+const MAX_RUNNING: usize = 2;
+static RUNNING: Mutex<usize> = Mutex::new(0);
+static FREED: Condvar = Condvar::new();
+
+/// A slot among [`MAX_RUNNING`], waited for at most `wait`; released when dropped.
+struct Running;
+
+impl Running {
+    fn take(wait: Duration) -> Option<Running> {
+        let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut running, _) = FREED.wait_timeout_while(running, wait, |n| *n >= MAX_RUNNING).unwrap_or_else(|e| e.into_inner());
+        if *running >= MAX_RUNNING {
+            return None;
+        }
+        *running += 1;
+        Some(Running)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        FREED.notify_one();
+    }
 }
 
 pub const LIMITS: Limits = Limits { max_unpacked: 64 * 1024 * 1024, max_entries: 10_000, max_pages: 2_000, page_chars: PAGE_CHARS, seconds: 30 };
@@ -130,11 +160,13 @@ pub fn extract_with(kind: Kind, bytes: &[u8], limits: &Limits) -> Result<Documen
     if bytes.len() > MAX_DOCUMENT_BYTES {
         return Err("too_large".into());
     }
+    let running = Running::take(Duration::from_secs(limits.seconds)).ok_or_else(|| "busy".to_string())?;
     let (owned, limits_copy) = (bytes.to_vec(), *limits);
     let (send, receive) = mpsc::channel();
     std::thread::Builder::new()
         .name("earendel-documents".into())
         .spawn(move || {
+            let _running = running;
             let units = std::panic::catch_unwind(|| units(kind, &owned, &limits_copy)).unwrap_or_else(|_| Err("unreadable".into()));
             let _ = send.send(units);
         })
@@ -227,7 +259,37 @@ fn split(text: &str, limit: usize) -> Vec<String> {
     pieces
 }
 
+/// Every Flate stream of the file inflated once with a cap, before the parser inflates them
+/// (object streams already while loading): a small PDF must not unpack to gigabytes.
+fn flate_within(bytes: &[u8], limits: &Limits) -> Result<(), String> {
+    let mut total = 0u64;
+    let mut at = 0;
+    while let Some(found) = find(bytes, b"stream", at) {
+        at = found + 6;
+        let start = match bytes.get(at..at + 2) {
+            Some([b'\r', b'\n']) => at + 2,
+            Some([b'\n', _]) | Some([b'\r', _]) => at + 1,
+            _ => continue,
+        };
+        let end = find(bytes, b"endstream", start).unwrap_or(bytes.len());
+        let budget = limits.max_unpacked - total;
+        let mut decoder = flate2::read::ZlibDecoder::new(&bytes[start..end]).take(budget + 1);
+        let inflated = std::io::copy(&mut decoder, &mut std::io::sink()).unwrap_or(0);
+        total += inflated;
+        if total > limits.max_unpacked {
+            return Err("too_large".into());
+        }
+        at = end;
+    }
+    Ok(())
+}
+
+fn find(data: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    data.get(from..)?.windows(needle.len()).position(|w| w == needle).map(|p| p + from)
+}
+
 fn pdf(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
+    flate_within(bytes, limits)?;
     let mut doc = pdf_extract::Document::load_mem(bytes).map_err(|_| "unreadable".to_string())?;
     if doc.is_encrypted() && doc.decrypt("").is_err() {
         return Err("encrypted".into());
@@ -268,14 +330,16 @@ fn archive<'a>(bytes: &'a [u8], limits: &Limits) -> Result<zip::ZipArchive<Curso
     Ok(zip)
 }
 
-/// One entry's bytes, never more than the declared total allows.
-fn entry(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str, limits: &Limits) -> Result<Vec<u8>, String> {
+/// One entry's bytes, counted against `left`: what the archive may still inflate (declared sizes
+/// can lie, inflated bytes cannot).
+fn entry(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str, left: &mut u64) -> Result<Vec<u8>, String> {
     let file = zip.by_name(name).map_err(|_| "unreadable".to_string())?;
     let mut data = Vec::new();
-    file.take(limits.max_unpacked + 1).read_to_end(&mut data).map_err(|_| "unreadable".to_string())?;
-    if data.len() as u64 > limits.max_unpacked {
+    file.take(*left + 1).read_to_end(&mut data).map_err(|_| "unreadable".to_string())?;
+    if data.len() as u64 > *left {
         return Err("too_large".into());
     }
+    *left -= data.len() as u64;
     Ok(data)
 }
 
@@ -341,7 +405,7 @@ fn office_text(xml: &[u8], text: &[u8], paragraph: &[u8], cell: Option<&[u8]>, r
 
 fn word(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
     let mut zip = archive(bytes, limits)?;
-    let xml = entry(&mut zip, "word/document.xml", limits)?;
+    let xml = entry(&mut zip, "word/document.xml", &mut limits.max_unpacked.clone())?;
     let text = office_text(&xml, b"t", b"p", Some(b"tc"), Some(b"tr"))?;
     Ok(vec![(None, tidy(&text))])
 }
@@ -359,9 +423,9 @@ fn slides(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
     if numbered.is_empty() {
         return Err("unreadable".into());
     }
-    let mut units = Vec::new();
+    let (mut units, mut left) = (Vec::new(), limits.max_unpacked);
     for (number, name) in numbered {
-        let xml = entry(&mut zip, &name, limits)?;
+        let xml = entry(&mut zip, &name, &mut left)?;
         let text = office_text(&xml, b"t", b"p", None, None)?;
         units.push((Some(format!("slide {number}")), tidy(&text)));
     }
@@ -389,8 +453,20 @@ fn cell_text(cell: &calamine::Data) -> String {
 
 fn excel(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
     use calamine::Reader;
-    archive(bytes, limits)?;
-    let mut book = calamine::Xlsx::new(Cursor::new(bytes)).map_err(|_| "unreadable".to_string())?;
+    // calamine inflates the sheets itself, without a cap: it gets a copy of the archive whose
+    // entries were inflated here under the budget and stored uncompressed.
+    let mut zip = archive(bytes, limits)?;
+    let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+    let mut left = limits.max_unpacked;
+    let mut stored = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+    for name in names {
+        let data = entry(&mut zip, &name, &mut left)?;
+        stored.start_file(name.as_str(), options).map_err(|_| "unreadable".to_string())?;
+        std::io::Write::write_all(&mut stored, &data).map_err(|_| "unreadable".to_string())?;
+    }
+    let stored = stored.finish().map_err(|_| "unreadable".to_string())?.into_inner();
+    let mut book = calamine::Xlsx::new(Cursor::new(stored)).map_err(|_| "unreadable".to_string())?;
     let mut units = Vec::new();
     for name in book.sheet_names() {
         let range = book.worksheet_range(&name).map_err(|_| "unreadable".to_string())?;

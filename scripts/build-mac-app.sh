@@ -188,6 +188,7 @@ required=(
   licenses/calamine-MIT.txt
   licenses/zip-MIT.txt
   licenses/quick-xml-MIT.txt
+  licenses/flate2-MIT.txt
   bench_shingles.json
   developer-support/earendel_macos.rs
   developer-support/screen_pattern.swift

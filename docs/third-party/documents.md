@@ -30,7 +30,7 @@ and `r-efi` are in the lock file for other targets and are not built on macOS.
 | encoding_rs | 0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause | `8e985e0451871ad22fb8d2b6b076e2028a502a0d3950998c2c5c0a4f9b5d9679` |
 | euclid | 0.20.14 | MIT / Apache-2.0 | `2bb7ef65b3777a325d1eeefefab5b6d4959da54747e33bd6258e789640f307ad` |
 | fast-float2 | 0.2.4 | MIT OR Apache-2.0 | `c6e8948ce679d00a02a94739ea185595dca7118ed04feb991127e443bd3d761f` |
-| flate2 | 1.1.10 | MIT OR Apache-2.0 | `6e634e2e0ebac1ee034020da1ca582e17ffe4e0f5e985823721e168928136dcb` |
+| **flate2** | 1.1.10 | MIT OR Apache-2.0 | `6e634e2e0ebac1ee034020da1ca582e17ffe4e0f5e985823721e168928136dcb` |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 | `300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099` |
 | inout | 0.1.4 | MIT OR Apache-2.0 | `879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01` |
 | js-sys | 0.3.106 | MIT OR Apache-2.0 | `7883d941dae510fb2d978fc3fe018c71c9e2892fd38854de3e8b92c2e5ad9cc5` |

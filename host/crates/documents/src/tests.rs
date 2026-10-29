@@ -144,3 +144,19 @@ fn broken_or_oversized_documents_fail_with_a_reason() {
     let doc = extract_with(Kind::Pdf, &fixture("datasheet.pdf"), &few).unwrap();
     assert_eq!(doc.pages.len(), 2, "pages past the limit are left out");
 }
+
+#[test]
+fn a_pdf_whose_streams_inflate_past_the_limit_is_refused_before_parsing() {
+    use std::io::Write;
+    let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    packed.write_all(&vec![0u8; 2 * 1024 * 1024]).unwrap();
+    let packed = packed.finish().unwrap();
+    let mut pdf = format!("%PDF-1.4\n1 0 obj\n<< /Length {} /Filter /FlateDecode >>\nstream\n", packed.len()).into_bytes();
+    pdf.extend_from_slice(&packed);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    let small = Limits { max_unpacked: 1024 * 1024, ..LIMITS };
+    assert!(pdf.len() < 16 * 1024, "the bomb itself is small");
+    assert_eq!(extract_with(Kind::Pdf, &pdf, &small).unwrap_err(), "too_large");
+    // The real fixture inflates far less than the default budget.
+    assert!(extract_with(Kind::Pdf, &fixture("datasheet.pdf"), &LIMITS).is_ok());
+}
