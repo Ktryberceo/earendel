@@ -17,6 +17,7 @@ pub mod jobs_bridge;
 pub mod jobs_host;
 pub mod jobs_py;
 pub mod job_runner;
+pub mod journal;
 pub mod ollama;
 pub mod plan_context;
 pub mod plan_engine;
@@ -25,3 +26,5 @@ pub mod review_v2_job;
 pub mod tool_loop;
 #[cfg(test)]
 mod job_tests;
+#[cfg(test)]
+mod journal_tests;

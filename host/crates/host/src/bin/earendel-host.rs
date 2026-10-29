@@ -1,6 +1,7 @@
 //! `earendel-host`: the task module on 127.0.0.1:47321, a drop-in for `python3 task_loop.py`
 //! (`earendel-host check` for `python3 task_loop.py check`). See `earendel_host::task_loop::app`.
 //! `earendel-host mcp` is the MCP stdio server (`python3 earendel_mcp.py`, see `earendel_host::mcp`).
+//! `earendel-host journal inspect <file>` prints what a job journal says (`earendel_job::journal`).
 //!
 //! Built as a binary of `earendel-verify` (see host/Cargo.toml): the verification runner on the
 //! native loop (`earendel_verify::native`) replaces the host's idle one.
@@ -9,6 +10,20 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("mcp") {
         std::process::exit(earendel_host::mcp::main_with(&args[2..]));
+    }
+    if args.get(1).map(String::as_str) == Some("journal") {
+        let (Some("inspect"), Some(file)) = (args.get(2).map(String::as_str), args.get(3)) else {
+            eprintln!("usage: earendel-host journal inspect <file>");
+            std::process::exit(2);
+        };
+        match earendel_job::journal::inspect(std::path::Path::new(file)) {
+            Ok(report) => println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default()),
+            Err(error) => {
+                eprintln!("{file}: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
     }
     let scripts = earendel_host::task_loop::app::scripts_dir();
     let mut extras = earendel_host::task_loop::app::Extras::native(&scripts);

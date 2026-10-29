@@ -1,0 +1,984 @@
+//! The per-job action journal (milestone J1 of docs/design/journal-and-workspace-ui.md §2) and
+//! "review and undo the last job" built on it.
+//!
+//! One append-only JSONL file per job, `<project>/.earendel/journal/<job_id>.jsonl`, in the
+//! host-owned folder the sandbox cannot write. Each line is
+//! `{"v":1,"seq":n,"t":"…","kind":"…",…,"crc":"…"}`: `seq` is gap-free and `crc` is the first 16
+//! hex digits of the SHA-256 of the line without its `crc`. A torn last line (a crash mid-write)
+//! is ignored by the reader, never repaired in place.
+//!
+//! The intent of every side-effecting tool is written and fsynced before the tool runs, its result
+//! right after; reads (`effect: none`) are appended without fsync. The tool loop's tool names,
+//! schemas, result dicts and Ollama bodies are unchanged: the journal only watches them.
+//!
+//! At job start every source file is copied once into a content-addressed store
+//! (`.earendel/journal/blobs/<sha256>`, shared by all jobs of the project), so the project as it
+//! was before any job can be shown and restored. Journal failures never fail the job: the first
+//! one is reported on stderr and the journal stops writing.
+
+use crate::developer_review_v2::Fut;
+use crate::jobs_host::{JobError, Workspace, JR};
+use crate::jobs_py as py;
+use earendel_sandbox::fsops::{FsError, Root};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read as _, Write as _};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// The journal folder, relative to the project root.
+pub const DIR: &str = ".earendel/journal";
+const BLOBS: &str = ".earendel/journal/blobs";
+const VERSION: i64 = 1;
+/// A stream keeps its first 64 KB and its last 192 KB (design §2.6).
+const STREAM_HEAD: usize = 64 * 1024;
+const STREAM_TAIL: usize = 192 * 1024;
+/// A `check` record's evidence and a review diff are bounded.
+const EVIDENCE_LIMIT: usize = 4096;
+const DIFF_LIMIT: usize = 64 * 1024;
+/// Source files are at most 128 KB (`MAX_FILE_BYTES`); read a little more to notice a larger one.
+const READ_LIMIT: usize = 1024 * 1024;
+/// History rows of the job that are checks with evidence (`check` records).
+const CHECK_PHASES: [&str; 10] = [
+    "check", "real_input", "acceptance", "acceptance_overridden", "checker", "observe", "input_variants", "review_unavailable",
+    "review_overridden", "working_directory",
+];
+
+/// path → sha256 of a project's source files.
+pub type Manifest = BTreeMap<String, String>;
+
+/// Effect class of a tool: `none` (read-only), `files`, `process` or `publish`.
+pub fn effect(tool: &str) -> &'static str {
+    match tool {
+        "list_files" | "read_file" | "update_plan" | "read_skill" => "none",
+        "write_file" | "apply_edit" | "delete_file" => "files",
+        "finish" => "publish",
+        _ => "process",
+    }
+}
+
+// -- time and ids ----------------------------------------------------------------------------
+
+fn now_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+/// (year, month, day) of a day count since 1970-01-01 (H. Hinnant's civil_from_days).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn parts_of(ms: u128) -> (i64, i64, i64, i64, i64, i64, i64) {
+    let secs = (ms / 1000) as i64;
+    let (y, mo, d) = civil(secs.div_euclid(86_400));
+    let rem = secs.rem_euclid(86_400);
+    (y, mo, d, rem / 3600, rem % 3600 / 60, rem % 60, (ms % 1000) as i64)
+}
+
+/// `2026-10-29T10:15:00.123Z`
+fn timestamp(ms: u128) -> String {
+    let (y, mo, d, h, mi, s, f) = parts_of(ms);
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{f:03}Z")
+}
+
+fn now() -> String {
+    timestamp(now_ms())
+}
+
+fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    if File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).is_err() {
+        buf.iter_mut().enumerate().for_each(|(i, b)| *b = (now_ms() >> (i * 8)) as u8);
+    }
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A new job id, `20261029T101500123Z-1a2b3c4d`: ids sort by start time, also within one
+/// millisecond of this process.
+pub fn new_job_id() -> String {
+    static LAST: Mutex<u128> = Mutex::new(0);
+    let ms = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        *last = now_ms().max(*last + 1);
+        *last
+    };
+    let (y, mo, d, h, mi, s, f) = parts_of(ms);
+    format!("{y:04}{mo:02}{d:02}T{h:02}{mi:02}{s:02}{f:03}Z-{}", random_hex(4))
+}
+
+fn valid_job_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn fs_error(e: FsError) -> io::Error {
+    match e {
+        FsError::Os(errno) => io::Error::from_raw_os_error(errno.raw_os_error()),
+        FsError::Workspace(error) => io::Error::other(error.code()),
+        FsError::UnsafeRoot => io::Error::other("unsafe_root"),
+    }
+}
+
+fn sha(bytes: &[u8]) -> String {
+    py::sha256_hex(bytes)
+}
+
+// -- the writer ------------------------------------------------------------------------------
+
+struct Writer {
+    file: File,
+    seq: u64,
+    /// The first write error; once set, nothing more is written.
+    broken: bool,
+    /// (turn, calls in that turn), for call ids `turn.n`.
+    calls: (i64, u64),
+    /// The tool call running now, for the commands it starts.
+    current: Option<String>,
+    streams: u64,
+}
+
+/// One open job journal.
+pub struct Journal {
+    fs: Root,
+    job_id: String,
+    path: PathBuf,
+    w: Mutex<Writer>,
+}
+
+impl std::fmt::Debug for Journal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Journal").field("path", &self.path).finish()
+    }
+}
+
+/// A tool call as its intent named it.
+#[derive(Debug, Clone)]
+pub struct Call {
+    pub call_id: String,
+    pub tool: String,
+    pub effect: &'static str,
+}
+
+/// The line for `fields`: everything but the checksum, then the checksum.
+fn line_of(fields: Map<String, Value>) -> String {
+    let body = Value::Object(fields).to_string();
+    let crc = &sha(body.as_bytes())[..16];
+    format!("{},\"crc\":\"{crc}\"}}\n", &body[..body.len() - 1])
+}
+
+impl Journal {
+    /// Open a new journal for `job_id` under `root` and write `job_start`, `request` and the
+    /// `baseline` (every source file's hash, each file copied to the blob store), fsynced.
+    /// `fields` may hold `request` (its text), `model`, `route` and anything else for `job_start`.
+    pub fn start(root: &Path, job_id: &str, fields: Value, baseline: &Manifest) -> io::Result<Journal> {
+        if !valid_job_id(job_id) {
+            return Err(io::Error::other("invalid_job_id"));
+        }
+        let fs = Root::create(root).map_err(fs_error)?;
+        fs.mkdir(BLOBS).map_err(fs_error)?;
+        let path = fs.path().join(DIR).join(format!("{job_id}.jsonl"));
+        let file = OpenOptions::new().append(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&path)?;
+        let journal = Journal {
+            fs,
+            job_id: job_id.to_string(),
+            path,
+            w: Mutex::new(Writer { file, seq: 0, broken: false, calls: (0, 0), current: None, streams: 0 }),
+        };
+        let mut start = Map::new();
+        start.insert("job_id".into(), json!(job_id));
+        let request = fields.get("request").and_then(Value::as_str).map(str::to_string);
+        if let Some(text) = &request {
+            start.insert("request_sha256".into(), json!(sha(text.as_bytes())));
+        }
+        if let Some(map) = fields.as_object() {
+            for (k, v) in map.iter().filter(|(k, _)| k.as_str() != "request") {
+                start.insert(k.clone(), v.clone());
+            }
+        }
+        start.insert("host_version".into(), json!(env!("CARGO_PKG_VERSION")));
+        journal.append("job_start", start, false);
+        if let Some(text) = request {
+            journal.append("request", obj(vec![("text", json!(text))]), false);
+        }
+        let mut missing = Vec::new();
+        for (path, digest) in baseline {
+            if journal.store_blob(path, digest).is_err() {
+                missing.push(json!(path));
+            }
+        }
+        let mut row = obj(vec![("files", json!(baseline))]);
+        if !missing.is_empty() {
+            row.insert("unsaved".into(), Value::Array(missing));
+        }
+        journal.append("baseline", row, true);
+        Ok(journal)
+    }
+
+    pub fn job_id(&self) -> &str {
+        &self.job_id
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The last sequence number written.
+    pub fn last_seq(&self) -> u64 {
+        self.lock().seq
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Writer> {
+        self.w.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Copy the project file `path` into the blob store under its hash, once.
+    fn store_blob(&self, path: &str, digest: &str) -> io::Result<()> {
+        let name = format!("{BLOBS}/{digest}");
+        if self.fs.path().join(&name).is_file() {
+            return Ok(());
+        }
+        let bytes = self.fs.bytes(path, false, READ_LIMIT).map_err(fs_error)?;
+        if sha(&bytes) != digest {
+            return Err(io::Error::other("changed_while_saved"));
+        }
+        self.fs.atomic(&name, &bytes, true, 0o600).map_err(fs_error)
+    }
+
+    fn append(&self, kind: &str, fields: Map<String, Value>, durable: bool) {
+        let mut w = self.lock();
+        self.append_locked(&mut w, kind, fields, durable);
+    }
+
+    fn append_locked(&self, w: &mut Writer, kind: &str, fields: Map<String, Value>, durable: bool) {
+        if w.broken {
+            return;
+        }
+        let mut row = Map::new();
+        row.insert("v".into(), json!(VERSION));
+        row.insert("seq".into(), json!(w.seq + 1));
+        row.insert("t".into(), json!(now()));
+        row.insert("kind".into(), json!(kind));
+        row.extend(fields);
+        let line = line_of(row);
+        let written = w.file.write_all(line.as_bytes()).and_then(|()| if durable { w.file.sync_data() } else { Ok(()) });
+        match written {
+            Ok(()) => w.seq += 1,
+            Err(error) => {
+                w.broken = true;
+                eprintln!("earendel journal {}: {error}; journaling stops for this job", self.path.display());
+            }
+        }
+    }
+
+    /// The `intent` of a tool call, before it runs (fsynced unless read-only).
+    pub fn intent(&self, turn: i64, tool: &str, arguments: &Value) -> Call {
+        let mut w = self.lock();
+        w.calls = if w.calls.0 == turn { (turn, w.calls.1 + 1) } else { (turn, 1) };
+        let call = Call { call_id: format!("{turn}.{}", w.calls.1), tool: tool.to_string(), effect: effect(tool) };
+        let mut args = arguments.clone();
+        if let Some(map) = args.as_object_mut() {
+            for key in ["content", "old", "new"] {
+                if let Some(text) = map.get(key).and_then(Value::as_str) {
+                    let replaced = json!({"sha256": sha(text.as_bytes()), "bytes": text.len()});
+                    map.insert(key.into(), replaced);
+                }
+            }
+        }
+        let row = obj(vec![("call_id", json!(call.call_id)), ("tool", json!(tool)), ("args", args), ("effect", json!(call.effect))]);
+        self.append_locked(&mut w, "intent", row, call.effect != "none");
+        w.current = Some(call.call_id.clone());
+        call
+    }
+
+    /// The call's `file` records (from the manifests before and after it) and its `result`.
+    pub fn result(&self, call: &Call, result: &Value, before: Option<&Manifest>, after: Option<&Manifest>) {
+        let mut w = self.lock();
+        let mut changed = false;
+        if let (Some(before), Some(after)) = (before, after) {
+            for path in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
+                let (b, a) = (before.get(path), after.get(path));
+                if b == a {
+                    continue;
+                }
+                changed = true;
+                let op = match (b, a) {
+                    (None, _) => "create",
+                    (_, None) => "delete",
+                    _ => "modify",
+                };
+                let row = obj(vec![("call_id", json!(call.call_id)), ("path", json!(path)), ("op", json!(op)), ("before_sha256", json!(b)), ("after_sha256", json!(a))]);
+                self.append_locked(&mut w, "file", row, false);
+            }
+        }
+        let ok = py::truthy(py::get(result, "ok"));
+        let effect_state = match call.effect {
+            "none" => "none",
+            "files" if changed => "applied",
+            "files" => "not_applied",
+            "process" if ok || !py::get(result, "exit_code").is_null() => "applied",
+            "publish" if ok => "applied",
+            _ => "not_applied",
+        };
+        let mut summary = Map::new();
+        for key in ["ok", "reason", "exit_code"] {
+            if let Some(v) = result.get(key) {
+                summary.insert(key.into(), v.clone());
+            }
+        }
+        let row = obj(vec![
+            ("call_id", json!(call.call_id)),
+            ("ok", json!(ok)),
+            ("reason", py::get(result, "reason").clone()),
+            ("summary", Value::Object(summary)),
+            ("effect_state", json!(effect_state)),
+        ]);
+        self.append_locked(&mut w, "result", row, call.effect != "none");
+        w.current = None;
+    }
+
+    /// A check, acceptance or review step of the job (a history row of a check phase).
+    pub fn check(&self, call_id: Option<&str>, row: &Value) {
+        let phase = py::get(row, "phase").as_str().unwrap_or("");
+        if !CHECK_PHASES.contains(&phase) {
+            return;
+        }
+        let text = row.to_string();
+        let evidence = if text.len() <= EVIDENCE_LIMIT {
+            row.clone()
+        } else {
+            json!({"truncated": true, "bytes": text.len(), "sha256": sha(text.as_bytes()), "head": pycompat::text::head(&text, EVIDENCE_LIMIT)})
+        };
+        let mut fields = obj(vec![("call_id", json!(call_id)), ("stage", json!(phase))]);
+        for key in ["ok", "profile", "reason"] {
+            if let Some(v) = row.get(key) {
+                fields.insert(key.into(), v.clone());
+            }
+        }
+        fields.insert("evidence".into(), evidence);
+        self.append("check", fields, false);
+    }
+
+    /// A process the job ran: its output goes to `<job_id>/streams/<n>.log`, ending with
+    /// `[exit N]`; the record keeps the command, cwd, times, exit code and byte counts.
+    pub fn command(&self, what: Map<String, Value>, cwd: &str, report: &Value, started: &str) {
+        let mut w = self.lock();
+        if w.broken {
+            return;
+        }
+        w.streams += 1;
+        let n = w.streams;
+        let text = |key: &str| py::get(report, key).as_str().unwrap_or("").to_string();
+        let (stdout, stderr) = (text("stdout"), text("stderr"));
+        let exit = py::get(report, "exit_code").clone();
+        let shown = what.get("line").or_else(|| what.get("argv")).or_else(|| what.get("profile")).map(|v| match v {
+            Value::String(s) => s.clone(),
+            Value::Array(items) => items.iter().map(py::str_of).collect::<Vec<_>>().join(" "),
+            other => other.to_string(),
+        });
+        let mut stream = format!("$ {}\n", shown.unwrap_or_default());
+        push_bounded(&mut stream, &stdout);
+        if !stderr.is_empty() {
+            stream.push_str("[stderr]\n");
+            push_bounded(&mut stream, &stderr);
+        }
+        stream.push_str(&format!("[exit {}]\n", if exit.is_null() { "none".to_string() } else { exit.to_string() }));
+        let name = format!("{DIR}/{}/streams/{n}.log", self.job_id);
+        let saved = self.fs.atomic(&name, stream.as_bytes(), true, 0o600).is_ok();
+        let mut row = obj(vec![("call_id", json!(w.current)), ("stream", json!(n))]);
+        row.extend(what);
+        row.extend(obj(vec![
+            ("cwd", json!(cwd)),
+            ("backend", json!(py::get(report, "backend").as_str().unwrap_or("sandbox"))),
+            ("started", json!(started)),
+            ("ended", json!(now())),
+            ("exit_code", exit),
+            ("ok", json!(py::truthy(py::get(report, "ok")))),
+            ("timed_out", json!(py::truthy(py::get(report, "timed_out")))),
+            ("cancelled", json!(py::truthy(py::get(report, "cancelled")))),
+            ("stdout_bytes", json!(stdout.len())),
+            ("stderr_bytes", json!(stderr.len())),
+            ("stream_saved", json!(saved)),
+        ]));
+        self.append_locked(&mut w, "command", row, false);
+    }
+
+    /// The job's `end`, with the project's final manifest when it could be read (fsynced).
+    pub fn end(&self, outcome: &str, reason: &Value, manifest: Option<&Manifest>) {
+        let mut row = obj(vec![("outcome", json!(outcome)), ("reason", reason.clone())]);
+        if let Some(manifest) = manifest {
+            row.insert("manifest".into(), json!(manifest));
+        }
+        self.append("end", row, true);
+    }
+}
+
+fn obj(fields: Vec<(&str, Value)>) -> Map<String, Value> {
+    fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+}
+
+fn push_bounded(stream: &mut String, body: &str) {
+    stream.push_str(&bounded(body));
+    if !stream.ends_with('\n') {
+        stream.push('\n');
+    }
+}
+
+/// First 64 KB and last 192 KB of a stream, with the dropped byte count between them.
+fn bounded(text: &str) -> String {
+    if text.len() <= STREAM_HEAD + STREAM_TAIL {
+        return text.to_string();
+    }
+    let mut head = STREAM_HEAD;
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text.len() - STREAM_TAIL;
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!("{}\n[… {} bytes dropped …]\n{}", &text[..head], tail - head, &text[tail..])
+}
+
+/// The exit code a stream file recorded on its last line (`[exit N]`).
+pub fn stream_exit(stream: &str) -> Option<i64> {
+    stream.lines().last()?.strip_prefix("[exit ")?.strip_suffix(']')?.parse().ok()
+}
+
+// -- the job's side --------------------------------------------------------------------------
+
+/// The workspace's source files as path → sha256.
+pub fn manifest_of(ws: &dyn Workspace) -> JR<Manifest> {
+    let mut manifest = Manifest::new();
+    for row in py::list(&ws.list_files()?) {
+        manifest.insert(py::str_of(py::get(row, "path")), py::str_of(py::get(row, "sha256")));
+    }
+    Ok(manifest)
+}
+
+/// Open the journal of a new job on `ws`'s project, or None when journaling is off
+/// (`EARENDEL_JOURNAL=0`, used by the parity differentials) or impossible (reported on stderr).
+pub fn begin(ws: &dyn Workspace, fields: Value) -> Option<Arc<Journal>> {
+    if std::env::var("EARENDEL_JOURNAL").is_ok_and(|v| v == "0") {
+        return None;
+    }
+    let root = ws.root().ok()??;
+    let opened = manifest_of(ws).map_err(|e| io::Error::other(e.message().to_string())).and_then(|m| Journal::start(Path::new(&root), &new_job_id(), fields, &m));
+    match opened {
+        Ok(journal) => Some(Arc::new(journal)),
+        Err(error) => {
+            eprintln!("earendel journal: not started in {root}: {error}");
+            None
+        }
+    }
+}
+
+/// Write the job's `end` from what `run` returned.
+pub fn finish_job(journal: &Journal, result: &JR<Value>, ws: &dyn Workspace) {
+    let manifest = manifest_of(ws).ok();
+    let (outcome, reason) = match result {
+        Ok(value) => {
+            let reason = py::get(value, "reason").clone();
+            let outcome = if py::truthy(py::get(value, "ok")) {
+                "delivered"
+            } else if reason == json!("needs_clarification") {
+                "needs_input"
+            } else if reason == json!("cancelled") {
+                "cancelled"
+            } else {
+                "failed"
+            };
+            (outcome, reason)
+        }
+        Err(error) => ("failed", json!(format!("{}: {}", error.type_name(), pycompat::text::head(error.message(), 200)))),
+    };
+    journal.end(outcome, &reason, manifest.as_ref());
+}
+
+/// The job's workspace with every process it runs recorded in the journal.
+pub struct Journaled<'w> {
+    inner: &'w dyn Workspace,
+    journal: Arc<Journal>,
+}
+
+impl<'w> Journaled<'w> {
+    pub fn new(inner: &'w dyn Workspace, journal: Arc<Journal>) -> Journaled<'w> {
+        Journaled { inner, journal }
+    }
+
+    fn recorded<'a>(&'a self, what: Map<String, Value>, cwd: &'static str, run: Fut<'a, JR<Value>>) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let started = now();
+            let report = run.await;
+            match &report {
+                Ok(value) => self.journal.command(what, cwd, value, &started),
+                Err(error) => {
+                    let failed = json!({"ok": false, "exit_code": null, "reason": error.message()});
+                    self.journal.command(what, cwd, &failed, &started)
+                }
+            }
+            report
+        })
+    }
+}
+
+impl Workspace for Journaled<'_> {
+    fn has(&self, name: &str) -> bool {
+        self.inner.has(name)
+    }
+    fn root(&self) -> JR<Option<String>> {
+        self.inner.root()
+    }
+    fn list_files(&self) -> JR<Value> {
+        self.inner.list_files()
+    }
+    fn read_file(&self, path: &Value) -> JR<Value> {
+        self.inner.read_file(path)
+    }
+    fn write_file(&self, path: &Value, text: &Value) -> JR<()> {
+        self.inner.write_file(path, text)
+    }
+    fn rollback_file(&self, path: &Value) -> JR<()> {
+        self.inner.rollback_file(path)
+    }
+    fn delete_file(&self, path: &Value) -> JR<Value> {
+        self.inner.delete_file(path)
+    }
+    fn read_output(&self, path: &Value, limit: usize) -> JR<Value> {
+        self.inner.read_output(path, limit)
+    }
+    fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
+        self.inner.read_output_bytes(path, limit)
+    }
+    fn parts(&self, path: &Value) -> JR<()> {
+        self.inner.parts(path)
+    }
+    fn lock(&self) -> JR<()> {
+        self.inner.lock()
+    }
+    fn unlock(&self) -> JR<()> {
+        self.inner.unlock()
+    }
+    fn running(&self) -> JR<bool> {
+        self.inner.running()
+    }
+    fn prerequisites(&self) -> JR<Value> {
+        self.inner.prerequisites()
+    }
+    fn commands(&self) -> JR<Value> {
+        self.inner.commands()
+    }
+    fn check_identity(&self, profile: &Value, path: &Value) -> JR<Value> {
+        self.inner.check_identity(profile, path)
+    }
+    fn run<'a>(&'a self, profile: Value, path: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>> {
+        // The Rust test binary and a window app start in an empty private folder (runs.rs).
+        let cwd = if matches!(profile.as_str(), Some("rust_test" | "launch_gui")) { "private" } else { "." };
+        let what = obj(vec![("profile", profile.clone()), ("path", path.clone())]);
+        self.recorded(what, cwd, self.inner.run(profile, path, cancel, timeout))
+    }
+    fn run_command<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>) -> Fut<'a, JR<Value>> {
+        let what = obj(vec![("argv", argv.clone())]);
+        self.recorded(what, ".", self.inner.run_command(argv, cancel, timeout, stdin))
+    }
+    fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
+        let what = obj(vec![("line", line.clone())]);
+        self.recorded(what, ".", self.inner.run_shell(line, cancel, timeout, stdin))
+    }
+    fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>> {
+        self.inner.observe_app(seconds, keys, cancel, screen, screen_after)
+    }
+    fn remove_output(&self, path: &str) -> JR<()> {
+        self.inner.remove_output(path)
+    }
+    fn write_output(&self, path: &str, data: &Value) -> JR<()> {
+        self.inner.write_output(path, data)
+    }
+    fn remove_stray_outputs(&self) -> JR<Value> {
+        self.inner.remove_stray_outputs()
+    }
+    fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
+        self.inner.install_package(name, ecosystem)
+    }
+    fn package_app(&self) -> JR<()> {
+        self.inner.package_app()
+    }
+    fn export_zip(&self) -> JR<Value> {
+        self.inner.export_zip()
+    }
+    fn read_memory(&self) -> JR<Value> {
+        self.inner.read_memory()
+    }
+    fn write_memory(&self, text: &str) -> JR<()> {
+        self.inner.write_memory(text)
+    }
+    fn data_inspect(&self, data_id: &Value) -> JR<Value> {
+        self.inner.data_inspect(data_id)
+    }
+    fn discard_migration(&self, stage: &Value) -> JR<()> {
+        self.inner.discard_migration(stage)
+    }
+    fn promote_migration(&self, stage: &Value, cancel: Value) -> JR<Value> {
+        self.inner.promote_migration(stage, cancel)
+    }
+    fn recover_migration_promotion(&self, stage: &Value) -> JR<Value> {
+        self.inner.recover_migration_promotion(stage)
+    }
+    fn stage_migration<'a>(&'a self, data_id: Value, version: Value, path: Value, cancel: Value, timeout: Value) -> Fut<'a, JR<Value>> {
+        self.inner.stage_migration(data_id, version, path, cancel, timeout)
+    }
+    fn open_fresh<'a>(&'a self, root: &'a Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> {
+        self.inner.open_fresh(root)
+    }
+}
+
+// -- reading ---------------------------------------------------------------------------------
+
+/// A journal read up to its last valid line.
+#[derive(Debug, Clone, Default)]
+pub struct Read {
+    pub records: Vec<Value>,
+    /// The file ends with an incomplete line (ignored).
+    pub torn: bool,
+    /// The 1-based number of the first complete line that is not valid; reading stops there.
+    pub invalid: Option<usize>,
+}
+
+fn valid_line(line: &str, seq: u64) -> Option<Value> {
+    // `…,"crc":"<16 hex>"}`: the body is the line without that suffix, closed again.
+    const SUFFIX: usize = ",\"crc\":\"".len() + 16 + "\"}".len();
+    if line.len() < SUFFIX + 2 || !line.is_char_boundary(line.len() - SUFFIX) {
+        return None;
+    }
+    let (body, tail) = line.split_at(line.len() - SUFFIX);
+    let crc = tail.strip_prefix(",\"crc\":\"")?.strip_suffix("\"}")?;
+    if sha(format!("{body}}}").as_bytes())[..16] != *crc {
+        return None;
+    }
+    let value: Value = serde_json::from_str(line).ok()?;
+    (value["v"] == json!(VERSION) && value["seq"].as_u64() == Some(seq) && value["kind"].is_string()).then_some(value)
+}
+
+pub fn read(path: &Path) -> io::Result<Read> {
+    let bytes = std::fs::read(path)?;
+    let mut out = Read::default();
+    let mut pieces: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
+    // The piece after the last newline is empty, or a torn line.
+    let last = pieces.pop().unwrap_or_default();
+    out.torn = !last.is_empty();
+    for (i, piece) in pieces.iter().enumerate() {
+        match std::str::from_utf8(piece).ok().and_then(|line| valid_line(line, out.records.len() as u64 + 1)) {
+            Some(value) => out.records.push(value),
+            None => {
+                out.invalid = Some(i + 1);
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Intents with no later `result` (or `reconcile`): what was under way when the job stopped.
+pub fn open_intents(records: &[Value]) -> Vec<Value> {
+    let closed: BTreeSet<&str> =
+        records.iter().filter(|r| r["kind"] == "result" || r["kind"] == "reconcile").filter_map(|r| r["call_id"].as_str()).collect();
+    records.iter().filter(|r| r["kind"] == "intent" && !r["call_id"].as_str().is_some_and(|c| closed.contains(c))).cloned().collect()
+}
+
+/// `earendel-host journal inspect <file>`: what a journal says, for people and tests.
+pub fn inspect(path: &Path) -> io::Result<Value> {
+    let read = read(path)?;
+    let first = |kind: &str| read.records.iter().find(|r| r["kind"] == kind).cloned().unwrap_or(Value::Null);
+    let end = first("end");
+    let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
+    for row in &read.records {
+        *kinds.entry(py::str_of(&row["kind"])).or_default() += 1;
+    }
+    Ok(json!({
+        "job_id": first("job_start")["job_id"],
+        "records": read.records.len(),
+        "last_seq": read.records.last().map(|r| r["seq"].clone()).unwrap_or(json!(0)),
+        "kinds": kinds,
+        "torn": read.torn,
+        "invalid_line": read.invalid,
+        "ended": !end.is_null(),
+        "outcome": end["outcome"],
+        "open_intents": open_intents(&read.records),
+    }))
+}
+
+// -- review and restore of the last job ------------------------------------------------------
+
+/// Why a restore was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The job is not the last one that changed files (or there is none).
+    NotLastJob,
+    /// Files the job changed were changed again afterwards, outside Arc.
+    ChangedOutside(Vec<String>),
+    /// The job stopped during a file change whose result is unknown.
+    OpenIntent(Vec<String>),
+    /// The pre-job copy of a file is missing or does not match its hash.
+    SnapshotMissing(Vec<String>),
+    /// The guarded writer refused (for example a running preview holds the project).
+    Workspace(String),
+    Io(String),
+}
+
+impl Refusal {
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Refusal::NotLastJob => "not_last_job",
+            Refusal::ChangedOutside(_) => "changed_outside_arc",
+            Refusal::OpenIntent(_) => "job_interrupted_during_write",
+            Refusal::SnapshotMissing(_) => "snapshot_missing",
+            Refusal::Workspace(_) => "workspace_refused",
+            Refusal::Io(_) => "journal_unreadable",
+        }
+    }
+
+    pub fn paths(&self) -> Vec<String> {
+        match self {
+            Refusal::ChangedOutside(p) | Refusal::OpenIntent(p) | Refusal::SnapshotMissing(p) => p.clone(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// One file a job changed: its hash before the job and after it (None: absent).
+#[derive(Debug, Clone)]
+struct Change {
+    path: String,
+    before: Option<String>,
+    after: Option<String>,
+}
+
+struct JobView {
+    id: String,
+    records: Vec<Value>,
+    changes: Vec<Change>,
+    /// Paths of file changes the job started and never finished (no result).
+    open: Vec<String>,
+}
+
+fn restored_marker(id: &str) -> String {
+    format!("{DIR}/{id}.restored.json")
+}
+
+/// The files a job changed, from its baseline and its end manifest; for a job without an end
+/// (interrupted), from its `file` records.
+fn changes_of(records: &[Value]) -> Vec<Change> {
+    let as_manifest = |v: &Value| -> Manifest { v.as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), py::str_of(v))).collect()).unwrap_or_default() };
+    let baseline = records.iter().find(|r| r["kind"] == "baseline").map(|r| as_manifest(&r["files"])).unwrap_or_default();
+    let mut out: BTreeMap<String, Change> = BTreeMap::new();
+    let end = records.iter().find(|r| r["kind"] == "end" && r["manifest"].is_object());
+    if let Some(end) = end {
+        let last = as_manifest(&end["manifest"]);
+        for path in baseline.keys().chain(last.keys()) {
+            out.insert(path.clone(), Change { path: path.clone(), before: baseline.get(path).cloned(), after: last.get(path).cloned() });
+        }
+    } else {
+        for row in records.iter().filter(|r| r["kind"] == "file") {
+            let path = py::str_of(&row["path"]);
+            let after = row["after_sha256"].as_str().map(str::to_string);
+            let entry = out.entry(path.clone()).or_insert_with(|| Change {
+                path: path.clone(),
+                before: baseline.get(&path).cloned().or_else(|| row["before_sha256"].as_str().map(str::to_string)),
+                after: None,
+            });
+            entry.after = after;
+        }
+    }
+    out.into_values().filter(|c| c.before != c.after).collect()
+}
+
+fn jobs(fs: &Root) -> io::Result<Vec<JobView>> {
+    let dir = fs.path().join(DIR);
+    let mut ids: Vec<String> = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries.filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".jsonl").map(str::to_string)).filter(|id| valid_job_id(id)).collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    ids.sort();
+    let mut out = Vec::new();
+    for id in ids {
+        if fs.path().join(restored_marker(&id)).exists() {
+            continue;
+        }
+        let read = read(&dir.join(format!("{id}.jsonl")))?;
+        let changes = changes_of(&read.records);
+        let ended = read.records.iter().any(|r| r["kind"] == "end");
+        let open = if ended {
+            Vec::new()
+        } else {
+            open_intents(&read.records).iter().filter(|r| r["effect"] == "files").map(|r| py::str_of(&r["args"]["path"])).collect()
+        };
+        out.push(JobView { id, records: read.records, changes, open });
+    }
+    Ok(out)
+}
+
+/// The last job, not restored, that changed files (or stopped while changing one).
+fn last_job(fs: &Root) -> io::Result<Option<JobView>> {
+    Ok(jobs(fs)?.into_iter().rev().find(|j| !j.changes.is_empty() || !j.open.is_empty()))
+}
+
+/// The current bytes of a project file: None when absent; Err when it cannot be read safely.
+fn current(fs: &Root, path: &str) -> Result<Option<Vec<u8>>, ()> {
+    match fs.bytes(path, false, READ_LIMIT) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(FsError::Workspace(earendel_sandbox::WorkspaceError::FileNotFound)) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+fn blob(fs: &Root, digest: &str) -> Option<Vec<u8>> {
+    let bytes = fs.bytes(&format!("{BLOBS}/{digest}"), true, READ_LIMIT).ok()?;
+    (sha(&bytes) == digest).then_some(bytes)
+}
+
+/// `str.splitlines(keepends=True)` for `\n` line ends.
+fn lines(text: &str) -> Vec<String> {
+    text.split_inclusive('\n').map(str::to_string).collect()
+}
+
+/// The files of the last job, each with a unified diff from its pre-job state to the file now.
+pub fn review(root: &Path) -> io::Result<Value> {
+    let fs = Root::create(root).map_err(fs_error)?;
+    let Some(job) = last_job(&fs)? else {
+        return Ok(json!({"job_id": null, "files": [], "restorable": false, "changed_outside": [], "open_intents": []}));
+    };
+    let record = |kind: &str| job.records.iter().find(|r| r["kind"] == kind).cloned().unwrap_or(Value::Null);
+    let mut files = Vec::new();
+    let mut outside = Vec::new();
+    let mut missing = false;
+    for change in &job.changes {
+        let now = current(&fs, &change.path);
+        let now_sha = match &now {
+            Ok(Some(bytes)) => Some(sha(bytes)),
+            _ => None,
+        };
+        let changed_outside = now.is_err() || now_sha != change.after;
+        if changed_outside {
+            outside.push(change.path.clone());
+        }
+        let before = match &change.before {
+            Some(digest) => blob(&fs, digest),
+            None => Some(Vec::new()),
+        };
+        missing |= before.is_none();
+        let op = match (&change.before, &change.after) {
+            (None, _) => "added",
+            (_, None) => "deleted",
+            _ => "modified",
+        };
+        let mut item = obj(vec![
+            ("path", json!(change.path)),
+            ("op", json!(op)),
+            ("before_sha256", json!(change.before)),
+            ("after_sha256", json!(change.after)),
+            ("current_sha256", json!(now_sha)),
+            ("changed_outside", json!(changed_outside)),
+        ]);
+        let texts = (before.as_deref().map(String::from_utf8_lossy), now.as_ref().ok().map(|b| String::from_utf8_lossy(b.as_deref().unwrap_or_default())));
+        if let (Some(a), Some(b)) = texts {
+            let (a, b) = (lines(&a), lines(&b));
+            let options = pycompat::difflib::UnifiedOptions { fromfile: &format!("a/{}", change.path), tofile: &format!("b/{}", change.path), ..Default::default() };
+            let diff = pycompat::difflib::unified_diff(&a, &b, &options);
+            let plus = diff.iter().skip(2).filter(|l| l.starts_with('+')).count();
+            let minus = diff.iter().skip(2).filter(|l| l.starts_with('-')).count();
+            let mut text: String = diff.concat();
+            let truncated = text.len() > DIFF_LIMIT;
+            if truncated {
+                text = pycompat::text::head(&text, DIFF_LIMIT).to_string();
+            }
+            item.extend(obj(vec![("plus", json!(plus)), ("minus", json!(minus)), ("diff", json!(text)), ("diff_truncated", json!(truncated))]));
+        } else {
+            item.extend(obj(vec![("plus", Value::Null), ("minus", Value::Null), ("diff", Value::Null), ("diff_truncated", json!(false))]));
+        }
+        files.push(Value::Object(item));
+    }
+    let end = record("end");
+    Ok(json!({
+        "job_id": job.id,
+        "started": record("job_start")["t"],
+        "ended": end["t"],
+        "outcome": if end.is_null() { json!("interrupted") } else { end["outcome"].clone() },
+        "request": record("request")["text"],
+        "files": files,
+        "changed_outside": outside,
+        "open_intents": job.open,
+        "restorable": outside.is_empty() && job.open.is_empty() && !missing,
+    }))
+}
+
+/// Bring the project back to how it was before the last job, through the guarded writer of `ws`
+/// (whose own history keeps the job's version of each file). Refused, touching nothing, when
+/// `job_id` is not the last job, when a file it changed was changed again outside Arc, when it
+/// stopped mid-write, or when a pre-job copy is missing.
+pub fn restore(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Workspace) -> Result<Value, Refusal> {
+    let io = |e: io::Error| Refusal::Io(e.to_string());
+    let fs = Root::create(root).map_err(|e| io(fs_error(e)))?;
+    let job = last_job(&fs).map_err(io)?.filter(|j| j.id == job_id).ok_or(Refusal::NotLastJob)?;
+    if !job.open.is_empty() {
+        return Err(Refusal::OpenIntent(job.open));
+    }
+    let outside: Vec<String> = job
+        .changes
+        .iter()
+        .filter(|c| match current(&fs, &c.path) {
+            Ok(now) => now.as_deref().map(sha) != c.after,
+            Err(()) => true,
+        })
+        .map(|c| c.path.clone())
+        .collect();
+    if !outside.is_empty() {
+        return Err(Refusal::ChangedOutside(outside));
+    }
+    let mut plan: Vec<(&Change, Option<String>)> = Vec::new();
+    let mut missing = Vec::new();
+    for change in &job.changes {
+        match &change.before {
+            None => plan.push((change, None)),
+            Some(digest) => match blob(&fs, digest).and_then(|b| String::from_utf8(b).ok()) {
+                Some(text) => plan.push((change, Some(text))),
+                None => missing.push(change.path.clone()),
+            },
+        }
+    }
+    if !missing.is_empty() {
+        return Err(Refusal::SnapshotMissing(missing));
+    }
+    let mut restored = Vec::new();
+    for (change, text) in plan {
+        let done = match &text {
+            Some(text) => ws.write_file(&change.path, text).map(|_| ()),
+            None if change.after.is_some() => ws.delete_file(&change.path).map(|_| ()),
+            None => Ok(()),
+        };
+        done.map_err(|e| Refusal::Workspace(e.to_string()))?;
+        let op = match (&change.before, &change.after) {
+            (None, _) => "removed",
+            (_, None) => "recreated",
+            _ => "reverted",
+        };
+        restored.push(json!({"path": change.path, "op": op}));
+    }
+    let marker = json!({"job_id": job.id, "t": now(), "files": restored});
+    fs.atomic(&restored_marker(&job.id), marker.to_string().as_bytes(), true, 0o600).map_err(|e| io(fs_error(e)))?;
+    Ok(json!({"job_id": job.id, "restored": restored}))
+}
+
+impl From<JobError> for Refusal {
+    fn from(e: JobError) -> Refusal {
+        Refusal::Workspace(e.message().to_string())
+    }
+}

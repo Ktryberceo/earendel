@@ -58,9 +58,12 @@ pub trait Controller {
     fn inspect_selected_data(&self, user: &Value, project_id: &Value) -> Res<Value>;
     fn import_selected_data(&self, user: &Value, window: &Value, project_id: &Value, path: &Value, closed_confirmed: &Value) -> Res<Value>;
     fn rollback_selected_data(&self, user: &Value, window: &Value, project_id: &Value) -> Res<Value>;
+    /// Review and undo of the last Arc job (Rust host only: earendel_job::journal).
+    fn review_last_job(&self, user: &Value, project_id: &Value) -> Res<Value>;
+    fn restore_last_job(&self, user: &Value, window: &Value, project_id: &Value, job_id: &Value) -> Res<Value>;
 }
 
-const ROUTES: [&str; 7] = [
+const ROUTES: [&str; 9] = [
     "/earendel/projects",
     "/earendel/projects/import",
     "/earendel/projects/preview",
@@ -68,6 +71,8 @@ const ROUTES: [&str; 7] = [
     "/earendel/projects/data/import",
     "/earendel/projects/data/inspect",
     "/earendel/projects/data/rollback",
+    "/earendel/projects/review",
+    "/earendel/projects/review/restore",
 ];
 
 enum Stop {
@@ -174,6 +179,12 @@ fn failure(error: SessError) -> Res<(i64, Value)> {
         };
         return Ok((code, json!({"reason": reason,
             "detail": "Operazione non completata. Seleziona un progetto locale valido e riprova."})));
+    }
+    if error.is("RestoreRefused") {
+        // The message is {"reason", "paths"}: the files that block the restore.
+        let mut body = serde_json::from_str::<Value>(&reason).unwrap_or_else(|_| json!({"reason": "restore_refused", "paths": []}));
+        body["detail"] = json!("Ripristino non eseguito: nessun file è stato toccato.");
+        return Ok((409, body));
     }
     if error.is("DataError") || error.is("WorkspaceError") {
         let code = if reason == "data_busy" || reason == "workspace_busy" { 409 } else { 400 };
@@ -289,6 +300,17 @@ fn routes(cl: &dyn ControlLoop, method: &str, route: &str, headers: &Value) -> R
         awaited(cl, outcome)?
     } else if method == "POST" && route == "/earendel/projects/preview/stop" && empty_body {
         awaited(cl, controller.stop_window(&window, &user))?
+    } else if method == "POST" && route == "/earendel/projects/review" && keys_are(&body, &["project_id"]) {
+        awaited(cl, controller.review_last_job(&user, &body_get(&body, "project_id")))?
+    } else if method == "POST" && route == "/earendel/projects/review/restore" && keys_are(&body, &["project_id", "job_id"]) {
+        if busy(cl)? {
+            return Err(SessError::session("project_busy").into());
+        }
+        // Like a copied-data rollback: no job may start while the files are restored.
+        cl.acquire()?;
+        let outcome = controller.restore_last_job(&user, &window, &body_get(&body, "project_id"), &body_get(&body, "job_id"));
+        cl.release()?;
+        awaited(cl, outcome)?
     } else if method == "POST" && route == "/earendel/projects/data/inspect" && keys_are(&body, &["project_id"]) {
         awaited(cl, controller.inspect_selected_data(&user, &body_get(&body, "project_id")))?
     } else if method == "POST"

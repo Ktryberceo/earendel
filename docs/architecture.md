@@ -113,6 +113,58 @@ process, passes it to Open WebUI as `EXTERNAL_WEB_SEARCH_API_KEY`. All three end
    drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics through
    the Objective-C runtime (no crates).
 
+## Action journal and "review and undo the last job" (Rust host, J1)
+
+Design: `docs/design/journal-and-workspace-ui.md` §2 (branch `ai/journal-ui-design`). Code:
+`host/crates/job/src/journal.rs`; tests `journal_tests.rs` and
+`developer_sessions/tests.rs`. The frozen Python host keeps no journal.
+
+- **Where.** One append-only JSONL file per tool-loop job,
+  `<project>/.earendel/journal/<job_id>.jsonl` (`job_id` = `20261029T101500123Z-1a2b3c4d`, sorts
+  by start). Command output in `<job_id>/streams/<n>.log`, ending with `[exit N]` (first 64 KB
+  and last 192 KB kept). Every source file present at a job's start is copied once into
+  `.earendel/journal/blobs/<sha256>` (shared by the project's jobs). `.earendel/` is host-owned:
+  the sandbox cannot write it and it is never exported.
+- **Lines.** `{"v":1,"seq":n,"t":"…","kind":"…",…,"crc":"…"}`; `seq` gap-free, `crc` = first 16
+  hex of SHA-256 of the line without `crc`. A torn last line is ignored, never repaired.
+- **Records.** `job_start` (job_id, route, engine, model, runtime, request_sha256, host_version),
+  `request` (text), `baseline` (path → sha256 of every source), `intent` (call_id `turn.n`, tool,
+  args with `content`/`old`/`new` replaced by `{sha256, bytes}`, effect `none|files|process|publish`),
+  `file` (call_id, path, op `create|modify|delete`, before/after sha256), `check` (stage = history
+  phase, ok, profile, bounded evidence), `command` (call_id, stream, `argv`/`line`/`profile`, cwd
+  `.` or `private`, backend, started, ended, exit_code, timed_out, cancelled, byte counts),
+  `result` (call_id, ok, reason, summary, effect_state `applied|not_applied|none`), `end`
+  (outcome `delivered|failed|needs_input|cancelled`, reason, final manifest). Intent, result,
+  baseline and end are fsynced; the rest rides on the next fsync. Every intent has exactly one
+  result unless the host died in between: `earendel-host journal inspect <file>` lists those
+  open intents.
+- **Switches.** On for tool-loop jobs of the native host; `EARENDEL_JOURNAL=0` turns it off. A
+  journal write error is reported on stderr and stops the journal, never the job.
+
+**Endpoints** (for the workspace UI). Same routes family and auth as `/earendel/projects*`
+(authenticated account, `x-earendel-window`, `x-earendel-native` key), JSON bodies.
+`project_id` is the project folder name (`progetto-<12 hex>`, chat-created or imported).
+
+- `POST /earendel/projects/review` `{"project_id"}` → 200
+  `{project_id, job_id, started, ended, outcome, request, files, changed_outside, open_intents, restorable}`.
+  "Last job" = the latest job of the project, not yet restored, that changed source files
+  (`job_id: null, files: []` when there is none). Each file:
+  `{path, op: added|modified|deleted, before_sha256, after_sha256, current_sha256, changed_outside, plus, minus, diff, diff_truncated}`;
+  `diff` is a unified diff (`a/<path>` → `b/<path>`, ≤ 64 KB) from the file before the job to the
+  file now. `changed_outside` lists files whose current hash is not the job's final one.
+- `POST /earendel/projects/review/restore` `{"project_id", "job_id"}` → 200
+  `{project_id, job_id, restored: [{path, op: reverted|recreated|removed}]}`: the project's
+  source files as they were before that job, written through the guarded workspace writer (its
+  `.earendel/history` keeps the job's version). Takes the developer admission (409
+  `project_busy` while a job runs) and stops the project's previews first. Refused with **409**
+  `{reason, paths, detail}`, touching nothing, when: `not_last_job` (the id is not the job
+  `review` shows, so a stale screen cannot undo the wrong job), `changed_outside_arc` (a file the
+  job changed was changed afterwards outside Arc), `job_interrupted_during_write` (the job stopped
+  with a file intent open), `snapshot_missing`. A restored job is marked by
+  `<job_id>.restored.json` beside its journal; `review` then shows the job before it, so undoing
+  twice goes back two jobs. Only source files are restored; `build/` outputs are rebuilt by the
+  next check or preview.
+
 ## Measurement
 
 - `tests/developer_evaluation.py --case <ID> --model <tag> --output <dir>` runs one request

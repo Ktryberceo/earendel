@@ -796,6 +796,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   at the ceiling, and `tests/test_curriculum_tasks.py`'s `preexec_fn=os.nice(10)` then fails 32
   tests with "Exception occurred in preexec_fn". The same commit was green when started normally.
   Evidence: web-search session, check runs on `8b380add` (red with `&`, green without).
+- **2026-10-29 — A child test's first line shares a line with libtest's own.** A SIGKILL probe that
+  re-runs the test binary on one `#[ignore]` test (`--exact … --ignored --nocapture`) reads the
+  child's stdout: libtest prints `test name ... ` without a newline before the child's first
+  `println`, so a parent waiting for a line that starts with `READY` never sees it and waits for the
+  child's whole sleep (60 s, then the kill assertion fails). Match the marker anywhere in the line.
+  Evidence: `host/crates/job/src/journal_tests.rs` `kill_after`.
 
 - **2026-10-29 — Bridge tests cannot see a method the native host does not dispatch.** rust/progress-inline
   passed check.sh, its differentials (16,840 cases) and the Rust unit tests, yet on the built

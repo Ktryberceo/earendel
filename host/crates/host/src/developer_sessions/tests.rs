@@ -315,3 +315,43 @@ fn projects_arc_made_are_listed_next_to_imported_ones() {
     assert!(name.starts_with("Arc · ") && name.ends_with("main.rs"), "{name}");
     assert!(f.controller.list_projects(&s("another")).unwrap()["projects"].as_array().unwrap().is_empty());
 }
+
+/// An Arc job on the project as the journal records it: baseline, the change, the end manifest.
+fn journaled_job(root: &Path, path: &str, text: &str) -> String {
+    let manifest = |root: &Path| -> earendel_job::journal::Manifest {
+        let ws = Workspace::new(root, &HostConfig { python: "/usr/bin/python3".into(), support_dir: None }).unwrap();
+        ws.list_files().unwrap().iter().map(|r| (r.path.clone(), r.sha256.clone())).collect()
+    };
+    let id = earendel_job::journal::new_job_id();
+    let journal = earendel_job::journal::Journal::start(root, &id, json!({"request": "cambia"}), &manifest(root)).unwrap();
+    std::fs::write(root.join(path), text).unwrap();
+    journal.end("delivered", &Value::Null, Some(&manifest(root)));
+    id
+}
+
+#[test]
+fn review_and_restore_of_the_last_job_belong_to_the_account_and_refuse_outside_changes() {
+    let f = fixture();
+    let resources = Recorder::default();
+    let root = workspace_root(&f);
+    let job_id = journaled_job(&root, "app.mjs", "export const original = false;");
+    let review = f.controller.review_last_job(&s("account"), &f.project_id).unwrap();
+    assert_eq!((review["job_id"].clone(), review["project_id"].clone()), (s(&job_id), f.project_id.clone()));
+    assert_eq!(review["files"][0]["path"], s("app.mjs"));
+    // Another account does not see the project; a malformed id is refused before any lookup.
+    assert_eq!(f.controller.review_last_job(&s("other"), &f.project_id).unwrap_err().message, "project_not_found");
+    assert_eq!(f.controller.review_last_job(&s("account"), &s("../x")).unwrap_err().message, "invalid_project");
+    let restore = |id: &str| f.controller.restore_last_job(&resources, &s("account"), &s(WINDOW), &f.project_id, &s(id));
+    assert_eq!(restore("../../x").unwrap_err().message, "invalid_project_request");
+    // A change outside Arc after the job: refused, with the paths, nothing touched.
+    std::fs::write(root.join("app.mjs"), "export const mine = 1;").unwrap();
+    let refused = restore(&job_id).unwrap_err();
+    assert!(refused.is("RestoreRefused"));
+    let body: Value = serde_json::from_str(&refused.message).unwrap();
+    assert_eq!(body, json!({"reason": "changed_outside_arc", "paths": ["app.mjs"]}));
+    assert_eq!(std::fs::read_to_string(root.join("app.mjs")).unwrap(), "export const mine = 1;");
+    std::fs::write(root.join("app.mjs"), "export const original = false;").unwrap();
+    let restored = restore(&job_id).unwrap();
+    assert_eq!(restored["restored"], json!([{"path": "app.mjs", "op": "reverted"}]));
+    assert_eq!(std::fs::read_to_string(root.join("app.mjs")).unwrap(), "export const original = true;");
+}

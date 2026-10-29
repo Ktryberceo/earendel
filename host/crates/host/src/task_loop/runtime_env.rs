@@ -622,9 +622,15 @@ impl NativeEnv {
         let observer_ref: Option<&dyn Callable> = if observer.target.is_null() { None } else { Some(&observer) };
         let sink_ref: Option<&dyn Callable> = if sink.target.is_null() { None } else { Some(&sink) };
         let notify_ref: Option<&dyn Callable> = if notify.target.is_null() { None } else { Some(&notify) };
+        // With a journal, every process the job runs is recorded (earendel_job::journal).
+        let journaled = job.job.journal().map(|j| earendel_job::journal::Journaled::new(&job.workspace.rust, j));
+        let workspace: &dyn earendel_job::jobs_host::Workspace = match &journaled {
+            Some(journaled) => journaled,
+            None => &job.workspace.rust,
+        };
         chat.attach(Observers { job: &job.job, workspace: &job.workspace.rust, cancel: &cancel, transport: &transport, progress_observer: observer_ref, live_sink: sink_ref });
         let host = JobHost {
-            workspace: &job.workspace.rust,
+            workspace,
             cancel: &cancel,
             generator: Some(&generator),
             reviewer: Some(&reviewer),
@@ -657,7 +663,11 @@ impl NativeEnv {
             async move {
                 env.job_future(&job2, |j, h| {
                     Box::pin(async move {
-                        let mut result = if j.kind.tool_loop { j.run_tool_loop(h).await? } else { j.run_plan(h).await? };
+                        let ran = if j.kind.tool_loop { j.run_tool_loop(h).await } else { j.run_plan(h).await };
+                        if let Some(journal) = j.journal() {
+                            earendel_job::journal::finish_job(&journal, &ran, h.workspace);
+                        }
+                        let mut result = ran?;
                         if earendel_job::jobs_py::has(&result, "history") {
                             result["history"] = Value::Array(j.history());
                         }
@@ -684,8 +694,17 @@ impl NativeEnv {
         }
         let (cfg, tools_cfg) = configs(&self.0.host.scripts);
         let prepared = kwargs.get("prepared_support").cloned().unwrap_or(Value::Null);
+        let journal = if class.kind.tool_loop {
+            let fields = json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request")});
+            earendel_job::journal::begin(&workspace.rust, fields)
+        } else {
+            None
+        };
         let job = choice.construct(cfg, contract, model, prepared);
         job.st().tl.cfg = tools_cfg;
+        if let Some(journal) = journal {
+            job.attach_journal(journal);
+        }
         let native = Arc::new(NativeJob {
             job,
             choice: choice.clone(),
