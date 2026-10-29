@@ -296,7 +296,12 @@ alternating with the others; then review, then Medium. Each block starts on main
 
 S1 definition (main, 2026-10-27): for this switch S1 stays the whole suite minus the Open WebUI
 plug-ins. The gap left after main's new tests (1,267 / 1,410, 2 short) is closed with native Rust
-tests. Proposal recorded for the founder, from the next measurement on only: a host-only S1 that
+tests. **Correction 2026-10-29:** that 1,267 and the later 1,271 / 1,410 (702f4a12) counted port-map
+statuses (shim + rust_test + scenario), not a run; at 27b0f200 the map gives 1,276 / 1,415 = 90.2 %.
+R1's run on 27b0f200 under the rule above (run_all + native proofs) gives 1,261 / 1,415 = 89.1 %,
+target 1,274: the 16 shim rows run_all does not route (test_earendel_mcp ×9, developer_tools ×2,
+environment_gaps ×2, skill_learning ×3) need their own runners (mcp/, jobs/, runtime/run_tests.py)
+with Rust reached before S1 counts as met. Proposal recorded for the founder, from the next measurement on only: a host-only S1 that
 excludes test modules importing no host module (measured: claude_actor, claude_matrix,
 curriculum_tasks, leggi_dati, bundle_bytecode; to confirm: bench_runner, bench_tasks,
 training_dataset, supply_chain). Both numbers are reported at the same commit.
