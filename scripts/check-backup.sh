@@ -44,7 +44,7 @@ fi
 
 python3 "${EARENDEL_ROOT}/scripts/backup-state.py" \
   --output "${WORK}/live.json" \
-  --files-root "${EARENDEL_ROOT}/data/open-webui"
+  --files-root "$(earendel_files_root)"
 
 earendel_decrypt "$archive" "${WORK}/stage"
 if ! (cd "${WORK}/stage" && shasum -a 256 -c checksums.sha256 >/dev/null); then
