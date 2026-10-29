@@ -148,16 +148,17 @@ fn serve() -> i32 {
         log(&format!("cannot write {}: {e}", preset.display()));
         return 1;
     }
-    let models_max = s.models_max.or_else(|| std::env::var("EARENDEL_MODEL_SLOTS").ok().and_then(|v| v.parse().ok())).unwrap_or(2);
+    let models_max = s.models_max();
     let margin = s.memory_margin_mib.unwrap_or(2048);
-    let keep = s.keep_alive.as_deref().map(Value::from).or_else(|| std::env::var("OLLAMA_KEEP_ALIVE").ok().map(Value::from));
-    // Unset or unreadable: Ollama's 5 minutes; negative: forever (None).
-    let keep_default = keep.as_ref().and_then(earendel_engine::facade::keep_alive).unwrap_or(Some(Duration::from_secs(300)));
+    let keep_default = s.keep_alive_default();
 
     // The API first: if the port is taken (Ollama is open), stop before starting llama-server.
     let mut cfg = FacadeConfig::new(c.clone(), store.clone(), router_port);
     cfg.listen_port = env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT);
     cfg.keep_alive_default = keep_default;
+    if !s.allow_pull {
+        cfg.registry = String::new();
+    }
     let status_slot: Arc<Mutex<Option<Arc<Supervisor>>>> = Arc::new(Mutex::new(None));
     let slot = status_slot.clone();
     cfg.status = Some(Arc::new(move || match slot.lock().unwrap().as_ref() {

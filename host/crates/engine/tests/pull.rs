@@ -158,3 +158,18 @@ fn a_partial_download_resumes() {
     let _ = std::io::stdout().flush();
     let _ = std::io::empty().read(&mut [0u8; 1]);
 }
+
+#[test]
+fn without_a_registry_nothing_is_downloaded() {
+    // Downloads off (the default): a model already on disk is reported present, a missing one is
+    // refused with a reason, and no network is touched.
+    let dir = scratch("pull-off");
+    let ollama = common::FakeOllama::new(&dir.join("ollama"));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", None, json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let present = Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b", &light.manifest);
+    assert!(pull(&present, &store, "", &mut |_| {}).is_ok());
+    let missing = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32));
+    let err = pull(&missing, &store, "", &mut |_| {}).unwrap_err();
+    assert!(err.contains("not on disk") && err.contains("allow_pull"), "{err}");
+}

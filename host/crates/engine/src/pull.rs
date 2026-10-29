@@ -88,12 +88,16 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
 }
 
 /// Downloads what is missing of `e` from `registry` (`https://registry.ollama.ai`).
+/// `registry` empty: downloads are off, only models already on disk succeed.
 pub fn pull(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(Value)) -> Result<(), String> {
     progress(json!({"status": "pulling manifest"}));
     if store.resolve(e).is_ok() {
         progress(json!({"status": "verifying sha256 digest"}));
         progress(json!({"status": "success"}));
         return Ok(());
+    }
+    if registry.is_empty() {
+        return Err(format!("{} is not on disk and downloads are off (model-engine.json \"allow_pull\": true turns them on)", e.name));
     }
     let url = format!("{registry}/v2/library/{}/manifests/{}", e.repo, e.tag);
     let bytes = fetch(&url, None)?.read_all().map_err(|err| format!("{url}: {}", err.message))?;

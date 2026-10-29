@@ -33,6 +33,7 @@ pub struct FacadeConfig {
     /// For requests that set no `keep_alive`; `None` keeps the model loaded until evicted.
     pub keep_alive_default: Option<Duration>,
     pub reaper_interval: Duration,
+    /// Where `/api/pull` downloads from; empty turns downloads off.
     pub registry: String,
     /// How long a preload waits for the router to report the model loaded.
     pub load_timeout: Duration,

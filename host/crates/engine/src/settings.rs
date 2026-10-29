@@ -55,19 +55,25 @@ pub fn choose(file: &Path, env: Option<&str>) -> Choice {
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
     pub engine: Option<Choice>,
-    /// `--models-max`: models loaded at once (default: `EARENDEL_MODEL_SLOTS`, as Ollama's
-    /// `OLLAMA_MAX_LOADED_MODELS`).
+    /// `--models-max`: models loaded at once (default 3: Heavy, Light and the embedding model).
     pub models_max: Option<u32>,
     /// `--models-memory-margin` in MiB.
     pub memory_margin_mib: Option<u32>,
     /// Context per model name, overriding the catalog's.
     pub ctx: BTreeMap<String, u32>,
-    /// Default keep-alive when a request sets none (Ollama's `OLLAMA_KEEP_ALIVE`, `5m`).
+    /// Default keep-alive when a request sets none (default: forever; the router still evicts by
+    /// `models_max` and measured memory).
     pub keep_alive: Option<String>,
+    /// `/api/pull` may download a missing model from the pinned registry (default: no, only the
+    /// GGUF files already on disk are used).
+    pub allow_pull: bool,
     /// KV cache type (`--cache-type-k/v`) by model name, `*` for every chat model: `"kv_cache":
     /// "q8_0"` or `{"*": "q8_0", "qwen3.6:35b-coding": "f16"}`. Unset is llama-server's f16.
     pub kv_cache: BTreeMap<String, String>,
 }
+
+/// Heavy 2.7 GiB and Light 4.2 GiB of KV at 262144 instead of 5.0 and 8.0 (f16).
+pub const DEFAULT_KV_CACHE: &str = "q8_0";
 
 /// The types llama-server b11960 accepts for `--cache-type-k/v`.
 pub const KV_CACHE_TYPES: [&str; 9] = ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"];
@@ -85,6 +91,7 @@ impl Settings {
             memory_margin_mib: u32_of(&value["memory_margin_mib"]),
             ctx: value["ctx"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), u32_of(v)?))).collect()).unwrap_or_default(),
             keep_alive: value["keep_alive"].as_str().map(str::to_string),
+            allow_pull: value["allow_pull"].as_bool().unwrap_or(false),
             kv_cache: match &value["kv_cache"] {
                 Value::String(t) => [("*".to_string(), t.clone())].into(),
                 Value::Object(m) => m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect(),
@@ -96,8 +103,25 @@ impl Settings {
         }
     }
 
-    /// The KV type for `name`: its own entry, else `*` unless it is the embedding model.
+    /// The KV type for `name`: its own entry, else `*`, else q8_0, for every model but the
+    /// embedding model (which keeps f16 unless named).
     pub fn kv_cache_for(&self, name: &str, embedding: bool) -> Option<String> {
-        self.kv_cache.get(name).or(if embedding { None } else { self.kv_cache.get("*") }).cloned()
+        if let Some(t) = self.kv_cache.get(name) {
+            return Some(t.clone());
+        }
+        if embedding {
+            return None;
+        }
+        Some(self.kv_cache.get("*").cloned().unwrap_or_else(|| DEFAULT_KV_CACHE.into()))
+    }
+
+    pub fn models_max(&self) -> u32 {
+        self.models_max.unwrap_or(3)
+    }
+
+    /// `None` is forever; an unreadable value is forever too.
+    pub fn keep_alive_default(&self) -> Option<std::time::Duration> {
+        let v = Value::from(self.keep_alive.as_deref()?);
+        crate::facade::keep_alive(&v).flatten()
     }
 }

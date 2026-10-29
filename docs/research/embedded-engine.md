@@ -109,6 +109,13 @@ Adding the embedding model (used only by Open WebUI's document search) fits only
 42.1 GiB. `model-engine.json` sets the KV type: `"kv_cache": "q8_0"` for every chat model, or
 `{"*": "q8_0", "qwen3.6:35b-coding": "f16"}` per model.
 
+Defaults with no `model-engine.json` (2026-10-29, founder decision: the engine goes into the
+build now): KV `q8_0` for the chat models, `--models-max 3`, keep_alive forever (the router still
+evicts by count and measured memory), and **no downloads**. `/api/pull` succeeds only for a model
+already on disk; `"allow_pull": true` turns downloads on. With the embedded engine,
+`prepare_models startup` uses only what is on disk, warms Heavy and then Light, and reports a
+missing Vision instead of downloading it. Light missing is a failure.
+
 `scripts/engine-residency-probe.py engine` loads both, records each child's footprint, the
 router's measured memory and swap, then times 5 Light+Heavy turns and flags any reload.
 `… app --since <epoch>` reads the `route` and `first_content` events of messages typed in the
