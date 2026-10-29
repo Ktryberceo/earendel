@@ -668,6 +668,83 @@ pub fn delivery_headline(verification: &Value, concerns: &Value) -> R<String> {
     ))
 }
 
+/// `shell_path(path, home)`: a folder as a person types it in the Terminal, `~` for the home folder
+/// and special characters escaped (`~/Library/Application\ Support/…`). Shown only to the person,
+/// in their own chat.
+pub fn shell_path(path: &str, home: &str) -> String {
+    let base = pycompat::text::rstrip_chars(home, "/");
+    let mut text = path.to_string();
+    if !home.is_empty() && (path == home || path.starts_with(&format!("{base}/"))) {
+        text = format!("~{}", &path[base.len()..]);
+    }
+    pycompat::pyre!(r"([^\w@%+=:,./~-])").sub(r"\\\1", &text, 0)
+}
+
+/// `delivery_text(contract, verification, concerns, desktop_name, example, project_dir)`: a delivery
+/// written for a person (S4, 2026-10-28): whether it was verified, what it is, and how to use it
+/// where it already is, in Earendel's project folder: the Terminal command, with the output of a run
+/// the job really made, never an invented one; the download is only a copy. No remark that does not
+/// apply to this kind of project, no internal terms, never "created" for a project that was only
+/// checked.
+pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<String> {
+    let runtime = py::dget(contract, "runtime")?;
+    let window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
+    let kind = if window {
+        "un’app con finestra"
+    } else {
+        match py::dget(contract, "role")?.as_str() {
+            Some("backend") => "un servizio",
+            Some("frontend") => "un sito",
+            _ => "un programma da riga di comando",
+        }
+    };
+    let language = match runtime.as_str() {
+        Some("rust") => Some("Rust"),
+        Some("python") => Some("Python"),
+        Some("node") => Some("Node"),
+        _ => None,
+    };
+    let mut text = format!("{} È {kind}", delivery_headline(verification, concerns)?);
+    text.push_str(&match language {
+        Some(language) => format!(" in {language}."),
+        None => ".".into(),
+    });
+    let project_dir = project_dir.filter(|d| !d.is_empty());
+    if window {
+        if let Some(name) = desktop_name.filter(|n| !n.is_empty()) {
+            return Ok(format!("{text} L’app è sulla Scrivania: {name}. Aprila con doppio clic; i sorgenti sono anche in Scarica."));
+        }
+        if let Some(dir) = project_dir {
+            return Ok(format!(
+                "{text} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: è nella cartella build del progetto, che apri dal Terminale con:\n\n```\nopen {dir}/build\n```\n\nSe vuoi una copia, usa Scarica."
+            ));
+        }
+        return Ok(format!(
+            "{text} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic."
+        ));
+    }
+    let field = |key: &str| if example.is_object() { py::dget(example, key) } else { Ok(Value::Null) };
+    let (recorded, printed) = (field("command")?, field("output")?);
+    let (mut command, mut output) = (None, None);
+    if py::truthy(&recorded) && py::truthy(&printed) {
+        let joined = pycompat::text::split_ws(&py::str_of(&recorded)).join(" ");
+        command = Some(pycompat::pyre!(r"^build/app\b").sub("./build/app", &joined, 1).replace('`', "'"));
+        output = Some(pycompat::text::split_ws(&py::str_of(&printed)).join(" ").replace('`', "'"));
+    } else if runtime.as_str() == Some("rust") {
+        command = Some("./build/app".to_string());
+    }
+    let Some(dir) = project_dir else {
+        return Ok(format!("{text} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));
+    };
+    let mut lines = vec![format!("cd {dir}")];
+    lines.extend(command.clone());
+    text.push_str(&format!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")));
+    if let (Some(command), Some(output)) = (command, output) {
+        text.push_str(&format!("\n\nDurante le prove `{command}` ha stampato `{output}`."));
+    }
+    Ok(format!("{text}\n\nSe vuoi una copia, usa Scarica."))
+}
+
 /// `incomplete_text(text)`.
 pub fn incomplete_text(text: &str) -> String {
     text.replace("nessun artefatto pubblicato.", "nessun eseguibile verificato.")
@@ -1226,6 +1303,69 @@ impl<'e> Rt<'e> {
         Ok(remaining)
     }
 
+    /// `project_folder(workspace)`: the delivered project's own folder (the workspace root: account
+    /// folder, then project folder) as typed in the Terminal, or None when it has no folder.
+    pub fn project_folder(&self, workspace: &Value) -> R<Option<String>> {
+        let root = self.attr_or_none(workspace, "root")?;
+        if !py::truthy(&root) {
+            return Ok(None);
+        }
+        Ok(Some(shell_path(&self.str(&root)?, &std::env::var("HOME").unwrap_or_default())))
+    }
+
+    /// `delivery_text(...)` on the turn's contract (a live dict or its JSON).
+    pub fn delivery_text(&self, contract: &Value, verification: &str, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<String> {
+        if let Some(f) = self.global("delivery_text") {
+            let name = desktop_name.map(s).unwrap_or(Value::Null);
+            let dir = project_dir.map(s).unwrap_or(Value::Null);
+            let v = self.call_global(&f, vec![contract.clone(), s(verification), concerns.clone(), name, example.clone(), dir], Map::new(), Mode::Sync)?;
+            return self.str(&v);
+        }
+        let mut plain = Map::new();
+        for key in ["runtime", "needs_launch", "role"] {
+            plain.insert(key.into(), self.get(contract, key)?);
+        }
+        delivery_text(&Value::Object(plain), &s(verification), concerns, desktop_name, example, project_dir)
+    }
+
+    /// `live_line(turn, now)`: the turn's status line (`reasoning.status_line`), in the answer itself:
+    /// what the floating box over the sidebar used to show (S4, 2026-10-28: the founder could not
+    /// reduce or hide it).
+    pub fn live_line(&self, turn: &Value, now: f64) -> R<String> {
+        if let Some(f) = self.global("live_line") {
+            let v = self.call_global(&f, vec![turn.clone(), pycompat::json::float(now)], Map::new(), Mode::Sync)?;
+            return self.str(&v);
+        }
+        let job = self.get(turn, "developer_job")?;
+        let snapshot = self.attr_or_none(&job, "progress_snapshot")?;
+        let progress = if py::is_ref(&snapshot) && self.env.callable(&snapshot)? {
+            let mut kwargs = Map::new();
+            kwargs.insert("now".into(), pycompat::json::float(now));
+            clean_progress(&self.sync_kw(&snapshot, None, vec![], kwargs)?)
+        } else {
+            json!({})
+        };
+        let mut values = Map::new();
+        for key in ["started_at", "phase", "notice", "file_contract", "limit_s", "kind", "outcome", "route", "route_source"] {
+            let value = self.get(turn, key)?;
+            // progress_of reads only whether a file contract exists, never its content.
+            values.insert(key.into(), if key == "file_contract" { json!(py::truthy(&value)) } else { value });
+        }
+        let live = crate::task_loop::handle::progress_of(&Value::Object(values), now, Some(progress));
+        Ok(crate::task_loop::handle::status_line(&live))
+    }
+
+    /// `with_steps(turn, text)`: the final answer keeps the job's steps, folded, above the text.
+    pub fn with_steps(&self, turn: &Value, text: &str) -> R<String> {
+        if let Some(f) = self.global("with_steps") {
+            let v = self.call_global(&f, vec![turn.clone(), s(text)], Map::new(), Mode::Sync)?;
+            return self.str(&v);
+        }
+        let live = self.get(turn, "developer_live")?;
+        let blocks = if live.is_null() { String::new() } else { self.str(&self.sync(&live, Some("answer_blocks"), vec![])?)? };
+        Ok(if blocks.is_empty() { text.to_string() } else { format!("{blocks}\n\n{text}") })
+    }
+
     /// `terminal_message(loop, turn, text)`. Cleanup/error reporting needs a short independent
     /// allowance after expiry. It must not turn the failed publication into another unbounded task.
     pub fn terminal_message(&self, lp: &Value, turn: &Value, text: &Value) -> R<Value> {
@@ -1233,7 +1373,8 @@ impl<'e> Rt<'e> {
             return self.call_global(&f, vec![lp.clone(), turn.clone(), text.clone()], Map::new(), Mode::Await);
         }
         let attempt = self.with_timeout(3.0, || {
-            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, text.clone()];
+            let text = s(&self.with_steps(turn, &self.str(text)?)?);
+            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, text];
             let ack = self.declare(lp, args, vec![("files", json!([])), ("file_event", json!(true))])?;
             self.set(turn, "developer_terminal_ack", json!(py::truthy(&ack)))
         });
@@ -1243,14 +1384,6 @@ impl<'e> Rt<'e> {
             Err(e) => return Err(e),
         }
         self.item(turn, "developer_terminal_ack")
-    }
-
-    fn delivery_headline(&self, verification: &str, concerns: &Value) -> R<String> {
-        if let Some(f) = self.global("delivery_headline") {
-            let v = self.call_global(&f, vec![s(verification), concerns.clone()], Map::new(), Mode::Sync)?;
-            return self.str(&v);
-        }
-        delivery_headline(&s(verification), concerns)
     }
 
     fn incomplete_text(&self, text: &str) -> R<String> {
@@ -1333,7 +1466,7 @@ impl<'e> Rt<'e> {
             cancelled()?;
             let partial = json!({"kind": "source_snapshot", "incomplete": true, "file": card,
                                  "sha256": py::dget(&snapshot, "sha256")?, "sources": sources});
-            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.incomplete_text(text)?)];
+            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &self.incomplete_text(text)?)?)];
             let acknowledged = self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])?;
             remaining()?;
             cancelled()?;

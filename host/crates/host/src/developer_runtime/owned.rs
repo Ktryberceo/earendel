@@ -289,7 +289,7 @@ impl<'e> Rt<'e> {
             self.private_write(record, &receipt)?;
             let remaining = self.publication_remaining(turn)?;
             let ok = self.with_timeout(remaining, || {
-                let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&text)];
+                let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &text)?)];
                 self.declare(lp, args, vec![("files", json!([])), ("guard", turn.clone()), ("file_event", json!(true))])
             })?;
             self.set(turn, "developer_terminal_ack", json!(py::truthy(&ok)))?;
@@ -342,25 +342,28 @@ impl<'e> Rt<'e> {
         }
         let verification = if built { "build e test superati" } else { "controlli sui sorgenti e test superati" };
         let desktop = self.desktop_copy(turn, workspace)?;
-        let headline = self.delivery_headline(verification, &self.get(&result_ref, "review_concerns")?)?;
-        let mut text = if py::truthy(&desktop) {
-            let name = if pyobj::kind(&desktop) == Some("path") { py::name(&py::str_of(&desktop)) } else { self.str(&self.attr(&desktop, "name")?)? };
-            format!("{headline} App salvata sulla Scrivania: {name}. Aprila con doppio clic; i sorgenti sono anche in Scarica.")
+        let desktop_name = if py::truthy(&desktop) {
+            Some(if pyobj::kind(&desktop) == Some("path") { py::name(&py::str_of(&desktop)) } else { self.str(&self.attr(&desktop, "name")?)? })
         } else {
-            format!("{headline} Usa Scarica per salvarlo sul Mac. L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.")
+            None
         };
+        let contract = self.item(turn, "developer_contract")?;
+        let example = earendel_job::developer_tools::example_from(&Value::Array(rows.clone())).unwrap_or(Value::Null);
+        let concerns = self.get(&result_ref, "review_concerns")?;
+        let project_dir = self.project_folder(workspace)?;
+        let mut text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref())?;
         text.push_str(&self.migration_notice(turn)?);
         let brief = self.attr_or_none(&job, "brief")?;
-        if py::truthy(&brief) {
+        let live = self.get(turn, "developer_live")?;
+        if py::truthy(&brief) && !live.is_null() {
+            // The brief was shown in the future tense while the job started; once done it is a
+            // folded step, not a promise above the result (S4, 2026-10-28).
             let understood = earendel_job::developer_brief::understood(&brief, 10).map_err(brief_error)?;
-            text = format!("{understood}\n\n{text}");
-        }
-        if py::truthy(&self.review_receipt(&job)?) {
-            text.push_str(" La review statica del modello è completata; non certifica l’accettazione comportamentale o nativa.");
+            self.sync(&live, Some("note"), vec![s("Cosa avevo previsto"), s(&understood)])?;
         }
         let remaining = self.publication_remaining(turn)?;
         let ok = self.with_timeout(remaining, || {
-            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&text)];
+            let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &text)?)];
             self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])
         })?;
         self.cancelled_check(turn)?;

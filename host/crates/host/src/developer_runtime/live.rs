@@ -1,6 +1,7 @@
 //! `LiveView`: what the person sees while a project job works (founder, 2026-10-20): the actor's
 //! reasoning streaming in a reasoning block (animated while it thinks), the actions it took, and
-//! the current phase. Posted at most once a second; failures never touch the job.
+//! the current phase with its clocks. Posted at most once a second, and only when it changed;
+//! failures never touch the job.
 //!
 //! The state lives here; the loop, the turn and the pending flush task belong to the host (the
 //! Python proxy object in the bridge), so every method takes the [`Rt`] and the view's handle.
@@ -13,19 +14,86 @@ use pycompat::text;
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
+pub const LIVE_ROWS: usize = 60;
+
+/// `html.escape(value, quote=True)`.
+fn attribute(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `step_blocks(rows, dropped)`: rows as Open WebUI tool-call blocks. Consecutive ones fold into
+/// one "N steps" line that opens on a row per step, and each row on its command and output tail
+/// (checked in Open WebUI 0.11.4; nested <details> are not: the first inner close ends the outer
+/// block).
+pub fn step_blocks(rows: &[Value], dropped: usize) -> String {
+    let mut all: Vec<Value> = Vec::new();
+    if dropped > 0 {
+        all.push(json!({"name": format!("{dropped} passaggi precedenti")}));
+    }
+    all.extend(rows.iter().cloned());
+    let empty = Value::Object(Default::default());
+    all.iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let arguments = match row.get("arguments") {
+                Some(v) if py::truthy(v) => v,
+                _ => &empty,
+            };
+            let output = match row.get("output") {
+                Some(v) if py::truthy(v) => v.clone(),
+                _ => json!(""),
+            };
+            format!(
+                "<details type=\"tool_calls\" done=\"true\" id=\"step-{}\" name=\"{}\" arguments=\"{}\" result=\"{}\">\n<summary>Tool Executed</summary>\n</details>",
+                i + 1,
+                attribute(&py::str_of(row.get("name").unwrap_or(&Value::Null))),
+                attribute(&pycompat::json::dumps_utf8(arguments)),
+                attribute(&pycompat::json::dumps_utf8(&output)),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[derive(Debug, Clone)]
 pub struct LiveState {
     pub reasoning: String,
-    pub steps: Vec<Value>,
+    pub rows: Vec<Value>,
+    pub dropped: usize,
     pub thinking: bool,
     pub turn_started: f64,
     pub last_post: f64,
     pub closed: bool,
+    pub posted: Option<String>,
 }
 
 impl LiveState {
     pub fn new() -> LiveState {
-        LiveState { reasoning: String::new(), steps: Vec::new(), thinking: false, turn_started: monotonic(), last_post: 0.0, closed: false }
+        LiveState {
+            reasoning: String::new(),
+            rows: Vec::new(),
+            dropped: 0,
+            thinking: false,
+            turn_started: monotonic(),
+            last_post: 0.0,
+            closed: false,
+            posted: None,
+        }
+    }
+
+    pub fn blocks(&self) -> String {
+        step_blocks(&self.rows, self.dropped)
     }
 
     /// The state change of `sink(kind, text)` (before `schedule()`).
@@ -45,11 +113,12 @@ impl LiveState {
                 self.thinking = true;
             }
             Some("text") => self.thinking = false,
-            Some("step") => {
-                self.steps.push(text.clone());
-                if self.steps.len() > 10 {
-                    let drop = self.steps.len() - 10;
-                    self.steps.drain(..drop);
+            Some(kind @ ("step" | "call")) => {
+                self.rows.push(if kind == "call" { text.clone() } else { json!({"name": py::str_of(text)}) });
+                if self.rows.len() > LIVE_ROWS {
+                    let drop = self.rows.len() - LIVE_ROWS;
+                    self.dropped += drop;
+                    self.rows.drain(..drop);
                 }
                 self.thinking = false;
             }
@@ -58,40 +127,51 @@ impl LiveState {
         Ok(())
     }
 
-    /// `render()` with the turn's current notice.
-    pub fn render(&self, notice: &Value) -> R<String> {
+    /// `reasoning_block(finished)`: the current model turn's whole reasoning (the 12,000 characters
+    /// kept; S4, 2026-10-28: the live view showed only its last 3,500, so a long one lost its
+    /// beginning).
+    pub fn reasoning_block(&self, finished: bool) -> String {
+        if text::strip(&self.reasoning).is_empty() {
+            return String::new();
+        }
+        let safe = self.reasoning.replace('<', "\u{2039}").replace('>', "\u{203a}");
+        let quoted: Vec<String> = jp::splitlines(&safe)
+            .into_iter()
+            .map(|line| if text::strip(line).is_empty() { ">".to_string() } else { format!("> {line}") })
+            .collect();
+        let quoted = quoted.join("\n");
+        if self.thinking && !finished {
+            format!("<details type=\"reasoning\" done=\"false\">\n<summary>Sta ragionando\u{2026}</summary>\n{quoted}\n</details>")
+        } else {
+            let seconds = ((monotonic() - self.turn_started) as i64).max(1);
+            format!("<details type=\"reasoning\" done=\"true\" duration=\"{seconds}\">\n<summary>Ragionamento</summary>\n{quoted}\n</details>")
+        }
+    }
+
+    /// `note(name, text)`: a folded row at the top of the steps (the brief, once the work is done).
+    pub fn note(&mut self, name: &Value, text: &Value) {
+        self.rows.insert(0, json!({"name": name, "output": text}));
+    }
+
+    /// `answer_blocks()`: what the final answer keeps above its text, the last reasoning and the
+    /// steps, folded.
+    pub fn answer_blocks(&self) -> String {
+        let steps = if !self.rows.is_empty() || self.dropped > 0 { self.blocks() } else { String::new() };
+        [self.reasoning_block(true), steps].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// `render()` with the turn's current live line.
+    pub fn render(&self, line: &str) -> R<String> {
         let mut parts = Vec::new();
-        if !text::strip(&self.reasoning).is_empty() {
-            let safe = text::tail(&self.reasoning, 3500).replace('<', "\u{2039}").replace('>', "\u{203a}");
-            let quoted: Vec<String> = jp::splitlines(&safe)
-                .into_iter()
-                .map(|line| if text::strip(line).is_empty() { ">".to_string() } else { format!("> {line}") })
-                .collect();
-            let quoted = quoted.join("\n");
-            if self.thinking {
-                parts.push(format!("<details type=\"reasoning\" done=\"false\">\n<summary>Sta ragionando\u{2026}</summary>\n{quoted}\n</details>"));
-            } else {
-                let seconds = ((monotonic() - self.turn_started) as i64).max(1);
-                parts.push(format!(
-                    "<details type=\"reasoning\" done=\"true\" duration=\"{seconds}\">\n<summary>Ragionamento</summary>\n{quoted}\n</details>"
-                ));
-            }
+        let reasoning = self.reasoning_block(false);
+        if !reasoning.is_empty() {
+            parts.push(reasoning);
         }
-        if !self.steps.is_empty() {
-            let mut lines = Vec::new();
-            for step in &self.steps {
-                let Some(step) = step.as_str() else {
-                    return Err(RtErr::raise("TypeError", format!("can only concatenate str (not \"{}\") to str", py::type_name(step))));
-                };
-                lines.push(format!("- {step}"));
-            }
-            parts.push(lines.join("\n"));
+        if !self.rows.is_empty() || self.dropped > 0 {
+            parts.push(self.blocks());
         }
-        if py::truthy(notice) {
-            let Some(notice) = notice.as_str() else {
-                return Err(RtErr::raise("TypeError", format!("can only concatenate str (not \"{}\") to str", py::type_name(notice))));
-            };
-            parts.push(format!("*{notice}*"));
+        if !line.is_empty() {
+            parts.push(format!("*{line}*"));
         }
         Ok(parts.join("\n\n"))
     }
@@ -100,7 +180,9 @@ impl LiveState {
     pub fn attribute(&self, name: &str) -> Option<Value> {
         Some(match name {
             "reasoning" => json!(self.reasoning),
-            "steps" => Value::Array(self.steps.clone()),
+            "rows" => Value::Array(self.rows.clone()),
+            "dropped" => json!(self.dropped),
+            "posted" => self.posted.clone().map(Value::String).unwrap_or(Value::Null),
             "thinking" => json!(self.thinking),
             "turn_started" => pycompat::json::float(self.turn_started),
             "last_post" => pycompat::json::float(self.last_post),
@@ -172,24 +254,50 @@ impl LiveView {
             return Ok(());
         }
         self.st().last_post = monotonic();
-        let attempt = (|| -> R<()> {
-            let lp = rt.attr(view, "loop")?;
-            let turn = rt.attr(view, "turn")?;
-            let content = self.render(rt, view)?;
-            rt.post_live(&lp, &turn, &json!(content))
-        })();
-        match attempt {
-            Err(e) if e.caught() => Ok(()),
-            other => other,
+        let content = self.render(rt, view)?;
+        if self.st().posted.as_deref() != Some(content.as_str()) {
+            let attempt = (|| -> R<()> {
+                let lp = rt.attr(view, "loop")?;
+                let turn = rt.attr(view, "turn")?;
+                rt.post_live(&lp, &turn, &json!(content))?;
+                self.st().posted = Some(content.clone());
+                Ok(())
+            })();
+            match attempt {
+                Err(e) if e.caught() => {}
+                other => other?,
+            }
         }
+        // The clock keeps moving between steps.
+        rt.set_attr(view, "pending", Value::Null)?;
+        let turn = rt.attr(view, "turn")?;
+        if !rt.get(&turn, "started_at")?.is_null() {
+            self.schedule(rt, view)?;
+        }
+        Ok(())
     }
 
     /// `render()`.
     pub fn render(&self, rt: &Rt, view: &Value) -> R<String> {
         let turn = rt.attr(view, "turn")?;
-        let notice = rt.get(&turn, "notice")?;
+        let line = rt.live_line(&turn, monotonic())?;
         let state = self.st().clone();
-        state.render(&notice)
+        state.render(&line)
+    }
+
+    /// `blocks()`.
+    pub fn blocks(&self) -> String {
+        self.st().blocks()
+    }
+
+    /// `answer_blocks()`.
+    pub fn answer_blocks(&self) -> String {
+        self.st().answer_blocks()
+    }
+
+    /// `note(name, text)`.
+    pub fn note(&self, name: &Value, text: &Value) {
+        self.st().note(name, text);
     }
 }
 

@@ -82,6 +82,169 @@ pub fn progress_of(turn: &Value, now: f64, developer_progress: Option<Value>) ->
     Value::Object(out)
 }
 
+fn count(value: &Value, limit: i64) -> Option<i64> {
+    // Python `type(v) is int`: a JSON integer (never a bool or a float).
+    value.as_i64().filter(|v| (value.is_i64() || value.is_u64()) && (0..=limit).contains(v))
+}
+
+fn clock(ms: i64) -> String {
+    let seconds = ms / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// `reasoning.status_line(live)`: one line saying what a turn is doing, from `progress_of`'s
+/// values, shown inside the answer (S4, 2026-10-28: it was a floating box over the sidebar).
+/// Clocks alone never imply finished work; job counts appear only when they are consistent; no
+/// model text, path or id is read.
+pub fn status_line(live: &Value) -> String {
+    let mut detail = Vec::new();
+    if let Some(elapsed) = count(get(live, "elapsed_ms"), 3600000) {
+        detail.push(format!("Tempo trascorso {}", clock(elapsed)));
+    }
+    let route = match get(live, "route").as_str() {
+        Some("develop") => Some("progetto"),
+        Some("file") => Some("file"),
+        Some("chat") => Some("chat"),
+        _ => None,
+    };
+    let source = match get(live, "route_source").as_str() {
+        Some("model") => Some("scelto dal modello"),
+        Some("project") => Some("modalità Progetto"),
+        Some("unavailable") => Some("il modello non ha scelto in tempo"),
+        Some("project_unavailable") => Some("modalità Progetto, il modello non ha risposto"),
+        Some("clarification") => Some("risposta alle domande del progetto"),
+        _ => None,
+    };
+    if let (Some(route), Some(source)) = (route, source) {
+        detail.push(format!("Percorso: {route} ({source})"));
+    }
+    let notice = get(live, "notice");
+    let label = get(live, "label");
+    let fallback = if truthy(notice) { notice } else { label };
+    let mut text = if truthy(fallback) { fallback.as_str().map(str::to_string).unwrap_or_else(|| earendel_core::py::py_str(fallback)) } else { String::new() };
+    let progress = get(live, "developer_progress");
+    let job_phase = match get(progress, "phase").as_str() {
+        Some("preparing") => Some("Progetto: preparo gli strumenti"),
+        Some("generation") => Some("Progetto: genero le modifiche"),
+        Some("check") => Some("Progetto: eseguo build e test"),
+        Some("review") => Some("Progetto: eseguo la review statica"),
+        Some("export") => Some("Progetto: verifico gli artefatti"),
+        _ => None,
+    };
+    let terminal = truthy(get(live, "outcome"))
+        || matches!(get(live, "phase").as_str(), Some("annullata" | "fallita" | "scaduta" | "risposta"));
+    if let (false, true, Some(phase_text)) = (terminal, progress.is_object(), job_phase) {
+        let mut parts = vec![phase_text.to_string()];
+        let (round, limit) = (count(get(progress, "round"), 12), count(get(progress, "round_limit"), 12));
+        if let (Some(round), Some(limit)) = (round, limit) {
+            if round != 0 && limit != 0 && round <= limit {
+                parts.push(format!("tentativo {round} di {limit}"));
+            }
+        }
+        let checks = |key: &str| count(get(progress, key), 1000000);
+        if let (Some(started), Some(completed), Some(passed), Some(failed)) =
+            (checks("checks_started"), checks("checks_completed"), checks("checks_passed"), checks("checks_failed"))
+        {
+            if started != 0 && completed <= started && passed + failed == completed {
+                parts.push(format!("verifiche totali concluse {completed}/{started} ({passed} riuscite, {failed} fallite)"));
+            }
+        }
+        text = parts.join(" \u{b7} ");
+        if let Some(ms) = count(get(progress, "phase_elapsed_ms"), 3600000) {
+            detail.push(format!("Fase {}", clock(ms)));
+        }
+        if let (Some(output), Some(thinking)) = (count(get(progress, "output_bytes"), 67108864), count(get(progress, "thinking_bytes"), 67108864)) {
+            if output + thinking > 0 {
+                let digits = (output + thinking).to_string();
+                let mut grouped = String::new();
+                for (i, c) in digits.chars().enumerate() {
+                    if i > 0 && (digits.len() - i) % 3 == 0 {
+                        grouped.push('.');
+                    }
+                    grouped.push(c);
+                }
+                detail.push(format!("Dati ricevuti {grouped} B"));
+            }
+        }
+        if matches!(job_phase, Some("Progetto: genero le modifiche" | "Progetto: eseguo la review statica")) {
+            let raw = progress.get("last_fragment_age_ms");
+            if raw.is_some_and(Value::is_null) {
+                detail.push("Attendo i primi dati dal modello".into());
+            } else if let Some(age) = count(get(progress, "last_fragment_age_ms"), 3600000) {
+                detail.push(format!("Ultimo dato dal modello {} s fa", age / 1000));
+            }
+        }
+    }
+    if text.is_empty() {
+        return String::new();
+    }
+    std::iter::once(text).chain(detail).collect::<Vec<_>>().join(" \u{b7} ")
+}
+
+/// `status_targets(now)`: every answer that should show a status line now, or `None` when its line
+/// must go (text has arrived, the turn settled, or a project's live view took over the answer).
+pub fn status_targets(host: &Host, now: f64) -> Vec<(String, Option<(String, Value, String)>)> {
+    let mut targets: Vec<(String, Option<(String, Value, String)>)> = Vec::new();
+    let mut put = |key: String, target| match targets.iter_mut().find(|(k, _)| *k == key) {
+        Some(slot) => slot.1 = target,
+        None => targets.push((key, target)),
+    };
+    let routing = host.routing_items().into_iter().filter_map(|(key, value)| match key {
+        super::state::RouteKey::Message(id) => Some((id, value, None)),
+        super::state::RouteKey::Object(_) => None,
+    });
+    let active = host.active_items().into_iter().map(|(id, turn)| {
+        let progress = host.services.runtime.progress(&turn, now);
+        let data = lock(&turn.data).clone();
+        (id, data, progress)
+    });
+    for (key, turn, progress) in routing.chain(active) {
+        let chat_id = get(&turn, "chat_id").as_str().unwrap_or("").to_string();
+        let auth = get(&turn, "auth").clone();
+        if key.is_empty() || chat_id.is_empty() || !truthy(&auth) {
+            continue;
+        }
+        if truthy(get(&turn, "settled")) || truthy(get(&turn, "shown_chars")) || !get(&turn, "developer_live").is_null() {
+            put(key, None);
+            continue;
+        }
+        let line = status_line(&progress_of(&turn, now, progress));
+        put(key, if line.is_empty() { None } else { Some((chat_id, auth, line)) });
+    }
+    targets
+}
+
+async fn post_status(host: &Host, chat_id: &str, message_id: &str, auth: &Value, data: Value) {
+    let mut headers = auth.as_object().cloned().unwrap_or_default();
+    headers.insert("content-type".into(), json!("application/json"));
+    let path = format!("/api/v1/chats/{}/messages/{}/event", web::quote(chat_id), web::quote(message_id));
+    let body = dumps(&json!({"type": "status", "data": data}));
+    let _ = host.exchange("POST", &path, &headers, Some(&body), 3.0).await;
+}
+
+/// `status_tick(now)`: once a second, post a line only when it changed and hide it once it is
+/// no longer wanted. A status event sits above the answer's text, so a late one never replaces it.
+pub async fn status_tick(host: &Host, shown: &mut Vec<(String, (String, Value, String))>, now: f64) {
+    let targets = status_targets(host, now);
+    let wanted = |id: &str| targets.iter().find(|(k, _)| k == id).and_then(|(_, t)| t.clone());
+    let gone: Vec<(String, (String, Value, String))> = shown.iter().filter(|(id, _)| wanted(id).is_none()).cloned().collect();
+    for (id, (chat_id, auth, _)) in gone {
+        shown.retain(|(k, _)| *k != id);
+        post_status(host, &chat_id, &id, &auth, json!({"description": "", "done": true, "hidden": true})).await;
+    }
+    for (id, target) in &targets {
+        let Some(target) = target else { continue };
+        let previous = shown.iter().find(|(k, _)| k == id).map(|(_, t)| t.2.clone());
+        if previous.as_deref() != Some(target.2.as_str()) {
+            match shown.iter_mut().find(|(k, _)| k == id) {
+                Some(slot) => slot.1 = target.clone(),
+                None => shown.push((id.clone(), target.clone())),
+            }
+            post_status(host, &target.0, id, &target.1, json!({"description": target.2, "done": false})).await;
+        }
+    }
+}
+
 pub fn health_payload(host: &Host, upstream_ok: bool) -> (i64, Value) {
     let now = monotonic();
     let notice = {
@@ -391,6 +554,17 @@ pub async fn serve(host: Arc<Host>, address: (&str, u16)) -> Result<(), String> 
         })
     };
     let _maintenance = maintenance;
+    let statuses = {
+        let host = host.clone();
+        tokio::task::spawn_local(async move {
+            let mut shown = Vec::new();
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                status_tick(&host, &mut shown, monotonic()).await;
+            }
+        })
+    };
+    let _statuses = statuses;
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {

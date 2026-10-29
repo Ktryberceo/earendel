@@ -343,6 +343,12 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
         "upload" => rt.upload(&a("loop"), &a("turn"), &a("result")),
         "publication_remaining" => rt.publication_remaining(&a("turn")).map(pycompat::json::float),
         "terminal_message" => rt.terminal_message(&a("loop"), &a("turn"), &a("text")),
+        "delivery_text" => super::delivery_text(&a("contract"), &a("verification"), &a("concerns"),
+            a("desktop_name").as_str(), &a("example"), a("project_dir").as_str()).map(|s| json!(s)),
+        "shell_path" => Ok(json!(super::shell_path(&py::str_of(&a("path")), &py::str_of(&a("home"))))),
+        "live_line" => rt.live_line(&a("turn"), a("now").as_f64().unwrap_or(0.0)).map(|s| json!(s)),
+        "with_steps" => text_arg(&a("text"), "replace").and_then(|t| rt.with_steps(&a("turn"), &t)).map(|s| json!(s)),
+        "step_blocks" => Ok(json!(super::live::step_blocks(a("rows").as_array().map(Vec::as_slice).unwrap_or(&[]), a("dropped").as_u64().unwrap_or(0) as usize))),
         "delivery_headline" => super::delivery_headline(&a("verification"), &a("concerns")).map(|s| json!(s)),
         "incomplete_text" => text_arg(&a("text"), "replace").map(|t| json!(super::incomplete_text(&t))),
         "publish_incomplete_sources" => (|| {
@@ -463,6 +469,12 @@ impl BridgeObject for LiveObject {
             "schedule" => self.0.schedule(&rt, &view).map(|_| Value::Null),
             "flush" => self.0.flush(&rt, &view, &p["delay"]).map(|_| Value::Null),
             "render" => self.0.render(&rt, &view).map(|s| json!(s)),
+            "blocks" => Ok(json!(self.0.blocks())),
+            "answer_blocks" => Ok(json!(self.0.answer_blocks())),
+            "note" => {
+                self.0.note(&p["name"], &p["text"]);
+                Ok(Value::Null)
+            }
             other => return Err(format!("LiveView.{other} is not ported")),
         };
         Ok(reply(result))

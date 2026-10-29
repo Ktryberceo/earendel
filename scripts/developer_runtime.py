@@ -1,6 +1,7 @@
 """Authenticated host integration for developer.project jobs and real artifacts."""
 import asyncio
 import hashlib
+import html
 import json
 import os
 import re
@@ -328,16 +329,52 @@ async def active_context(loop, body, headers):
     return {**body, 'messages': list(reversed(branch)) + [direct]}
 
 
+LIVE_ROWS = 60
+
+
+def live_line(turn, now):
+    """The turn's status line (reasoning.status_line), in the answer itself: what the floating box
+    over the sidebar used to show (S4, 2026-10-28: the founder could not reduce or hide it)."""
+    import reasoning
+    return reasoning.status_line(reasoning.progress_of(turn, now))
+
+
+def _attribute(value):
+    return html.escape(value, quote=True)
+
+
+def step_blocks(rows, dropped=0):
+    """Rows as Open WebUI tool-call blocks: consecutive ones fold into one "N steps" line that opens
+    on a row per step, and each row on its command and output tail (checked in Open WebUI 0.11.4;
+    nested <details> are not: the first inner close ends the outer block)."""
+    if dropped:
+        rows = [{'name': f'{dropped} passaggi precedenti'}] + rows
+    return '\n'.join(
+        f'<details type="tool_calls" done="true" id="step-{index}" name="{_attribute(row["name"])}" '
+        f'arguments="{_attribute(json.dumps(row.get("arguments") or {}, ensure_ascii=False))}" '
+        f'result="{_attribute(json.dumps(row.get("output") or "", ensure_ascii=False))}">\n'
+        '<summary>Tool Executed</summary>\n</details>'
+        for index, row in enumerate(rows, start=1))
+
+
+def with_steps(turn, text):
+    """The final answer keeps the job's steps, folded, above the text."""
+    live = turn.get('developer_live')
+    blocks = live.answer_blocks() if live is not None else ''
+    return blocks + '\n\n' + text if blocks else text
+
+
 class LiveView:
     """What the person sees while a project job works (founder, 2026-10-20): the actor's
     reasoning streaming in a reasoning block (animated while it thinks), the actions it took,
-    and the current phase. Posted at most once a second; failures never touch the job."""
+    and the current phase with its clocks. Posted at most once a second, and only when it
+    changed; failures never touch the job."""
 
     def __init__(self, loop, turn):
         self.loop, self.turn = loop, turn
-        self.reasoning, self.steps = '', []
+        self.reasoning, self.rows, self.dropped = '', [], 0
         self.thinking, self.turn_started = False, time.monotonic()
-        self.last_post, self.pending, self.closed = 0.0, None, False
+        self.last_post, self.pending, self.closed, self.posted = 0.0, None, False, None
 
     def close(self):
         """The job ended: no live update may land after (and overwrite) the final message."""
@@ -353,10 +390,16 @@ class LiveView:
             self.thinking = True
         elif kind == 'text':
             self.thinking = False
-        elif kind == 'step':
-            self.steps = (self.steps + [text])[-10:]
+        elif kind in ('step', 'call'):
+            self.rows.append(text if kind == 'call' else {'name': str(text)})
+            if len(self.rows) > LIVE_ROWS:
+                self.dropped += len(self.rows) - LIVE_ROWS
+                self.rows = self.rows[-LIVE_ROWS:]
             self.thinking = False
         self.schedule()
+
+    def blocks(self):
+        return step_blocks(self.rows, self.dropped)
 
     def schedule(self):
         if self.closed or self.turn.get('cancelled') or (self.pending is not None and not self.pending.done()):
@@ -369,27 +412,49 @@ class LiveView:
         if self.closed:
             return
         self.last_post = time.monotonic()
-        try:
-            await post_live(self.loop, self.turn, self.render())
-        except (OSError, ValueError, TimeoutError):
-            pass
+        content = self.render()
+        if content != self.posted:
+            try:
+                await post_live(self.loop, self.turn, content)
+                self.posted = content
+            except (OSError, ValueError, TimeoutError):
+                pass
+        # The clock keeps moving between steps.
+        self.pending = None
+        if self.turn.get('started_at') is not None:
+            self.schedule()
+
+    def reasoning_block(self, finished=False):
+        """The current model turn's whole reasoning (the 12,000 characters kept; S4, 2026-10-28: the
+        live view showed only its last 3,500, so a long one lost its beginning)."""
+        if not self.reasoning.strip():
+            return ''
+        safe = self.reasoning.replace('<', '‹').replace('>', '›')
+        quoted = '\n'.join('> ' + line if line.strip() else '>' for line in safe.splitlines())
+        if self.thinking and not finished:
+            return '<details type="reasoning" done="false">\n<summary>Sta ragionando…</summary>\n' + quoted + '\n</details>'
+        seconds = max(1, int(time.monotonic() - self.turn_started))
+        return (f'<details type="reasoning" done="true" duration="{seconds}">\n'
+                '<summary>Ragionamento</summary>\n' + quoted + '\n</details>')
+
+    def note(self, name, text):
+        """A folded row at the top of the steps (the brief, once the work is done)."""
+        self.rows.insert(0, {'name': name, 'output': text})
+
+    def answer_blocks(self):
+        """What the final answer keeps above its text: the last reasoning and the steps, folded."""
+        return '\n\n'.join(part for part in (self.reasoning_block(finished=True), self.blocks() if self.rows or self.dropped else '') if part)
 
     def render(self):
         parts = []
-        if self.reasoning.strip():
-            safe = self.reasoning[-3500:].replace('<', '‹').replace('>', '›')
-            quoted = '\n'.join('> ' + line if line.strip() else '>' for line in safe.splitlines())
-            if self.thinking:
-                parts.append('<details type="reasoning" done="false">\n<summary>Sta ragionando…</summary>\n'
-                             + quoted + '\n</details>')
-            else:
-                seconds = max(1, int(time.monotonic() - self.turn_started))
-                parts.append(f'<details type="reasoning" done="true" duration="{seconds}">\n'
-                             '<summary>Ragionamento</summary>\n' + quoted + '\n</details>')
-        if self.steps:
-            parts.append('\n'.join('- ' + step for step in self.steps))
-        if self.turn.get('notice'):
-            parts.append('*' + self.turn['notice'] + '*')
+        reasoning = self.reasoning_block()
+        if reasoning:
+            parts.append(reasoning)
+        if self.rows or self.dropped:
+            parts.append(self.blocks())
+        line = live_line(self.turn, time.monotonic())
+        if line:
+            parts.append('*' + line + '*')
         return '\n\n'.join(parts)
 
 
@@ -448,7 +513,7 @@ async def terminal_message(loop, turn, text):
     try:
         async with asyncio.timeout(3):
             turn['developer_terminal_ack'] = bool(await loop.declare_message(
-                turn['chat_id'], turn['message_id'], turn['auth'], text, files=[], file_event=True))
+                turn['chat_id'], turn['message_id'], turn['auth'], with_steps(turn, text), files=[], file_event=True))
     except (OSError, ValueError, TimeoutError):
         turn['developer_terminal_ack'] = False
     return turn['developer_terminal_ack']
@@ -463,6 +528,60 @@ def delivery_headline(verification, concerns):
     return (f'Consegnato con riserve: {verification}, e il programma ha funzionato sui file disponibili, '
             f'ma la revisione del codice segnala ancora: {detail} Provalo e, se qualcosa non va, '
             'scrivimelo qui: continuo dallo stesso progetto.')
+
+
+_LANGUAGES = {'rust': 'Rust', 'python': 'Python', 'node': 'Node'}
+
+
+def shell_path(path, home):
+    """A folder as a person types it in the Terminal: ~ for the home folder, special characters
+    escaped (~/Library/Application\\ Support/…). Shown only to the person, in their own chat."""
+    text = str(path)
+    if home and (text == home or text.startswith(home.rstrip('/') + '/')):
+        text = '~' + text[len(home.rstrip('/')):]
+    return re.sub(r'([^\w@%+=:,./~-])', r'\\\1', text)
+
+
+def project_folder(workspace):
+    """The delivered project's own folder (the workspace root: account folder, then project folder)
+    as typed in the Terminal, or None when the workspace has no folder."""
+    root = getattr(workspace, 'root', None)
+    return shell_path(root, str(Path.home())) if root else None
+
+
+def delivery_text(contract, verification, concerns, desktop_name=None, example=None, project_dir=None):
+    """A delivery written for a person (S4, 2026-10-28): whether it was verified, what it is, and how
+    to use it where it already is, in Earendel's project folder: the Terminal command, with the
+    output of a run the job really made, never an invented one; the download is only a copy. No
+    remark that does not apply to this kind of project, no internal terms, never "created" for a
+    project that was only checked."""
+    window = bool(contract.get('needs_launch')) and contract.get('runtime') == 'rust'
+    kind = ('un’app con finestra' if window else
+            {'backend': 'un servizio', 'frontend': 'un sito'}.get(contract.get('role'), 'un programma da riga di comando'))
+    language = _LANGUAGES.get(contract.get('runtime'))
+    text = delivery_headline(verification, concerns) + f' È {kind}' + (f' in {language}.' if language else '.')
+    if window:
+        if desktop_name:
+            return text + f' L’app è sulla Scrivania: {desktop_name}. Aprila con doppio clic; i sorgenti sono anche in Scarica.'
+        if project_dir:
+            return text + (' Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: è nella cartella build del '
+                           f'progetto, che apri dal Terminale con:\n\n```\nopen {project_dir}/build\n```\n\n'
+                           'Se vuoi una copia, usa Scarica.')
+        return text + (' Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con '
+                       'Scarica, l’app è nella cartella build, e aprila con doppio clic.')
+    command = output = None
+    if isinstance(example, dict) and example.get('command') and example.get('output'):
+        command = re.sub(r'^build/app\b', './build/app', ' '.join(str(example['command']).split())).replace('`', "'")
+        output = ' '.join(str(example['output']).split()).replace('`', "'")
+    elif contract.get('runtime') == 'rust':
+        command = './build/app'
+    if not project_dir:
+        return text + ' Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.'
+    lines = [f'cd {project_dir}'] + ([command] if command else [])
+    text += ' Per usarlo, apri il Terminale e scrivi:\n\n```\n' + '\n'.join(lines) + '\n```'
+    if output:
+        text += f'\n\nDurante le prove `{command}` ha stampato `{output}`.'
+    return text + '\n\nSe vuoi una copia, usa Scarica.'
 
 
 def incomplete_text(text):
@@ -513,7 +632,7 @@ async def publish_incomplete_sources(loop, turn, workspace, record, identity, re
             partial = {'kind': 'source_snapshot', 'incomplete': True, 'file': card,
                        'sha256': snapshot['sha256'], 'sources': sources}
             acknowledged = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'],
-                incomplete_text(text), files=[card], guard=turn, file_event=True)
+                with_steps(turn, incomplete_text(text)), files=[card], guard=turn, file_event=True)
             remaining()
             if turn.get('cancelled'):
                 raise asyncio.CancelledError()
@@ -756,8 +875,8 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                 runtime=contract['runtime'], graphical=bool(contract.get('needs_launch')),
                 desktop=bool(contract.get('export_desktop')), brief=result['brief']))
             async with asyncio.timeout(publication_remaining(turn)):
-                ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'], text,
-                                               files=[], guard=turn, file_event=True)
+                ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'],
+                                               with_steps(turn, text), files=[], guard=turn, file_event=True)
             turn['developer_terminal_ack'] = bool(ok)
             turn.update(outcome='risposta', phase='risposta', notice='', settled=True)
             return
@@ -817,22 +936,18 @@ async def run_owned(loop, body, turn, workspace, record, identity):
                     and row.get('profile') in ('rust_build', 'cargo_build') for row in history)
         verification = 'build e test superati' if built else 'controlli sui sorgenti e test superati'
         desktop = desktop_copy(turn, workspace)
-        headline = delivery_headline(verification, result.get('review_concerns'))
-        if desktop:
-            text = (f'{headline} App salvata sulla Scrivania: {desktop.name}. '
-                    'Aprila con doppio clic; i sorgenti sono anche in Scarica.')
-        else:
-            text = (f'{headline} Usa Scarica per salvarlo sul Mac. '
-                    'L’avvio grafico e il salvataggio sulla Scrivania non sono ancora confermati.')
-        text += migration_notice(turn)
-        if getattr(job, 'brief', None):
+        import developer_tools
+        text = delivery_text(turn['developer_contract'], verification, result.get('review_concerns'),
+                             desktop.name if desktop else None, developer_tools.example_from(history),
+                             project_folder(workspace)) + migration_notice(turn)
+        if getattr(job, 'brief', None) and turn.get('developer_live') is not None:
+            # The brief was shown in the future tense while the job started; once done it is a
+            # folded step, not a promise above the result (S4, 2026-10-28).
             import developer_brief
-            text = developer_brief.understood(job.brief) + '\n\n' + text
-        if review_receipt(job):
-            text += ' La review statica del modello è completata; non certifica l’accettazione comportamentale o nativa.'
+            turn['developer_live'].note('Cosa avevo previsto', developer_brief.understood(job.brief))
         async with asyncio.timeout(publication_remaining(turn)):
-            ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'], text,
-                                           files=[card], guard=turn, file_event=True)
+            ok = await loop.declare_message(turn['chat_id'], turn['message_id'], turn['auth'],
+                                           with_steps(turn, text), files=[card], guard=turn, file_event=True)
         if turn.get('cancelled'):
             raise asyncio.CancelledError()
         publication_remaining(turn)

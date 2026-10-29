@@ -1072,8 +1072,9 @@ impl Env for NativeEnv {
             Obj::Trace(_) => None,
             Obj::Job(job) => self.job_attr(job, id, name),
             Obj::Rea(rea) => rea_env::job_attr(self, rea, id, name),
-            Obj::Workspace(_) => match name {
+            Obj::Workspace(ws) => match name {
                 "export_source_zip" => Some(self.put(Obj::Bound(id, "export_source_zip"))),
+                "root" => earendel_job::jobs_host::Workspace::root(&ws.rust).ok().flatten().map(Value::String),
                 _ => None,
             },
             Obj::Live(live) => match name {

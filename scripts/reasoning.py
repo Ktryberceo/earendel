@@ -381,6 +381,69 @@ def attach_decision(turn, body, now):
     return decision
 
 
+ROUTE_NAMES = {"develop": "progetto", "file": "file", "chat": "chat"}
+ROUTE_SOURCES = {
+    "model": "scelto dal modello",
+    "project": "modalità Progetto",
+    "unavailable": "il modello non ha scelto in tempo",
+    "project_unavailable": "modalità Progetto, il modello non ha risposto",
+    "clarification": "risposta alle domande del progetto",
+}
+JOB_PHASE_TEXT = {
+    "preparing": "Progetto: preparo gli strumenti",
+    "generation": "Progetto: genero le modifiche",
+    "check": "Progetto: eseguo build e test",
+    "review": "Progetto: eseguo la review statica",
+    "export": "Progetto: verifico gli artefatti",
+}
+
+
+def _count(value, limit):
+    return value if type(value) is int and 0 <= value <= limit else None
+
+
+def _clock(ms):
+    seconds = ms // 1000
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def status_line(live):
+    """One line saying what a turn is doing, from progress_of's values, shown inside the answer
+    (S4, 2026-10-28: it was a floating box over the sidebar). Clocks alone never imply finished
+    work; job counts appear only when they are consistent; no model text, path or id is read."""
+    elapsed = _count(live.get("elapsed_ms"), 3600000)
+    detail = [] if elapsed is None else ["Tempo trascorso " + _clock(elapsed)]
+    if live.get("route") in ROUTE_NAMES and live.get("route_source") in ROUTE_SOURCES:
+        detail.append(f"Percorso: {ROUTE_NAMES[live['route']]} ({ROUTE_SOURCES[live['route_source']]})")
+    progress = live.get("developer_progress")
+    text = live.get("notice") or live.get("label") or ""
+    if (not live.get("outcome") and live.get("phase") not in ("annullata", "fallita", "scaduta", "risposta")
+            and isinstance(progress, dict) and progress.get("phase") in JOB_PHASE_TEXT):
+        parts = [JOB_PHASE_TEXT[progress["phase"]]]
+        round_, limit = _count(progress.get("round"), 12), _count(progress.get("round_limit"), 12)
+        if round_ and limit and round_ <= limit:
+            parts.append(f"tentativo {round_} di {limit}")
+        started, completed = _count(progress.get("checks_started"), 1000000), _count(progress.get("checks_completed"), 1000000)
+        passed, failed = _count(progress.get("checks_passed"), 1000000), _count(progress.get("checks_failed"), 1000000)
+        if (started and completed is not None and completed <= started and passed is not None
+                and failed is not None and passed + failed == completed):
+            parts.append(f"verifiche totali concluse {completed}/{started} ({passed} riuscite, {failed} fallite)")
+        text = " · ".join(parts)
+        phase_elapsed = _count(progress.get("phase_elapsed_ms"), 3600000)
+        if phase_elapsed is not None:
+            detail.append("Fase " + _clock(phase_elapsed))
+        output, thinking = _count(progress.get("output_bytes"), 67108864), _count(progress.get("thinking_bytes"), 67108864)
+        if output is not None and thinking is not None and output + thinking > 0:
+            detail.append("Dati ricevuti " + f"{output + thinking:,}".replace(",", ".") + " B")
+        age = _count(progress.get("last_fragment_age_ms"), 3600000)
+        if progress["phase"] in ("generation", "review"):
+            if "last_fragment_age_ms" in progress and progress["last_fragment_age_ms"] is None:
+                detail.append("Attendo i primi dati dal modello")
+            elif age is not None:
+                detail.append(f"Ultimo dato dal modello {age // 1000} s fa")
+    return " · ".join([text] + detail) if text else ""
+
+
 def progress_of(turn, now):
     from runtime_diagnostics import clean_job_progress
     started = turn.get("started_at") or now

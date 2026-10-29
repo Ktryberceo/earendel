@@ -466,18 +466,118 @@ fn the_engine_choice_builds_the_classes_python_builds() {
 }
 
 #[test]
-fn the_live_view_quotes_reasoning_and_lists_the_last_steps() {
+fn the_live_view_quotes_reasoning_and_lists_the_steps_as_tool_call_rows() {
     let mut state = live::LiveState::new();
     state.take(&json!("turn"), &json!("1")).unwrap();
     state.take(&json!("thinking"), &json!("Devo leggere la cartella <foto>.\n\nPoi rinomino.")).unwrap();
-    let text = state.render(&json!("Progetto: genero le modifiche.")).unwrap();
+    let text = state.render("Progetto: genero le modifiche.").unwrap();
     assert!(text.starts_with("<details type=\"reasoning\" done=\"false\">\n<summary>Sta ragionando…</summary>\n> Devo leggere la cartella ‹foto›.\n>\n> Poi rinomino.\n</details>"));
     assert!(text.ends_with("\n\n*Progetto: genero le modifiche.*"));
-    for i in 0..12 {
+    state.take(&json!("call"), &json!({"name": "✓ esegue: cargo test · 41 s", "arguments": {"command": "cargo test 'a&b'"}, "output": "ok <fine>"})).unwrap();
+    for i in 0..live::LIVE_ROWS + 1 {
         state.take(&json!("step"), &json!(format!("✓ passo {i}"))).unwrap();
     }
-    assert_eq!(state.steps.len(), 10);
-    let text = state.render(&Value::Null).unwrap();
-    assert!(text.contains("done=\"true\" duration=\"1\"") && text.ends_with("- ✓ passo 11") && !text.contains("passo 1\n"));
+    assert_eq!((state.rows.len(), state.dropped), (live::LIVE_ROWS, 2));
+    let text = state.render("").unwrap();
+    assert!(text.contains("done=\"true\" duration=\"1\""));
+    assert!(text.contains("id=\"step-1\" name=\"2 passaggi precedenti\" arguments=\"{}\" result=\"&quot;&quot;\""));
+    assert!(text.ends_with(&format!("name=\"✓ passo {}\" arguments=\"{{}}\" result=\"&quot;&quot;\">\n<summary>Tool Executed</summary>\n</details>", live::LIVE_ROWS)));
+    assert!(!text.contains("passo 0\"") && !text.contains("*"));
+    let row = live::step_blocks(&[json!({"name": "✓ esegue: cargo test · 41 s", "arguments": {"command": "cargo test 'a&b'"}, "output": "ok <fine>"})], 0);
+    assert_eq!(row, "<details type=\"tool_calls\" done=\"true\" id=\"step-1\" name=\"✓ esegue: cargo test · 41 s\" arguments=\"{&quot;command&quot;: &quot;cargo test &#x27;a&amp;b&#x27;&quot;}\" result=\"&quot;ok &lt;fine&gt;&quot;\">\n<summary>Tool Executed</summary>\n</details>");
     assert!(state.take(&json!("thinking"), &json!(3)).is_err_and(|e| e.is("TypeError")));
+}
+
+#[test]
+fn a_long_reasoning_keeps_its_beginning_live_and_in_the_final_answer() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("turn"), &json!("1")).unwrap();
+    state.take(&json!("thinking"), &json!(format!("INIZIO del ragionamento. {}FINE.", "passo ".repeat(1500)))).unwrap();
+    let text = state.render("").unwrap();
+    assert!(text.contains("INIZIO del ragionamento.") && text.contains("FINE.") && text.contains("done=\"false\""));
+    state.take(&json!("step"), &json!("✓ scrive main.rs")).unwrap();
+    let answer = state.answer_blocks();
+    assert!(answer.starts_with("<details type=\"reasoning\" done=\"true\""));
+    assert!(answer.find("INIZIO").unwrap() < answer.find("type=\"tool_calls\"").unwrap());
+    state.take(&json!("turn"), &json!("2")).unwrap();
+    state.take(&json!("thinking"), &json!(format!("{}ULTIMO", "x".repeat(13000)))).unwrap();
+    assert!(!state.render("").unwrap().contains("INIZIO"));
+    assert_eq!(state.reasoning.chars().count(), 12000);
+}
+
+const DIR: &str = r"~/Library/Application\ Support/Earendel/Projects/acct/bpm";
+
+#[test]
+fn test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted() {
+    let cli = json!({"runtime": "rust", "needs_launch": false});
+    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR)).unwrap();
+    assert_eq!(text, format!("Progetto verificato: build e test superati. È un programma da riga di comando in Rust. Per usarlo, apri il Terminale e scrivi:\n\n```\ncd {DIR}\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`.\n\nSe vuoi una copia, usa Scarica."));
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"}), Some(DIR)).unwrap();
+    assert!(text.contains("È un programma da riga di comando in Python.") && text.contains(&format!("```\ncd {DIR}\npython3 main.py a'b\n```")) && text.contains("ha stampato `ok 'x'`."));
+    assert!(super::delivery_text(&json!({"runtime": "node", "role": "backend"}), &json!("x"), &Value::Null, None, &Value::Null, Some(DIR)).unwrap().contains("È un servizio in Node."));
+}
+
+#[test]
+fn test_no_output_is_claimed_when_no_run_was_recorded() {
+    let cli = json!({"runtime": "rust", "needs_launch": false});
+    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR)).unwrap();
+    assert!(text.ends_with(&format!("```\ncd {DIR}\n./build/app\n```\n\nSe vuoi una copia, usa Scarica.")) && !text.contains("ha stampato"));
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 a.py", "output": ""}), Some(DIR)).unwrap();
+    assert!(!text.contains("ha stampato") && text.contains(&format!("```\ncd {DIR}\n```")));
+    let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &Value::Null, None).unwrap();
+    assert!(text.ends_with("Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));
+}
+
+#[test]
+fn test_a_window_app_says_where_it_is() {
+    let window = json!({"runtime": "rust", "needs_launch": true});
+    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, Some("orto"), &json!({"command": "build/app", "output": "x"}), Some(DIR)).unwrap();
+    assert_eq!(text, "Progetto verificato: build e test superati. È un’app con finestra in Rust. L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.");
+    let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR)).unwrap();
+    assert!(text.contains("Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania") && text.contains(&format!("```\nopen {DIR}/build\n```")) && text.ends_with("Se vuoi una copia, usa Scarica."));
+    for word in ["review statica", "accettazione", "Ecco cosa preparo", "ha stampato"] {
+        assert!(!text.contains(word));
+    }
+}
+
+#[test]
+fn test_real_reservations_stay_in_plain_words() {
+    let text = super::delivery_text(&json!({"runtime": "rust", "needs_launch": false}), &json!("build e test superati"),
+        &json!("Not delivered. Verified problems: 0 BPM prints inf."), None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR)).unwrap();
+    assert!(text.starts_with("Consegnato con riserve: build e test superati") && text.contains("0 BPM prints inf.") && text.contains("./build/app 120"));
+}
+
+#[test]
+fn test_the_project_folder_is_written_as_typed_in_the_terminal() {
+    assert_eq!(super::shell_path("/Users/p/Library/Application Support/Earendel/Projects/a/b", "/Users/p"), DIR.replace("acct/bpm", "a/b"));
+    assert_eq!(super::shell_path("/Users/px/a b'c", "/Users/p"), r"/Users/px/a\ b\'c");
+}
+
+#[test]
+fn test_the_brief_becomes_a_folded_step_above_the_others() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("step"), &json!("✓ scrive main.rs · 3 s")).unwrap();
+    state.note(&json!("Cosa avevo previsto"), &json!("Ecco cosa preparo: un contatore BPM."));
+    let blocks = state.answer_blocks();
+    assert!(blocks.find("name=\"Cosa avevo previsto\"").unwrap() < blocks.find("scrive main.rs").unwrap());
+    assert!(blocks.contains("result=\"&quot;Ecco cosa preparo: un contatore BPM.&quot;\""));
+}
+
+#[test]
+fn test_the_printed_folder_is_the_project_folder_where_build_app_is() {
+    // Coordinator review, 2026-10-28: a cd to the account folder made ./build/app "no such file".
+    let home = std::env::temp_dir().join(format!("earendel-folder-{}", std::process::id())).canonicalize().unwrap_or_else(|_| {
+        let p = std::env::temp_dir().join(format!("earendel-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        p.canonicalize().unwrap()
+    });
+    let project = home.join("Library/Application Support/Earendel/Projects/acct/progetto-6d1ce2dca4f8");
+    std::fs::create_dir_all(project.join("build")).unwrap();
+    std::fs::write(project.join("build/app"), "#!/bin/sh\n").unwrap();
+    let folder = super::shell_path(&project.to_string_lossy(), &home.to_string_lossy());
+    assert!(folder.starts_with(r"~/Library/Application\ Support/Earendel/Projects/acct/progetto-"), "{folder}");
+    let expanded = std::path::PathBuf::from(folder.replacen('~', &home.to_string_lossy(), 1).replace('\\', ""));
+    assert_eq!(expanded, project);
+    assert!(expanded.join("build/app").is_file());
+    let _ = std::fs::remove_dir_all(&home);
 }

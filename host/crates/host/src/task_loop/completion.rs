@@ -176,7 +176,7 @@ pub fn clarification_route(host: &Host, body: &mut Value, receipt: &Value) -> Re
 /// The action travels in the body (chat_agent.ROUTE_KEY). A route sent by the client is
 /// discarded. Exact formats (REA, frontend prototype, literal TXT) keep their own parsers.
 pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace: Option<&TraceRef>) -> Res<Vec<u8>> {
-    let (message_id, _chat_id, body) = ids_of(raw);
+    let (message_id, chat_id, body) = ids_of(raw);
     let Some(mut body) = body else { return Ok(raw.to_vec()) };
     if let Value::Object(m) = &mut body {
         m.shift_remove(crate::chat_agent::ROUTE_KEY);
@@ -190,7 +190,8 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         host.routing_set(
             key.clone(),
             json!({"kind": "routing", "phase": "instradamento", "started_at": pycompat::json::float(monotonic()),
-                   "limit_s": crate::chat_agent::agent_timeout_s().trunc() as i64}),
+                   "limit_s": crate::chat_agent::agent_timeout_s().trunc() as i64, "chat_id": chat_id,
+                   "auth": Value::Object(auth_from(headers))}),
         );
         let routed = async {
             let pending = host.services.runtime.pending_clarification(host, &body, headers).await?;

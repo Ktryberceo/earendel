@@ -41,6 +41,7 @@ from reasoning import (
     attach_decision,
     extend,
     progress_of,
+    status_line,
     resolution,
 )
 
@@ -1616,7 +1617,7 @@ async def route_entry(raw, headers, trace=None):
     if auth_from(headers) and not (rea_request(body) or frontend_prototype(body) or text_export(body)):
         key = message_id or object()
         ROUTING[key] = {'kind': 'routing', 'phase': 'instradamento', 'started_at': time.monotonic(),
-                        'limit_s': int(chat_agent.AGENT_TIMEOUT_S)}
+                        'limit_s': int(chat_agent.AGENT_TIMEOUT_S), 'chat_id': _chat_id, 'auth': auth_from(headers)}
         try:
             pending = await developer_runtime.pending_clarification(sys.modules[__name__], body, headers)
             if pending:
@@ -1936,6 +1937,50 @@ async def handle(reader, writer):
             pass
 
 
+# Status lines shown in pending answers: message id -> (chat id, auth, line).
+STATUS_SHOWN = {}
+
+
+def status_targets(now):
+    """Every answer that should show a status line now: message id -> (chat id, auth, line), or
+    None when its line must go (text has arrived, the turn settled, or a project's live view
+    took over the answer)."""
+    targets = {}
+    for key, turn in list(ROUTING.items()) + list(ACTIVE.items()):
+        if not isinstance(key, str) or not key or not turn.get('chat_id') or not turn.get('auth'):
+            continue
+        if turn.get('settled') or turn.get('shown_chars') or turn.get('developer_live') is not None:
+            targets[key] = None
+            continue
+        line = status_line(progress_of(turn, now))
+        targets[key] = (turn['chat_id'], turn['auth'], line) if line else None
+    return targets
+
+
+async def post_status(chat_id, message_id, auth, data):
+    try:
+        await exchange('POST', f'/api/v1/chats/{urllib.parse.quote(chat_id, safe="")}/messages/'
+                       f'{urllib.parse.quote(message_id, safe="")}/event',
+                       {**auth, 'content-type': 'application/json'},
+                       json.dumps({'type': 'status', 'data': data}).encode(), timeout=3)
+    except (OSError, ValueError, asyncio.TimeoutError):
+        pass
+
+
+async def status_tick(now):
+    """Once a second: post a line only when it changed, hide it once it is no longer wanted.
+    A status event sits above the answer's text, so a late one never replaces the text."""
+    targets = status_targets(now)
+    for message_id, (chat_id, auth, _line) in list(STATUS_SHOWN.items()):
+        if targets.get(message_id) is None:
+            STATUS_SHOWN.pop(message_id, None)
+            await post_status(chat_id, message_id, auth, {'description': '', 'done': True, 'hidden': True})
+    for message_id, target in targets.items():
+        if target is not None and (STATUS_SHOWN.get(message_id) or (None, None, None))[2] != target[2]:
+            STATUS_SHOWN[message_id] = target
+            await post_status(target[0], message_id, target[1], {'description': target[2], 'done': False})
+
+
 async def serve():
     await asyncio.to_thread(developer_sessions.sessions().prepare)
     routes = Path(os.environ.get('EARENDEL_PROJECTS_DIR', str(Path.home() / 'Library/Application Support/Earendel/Projects')))
@@ -1959,13 +2004,23 @@ async def serve():
         while True:
             await asyncio.to_thread(diagnostics.STORE.prune)
             await asyncio.sleep(60)
+
+    async def statuses():
+        while True:
+            await asyncio.sleep(1)
+            try:
+                await status_tick(time.monotonic())
+            except Exception:  # noqa: BLE001 - a status line never stops the module
+                pass
     diagnostics.STORE.emit({'event': 'runtime', 'session_id': diagnostics.SESSION, **diagnostics.identifiers()})
     maintenance_task = asyncio.create_task(maintenance())
+    status_task = asyncio.create_task(statuses())
     try:
         async with server:
             await server.serve_forever()
     finally:
         maintenance_task.cancel()
+        status_task.cancel()
         await asyncio.to_thread(developer_sessions.sessions().stop_all)
 
 

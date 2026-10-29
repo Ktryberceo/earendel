@@ -443,6 +443,55 @@ def _step_text(name, arguments, result):
     return f'{ok} {what}' + (f' ({detail})' if detail else '')
 
 
+
+STEP_TAIL_LINES, STEP_TAIL_CHARS = 6, 400
+_STEP_ARGUMENTS = ('path', 'command', 'profile', 'input', 'name')
+_OUTSIDE_PATH = re.compile(r'(?:(?<!\w)/(?:Users|tmp|private|home|var|etc|Volumes|opt)(?:/|\b)|\b[A-Za-z]:[\\/])\S*')
+
+
+_PROGRAM_RUN = re.compile(r'^(?:\./)?build/app(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)')
+
+
+def _example(name, arguments, result):
+    """A successful run of the program itself, as a person would type it, and its first output
+    line: the delivery's example (S4, 2026-10-28). Shell lines and runs fed on stdin do not count."""
+    if name != 'run_command' or not result.get('ok') or result.get('exit_code') != 0 or arguments.get('stdin'):
+        return None
+    command = ' '.join(str(arguments.get('command') or '').split())
+    output = next((line.strip() for line in str(result.get('stdout') or '').splitlines() if line.strip()), '')
+    if not output or len(command) > 120 or _SHELL_SYNTAX.search(command) or not _PROGRAM_RUN.match(command):
+        return None
+    return {'command': command, 'output': output[:80]}
+
+
+def example_from(history):
+    """The delivery's example: the last recorded clean run of the program itself, or None."""
+    for row in reversed(history if isinstance(history, list) else []):
+        if isinstance(row, dict) and row.get('phase') == 'command' and isinstance(row.get('command'), str):
+            found = _example('run_command', {'command': row['command'], **({'stdin': '1'} if row.get('with_stdin') else {})},
+                             {'ok': row.get('ok'), 'exit_code': row.get('exit_code'), 'stdout': row.get('stdout_head')})
+            if found:
+                return found
+    return None
+
+
+def _duration(seconds):
+    seconds = max(0, int(seconds))
+    return f'{seconds} s' if seconds < 60 else f'{seconds // 60}:{seconds % 60:02d}'
+
+
+def _step_row(name, arguments, result, seconds):
+    """One finished call as the chat shows it: a collapsed row (what, how it went, how long) that
+    opens on what was run and a short tail of its output (S4, 2026-10-28). Paths outside the
+    project never appear: the tail drops them and the row shows only the call's own arguments."""
+    shown = {key: str(arguments[key])[:200] for key in _STEP_ARGUMENTS if arguments.get(key) not in (None, '')}
+    streams = [str(result[key]) for key in ('stdout', 'stderr') if result.get(key)]
+    text = '\n'.join(streams or [str(result[key]) for key in ('detail', 'reason') if result.get(key)])
+    tail = '\n'.join(_OUTSIDE_PATH.sub('…', text).strip().splitlines()[-STEP_TAIL_LINES:])[-STEP_TAIL_CHARS:]
+    return {'name': _step_text(name, arguments, result).replace('`', '') + ' · ' + _duration(seconds),
+            'arguments': shown, 'output': tail}
+
+
 _ELIDED = re.compile(r'\[\d+ bytes elided\]')
 SHELL_ARGV = ['/bin/sh', '-c']
 # Text only a shell interprets: pipes, redirects, lists, substitutions, globs, comments.
@@ -1211,10 +1260,11 @@ class ToolLoopJob(DeveloperJob):
         self.tool_counts[name] = self.tool_counts.get(name, 0) + 1
         if name in ('write_file', 'apply_edit', 'delete_file'):
             before_change = self.source_snapshot()
+        started = time.monotonic()
         result, final = await self.call_tool(name, arguments, turn)
         if result is None:
             result = {'ok': False, 'reason': final.get('reason'), 'detail': final.get('detail')}
-        self.live('step', _step_text(name, arguments, result))
+        self.live('call', _step_row(name, arguments, result, time.monotonic() - started))
         after = self.source_state()
         if name in ('write_file', 'apply_edit', 'delete_file') and after != state:
             self._previous_sources = before_change
@@ -1519,9 +1569,13 @@ class ToolLoopJob(DeveloperJob):
                 return failure
         result = await self.run_argv(argv, timeout=min(120, self.remaining()),
                                      stdin=stdin.encode() if stdin is not None else None)
+        root = str(self.workspace.root).rstrip('/') + '/'
+        # The run as typed and the head of what it printed: the delivery quotes a real run (S4, 2026-10-28).
         self.history.append({'step': turn, 'phase': 'command', 'program': 'sh' if argv[:2] == SHELL_ARGV else
                              argv[0] if argv else '',
-                             **{key: value for key, value in result.items() if key not in ('artifacts', 'stdout', 'stderr')}})
+                             **{key: value for key, value in result.items() if key not in ('artifacts', 'stdout', 'stderr')},
+                             'command': ' '.join(command.split())[:200], 'with_stdin': stdin is not None,
+                             'stdout_head': str(result.get('stdout') or '').replace(root, '')[:200]})
         if self.cancel.is_set() or result.get('cancelled'):
             raise asyncio.CancelledError()
         if argv and result.get('reason') not in ('command_not_allowed', 'invalid_command', 'missing_built_program',

@@ -436,6 +436,84 @@ pub fn code(value: &Value, limit: usize) -> String {
     }
 }
 
+pub const STEP_TAIL_LINES: usize = 6;
+pub const STEP_TAIL_CHARS: usize = 400;
+
+/// `_example(name, arguments, result)`: a successful run of the program itself, as a person would
+/// type it, and its first output line: the delivery's example (S4, 2026-10-28). Shell lines and
+/// runs fed on stdin do not count.
+pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
+    if name != "run_command" || !py::truthy(get(result, "ok")) || get(result, "exit_code") != &json!(0) || py::truthy(get(arguments, "stdin")) {
+        return None;
+    }
+    let command = text::split_ws(&py::str_of(if get(arguments, "command").is_null() { &Value::Null } else { get(arguments, "command") })).join(" ");
+    let command = if py::truthy(get(arguments, "command")) { command } else { String::new() };
+    let stdout = if py::truthy(get(result, "stdout")) { py::str_of(get(result, "stdout")) } else { String::new() };
+    let output = py::splitlines(&stdout).into_iter().map(text::strip).find(|l| !l.is_empty()).unwrap_or("").to_string();
+    let program = pyre!(r"^(?:\./)?build/app(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)");
+    if output.is_empty() || text::len(&command) > 120 || pyre!(r"[|&;<>()$`*?\[\]{}~#\n]").is_search(&command) || !program.is_match(&command) {
+        return None;
+    }
+    Some(json!({"command": command, "output": text::head(&output, 80)}))
+}
+
+/// `example_from(history)`: the delivery's example, the last recorded clean run of the program
+/// itself, or None.
+pub fn example_from(history: &Value) -> Option<Value> {
+    for row in history.as_array()?.iter().rev() {
+        if !row.is_object() || get(row, "phase").as_str() != Some("command") || !get(row, "command").is_string() {
+            continue;
+        }
+        let mut arguments = json!({"command": get(row, "command")});
+        if py::truthy(get(row, "with_stdin")) {
+            arguments["stdin"] = json!("1");
+        }
+        let result = json!({"ok": get(row, "ok"), "exit_code": get(row, "exit_code"), "stdout": get(row, "stdout_head")});
+        if let Some(found) = example("run_command", &arguments, &result) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// `_duration(seconds)`: "41 s" under a minute, "1:15" from one minute.
+pub fn duration(seconds: f64) -> String {
+    let seconds = (seconds.max(0.0)) as i64;
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+/// `_step_row(name, arguments, result, seconds)`: one finished call as the chat shows it, a
+/// collapsed row (what, how it went, how long) that opens on what was run and a short tail of its
+/// output (S4, 2026-10-28). Paths outside the project never appear: the tail drops them and the
+/// row shows only the call's own arguments.
+pub fn step_row(name: &str, arguments: &Value, result: &Value, seconds: f64) -> Value {
+    let mut shown = Map::new();
+    for key in ["path", "command", "profile", "input", "name"] {
+        let value = get(arguments, key);
+        if !value.is_null() && value.as_str() != Some("") && py::has(arguments, key) {
+            shown.insert(key.into(), s(text::head(&py::str_of(value), 200)));
+        }
+    }
+    let mut parts: Vec<String> = ["stdout", "stderr"].iter().filter(|k| py::truthy(get(result, k))).map(|k| py::str_of(get(result, k))).collect();
+    if parts.is_empty() {
+        parts = ["detail", "reason"].iter().filter(|k| py::truthy(get(result, k))).map(|k| py::str_of(get(result, k))).collect();
+    }
+    let joined = parts.join("\n");
+    let outside = pyre!(r"(?:(?<!\w)/(?:Users|tmp|private|home|var|etc|Volumes|opt)(?:/|\b)|\b[A-Za-z]:[\\/])\S*");
+    let cleaned = outside.sub("\u{2026}", &joined, 0);
+    let lines = py::splitlines(text::strip(&cleaned));
+    let kept = lines[lines.len().saturating_sub(STEP_TAIL_LINES)..].join("\n");
+    json!({
+        "name": format!("{} \u{b7} {}", step_text(name, arguments, result).replace('`', ""), duration(seconds)),
+        "arguments": Value::Object(shown),
+        "output": text::tail(&kept, STEP_TAIL_CHARS),
+    })
+}
+
 /// One line a person can read: what Arc did and how it went.
 pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let ok = if py::truthy(get(result, "ok")) { "\u{2713}" } else { "\u{2717}" };
@@ -629,5 +707,59 @@ mod environment_gap_tests {
         assert!(runs_app("cat x | build/app"));
         assert!(!runs_app("ls build/apps"));
         assert!(!runs_app("mybuild/app"));
+    }
+}
+
+#[cfg(test)]
+mod step_row_tests {
+    use super::*;
+
+    #[test]
+    fn each_tool_call_is_a_row_with_duration_command_and_a_short_output_tail() {
+        let out = (0..20).map(|i| format!("riga {i}")).collect::<Vec<_>>().join("\n") + "\nerrore in /Users/persona/segreto/x.rs:3";
+        let row = step_row("run_command", &json!({"command": "cargo test", "stdin": ""}), &json!({"ok": true, "stdout": out, "exit_code": 0}), 41.4);
+        assert_eq!(row["name"], "✓ esegue: cargo test · 41 s");
+        assert_eq!(row["arguments"], json!({"command": "cargo test"}));
+        let output = row["output"].as_str().unwrap();
+        assert_eq!(output.lines().next(), Some("riga 15"));
+        assert!(output.lines().count() <= STEP_TAIL_LINES && !output.contains("/Users"));
+        let row = step_row("run_check", &json!({"profile": "rust_test"}), &json!({"ok": false, "stderr": "x".repeat(2000)}), 75.0);
+        assert_eq!(row["name"], "✗ controlla: rust_test (non riuscito) · 1:15");
+        assert!(row["output"].as_str().unwrap().chars().count() <= STEP_TAIL_CHARS);
+        let row = step_row("write_file", &json!({"path": "src/`main`.rs", "content": "fn main() {}"}), &json!({"ok": true}), 0.2);
+        assert_eq!((row["name"].as_str().unwrap(), &row["arguments"], &row["output"]), ("✓ scrive src/'main'.rs · 0 s", &json!({"path": "src/`main`.rs"}), &json!("")));
+    }
+}
+
+#[cfg(test)]
+mod example_tests {
+    use super::*;
+
+    #[test]
+    fn test_only_a_clean_run_of_the_program_itself_is_an_example() {
+        let ok = json!({"ok": true, "exit_code": 0, "stdout": "\n500.00\nsecond line\n"});
+        assert_eq!(example("run_command", &json!({"command": "build/app   120"}), &ok), Some(json!({"command": "build/app 120", "output": "500.00"})));
+        assert_eq!(example("run_command", &json!({"command": "python3 bpm.py 60"}), &ok).unwrap()["command"], "python3 bpm.py 60");
+        for (name, arguments, result) in [
+            ("run_check", json!({"command": "build/app 120"}), ok.clone()),
+            ("run_command", json!({"command": "build/app 120 | head"}), ok.clone()),
+            ("run_command", json!({"command": "ls build"}), ok.clone()),
+            ("run_command", json!({"command": "build/app 120", "stdin": "5"}), ok.clone()),
+            ("run_command", json!({"command": "build/app 0"}), json!({"ok": false, "exit_code": 1, "stderr": "errore"})),
+            ("run_command", json!({"command": "build/app"}), json!({"ok": true, "exit_code": 0, "stdout": "  \n"})),
+        ] {
+            assert_eq!(example(name, &arguments, &result), None, "{arguments}");
+        }
+    }
+
+    #[test]
+    fn test_the_example_is_the_last_clean_recorded_run_of_the_program() {
+        let row = |command: &str, ok: bool, code: i64, stdin: bool, out: &str| json!({"phase": "command", "program": "build/app", "ok": ok, "exit_code": code, "command": command, "with_stdin": stdin, "stdout_head": out});
+        let history = json!([row("build/app 60", true, 0, false, "1000.00\n"), row("build/app 120", true, 0, false, "500.00\n"),
+                             row("build/app 7", true, 0, true, "1\n"), row("build/app 3 | head", true, 0, false, "2\n"),
+                             row("build/app 0", false, 1, false, ""), {"phase": "check", "ok": true}]);
+        assert_eq!(example_from(&history), Some(json!({"command": "build/app 120", "output": "500.00"})));
+        assert_eq!(example_from(&json!([])), None);
+        assert_eq!(example_from(&json!([{"phase": "command", "program": "build/app", "ok": true, "exit_code": 0}])), None);
     }
 }
