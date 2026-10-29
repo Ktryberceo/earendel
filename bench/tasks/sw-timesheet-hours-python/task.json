@@ -1,0 +1,20 @@
+{
+  "id": "sw-timesheet-hours-python",
+  "domain": "software",
+  "language": "python",
+  "kind": "real",
+  "difficulty": 2,
+  "quick": false,
+  "requirements": [
+    "`python3 ore.py presenze.txt` prints the hours worked per date, standard library only",
+    "dates must exist in the calendar; one or more HH:MM-HH:MM intervals per line, spaces or tabs between them",
+    "the same date on several lines, even far apart, sums its intervals; touching intervals are fine",
+    "one `AAAA-MM-GG H:MM` line per date in increasing date order, then `totale H:MM` and `straordinario H:MM` (time beyond 8 hours per day, summed)",
+    "H:MM: hours without leading zeros, possibly above 24, minutes with two digits; no dates prints only the two summary lines",
+    "first invalid line (bad or impossible date, no interval, bad or impossible time, end not after start, overlap with an interval already read for that date): nothing on stdout, `errore alla riga N: ...` on stderr, exit 1"
+  ],
+  "added": "2026-10-28",
+  "verifier": "verify.py",
+  "level": "L3",
+  "notes": "The output must depend on the input (false-accept class of 2026-10-28, measured generically). Truth is the verifier's own calculator on 8 hand-written files (the request example, leap days, the 8-hour boundary, a whole day, non-adjacent repeated dates, tabs and touching intervals), 40 files generated with a fixed seed and a 1500-line year, plus 20 pairs of files that differ by one minute, one date or one interval moved: both members of a pair are compared exactly, and identical reports for files whose truths differ are named as such. A program that prints the same report for every file, or the request example's report for another file, fails with that message first. 15 malformed files check exit 1, empty stdout and the line number of the first bad line. Broken references: `broken` prints the request example's report whatever the file (output ignores the input); `broken-adjacent` merges a date's lines only when they are adjacent (itertools.groupby without sorting), which passes the request example."
+}

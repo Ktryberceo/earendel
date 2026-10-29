@@ -648,24 +648,29 @@ pub fn project_continuation(text: &Value) -> bool {
     continuation && !creation
 }
 
-/// `delivery_headline(verification, concerns)`: the first sentence of a delivery. With review
-/// concerns (delivered after two review blocks, 2026-10-24) it never says verified and asks for
-/// the person's reply in the same chat.
-pub fn delivery_headline(verification: &Value, concerns: &Value) -> R<String> {
+/// `delivery_headline(verification, concerns, acceptance)`: the first sentence of a delivery,
+/// written by the host (`developer_checker::headline`). "Progetto verificato" only when the
+/// independent checker observed the acceptance contract passing on the delivered source and no
+/// review concern is open (2026-10-28: "verificato" had meant only "no review concern").
+pub fn delivery_headline(verification: &Value, concerns: &Value, acceptance: &Value) -> R<String> {
     let verification = py::str_of(verification);
-    if !py::truthy(concerns) {
-        return Ok(format!("Progetto verificato: {verification}."));
-    }
-    let Some(concerns) = concerns.as_str() else {
+    if py::truthy(concerns) && !concerns.is_string() {
         return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'replace'", py::type_name(concerns))));
-    };
-    let words = pycompat::text::split_ws(&concerns.replace("Not delivered. Verified problems:", "")).join(" ");
-    let detail = pycompat::text::head(&words, 600);
-    Ok(format!(
-        "Consegnato con riserve: {verification}, e il programma ha funzionato sui file disponibili, \
-         ma la revisione del codice segnala ancora: {detail} Provalo e, se qualcosa non va, \
-         scrivimelo qui: continuo dallo stesso progetto."
-    ))
+    }
+    earendel_job::developer_checker::headline(&verification, concerns, acceptance).map_err(|e| RtErr::raise("ValueError", e.message().to_string()))
+}
+
+/// `acceptance_receipt(result)`: the checker's verdict as the receipt keeps it.
+pub fn acceptance_receipt(result: &Value) -> Vec<(&'static str, Value)> {
+    let acceptance = result.get("acceptance").filter(|v| v.is_object()).cloned().unwrap_or(json!({}));
+    let g = |k: &str| acceptance.get(k).cloned().unwrap_or(Value::Null);
+    let state = if py::truthy(&g("state")) { g("state") } else { json!("absent") };
+    vec![
+        ("labelled_verified", json!(earendel_job::developer_checker::labelled_verified(result))),
+        ("acceptance", json!({"state": state, "reason": g("reason"),
+                              "checks": acceptance.get("checks").cloned().unwrap_or(json!(0)),
+                              "ran": acceptance.get("ran").cloned().unwrap_or(json!(0))})),
+    ]
 }
 
 /// `shell_path(path, home)`: a folder as a person types it in the Terminal, `~` for the home folder
@@ -680,13 +685,13 @@ pub fn shell_path(path: &str, home: &str) -> String {
     pycompat::pyre!(r"([^\w@%+=:,./~-])").sub(r"\\\1", &text, 0)
 }
 
-/// `delivery_text(contract, verification, concerns, desktop_name, example, project_dir)`: a delivery
+/// `delivery_text(contract, verification, concerns, desktop_name, example, project_dir, acceptance)`: a delivery
 /// written for a person (S4, 2026-10-28): whether it was verified, what it is, and how to use it
 /// where it already is, in Earendel's project folder: the Terminal command, with the output of a run
 /// the job really made, never an invented one; the download is only a copy. No remark that does not
 /// apply to this kind of project, no internal terms, never "created" for a project that was only
 /// checked.
-pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<String> {
+pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, acceptance: &Value) -> R<String> {
     let runtime = py::dget(contract, "runtime")?;
     let window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
     let kind = if window {
@@ -704,7 +709,7 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         Some("node") => Some("Node"),
         _ => None,
     };
-    let mut text = format!("{} È {kind}", delivery_headline(verification, concerns)?);
+    let mut text = format!("{} È {kind}", delivery_headline(verification, concerns, acceptance)?);
     text.push_str(&match language {
         Some(language) => format!(" in {language}."),
         None => ".".into(),
@@ -1314,18 +1319,18 @@ impl<'e> Rt<'e> {
     }
 
     /// `delivery_text(...)` on the turn's contract (a live dict or its JSON).
-    pub fn delivery_text(&self, contract: &Value, verification: &str, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>) -> R<String> {
+    pub fn delivery_text(&self, contract: &Value, verification: &str, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, acceptance: &Value) -> R<String> {
         if let Some(f) = self.global("delivery_text") {
             let name = desktop_name.map(s).unwrap_or(Value::Null);
             let dir = project_dir.map(s).unwrap_or(Value::Null);
-            let v = self.call_global(&f, vec![contract.clone(), s(verification), concerns.clone(), name, example.clone(), dir], Map::new(), Mode::Sync)?;
+            let v = self.call_global(&f, vec![contract.clone(), s(verification), concerns.clone(), name, example.clone(), dir, acceptance.clone()], Map::new(), Mode::Sync)?;
             return self.str(&v);
         }
         let mut plain = Map::new();
         for key in ["runtime", "needs_launch", "role"] {
             plain.insert(key.into(), self.get(contract, key)?);
         }
-        delivery_text(&Value::Object(plain), &s(verification), concerns, desktop_name, example, project_dir)
+        delivery_text(&Value::Object(plain), &s(verification), concerns, desktop_name, example, project_dir, acceptance)
     }
 
     /// `live_line(turn, now)`: the turn's status line (`reasoning.status_line`), in the answer itself:

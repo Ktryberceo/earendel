@@ -351,7 +351,8 @@ impl<'e> Rt<'e> {
         let example = earendel_job::developer_tools::example_from(&Value::Array(rows.clone())).unwrap_or(Value::Null);
         let concerns = self.get(&result_ref, "review_concerns")?;
         let project_dir = self.project_folder(workspace)?;
-        let mut text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref())?;
+        let acceptance = self.get(&result_ref, "acceptance")?;
+        let mut text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?;
         text.push_str(&self.migration_notice(turn)?);
         let brief = self.attr_or_none(&job, "brief")?;
         let live = self.get(turn, "developer_live")?;
@@ -382,7 +383,10 @@ impl<'e> Rt<'e> {
                 ("sha256", self.item(&result_ref, "sha256")?),
                 ("launch_observed", json!(false)),
                 ("desktop_saved", json!(!desktop.is_null())),
-            ],
+            ]
+            .into_iter()
+            .chain(super::acceptance_receipt(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance})))
+            .collect(),
         )?;
         self.private_write(record, &receipt)?;
         self.publication_remaining(turn)?;

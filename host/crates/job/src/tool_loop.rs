@@ -45,6 +45,12 @@ pub struct ToolState {
     pub acceptance_spec: Value,
     pub acceptance_asked: bool,
     pub acceptance_waived: BTreeSet<String>,
+    /// The acceptance contract (developer_checker), Null when absent or invalid.
+    pub acceptance_contract: Value,
+    pub contract_asked: bool,
+    /// The checker's last verdict (with the source state it ran on), Null before it ran.
+    pub checker_verdict: Value,
+    pub checker_blocks: i64,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -195,6 +201,132 @@ impl Generator for SpecGenerator<'_> {
             }
         })
     }
+}
+
+/// A structured call of the checker (`generate(messages, SCHEMA, validator, timeout, False,
+/// 'acceptance')`): the contract and the judge, on the reviewer's model, never on the code.
+struct CheckerGenerator<'a> {
+    job: &'a Job,
+    h: &'a Host<'a>,
+    messages: Value,
+    schema: &'static Value,
+    name: &'static str,
+    limit: i64,
+    callable: Option<&'a dyn crate::jobs_host::Callable>,
+}
+
+impl Generator for CheckerGenerator<'_> {
+    fn generate<'a>(&'a self, _model: Value, _view: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let limit = py_min(timeout, json!(self.limit));
+            match self.callable {
+                Some(generate) => {
+                    let (schema, validator) = crate::jobs_bridge::v2_schema_args(self.name, self.schema)?;
+                    generate.call(vec![self.messages.clone(), schema, validator, limit, json!(false), s("acceptance")], Map::new(), scope).await
+                }
+                None => {
+                    let model = if py::truthy(&self.job.a().review_v2_model) { self.job.a().review_v2_model.clone() } else { self.job.st().model.clone() };
+                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default };
+                    let generate = crate::developer_review_v2::ollama_generate(model, json!(crate::developer_review_v2::THINK_CALL_LIMIT_S), json!(11434), &chat);
+                    let validator = crate::developer_review_v2::validator_for(self.schema);
+                    use crate::developer_review_v2::Generate;
+                    let (value, metrics) = generate
+                        .generate(self.messages.clone(), self.schema, &validator, limit, json!(false), "acceptance")
+                        .await
+                        .map_err(JobError::from)?;
+                    Ok(py::tuple(vec![value, metrics]))
+                }
+            }
+        })
+    }
+}
+
+/// The checker's judge through the job's generation guard (deadline, engine retry).
+struct CheckerJudge<'a> {
+    job: &'a Job,
+    h: &'a Host<'a>,
+}
+
+impl crate::developer_checker::Judge for CheckerJudge<'_> {
+    fn judge<'a>(&'a self, messages: Value, schema: &'static Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let generator = CheckerGenerator {
+                job: self.job, h: self.h, messages, schema, name: "JUDGE_SCHEMA",
+                limit: crate::developer_checker::JUDGE_LIMIT_S, callable: self.h.judge_generate,
+            };
+            let (value, _) = py::unpack2(self.job.generation(self.h, &generator, json!([])).await?)?;
+            Ok(value)
+        })
+    }
+}
+
+/// `developer_checker.ollama_vision(self.chat)`: the vision model reads an image the program wrote.
+struct CheckerVision<'a> {
+    h: &'a Host<'a>,
+}
+
+impl crate::developer_checker::Vision for CheckerVision<'_> {
+    fn see<'a>(&'a self, prompt: String, image: Vec<u8>) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            use crate::developer_checker as checker;
+            if let Some(vision) = self.h.vision {
+                return vision.call(vec![s(&prompt), py::bytes_value(&image)], Map::new(), Scope::default()).await;
+            }
+            let messages = json!([{"role": "user", "content": prompt, "images": [base64(&image)]}]);
+            let reply = match self.h.chat {
+                Some(chat) => {
+                    let mut kwargs = Map::new();
+                    kwargs.insert("format_schema".into(), checker::vision_schema().clone());
+                    kwargs.insert("num_predict".into(), json!(600));
+                    kwargs.insert("num_ctx".into(), json!(8192));
+                    let pair = chat.call(vec![s(checker::VISION_MODEL), messages, json!([]), json!(checker::VISION_LIMIT_S)], kwargs, Scope::default()).await?;
+                    py::unpack2(pair)?.0
+                }
+                None => {
+                    let turn = crate::ollama::ChatTurn {
+                        model: checker::VISION_MODEL.into(),
+                        messages,
+                        tools: json!([]),
+                        timeout: Some(checker::VISION_LIMIT_S as f64),
+                        port: 11434,
+                        format_schema: Some(checker::vision_schema().clone()),
+                        think: json!(false),
+                        num_predict: json!(600),
+                        num_ctx: json!(8192),
+                        model_sampling: false,
+                        think_budget: None,
+                        actor_num_ctx: json!(dt::actor_num_ctx()),
+                        keep_alive: s(crate::ollama::KEEP_ALIVE),
+                        stream_limit: dt::STREAM_LIMIT_BYTES,
+                        max_plan_bytes: dj::MAX_PLAN_BYTES,
+                    };
+                    let mut sink = earendel_core::ollama_stream::NoSink;
+                    match crate::ollama::chat_turn(&turn, &mut sink, std::future::pending::<()>()).await {
+                        Ok((reply, _)) => reply,
+                        Err(_) => return Err(JobError::value("vision_unavailable")),
+                    }
+                }
+            };
+            let value: Value = serde_json::from_str(&py::str_or_empty(get(&reply, "content"))).map_err(|_| JobError::value("vision_invalid"))?;
+            if !get(&value, "matches").is_boolean() {
+                return Err(JobError::value("vision_invalid"));
+            }
+            Ok(value)
+        })
+    }
+}
+
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
 }
 
 fn not_executed(cfg: &ToolsConfig) -> Value {
@@ -2057,6 +2189,14 @@ impl Job {
                 ])), None));
             }
         }
+        if self.a().contract_first {
+            let checking = monotonic();
+            let refusal = self.run_checker(h, turn).await;
+            self.spent("checker", checking);
+            if let Some(refusal) = refusal? {
+                return Ok((Some(refusal), None));
+            }
+        }
         let mut reconsideration = Value::Null;
         if self.review_no_progress(h)? {
             reconsideration = self.reconsideration(summary);
@@ -2191,6 +2331,11 @@ impl Job {
             ("launch_observed", json!(false)),
             ("desktop_saved", json!(false)),
         ]);
+        drop(st);
+        if self.a().contract_first {
+            py::set(&mut final_, "acceptance", self.acceptance_verdict(h)?);
+        }
+        let st = self.st();
         if py::truthy(&st.tl.review_concerns) {
             py::set(&mut final_, "review_concerns", st.tl.review_concerns.clone());
         }
@@ -2359,9 +2504,128 @@ impl Job {
             out = self.with_summary(out);
             return Ok(Some(out));
         }
-        let line = crate::developer_brief::understood(&brief, 10).map_err(JobError::from)?;
+        let mut line = crate::developer_brief::understood(&brief, 10).map_err(JobError::from)?;
+        if self.a().contract_first {
+            self.make_contract(h).await?;
+            let contract = self.st().tl.acceptance_contract.clone();
+            if py::truthy(&contract) {
+                line = format!("{line}\n{}", crate::developer_checker::contract_text(&contract));
+            }
+        }
         self.phase(h, &line).await?;
         Ok(None)
+    }
+
+    /// The acceptance contract: 2-4 checks "given this input, a person sees this", from the request
+    /// alone, before any code. A failed call never blocks: nobody then observes the contract, and the
+    /// delivery says so.
+    pub async fn make_contract(&self, h: &Host<'_>) -> JR<()> {
+        use crate::developer_checker as checker;
+        if self.st().tl.contract_asked {
+            return Ok(());
+        }
+        self.tl(|t| t.contract_asked = true);
+        let contract = self.contract();
+        let files: Vec<(String, String)> = self
+            .input_previews()
+            .into_iter()
+            .map(|(path, lines)| (path.rsplit('/').next().unwrap_or(&path).to_string(), lines))
+            .collect();
+        let messages = checker::contract_messages(&py::str_of(py::idx(&contract, "request")?), &py::str_of(py::idx(&contract, "runtime")?), &files);
+        let generator = CheckerGenerator {
+            job: self, h, messages, schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
+            limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
+        };
+        let started = monotonic();
+        let outcome = async { py::unpack2(self.generation(h, &generator, json!([])).await?) }.await;
+        self.spent("contract", started);
+        match outcome {
+            Ok((value, metrics)) => {
+                let valid = checker::validate_contract(&value);
+                self.tl(|t| t.acceptance_contract = valid.clone());
+                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(!valid.is_null())),
+                                            ("contract", valid), ("metrics", metrics)]));
+            }
+            Err(error) if error.is("ValueError") || error.is("OSError") => {
+                if error.message() == "developer_deadline" {
+                    return Err(error);
+                }
+                let reason = py::or(error.message(), &error.type_name()).to_string();
+                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(false)), ("reason", s(&reason))]));
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    /// The independent checker on the current source: it sees neither the code nor Arc's tests.
+    /// Returns a finish refusal while the checker may still block, else None.
+    pub async fn run_checker(&self, h: &Host<'_>, turn: i64) -> JR<Option<Value>> {
+        use crate::developer_checker as checker;
+        self.phase(h, "Progetto: provo il programma come lo useresti tu.").await?;
+        let attachments: Vec<(String, Vec<u8>)> = self
+            .copied_inputs()
+            .iter()
+            .map(|item| (py::str_of(get(item, "name")), py::bytes_of(get(item, "data")).unwrap_or_default()))
+            .collect();
+        let contract = self.st().tl.acceptance_contract.clone();
+        let state = self.source_state(h)?;
+        let judge = CheckerJudge { job: self, h };
+        let vision = CheckerVision { h };
+        let verdict = checker::check(h.workspace, &contract, &attachments, Some(&judge), Some(&vision), &h.cancel.as_value(), &s(&state)).await?;
+        if h.cancel.is_set() {
+            return Err(JobError::cancelled());
+        }
+        self.tl(|t| t.checker_verdict = verdict.clone());
+        self.history_push(dict(vec![
+            ("step", json!(turn)),
+            ("phase", s("checker")),
+            ("state", get(&verdict, "state").clone()),
+            ("reason", get(&verdict, "reason").clone()),
+            ("detail", s(text::head(&py::str_or_empty(get(&verdict, "detail")), 300))),
+            ("checks", get(&verdict, "checks").clone()),
+            ("ran", get(&verdict, "ran").clone()),
+            ("observed", get(&verdict, "observed").clone()),
+        ]));
+        let reason = get(&verdict, "reason").as_str().unwrap_or("").to_string();
+        if get(&verdict, "state").as_str() != Some("observed_pass") && checker::blocking(&reason)
+            && self.st().tl.checker_blocks < checker::CHECKER_BLOCKS_PER_JOB
+        {
+            self.tl(|t| t.checker_blocks += 1);
+            return Ok(Some(checker::feedback(&verdict)));
+        }
+        Ok(None)
+    }
+
+    /// The checker's verdict for exactly the delivered source; a verdict on older code is stale.
+    pub fn acceptance_verdict(&self, h: &Host<'_>) -> JR<Value> {
+        let (verdict, contract) = {
+            let st = self.st();
+            (st.tl.checker_verdict.clone(), st.tl.acceptance_contract.clone())
+        };
+        let without_observed = |v: &Value| {
+            let mut v = v.clone();
+            if let Value::Object(m) = &mut v {
+                m.shift_remove("observed");
+            }
+            v
+        };
+        if verdict.is_null() {
+            return Ok(dict(vec![
+                ("state", s("reserved")),
+                ("reason", s(if contract.is_null() { "no_contract" } else { "not_executed" })),
+                ("detail", s("")),
+                ("checks", json!(py::list(get(&contract, "checks")).len())),
+                ("ran", json!(0)),
+            ]));
+        }
+        let mut out = without_observed(&verdict);
+        if get(&verdict, "source_state").as_str() != Some(self.source_state(h)?.as_str()) {
+            py::set(&mut out, "state", s("reserved"));
+            py::set(&mut out, "reason", s("stale"));
+            py::set(&mut out, "detail", s(""));
+        }
+        Ok(out)
     }
 
     // Project memory and the person's preferences (M1.16) ------------------
@@ -2554,6 +2818,13 @@ impl Job {
         if self.a().brief_first && self.st().tl.brief.is_null() {
             if let Some(stopped) = self.make_brief(h).await? {
                 return Ok(stopped);
+            }
+        }
+        if self.a().contract_first && !self.st().tl.contract_asked {
+            self.make_contract(h).await?;
+            let contract = self.st().tl.acceptance_contract.clone();
+            if py::truthy(&contract) {
+                self.phase(h, &crate::developer_checker::contract_text(&contract)).await?;
             }
         }
         let opening = self.opening(h)?;

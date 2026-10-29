@@ -22,7 +22,7 @@ DIFFS=("calculator_diff.py --cases 300" "csv_diff.py --count 300" "difflib_diff.
        "developer_variants_diff.py --count 300" "developer_review_diff.py --cases 300" \
        "developer_python_diagnostics_diff.py --cases 300" "developer_skills_diff.py" \
        "frontend_prototype_diff.py --limit 200" "regex_diff.py --limit 1000" \
-       "chat_context_diff.py" "delivery_text_diff.py")
+       "chat_context_diff.py" "delivery_text_diff.py" "developer_checker_diff.py --count 1000")
 [ -n "${EARENDEL_DIFFS:-}" ] && IFS=';' read -r -a DIFFS <<< "$EARENDEL_DIFFS"
 for diff in "${DIFFS[@]}"; do
   read -r -a args <<< "$diff"

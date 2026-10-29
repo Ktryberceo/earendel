@@ -25,6 +25,8 @@ VERIFICATIONS = ['build e test superati', 'controlli sui sorgenti e test superat
 CONCERNS = [None, '', 'Not delivered. Verified problems:  0 BPM   prints inf.', 'x' * 900]
 DESKTOPS = [None, '', 'orto']
 DIRS = [None, '', '~/Library/Application\\ Support/Earendel/Projects/a/b']
+ACCEPTANCES = [None, {'state': 'observed_pass', 'reason': None, 'detail': ''},
+               {'state': 'reserved', 'reason': 'input_ignored', 'detail': 'same output for 3 inputs'}]
 PATHS = ['/Users/p/Library/Application Support/Earendel/Projects/a/b', '/Users/p', '/Users/px/a b', "/tmp/x'y$z",
          '/Users/p/è ok/(1)', '', '/Users/p/', 'relative/dir']
 HOMES = ['/Users/p', '/Users/p/', '', '/']
@@ -56,7 +58,7 @@ async def main():
     assert PY_DELIVERY is not rust_delivery and PY_EXAMPLE is not rust_example
     assert PY_FROM is not rust_from and PY_PATH is not rust_path
     cases = differences = 0
-    for args in itertools.product(CONTRACTS, VERIFICATIONS, CONCERNS, DESKTOPS, EXAMPLES, DIRS):
+    for args in itertools.product(CONTRACTS, VERIFICATIONS, CONCERNS, DESKTOPS, EXAMPLES, DIRS, ACCEPTANCES):
         cases += 1
         python, rust = outcome(PY_DELIVERY, *args), outcome(rust_delivery, *args)
         if python != rust:

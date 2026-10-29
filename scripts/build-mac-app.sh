@@ -69,6 +69,7 @@ cp scripts/licenses/hermes-agent-MIT.txt "${APP}/Contents/Resources/licenses/her
 # Learned skills refuse bench task text; the app carries only hashes of it (M1.24).
 "${PYTHON:-python3}" scripts/developer_skill_learning.py bench-shingles > "${APP}/Contents/Resources/bench_shingles.json"
 cp scripts/developer_acceptance.py "${APP}/Contents/Resources/developer_acceptance.py"
+cp scripts/developer_checker.py "${APP}/Contents/Resources/developer_checker.py"
 cp scripts/developer_variants.py "${APP}/Contents/Resources/developer_variants.py"
 cp scripts/developer_memory.py "${APP}/Contents/Resources/developer_memory.py"
 cp -R scripts/developer-skills "${APP}/Contents/Resources/developer-skills"
@@ -177,6 +178,7 @@ required=(
   developer_sessions.py
   developer_api.py
   developer_acceptance.py
+  developer_checker.py
   developer_variants.py
   developer_memory.py
   developer_skills.py

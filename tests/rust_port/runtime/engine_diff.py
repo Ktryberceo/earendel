@@ -52,6 +52,7 @@ def inventories():
 def describe(cls):
     return {'name': cls.__name__, 'tool_loop': issubclass(cls, ToolLoopJob), 'review_v2': issubclass(cls, ReviewV2Mixin),
             'brief_first': bool(getattr(cls, 'brief_first', False)), 'acceptance_first': bool(getattr(cls, 'acceptance_first', False)),
+            'contract_first': bool(getattr(cls, 'contract_first', False)),
             'shell': bool(getattr(cls, 'shell', True)), 'review_v2_model': getattr(cls, 'review_v2_model', None),
             'review_v2_thinking': getattr(cls, 'review_v2_thinking', True)}
 

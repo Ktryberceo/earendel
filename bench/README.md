@@ -100,6 +100,22 @@ Lines written by `bench/run.py` also carry `runner`, `domain`, `difficulty`, `mo
 hidden verifier disagree. Only lines with `runner` count in `bench/report.py`; the hand-written
 lines before 2026-10-18 are history.
 
+Since 2026-10-28 runner lines also carry:
+
+- `labelled_verified` (bool): whether the app would have opened the delivery with "Progetto
+  verificato", computed by `developer_checker.labelled_verified(job_result)`, the same function the
+  chat uses (job ok, no open review concern, acceptance state `observed_pass`);
+- `acceptance`: `{"state": "observed_pass" | "reserved", "reason": <code or null>}` from the job's
+  acceptance checker, or `null` when the job carried none;
+- `contract: false` when the run used `--no-contract` (the job without `contract_first`).
+
+A **false accept** is a run labelled verified that the hidden verifier rejected (verdict `fail`,
+or an outcome later corrected to `false_pass`). `bench/report.py` prints, per model and overall,
+`false_accepts` and `false_accept_rate` = false accepts / runs labelled verified, over the same runs
+as the pass rate; the rate is `null` (shown as n/a) when no run was labelled. Lines written before
+the field existed are reported as unknown and excluded from the rate: their label is never guessed.
+`bench/run.py` prints the same counts for the runs of one invocation.
+
 When an audit finds that a runner line blamed the wrong party (for example a host defect read as a
 model failure), append an audit line with `"runner": "audit"`, the corrected `outcome` and
 `"supersedes": <line number>`; never edit the original. The report then counts the audit line

@@ -281,6 +281,7 @@ class Call:
             job_class = with_review_v2(ToolLoopJob, model=self.dec(choice['review_model']))
             job_class.brief_first = True   # spec first (M1.8)
             job_class.acceptance_first = True   # run the program before the review (2026-10-19)
+            job_class.contract_first = True   # acceptance contract and independent checker (0.3.1)
             return job_class
         return self.guarded(build)
 

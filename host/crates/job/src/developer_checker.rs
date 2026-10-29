@@ -1,0 +1,914 @@
+//! Port of `developer_checker`: the acceptance contract and the independent checker (0.3.1;
+//! design: docs/acceptance-checks.md).
+//!
+//! 2026-10-28 native chat: a program was delivered as "Progetto verificato" while its output never
+//! changed with its input. The word came from "no review concern", not from anything a person would
+//! have seen. Here the contract (2-4 checks "given this input, a person sees this", written from the
+//! request alone before any code) is run on the delivered artifact by a checker that sees neither the
+//! code nor Arc's tests, with universal sanity checks (output exists, follows its input, survives a
+//! small change). The delivery's first words come from that verdict ([`headline`]), never from the model.
+//!
+//! Semantics follow the Python module line by line; `tests/rust_port/developer_checker_diff.py` holds
+//! the two hosts identical on the pure functions.
+
+use std::sync::OnceLock;
+
+use pycompat::text;
+use serde_json::{json, Map, Value};
+
+use crate::developer_review_v2::Fut;
+use crate::jobs_host::{JobError, Workspace, JR};
+use crate::jobs_py::{self as py, dict, get, s};
+
+pub const KINDS: [&str; 5] = ["cli", "file", "image", "window", "none"];
+pub const MAX_CHECKS: usize = 4;
+pub const MAX_SHOWS: usize = 6;
+pub const CONTRACT_LIMIT_S: i64 = 600;
+pub const JUDGE_LIMIT_S: i64 = 300;
+pub const VISION_LIMIT_S: i64 = 120;
+pub const VISION_MODEL: &str = "qwen3-vl:8b";
+pub const RUN_LIMIT_S: i64 = 30;
+pub const OBSERVE_SECONDS: i64 = 4;
+pub const MAX_OBSERVED_CHARS: usize = 4000;
+pub const MAX_FILE_CHARS: usize = 16 * 1024;
+pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub const CHECK_DIR: &str = "build/checker-in";
+pub const IMAGE_SUFFIXES: [&str; 8] = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"];
+/// Finish refusals the checker may cost one job (no single host gate may spend the turn budget).
+pub const CHECKER_BLOCKS_PER_JOB: i64 = 2;
+
+pub const CONTRACT_INSTRUCTION: &str = include_str!("../texts/checker_contract_instruction.txt");
+pub const JUDGE_INSTRUCTION: &str = include_str!("../texts/checker_judge_instruction.txt");
+pub const VISION_PROMPT: &str = "Describe what this image shows in one or two sentences (saw). Then say whether it shows this (matches): {sees}";
+
+fn embedded(cell: &'static OnceLock<Value>, raw: &'static str) -> &'static Value {
+    cell.get_or_init(|| serde_json::from_str(raw).expect("embedded schema"))
+}
+pub fn contract_schema() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    embedded(&CELL, include_str!("../texts/checker_contract_schema.json"))
+}
+pub fn judge_schema() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    embedded(&CELL, include_str!("../texts/checker_judge_schema.json"))
+}
+pub fn vision_schema() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    embedded(&CELL, include_str!("../texts/checker_vision_schema.json"))
+}
+
+/// The delivery's reasons, written by the host (Italian, like every chat text), in priority order.
+pub const REASONS: [(&str, &str); 11] = [
+    ("no_contract", "non ho potuto preparare le prove per usarlo come lo useresti tu, quindi nessuno l’ha visto funzionare"),
+    ("not_runnable", "non c’è niente da eseguire che io possa provare come lo useresti"),
+    ("not_executed", "non sono riuscito a eseguire il programma come lo useresti"),
+    ("stale", "il codice è cambiato dopo l’ultima prova, quindi la versione consegnata non è stata provata"),
+    ("program_failed", "il programma si è fermato o non ha risposto in una delle prove"),
+    ("no_output", "in una delle prove il programma non ha mostrato niente"),
+    ("input_ignored", "con dati diversi il programma ha dato esattamente lo stesso risultato, quindi sembra ignorare i dati che riceve"),
+    ("not_coherent", "con un piccolo cambiamento ai dati il programma si è fermato o non ha mostrato niente"),
+    ("missing_text", "in una delle prove il risultato non contiene quello che la richiesta fa aspettare"),
+    ("not_matched", "in una delle prove il risultato non corrisponde a quello che la richiesta fa aspettare"),
+    ("not_judged", "non ho potuto confrontare il risultato di ogni prova con quello che ti aspetti"),
+];
+pub const BLOCKING: [&str; 6] = ["program_failed", "no_output", "input_ignored", "not_coherent", "missing_text", "not_matched"];
+
+fn reason_text(code: &str) -> Option<&'static str> {
+    REASONS.iter().find(|(k, _)| *k == code).map(|(_, v)| *v)
+}
+fn reason_order(code: &str) -> usize {
+    REASONS.iter().position(|(k, _)| *k == code).unwrap_or(99)
+}
+pub fn blocking(code: &str) -> bool {
+    BLOCKING.contains(&code)
+}
+
+/// `contract_messages(request, runtime, files)`; files: (name, first lines) of the attachments.
+pub fn contract_messages(request: &str, runtime: &str, files: &[(String, String)]) -> Value {
+    let mut attached = String::new();
+    if !files.is_empty() {
+        let rows: Vec<String> = files.iter().map(|(name, lines)| format!("{name}:\n{lines}")).collect();
+        attached = format!("\n<attached_files>\n{}\n</attached_files>", rows.join("\n"));
+    }
+    json!([
+        {"role": "system", "content": CONTRACT_INSTRUCTION},
+        {"role": "user", "content": format!("<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>{attached}")},
+    ])
+}
+
+fn safe_name(name: &str) -> bool {
+    pycompat::pyre!(r"[\w][\w.-]{0,79}").is_fullmatch(name)
+}
+
+/// `validate_contract(value)`: the contract, cleaned, or Null when it cannot be checked.
+pub fn validate_contract(value: &Value) -> Value {
+    let kind = get(value, "kind").as_str().unwrap_or("");
+    if !py::is_dict(value) || !KINDS.contains(&kind) {
+        return Value::Null;
+    }
+    let command: Vec<Value> = py::list(get(value, "command")).iter().filter(|p| p.as_str().is_some_and(|t| !t.is_empty())).cloned().collect();
+    let mut checks = Vec::new();
+    for check in py::list(get(value, "checks")) {
+        let Some(sees) = get(check, "sees").as_str().filter(|t| !text::strip(t).is_empty() && py::is_dict(check)) else { continue };
+        let given = if py::is_dict(get(check, "given")) { get(check, "given").clone() } else { json!({}) };
+        let files: Vec<&Value> = py::list(get(&given, "files")).iter().filter(|f| py::is_dict(f)).collect();
+        if files.iter().any(|f| {
+            let name = get(f, "name").as_str();
+            name.is_none_or(|n| !safe_name(n) || n.contains("..")) || !get(f, "text").is_string()
+        }) {
+            continue;
+        }
+        let keys = get(&given, "keys").as_str().unwrap_or("").to_string();
+        if !keys.is_empty()
+            && !pycompat::pyre!(r"[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?(,[A-Za-z0-9]{1,8}@\d{1,2}(\.\d)?){0,9}").is_fullmatch(&keys)
+        {
+            continue;
+        }
+        let args: Vec<Value> = py::list(get(&given, "args")).iter().map(|a| s(&py::str_of(a))).collect();
+        let stdin = get(&given, "stdin").as_str().unwrap_or("").to_string();
+        let files: Vec<Value> = files.iter().map(|f| json!({"name": get(f, "name"), "text": get(f, "text")})).collect();
+        let shows: Vec<Value> = py::list(get(check, "shows"))
+            .iter()
+            .filter_map(|t| t.as_str().map(text::strip).filter(|t| !t.is_empty()).map(s))
+            .take(MAX_SHOWS)
+            .collect();
+        checks.push(json!({"given": {"args": args, "stdin": stdin, "files": files, "keys": keys},
+                           "sees": text::strip(sees), "shows": shows}));
+    }
+    if kind != "none" && ((command.is_empty() && kind != "window") || checks.is_empty()) {
+        return Value::Null;
+    }
+    let mut output = get(value, "output").as_str().unwrap_or("").to_string();
+    if !output.is_empty() && (!safe_name(output.rsplit('/').next().unwrap_or("")) || output.contains("..") || output.starts_with('/')) {
+        output.clear();
+    }
+    checks.truncate(MAX_CHECKS);
+    json!({"kind": kind, "command": command, "output": output, "checks": checks})
+}
+
+fn strs(v: &Value) -> Vec<String> {
+    py::list(v).iter().map(py::str_of).collect()
+}
+
+/// `contract_text(contract)`: the lines the chat shows after "Ecco cosa preparo".
+pub fn contract_text(contract: &Value) -> String {
+    let checks = py::list(get(contract, "checks"));
+    if checks.is_empty() {
+        return String::new();
+    }
+    let mut lines = vec!["Lo considero riuscito se:".to_string()];
+    for (index, check) in checks.iter().enumerate() {
+        let given = get(check, "given");
+        let args = strs(get(given, "args"));
+        let mut parts = if args.is_empty() { Vec::new() } else { vec![args.join(" ")] };
+        for f in py::list(get(given, "files")) {
+            let name = py::str_of(get(f, "name"));
+            if !args.contains(&name) {
+                parts.push(name);
+            }
+        }
+        let stdin = get(given, "stdin").as_str().unwrap_or("");
+        if !stdin.is_empty() {
+            let stripped = text::strip(stdin);
+            let first = if stripped.is_empty() { "" } else { text::strip(stripped.split('\n').next().unwrap_or("")) };
+            let more = text::len(first) > 40 || stripped.contains('\n');
+            parts.push(format!("dati «{}{}»", text::head(first, 40), if more { "…" } else { "" }));
+        }
+        let keys = get(given, "keys").as_str().unwrap_or("");
+        if !keys.is_empty() {
+            parts.push(format!("tasti {keys}"));
+        }
+        let lead = if parts.is_empty() { format!("{}. ", index + 1) } else { format!("{}. con {}: ", index + 1, parts.join(", ")) };
+        lines.push(lead + get(check, "sees").as_str().unwrap_or(""));
+    }
+    lines.push("Se ho capito male, dimmelo qui.".into());
+    lines.join("\n")
+}
+
+// Observation ------------------------------------------------------------------
+
+/// Lines without trailing whitespace, no leading or trailing blank lines.
+pub fn normalize(value: &str) -> String {
+    let t = value.replace("\r\n", "\n");
+    let lines: Vec<&str> = t.split('\n').map(text::rstrip).collect();
+    text::strip_chars(&lines.join("\n"), "\n").to_string()
+}
+
+fn squash(t: &str) -> String {
+    text::casefold(&text::split_ws(t).join(" "))
+}
+
+/// `shows_found(fragment, observed)`: whitespace- and case-insensitive; a number must stand alone.
+pub fn shows_found(fragment: &str, observed: &str) -> bool {
+    let (needle, hay) = (squash(fragment), squash(observed));
+    if needle.is_empty() {
+        return true;
+    }
+    if pycompat::pyre!(r"[-+]?[0-9]+([.,][0-9]+)?").is_fullmatch(&needle) {
+        let pattern = format!(r"(?<![\w.,]){}(?![\w]|[.,][0-9])", pycompat::re::escape(&needle));
+        return pycompat::re::Re::compile(&pattern, 0).is_search(&hay);
+    }
+    hay.contains(&needle)
+}
+
+/// Identity of a run's input (equality only; never compared across hosts).
+pub fn input_key(given: &Value) -> String {
+    let parts = json!([get(given, "args"), get(given, "stdin"), get(given, "files"), get(given, "keys"),
+                       get(given, "attachment"), get(given, "attachment_text")]);
+    py::sha256_hex(py::canonical(&parts).unwrap_or_default().as_bytes())
+}
+
+pub fn has_input(given: &Value) -> bool {
+    ["args", "stdin", "files", "keys", "attachment"].iter().any(|k| py::truthy(get(given, k)))
+}
+
+/// `str(int(digits) + 1)` for ASCII digits of any length.
+fn increment(digits: &str) -> String {
+    let trimmed = digits.trim_start_matches('0');
+    let mut out: Vec<u8> = if trimmed.is_empty() { b"0".to_vec() } else { trimmed.as_bytes().to_vec() };
+    let mut i = out.len();
+    loop {
+        if i == 0 {
+            out.insert(0, b'1');
+            break;
+        }
+        i -= 1;
+        if out[i] == b'9' {
+            out[i] = b'0';
+        } else {
+            out[i] += 1;
+            break;
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// `perturbations(given, attachments)`: (how, changed given), at most two.
+pub fn perturbations(given: &Value, attachments: &[(String, String)]) -> Vec<(String, Value)> {
+    let stdin = get(given, "stdin").as_str().unwrap_or("");
+    let files = py::list(get(given, "files"));
+    let attachment = get(given, "attachment").as_str().unwrap_or("");
+    let (target, source): (&str, String) = if !text::strip(stdin).is_empty() {
+        ("stdin", stdin.to_string())
+    } else if !files.is_empty() {
+        ("file", py::str_of(get(&files[0], "text")))
+    } else if let Some((_, t)) = attachments.iter().find(|(n, _)| !attachment.is_empty() && n == attachment) {
+        ("attachment", t.clone())
+    } else {
+        return Vec::new();
+    };
+    if text::strip(&source).is_empty() {
+        return Vec::new();
+    }
+    let lines: Vec<&str> = source.split('\n').collect();
+    let mut made: Vec<(&str, String)> = Vec::new();
+    for index in (0..lines.len()).rev() {
+        if let Some(m) = pycompat::pyre!(r"[0-9]+").search(lines[index]) {
+            let line = lines[index];
+            let changed = format!("{}{}{}", &line[..m.start()], increment(m.as_str()), &line[m.end()..]);
+            let mut copy: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            copy[index] = changed;
+            made.push(("number", copy.join("\n")));
+            break;
+        }
+    }
+    let filled: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| !text::strip(l).is_empty()).map(|(i, _)| i).collect();
+    if filled.len() >= 2 {
+        let last = *filled.last().unwrap();
+        let kept: Vec<&str> = lines.iter().enumerate().filter(|(i, _)| *i != last).map(|(_, l)| *l).collect();
+        made.push(("line", kept.join("\n")));
+    }
+    let mut out = Vec::new();
+    for (how, changed) in made {
+        if changed == source {
+            continue;
+        }
+        let mut new = given.clone();
+        match target {
+            "stdin" => py::set(&mut new, "stdin", s(&changed)),
+            "file" => {
+                if let Some(Value::Array(fs)) = new.get_mut("files") {
+                    py::set(&mut fs[0], "text", s(&changed));
+                }
+            }
+            _ => py::set(&mut new, "attachment_text", s(&changed)),
+        }
+        out.push((how.to_string(), new));
+    }
+    out
+}
+
+fn observed_of(row: &Value) -> String {
+    py::str_or_empty(get(row, "observed"))
+}
+fn ran(row: &Value) -> bool {
+    py::truthy(get(row, "ran"))
+}
+fn index_of(row: &Value) -> usize {
+    py::int(get(row, "index")).unwrap_or(0) as usize
+}
+fn sorted_squashed(v: &Value) -> Vec<String> {
+    let mut out: Vec<String> = py::list(v).iter().map(|t| squash(&py::str_of(t))).collect();
+    out.sort();
+    out
+}
+
+/// `sanity(contract, observations)`: universal checks, independent of the domain.
+pub fn sanity(contract: &Value, observations: &[Value]) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    for row in observations.iter().filter(|r| ran(r)) {
+        let check = get(row, "origin").as_str() == Some("check");
+        let what = if check { "una prova" } else { "un piccolo cambiamento ai dati" };
+        if py::truthy(get(row, "timed_out")) {
+            found.push(((if check { "program_failed" } else { "not_coherent" }).into(),
+                        format!("{what}: il programma non ha finito entro {RUN_LIMIT_S} secondi")));
+        } else if text::strip(&observed_of(row)).is_empty() {
+            found.push(((if check { "no_output" } else { "not_coherent" }).into(), format!("{what}: nessun risultato")));
+        }
+    }
+    let usable: Vec<&Value> = observations
+        .iter()
+        .filter(|r| ran(r) && !py::truthy(get(r, "timed_out")) && !text::strip(&observed_of(r)).is_empty() && has_input(get(r, "given")))
+        .collect();
+    let checks = py::list(get(contract, "checks"));
+    for (i, first) in usable.iter().enumerate() {
+        for second in &usable[i + 1..] {
+            if get(first, "origin").as_str() != Some("check") || get(second, "origin").as_str() != Some("check")
+                || get(first, "key") == get(second, "key")
+            {
+                continue;
+            }
+            let (a, b) = (&checks[index_of(first)], &checks[index_of(second)]);
+            let differ = squash(&py::str_of(get(a, "sees"))) != squash(&py::str_of(get(b, "sees")))
+                || sorted_squashed(get(a, "shows")) != sorted_squashed(get(b, "shows"));
+            if differ && observed_of(first) == observed_of(second) {
+                found.push(("input_ignored".into(), format!("le prove {} e {} hanno dati diversi e risultati attesi diversi, ma lo stesso risultato",
+                                                            index_of(first) + 1, index_of(second) + 1)));
+            }
+        }
+    }
+    let keys: std::collections::BTreeSet<String> = usable.iter().map(|r| py::str_of(get(r, "key"))).collect();
+    if usable.len() >= 3 {
+        let mut by_output: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = Default::default();
+        for row in &usable {
+            by_output.entry(observed_of(row)).or_default().insert(py::str_of(get(row, "key")));
+        }
+        if by_output.values().any(|k| k.len() >= 3 && k.len() == keys.len()) && !found.iter().any(|(r, _)| r == "input_ignored") {
+            found.push(("input_ignored".into(), format!("{} dati diversi, sempre lo stesso risultato", keys.len())));
+        }
+    }
+    found
+}
+
+fn text_of_row(row: &Value) -> String {
+    if py::has(row, "text") { py::str_of(get(row, "text")) } else { observed_of(row) }
+}
+
+/// `verdict(contract, observations, judged, source_state)`.
+pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Value>, source_state: &Value) -> Value {
+    let checks = py::list(get(contract, "checks"));
+    let mut out = dict(vec![
+        ("source_state", source_state.clone()),
+        ("checks", json!(checks.len())),
+        ("ran", json!(observations.iter().filter(|r| ran(r)).count())),
+    ]);
+    let reserved = |mut out: Value, reason: &str, detail: String| {
+        py::set(&mut out, "state", s("reserved"));
+        py::set(&mut out, "reason", s(reason));
+        py::set(&mut out, "detail", s(&detail));
+        out
+    };
+    if contract.is_null() {
+        return reserved(out, "no_contract", String::new());
+    }
+    if get(contract, "kind").as_str() == Some("none") {
+        return reserved(out, "not_runnable", String::new());
+    }
+    let rows: Vec<&Value> = observations.iter().filter(|r| get(r, "origin").as_str() == Some("check")).collect();
+    if rows.is_empty() || rows.iter().any(|r| !ran(r)) {
+        let detail = rows.iter().find(|r| !ran(r)).map(|r| py::str_or_empty(get(r, "why"))).unwrap_or_default();
+        return reserved(out, "not_executed", detail);
+    }
+    let mut problems = sanity(contract, observations);
+    for row in &rows {
+        let check = &checks[index_of(row)];
+        if py::truthy(get(row, "timed_out")) || text::strip(&observed_of(row)).is_empty() {
+            continue;
+        }
+        let shows = strs(get(check, "shows"));
+        let seen = text_of_row(row);
+        if let Some(missing) = shows.iter().find(|f| !shows_found(f, &seen)) {
+            problems.push(("missing_text".into(), format!("prova {}: manca «{missing}»", index_of(row) + 1)));
+        } else if shows.is_empty() {
+            match judged.get(&index_of(row).to_string()) {
+                None => problems.push(("not_judged".into(), format!("prova {}", index_of(row) + 1))),
+                Some(answer) if !py::truthy(get(answer, "matches")) => problems.push((
+                    "not_matched".into(),
+                    format!("prova {}: {}", index_of(row) + 1, text::head(&py::str_or_empty(get(answer, "saw")), 200)),
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+    if !problems.is_empty() {
+        problems.sort_by_key(|(reason, _)| reason_order(reason));
+        let (reason, detail) = problems[0].clone();
+        let listed: Vec<Value> = problems.iter().take(6).map(|(r, d)| json!([r, d])).collect();
+        let mut out = reserved(out, &reason, detail);
+        py::set(&mut out, "problems", Value::Array(listed));
+        return out;
+    }
+    py::set(&mut out, "state", s("observed_pass"));
+    py::set(&mut out, "reason", Value::Null);
+    py::set(&mut out, "detail", s(""));
+    out
+}
+
+/// `judge_messages(contract, observations, indexes)`.
+pub fn judge_messages(contract: &Value, observations: &[Value], indexes: &[usize]) -> JR<Value> {
+    let checks = py::list(get(contract, "checks"));
+    let mut items = Vec::new();
+    for &i in indexes {
+        let Some(row) = observations.iter().rev().find(|r| get(r, "origin").as_str() == Some("check") && index_of(r) == i) else { continue };
+        items.push(dict(vec![
+            ("index", json!(i)),
+            ("user_gives", get(&checks[i], "given").clone()),
+            ("user_expects", get(&checks[i], "sees").clone()),
+            ("observed_output", s(text::head(&text_of_row(row), MAX_OBSERVED_CHARS))),
+        ]));
+    }
+    let opts = pycompat::json::Dumps { ensure_ascii: false, indent: Some(1), ..Default::default() };
+    let body = py::dumps(&json!({"checks": items}), &opts)?;
+    Ok(json!([{"role": "system", "content": JUDGE_INSTRUCTION}, {"role": "user", "content": body}]))
+}
+
+/// `judged_answers(value, observations)`: a match counts only with a quote found in the output.
+pub fn judged_answers(value: &Value, observations: &[Value]) -> Map<String, Value> {
+    let mut out = Map::new();
+    for item in py::list(get(value, "checks")) {
+        let Some(index) = py::int(get(item, "index")).filter(|i| *i >= 0).map(|i| i as usize) else { continue };
+        let Some(row) = observations.iter().rev().find(|r| get(r, "origin").as_str() == Some("check") && index_of(r) == index) else { continue };
+        if out.contains_key(&index.to_string()) {
+            continue;
+        }
+        let quote = py::str_or_empty(get(item, "quote"));
+        let squashed = squash(&quote);
+        let found = text::len(&squashed) >= 2 && squash(&text_of_row(row)).contains(&squashed);
+        out.insert(index.to_string(), json!({"matches": py::truthy(get(item, "matches")) && found, "saw": quote}));
+    }
+    out
+}
+
+// Running ----------------------------------------------------------------------
+
+/// `judge(messages, schema)`: a model that never saw the code.
+pub trait Judge {
+    fn judge<'a>(&'a self, messages: Value, schema: &'static Value) -> Fut<'a, JR<Value>>;
+}
+/// `vision(prompt, image)` -> {'matches', 'saw'}.
+pub trait Vision {
+    fn see<'a>(&'a self, prompt: String, image: Vec<u8>) -> Fut<'a, JR<Value>>;
+}
+
+fn caught(error: &JobError) -> bool {
+    error.is("ValueError") || error.is("OSError") || error.is("TimeoutError")
+}
+
+fn frames_text(frames: &Value) -> String {
+    for frame in py::list(frames).iter().rev() {
+        let texts: Vec<String> = py::list(get(frame, "items")).iter().filter(|i| py::has(i, "text")).map(|i| py::str_of(get(i, "text"))).collect();
+        if !texts.is_empty() {
+            return texts.join("\n");
+        }
+    }
+    String::new()
+}
+
+fn argv_for(contract: &Value, args: &[String]) -> JR<Vec<Value>> {
+    let command = if py::truthy(get(contract, "command")) { get(contract, "command").clone() } else { json!(["{program}"]) };
+    let spec = json!({"command": command, "examples": []});
+    let args = Value::Array(args.iter().map(|a| s(a)).collect());
+    crate::developer_acceptance::program_argv(&spec, &args).map_err(JobError::from)
+}
+
+fn row_with(base: &Value, pairs: Vec<(&str, Value)>) -> Value {
+    let mut row = base.clone();
+    for (k, v) in pairs {
+        py::set(&mut row, k, v);
+    }
+    row
+}
+
+fn read_output(workspace: &dyn Workspace, output: &str) -> Option<Vec<u8>> {
+    let name = output.rsplit('/').next().unwrap_or(output);
+    let mut paths = vec![format!("build/{name}")];
+    let second = if output.starts_with("build/") { output.to_string() } else { format!("build/{output}") };
+    if !paths.contains(&second) {
+        paths.push(second);
+    }
+    for path in paths {
+        if let Ok(Some(data)) = workspace.read_output_bytes(&path, MAX_IMAGE_BYTES) {
+            return Some(data);
+        }
+    }
+    None
+}
+
+async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, attachments: &[(String, Vec<u8>)], cancel: &Value) -> JR<Value> {
+    let mut args = strs(get(given, "args"));
+    let stdin = py::str_or_empty(get(given, "stdin"));
+    let mut written: Vec<String> = Vec::new();
+    let base = dict(vec![("given", given.clone()), ("key", s(&input_key(given))), ("ran", json!(false)),
+                         ("timed_out", json!(false)), ("observed", s(""))]);
+    let result = async {
+        for item in py::list(get(given, "files")) {
+            let name = py::str_of(get(item, "name"));
+            workspace.write_output(&format!("{CHECK_DIR}/{name}"), &py::bytes_value(py::str_of(get(item, "text")).as_bytes()))?;
+            written.push(name);
+        }
+        let attachment = get(given, "attachment").as_str().unwrap_or("").to_string();
+        for (name, data) in attachments {
+            if args.contains(name) || *name == attachment {
+                let payload = match get(given, "attachment_text").as_str() {
+                    Some(t) => t.as_bytes().to_vec(),
+                    None => data.clone(),
+                };
+                workspace.write_output(&format!("{CHECK_DIR}/{name}"), &py::bytes_value(&payload))?;
+                written.push(name.clone());
+                if !args.contains(name) {
+                    args.push(name.clone());
+                }
+            }
+        }
+        let args: Vec<String> = args.iter().map(|a| if written.contains(a) { format!("{CHECK_DIR}/{a}") } else { a.clone() }).collect();
+        let output = py::str_or_empty(get(contract, "output"));
+        if !output.is_empty() {
+            let _ = workspace.remove_output(&format!("build/{}", output.rsplit('/').next().unwrap_or(&output)));
+        }
+        if get(contract, "kind").as_str() == Some("window") {
+            let result = workspace.observe_app(json!(OBSERVE_SECONDS), get(given, "keys").clone(), cancel.clone(), s(""), s("")).await?;
+            if !py::truthy(get(&result, "frames")) {
+                let why = if py::truthy(get(&result, "reason")) { get(&result, "reason").clone() } else { s("no_frames") };
+                return Ok(row_with(&base, vec![("why", why)]));
+            }
+            let t = normalize(&frames_text(get(&result, "frames")));
+            return Ok(row_with(&base, vec![("ran", json!(true)), ("observed", s(&t)), ("text", s(&t))]));
+        }
+        let argv = argv_for(contract, &args)?;
+        let stdin_value = if stdin.is_empty() { Value::Null } else { py::bytes_value(stdin.as_bytes()) };
+        let result = workspace.run_command(Value::Array(argv.clone()), Some(cancel.clone()), json!(RUN_LIMIT_S), Some(stdin_value)).await?;
+        if get(&result, "exit_code").is_null() && !py::truthy(get(&result, "timed_out")) {
+            let why = if py::truthy(get(&result, "reason")) { get(&result, "reason").clone() } else { s("not_run") };
+            return Ok(row_with(&base, vec![("why", why), ("argv", Value::Array(argv))]));
+        }
+        let mut printed = normalize(&py::str_or_empty(get(&result, "stdout")));
+        if printed.is_empty() {
+            printed = normalize(&py::str_or_empty(get(&result, "stderr")));
+        }
+        let row = row_with(&base, vec![
+            ("ran", json!(true)),
+            ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
+            ("exit_code", get(&result, "exit_code").clone()),
+            ("argv", Value::Array(argv)),
+            ("observed", s(&printed)),
+            ("text", s(&printed)),
+        ]);
+        let kind = get(contract, "kind").as_str().unwrap_or("");
+        if (kind == "file" || kind == "image") && !output.is_empty() {
+            let Some(data) = read_output(workspace, &output) else {
+                return Ok(row_with(&row, vec![("observed", s("")), ("text", s(&printed)), ("why", s("output_missing"))]));
+            };
+            let lower = output.to_lowercase();
+            if kind == "image" || IMAGE_SUFFIXES.iter().any(|x| lower.ends_with(x)) {
+                return Ok(row_with(&row, vec![("observed", s(&format!("image:{}", py::sha256_hex(&data)))),
+                                             ("image", py::bytes_value(&data)), ("text", s(&printed))]));
+            }
+            let content = normalize(&String::from_utf8_lossy(&data));
+            let content = text::head(&content, MAX_FILE_CHARS).to_string();
+            let shown = if printed.is_empty() { content.clone() } else { format!("{content}\n{printed}") };
+            return Ok(row_with(&row, vec![("observed", s(&content)), ("text", s(&shown))]));
+        }
+        Ok(row)
+    }
+    .await;
+    for name in &written {
+        let _ = workspace.remove_output(&format!("{CHECK_DIR}/{name}"));
+    }
+    result
+}
+
+fn tagged(origin: &str, index: usize, how: Option<&str>, row: Value) -> Value {
+    let mut out = dict(vec![("origin", s(origin)), ("index", json!(index))]);
+    if let Some(how) = how {
+        py::set(&mut out, "how", s(how));
+    }
+    if let Value::Object(m) = row {
+        for (k, v) in m {
+            py::set(&mut out, &k, v);
+        }
+    }
+    out
+}
+
+/// `check(workspace, contract, attachments, judge, vision, cancel_event, source_state)`.
+pub async fn check(
+    workspace: &dyn Workspace,
+    contract: &Value,
+    attachments: &[(String, Vec<u8>)],
+    judge: Option<&dyn Judge>,
+    vision: Option<&dyn Vision>,
+    cancel: &Value,
+    source_state: &Value,
+) -> JR<Value> {
+    let mut observations: Vec<Value> = Vec::new();
+    let runnable = !contract.is_null() && get(contract, "kind").as_str() != Some("none");
+    if runnable {
+        for (index, check) in py::list(get(contract, "checks")).iter().enumerate() {
+            let mut given = get(check, "given").clone();
+            let args = strs(get(&given, "args"));
+            if let Some((name, _)) = attachments.iter().find(|(n, _)| args.contains(n)) {
+                py::set(&mut given, "attachment", s(name));
+            }
+            let row = run_one(workspace, contract, &given, attachments, cancel).await?;
+            observations.push(tagged("check", index, None, row));
+        }
+        if get(contract, "kind").as_str() != Some("window") {
+            let texts: Vec<(String, String)> = attachments
+                .iter()
+                .filter_map(|(n, d)| String::from_utf8(d.clone()).ok().map(|t| (n.clone(), t)))
+                .collect();
+            let first = observations.iter().find(|r| ran(r) && has_input(get(r, "given"))).cloned();
+            if let Some(row) = first {
+                for (how, given) in perturbations(get(&row, "given"), &texts) {
+                    let changed = run_one(workspace, contract, &given, attachments, cancel).await?;
+                    observations.push(tagged("perturbation", index_of(&row), Some(&how), changed));
+                }
+            }
+        }
+    }
+    let mut judged = Map::new();
+    if runnable {
+        let checks = py::list(get(contract, "checks"));
+        let rows: Vec<&Value> = observations
+            .iter()
+            .filter(|r| get(r, "origin").as_str() == Some("check") && ran(r)
+                && py::list(get(&checks[index_of(r)], "shows")).is_empty() && !text::strip(&observed_of(r)).is_empty())
+            .collect();
+        let texts: Vec<usize> = rows.iter().filter(|r| !py::has(r, "image")).map(|r| index_of(r)).collect();
+        if !texts.is_empty() {
+            if let Some(judge) = judge {
+                let messages = judge_messages(contract, &observations, &texts)?;
+                match judge.judge(messages, judge_schema()).await {
+                    Ok(value) => judged.extend(judged_answers(&value, &observations)),
+                    Err(error) if caught(&error) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        for row in rows.iter().filter(|r| py::has(r, "image")) {
+            let Some(vision) = vision else { continue };
+            let sees = py::str_of(get(&checks[index_of(row)], "sees"));
+            let image = py::bytes_of(get(row, "image")).unwrap_or_default();
+            match vision.see(VISION_PROMPT.replace("{sees}", &sees), image).await {
+                Ok(answer) => {
+                    judged.insert(index_of(row).to_string(), json!({"matches": py::truthy(get(&answer, "matches")),
+                                                                    "saw": text::head(&py::str_or_empty(get(&answer, "saw")), 400)}));
+                }
+                Err(error) if caught(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    let mut result = verdict(contract, &observations, &judged, source_state);
+    let shown: Vec<Value> = observations
+        .iter()
+        .take(12)
+        .map(|row| {
+            let mut out = Map::new();
+            for key in ["origin", "index", "how", "ran", "timed_out", "exit_code", "observed", "why"] {
+                if py::has(row, key) {
+                    let v = get(row, key);
+                    out.insert(key.into(), if key == "observed" { s(text::head(&py::str_of(v), 300)) } else { v.clone() });
+                }
+            }
+            Value::Object(out)
+        })
+        .collect();
+    py::set(&mut result, "observed", Value::Array(shown));
+    Ok(result)
+}
+
+// The host's word -------------------------------------------------------------
+
+/// `labelled_verified(result)`: the one test for "Progetto verificato", for the chat and the bench.
+pub fn labelled_verified(result: &Value) -> bool {
+    py::truthy(get(result, "ok")) && !py::truthy(get(result, "review_concerns"))
+        && get(get(result, "acceptance"), "state").as_str() == Some("observed_pass")
+}
+
+/// `reservation(acceptance)`: the host's sentence for a delivery not observed passing.
+pub fn reservation(acceptance: &Value) -> String {
+    let code = get(acceptance, "reason").as_str().filter(|c| !c.is_empty()).unwrap_or("no_contract");
+    let reason = reason_text(code).unwrap_or_else(|| reason_text("no_contract").unwrap());
+    let detail = text::strip(&py::str_or_empty(get(acceptance, "detail"))).to_string();
+    if !detail.is_empty() && blocking(code) { format!("{reason} ({detail})") } else { reason.to_string() }
+}
+
+/// `headline(verification, concerns, acceptance)`: the first sentence of a delivery.
+pub fn headline(verification: &str, concerns: &Value, acceptance: &Value) -> JR<String> {
+    let passed = get(acceptance, "state").as_str() == Some("observed_pass");
+    if !py::truthy(concerns) && passed {
+        return Ok(format!("Progetto verificato: {verification}."));
+    }
+    let mut parts = Vec::new();
+    if !passed {
+        parts.push(reservation(acceptance));
+    }
+    if py::truthy(concerns) {
+        let Some(concerns) = concerns.as_str() else {
+            return Err(JobError::raise("AttributeError", "'object' has no attribute 'replace'"));
+        };
+        let words = text::split_ws(&concerns.replace("Not delivered. Verified problems:", "")).join(" ");
+        parts.push(format!("la revisione del codice segnala ancora: {}", text::head(&words, 600)));
+    }
+    let joined = parts.join("; inoltre ");
+    Ok(format!(
+        "Consegnato con riserve: {verification}, ma {}. Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.",
+        text::rstrip_chars(&joined, ".")
+    ))
+}
+
+/// `feedback(result)`: what the actor reads when the checker refuses a finish.
+pub fn feedback(result: &Value) -> Value {
+    let problems = if py::truthy(get(result, "problems")) { py::list(get(result, "problems")).to_vec() } else {
+        vec![json!([get(result, "reason"), get(result, "detail")])]
+    };
+    let lines: Vec<Value> = problems.iter().map(|p| s(&format!("{}: {}", py::str_of(&py::list(p)[0]), py::str_of(&py::list(p)[1])))).collect();
+    let observed: Vec<Value> = py::list(get(result, "observed")).iter().filter(|r| get(r, "origin").as_str() == Some("check")).take(4).cloned().collect();
+    dict(vec![
+        ("ok", json!(false)),
+        ("verified", json!(false)),
+        ("stage", s("checker")),
+        ("reason", get(result, "reason").clone()),
+        ("problems", Value::Array(lines)),
+        ("observed", Value::Array(observed)),
+        ("note", s("An independent checker ran the program the way the user will, on inputs it chose from the request, and compared what it saw with what the user expects. Fix the program so its output follows its input; do not special-case these inputs.")),
+    ])
+}
+
+/// Pure functions for the differential (`tests/rust_port/developer_checker_diff.py`).
+pub fn bridge(function: &str, p: &Value) -> Result<Value, String> {
+    let a = |k: &str| get(p, k).clone();
+    let rows = |k: &str| py::list(get(p, k)).to_vec();
+    let fail = |e: JobError| e.message().to_string();
+    Ok(match function {
+        "validate_contract" => validate_contract(&a("value")),
+        "contract_text" => s(&contract_text(&a("contract"))),
+        "normalize" => s(&normalize(&py::str_of(&a("text")))),
+        "shows_found" => json!(shows_found(&py::str_of(&a("fragment")), &py::str_of(&a("observed")))),
+        "perturbations" => {
+            let texts: Vec<(String, String)> = py::plain_dict(get(p, "attachments"))
+                .map(|m| m.iter().map(|(k, v)| (k.clone(), py::str_of(v))).collect())
+                .unwrap_or_default();
+            Value::Array(perturbations(&a("given"), &texts).into_iter().map(|(h, g)| json!([h, g])).collect())
+        }
+        "sanity" => Value::Array(sanity(&a("contract"), &rows("observations")).into_iter().map(|(r, d)| json!([r, d])).collect()),
+        "verdict" => {
+            let judged = py::plain_dict(get(p, "judged")).cloned().unwrap_or_default();
+            verdict(&a("contract"), &rows("observations"), &judged, &a("source_state"))
+        }
+        "judged_answers" => Value::Object(judged_answers(&a("value"), &rows("observations"))),
+        "labelled_verified" => json!(labelled_verified(&a("result"))),
+        "headline" => s(&headline(&py::str_of(&a("verification")), &a("concerns"), &a("acceptance")).map_err(fail)?),
+        "feedback" => feedback(&a("result")),
+        other => return Err(format!("unknown function {other}")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    //! The same behaviours as tests/test_acceptance_checker.py: an artifact that ignores its input or
+    //! was never executed is never labelled verified; one that meets the contract is.
+    use super::*;
+    use std::sync::Mutex;
+
+    type Program = fn(&[String], &str, &Map<String, Value>) -> Option<(String, i64)>;
+
+    struct Fake {
+        program: Program,
+        files: Mutex<Map<String, Value>>,
+    }
+
+    fn nope<T>(name: &str) -> JR<T> {
+        Err(JobError::raise("AttributeError", format!("no {name}")))
+    }
+
+    impl Workspace for Fake {
+        fn has(&self, _: &str) -> bool { true }
+        fn root(&self) -> JR<Option<String>> { Ok(Some("/fake".into())) }
+        fn list_files(&self) -> JR<Value> { nope("list_files") }
+        fn read_file(&self, _: &Value) -> JR<Value> { nope("read_file") }
+        fn write_file(&self, _: &Value, _: &Value) -> JR<()> { nope("write_file") }
+        fn rollback_file(&self, _: &Value) -> JR<()> { nope("rollback_file") }
+        fn delete_file(&self, _: &Value) -> JR<Value> { nope("delete_file") }
+        fn read_output(&self, _: &Value, _: usize) -> JR<Value> { nope("read_output") }
+        fn parts(&self, _: &Value) -> JR<()> { Ok(()) }
+        fn lock(&self) -> JR<()> { Ok(()) }
+        fn unlock(&self) -> JR<()> { Ok(()) }
+        fn running(&self) -> JR<bool> { Ok(false) }
+        fn prerequisites(&self) -> JR<Value> { nope("prerequisites") }
+        fn commands(&self) -> JR<Value> { nope("commands") }
+        fn check_identity(&self, _: &Value, _: &Value) -> JR<Value> { nope("check_identity") }
+        fn run<'a>(&'a self, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("run") }) }
+        fn run_command<'a>(&'a self, argv: Value, _: Option<Value>, _: Value, stdin: Option<Value>) -> Fut<'a, JR<Value>> {
+            Box::pin(async move {
+                let argv = strs(&argv);
+                let text = stdin.as_ref().and_then(py::bytes_of).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
+                let files = self.files.lock().unwrap().clone();
+                Ok(match (self.program)(&argv, &text, &files) {
+                    None => json!({"ok": false, "reason": "command_not_allowed", "exit_code": null, "stdout": "", "stderr": ""}),
+                    Some((out, code)) => json!({"ok": code == 0, "exit_code": code, "stdout": out, "stderr": "", "timed_out": false}),
+                })
+            })
+        }
+        fn run_shell<'a>(&'a self, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("run_shell") }) }
+        fn observe_app<'a>(&'a self, _: Value, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("observe_app") }) }
+        fn remove_output(&self, path: &str) -> JR<()> { self.files.lock().unwrap().remove(path); Ok(()) }
+        fn write_output(&self, path: &str, data: &Value) -> JR<()> { self.files.lock().unwrap().insert(path.into(), data.clone()); Ok(()) }
+        fn remove_stray_outputs(&self) -> JR<Value> { nope("remove_stray_outputs") }
+        fn install_package(&self, _: &Value, _: &Value) -> JR<Value> { nope("install_package") }
+        fn package_app(&self) -> JR<()> { nope("package_app") }
+        fn export_zip(&self) -> JR<Value> { nope("export_zip") }
+        fn read_memory(&self) -> JR<Value> { nope("read_memory") }
+        fn write_memory(&self, _: &str) -> JR<()> { nope("write_memory") }
+        fn data_inspect(&self, _: &Value) -> JR<Value> { nope("data_inspect") }
+        fn discard_migration(&self, _: &Value) -> JR<()> { nope("discard_migration") }
+        fn promote_migration(&self, _: &Value, _: Value) -> JR<Value> { nope("promote_migration") }
+        fn recover_migration_promotion(&self, _: &Value) -> JR<Value> { nope("recover_migration_promotion") }
+        fn stage_migration<'a>(&'a self, _: Value, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("stage_migration") }) }
+        fn open_fresh<'a>(&'a self, _: &'a std::path::Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> { Box::pin(async { nope("open_fresh") }) }
+    }
+
+    fn sum_contract() -> Value {
+        validate_contract(&json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
+            {"given": {"args": [], "stdin": "3\n4\n", "files": [], "keys": ""}, "sees": "il totale 7", "shows": ["7"]},
+            {"given": {"args": [], "stdin": "10\n20\n5\n", "files": [], "keys": ""}, "sees": "il totale 35", "shows": ["35"]}]}))
+    }
+
+    fn run(program: Program, contract: &Value) -> Value {
+        let ws = Fake { program, files: Mutex::new(Map::new()) };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(check(&ws, contract, &[], None, None, &Value::Null, &s("state"))).unwrap()
+    }
+
+    fn summing(_: &[String], stdin: &str, _: &Map<String, Value>) -> Option<(String, i64)> {
+        Some((format!("Totale: {}\n", stdin.split_whitespace().filter_map(|x| x.parse::<i64>().ok()).sum::<i64>()), 0))
+    }
+    fn constant(_: &[String], _: &str, _: &Map<String, Value>) -> Option<(String, i64)> {
+        Some(("Totale: 42\n".into(), 0))
+    }
+    fn unrunnable(_: &[String], _: &str, _: &Map<String, Value>) -> Option<(String, i64)> {
+        None
+    }
+
+    #[test]
+    fn an_artifact_that_ignores_its_input_is_never_verified() {
+        let verdict = run(constant, &sum_contract());
+        assert_eq!(verdict["reason"], json!("input_ignored"));
+        let line = headline("controlli sui sorgenti e test superati", &Value::Null, &verdict).unwrap();
+        assert!(line.starts_with("Consegnato con riserve"), "{line}");
+        assert!(!labelled_verified(&json!({"ok": true, "acceptance": verdict})));
+    }
+
+    #[test]
+    fn an_artifact_never_executed_is_reserved() {
+        let verdict = run(unrunnable, &sum_contract());
+        assert_eq!((verdict["state"].clone(), verdict["reason"].clone()), (json!("reserved"), json!("not_executed")));
+        assert!(headline("build e test superati", &Value::Null, &verdict).unwrap().starts_with("Consegnato con riserve"));
+        assert!(headline("build e test superati", &Value::Null, &Value::Null).unwrap().starts_with("Consegnato con riserve"));
+    }
+
+    #[test]
+    fn an_artifact_that_meets_the_contract_is_verified() {
+        let verdict = run(summing, &sum_contract());
+        assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
+        assert!(labelled_verified(&json!({"ok": true, "acceptance": verdict})));
+        assert_eq!(headline("build e test superati", &Value::Null, &verdict).unwrap(), "Progetto verificato: build e test superati.");
+    }
+
+    #[test]
+    fn model_text_never_sets_the_label() {
+        let claims = json!({"ok": true, "verified": true, "summary": "Progetto verificato",
+                            "acceptance": {"state": "reserved", "reason": "input_ignored", "detail": "Progetto verificato"}});
+        assert!(!labelled_verified(&claims));
+        assert!(headline("x", &Value::Null, &claims["acceptance"]).unwrap().starts_with("Consegnato con riserve"));
+    }
+
+    #[test]
+    fn numbers_stand_alone_and_perturbations_are_small() {
+        assert!(shows_found("7", "Totale: 7") && !shows_found("7", "Totale: 17") && !shows_found("12", "ore 3.12"));
+        let changed = perturbations(&json!({"args": [], "stdin": "a 9\nb 099\n", "files": [], "keys": ""}), &[]);
+        assert_eq!(changed[0].1["stdin"], json!("a 9\nb 100\n"));
+        assert_eq!(changed[1].1["stdin"], json!("a 9\n"));
+    }
+}

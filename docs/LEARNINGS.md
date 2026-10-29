@@ -469,6 +469,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-28 — "Verificato" meant "no review concern", not "someone saw it work".** A native chat
+  delivery whose output never changed with its input was labelled "Progetto verificato": the receipt
+  said `verified_build`, reviewer v2 saw no problem, `acceptance_verified` and `execution_observed`
+  were false, and the only executed proof was Arc's own tests (L1). `delivery_headline` wrote the word
+  whenever the review raised no concern; acceptance by example only runs when a request states exact
+  examples, which chat requests almost never do. Fix (both hosts, 0.3.1): an acceptance contract from
+  the request alone before code, an independent checker that runs the artifact as a person would, and
+  domain-free sanity checks (non-empty output; different inputs with different expected results never
+  give one output; a small input change must still run; one output for three inputs = input ignored).
+  The host writes the label from that verdict only (`developer_checker.labelled_verified`). Lesson: a
+  word the person reads as a guarantee must be tied to an observation of the delivered artifact, and
+  the input-sensitivity check needs no oracle at all. Tests: `tests/test_acceptance_checker.py`,
+  `developer_checker::tests`; design `docs/acceptance-checks.md`. Not yet measured with a model.
+
 - **2026-10-27 — On macOS, killpg answers EPERM when nothing in the group can be signalled.**
   `test_shell_commands_through_the_tool_loop` and `test_generated_python_cannot_read_canonical_database_or_receipt`
   failed under load with `process_unavailable` / `sandbox_probe_failed`. Not shared state between

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### "Progetto verificato" now means Arc tried it as you would
+
+- Before writing code Arc lists 2-4 checks it will use to judge the result ("given this input, you see
+  this"), shown under "Ecco cosa preparo", so a misreading can be corrected early.
+- At the end an independent checker, which sees neither the code nor Arc's own tests, runs the program
+  the way you would (your attached file when there is one) and also checks that the output exists,
+  follows its input and survives a small change to it.
+- The delivery says "Progetto verificato" only when that checker saw every check pass; otherwise it says
+  "Consegnato con riserve" and why. The wording is written by Earendel, never by the model.
+- Bench: each run records whether the delivery was labelled verified, and the report gives the
+  false-accept rate (labelled verified, rejected by the hidden verifier). New task
+  `sw-timesheet-hours-python`.
+
 ### Window apps keep their data when opened from the Finder
 
 - An app opened from the Finder starts in `/`, so a file saved by a relative name was never kept,

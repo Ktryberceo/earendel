@@ -209,6 +209,16 @@ def review_receipt(job):
                                        'acceptance_verified', 'execution_observed')}
 
 
+def acceptance_receipt(result):
+    """The checker's verdict as the receipt keeps it: the host's label and why (never observed outputs).
+    The state stays verified_build (a delivered build); labelled_verified says what the chat called it."""
+    import developer_checker
+    acceptance = result.get('acceptance') if isinstance(result.get('acceptance'), dict) else {}
+    return {'labelled_verified': developer_checker.labelled_verified(result),
+            'acceptance': {'state': acceptance.get('state') or 'absent', 'reason': acceptance.get('reason'),
+                           'checks': acceptance.get('checks', 0), 'ran': acceptance.get('ran', 0)}}
+
+
 def project_continuation(text):
     intent = normalize_developer_intent(text)
     continuation = re.match(r'(?:puoi\s+|per favore\s+)?(?:ok|s[iì]|vai|procedi|continua|metti|salva|compila|avvia|esegui|lancia|modific\w*|aggiorn\w*|corregg\w*|ripar\w*|aggiung\w*)\b', intent, re.I)
@@ -519,15 +529,13 @@ async def terminal_message(loop, turn, text):
     return turn['developer_terminal_ack']
 
 
-def delivery_headline(verification, concerns):
-    """First sentence of a delivery. With review concerns (delivered after two review blocks,
-    2026-10-24) it never says verified and asks for the person's reply in the same chat."""
-    if not concerns:
-        return f'Progetto verificato: {verification}.'
-    detail = ' '.join(concerns.replace('Not delivered. Verified problems:', '').split())[:600]
-    return (f'Consegnato con riserve: {verification}, e il programma ha funzionato sui file disponibili, '
-            f'ma la revisione del codice segnala ancora: {detail} Provalo e, se qualcosa non va, '
-            'scrivimelo qui: continuo dallo stesso progetto.')
+def delivery_headline(verification, concerns, acceptance=None):
+    """First sentence of a delivery, written by the host (developer_checker.headline): "Progetto
+    verificato" only when the independent checker observed the acceptance contract passing on the
+    delivered source and no review concern is open (2026-10-28: "verificato" had meant only "no review
+    concern"); otherwise "Consegnato con riserve" with the reason, asking for the reply in the same chat."""
+    import developer_checker
+    return developer_checker.headline(verification, concerns, acceptance)
 
 
 _LANGUAGES = {'rust': 'Rust', 'python': 'Python', 'node': 'Node'}
@@ -549,7 +557,7 @@ def project_folder(workspace):
     return shell_path(root, str(Path.home())) if root else None
 
 
-def delivery_text(contract, verification, concerns, desktop_name=None, example=None, project_dir=None):
+def delivery_text(contract, verification, concerns, desktop_name=None, example=None, project_dir=None, acceptance=None):
     """A delivery written for a person (S4, 2026-10-28): whether it was verified, what it is, and how
     to use it where it already is, in Earendel's project folder: the Terminal command, with the
     output of a run the job really made, never an invented one; the download is only a copy. No
@@ -559,7 +567,7 @@ def delivery_text(contract, verification, concerns, desktop_name=None, example=N
     kind = ('un’app con finestra' if window else
             {'backend': 'un servizio', 'frontend': 'un sito'}.get(contract.get('role'), 'un programma da riga di comando'))
     language = _LANGUAGES.get(contract.get('runtime'))
-    text = delivery_headline(verification, concerns) + f' È {kind}' + (f' in {language}.' if language else '.')
+    text = delivery_headline(verification, concerns, acceptance) + f' È {kind}' + (f' in {language}.' if language else '.')
     if window:
         if desktop_name:
             return text + f' L’app è sulla Scrivania: {desktop_name}. Aprila con doppio clic; i sorgenti sono anche in Scarica.'
@@ -786,6 +794,7 @@ def developer_job_class(contract):
     job_class = with_review_v2(ToolLoopJob, model=review_model())
     job_class.brief_first = True   # spec first (M1.8)
     job_class.acceptance_first = True   # run the program before the review (2026-10-19)
+    job_class.contract_first = True   # acceptance contract and independent checker (0.3.1)
     return job_class
 
 async def add_attachments(loop, turn, body, job):
@@ -939,7 +948,7 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         import developer_tools
         text = delivery_text(turn['developer_contract'], verification, result.get('review_concerns'),
                              desktop.name if desktop else None, developer_tools.example_from(history),
-                             project_folder(workspace)) + migration_notice(turn)
+                             project_folder(workspace), result.get('acceptance')) + migration_notice(turn)
         if getattr(job, 'brief', None) and turn.get('developer_live') is not None:
             # The brief was shown in the future tense while the job started; once done it is a
             # folded step, not a promise above the result (S4, 2026-10-28).
@@ -956,7 +965,8 @@ async def run_owned(loop, body, turn, workspace, record, identity):
         turn['developer_terminal_ack'] = True
         turn['developer_published'] = True
         private_write(record, job_receipt(turn, identity, 'verified_build', file=card,
-                              sha256=result['sha256'], launch_observed=False, desktop_saved=desktop is not None))
+                              sha256=result['sha256'], launch_observed=False, desktop_saved=desktop is not None,
+                              **acceptance_receipt(result)))
         publication_remaining(turn)
         turn.update(outcome='risposta', phase='risposta', notice='', settled=True)
         trace = turn.get('diagnostics')

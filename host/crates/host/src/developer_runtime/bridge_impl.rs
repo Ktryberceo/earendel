@@ -344,12 +344,12 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
         "publication_remaining" => rt.publication_remaining(&a("turn")).map(pycompat::json::float),
         "terminal_message" => rt.terminal_message(&a("loop"), &a("turn"), &a("text")),
         "delivery_text" => super::delivery_text(&a("contract"), &a("verification"), &a("concerns"),
-            a("desktop_name").as_str(), &a("example"), a("project_dir").as_str()).map(|s| json!(s)),
+            a("desktop_name").as_str(), &a("example"), a("project_dir").as_str(), &a("acceptance")).map(|s| json!(s)),
         "shell_path" => Ok(json!(super::shell_path(&py::str_of(&a("path")), &py::str_of(&a("home"))))),
         "live_line" => rt.live_line(&a("turn"), a("now").as_f64().unwrap_or(0.0)).map(|s| json!(s)),
         "with_steps" => text_arg(&a("text"), "replace").and_then(|t| rt.with_steps(&a("turn"), &t)).map(|s| json!(s)),
         "step_blocks" => Ok(json!(super::live::step_blocks(a("rows").as_array().map(Vec::as_slice).unwrap_or(&[]), a("dropped").as_u64().unwrap_or(0) as usize))),
-        "delivery_headline" => super::delivery_headline(&a("verification"), &a("concerns")).map(|s| json!(s)),
+        "delivery_headline" => super::delivery_headline(&a("verification"), &a("concerns"), &a("acceptance")).map(|s| json!(s)),
         "incomplete_text" => text_arg(&a("text"), "replace").map(|t| json!(super::incomplete_text(&t))),
         "publish_incomplete_sources" => (|| {
             let reason = py::str_of(&a("reason"));
@@ -396,6 +396,7 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
             let class = choice.class();
             Ok(json!({"name": class.name, "tool_loop": class.kind.tool_loop, "review_v2": class.kind.review_v2,
                       "brief_first": class.attrs.brief_first, "acceptance_first": class.attrs.acceptance_first,
+                      "contract_first": class.attrs.contract_first,
                       "shell": class.attrs.shell, "review_v2_model": class.attrs.review_v2_model,
                       "review_v2_thinking": class.attrs.review_v2_thinking}))
         })(),

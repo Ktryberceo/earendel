@@ -35,6 +35,12 @@ def texts():
     out['acceptance_spec_instruction.txt'] = acc.SPEC_INSTRUCTION
     out['acceptance_spec_schema.json'] = json.dumps(acc.SPEC_SCHEMA)
     out['acceptance_runner.py.txt'] = acc.RUNNER
+    import developer_checker as checker
+    out['checker_contract_instruction.txt'] = checker.CONTRACT_INSTRUCTION
+    out['checker_judge_instruction.txt'] = checker.JUDGE_INSTRUCTION
+    out['checker_contract_schema.json'] = json.dumps(checker.CONTRACT_SCHEMA)
+    out['checker_judge_schema.json'] = json.dumps(checker.JUDGE_SCHEMA)
+    out['checker_vision_schema.json'] = json.dumps(checker.VISION_SCHEMA)
     return out
 
 

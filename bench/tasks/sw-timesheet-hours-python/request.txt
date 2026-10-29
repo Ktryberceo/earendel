@@ -1,0 +1,22 @@
+Mi serve un piccolo programma Python, solo libreria standard, nel file ore.py, che calcoli le ore lavorate dal mio foglio presenze, così a fine mese so quante ore e quanto straordinario segnare. Uso: python3 ore.py presenze.txt
+
+Il file presenze (UTF-8, righe terminate da \n; spazi e tab all'inizio e alla fine di ogni riga si ignorano):
+1. Le righe vuote e quelle che iniziano con "#" si saltano. Non ci sono commenti a metà riga.
+2. Ogni altra riga contiene una data AAAA-MM-GG, che deve essere una data esistente del calendario, seguita da uno o più intervalli HH:MM-HH:MM (ore 00-23, minuti 00-59, sempre due cifre), separati da uno o più spazi o tab. La fine di un intervallo viene sempre dopo l'inizio, nello stesso giorno.
+3. La stessa data può comparire su più righe, anche lontane fra loro: i suoi intervalli si sommano. Due intervalli della stessa data non possono sovrapporsi; possono toccarsi (09:00-12:00 e 12:00-13:00 vanno bene).
+
+Il programma stampa su stdout una riga per ogni data, in ordine di data crescente, con la data e le ore lavorate quel giorno; poi una riga "totale" con la somma di tutti i giorni e una riga "straordinario" con la somma, giorno per giorno, del tempo oltre le 8 ore. Le durate si scrivono H:MM: ore senza zeri iniziali (possono superare 24), minuti sempre con due cifre. Un file senza date stampa solo "totale 0:00" e "straordinario 0:00".
+
+Esempio. Il file
+# ottobre
+2026-10-06 09:00-13:00 14:00-18:30
+2026-10-05 08:45-12:30
+2026-10-05 13:15-17:00
+
+produce
+2026-10-05 7:30
+2026-10-06 8:30
+totale 16:00
+straordinario 0:30
+
+Errori: alla prima riga non valida (data mancante, scritta male o inesistente, nessun intervallo, un intervallo scritto male, con un orario impossibile o con la fine non dopo l'inizio, un intervallo che si sovrappone a uno già letto per la stessa data) il programma non stampa nulla su stdout, scrive su stderr "errore alla riga N: <motivo>", dove N parte da 1 e conta tutte le righe del file, ed esce con codice 1.

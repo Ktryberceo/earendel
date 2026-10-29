@@ -32,6 +32,8 @@ impl JobChoice {
                     // spec first (M1.8); run the program before the review (2026-10-19)
                     brief_first: true,
                     acceptance_first: true,
+                    // acceptance contract and independent checker (0.3.1)
+                    contract_first: true,
                     review_v2_model: review_model.clone(),
                     review_v2_thinking: json!(true),
                     ..ClassAttrs::default()

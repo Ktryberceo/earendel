@@ -198,6 +198,8 @@ REVIEW_MODEL = None
 BRIEF = True
 # --no-acceptance: the job without the acceptance-by-execution step, for comparison.
 ACCEPTANCE = True
+# --no-contract: the job without the acceptance checker's contract step (developer_checker), for comparison.
+CONTRACT = True
 # --no-shell: run_command as one allowlisted program without /bin/sh, as before 2026-10-24.
 SHELL = True
 # --delegate: Arc may hand focused questions to a fresh-context subagent (developer_subagent).
@@ -219,6 +221,8 @@ def job_class_for(contract, loop):
             job_class = type(job_class.__name__, (job_class,), {'brief_first': False})
         if not ACCEPTANCE and getattr(job_class, 'acceptance_first', False):
             job_class = type(job_class.__name__, (job_class,), {'acceptance_first': False})
+        if not CONTRACT and getattr(job_class, 'contract_first', False):
+            job_class = type(job_class.__name__, (job_class,), {'contract_first': False})
         if not SHELL and getattr(job_class, 'shell', False):
             job_class = type(job_class.__name__, (job_class,), {'shell': False})
         if DELEGATE:
@@ -395,6 +399,34 @@ def classify(job, verifier, engine_lines):
     return 'fail', note, flags
 
 
+# Delivery label --------------------------------------------------------------------------
+
+def delivery_label(job):
+    """(labelled_verified, acceptance) for a results row: whether the app would have said "Progetto
+    verificato" (developer_checker.labelled_verified, the function the chat uses) and the checker's
+    state and reason, or None when the job carries no acceptance."""
+    import developer_checker
+    acceptance = job.get('acceptance')
+    acceptance = ({'state': acceptance.get('state'), 'reason': acceptance.get('reason')}
+                  if isinstance(acceptance, dict) else None)
+    return bool(developer_checker.labelled_verified(job)), acceptance
+
+
+def summary(lines):
+    """What main() prints at the end: outcomes and false accepts of this invocation's runs
+    (definition in bench/report.py, false_accept)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('bench_report_for_run', ROOT / 'bench' / 'report.py')
+    report = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(report)
+    labelled = sum(1 for line in lines if line.get('labelled_verified') is True)
+    false = sum(1 for line in lines if report.false_accept(line))
+    return {'runs': len(lines), 'outcomes': {o: sum(1 for line in lines if line['outcome'] == o)
+                                             for o in ('pass', 'fail', 'error')},
+            'labelled_verified': labelled, 'false_accepts': false,
+            'false_accept_rate': round(false / labelled, 3) if labelled else None}
+
+
 # One task --------------------------------------------------------------------------------
 
 def evidence_dir(out_root, task_id, model, loop, today):
@@ -448,6 +480,7 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
     if history is not None:
         write_json(evidence / 'history.json', history)
     write_json(evidence / 'job.json', job)
+    labelled, acceptance = delivery_label(job)
     log(f'job ok={job.get("ok")} reason={job.get("reason")} after {minutes} min')
     engine_lines = engine_errors(offset)
     if engine_lines:
@@ -469,9 +502,11 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
             else str(evidence),
             'level': task.get('level') or {'real': 'L3', 'hidden': 'L2'}.get(task.get('kind'), 'audited'),
             'job': {'ok': bool(job.get('ok')), 'reason': job.get('reason')},
-            'verifier': verdict, 'offline': offline, 'runner': RUNNER, 'notes': notes, **flags,
+            'verifier': verdict, 'labelled_verified': labelled, 'acceptance': acceptance,
+            'offline': offline, 'runner': RUNNER, 'notes': notes, **flags,
             **({'brief_language': os.environ['EARENDEL_BRIEF_LANGUAGE']} if os.environ.get('EARENDEL_BRIEF_LANGUAGE') else {}),
             **({} if SHELL else {'shell': False}),
+            **({} if CONTRACT else {'contract': False}),
             **({'delegate': True, 'delegations': [{key: row.get(key) for key in ('kind', 'turns', 'ok', 'reason')}
                                                   for row in job.get('history') or [] if row.get('phase') == 'delegate']}
                if DELEGATE else {}),
@@ -499,6 +534,8 @@ def main(argv=None):
                         help='skip running the program on the request examples and an independent oracle')
     parser.add_argument('--no-brief', action='store_true',
                         help='skip the spec-first brief (M1.8), to compare with runs made before it')
+    parser.add_argument('--no-contract', action='store_true',
+                        help='skip the acceptance checker\'s contract step (contract_first), to compare with runs before it')
     parser.add_argument('--no-shell', action='store_true',
                         help='run_command without /bin/sh (one allowlisted program), to compare with the shell')
     parser.add_argument('--delegate', action='store_true',
@@ -509,10 +546,11 @@ def main(argv=None):
     parser.add_argument('--allow-dirty', action='store_true',
                         help='run uncommitted scripts/bench/tests code (recorded as <sha>-dirty)')
     args = parser.parse_args(argv)
-    global REVIEW_MODEL, BRIEF, ACCEPTANCE, SHELL, DELEGATE
+    global REVIEW_MODEL, BRIEF, ACCEPTANCE, CONTRACT, SHELL, DELEGATE
     REVIEW_MODEL = args.review_model
     BRIEF = not args.no_brief
     ACCEPTANCE = not args.no_acceptance
+    CONTRACT = not args.no_contract
     SHELL = not args.no_shell
     DELEGATE = args.delegate
     if sys.version_info < (3, 11):
@@ -546,8 +584,7 @@ def main(argv=None):
         for task in runnable:
             lines.append(run_task(task, model=args.model, loop=args.loop, git=git, digest=digest,
                                   offline=args.offline))
-    print(json.dumps({'runs': len(lines), 'outcomes': {o: sum(1 for l in lines if l['outcome'] == o)
-                                                       for o in ('pass', 'fail', 'error')}}))
+    print(json.dumps(summary(lines)))
 
 
 if __name__ == '__main__':

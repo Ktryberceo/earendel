@@ -14,12 +14,14 @@ CLI = {'runtime': 'rust', 'needs_launch': False}
 WINDOW = {'runtime': 'rust', 'needs_launch': True}
 JARGON = ('review statica', 'accettazione', 'avvio grafico', 'Scrivania non', 'Ecco cosa preparo', 'Verrà')
 DIR = '~/Library/Application\\ Support/Earendel/Projects/acct/bpm'
+# "Progetto verificato" needs the independent checker's passing verdict (docs/acceptance-checks.md).
+PASSED = {'state': 'observed_pass', 'reason': None, 'detail': ''}
 
 
 class DeliveryText(unittest.IsolatedAsyncioTestCase):
     def test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted(self):
         text = developer_runtime.delivery_text(CLI, 'build e test superati', None, None,
-                                               {'command': 'build/app 120', 'output': '500.00'}, DIR)
+                                               {'command': 'build/app 120', 'output': '500.00'}, DIR, PASSED)
         self.assertEqual(text, 'Progetto verificato: build e test superati. È un programma da riga di comando in Rust. '
                                'Per usarlo, apri il Terminale e scrivi:\n\n```\ncd ' + DIR + '\n./build/app 120\n```\n\n'
                                'Durante le prove `./build/app 120` ha stampato `500.00`.\n\nSe vuoi una copia, usa Scarica.')
@@ -62,7 +64,7 @@ class DeliveryText(unittest.IsolatedAsyncioTestCase):
 
     def test_a_window_app_says_where_it_is(self):
         text = developer_runtime.delivery_text(WINDOW, 'build e test superati', None, 'orto',
-                                               {'command': 'build/app', 'output': 'x'}, DIR)
+                                               {'command': 'build/app', 'output': 'x'}, DIR, PASSED)
         self.assertEqual(text, 'Progetto verificato: build e test superati. È un’app con finestra in Rust. '
                                'L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.')
         text = developer_runtime.delivery_text(WINDOW, 'build e test superati', None, None, None, DIR)
