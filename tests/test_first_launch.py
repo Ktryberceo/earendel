@@ -40,8 +40,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         body['messages'].append({'role': 'assistant', 'content': '999', 'output': []})
         await filt.outlet(body, __event_emitter__=events.append)
         answer = body['messages'][-1]
-        self.assertEqual(answer['content'], '24')
-        self.assertEqual(answer['output'][0]['content'][0]['text'], '24')
+        # Several operations are shown with their steps (S4 row 7, 2026-10-29).
+        shown = 'Passaggi:\n- 3 + 9 = 12\n- 12 × 4 = 48\n- 48 ÷ 2 = 24\n\nRisultato: 24'
+        self.assertEqual(answer['content'], shown)
+        self.assertEqual(answer['output'][0]['content'][0]['text'], shown)
         self.assertEqual(events[-1]['data']['output'], answer['output'])
         self.assertTrue(events[-1]['data']['done'])
 
