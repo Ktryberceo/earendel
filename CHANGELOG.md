@@ -189,6 +189,11 @@
   and the sandbox may read the pack's folders. Without a pack nothing changes.
 - Inventory of every external resource Earendel needs, and the offline installer design:
   `docs/offline/dependencies.md`, `docs/offline/installer.md`.
+### Subagents on the Rust host
+
+- `delegate` (Arc hands one focused question to a helper with a fresh, short context) now runs on
+  the Rust host too. It stays off by default, as in Python; `bench/run.py --delegate` turns it on
+  for measurements on either host.
 
 ### Fixes found while merging 0.3.1
 

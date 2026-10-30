@@ -170,9 +170,9 @@ pub fn no_shell_tools() -> &'static Value {
     CELL.get_or_init(|| serde_json::from_str(include_str!("jobs_texts/tools_no_shell_tools.json")).expect("tools"))
 }
 
-/// Exact argument contract per tool: (required, optional).
-/// `delegate` (developer_subagent, off by default) is not ported: with it off the job never offers it.
-pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 14] = [
+/// Exact argument contract per tool: (required, optional). `delegate` (developer_subagent) is
+/// offered and accepted only when the job's `delegate` is on.
+pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 15] = [
     ("list_files", &[], &[]),
     ("read_file", &["path"], &["page"]),
     ("write_file", &["path", "content"], &[]),
@@ -187,6 +187,7 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 14] = [
     ("update_plan", &["steps"], &[]),
     ("read_skill", &["name"], &[]),
     ("finish", &["summary"], &["memory"]),
+    ("delegate", crate::developer_subagent::ARGUMENTS.0, crate::developer_subagent::ARGUMENTS.1),
 ];
 
 pub fn tool_contract(name: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
@@ -223,8 +224,9 @@ pub fn web_tools() -> &'static Value {
     })
 }
 
-pub fn tool_names() -> Value {
-    Value::Array(TOOL_ARGUMENTS.iter().map(|(n, _, _)| s(n)).collect())
+/// The tools a job offers: every one, `delegate` only when it is on.
+pub fn tool_names(delegate: bool) -> Value {
+    Value::Array(TOOL_ARGUMENTS.iter().filter(|(n, _, _)| *n != "delegate" || delegate).map(|(n, _, _)| s(n)).collect())
 }
 
 /// Module constants of developer_tools the job reads at call time.

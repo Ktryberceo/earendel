@@ -1,0 +1,474 @@
+//! Port of `delegate` (scripts/developer_subagent.py, 2026-10-26, founder): Arc hands one focused
+//! job to a subagent with a fresh, short context.
+//!
+//! Small local models degrade as the conversation grows. A subagent starts from its own short
+//! instruction and the task Arc wrote, works with a restricted tool set for a bounded number of
+//! turns, and returns one short result; Arc's context grows by that result only. With one GPU the
+//! subagent runs on the job's own model, in turn with Arc, through the job's own tool execution
+//! (same sandbox, same guarded writer). It can never finish the job, ask the person or delegate
+//! again. Off by default (`ToolLoopJob.delegate`), as in Python.
+
+use crate::developer_job::{Generator, Host, Job};
+use crate::developer_review_v2::Fut;
+use crate::developer_tools as dt;
+use crate::jobs_host::{monotonic, JobError, Scope, JR};
+use crate::jobs_py::{self as py, dict, get, s};
+use pycompat::text;
+use serde_json::{json, Map, Value};
+use std::sync::OnceLock;
+
+pub const KINDS: [(&str, &[&str]); 3] = [
+    ("explore", &["list_files", "read_file", "read_skill"]),
+    ("diagnose", &["list_files", "read_file", "read_skill", "run_check", "run_command"]),
+    ("experiment", &["list_files", "read_file", "read_skill", "run_check", "run_command", "write_file", "apply_edit"]),
+];
+pub const MAX_TURNS: i64 = 10;
+pub const MAX_CALLS_PER_TURN: usize = 4;
+pub const DELEGATIONS_PER_JOB: i64 = 6;
+pub const TASK_CHARS: usize = 2000;
+pub const RESULT_CHARS: usize = 2000;
+/// The subagent's whole conversation; past it, one last turn may only report (Arc's own view is 144 KB).
+pub const CONTEXT_BYTES: usize = 64 * 1024;
+pub const OUTPUT_TOKENS: i64 = 8192;
+pub const THINK_BUDGET_BYTES: i64 = 8 * 1024;
+/// Wall clock per delegation: ten reasoning turns of the dense Medium model (~8-10 tokens/s, M1.15).
+pub const WALL_LIMIT_S: f64 = 900.0;
+/// `ARGUMENTS`: (required, optional) of the delegate call.
+pub const ARGUMENTS: (&[&str], &[&str]) = (&["task"], &["kind"]);
+
+pub const RULES: [(&str, &str); 3] = [
+    ("explore", "You only read: you cannot change files or run programs."),
+    ("diagnose", "You can read, run checks and run commands; commands write only in build/. You cannot change source files."),
+    ("experiment", "You can write and edit files and run them to test an idea. Every file you change is restored when you report: report what you learned, not the code."),
+];
+pub const INSTRUCTION: &str = include_str!("jobs_texts/subagent_instruction.txt");
+
+/// `TOOL`: the delegate entry of Arc's tool table.
+pub fn tool() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    CELL.get_or_init(|| serde_json::from_str(include_str!("jobs_texts/subagent_tool.json")).expect("tool"))
+}
+
+/// `REPORT`: the subagent's only way to end.
+pub fn report() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    CELL.get_or_init(|| serde_json::from_str(include_str!("jobs_texts/subagent_report.json")).expect("report"))
+}
+
+fn allowed(kind: &str) -> &'static [&'static str] {
+    KINDS.iter().find(|(k, _)| *k == kind).map(|(_, a)| *a).unwrap_or(&[])
+}
+
+fn rule(kind: &str) -> &'static str {
+    RULES.iter().find(|(k, _)| *k == kind).map(|(_, r)| *r).unwrap_or("")
+}
+
+fn kind_names() -> Value {
+    Value::Array(KINDS.iter().map(|(k, _)| s(k)).collect())
+}
+
+/// The constants the differential compares with the Python module (tests/rust_port/jobs/texts_diff.py).
+pub fn constants() -> Value {
+    dict(vec![
+        ("KINDS", Value::Object(KINDS.iter().map(|(k, a)| (k.to_string(), json!(a))).collect())),
+        ("RULES", Value::Object(RULES.iter().map(|(k, r)| (k.to_string(), s(r))).collect())),
+        ("MAX_TURNS", json!(MAX_TURNS)),
+        ("MAX_CALLS_PER_TURN", json!(MAX_CALLS_PER_TURN)),
+        ("DELEGATIONS_PER_JOB", json!(DELEGATIONS_PER_JOB)),
+        ("TASK_CHARS", json!(TASK_CHARS)),
+        ("RESULT_CHARS", json!(RESULT_CHARS)),
+        ("CONTEXT_BYTES", json!(CONTEXT_BYTES)),
+        ("OUTPUT_TOKENS", json!(OUTPUT_TOKENS)),
+        ("THINK_BUDGET_BYTES", json!(THINK_BUDGET_BYTES)),
+        ("WALL_LIMIT_S", json!(WALL_LIMIT_S as i64)),
+        ("ARGUMENTS", json!([ARGUMENTS.0, ARGUMENTS.1])),
+        ("INSTRUCTION", s(INSTRUCTION)),
+        ("TOOL", tool().clone()),
+        ("REPORT", report().clone()),
+    ])
+}
+
+/// `len(json.dumps(messages, ensure_ascii=False).encode())`.
+fn size(messages: &[Value]) -> JR<usize> {
+    Ok(py::dumps_utf8(&Value::Array(messages.to_vec()))?.len())
+}
+
+fn refusal(reason: &str, detail: Vec<(&str, Value)>) -> Value {
+    let mut out = dict(vec![("ok", json!(false)), ("reason", s(reason))]);
+    for (k, v) in detail {
+        py::set(&mut out, k, v);
+    }
+    out
+}
+
+/// Run one subagent for Arc's delegate call; returns the bounded result Arc sees.
+pub async fn delegate(job: &Job, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
+    if !job.a().delegate {
+        return Ok(refusal("delegate_disabled", vec![]));
+    }
+    let task = text::strip(&py::str_of(py::idx(arguments, "task")?)).to_string();
+    let kind = get(arguments, "kind");
+    let kind = if py::truthy(kind) { py::str_of(kind) } else { "explore".to_string() };
+    if !KINDS.iter().any(|(k, _)| *k == kind) {
+        return Ok(refusal("unknown_kind", vec![("kinds", kind_names())]));
+    }
+    if task.is_empty() {
+        return Ok(refusal("empty_task", vec![]));
+    }
+    if text::len(&task) > TASK_CHARS {
+        return Ok(refusal("task_too_long", vec![("limit", json!(TASK_CHARS))]));
+    }
+    let delegations = {
+        let mut st = job.st();
+        st.tl.delegations += 1;
+        st.tl.delegations
+    };
+    if delegations > DELEGATIONS_PER_JOB {
+        return Ok(refusal("delegation_limit", vec![("limit", json!(DELEGATIONS_PER_JOB))]));
+    }
+    job.live(h, "step", &format!("Delego ({kind}): {}", text::head(&task, 120)));
+    let before = if kind == "experiment" {
+        let mut files = Vec::new();
+        for row in py::list(&h.workspace.list_files()?) {
+            let path = py::idx(row, "path")?.clone();
+            let content = h.workspace.read_file(&path)?;
+            files.push((path, content));
+        }
+        Some(files)
+    } else {
+        None
+    };
+    let mut run = Subagent { job, h, task, kind: kind.clone(), parent_turn: turn, turns: 0 };
+    let outcome = run.work().await;
+    // finally: the sources are restored even when the subagent raised.
+    let restored = match &before {
+        Some(before) => Some(restore(job, h, before)),
+        None => None,
+    };
+    // An error while restoring replaces the subagent's own outcome, as in Python's finally.
+    let restored = match restored {
+        Some(r) => r?,
+        None => Vec::new(),
+    };
+    let outcome = outcome?;
+    let restored = Value::Array(restored);
+    let mut row = dict(vec![
+        ("step", json!(turn)),
+        ("phase", s("delegate")),
+        ("kind", s(&kind)),
+        ("turns", json!(run.turns)),
+        ("ok", get(&outcome, "ok").clone()),
+    ]);
+    for key in ["reason", "budget_reached"] {
+        if py::has(&outcome, key) {
+            py::set(&mut row, key, outcome[key].clone());
+        }
+    }
+    if py::truthy(&restored) {
+        py::set(&mut row, "restored", restored.clone());
+    }
+    job.history_push(row);
+    let mut result = outcome;
+    py::set(&mut result, "kind", s(&kind));
+    py::set(&mut result, "turns", json!(run.turns));
+    if py::truthy(&restored) {
+        py::set(&mut result, "restored", restored);
+    }
+    Ok(result)
+}
+
+fn paths_of(rows: &Value) -> JR<Vec<Value>> {
+    py::list(rows).iter().map(|row| py::idx(row, "path").cloned()).collect()
+}
+
+/// Put back every source the experiment changed or created; returns their paths.
+fn restore(job: &Job, h: &Host<'_>, before: &[(Value, Value)]) -> JR<Vec<Value>> {
+    let workspace = h.workspace;
+    let find = |path: &Value| before.iter().find(|(p, _)| py::eq(p, path)).map(|(_, c)| c);
+    let now = paths_of(&workspace.list_files()?)?;
+    let mut touched = Vec::new();
+    for path in &now {
+        let changed = match find(path) {
+            None => true,
+            Some(content) => !py::eq(&workspace.read_file(path)?, content),
+        };
+        if changed && !touched.iter().any(|p| py::eq(p, path)) {
+            touched.push(path.clone());
+        }
+    }
+    touched.sort_by_key(py::str_of);
+    for path in &touched {
+        if let Some(content) = find(path) {
+            workspace.write_file(path, content)?;
+            continue;
+        }
+        for _ in 0..64 {
+            // each write of a new file left one version; the first is "absent"
+            if !paths_of(&workspace.list_files()?)?.iter().any(|p| py::eq(p, path)) {
+                break;
+            }
+            workspace.rollback_file(path)?;
+        }
+    }
+    let mut missing: Vec<Value> = before.iter().filter(|(p, _)| !now.iter().any(|n| py::eq(n, p))).map(|(p, _)| p.clone()).collect();
+    missing.sort_by_key(py::str_of);
+    missing.dedup_by(|a, b| py::eq(a, b));
+    for path in &missing {
+        workspace.write_file(path, find(path).expect("before"))?;
+    }
+    job.current_review(h)?;
+    touched.extend(missing);
+    Ok(touched)
+}
+
+/// The subagent's generator: `job.chat(model, view, tools, timeout=..., think=..., ...)`.
+struct SubagentGenerator<'a> {
+    job: &'a Job,
+    h: &'a Host<'a>,
+    tools: Value,
+    think: Value,
+}
+
+impl Generator for SubagentGenerator<'_> {
+    fn generate<'a>(&'a self, model: Value, messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let num_ctx = self.job.st().tl.cfg.actor_num_ctx;
+            let mut kwargs = Map::new();
+            kwargs.insert("timeout".into(), timeout);
+            kwargs.insert("think".into(), self.think.clone());
+            kwargs.insert("num_predict".into(), json!(OUTPUT_TOKENS));
+            kwargs.insert("num_ctx".into(), json!(num_ctx));
+            kwargs.insert("model_sampling".into(), json!(true));
+            kwargs.insert("think_budget".into(), json!(THINK_BUDGET_BYTES));
+            match self.h.chat {
+                Some(chat) => chat.call(vec![model, messages, self.tools.clone()], kwargs, scope).await,
+                None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
+            }
+        })
+    }
+}
+
+struct Subagent<'a> {
+    job: &'a Job,
+    h: &'a Host<'a>,
+    task: String,
+    kind: String,
+    parent_turn: i64,
+    turns: i64,
+}
+
+impl Subagent<'_> {
+    fn allowed(&self) -> &'static [&'static str] {
+        allowed(&self.kind)
+    }
+
+    fn tools(&self) -> Value {
+        let offered = if self.job.a().shell { dt::tools() } else { dt::no_shell_tools() };
+        let mut out: Vec<Value> = py::list(offered)
+            .iter()
+            .filter(|tool| tool["function"]["name"].as_str().is_some_and(|n| self.allowed().contains(&n)))
+            .cloned()
+            .collect();
+        out.push(report().clone());
+        Value::Array(out)
+    }
+
+    fn opening(&self) -> JR<Vec<Value>> {
+        let system = INSTRUCTION
+            .replace("{rule}", rule(&self.kind))
+            .replace("{calls}", &MAX_CALLS_PER_TURN.to_string())
+            .replace("{turns}", &MAX_TURNS.to_string())
+            .replace("{chars}", &RESULT_CHARS.to_string());
+        let mut files = Vec::new();
+        for row in py::list(&self.h.workspace.list_files()?) {
+            files.push(format!("- {} ({} bytes)", py::str_of(py::idx(row, "path")?), py::str_of(py::idx(row, "bytes")?)));
+        }
+        let files = files.join("\n");
+        let mut parts = vec![
+            format!("<task>\n{}\n</task>", self.task),
+            format!("<files>\n{}\n</files>", if files.is_empty() { "(none)" } else { &files }),
+        ];
+        if self.allowed().contains(&"run_command") && self.h.workspace.has("commands") {
+            let commands = self.h.workspace.commands()?;
+            let commands = get(&commands, "commands");
+            let installed: Vec<&str> = match py::plain_dict(commands) {
+                Some(m) => m.iter().filter(|(_, ok)| py::truthy(ok)).map(|(n, _)| n.as_str()).collect(),
+                None => Vec::new(),
+            };
+            let installed = installed.join(", ");
+            parts.push(format!("<commands>installed: {}</commands>", if installed.is_empty() { "none" } else { &installed }));
+        }
+        Ok(vec![dict(vec![("role", s("system")), ("content", s(&system))]), dict(vec![("role", s("user")), ("content", s(&parts.join("\n")))])])
+    }
+
+    async fn work(&mut self) -> JR<Value> {
+        let job = self.job;
+        let h = self.h;
+        let mut messages = self.opening()?;
+        let model = job.st().model.clone();
+        let thinks = match h.thinking_supported {
+            Some(f) => f.call(vec![model.clone()], Map::new(), Scope::default()).await?,
+            None => json!(h.transport.thinking_supported(&model).await?),
+        };
+        let started = monotonic();
+        let mut budget: Option<&str> = None;
+        loop {
+            if budget.is_none() {
+                if self.turns >= MAX_TURNS {
+                    budget = Some("turns");
+                } else if size(&messages)? > CONTEXT_BYTES {
+                    budget = Some("context");
+                } else if monotonic() - started > WALL_LIMIT_S {
+                    budget = Some("time");
+                }
+                if let Some(reached) = budget {
+                    let label = if reached == "turns" { "turn" } else { reached };
+                    messages.push(dict(vec![
+                        ("role", s("user")),
+                        ("content", s(&format!("Your {label} budget is used up. Call report now with what you found and what you could not establish."))),
+                    ]));
+                }
+            }
+            let forced = budget.is_some();
+            // thinks and not forced
+            let think = if py::truthy(&thinks) { json!(!forced) } else { thinks.clone() };
+            let tools = if forced { json!([report().clone()]) } else { self.tools() };
+            let generator = SubagentGenerator { job, h, tools, think };
+            self.turns += 1;
+            let reply = match job.generation(h, &generator, Value::Array(messages.clone())).await.and_then(py::unpack2) {
+                Ok((reply, _)) => reply,
+                Err(error) if error.is("TimeoutError") => {
+                    if error.message() == "developer_deadline" {
+                        return Err(error);
+                    }
+                    return Ok(refusal(&format!("subagent_{}", py::or(error.message(), "timeout")), vec![]));
+                }
+                Err(error) if error.is("ValueError") => {
+                    if ["project_context_too_large", "host_support_changed"].contains(&error.message()) {
+                        return Err(error);
+                    }
+                    return Ok(refusal(&format!("subagent_{}", error.message()), vec![]));
+                }
+                Err(error) => return Err(error),
+            };
+            let calls_value = get(&reply, "tool_calls");
+            let calls: Vec<Value> = if py::truthy(calls_value) { py::list(calls_value).to_vec() } else { Vec::new() };
+            let reported = calls.iter().find(|c| {
+                let function = get(c, "function");
+                py::truthy(function) && get(function, "name").as_str() == Some("report")
+            });
+            if let Some(reported) = reported {
+                let arguments = get(&reported["function"], "arguments");
+                let arguments = if py::truthy(arguments) { arguments.clone() } else { json!({}) };
+                return Ok(answer(&arguments, budget));
+            }
+            if calls.is_empty() {
+                let content = get(&reply, "content");
+                let content = if py::truthy(content) { py::str_of(content) } else { String::new() };
+                let content = text::strip(&content);
+                if !content.is_empty() {
+                    return Ok(answer(&dict(vec![("result", s(content))]), budget));
+                }
+                if forced {
+                    return Ok(refusal("subagent_no_report", vec![]));
+                }
+                messages.push(dict(vec![("role", s("user")), ("content", s("No tool was called. Continue, or call report."))]));
+                continue;
+            }
+            if forced {
+                return Ok(refusal("subagent_no_report", vec![]));
+            }
+            let content = get(&reply, "content");
+            let mut assistant = dict(vec![
+                ("role", s("assistant")),
+                ("content", if py::truthy(content) { content.clone() } else { s("") }),
+                ("tool_calls", Value::Array(calls.clone())),
+            ]);
+            if py::truthy(get(&reply, "thinking")) {
+                py::set(&mut assistant, "thinking", reply["thinking"].clone());
+            }
+            messages.push(assistant);
+            for (index, item) in calls.iter().enumerate() {
+                // (item.get('function') or {}).get('name', '')
+                let function = get(item, "function");
+                let tool_name = if py::truthy(function) && py::has(function, "name") { function["name"].clone() } else { s("") };
+                let result = self.execute(item, index).await?;
+                messages.push(dict(vec![("role", s("tool")), ("tool_name", tool_name), ("content", s(&py::dumps_utf8(&result)?))]));
+            }
+        }
+    }
+
+    async fn execute(&self, item: &Value, index: usize) -> JR<Value> {
+        let function = if py::is_dict(item) { get(item, "function").clone() } else { Value::Null };
+        let name = if py::is_dict(&function) { get(&function, "name").clone() } else { s("") };
+        if index >= MAX_CALLS_PER_TURN {
+            return Ok(refusal("not_executed", vec![("detail", s(&format!("at most {MAX_CALLS_PER_TURN} calls per turn")))]));
+        }
+        let name = match name.as_str() {
+            Some(n) if self.allowed().contains(&n) => n.to_string(),
+            _ => {
+                let mut tools: Vec<Value> = self.allowed().iter().map(|n| s(n)).collect();
+                tools.push(s("report"));
+                return Ok(refusal("not_allowed_for_subagent", vec![("tools", Value::Array(tools))]));
+            }
+        };
+        let raw = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
+        let arguments = match self.job.tool_arguments(&name, &raw) {
+            Ok(arguments) => arguments,
+            Err(error) if error.is("ValueError") => return Ok(refusal(error.message(), vec![])),
+            Err(error) => return Err(error),
+        };
+        let (result, _) = self.job.call_tool(self.h, &name, &arguments, self.parent_turn).await?;
+        self.job.live(self.h, "step", &format!("  aiuto · {name}"));
+        Ok(result.unwrap_or(Value::Null))
+    }
+}
+
+fn answer(arguments: &Value, budget: Option<&str>) -> Value {
+    let mut found = if py::is_dict(arguments) { get(arguments, "result").clone() } else { Value::Null };
+    if let Some(raw) = py::text_of(arguments) {
+        // json.loads(arguments).get('result'), or the text itself when that is not a dict
+        found = match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Object(m)) => m.get("result").cloned().unwrap_or(Value::Null),
+            _ => arguments.clone(),
+        };
+    }
+    let text_value = match py::text_of(&found) {
+        Some(t) if !text::strip(&t).is_empty() => text::strip(&t).to_string(),
+        _ => return refusal("subagent_empty_report", vec![]),
+    };
+    let mut out = dict(vec![("ok", json!(true)), ("result", s(text::head(&text_value, RESULT_CHARS)))]);
+    if text::len(&text_value) > RESULT_CHARS {
+        py::set(&mut out, "truncated", json!(true));
+    }
+    if let Some(reached) = budget {
+        py::set(&mut out, "budget_reached", s(reached));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_a_report_given_as_text_or_json_is_bounded() {
+        let long = "x".repeat(RESULT_CHARS + 5);
+        let out = answer(&json!({ "result": long }), Some("turns"));
+        assert_eq!(out["result"].as_str().unwrap().len(), RESULT_CHARS);
+        assert_eq!((out["truncated"].clone(), out["budget_reached"].clone()), (json!(true), json!("turns")));
+        assert_eq!(answer(&json!("{\"result\": \" found it \"}"), None)["result"], json!("found it"));
+        assert_eq!(answer(&json!("[1]"), None)["result"], json!("[1]"));
+        assert_eq!(answer(&json!({ "result": "  " }), None)["reason"], json!("subagent_empty_report"));
+    }
+
+    #[test]
+    fn test_each_kind_has_a_rule_and_the_tool_offers_every_kind() {
+        for (kind, tools) in KINDS {
+            assert!(!rule(kind).is_empty());
+            assert!(!tools.contains(&"finish") && !tools.contains(&"delegate"));
+        }
+        assert_eq!(tool()["function"]["parameters"]["properties"]["kind"]["enum"], kind_names());
+        assert!(INSTRUCTION.contains("{rule}") && INSTRUCTION.contains("{turns}"));
+    }
+}

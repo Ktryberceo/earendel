@@ -364,6 +364,19 @@ direction from docs/research/hermes-agent/README.md on main), one main-sync per 
   unchanged. The replay differential after the next sync must confirm it. Port order: delegate
   after S2 (bench-only today); Docker last, after a sandbox-strictness review. Neither is in the 90 %
   switch gate unless the product turns it on.
+  **delegate ported 2026-10-29** (branch `rust/delegate-port` from `ai/031-merges` 3cfea6d9, main's
+  go for Hermes feature parity): `host/crates/job/src/developer_subagent.rs`, still off by default
+  (`ClassAttrs.delegate`, `bench/run.py --delegate` reaches the Rust runner as `spec.delegate`).
+  Proof: the 12 DelegateTests pass through the Rust job (jobs/run_tests.py, and with Python's
+  `developer_subagent.delegate` replaced by a raise, so the Python code never ran); two native tests
+  on in-memory host objects without the bridge (experiment restores sources; off = unknown_tool);
+  jobs/texts_diff.py now pins the subagent's instruction, tool, report, kinds and limits and runs in
+  the fast differentials. The S2 replay differential needs no GPU (scripted model): on 88a9ed7e,
+  jobs/replay_diff.py 0:300 gives 0 differences (300 jobs, 3,066 chat requests, Python 3.12.14);
+  with its new delegate stream (own seed, 68 of 300 scripts offer delegate: 41 subagent runs, 23 ok,
+  7 experiments restored, reasons empty_report/local_model_failed/timeout) still 0 differences
+  over 3,531 chat requests and 37,044 workspace calls. Waits for the GPU: only `--delegate`
+  measurements on either host.
 GPU: A holds it ~5 h with quiet gaps; E and F wait for main's "GPU free". Our runs keep yielding
 (parity.sh wait pattern) and start only after A, B and C report their queues ended.
 

@@ -1,4 +1,4 @@
-"""Extract the texts the model reads from developer_jobs / developer_tools into
+"""Extract the texts the model reads from developer_jobs / developer_tools / developer_subagent into
 host/crates/job/src/jobs_texts/, where the Rust ports embed them with include_str!.
 
     python3 -B tests/rust_port/jobs/extract_texts.py          # write the files
@@ -45,6 +45,10 @@ def texts():
         out[f'tools_{name.lower()}.txt'] = getattr(tools, name)
     out['tools_tools.json'] = json.dumps(tools.TOOLS)
     out['tools_no_shell_tools.json'] = json.dumps(tools.NO_SHELL_TOOLS)
+    import developer_subagent as subagent
+    out['subagent_instruction.txt'] = subagent.INSTRUCTION
+    out['subagent_tool.json'] = json.dumps(subagent.TOOL)
+    out['subagent_report.json'] = json.dumps(subagent.REPORT)
     return out
 
 

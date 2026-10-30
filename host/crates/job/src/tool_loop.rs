@@ -96,6 +96,8 @@ pub struct ToolState {
     pub stretched: bool,
     /// Diagnostics after a write (Rust host only): checks over budget in a row, per language.
     pub diagnose_over_budget: HashMap<String, i64>,
+    /// `_delegations`: delegate calls this job made (developer_subagent).
+    pub delegations: i64,
 }
 
 /// `json.dumps(arguments, sort_keys=True, ensure_ascii=False)`.
@@ -119,7 +121,13 @@ impl Generator for ActorGenerator<'_> {
             };
             // ACTOR_THINK and not self._act_now and thinks
             let think = if !cfg.actor_think || act_now { json!(false) } else { self.thinks.clone() };
-            let mut tools = if self.job.a().shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+            let attrs = self.job.a();
+            let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+            if attrs.delegate {
+                if let Value::Array(list) = &mut tools {
+                    list.push(crate::developer_subagent::tool().clone());
+                }
+            }
             if self.h.web.is_some() {
                 if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
                     list.extend(web.iter().cloned());
@@ -1133,7 +1141,7 @@ impl Job {
     // Tools --------------------------------------------------------------
 
     pub fn tool_arguments(&self, name: &str, arguments: &Value) -> JR<Value> {
-        let Some((required, optional)) = dt::tool_contract(name) else {
+        let Some((required, optional)) = dt::tool_contract(name).filter(|_| name != "delegate" || self.a().delegate) else {
             return Err(JobError::value("unknown_tool"));
         };
         let mut arguments = arguments.clone();
@@ -1667,6 +1675,11 @@ impl Job {
                 let ecosystem = if py::has(arguments, "ecosystem") { arg("ecosystem") } else { s("") };
                 Ok((Some(h.workspace.install_package(&arg("name"), &ecosystem)?), None))
             }
+            "delegate" => {
+                // Boxed: the subagent runs its tools through this method again.
+                let run: Fut<'_, JR<Value>> = Box::pin(crate::developer_subagent::delegate(self, h, arguments, turn));
+                Ok((Some(run.await?), None))
+            }
             _ => {
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
                 let summary = self.with_web_sources(&arg("summary"));
@@ -1682,7 +1695,7 @@ impl Job {
     /// web_search and read_web_page, run off the job's loop (blocking HTTP, bounded by earendel-web).
     async fn web_tool(&self, h: &Host<'_>, name: &str, arguments: &Value) -> JR<Value> {
         let Some(web) = h.web else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names())]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (query, url, from) = (arg("query"), arg("url"), arg("from").trim().parse::<usize>().unwrap_or(0));
@@ -3376,8 +3389,9 @@ impl Job {
                     let raw_arguments = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
                     match self.tool_arguments(&name, &raw_arguments) {
                         Err(error) if error.is("ValueError") => {
-                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names())]);
-                            if let Some((required, optional)) = dt::tool_contract(&name) {
+                            let delegate = self.a().delegate;
+                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names(delegate))]);
+                            if let Some((required, optional)) = dt::tool_contract(&name).filter(|_| name != "delegate" || delegate) {
                                 py::set(&mut result, "expected", json!({"required": required, "optional": optional}));
                             }
                             result

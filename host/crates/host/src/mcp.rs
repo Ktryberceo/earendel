@@ -685,6 +685,7 @@ impl Runner for JobRunner {
             brief: true,
             acceptance: true,
             shell: true,
+            delegate: false,
             migrate: None,
             max_turns: earendel_job::developer_tools::MAX_TURNS,
             trace: None,
