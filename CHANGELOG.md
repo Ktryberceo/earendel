@@ -59,6 +59,9 @@
 - A follow-up question on an attached document thinks for at most 128 tokens, then answers: the
   first word in about 8 s instead of 27-78 s (measured with Heavy on a 74K-token document; same
   answers). The first question on a document keeps its full thinking.
+- Counting in an attached document uses the text, not the model's eye: the chat's tools gain
+  `search_document` (exact occurrences, case ignored by default, an optional second text on the
+  same line, the lines found), and Arc's system prompt sends counts, lists and sums there.
 - The engine saves a chat's slot after each answer (`--slot-save-path`, one file per chat start,
   16 GiB at most) and restores it before that chat's next question when the model served another
   chat in between or the engine restarted.
