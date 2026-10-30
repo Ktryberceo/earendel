@@ -152,6 +152,11 @@ enum WorkspaceExtrasCheck {
         settings.remove(nil)
         expect(prefs.person == .initials && !settings.removeImage.isEnabled, "Rimuovi l’immagine")
         NotificationCenter.default.removeObserver(observer)
+        expect(settings.connectedApps.superview?.isHidden == true, "no App collegate row until the work window offers it")
+        var appsOpened = 0
+        settings.onConnectedApps = { appsOpened += 1 }
+        settings.connectedApps.performClick(nil)
+        expect(settings.connectedApps.superview?.isHidden == false && appsOpened == 1, "App collegate… opens the clients' window")
         for title in [settings.chooseImage.title, settings.removeImage.title] + PersonAvatar.allCases.map(\.title) + ArcAvatar.allCases.map(\.title) {
             expect(title.range(of: #"[A-Za-z]+ (image|avatar|name|choose|remove)"#, options: [.regularExpression, .caseInsensitive]) == nil, "Italian: \(title)")
         }

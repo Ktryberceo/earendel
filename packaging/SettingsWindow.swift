@@ -15,6 +15,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     let chooseImage = NSButton(title: "Scegli un’immagine…", target: nil, action: nil)
     let removeImage = NSButton(title: "Rimuovi l’immagine", target: nil, action: nil)
     let message = NSTextField(labelWithString: "")
+    /// "App collegate…": opens the MCP/ACP clients' window (ConnectedAppsWindow, ai/mcp-acp-server).
+    /// The work window sets `onConnectedApps`; without it the row stays hidden.
+    let connectedApps = NSButton(title: "App collegate…", target: nil, action: nil)
+    var onConnectedApps: (() -> Void)? { didSet { connectedAppsRow.isHidden = onConnectedApps == nil } }
+    private let connectedAppsRow = NSStackView()
     /// Replaced by the check: the panel that picks a file.
     var pickImage: (@escaping (URL?) -> Void) -> Void = { done in
         let panel = NSOpenPanel()
@@ -91,7 +96,17 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         let arcRow = NSStackView(views: [arcPreview, arcKind])
         arcRow.alignment = .centerY
         arcRow.spacing = 16
-        let column = NSStackView(views: [heading, personTitle, personHint, personRow, arcTitle, arcHint, arcRow])
+        let appsTitle = label("App collegate", size: 15, weight: .semibold)
+        let appsHint = label("I programmi di questo Mac a cui hai permesso di usare Arc.", quiet: true)
+        connectedApps.bezelStyle = .rounded
+        connectedApps.target = self
+        connectedApps.action = #selector(openConnectedApps(_:))
+        connectedAppsRow.orientation = .vertical
+        connectedAppsRow.alignment = .leading
+        connectedAppsRow.spacing = 8
+        for view in [appsTitle, appsHint, connectedApps] as [NSView] { connectedAppsRow.addArrangedSubview(view) }
+        connectedAppsRow.isHidden = onConnectedApps == nil
+        let column = NSStackView(views: [heading, personTitle, personHint, personRow, arcTitle, arcHint, arcRow, connectedAppsRow])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 8
@@ -99,6 +114,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         column.setCustomSpacing(12, after: personHint)
         column.setCustomSpacing(28, after: personRow)
         column.setCustomSpacing(12, after: arcHint)
+        column.setCustomSpacing(28, after: arcRow)
         column.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(column)
         WindowChrome.addDragArea(to: content)
@@ -154,6 +170,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             }
             self.announce()
         }
+    }
+
+    @objc func openConnectedApps(_ sender: Any?) {
+        onConnectedApps?()
     }
 
     @objc func remove(_ sender: Any?) {
