@@ -415,6 +415,8 @@ impl<'e> Rt<'e> {
                 ("sha256", self.item(&result_ref, "sha256")?),
                 ("launch_observed", json!(false)),
                 ("desktop_saved", json!(!desktop.is_null())),
+                // What was delivered, for the Artefatti page: never the model's scratch in build/.
+                ("delivered", json!({"files": self.get(&result_ref, "delivered_files")?, "output": self.get(&result_ref, "declared_output")?})),
             ]
             .into_iter()
             .chain(super::acceptance_receipt(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance})))

@@ -2729,6 +2729,9 @@ impl Job {
             ("host_support", st.support.clone()),
             ("launch_observed", json!(false)),
             ("desktop_saved", json!(false)),
+            // What the Artefatti page lists: the ZIP's files and the output file the request names.
+            ("delivered_files", json!(zip_names(&bytes))),
+            ("declared_output", s(&py::str_or_empty(get(&st.tl.acceptance_contract, "output")))),
         ]);
         drop(st);
         if self.a().contract_first {
@@ -3579,6 +3582,26 @@ fn read_regular(path: &std::path::Path, max: usize) -> Option<Vec<u8>> {
     Some(data)
 }
 
+/// The member names of a ZIP, from its central directory; empty for anything that is not a whole
+/// archive as `export_zip` writes it.
+fn zip_names(bytes: &[u8]) -> Vec<String> {
+    let u16_at = |at: usize| bytes.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let u32_at = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let Some(end) = (0..bytes.len().saturating_sub(21)).rev().find(|&i| bytes[i..].starts_with(b"PK\x05\x06")) else { return Vec::new() };
+    let (Some(count), Some(mut at)) = (u16_at(end + 10), u32_at(end + 16)) else { return Vec::new() };
+    let mut names = Vec::new();
+    for _ in 0..count {
+        if !bytes.get(at..).is_some_and(|b| b.starts_with(b"PK\x01\x02")) {
+            return Vec::new();
+        }
+        let (Some(name), Some(extra), Some(comment)) = (u16_at(at + 28), u16_at(at + 30), u16_at(at + 32)) else { return Vec::new() };
+        let Some(raw) = bytes.get(at + 46..at + 46 + name) else { return Vec::new() };
+        names.push(String::from_utf8_lossy(raw).into_owned());
+        at += 46 + name + extra + comment;
+    }
+    names
+}
+
 /// `date.today().isoformat()` (local time).
 fn today() -> String {
     // SAFETY: time and localtime_r only write into values we own.
@@ -3678,3 +3701,23 @@ mod acceptance_history_tests {
         assert_eq!(spec_examples(&json!({"examples": null})).unwrap(), json!([]));
     }
 }
+
+#[cfg(test)]
+mod delivered_tests {
+    use super::*;
+
+    /// The Artefatti page lists what was delivered: the ZIP's own entries, read back from its
+    /// central directory (live test final6, job 10: the model's fixtures in build/test_files showed).
+    #[test]
+    fn the_delivered_files_are_the_zips_entries() {
+        let mut zip = earendel_sandbox::artifacts::ZipWriter::default();
+        zip.add("contatore_file.py", b"print(1)\n", 0o644).unwrap();
+        zip.add("build/app", b"\xcf\xfa", 0o755).unwrap();
+        zip.add("dati/città.txt", b"x", 0o644).unwrap();
+        let bytes = zip.finish();
+        assert_eq!(zip_names(&bytes), vec!["contatore_file.py", "build/app", "dati/città.txt"]);
+        assert_eq!(zip_names(b"not a zip"), Vec::<String>::new());
+        assert_eq!(zip_names(&bytes[..bytes.len() - 3]), Vec::<String>::new(), "a cut archive names nothing");
+    }
+}
+

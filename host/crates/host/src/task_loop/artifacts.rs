@@ -45,7 +45,7 @@ const CONTENT_BYTES: u64 = 32 * 1024 * 1024;
 const COPY_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Folders that hold caches or host state, never something a person asked for.
-const SKIPPED: &[&str] = &["target", "node_modules", "__pycache__", "venv", "build/web-check"];
+const SKIPPED: &[&str] = &["target", "node_modules", "__pycache__", "venv", "build/web-check", "build/checker-in", "build/checker-run"];
 const IMAGES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "ico", "svg"];
 const DOCUMENTS: &[&str] = &["pdf", "md", "markdown", "txt", "csv", "tsv", "rtf", "docx", "xlsx", "pptx", "odt", "ods", "odp"];
 const SCRIPTS: &[&str] = &["py", "js", "mjs", "cjs", "sh", "command", "rb", "pl"];
@@ -69,6 +69,37 @@ struct Delivery {
     at: f64,
     verification: Value,
     desktop_saved: bool,
+    /// What the delivery recorded: the ZIP's files and the output file the request names. None for
+    /// a receipt written before it was recorded.
+    delivered: Option<(Vec<String>, String)>,
+}
+
+/// The receipt's record of the delivery (`{"files": [...], "output": "..."}`).
+fn delivered_of(receipt: &Value) -> Option<(Vec<String>, String)> {
+    let delivered = get(receipt, "delivered");
+    let files: Vec<String> = delivered.get("files")?.as_array()?.iter().filter_map(Value::as_str).map(str::to_string).collect();
+    Some((files, get(delivered, "output").as_str().unwrap_or("").to_string()))
+}
+
+/// Whether a project file is part of what the job delivered. With the delivery recorded: its files,
+/// and the named output where a run left it (the project folder or build/). Without: the sources
+/// and the built program only, since everything else under build/ is the model's own scratch
+/// (live test final6, job 10: its fixtures in build/test_files were listed).
+fn delivered(entry: &Entry, record: Option<&(Vec<String>, String)>) -> bool {
+    let relative = entry.relative.as_str();
+    match record {
+        Some((files, output)) => {
+            if files.iter().any(|f| f == relative) {
+                return true;
+            }
+            let name = output.rsplit('/').next().unwrap_or("");
+            !name.is_empty() && [output.clone(), name.to_string(), format!("build/{name}")].iter().any(|p| p == relative)
+        }
+        None => {
+            !relative.starts_with("build/") || relative == "build/app"
+                || (entry.bundle && relative.matches('/').count() == 1)
+        }
+    }
 }
 
 /// A project folder name as the host makes them (`progetto-…`, an imported project's slug).
@@ -125,6 +156,7 @@ fn deliveries(records: &Path) -> Vec<Delivery> {
             at,
             verification: verification(&receipt),
             desktop_saved: get(&receipt, "desktop_saved") == &json!(true),
+            delivered: delivered_of(&receipt),
         });
     }
     found
@@ -320,6 +352,7 @@ pub fn list(account: &Path) -> Vec<Value> {
         let Some(project) = subdir(&root, &delivery.slug) else { continue };
         let (mut visits, mut entries) = (0, Vec::new());
         walk(&project, "", 0, &mut visits, &mut entries);
+        entries.retain(|entry| delivered(entry, delivery.delivered.as_ref()));
         entries.sort_by(|a, b| b.modified.total_cmp(&a.modified).then_with(|| a.relative.cmp(&b.relative)));
         for entry in entries {
             if rows.len() >= MAX_ROWS {
