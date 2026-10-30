@@ -171,6 +171,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
     Without it the model said the year was 2024; with it, the right date. The time comes from Open WebUI's
     time tool.
 
+- **2026-10-30 — Light routes chat follow-ups as well without thinking, but not project corrections.**
+  bench/routing/followups-f1 (32 follow-ups with their history, Light, 2 repeats): thinking 96.9 %,
+  median 4.0 s, p90 8.3 s; without 93.8 %, median 1.7 s, p90 2.8 s. The only extra error was "non
+  funziona con i file in latin-1, sistemalo" after a delivered project, answered in the chat (both
+  repeats). The host now routes without thinking only follow-ups in a chat without a project
+  (`chat_agent::router_thinks`); on the same rows that gives 96.9 %. Skipping the router on
+  follow-ups was ruled out: the chat cannot start a project, and f18-f23 ask for one mid-chat.
+
 ## Harness and agent loop
 
 - **2026-10-30 — The engine log was appended, not overwritten; the gap was elsewhere.** Asked to stop

@@ -308,11 +308,23 @@ pub fn first_action(
     timeout: f64,
     stream: &mut dyn ModelStream,
 ) -> Result<Value, AgentError> {
+    first_action_with(messages, model, project_mode, timeout, stream, think_for(model))
+}
+
+/// [`first_action`] with thinking chosen by the caller ([`router_thinks`]).
+pub fn first_action_with(
+    messages: &Value,
+    model: &Value,
+    project_mode: bool,
+    timeout: f64,
+    stream: &mut dyn ModelStream,
+    think: bool,
+) -> Result<Value, AgentError> {
     let started = monotonic();
-    let left = match first_action_once(messages, model, project_mode, timeout, stream, &json!(think_for(model))) {
+    let left = match first_action_once(messages, model, project_mode, timeout, stream, &json!(think)) {
         Err(AgentError::Unavailable(reason)) => {
             let left = timeout - (monotonic() - started);
-            if reason != "truncated" || !think_for(model) || left <= 0.0 {
+            if reason != "truncated" || !think || left <= 0.0 {
                 return Err(AgentError::Unavailable(reason));
             }
             left
@@ -320,6 +332,27 @@ pub fn first_action(
         other => return other,
     };
     first_action_once(messages, model, project_mode, left, stream, &json!(false))
+}
+
+/// Whether the router thinks before this turn's first action. A follow-up in a chat without a
+/// project does not: on a long document it was 9.4 s of 17.5 s to the first word (live final6),
+/// and on bench/routing/followups-f1 (Light, 32 x 2) thinking changed the choice only for a
+/// correction of a delivered project, which keeps thinking here.
+pub fn router_thinks(model: &Value, body: &Value, history: Option<&Value>, routes: &Routes) -> Result<bool, Raise> {
+    if !think_for(model) {
+        return Ok(false);
+    }
+    let current = di::current(body);
+    let earlier = match history {
+        Some(h) => iterate(h)?,
+        None => body_messages(body)?,
+    };
+    let follow_up = earlier.iter().any(|m| get(m, "role").as_str() == Some("assistant"));
+    if !follow_up {
+        return Ok(true);
+    }
+    let project = !project_note(body, &current, history, routes)?.is_empty() || !crate::chat_commands::delivered_note(body)?.is_empty();
+    Ok(project)
 }
 
 /// The request body of one attempt (`payload` in `_first_action`).
@@ -651,7 +684,10 @@ pub fn route_request(
     let messages = conversation(body, history, routes)?;
     let decided = match decide {
         Some(decide) => decide(messages.clone(), project_mode),
-        None => first_action(&messages, &json!(model), project_mode, agent_timeout_s(), stream),
+        None => {
+            let think = router_thinks(&json!(model), body, history, routes)?;
+            first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, think)
+        }
     };
     capture_routing(&messages, &decided);
     let (mut action, source) = match decided {

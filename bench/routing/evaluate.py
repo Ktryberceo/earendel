@@ -37,8 +37,20 @@ def message(item):
     """The user message as the app shows it to the agent, attachment names included."""
     import chat_commands
     files = [{'type': 'file', 'id': f'eval-{i}', 'name': name} for i, name in enumerate(item.get('attachments', []))]
-    note = chat_commands.attachment_note({'files': files})
-    return item['text'] + ('\n\n' + note if note else '')
+    notes = [n for n in (item.get('note', ''), chat_commands.attachment_note({'files': files})) if n]
+    return '\n\n'.join([item['text'], *notes])
+
+
+def messages(item):
+    """A follow-up carries the chat's earlier turns (`history`), as conversation() gives them."""
+    return [*item.get('history', []), {'role': 'user', 'content': message(item)}]
+
+
+def decide(item, model, think):
+    """`think`: 'model' as the app chooses (think_for), 'off' without thinking."""
+    if think == 'off':
+        return chat_agent._first_action(messages(item), model, False, 300, chat_agent._stream, False)
+    return chat_agent.first_action(messages(item), model=model, timeout=300)
 
 
 def correct(expected, got):
@@ -68,6 +80,7 @@ def main():
     parser.add_argument('--only', default='')
     parser.add_argument('--set', default=str(Path(__file__).with_name('requests.json')))
     parser.add_argument('--output', default=str(Path(__file__).with_name('results')))
+    parser.add_argument('--think', choices=['model', 'off'], default='model')
     args = parser.parse_args()
     data_bytes = Path(args.set).read_bytes()
     data = json.loads(data_bytes)
@@ -87,8 +100,7 @@ def main():
         for item in chosen:
             started = time.monotonic()
             try:
-                got, error = chat_agent.first_action([{'role': 'user', 'content': message(item)}],
-                                                     model=args.model, timeout=300), ''
+                got, error = decide(item, args.model, args.think), ''
             except chat_agent.AgentUnavailable as failure:
                 got, error = None, str(failure)
             seconds = round(time.monotonic() - started, 2)
@@ -115,7 +127,7 @@ def main():
         'set': Path(args.set).name, 'set_version': data.get('version'),
         'set_sha256': hashlib.sha256(data_bytes).hexdigest(),
         'prompt_sha256': hashlib.sha256((chat_agent.SYSTEM + json.dumps([chat_agent.START_PROJECT, chat_agent.CREATE_FILE, chat_agent.RUN_COMMAND, chat_agent.REPLY])).encode()).hexdigest(),
-        'requests': len(chosen), 'repeats': args.repeat,
+        'requests': len(chosen), 'repeats': args.repeat, 'think': args.think,
         'first_action_accuracy': round(sum(r['correct'] for r in rows) / n, 4),
         'keyword_accuracy': round(sum(r['keyword_correct'] for r in rows) / n, 4),
         'flag_accuracy': round(sum(flag_rows) / len(flag_rows), 4) if flag_rows else None,
@@ -127,7 +139,7 @@ def main():
     }
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
-    name = f"{summary['date']}-{Path(args.set).stem}-{args.model.replace(':', '_')}-{git}{'-subset' if args.only else ''}.json"
+    name = f"{summary['date']}-{Path(args.set).stem}-{args.model.replace(':', '_')}-{git}{'-subset' if args.only else ''}{'-think-off' if args.think == 'off' else ''}.json"
     (out / name).write_text(json.dumps({'summary': summary, 'rows': rows}, ensure_ascii=False, indent=1) + '\n')
     print(json.dumps({k: v for k, v in summary.items() if k != 'failures'}, indent=1))
     for failure in summary['failures']:

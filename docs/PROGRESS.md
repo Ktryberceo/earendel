@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-30 — Router dei follow-up e fonti web ufficiali (Claude, sessione laterale, ai/fix-chat-live2)
+
+- Web: il sito ufficiale del progetto nominato va in testa ai risultati ed è marcato; chat e job lo preferiscono per date e versioni (caso Node 24 LTS). Test su pagina DuckDuckGo registrata.
+- Router: nuovo set bench/routing/followups-f1 (32 follow-up). Light con ragionamento 96,9 % (mediana 4,0 s), senza 93,8 % (1,7 s): sbaglia una correzione di progetto consegnato.
+- Ora senza ragionamento solo i follow-up di chat senza progetto: 96,9 % sulle stesse righe. Stima per il follow-up sul documento lungo: da 17,5 s a circa 10 s (non misurato dal vivo).
+- Prossimo: misura dal vivo del primo token su final7.
+
 ## 2026-10-30 — Chat dal vivo: data, CSV, follow-up lento (Claude, sessione laterale, ai/fix-chat-live)
 
 - Causa del follow-up lento: Open WebUI toglie il prompt di sistema del modello dalla chiamata dopo uno strumento; le due chiamate del turno divergevano al token 2003 e il motore teneva due cache. Ora le istruzioni di Arc e la data stanno nella richiesta (filtro di contesto).
