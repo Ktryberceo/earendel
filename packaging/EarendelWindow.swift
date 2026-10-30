@@ -259,6 +259,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var urlObservation: NSKeyValueObservation?
     private var shownChat: String?
     private var statusPopover: NSPopover?
+    /// The last downloads seen, to notify once when a model becomes usable (EAR-132).
+    private var lastDownloads: DownloadsStatus?
 
     private let verificationWindow = VerificationWindow()
     private let developerWindow = DeveloperWindow()
@@ -1244,6 +1246,8 @@ extension ChatWindow: NSMenuItemValidation {
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
         statusBar.onDetails = { [weak self] in self?.showStatusDetails() }
+        statusBar.onDownloads = { [weak self] in self?.showDownloads() }
+        statusBar.onPauseDownloads = { [weak self] pause in self?.pauseDownloads(pause) }
         urlObservation = view.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in
             DispatchQueue.main.async { self?.chatChanged(view.url) }
         }
@@ -1316,7 +1320,67 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self else { return }
             self.statusPending = false
             self.statusBar.update(status: code == 200 ? value : nil, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
+            if let downloads = self.statusBar.downloads {
+                for model in downloads.newlyUsable(since: self.lastDownloads) { self.announceReady(model) }
+                self.lastDownloads = downloads
+            }
         }
+    }
+
+    /// One notification when a background model becomes usable (the engine loads Heavy itself).
+    private func announceReady(_ model: ModelDownload) {
+        guard ArcWorkSettings.notify else { return }
+        let notice = readyNotice(model)
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = notice.title
+            content.body = notice.body
+            center.add(UNNotificationRequest(identifier: "model-ready-\(model.name)", content: content, trigger: nil))
+        }
+    }
+
+    private func pauseDownloads(_ pause: Bool) {
+        client.request("POST", pause ? "/earendel/downloads/pause" : "/earendel/downloads/resume") { [weak self] code, _ in
+            guard let self else { return }
+            // 404: Ollama or no engine, so there is nothing to pause; the button goes away.
+            if code == 404 { self.statusBar.pauseAvailable = false }
+            self.refreshStatus()
+        }
+    }
+
+    private func showDownloads() {
+        statusPopover?.close()
+        let text = NSTextField(wrappingLabelWithString: statusBar.downloads?.details ?? "")
+        text.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        let title = NSTextField(labelWithString: "Modelli")
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        let note = NSTextField(wrappingLabelWithString: "Scaricano in background. Intanto risponde Arc Light; ogni modello entra in uso appena è pronto.")
+        note.font = .systemFont(ofSize: 12)
+        note.textColor = .secondaryLabelColor
+        let stack = NSStackView(views: [title, text, note])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let content = NSViewController()
+        content.view = NSView()
+        content.view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: content.view.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: content.view.bottomAnchor, constant: -12),
+            stack.leadingAnchor.constraint(equalTo: content.view.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: content.view.trailingAnchor, constant: -14),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
+            text.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
+            note.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
+        ])
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = content
+        popover.show(relativeTo: statusBar.downloadsChip.bounds, of: statusBar.downloadsChip, preferredEdge: .maxY)
+        statusPopover = popover
     }
 
     private func showStatusDetails() {

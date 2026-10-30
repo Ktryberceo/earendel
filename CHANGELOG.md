@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Progressive start (EAR-132)
+
+- The work window opens as soon as Arc Light is ready; the other models download in the background (embedded engine).
+  The status bar shows a chip with the model downloading, its percentage, speed and time left (or paused, queued,
+  retrying with the engine's reason), opens the list of every model, and offers Pausa/Riprendi through the host's
+  `POST /earendel/downloads/pause|resume` (hidden when the host answers 404, as with Ollama). A notification says when a
+  model becomes usable. Data: `GET /earendel/status` → `downloads`; logic in `packaging/Downloads.swift`.
+
 ### First-start screen (design EAR-131-UX01)
 
 - Every window and panel (work window, Arc Heavy, Progetti, Verifica) is made by `WindowChrome`, with the transparent title

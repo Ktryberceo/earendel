@@ -1,0 +1,65 @@
+import Foundation
+
+/// Checks of Downloads.swift (tests/test_downloads_chip.py compiles and runs it). The input is the
+/// fixture of host test task_loop::workspace::tests::the_bar_carries_the_engines_downloads_and_says_who_answers_meanwhile.
+@main
+enum DownloadsCheck {
+    static func expect(_ condition: Bool, _ message: String) {
+        if !condition {
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func status(_ json: String) -> [String: Any] {
+        ["line": "Arc pronto", "downloads": try! JSONSerialization.jsonObject(with: Data(json.utf8))]
+    }
+
+    static let engine = #"""
+    {"downloads_on": true, "active": "qwen3.6:35b-coding", "models": [
+     {"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "done_bytes": 6550000000, "total_bytes": 6550000000, "percent": 100.0, "speed_bps": 0, "eta_s": null, "error": null},
+     {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "downloading", "usable": false, "done_bytes": 10180000000, "total_bytes": 22620000000, "percent": 45.0, "speed_bps": 41000000, "eta_s": 303, "error": null},
+     {"name": "qwen3-vl:8b", "label": "Immagini", "role": "vision", "state": "queued", "usable": false, "done_bytes": 0, "total_bytes": null, "percent": null, "speed_bps": 0, "eta_s": null, "error": null}]}
+    """#
+
+    static func main() {
+        expect(DownloadsStatus(status: nil) == nil && DownloadsStatus(status: ["line": "Arc pronto"]) == nil,
+               "no downloads key (Ollama, engine down): no chip")
+        guard let d = DownloadsStatus(status: status(engine)) else { return expect(false, "parsed") }
+        expect(d.models.map(\.label) == ["Arc Light", "Arc Heavy", "Immagini"], "the engine's order")
+        expect(d.visible && d.pending.map(\.label) == ["Arc Heavy", "Immagini"], "visible while models are on their way")
+        expect(d.chipText == "Arc Heavy · 45% · 41,0 MB/s · circa 5 min · altri 1", "chip: \(d.chipText)")
+        expect(d.models[2].percent == nil && d.models[2].line == "Immagini · in coda", "no total yet, no percent")
+        expect(d.models[0].line == "Arc Light · in memoria, pronto", "loaded")
+        expect(d.canPause && !d.canResume, "pause offered while downloading")
+
+        // Paused: the engine's state and flag.
+        let pausedJSON = engine.replacingOccurrences(of: #""downloads_on": true"#, with: #""downloads_on": true, "paused": true"#)
+            .replacingOccurrences(of: #""state": "downloading", "usable": false, "done_bytes": 10180000000, "total_bytes": 22620000000, "percent": 45.0, "speed_bps": 41000000, "eta_s": 303"#,
+                                  with: #""state": "paused", "usable": false, "done_bytes": 10180000000, "total_bytes": 22620000000, "percent": 45.0, "speed_bps": 0, "eta_s": null"#)
+        let paused = DownloadsStatus(status: status(pausedJSON))!
+        expect(paused.paused && paused.canResume && !paused.canPause, "paused: resume offered")
+        expect(paused.chipText == "Arc Heavy · in pausa al 45% · altri 1", "paused chip: \(paused.chipText)")
+
+        // Failed: the engine's Italian reason, retried every minute.
+        let failedJSON = engine.replacingOccurrences(of: #""state": "downloading", "usable": false, "done_bytes": 10180000000, "total_bytes": 22620000000, "percent": 45.0, "speed_bps": 41000000, "eta_s": 303, "error": null"#,
+                                                     with: #""state": "failed", "usable": false, "done_bytes": 10180000000, "total_bytes": 22620000000, "percent": 45.0, "speed_bps": 0, "eta_s": null, "error": "nessuna rete""#)
+        let failed = DownloadsStatus(status: status(failedJSON))!
+        expect(failed.models[1].line == "Arc Heavy · riprovo tra un minuto: nessuna rete", "failed: \(failed.models[1].line)")
+
+        // Heavy lands on disk: one notification, then the chip follows Immagini.
+        let readyJSON = engine.replacingOccurrences(of: #""active": "qwen3.6:35b-coding""#, with: #""active": "qwen3-vl:8b""#)
+            .replacingOccurrences(of: #""state": "downloading", "usable": false, "done_bytes": 10180000000"#,
+                                  with: #""state": "loaded", "usable": true, "done_bytes": 22620000000"#)
+        let ready = DownloadsStatus(status: status(readyJSON))!
+        expect(ready.newlyUsable(since: d).map(\.label) == ["Arc Heavy"], "Heavy just became usable")
+        expect(ready.newlyUsable(since: ready).isEmpty && ready.newlyUsable(since: nil).isEmpty, "no repeat, no notice on first sight")
+        expect(readyNotice(ready.models[1]).title == "Arc Heavy è pronto", "notice title")
+        expect(ready.chipText == "Immagini · in coda", "chip moves on: \(ready.chipText)")
+
+        // Everything usable: the chip goes away.
+        let doneJSON = readyJSON.replacingOccurrences(of: #""state": "queued", "usable": false"#, with: #""state": "downloaded", "usable": true"#)
+        expect(!DownloadsStatus(status: status(doneJSON))!.visible, "all usable: no chip")
+        print("PASS")
+    }
+}

@@ -107,6 +107,30 @@ enum WindowChromeCheck {
         root.layoutSubtreeIfNeeded()
         chrome(workWindow, root, "work, simple view")
         expect(!trafficLights(workWindow).contains { $0.intersects(inWindow(chat)) }, "work: the chat page is clear of the traffic lights")
+        // The status bar's downloads chip (EAR-132), on the host's fixture.
+        let fixture = #"{"downloads_on": true, "active": "qwen3.6:35b-coding", "models": [{"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "done_bytes": 6550000000, "total_bytes": 6550000000, "speed_bps": 0, "eta_s": null, "error": null}, {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "downloading", "usable": false, "done_bytes": 10180000000, "total_bytes": 22620000000, "speed_bps": 41000000, "eta_s": 303, "error": null}]}"#
+        var hostStatus: [String: Any] = ["line": "Arc pronto · Light", "tone": "ready",
+                                         "activity": "Scarico Arc Heavy · 45% · circa 6 min · intanto risponde Arc Light",
+                                         "downloads": try! JSONSerialization.jsonObject(with: Data(fixture.utf8))]
+        status.update(status: hostStatus, mode: .simple, chat: nil, project: nil)
+        root.layoutSubtreeIfNeeded()
+        let texts = descendants(status).compactMap { ($0 as? NSTextField)?.stringValue }
+        expect(!status.downloadsChip.isHidden && status.downloadsChip.title == "Arc Heavy · 45% · 41,0 MB/s · circa 5 min",
+               "chip: \(status.downloadsChip.title)")
+        expect(!texts.contains { $0.hasPrefix("Scarico") }, "the activity text does not repeat the chip: \(texts)")
+        expect(!status.downloadsPause.isHidden && status.downloadsPause.toolTip == "Metti in pausa i download", "pause offered")
+        expect(inWindow(status.downloadsChip).width > 0 && root.bounds.contains(status.convert(status.downloadsChip.frame, to: root)),
+               "the chip fits in the bar")
+        var paused: Bool?
+        status.onPauseDownloads = { paused = $0 }
+        status.downloadsPause.performClick(nil)
+        expect(paused == true, "the button asks to pause")
+        status.pauseAvailable = false
+        expect(status.downloadsPause.isHidden, "no engine (404): no pause button")
+        hostStatus["downloads"] = nil
+        status.update(status: hostStatus, mode: .simple, chat: nil, project: nil)
+        expect(status.downloadsChip.isHidden && status.downloads == nil, "no downloads key: no chip")
+
         // The other windows: Progetti and Verifica, laid out as built (never shown).
         let known = Set(NSApp.windows.map(ObjectIdentifier.init))
         let developer = DeveloperWindow()
