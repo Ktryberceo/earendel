@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A request that asks for helpers no longer becomes a requirement of the program (brief rule); `delegate`
+  says it is the helpers a person asks for; the delivery says from the job's record which helpers worked,
+  or "Aiutanti: nessuno" when the request asked for them and none ran.
+
 ### Spreadsheets with ";" and decimal commas are summed right in chat
 
 - A CSV that separates fields with ";" and writes amounts as "79,50" was read as comma-separated, so
