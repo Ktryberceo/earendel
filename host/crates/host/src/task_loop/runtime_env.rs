@@ -657,6 +657,7 @@ impl NativeEnv {
 
     /// `await job.run()`: the result and the dict it is (the runtime pops `history` from it).
     fn run_job(&self, job: &Arc<NativeJob>, scope: Option<f64>) -> R<Value> {
+        job.job.open_journal(&job.workspace.rust);
         let job2 = job.clone();
         let env = self.clone();
         self.await_job(
@@ -694,16 +695,12 @@ impl NativeEnv {
         }
         let (cfg, tools_cfg) = configs(&self.0.host.scripts);
         let prepared = kwargs.get("prepared_support").cloned().unwrap_or(Value::Null);
-        let journal = if class.kind.tool_loop {
-            let fields = json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request")});
-            earendel_job::journal::begin(&workspace.rust, fields)
-        } else {
-            None
-        };
+        let fields = class.kind.tool_loop.then(|| json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request")}));
         let job = choice.construct(cfg, contract, model, prepared);
         job.st().tl.cfg = tools_cfg;
-        if let Some(journal) = journal {
-            job.attach_journal(journal);
+        if let Some(fields) = fields {
+            // Opened by run_job: the job built only to validate the request leaves no journal.
+            job.defer_journal(fields);
         }
         let native = Arc::new(NativeJob {
             job,

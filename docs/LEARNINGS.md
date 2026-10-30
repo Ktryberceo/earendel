@@ -144,6 +144,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-30 — What looks like a double job can be a double construction.** The live test showed two
+  journals for one request, 30 ms apart. The chat sent once: `owned.rs` builds the job once to validate
+  it (`admit`) and again to run it (`run_owned_body`), and `construct_job` opened the journal. Side
+  effects belong to `run`, not to a constructor the host may call to validate. Evidence: the first
+  journal held only job_start/request/baseline; between the two (39.292 and 39.322) the Open WebUI log
+  shows the single chat save `admit` makes (39.320), in the order validate → save → run.
+- **2026-10-30 — The project live view must start its clock itself.** `LiveView` refreshed only after a
+  `sink`, and the first sink comes with round 1. A preparation model call (38 KB, 2.5 min, observer
+  ticking every second in RuntimeDiagnostics) left the chat at "preparo gli strumenti · 0:00": the Open
+  WebUI log shows no `/event` POST from 02:28:39 to 02:31:08. Read the Open WebUI access log to tell a
+  frozen display from a frozen job.
+
 - **2026-10-29 — Web search: both DuckDuckGo endpoints share one bot check, its blocks last seconds,
   and "no network" first shows up as a failed name lookup.** Real use of the host's web search
   (`docs/research/web-search/real-use-2026-10-29.md`): (1) a query shaped like a compiler error

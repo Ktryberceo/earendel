@@ -1468,6 +1468,9 @@ private func preferredLocale() -> String {
 
 private func startupScript(session: LocalSession?) -> WKUserScript {
     let tokenLine = session.map { "localStorage.setItem('token', '\(jsString($0.token))');" } ?? ""
+    let italian = preferredLocale() == "it-IT"
+    let stopLabel = italian ? "Arresta il lavoro di Arc" : "Stop Arc's job"
+    let stoppingLabel = italian ? "Arresto in corso…" : "Stopping…"
     let source = """
     (function() {
       var host = location.hostname;
@@ -1500,6 +1503,55 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         }
         return originalFetch.call(this, input, init);
       };
+      // The chat's own Stop goes away once the host takes a project job over: keep one visible
+      // while the host says this window's open chat has a job running.
+      (function() {
+        let button = null, chat = null, stopping = null;
+        const login = function() {
+          return {'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'X-Earendel-Window': '\(windowSessionID)'};
+        };
+        const openChat = function() {
+          const match = location.pathname.match(/^\\/c\\/([0-9A-Za-z-]{1,64})$/);
+          return match ? match[1] : null;
+        };
+        const show = function(visible) {
+          if (!document.body) return;
+          if (!button) {
+            button = document.createElement('button');
+            button.id = 'earendel-arc-stop';
+            button.type = 'button';
+            button.style.cssText = 'position:fixed;right:24px;bottom:110px;z-index:2147483000;padding:8px 16px;' +
+              'border-radius:999px;border:0;background:#b42318;color:#fff;font:600 13px -apple-system,system-ui,sans-serif;' +
+              'box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer';
+            button.addEventListener('click', function() {
+              if (!chat || stopping) return;
+              stopping = chat;
+              show(true);
+              window.fetch('/api/tasks/chat/' + encodeURIComponent(chat) + '/stop', {method: 'POST', headers: {
+                'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
+              }, body: '{}'}).catch(() => {}).finally(() => setTimeout(poll, 500));
+            });
+            document.body.appendChild(button);
+          }
+          button.style.display = visible ? '' : 'none';
+          button.disabled = stopping !== null && stopping === chat;
+          button.textContent = button.disabled ? '\(jsString(stoppingLabel))' : '\(jsString(stopLabel))';
+        };
+        const poll = function() {
+          const id = openChat();
+          if (!id) { chat = null; show(false); return; }
+          originalFetch('/earendel/running', {headers: login()})
+            .then(r => r.ok ? r.json() : {chats: []})
+            .then(v => {
+              const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
+              chat = running ? id : null;
+              if (!running && stopping === id) stopping = null;
+              show(running);
+            })
+            .catch(() => show(false));
+        };
+        setInterval(poll, 2000);
+      })();
       \(tokenLine)
       if (!localStorage.getItem('locale')) localStorage.setItem('locale', '\(preferredLocale())');
     })();
