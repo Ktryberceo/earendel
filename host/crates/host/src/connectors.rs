@@ -12,8 +12,8 @@
 //!   journal or Open WebUI's database. Open WebUI holds only a local key for the host's own MCP
 //!   endpoint ([`open_webui_connection`]), worthless outside this Mac.
 //! - A tool the service marks read-only (`readOnlyHint`) runs at once. Any other tool is a write:
-//!   a job never runs one, and in the chat the first write to a service waits until the person
-//!   confirms it on the Connettori page (the confirmation holds for that service until revoked).
+//!   a job never runs one, and in the chat each write waits until the person allows that exact
+//!   call on the Connettori page (once), unless they switched on writes without asking.
 //! - Every call writes one line to `connectors-egress.jsonl`: service, tool, bytes each way,
 //!   duration, outcome. Never the content or the credential.
 //!
@@ -21,14 +21,17 @@
 //! server Open WebUI calls with the local key; the developer job through `connector_read`
 //! (`earendel_job::connector_tool`), read-only.
 //!
-//! Not yet: the stdio server under `sandbox-exec` (it runs with a filtered environment only), the
-//! pinned download of `github-mcp-server` (the page says when it is missing), and the status
-//! stack's line per call.
+//! - A local server (GitHub's) is installed from its pinned official release ([`install`]) and runs
+//!   under `sandbox-exec`, reaching only its service's hosts through the host's proxy ([`sandbox`]).
+//! - Each call is a line of the chat's status stack ([`Service::activity`]); a job's calls are in
+//!   its own state (`connector_calls`).
 
+pub mod install;
 pub mod keychain;
 pub mod mcp_client;
 pub mod oauth;
 pub mod routes;
+pub mod sandbox;
 #[cfg(test)]
 mod tests;
 
@@ -62,8 +65,9 @@ const FLOW_TTL: Duration = Duration::from_secs(15 * 60);
 pub enum Transport {
     /// A hosted server over Streamable HTTP.
     Http { url: String },
-    /// A local server over stdio; its credential reaches it only in `token_env`.
-    Stdio { program: PathBuf, args: Vec<String>, token_env: String },
+    /// A local server over stdio, under `sandbox-exec`; its credential reaches it only in
+    /// `token_env`, and the network only through the host's proxy, for `hosts` alone.
+    Stdio { program: PathBuf, args: Vec<String>, token_env: String, hosts: Vec<(String, u16)> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +109,7 @@ pub fn catalog(support: &Path) -> Vec<Connector> {
                 program: support.join("connectors/bin/github-mcp-server"),
                 args: vec!["stdio".into()],
                 token_env: "GITHUB_PERSONAL_ACCESS_TOKEN".into(),
+                hosts: vec![("api.github.com".into(), 443), ("uploads.github.com".into(), 443)],
             },
             auth: Auth::Token,
             token_help: Some("https://github.com/settings/personal-access-tokens".into()),
@@ -144,9 +149,29 @@ struct Pending {
     id: String,
     connector: String,
     tool: String,
+    /// The exact call the person is asked about: a yes runs this call once, nothing else.
+    arguments_hash: String,
+    /// The arguments as the page shows them (cut).
+    arguments: String,
     at: Instant,
     when: f64,
 }
+
+/// One connector call a chat made, for its status stack.
+#[derive(Debug, Clone)]
+struct Activity {
+    service: String,
+    action: String,
+    /// `ok`, `failed` or `pending` (waiting for the person).
+    state: &'static str,
+    at: Instant,
+}
+
+/// Lines a chat's status stack shows, and for how long after the call.
+const ACTIVITY_LINES: usize = 8;
+const ACTIVITY_TTL: Duration = Duration::from_secs(30 * 60);
+/// The arguments a confirmation card shows.
+const SHOWN_ARGUMENTS: usize = 400;
 
 /// An authorization the page started (OAuth `state` → what the callback needs).
 #[derive(Debug, Clone)]
@@ -166,7 +191,11 @@ struct State {
     /// The last failure per connector, for the page.
     errors: HashMap<String, String>,
     pending: Vec<Pending>,
+    /// Writes the person allowed, each for one call: (connector, tool, arguments hash).
+    grants: Vec<(String, String, String)>,
     flows: HashMap<String, Flow>,
+    /// The connector calls of each chat (by Open WebUI chat id).
+    activity: HashMap<String, Vec<Activity>>,
 }
 
 pub struct Service {
@@ -266,7 +295,7 @@ impl Service {
             return ("off", None);
         }
         if !self.installed(connector) {
-            return ("unavailable", Some("Il programma del connettore non è installato su questo Mac.".into()));
+            return ("unavailable", Some("Il programma del connettore non è ancora installato su questo Mac.".into()));
         }
         if self.credential(&connector.id).is_none() {
             return ("needs_auth", None);
@@ -295,7 +324,7 @@ impl Service {
             .iter()
             .map(|p| {
                 let title = self.connector(&p.connector).map(|c| c.title.clone()).unwrap_or_default();
-                json!({"id": p.id, "connector": p.connector, "connector_title": title, "tool": p.tool, "at": p.when})
+                json!({"id": p.id, "connector": p.connector, "connector_title": title, "tool": p.tool, "arguments": p.arguments, "at": p.when})
             })
             .collect();
         json!({"connectors": rows, "pending": pending})
@@ -317,7 +346,34 @@ impl Service {
             "writes_confirmed": self.writes_confirmed(&connector.id),
             "tools_read": reads,
             "tools_write": tools.len() - reads,
+            // A local server the page can install, from its pinned official release (install.rs).
+            "installable": self.pin(connector).is_some() && !self.installed(connector),
+            "install_version": self.pin(connector).map(|p| p.version),
         })
+    }
+
+    /// The pinned release of a connector's local program (GitHub's).
+    fn pin(&self, connector: &Connector) -> Option<&'static install::Pin> {
+        match &connector.transport {
+            Transport::Stdio { program, .. } if program.file_name().is_some_and(|n| n == "github-mcp-server") => Some(install::github_pin()),
+            _ => None,
+        }
+    }
+
+    /// Installs a connector's local program from its pinned release (the person asked on the page).
+    pub fn install(&self, id: &str) -> Result<Value, Refusal> {
+        self.install_with(id, &install::download)
+    }
+
+    pub fn install_with(&self, id: &str, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Result<Value, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let pin = self.pin(&connector).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non ha un programma da installare."))?;
+        let Transport::Stdio { program, .. } = &connector.transport else { unreachable!("a pin is only for stdio") };
+        let bin = program.parent().ok_or_else(|| Refusal::new("install_failed", "Cartella non valida."))?;
+        install::install(pin, bin, fetch).map_err(|e| Refusal::new("install_failed", format!("Installazione non riuscita: {e}")))?;
+        self.drop_client(id);
+        self.lock().errors.remove(id);
+        Ok(self.row(&connector))
     }
 
     pub fn set_enabled(&self, id: &str, on: bool) -> Result<Value, Refusal> {
@@ -365,15 +421,16 @@ impl Service {
         Ok(self.row(&connector))
     }
 
-    /// The person's answer to a pending write: yes confirms writes to that service.
+    /// The person's answer to a pending write. A yes allows exactly that call (same service, tool
+    /// and arguments) once; writes without asking stay a separate switch (`writes`).
     pub fn answer_pending(&self, pending: &str, allow: bool) -> Result<Value, Refusal> {
-        let found = {
-            let mut state = self.lock();
-            let index = state.pending.iter().position(|p| p.id == pending).ok_or_else(|| Refusal::new("not_found", "La richiesta non c'è più."))?;
-            state.pending.remove(index)
-        };
+        let mut state = self.lock();
+        let now = Instant::now();
+        state.pending.retain(|p| now.duration_since(p.at) < PENDING_TTL);
+        let index = state.pending.iter().position(|p| p.id == pending).ok_or_else(|| Refusal::new("not_found", "La richiesta non c'è più."))?;
+        let found = state.pending.remove(index);
         if allow {
-            self.set_flag("writes", &found.connector, true).map_err(|e| Refusal::new("write_failed", e))?;
+            state.grants.push((found.connector.clone(), found.tool.clone(), found.arguments_hash.clone()));
         }
         Ok(json!({"id": found.id, "connector": found.connector, "allowed": allow}))
     }
@@ -451,8 +508,9 @@ impl Service {
         let token = credential.get("access_token").and_then(Value::as_str).unwrap_or("").to_string();
         let wire: Box<dyn mcp_client::Wire> = match &connector.transport {
             Transport::Http { url } => Box::new(mcp_client::HttpWire::new(url, Some(token), CALL_TIMEOUT, self.public_only)),
-            Transport::Stdio { program, args, token_env } => {
-                let wire = mcp_client::StdioWire::spawn(program, args, &[(token_env.clone(), token)], &mcp_client::server_dir(&self.support, &connector.id), CALL_TIMEOUT)
+            Transport::Stdio { program, args, token_env, hosts } => {
+                let dir = mcp_client::server_dir(&self.support, &connector.id);
+                let wire = mcp_client::StdioWire::spawn_sandboxed(program, args, &[(token_env.clone(), token)], &dir, hosts, CALL_TIMEOUT, self.public_only)
                     .map_err(|e| self.failed(&connector.id, "start_failed", format!("Il programma del connettore non parte: {e}")))?;
                 Box::new(wire)
             }
@@ -514,6 +572,53 @@ impl Service {
 
     /// One tool call, after the policy: the service's MCP `result`.
     pub fn call(&self, id: &str, tool: &str, arguments: &Value, origin: Origin) -> Result<Value, Refusal> {
+        self.call_from(None, id, tool, arguments, origin)
+    }
+
+    /// [`Service::call`] for a chat: the call becomes a line of that chat's status stack.
+    pub fn call_from(&self, chat: Option<&str>, id: &str, tool: &str, arguments: &Value, origin: Origin) -> Result<Value, Refusal> {
+        let result = self.call_checked(id, tool, arguments, origin);
+        if let Some(chat) = chat {
+            let service = self.connector(id).map(|c| c.title.clone()).unwrap_or_else(|| id.to_string());
+            let state = match &result {
+                Ok(value) if value.get("isError").and_then(Value::as_bool) != Some(true) => "ok",
+                Err(refusal) if refusal.reason == "confirmation_needed" => "pending",
+                _ => "failed",
+            };
+            let mut guard = self.lock();
+            let lines = guard.activity.entry(chat.to_string()).or_default();
+            lines.push(Activity { service, action: tool.chars().take(80).collect(), state, at: Instant::now() });
+            if lines.len() > ACTIVITY_LINES {
+                lines.remove(0);
+            }
+        }
+        result
+    }
+
+    /// The recent connector calls of a chat, oldest first: `[{"service", "action", "state"}]`;
+    /// with `within`, only those made in that last stretch of time (the running turn).
+    pub fn activity(&self, chat: &str) -> Vec<Value> {
+        self.activity_within(chat, ACTIVITY_TTL)
+    }
+
+    pub fn activity_within(&self, chat: &str, within: Duration) -> Vec<Value> {
+        let mut state = self.lock();
+        let now = Instant::now();
+        state.activity.retain(|_, lines| {
+            lines.retain(|l| now.duration_since(l.at) < ACTIVITY_TTL);
+            !lines.is_empty()
+        });
+        state
+            .activity
+            .get(chat)
+            .into_iter()
+            .flatten()
+            .filter(|l| now.duration_since(l.at) <= within)
+            .map(|l| json!({"service": l.service, "action": l.action, "state": l.state}))
+            .collect()
+    }
+
+    fn call_checked(&self, id: &str, tool: &str, arguments: &Value, origin: Origin) -> Result<Value, Refusal> {
         let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", format!("Nessun connettore «{id}».")))?.clone();
         if !self.enabled(id) {
             return Err(Refusal::new("off", format!("{} è spento: la persona lo accende nella pagina Connettori.", connector.title)));
@@ -526,8 +631,8 @@ impl Service {
             if origin == Origin::Job {
                 return Err(Refusal::new("write_not_allowed", "Un lavoro di progetto può solo leggere dai servizi collegati."));
             }
-            if !self.writes_confirmed(id) {
-                let pending = self.ask(id, tool);
+            if !self.writes_confirmed(id) && !self.take_grant(id, tool, arguments) {
+                let pending = self.ask(id, tool, arguments);
                 return Err(Refusal {
                     reason: "confirmation_needed",
                     detail: format!(
@@ -552,15 +657,41 @@ impl Service {
         result.map_err(|e| self.mcp_failed(&connector, e))
     }
 
-    /// Records a write the person must confirm; the same write asked again reuses its entry.
-    fn ask(&self, connector: &str, tool: &str) -> String {
+    /// Records a write the person must confirm; the same call asked again reuses its entry.
+    fn ask(&self, connector: &str, tool: &str, arguments: &Value) -> String {
+        let hash = arguments_hash(arguments);
         let mut state = self.lock();
-        if let Some(existing) = state.pending.iter().find(|p| p.connector == connector && p.tool == tool) {
+        let now = Instant::now();
+        state.pending.retain(|p| now.duration_since(p.at) < PENDING_TTL);
+        if let Some(existing) = state.pending.iter().find(|p| p.connector == connector && p.tool == tool && p.arguments_hash == hash) {
             return existing.id.clone();
         }
         let id = oauth::random_token(12);
-        state.pending.push(Pending { id: id.clone(), connector: connector.into(), tool: tool.into(), at: Instant::now(), when: now_s() });
+        let text = arguments.to_string();
+        let shown = if text.chars().count() > SHOWN_ARGUMENTS { format!("{}…", text.chars().take(SHOWN_ARGUMENTS).collect::<String>()) } else { text };
+        state.pending.push(Pending {
+            id: id.clone(),
+            connector: connector.into(),
+            tool: tool.into(),
+            arguments_hash: hash,
+            arguments: shown,
+            at: now,
+            when: now_s(),
+        });
         id
+    }
+
+    /// Uses up the person's yes for exactly this call, if there is one.
+    fn take_grant(&self, connector: &str, tool: &str, arguments: &Value) -> bool {
+        let hash = arguments_hash(arguments);
+        let mut state = self.lock();
+        match state.grants.iter().position(|(c, t, h)| c == connector && t == tool && *h == hash) {
+            Some(index) => {
+                state.grants.remove(index);
+                true
+            }
+            None => false,
+        }
     }
 
     fn egress(&self, connector: &str, tool: &str, before: (u64, u64), after: (u64, u64), started: Instant, ok: bool) {
@@ -603,6 +734,12 @@ impl Service {
         }
         out
     }
+}
+
+/// The identity of a call's arguments (their JSON text, keys in the order given).
+fn arguments_hash(arguments: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(arguments.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Whether the service marks a tool read-only; anything else is treated as a write.
@@ -722,6 +859,8 @@ pub fn open_webui_connection(port: u16, key: &str) -> String {
         "auth_type": "bearer",
         "key": key,
         "config": {"enable": true},
+        // Open WebUI fills in the chat's id, so each call shows in that chat's status stack.
+        "headers": {"X-Earendel-Chat": "{{CHAT_ID}}"},
         "info": {"id": OPEN_WEBUI_ID, "name": "Connettori", "description": "I servizi collegati nella pagina Connettori di Earendel."},
     }])
     .to_string()

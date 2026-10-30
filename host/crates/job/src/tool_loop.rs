@@ -82,6 +82,10 @@ pub struct ToolState {
     pub working_directory_writes: Option<(String, Value)>,
     /// Pages read with read_web_page (final URLs, in order): the sources added to the summary.
     pub web_sources: Vec<String>,
+    /// connector_read calls (`{"service", "action", "state"}`), for the status stack. Once one has
+    /// returned, the job has no web tools: a page or an issue it read cannot make it send the
+    /// person's data out through a search or a page address.
+    pub connector_calls: Vec<Value>,
     /// Finishes refused for working_directory_writes.
     pub working_directory_blocks: i64,
     /// `_review_unavailable`: the source state on which the review model broke down.
@@ -131,7 +135,8 @@ impl Generator for ActorGenerator<'_> {
                     list.push(crate::developer_subagent::tool().clone());
                 }
             }
-            if self.h.web.is_some() {
+            let connector_read = !self.job.st().tl.connector_calls.is_empty();
+            if self.h.web.is_some() && !connector_read {
                 if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
                     list.extend(web.iter().cloned());
                 }
@@ -1748,6 +1753,13 @@ impl Job {
         let Some(web) = h.web else {
             return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
         };
+        if !self.st().tl.connector_calls.is_empty() {
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("web_after_connector")),
+                ("detail", s("This job read from a connected service, so it no longer uses the web.")),
+            ]));
+        }
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (query, url, from) = (arg("query"), arg("url"), arg("from").trim().parse::<usize>().unwrap_or(0));
         let search = name == "web_search";
@@ -1810,9 +1822,18 @@ impl Job {
             Err(reason) => return Ok(dict(vec![("ok", json!(false)), ("reason", s(reason))])),
         };
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("connector_read")), ("connector", s(&connector)), ("tool", s(&tool))]));
-        tokio::task::spawn_blocking(move || connectors.read(&connector, &tool, &parsed))
+        let (service, action) = (connector.clone(), if tool.is_empty() { "elenco strumenti".to_string() } else { tool.clone() });
+        let result = tokio::task::spawn_blocking(move || connectors.read(&connector, &tool, &parsed))
             .await
-            .map_err(|e| JobError::raise("RuntimeError", e.to_string()))
+            .map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
+        let state = if py::truthy(get(&result, "ok")) { "ok" } else { "failed" };
+        self.tl(|t| {
+            t.connector_calls.push(json!({"service": service, "action": action, "state": state}));
+            if t.connector_calls.len() > 50 {
+                t.connector_calls.remove(0);
+            }
+        });
+        Ok(result)
     }
 
     /// The summary with the web pages the job read, so every delivered answer names its sources.

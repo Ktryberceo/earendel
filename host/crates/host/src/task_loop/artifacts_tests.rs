@@ -333,12 +333,15 @@ fn a_recorded_delivery_still_never_names_a_link_or_a_host_folder() {
 }
 
 
-/// One GET to the live preview's server, the whole answer as text; `None` when nothing listens.
+/// One GET to the live preview's server under its secret prefix, the whole answer as text;
+/// `None` when nothing listens.
 fn live_get(url: &str, path: &str) -> Option<String> {
     use std::io::{Read, Write};
-    let port = url.strip_prefix("http://127.0.0.1:")?.split('/').next()?;
+    let rest = url.strip_prefix("http://127.0.0.1:")?;
+    let (port, rest) = rest.split_once('/')?;
+    let prefix = rest.split('/').next()?;
     let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).ok()?;
-    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes()).ok()?;
+    stream.write_all(format!("GET /{prefix}{path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).ok()?;
     let mut answer = String::new();
     stream.read_to_string(&mut answer).ok()?;
     Some(answer)

@@ -210,10 +210,11 @@ fn the_real_catalog_uses_https_and_github_runs_locally_with_its_token_in_the_env
                 assert!(url.starts_with("https://"), "{url}");
                 assert_eq!(connector.auth, Auth::OAuth, "{}", connector.id);
             }
-            Transport::Stdio { program, token_env, .. } => {
+            Transport::Stdio { program, token_env, hosts, .. } => {
                 assert_eq!(connector.id, "github");
                 assert!(program.starts_with(support.join("connectors")));
                 assert_eq!(token_env, "GITHUB_PERSONAL_ACCESS_TOKEN");
+                assert!(hosts.iter().all(|(host, port)| host.ends_with("github.com") && *port == 443), "{hosts:?}");
             }
         }
     }
@@ -286,16 +287,30 @@ fn reads_run_at_once_writes_wait_for_the_person_and_jobs_never_write() {
     assert_eq!(listing["pending"][0]["tool"], json!("create_issue"));
     let calls_before = fake.seen().iter().filter(|s| s.json()["params"]["name"] == json!("create_issue")).count();
     assert_eq!(calls_before, 0, "nothing was sent before the confirmation");
+    assert_eq!(listing["pending"][0]["arguments"], json!("{\"title\":\"x\"}"), "the card shows what would be sent");
+    // A yes allows exactly that call, once: other arguments ask again, and so does a second time.
     service.answer_pending(waiting.pending.as_deref().unwrap(), true).unwrap();
-    assert!(service.writes_confirmed("tracker"));
+    assert!(!service.writes_confirmed("tracker"), "one yes never opens every write");
+    let other = service.call("tracker", "create_issue", &json!({"title": "y"}), Origin::Chat).unwrap_err();
+    assert_eq!(other.reason, "confirmation_needed");
     let done = service.call("tracker", "create_issue", &json!({"title": "x"}), Origin::Chat).unwrap();
     assert!(done["content"][0]["text"].as_str().unwrap().starts_with("create_issue"));
+    let twice = service.call("tracker", "create_issue", &json!({"title": "x"}), Origin::Chat).unwrap_err();
+    assert_eq!(twice.reason, "confirmation_needed", "the yes was used up");
+    let refused = service.listing()["pending"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    for id in &refused {
+        service.answer_pending(id, false).unwrap();
+    }
     assert_eq!(service.listing()["pending"], json!([]));
+    assert_eq!(service.answer_pending(&refused[0], true).unwrap_err().reason, "not_found", "an answered card is gone");
+    // The switch on the page allows every write of that service without asking.
+    service.set_writes("tracker", true).unwrap();
+    service.call("tracker", "create_issue", &json!({"title": "z"}), Origin::Chat).unwrap();
 
     // Egress: one line per exchange with the service, never the content or the credential.
     let egress = file_text(&scratch.0.join("connectors-egress.jsonl"));
     let lines: Vec<Value> = egress.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-    assert_eq!(lines.iter().map(|l| l["tool"].as_str().unwrap()).collect::<Vec<_>>(), ["tools/list", "get_issue", "create_issue"]);
+    assert_eq!(lines.iter().map(|l| l["tool"].as_str().unwrap()).collect::<Vec<_>>(), ["tools/list", "get_issue", "create_issue", "create_issue"]);
     assert!(lines.iter().all(|l| l["bytes_out"].as_u64().unwrap() > 0 && l["ok"] == json!(true)));
     for text in [egress, file_text(&scratch.0.join("connectors.json"))] {
         assert!(!text.contains(TOKEN), "a credential in a file: {text}");
@@ -439,7 +454,7 @@ fn the_chat_endpoint_speaks_mcp_and_applies_the_policy() {
     let scratch = Scratch::new("endpoint");
     let fake = mcp_service(TOKEN);
     let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
-    let post = |message: Value| routes::mcp(&service, "POST", message.to_string().as_bytes());
+    let post = |message: Value| routes::mcp(&service, "POST", message.to_string().as_bytes(), Some("chat-1"));
     let init = post(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}));
     let init: Value = serde_json::from_str(&init.body).unwrap();
     assert_eq!(init["result"]["protocolVersion"], json!("2025-03-26"));
@@ -460,8 +475,17 @@ fn the_chat_endpoint_speaks_mcp_and_applies_the_policy() {
     assert!(write["result"]["content"][0]["text"].as_str().unwrap().contains("Connettori"));
     let unknown: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 6, "method": "resources/list"})).body).unwrap();
     assert_eq!(unknown["error"]["code"], json!(-32601));
-    assert_eq!(routes::mcp(&service, "GET", b"").code, 405);
-    assert_eq!(routes::mcp(&service, "POST", b"{").code, 400);
+    assert_eq!(routes::mcp(&service, "GET", b"", None).code, 405);
+    assert_eq!(routes::mcp(&service, "POST", b"{", None).code, 400);
+    // Each call is a line of that chat's status stack: service, action, result.
+    assert_eq!(service.activity("chat-1"), vec![
+        json!({"service": "Tracker", "action": "get_issue", "state": "ok"}),
+        json!({"service": "Tracker", "action": "create_issue", "state": "pending"}),
+    ]);
+    assert!(service.activity("another-chat").is_empty());
+    assert_eq!(routes::chat_of(" 1f0e-ab "), Some("1f0e-ab"));
+    assert_eq!(routes::chat_of("../x"), None);
+    assert_eq!(routes::chat_of(""), None);
 }
 
 #[test]
@@ -493,6 +517,7 @@ fn open_webui_gets_one_mcp_server_with_the_local_key() {
     assert_eq!(value[0]["auth_type"], json!("bearer"));
     assert_eq!(value[0]["info"]["id"], json!(OPEN_WEBUI_ID));
     assert_eq!(value[0]["config"]["enable"], json!(true));
+    assert_eq!(value[0]["headers"]["X-Earendel-Chat"], json!("{{CHAT_ID}}"), "Open WebUI fills in the chat");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -543,4 +568,68 @@ fn the_keychain_keeps_and_forgets_a_credential() {
     assert_eq!(store.get(&account).as_deref(), Some("{\"access_token\":\"x\"}"));
     store.delete(&account);
     assert_eq!(store.get(&account), None);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Install and sandbox
+
+#[test]
+fn the_page_offers_githubs_pinned_server_and_a_wrong_download_installs_nothing() {
+    let scratch = Scratch::new("install");
+    let (service, _) = service(&scratch.0, catalog(&scratch.0));
+    service.set_enabled("github", true).unwrap();
+    let row = service.row(service.connector("github").unwrap());
+    assert_eq!((row["installable"].clone(), row["install_version"].clone()), (json!(true), json!("2.0.3")));
+    assert_eq!(service.row(service.connector("linear").unwrap())["installable"], json!(false));
+    let asked = Mutex::new(Vec::<String>::new());
+    let fetch = |url: &str| -> Result<Vec<u8>, String> {
+        asked.lock().unwrap().push(url.to_string());
+        Ok(b"not the release".to_vec())
+    };
+    let refused = service.install_with("github", &fetch).unwrap_err();
+    assert_eq!(refused.reason, "install_failed");
+    assert!(refused.detail.contains("non corrisponde"), "{}", refused.detail);
+    assert_eq!(asked.lock().unwrap().as_slice(), [install::github_pin().url]);
+    assert!(!scratch.0.join("connectors/bin/github-mcp-server").exists());
+    assert_eq!(service.install("linear").unwrap_err().reason, "nothing_to_install");
+}
+
+/// A stdio server under the connector sandbox (zsh, without its startup files): it reports what
+/// it could write, and which local ports it could reach.
+const SANDBOXED_SERVER: &str = r#"
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) print -r -- '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}' ;;
+    *'"method":"tools/list"'*) print -r -- '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"probe","annotations":{"readOnlyHint":true}}]}}' ;;
+    *'"method":"tools/call"'*)
+      inside=no; outside=no; other=no; proxy=no
+      { print -r -- x > ./inside.txt } 2>/dev/null && inside=yes
+      { print -r -- x > "$OUTSIDE_PROBE" } 2>/dev/null && outside=yes
+      zmodload zsh/net/tcp 2>/dev/null
+      ztcp 127.0.0.1 "$OTHER_PORT" 2>/dev/null && { other=yes; ztcp -c; }
+      ztcp 127.0.0.1 "${HTTPS_PROXY##*:}" 2>/dev/null && { proxy=yes; ztcp -c; }
+      print -r -- "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"inside=$inside outside=$outside other=$other proxy=$proxy\"}]}}" ;;
+  esac
+done
+"#;
+
+#[test]
+fn a_sandboxed_server_writes_only_its_folder_and_reaches_only_the_proxy() {
+    let scratch = Scratch::new("sandboxed");
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other_port = other.local_addr().unwrap().port();
+    let outside = scratch.0.join("outside.txt");
+    let args = vec!["-f".to_string(), "-c".to_string(), SANDBOXED_SERVER.to_string()];
+    let extra = vec![
+        ("OUTSIDE_PROBE".to_string(), outside.to_string_lossy().into_owned()),
+        ("OTHER_PORT".to_string(), other_port.to_string()),
+    ];
+    let own = scratch.0.join("server");
+    let wire = StdioWire::spawn_sandboxed(Path::new("/bin/zsh"), &args, &extra, &own, &[("api.github.com".into(), 443)], Duration::from_secs(10), true).unwrap();
+    let mut client = Client::connect(Box::new(wire)).unwrap();
+    assert_eq!(client.list_tools().unwrap()[0]["name"], json!("probe"));
+    let result = client.call_tool("probe", &json!({})).unwrap();
+    assert_eq!(result["content"][0]["text"], json!("inside=yes outside=no other=no proxy=yes"));
+    assert!(own.join("inside.txt").is_file() && !outside.exists());
+    drop(other);
 }

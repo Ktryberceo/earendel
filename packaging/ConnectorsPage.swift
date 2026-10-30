@@ -20,6 +20,9 @@ struct ConnectorRow: Equatable {
     var writesConfirmed: Bool
     var toolsRead: Int
     var toolsWrite: Int
+    /// The local program can be installed from its pinned official release (GitHub's server).
+    var installable: Bool
+    let installVersion: String?
 
     init?(_ value: [String: Any]) {
         guard let id = value["id"] as? String, let title = value["title"] as? String,
@@ -35,6 +38,8 @@ struct ConnectorRow: Equatable {
         writesConfirmed = value["writes_confirmed"] as? Bool ?? false
         toolsRead = value["tools_read"] as? Int ?? 0
         toolsWrite = value["tools_write"] as? Int ?? 0
+        installable = value["installable"] as? Bool ?? false
+        installVersion = value["install_version"] as? String
     }
 
     var stateText: String {
@@ -65,7 +70,11 @@ struct ConnectorPending: Equatable {
         self.id = id
         self.tool = tool
         connectorTitle = value["connector_title"] as? String ?? value["connector"] as? String ?? ""
+        arguments = value["arguments"] as? String ?? ""
     }
+
+    /// What would be sent, as the host shows it (cut).
+    let arguments: String
 
     var text: String { "Arc vuole usare «\(tool)» su \(connectorTitle). Modifica dati sul servizio." }
 }
@@ -106,6 +115,7 @@ enum ConnectorAction: Equatable {
     case disconnect
     case writes(Bool)
     case openHelp
+    case install
 }
 
 /// One service: title, description, state, the switch and what its state needs.
@@ -123,6 +133,7 @@ final class ConnectorRowView: NSView {
     let saveToken = NSButton(title: "Salva token", target: nil, action: nil)
     let help = NSButton(title: "Crea un token", target: nil, action: nil)
     let writes = NSButton(checkboxWithTitle: "Modifiche permesse senza chiedere", target: nil, action: nil)
+    let install = NSButton(title: "Installa", target: nil, action: nil)
     var onAction: ((ConnectorRow, ConnectorAction) -> Void)?
 
     init(row: ConnectorRow) {
@@ -144,7 +155,7 @@ final class ConnectorRowView: NSView {
         tokenField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         tokenField.setAccessibilityLabel("Token di \(row.title)")
         for (button, selector) in [(connect, #selector(authorize(_:))), (disconnect, #selector(forget(_:))), (saveToken, #selector(store(_:))),
-                                   (help, #selector(openHelp(_:))), (writes, #selector(allowWrites(_:)))] {
+                                   (help, #selector(openHelp(_:))), (writes, #selector(allowWrites(_:))), (install, #selector(installProgram(_:)))] {
             button.target = self
             button.action = selector
             button.controlSize = .small
@@ -156,7 +167,7 @@ final class ConnectorRowView: NSView {
         tokenRow.orientation = .horizontal
         tokenRow.spacing = 6
         tokenField.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        let actions = NSStackView(views: [connect, disconnect, writes])
+        let actions = NSStackView(views: [install, connect, disconnect, writes])
         actions.orientation = .horizontal
         actions.spacing = 10
         let text = NSStackView(views: [title, detail, tools, tokenRow, actions, reason])
@@ -212,11 +223,14 @@ final class ConnectorRowView: NSView {
         if !needsToken { tokenField.stringValue = "" }
         connect.isHidden = !(row.enabled && row.auth == "oauth" && row.state != "connected")
         connect.title = row.state == "unavailable" ? "Collega di nuovo" : "Collega"
-        disconnect.isHidden = !(row.enabled && (row.state == "connected" || row.state == "unavailable"))
+        disconnect.isHidden = !(row.enabled && (row.state == "connected" || row.state == "unavailable") && !row.installable)
         writes.isHidden = row.state != "connected"
         writes.state = row.writesConfirmed ? .on : .off
         [connect, disconnect, saveToken].forEach { $0.isEnabled = true }
-        connect.superview?.isHidden = connect.isHidden && disconnect.isHidden && writes.isHidden
+        install.isHidden = !(row.enabled && row.installable)
+        install.title = row.installVersion.map { "Installa il server ufficiale (v\($0))" } ?? "Installa"
+        install.isEnabled = true
+        connect.superview?.isHidden = connect.isHidden && disconnect.isHidden && writes.isHidden && install.isHidden
         setAccessibilityLabel("\(row.title). \(row.detail) \(row.stateText)\(row.reason.map { ": \($0)" } ?? "")")
     }
 
@@ -250,6 +264,12 @@ final class ConnectorRowView: NSView {
     @objc private func allowWrites(_ sender: NSButton) {
         onAction?(row, .writes(sender.state == .on))
     }
+
+    @objc private func installProgram(_ sender: NSButton) {
+        sender.isEnabled = false
+        sender.title = "Installazione…"
+        onAction?(row, .install)
+    }
 }
 
 /// A write waiting for the person: what Arc wants and the two answers.
@@ -264,7 +284,7 @@ final class ConnectorPendingView: NSView {
         self.pending = pending
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        text.stringValue = pending.text
+        text.stringValue = pending.arguments.isEmpty ? pending.text : "\(pending.text)\nDati: \(pending.arguments)"
         text.font = .systemFont(ofSize: 13)
         text.textColor = CapabilitiesPalette.text
         allow.bezelStyle = .rounded
@@ -469,7 +489,7 @@ final class ConnectorsPresenter {
     private(set) var isShown = false
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForRequest = 300
         return URLSession(configuration: configuration)
     }()
     private let host = URL(string: "http://127.0.0.1:47321")!
@@ -535,11 +555,14 @@ final class ConnectorsPresenter {
         case .writes(let on): post(path + "/writes", ["on": on], row)
         case .token(let token): post(path + "/token", ["token": token], row)
         case .disconnect: post(path + "/disconnect", [:], row)
+        // The download and the checks take a while: the host answers when the program is in place.
+        case .install: post(path + "/install", [:], row, timeout: 300)
         case .openHelp: if let help = row.tokenHelp, let url = URL(string: help), url.scheme == "https" { openLink(url) }
         case .authorize:
             send("POST", path + "/authorize", body: [:]) { [weak self] code, value in
                 guard let self else { return }
-                if code == 200, let link = value?["url"] as? String, let url = URL(string: link), url.scheme == "https" || url.host == "127.0.0.1" {
+                // Only an https consent page, whatever the host answered.
+                if code == 200, let link = value?["url"] as? String, let url = URL(string: link), url.scheme == "https", url.host != nil {
                     self.openLink(url)
                     self.view.update(row)
                 } else {
@@ -551,8 +574,8 @@ final class ConnectorsPresenter {
         }
     }
 
-    private func post(_ path: String, _ body: [String: Any], _ row: ConnectorRow) {
-        send("POST", path, body: body) { [weak self] code, value in
+    private func post(_ path: String, _ body: [String: Any], _ row: ConnectorRow, timeout: TimeInterval = 30) {
+        send("POST", path, body: body, timeout: timeout) { [weak self] code, value in
             guard let self else { return }
             if code == 200, let value, let updated = ConnectorRow(value) {
                 self.view.update(updated)
@@ -568,10 +591,11 @@ final class ConnectorsPresenter {
         send("POST", "/earendel/connectors/pending/\(pending.id)", body: ["allow": allow]) { [weak self] _, _ in self?.load() }
     }
 
-    private func send(_ method: String, _ path: String, body: [String: Any]?, completion: @escaping (Int, [String: Any]?) -> Void) {
+    private func send(_ method: String, _ path: String, body: [String: Any]?, timeout: TimeInterval = 30, completion: @escaping (Int, [String: Any]?) -> Void) {
         guard let url = URL(string: path, relativeTo: host) else { return completion(0, nil) }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        request.timeoutInterval = timeout
         request.setValue("Bearer \(token())", forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -7,6 +7,7 @@
 //! - `POST /earendel/connectors/{id}/token` `{"token": "..."}` → a token kept in the Keychain
 //! - `POST /earendel/connectors/{id}/authorize` → `{"url"}` for the person's browser
 //! - `POST /earendel/connectors/{id}/disconnect` → forget the credential
+//! - `POST /earendel/connectors/{id}/install` → the local program from its pinned release
 //! - `POST /earendel/connectors/{id}/writes` `{"on": bool}` → writes allowed or not
 //! - `POST /earendel/connectors/pending/{pending}` `{"allow": bool}` → answer a write
 //!
@@ -98,6 +99,7 @@ pub fn app(service: &Service, method: &str, route: &str, body: &[u8]) -> Reply {
             Err(r) => row(Err(r)),
         },
         [id, "disconnect"] => row(service.disconnect(id)),
+        [id, "install"] => row(service.install(id)),
         _ => Reply::json(404, json!({})),
     }
 }
@@ -119,8 +121,15 @@ pub fn callback(service: &Service, query: &[(String, String)]) -> Reply {
     }
 }
 
-/// One JSON-RPC message from Open WebUI's MCP client.
-pub fn mcp(service: &Service, method: &str, body: &[u8]) -> Reply {
+/// Open WebUI's chat id from `X-Earendel-Chat` (`{{CHAT_ID}}` in the connection's headers), when
+/// it looks like one.
+pub fn chat_of(header: &str) -> Option<&str> {
+    let id = header.trim();
+    (!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then_some(id)
+}
+
+/// One JSON-RPC message from Open WebUI's MCP client; `chat` names the conversation it came from.
+pub fn mcp(service: &Service, method: &str, body: &[u8], chat: Option<&str>) -> Reply {
     if method != "POST" {
         // No server-sent stream: the spec lets a server answer GET with 405.
         return Reply::empty(405);
@@ -157,7 +166,7 @@ pub fn mcp(service: &Service, method: &str, body: &[u8]) -> Reply {
             let Some((connector, tool)) = full.split_once(SEPARATOR) else {
                 return answer(tool_error(&format!("Strumento sconosciuto: {full}")));
             };
-            match service.call(connector, tool, &arguments, Origin::Chat) {
+            match service.call_from(chat, connector, tool, &arguments, Origin::Chat) {
                 Ok(result) => answer(result),
                 Err(r) => answer(tool_error(&r.detail)),
             }

@@ -791,6 +791,22 @@
       section.appendChild(list);
       root.appendChild(section);
     }
+    // One line per call to a connected service: the host writes "Linear · get_issue · riuscito".
+    var calls = data.connectors || [];
+    if (calls.length) {
+      var services = element("div", "section");
+      services.appendChild(element("div", "label", "SERVIZI COLLEGATI"));
+      var callList = element("ul");
+      calls.forEach(function (row) {
+        var item = element("li");
+        item.appendChild(mark(row.state === "pending" ? "pending" : row.state));
+        item.setAttribute("aria-label", row.text || "");
+        item.appendChild(element("span", "", row.text || ""));
+        callList.appendChild(item);
+      });
+      services.appendChild(callList);
+      root.appendChild(services);
+    }
     // The native Agenti panel (EarendelWindow intercepts this path; nothing loads). Folded, the
     // stack stays one line.
     var agents = element("a", "agents", "Agenti");

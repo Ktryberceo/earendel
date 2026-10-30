@@ -166,6 +166,8 @@ pub struct StdioWire {
     timeout: Duration,
     sent: u64,
     received: u64,
+    /// The sandboxed server's only way out (sandbox.rs); its byte counts are the egress.
+    proxy: Option<super::sandbox::Proxy>,
 }
 
 impl StdioWire {
@@ -194,7 +196,37 @@ impl StdioWire {
                 }
             }
         });
-        Ok(StdioWire { child, stdin, lines, timeout, sent: 0, received: 0 })
+        Ok(StdioWire { child, stdin, lines, timeout, sent: 0, received: 0, proxy: None })
+    }
+
+    /// [`StdioWire::spawn`] under `sandbox-exec` (sandbox.rs): the program reads and writes only
+    /// `dir`, and reaches the network only through a proxy that lets it connect to `hosts`.
+    pub fn spawn_sandboxed(
+        program: &Path,
+        args: &[String],
+        extra: &[(String, String)],
+        dir: &Path,
+        hosts: &[(String, u16)],
+        timeout: Duration,
+        public_only: bool,
+    ) -> Result<StdioWire, String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        // The sandbox matches real paths (/var is /private/var).
+        let program = std::fs::canonicalize(program).map_err(|e| e.to_string())?;
+        let dir = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;
+        let proxy = super::sandbox::Proxy::start(hosts.to_vec(), public_only).map_err(|e| e.to_string())?;
+        let profile = super::sandbox::profile(&program, &dir, proxy.port());
+        let mut full: Vec<String> = vec!["-p".into(), profile, program.to_string_lossy().into_owned()];
+        full.extend(args.iter().cloned());
+        let address = format!("http://127.0.0.1:{}", proxy.port());
+        let mut env = extra.to_vec();
+        for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+            env.push((key.to_string(), address.clone()));
+        }
+        env.push(("NO_PROXY".into(), String::new()));
+        let mut wire = StdioWire::spawn(Path::new(super::sandbox::SANDBOX_EXEC), &full, &env, &dir, timeout)?;
+        wire.proxy = Some(proxy);
+        Ok(wire)
     }
 }
 
@@ -224,8 +256,12 @@ impl Wire for StdioWire {
         }
     }
 
+    /// Network bytes when sandboxed (what left the Mac), else the pipe's.
     fn bytes(&self) -> (u64, u64) {
-        (self.sent, self.received)
+        match &self.proxy {
+            Some(proxy) => (proxy.sent.load(std::sync::atomic::Ordering::Relaxed), proxy.received.load(std::sync::atomic::Ordering::Relaxed)),
+            None => (self.sent, self.received),
+        }
     }
 }
 

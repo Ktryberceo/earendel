@@ -29,7 +29,7 @@ enum ConnectorsCheck {
     {"connectors": [
       {"id": "github", "title": "GitHub", "description": "Issue, pull request e codice dei tuoi repository.", "auth": "token",
        "token_help": "https://github.com/settings/personal-access-tokens", "enabled": true, "state": "needs_auth", "reason": null,
-       "writes_confirmed": false, "tools_read": 0, "tools_write": 0},
+       "writes_confirmed": false, "tools_read": 0, "tools_write": 0, "installable": true, "install_version": "2.0.3"},
       {"id": "linear", "title": "Linear", "description": "Issue, progetti e cicli del tuo spazio Linear.", "auth": "oauth",
        "token_help": null, "enabled": true, "state": "connected", "reason": null, "writes_confirmed": false, "tools_read": 12, "tools_write": 9},
       {"id": "atlassian", "title": "Jira e Confluence", "description": "Ticket Jira e pagine Confluence del tuo sito Atlassian.", "auth": "oauth",
@@ -39,7 +39,7 @@ enum ConnectorsCheck {
        "writes_confirmed": false, "tools_read": 0, "tools_write": 0},
       {"id": "notion", "title": "Notion", "description": "Pagine e database del tuo spazio Notion.", "auth": "oauth",
        "token_help": null, "enabled": false, "state": "off", "reason": null, "writes_confirmed": false, "tools_read": 0, "tools_write": 0}
-    ], "pending": [{"id": "p1", "connector": "linear", "connector_title": "Linear", "tool": "create_issue", "at": 1.0}]}
+    ], "pending": [{"id": "p1", "connector": "linear", "connector_title": "Linear", "tool": "create_issue", "arguments": "{\\"title\\":\\"Bug\\"}", "at": 1.0}]}
     """
 
     static func main() {
@@ -76,12 +76,17 @@ enum ConnectorsCheck {
         expect(page.rows.count == 5 && page.pendingViews.count == 1, "one row per service, one per waiting write")
         let texts = descendants(page).compactMap { ($0 as? NSTextField)?.stringValue }
         expect(texts.contains("IN ATTESA DELLA TUA CONFERMA") && texts.contains("SERVIZI"), "sections: \(texts)")
-        expect(texts.contains("Arc vuole usare «create_issue» su Linear. Modifica dati sul servizio."), "the write is named")
+        expect(texts.contains("Arc vuole usare «create_issue» su Linear. Modifica dati sul servizio.\nDati: {\"title\":\"Bug\"}"), "the write and its data are named: \(texts)")
         let row = { (id: String) in page.rows.first { $0.row.id == id }! }
 
         let github = row("github")
         expect(shown(github.tokenField) && shown(github.saveToken) && shown(github.help), "a token service waiting for its token shows the field")
         expect(!shown(github.connect) && !shown(github.disconnect) && !shown(github.writes), "no browser button for a token service")
+        expect(shown(github.install) && github.install.title == "Installa il server ufficiale (v2.0.3)", "the pinned server can be installed")
+        expect(!shown(row("linear").install), "nothing to install for a hosted service")
+        github.install.performClick(nil)
+        expect(actions.count == 1 && actions[0].1 == .install && !github.install.isEnabled, "Installa asks once")
+        actions.removeAll()
         github.tokenField.stringValue = "  ghp_example  "
         github.saveToken.performClick(nil)
         expect(actions.count == 1 && actions[0].0 == "github" && actions[0].1 == .token("ghp_example"), "the token goes to the host once: \(actions)")

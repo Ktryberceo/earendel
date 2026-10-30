@@ -1209,3 +1209,14 @@ design (2026-10-25 bench pairs); only its summary and questions are in the perso
 `developer_brief::readable_by_person(request)` (the brief's language equals the request's); the stack
 shows the brief's requirements and goal only then, so on an Italian request the rows wait for the
 contract's Italian `sees` lines. Any new place that shows a brief field to the person must ask the same.
+
+## 2026-10-30 — sandbox-exec cannot limit a program to one remote host
+
+SBPL network rules name only `*` or `localhost` as the remote host (`(remote tcp "localhost:443")`),
+so "GitHub's MCP server may reach api.github.com only" cannot be written in the profile. The connector
+sandbox (`connectors/sandbox.rs`) therefore allows only `localhost:<proxy>` and the host runs a
+CONNECT-only proxy that tunnels to the service's own hosts and refuses private addresses; the server
+finds it through `HTTPS_PROXY` (Go's default transport reads it; not yet verified live with
+github-mcp-server), and TLS stays end to end. Any other local
+server that must reach one service should use the same pair rather than `(remote tcp "*:443")`.
+

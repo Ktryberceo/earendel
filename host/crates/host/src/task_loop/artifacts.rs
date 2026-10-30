@@ -463,9 +463,11 @@ pub fn stop_live(expired_only: bool) {
 pub fn start_live(account: &Path, id: &str) -> Result<String, &'static str> {
     let (page, files) = live_files(account, id)?;
     stop_live(false);
-    let server = earendel_sandbox::web::Server::start(files).map_err(|_| "server_failed")?;
+    // A secret first segment and a Host check (earendel_sandbox::web): another program on this Mac,
+    // or a page that rebinds a name to 127.0.0.1, cannot read the project.
+    let server = earendel_sandbox::web::Server::start_private(files).map_err(|_| "server_failed")?;
     let encoded: Vec<String> = page.split('/').map(|part| url::form_urlencoded::byte_serialize(part.as_bytes()).collect::<String>().replace('+', "%20")).collect();
-    let address = format!("http://127.0.0.1:{}/{}", server.port(), encoded.join("/"));
+    let address = format!("http://127.0.0.1:{}/{}/{}", server.port(), server.prefix(), encoded.join("/"));
     *live_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some((server, std::time::Instant::now()));
     Ok(address)
 }

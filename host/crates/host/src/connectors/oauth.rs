@@ -102,16 +102,25 @@ pub fn discover(resource: &str, public_only: bool) -> Result<Endpoints, String> 
     let mut last = String::new();
     for candidate in candidates {
         match get_json(&candidate, public_only) {
-            Ok(metadata) => return endpoints_of(&issuer, &metadata),
+            Ok(metadata) => return endpoints_of(&issuer, &metadata, public_only),
             Err(e) => last = e,
         }
     }
     Err(format!("no authorization server metadata ({last})"))
 }
 
-/// Endpoints from RFC 8414 metadata; PKCE S256 must be offered when methods are listed.
-pub fn endpoints_of(issuer: &str, metadata: &Value) -> Result<Endpoints, String> {
+/// Endpoints from RFC 8414 metadata; PKCE S256 must be offered when methods are listed. For a real
+/// service (`secure`) every endpoint is https: the person's browser is sent to the first, the code
+/// and the tokens travel to the others.
+pub fn endpoints_of(issuer: &str, metadata: &Value, secure: bool) -> Result<Endpoints, String> {
     let field = |k: &str| metadata.get(k).and_then(Value::as_str).map(str::to_string);
+    if secure {
+        for key in ["authorization_endpoint", "token_endpoint", "registration_endpoint"] {
+            if field(key).is_some_and(|url| !url.starts_with("https://")) {
+                return Err(format!("{key} is not https"));
+            }
+        }
+    }
     if let Some(methods) = metadata.get("code_challenge_methods_supported").and_then(Value::as_array) {
         if !methods.iter().any(|m| m.as_str() == Some("S256")) {
             return Err("the server does not offer PKCE S256".into());
@@ -279,9 +288,13 @@ mod tests {
     #[test]
     fn metadata_without_s256_is_refused() {
         let plain = json!({"authorization_endpoint": "https://a/auth", "token_endpoint": "https://a/token", "code_challenge_methods_supported": ["plain"]});
-        assert!(endpoints_of("https://a", &plain).is_err());
+        assert!(endpoints_of("https://a", &plain, true).is_err());
         let good = json!({"issuer": "https://a", "authorization_endpoint": "https://a/auth", "token_endpoint": "https://a/token"});
-        assert_eq!(endpoints_of("https://a", &good).unwrap().token, "https://a/token");
+        assert_eq!(endpoints_of("https://a", &good, true).unwrap().token, "https://a/token");
+        let downgraded = json!({"authorization_endpoint": "http://a/auth", "token_endpoint": "https://a/token"});
+        assert_eq!(endpoints_of("https://a", &downgraded, true).unwrap_err(), "authorization_endpoint is not https");
+        let file = json!({"authorization_endpoint": "https://a/auth", "token_endpoint": "https://a/token", "registration_endpoint": "file:///etc"});
+        assert!(endpoints_of("https://a", &file, true).is_err());
     }
 
     #[test]

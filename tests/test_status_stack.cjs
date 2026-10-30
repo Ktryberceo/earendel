@@ -52,7 +52,9 @@ const stack = () => form.children.find(c => c.id === 'earendel-stack');
 const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere i test',
   detail: 'Progetto: eseguo build e test · Fase 0:12', checks: {passed: 2, failed: 1},
   requirements: [{n: 1, text: 'Il totale è 457,15', state: 'ok'}, {n: 2, text: 'Casa è la più alta', state: 'failed'},
-    {n: 3, text: 'Funziona con un file vuoto', state: 'pending'}]};
+    {n: 3, text: 'Funziona con un file vuoto', state: 'pending'}],
+  connectors: [{text: 'Linear · get_issue · riuscito', state: 'ok'},
+    {text: 'Linear · create_issue · in attesa della tua conferma', state: 'pending'}]};
 (async () => {
   await tick();
   assert.deepEqual(requests[0], ['/earendel/sessions/chat-1/stack', 'Bearer tok']);
@@ -80,7 +82,9 @@ const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere 
   const items = [];
   (function walk(n) { if (n.tagName === 'LI') items.push(n); n.children.forEach(walk); })(box);
   assert.deepEqual(items.map(i => i.attributes['aria-label']),
-    ['Il totale è 457,15, verificato', 'Casa è la più alta, non verificato', 'Funziona con un file vuoto, da verificare']);
+    ['Il totale è 457,15, verificato', 'Casa è la più alta, non verificato', 'Funziona con un file vuoto, da verificare',
+     'Linear · get_issue · riuscito', 'Linear · create_issue · in attesa della tua conferma']);
+  assert.ok(shown.includes('SERVIZI COLLEGATI'), 'one line per connector call');
 
   storage['earendel-view-mode'] = 'advanced';
   await tick();

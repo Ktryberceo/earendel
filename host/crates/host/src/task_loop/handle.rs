@@ -341,7 +341,8 @@ async fn connectors(host: &Arc<Host>, method: &str, route: &str, path: &str, hea
         } else {
             let body = if method == "POST" { read_body(reader, headers, rest).await? } else { Vec::new() };
             let method = method.to_string();
-            blocking(Box::new(move || routes::mcp(c::shared(), &method, &body))).await?
+            let chat = routes::chat_of(header(headers, "x-earendel-chat")).map(str::to_string);
+            blocking(Box::new(move || routes::mcp(c::shared(), &method, &body, chat.as_deref()))).await?
         }
     } else if let Some(reason) = crate::capabilities::refusal(&caller) {
         routes::Reply { code: 403, content_type: "application/json", body: text(&json!({"reason": reason})) }

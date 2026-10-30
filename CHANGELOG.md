@@ -15,12 +15,21 @@
   - The chat reaches them through one MCP server on the task module (`/earendel/mcp/connectors`,
     registered in Open WebUI with a local key; it lists nothing until a service is connected), a job
     through `connector_read`, offered only when a service is connected (the bench's tools are unchanged).
-  - Not yet: `sandbox-exec` for the stdio server, the pinned download of `github-mcp-server`.
+  - GitHub's server is installed from the page: github-mcp-server v2.0.3 (MIT) from its official
+    release, archive SHA-256 pinned in `connectors/install.rs`, only the program and its licence kept,
+    with a receipt.
+  - A local server runs under `sandbox-exec` (deny by default; its own folder only) and reaches the
+    network only through a host proxy that tunnels `CONNECT` to its service's hosts (api.github.com,
+    uploads.github.com) and refuses private addresses.
+  - A write needs the person's yes for that exact call (service, tool, arguments, shown on the card),
+    once; "Modifiche permesse senza chiedere" stays a separate switch. OAuth endpoints must be https.
+  - Every call is a line of the status stack ("Linear · get_issue · riuscito"): the chat's, through
+    the chat id Open WebUI sends, and the job's. After a job reads from a service it has no web tools.
 - Web previews show the page's console: the project preview and a new live preview of a web page Arc
   delivered (Artefatti → Anteprima dal vivo). The host serves a snapshot of the page's project on a
   private 127.0.0.1 port (`check_web`'s server); the page runs with its scripts, every load outside that
   origin is blocked, nothing is stored, and log, warnings, errors, uncaught exceptions and rejected
-  promises appear under it.
+  promises appear under it. The snapshot server answers only its own Host and under a secret path.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
   and `EARENDEL_HOST=python` selects nothing.
   - The setup runs through `earendel-setup setup-runner`. The resident model is
