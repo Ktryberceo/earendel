@@ -19,6 +19,11 @@ from xml.sax.saxutils import escape as xml_escape
 from file_contract import requested_file, SKILL_ID, SKILL_VERSION
 from frontend_prototype import FRONTEND_ID, render_prototype
 
+try:  # next to Open WebUI in the chat bundle (scripts/earendel_tabular.py)
+    import earendel_tabular
+except ImportError:  # an older bundle: tables are searched as stored
+    earendel_tabular = None
+
 MAX_CHARS = 1_500_000
 WRITTEN = {}
 IN_FLIGHT = {}
@@ -28,6 +33,40 @@ WRITE_GUARD = threading.Lock()
 SEARCH_LINES = 60
 # Open WebUI's own reader of the chat's files (it checks the person may read each one); tests replace it.
 ACCESSIBLE_FILES = None
+# The text of an uploaded file as the person wrote it (file -> str or None); tests replace it.
+ORIGINAL_TEXT = None
+TABLE_SUFFIXES = ('.csv', '.tsv')
+
+
+def original_text(file):
+    """The uploaded file's own text, read through Open WebUI's storage; None when unreadable."""
+    if ORIGINAL_TEXT is not None:
+        return ORIGINAL_TEXT(file)
+    try:
+        from open_webui.storage.provider import Storage
+        with open(Storage.get_file(file.path), 'rb') as handle:
+            raw = handle.read(MAX_CHARS * 4)
+    except Exception:
+        return None
+    for encoding in ('utf-8-sig', 'cp1252'):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
+def search_table(original, text, also, ignore_case):
+    """A table searched on its own rows: each line found keeps its text and gets its cells."""
+    sep = earendel_tabular.delimiter(original)
+    if sep is None:
+        return None
+    columns = earendel_tabular.parse(original.split('\n', 1)[0], sep)['columns']
+    found = search_text(original.lstrip('\ufeff').replace('\r\n', '\n'), text, also, ignore_case)
+    for line in found['lines']:
+        if line['line'] > 1:
+            line['cells'] = earendel_tabular.parse_line(line['text'], sep, columns)
+    return {'columns': columns, **found}
 
 
 def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES):
@@ -72,6 +111,15 @@ class Tools:
         results = []
         for item, file in files:
             content = (file.data or {}).get('content') or ''
+            name = item.get('name') or file.filename or ''
+            # A table is searched on the file's own rows: the stored extraction may have split
+            # them (Open WebUI's comma-only CSV loader, before serve.py replaced it).
+            if earendel_tabular is not None and name.lower().endswith(TABLE_SUFFIXES):
+                original = await asyncio.to_thread(original_text, file)
+                table = original and await asyncio.to_thread(search_table, original, text, also, ignore_case)
+                if table:
+                    results.append({'name': name, **table})
+                    continue
             if content:
                 found = await asyncio.to_thread(search_text, content, text, also, ignore_case)
                 results.append({'name': item.get('name') or file.filename, **found})

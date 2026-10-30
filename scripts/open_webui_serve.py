@@ -25,6 +25,33 @@ def watch_parent(parent):
     os._exit(1)
 
 
+def patch_csv_loader(loaders):
+    """Open WebUI reads every CSV as comma-separated (`csv.DictReader`): a ";" file with decimal
+    commas is stored split ("…;79" and "None: 50"). Its loader is replaced by one that detects the
+    separator and keeps each row whole (earendel_tabular). False when this Open WebUI differs."""
+    loader = getattr(loaders, 'CSVLoaderWithSummary', None)
+    document = getattr(loaders, 'Document', None)
+    if loader is None or document is None:
+        return False
+    try:
+        import earendel_tabular
+    except ImportError:
+        return False
+
+    def load(self):
+        texts = earendel_tabular.row_documents(self.file_path, self.encoding)
+        docs = [document(page_content=text, metadata={'source': self.file_path, 'row': index}) for index, text in enumerate(texts)]
+        summary = getattr(loaders, 'get_csv_summary', None)
+        if summary and os.getenv('ENABLE_RAG_CSV_SUMMARY', 'False').lower() == 'true':
+            line = summary(self.filename, self.file_path, self.encoding)
+            if line:
+                docs.insert(0, document(page_content=line, metadata={'source': self.file_path, 'row': -1}))
+        return docs
+
+    loader.load = load
+    return True
+
+
 def arguments(argv):
     if len(argv) != 4 or argv[2] != '--port' or not argv[3].isdigit():
         raise SystemExit('usage: serve.py <site-packages> --port N')
@@ -39,6 +66,9 @@ def main(argv):
     threading.Thread(target=watch_parent, args=(os.getppid(),), daemon=True).start()
     os.environ['FROM_INIT_PY'] = 'true'
     import open_webui.main  # noqa: F401  (configures paths, migrates the database)
+    import open_webui.retrieval.loaders.main as loaders
+    if not patch_csv_loader(loaders):
+        print('[serve] CSV loader left as Open WebUI ships it', file=sys.stderr)
     import uvicorn
     from open_webui.env import UVICORN_WS_PER_MESSAGE_DEFLATE
 
