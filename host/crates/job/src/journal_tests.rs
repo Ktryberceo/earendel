@@ -89,6 +89,7 @@ fn host<'a>(ws: &'a dyn Workspace, cancel: &'a Flag) -> Host<'a> {
         chat_turn_default: None,
         transport: &NoTransport,
         web: None,
+        today: None,
     }
 }
 

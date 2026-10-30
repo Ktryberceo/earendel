@@ -291,6 +291,7 @@ fn host<'a>(ws: &'a MemWs, cancel: &'a Flag, chat: Option<&'a dyn Callable>, rev
         chat_turn_default: None,
         transport: &NoTransport,
         web: None,
+        today: None,
     }
 }
 
@@ -940,6 +941,34 @@ fn a_job_without_the_web_is_not_offered_it() {
     let seen = chat.seen.lock().unwrap();
     let refused = tool_results(&seen[1]).last().unwrap().clone();
     assert_eq!(refused["reason"], json!("unknown_tool"), "{refused}");
+}
+
+// Today's date (live 2026-10-30: the chat said the current year was 2024, and an acceptance
+// example fixed the output of a program that counts days to a date). The app's jobs are told the
+// local date and time; the bench, the bridge and these defaults are not, so their texts stay as before.
+
+#[test]
+fn the_app_s_job_is_told_today_s_date_in_its_first_message() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let mut h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let plain = job.opening(&h).unwrap();
+    assert!(!plain[1]["content"].as_str().unwrap().contains("<today>"));
+    h.today = Some(crate::developer_tools::today_text(2026, 10, 30, 5, 10, 17, "Europe/Rome"));
+    let told = job.opening(&h).unwrap();
+    let text = told[1]["content"].as_str().unwrap();
+    assert!(text.contains("<today>Now on the person's Mac: Friday 2026-10-30 10:17, time zone Europe/Rome.</today>"), "{text}");
+    assert_eq!(told[0], plain[0], "the system message is unchanged");
+}
+
+#[test]
+fn today_text_names_the_weekday_from_sunday_zero() {
+    use crate::developer_tools::today_text;
+    assert!(today_text(2026, 11, 1, 0, 9, 5, "Europe/Rome").contains("Sunday 2026-11-01 09:05"));
+    assert!(crate::developer_tools::today_line().starts_with("<today>Now on the person's Mac: "));
 }
 
 // Attached documents (2026-10-29): read_file returns the text of a PDF, Office file or notebook

@@ -833,6 +833,7 @@ impl<'a> Observers<'a> {
             chat_turn_default: None,
             transport: self.transport,
             web: None,
+            today: None,
         }
     }
 }
@@ -1141,6 +1142,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         chat_turn_default: Some(&chat),
         transport: &transport,
         web: None,
+        today: None,
     };
     let outcome: JR<Value> = async {
         if job.kind.tool_loop && (py::get(&contract, "needs_migration") == &json!(true) || py::get(&contract, "source_readonly") == &json!(true)) {
