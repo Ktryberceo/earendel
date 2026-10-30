@@ -151,7 +151,7 @@ struct Pending {
     tool: String,
     /// The exact call the person is asked about: a yes runs this call once, nothing else.
     arguments_hash: String,
-    /// The arguments as the page shows them (cut).
+    /// The arguments exactly as the page shows them: whole, invisible characters made visible.
     arguments: String,
     at: Instant,
     when: f64,
@@ -170,8 +170,8 @@ struct Activity {
 /// Lines a chat's status stack shows, and for how long after the call.
 const ACTIVITY_LINES: usize = 8;
 const ACTIVITY_TTL: Duration = Duration::from_secs(30 * 60);
-/// The arguments a confirmation card shows.
-const SHOWN_ARGUMENTS: usize = 400;
+/// A write with longer arguments is never put to the person: the card shows them whole or not at all.
+const CONFIRMABLE_ARGUMENTS: usize = 4000;
 
 /// An authorization the page started (OAuth `state` → what the callback needs).
 #[derive(Debug, Clone)]
@@ -191,8 +191,9 @@ struct State {
     /// The last failure per connector, for the page.
     errors: HashMap<String, String>,
     pending: Vec<Pending>,
-    /// Writes the person allowed, each for one call: (connector, tool, arguments hash).
-    grants: Vec<(String, String, String)>,
+    /// Writes the person allowed, each for one call within [`PENDING_TTL`]:
+    /// (connector, tool, arguments hash, when).
+    grants: Vec<(String, String, String, Instant)>,
     flows: HashMap<String, Flow>,
     /// The connector calls of each chat (by Open WebUI chat id).
     activity: HashMap<String, Vec<Activity>>,
@@ -430,7 +431,7 @@ impl Service {
         let index = state.pending.iter().position(|p| p.id == pending).ok_or_else(|| Refusal::new("not_found", "La richiesta non c'è più."))?;
         let found = state.pending.remove(index);
         if allow {
-            state.grants.push((found.connector.clone(), found.tool.clone(), found.arguments_hash.clone()));
+            state.grants.push((found.connector.clone(), found.tool.clone(), found.arguments_hash.clone(), now));
         }
         Ok(json!({"id": found.id, "connector": found.connector, "allowed": allow}))
     }
@@ -632,6 +633,12 @@ impl Service {
                 return Err(Refusal::new("write_not_allowed", "Un lavoro di progetto può solo leggere dai servizi collegati."));
             }
             if !self.writes_confirmed(id) && !self.take_grant(id, tool, arguments) {
+                if arguments.to_string().chars().count() > CONFIRMABLE_ARGUMENTS {
+                    return Err(Refusal::new(
+                        "too_large_to_confirm",
+                        format!("«{tool}» su {} ha dati troppo lunghi da mostrare alla persona: dividi la modifica in parti più piccole.", connector.title),
+                    ));
+                }
                 let pending = self.ask(id, tool, arguments);
                 return Err(Refusal {
                     reason: "confirmation_needed",
@@ -667,8 +674,7 @@ impl Service {
             return existing.id.clone();
         }
         let id = oauth::random_token(12);
-        let text = arguments.to_string();
-        let shown = if text.chars().count() > SHOWN_ARGUMENTS { format!("{}…", text.chars().take(SHOWN_ARGUMENTS).collect::<String>()) } else { text };
+        let shown = visible(&arguments.to_string());
         state.pending.push(Pending {
             id: id.clone(),
             connector: connector.into(),
@@ -685,7 +691,9 @@ impl Service {
     fn take_grant(&self, connector: &str, tool: &str, arguments: &Value) -> bool {
         let hash = arguments_hash(arguments);
         let mut state = self.lock();
-        match state.grants.iter().position(|(c, t, h)| c == connector && t == tool && *h == hash) {
+        let now = Instant::now();
+        state.grants.retain(|(_, _, _, at)| now.duration_since(*at) < PENDING_TTL);
+        match state.grants.iter().position(|(c, t, h, _)| c == connector && t == tool && *h == hash) {
             Some(index) => {
                 state.grants.remove(index);
                 true
@@ -734,6 +742,18 @@ impl Service {
         }
         out
     }
+}
+
+/// Text a person reads to decide: control, format and bidirectional characters (which can hide or
+/// reorder what is shown) appear as `\u{…}`; everything else as written.
+pub fn visible(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            let hidden = c.is_control()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{00ad}' | '\u{061c}');
+            if hidden { format!("\\u{{{:04x}}}", c as u32) } else { c.to_string() }
+        })
+        .collect()
 }
 
 /// The identity of a call's arguments (their JSON text, keys in the order given).

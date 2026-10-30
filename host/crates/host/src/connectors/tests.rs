@@ -319,6 +319,22 @@ fn reads_run_at_once_writes_wait_for_the_person_and_jobs_never_write() {
 }
 
 #[test]
+fn a_write_is_shown_whole_with_hidden_characters_visible_or_not_offered() {
+    let scratch = Scratch::new("cards");
+    let fake = mcp_service(TOKEN);
+    let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    service.set_token("tracker", TOKEN).unwrap();
+    let long = json!({"body": "x".repeat(5000)});
+    assert_eq!(service.call("tracker", "create_issue", &long, Origin::Chat).unwrap_err().reason, "too_large_to_confirm");
+    assert_eq!(service.listing()["pending"], json!([]), "no card that hides part of the call");
+    let tricky = json!({"title": "ok\u{202e}gnp.exe\u{200b}"});
+    service.call("tracker", "create_issue", &tricky, Origin::Chat).unwrap_err();
+    let shown = service.listing()["pending"][0]["arguments"].as_str().unwrap().to_string();
+    assert!(shown.contains("\\u{202e}") && shown.contains("\\u{200b}") && !shown.contains('\u{202e}'), "{shown}");
+    assert_eq!(visible("a\nb"), "a\\u{000a}b");
+}
+
+#[test]
 fn a_revoked_credential_shows_on_the_page_and_disconnect_forgets_it() {
     let scratch = Scratch::new("revoked");
     let fake = mcp_service("rotated-by-the-service");
