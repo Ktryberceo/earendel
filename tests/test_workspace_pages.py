@@ -19,8 +19,9 @@ class WorkspacePages(unittest.TestCase):
     def test_each_row_shows_its_page_on_top_and_a_chat_brings_the_chat_back(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'ArcActivity.swift', 'SidebarControls.swift', 'Workspace.swift',
-                    'Downloads.swift', 'CapabilitiesPage.swift', 'WorkspaceViews.swift', 'ArtifactsPage.swift',
-                    'RoutinesView.swift', 'WorkspacePages.swift', 'WorkspacePagesCheck.swift')]
+                    'Downloads.swift', 'CapabilitiesPage.swift', 'Avatars.swift', 'WorkspaceViews.swift', 'ArtifactsPage.swift',
+                    'RoutinesView.swift', 'AgentsPanel.swift', 'WorkspaceLocal.swift', 'MemoryPage.swift', 'TerminalPage.swift',
+                    'WorkspacePages.swift', 'WorkspacePagesCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'pages-check'
             built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary),

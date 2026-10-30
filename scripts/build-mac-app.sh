@@ -89,7 +89,12 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/Downloads.swift \
   packaging/SidebarControls.swift \
   packaging/CapabilitiesPage.swift \
+  packaging/Avatars.swift \
+  packaging/WorkspaceLocal.swift \
   packaging/WorkspaceViews.swift \
+  packaging/SettingsWindow.swift \
+  packaging/MemoryPage.swift \
+  packaging/TerminalPage.swift \
   packaging/AgentsPanel.swift \
   packaging/ArtifactsPage.swift \
   packaging/RoutinesView.swift \

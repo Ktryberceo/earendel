@@ -23,7 +23,7 @@ class Sidebar(unittest.TestCase):
     def test_the_sidebar_rows_search_and_sections(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
-                    'WorkspaceViews.swift', 'SidebarCheck.swift')]
+                    'Avatars.swift', 'WorkspaceViews.swift', 'SidebarCheck.swift')]
         render = os.environ.get('EARENDEL_SIDEBAR_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'sidebar-check'

@@ -844,3 +844,212 @@
   if (document.readyState !== "loading") tick();
   else document.addEventListener("DOMContentLoaded", tick);
 })();
+
+// Avatars in the chat: Arc's, chosen in Impostazioni, beside its answers. The app sends it
+// (window.__earendelAvatars, then the "earendel-avatars" event); Open WebUI's own image shows until
+// then. Only the answers' model image is changed: the person's avatar is their Open WebUI profile
+// image, which the app saves through Open WebUI's own route.
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined" || typeof document.querySelectorAll !== "function" ||
+      typeof window.addEventListener !== "function") return;
+  var ARC = "img.assistant-message-profile-image";
+
+  function paint() {
+    var avatars = window.__earendelAvatars;
+    var arc = avatars && typeof avatars.arc === "string" && avatars.arc.indexOf("data:image/png;base64,") === 0 ? avatars.arc : "";
+    if (!arc) return;
+    var images = document.querySelectorAll(ARC);
+    for (var i = 0; i < images.length; i++) {
+      if (images[i].getAttribute("src") !== arc) {
+        images[i].setAttribute("src", arc);
+        images[i].setAttribute("alt", "Arc");
+      }
+    }
+  }
+
+  window.__earendelPaintAvatars = paint;
+  window.addEventListener("earendel-avatars", paint);
+  if (typeof MutationObserver === "function" && document.documentElement) {
+    var pending = false;
+    new MutationObserver(function () {
+      if (pending) return;
+      pending = true;
+      Promise.resolve().then(function () { pending = false; paint(); });
+    }).observe(document.documentElement, {childList: true, subtree: true});
+  }
+  paint();
+})();
+
+// @ references in the composer: "@" then a few letters lists the chat's project files; picking one
+// writes "@path" into the message as text. Nothing is attached: Arc reads the file in the project
+// when it needs it. The app sends the list for the chat on screen (window.__earendelProjectFiles:
+// {chat, project, files}); a chat without a project gets no list, and Open WebUI's own "@" menu
+// is left as it is. While the list shows, the arrows, Invio, Tab and Esc are its own, and Open
+// WebUI's menu is hidden.
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined" || typeof document.addEventListener !== "function" ||
+      typeof document.createElement !== "function") return;
+  var LIMIT = 8;
+  var menu = null;
+  var state = null;  // {query, items, index}
+
+  // "@" at the start or after a space, then the query up to the caret.
+  function query(before) {
+    var match = /(?:^|\s)@([^\s@]{0,120})$/.exec(String(before || ""));
+    return match ? match[1] : null;
+  }
+
+  // Basename starts first, then path starts, then anywhere; at most LIMIT.
+  function matches(files, text) {
+    var needle = String(text || "").toLowerCase();
+    var scored = [];
+    (files || []).forEach(function (path) {
+      if (typeof path !== "string" || !path) return;
+      var lower = path.toLowerCase();
+      var base = lower.slice(lower.lastIndexOf("/") + 1);
+      var score = !needle ? 2 : base.indexOf(needle) === 0 ? 0 : lower.indexOf(needle) === 0 ? 1 : lower.indexOf(needle) >= 0 ? 2 : -1;
+      if (score >= 0) scored.push([score, path]);
+    });
+    scored.sort(function (a, b) { return a[0] - b[0] || a[1].length - b[1].length || (a[1] < b[1] ? -1 : 1); });
+    return scored.slice(0, LIMIT).map(function (pair) { return pair[1]; });
+  }
+
+  // A path with spaces is written in backticks, so it stays one reference.
+  function insertion(path) {
+    return "@" + (/\s/.test(path) ? "`" + path + "`" : path) + " ";
+  }
+
+  function chatOnScreen() {
+    var match = /^\/c\/([A-Za-z0-9-]{1,64})/.exec(String((window.location && window.location.pathname) || ""));
+    return match ? match[1] : "";
+  }
+
+  function projectFiles() {
+    var data = window.__earendelProjectFiles;
+    if (!data || data.chat !== chatOnScreen() || !Array.isArray(data.files)) return null;
+    return data;
+  }
+
+  function composer(target) {
+    return target && typeof target.closest === "function" ? target.closest("#chat-input") : null;
+  }
+
+  function textBeforeCaret(input) {
+    if (input.tagName === "TEXTAREA") return input.value.slice(0, input.selectionStart);
+    var selection = window.getSelection && window.getSelection();
+    if (!selection || !selection.anchorNode || selection.anchorNode.nodeType !== 3) return "";
+    return selection.anchorNode.data.slice(0, selection.anchorOffset);
+  }
+
+  function close() {
+    state = null;
+    if (menu && menu.parentElement) menu.parentElement.removeChild(menu);
+    if (document.body && document.body.classList) document.body.classList.remove("earendel-at-open");
+  }
+
+  function draw(input, data) {
+    var container = document.getElementById("message-input-container") || input.parentElement;
+    if (!container) return close();
+    if (!menu) {
+      menu = document.createElement("div");
+      menu.id = "earendel-at-menu";
+      menu.setAttribute("role", "listbox");
+      menu.setAttribute("aria-label", "File del progetto");
+      menu.style.cssText = "position:absolute;left:12px;right:12px;bottom:100%;margin-bottom:6px;z-index:40;max-height:320px;" +
+        "overflow:auto;padding:6px;border-radius:12px;background:var(--earendel-page,#fff);" +
+        "border:1px solid rgba(127,127,127,.25);box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:13px";
+    }
+    while (menu.firstChild) menu.removeChild(menu.firstChild);
+    var title = document.createElement("div");
+    title.textContent = "File del progetto " + data.project + " · Invio per inserire, Esc per chiudere";
+    title.style.cssText = "padding:4px 8px 6px;opacity:.75;font-size:12px";
+    menu.appendChild(title);
+    if (!state.items.length) {
+      var none = document.createElement("div");
+      none.textContent = "Nessun file corrisponde a “" + state.query + "”.";
+      none.style.cssText = "padding:6px 8px";
+      menu.appendChild(none);
+    }
+    state.items.forEach(function (path, index) {
+      var item = document.createElement("div");
+      item.id = "earendel-at-" + index;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", index === state.index ? "true" : "false");
+      item.title = "Riferimento al file, non allegato";
+      item.textContent = path;
+      item.style.cssText = "padding:6px 8px;border-radius:8px;cursor:pointer;font-family:ui-monospace,Menlo,monospace;" +
+        (index === state.index ? "background:var(--earendel-accent,#1f5f7a);color:var(--earendel-on-fill,#fff)" : "");
+      item.addEventListener("mousedown", function (event) {
+        event.preventDefault();
+        pick(input, index);
+      });
+      menu.appendChild(item);
+    });
+    menu.setAttribute("aria-activedescendant", state.items.length ? "earendel-at-" + state.index : "");
+    if (menu.parentElement !== container) {
+      if (container.style && !container.style.position) container.style.position = "relative";
+      container.appendChild(menu);
+    }
+    if (document.body && document.body.classList) document.body.classList.add("earendel-at-open");
+  }
+
+  function update(input) {
+    var data = projectFiles();
+    var text = data && data.files.length ? query(textBeforeCaret(input)) : null;
+    if (text === null) return close();
+    state = {query: text, items: matches(data.files, text), index: 0};
+    draw(input, data);
+  }
+
+  function pick(input, index) {
+    if (!state || !state.items[index]) return close();
+    var typed = state.query.length + 1;
+    var text = insertion(state.items[index]);
+    close();
+    if (input.tagName === "TEXTAREA") {
+      var end = input.selectionStart;
+      input.setRangeText(text, end - typed, end, "end");
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+      return;
+    }
+    var selection = window.getSelection();
+    for (var i = 0; i < typed; i++) selection.modify("extend", "backward", "character");
+    document.execCommand("insertText", false, text);
+  }
+
+  document.addEventListener("input", function (event) {
+    var input = composer(event.target);
+    if (input) update(input);
+  }, true);
+
+  // Capture phase: the list's keys never reach Open WebUI's editor while it shows.
+  document.addEventListener("keydown", function (event) {
+    if (!state) return;
+    var input = composer(event.target);
+    if (!input) return close();
+    var key = event.key;
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      if (state.items.length) state.index = (state.index + (key === "ArrowDown" ? 1 : state.items.length - 1)) % state.items.length;
+      draw(input, projectFiles() || {project: ""});
+    } else if ((key === "Enter" || key === "Tab") && state.items.length && !event.isComposing) {
+      pick(input, state.index);
+    } else if (key === "Escape") {
+      close();
+    } else {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  document.addEventListener("focusout", function (event) {
+    if (composer(event.target)) setTimeout(close, 150);
+  }, true);
+
+  // Open WebUI's own "@" menu (models, notes) stays out of the way while this list shows.
+  var style = document.createElement("style");
+  style.textContent = "body.earendel-at-open #suggestions-container{display:none!important}";
+  if (document.head && typeof document.head.appendChild === "function") document.head.appendChild(style);
+
+  window.__earendelAt = {query: query, matches: matches, insertion: insertion, close: close};
+})();

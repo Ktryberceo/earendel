@@ -102,6 +102,8 @@ private func installMenus() {
     languageMenu.addItem(withTitle: "Italiano", action: #selector(ChatWindow.useItalian(_:)), keyEquivalent: "")
         .target = ChatWindow.current
     languageItem.submenu = languageMenu
+    appMenu.addItem(withTitle: italian ? "Impostazioni…" : "Settings…", action: #selector(ChatWindow.showSettings(_:)), keyEquivalent: ",").target = ChatWindow.current
+    appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(languageItem)
     appMenu.addItem(
         withTitle: italian ? "Copia di sicurezza" : "Backup",
@@ -273,6 +275,17 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     /// The Routine page and the runner that opens due runs (RoutinesView.swift).
     private let routines = RoutinesController()
     private let routineRunner = RoutineRunner()
+    /// Memoria and Terminale take the chat's place like Capacità (MemoryPage.swift, TerminalPage.swift).
+    private let memory = MemoryPresenter()
+    private let terminal = TerminalPresenter()
+    /// Impostazioni: the two avatars (SettingsWindow.swift).
+    private lazy var settings = SettingsWindowController()
+    private var avatarObserver: NSObjectProtocol?
+    private var profileSave: DispatchWorkItem?
+
+    @objc func showSettings(_ sender: Any?) {
+        settings.show()
+    }
 
     @objc func openProjects(_ sender: Any?) {
         guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else { return }
@@ -1269,11 +1282,21 @@ extension ChatWindow: NSMenuItemValidation {
         pages.register(.artifacts) { [weak self] in self?.artifactsPage }
         pages.register(.capabilities) { [weak self] in self?.capabilities.view }
         pages.register(.routines) { [weak self] in self?.routines.view }
+        pages.register(.memory) { [weak self] in self?.memory.view }
+        pages.register(.terminal) { [weak self] in self?.terminal.view }
+        memory.token = { [weak self] in self?.client.token ?? "" }
         pages.connect(sidebar, show: [
             .artifacts: { [weak self] in self?.artifactsPage?.isHidden = false; self?.artifactsPage?.reload() },
             .capabilities: { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } },
             .routines: { [weak self] in self?.showRoutines() },
+            .memory: { [weak self] in if let self, let chat = self.webView { self.memory.show(over: chat) } },
+            .terminal: { [weak self] in if let self, let chat = self.webView { self.terminal.show(over: chat, token: self.client.token) } },
         ], agents: { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } })
+        sidebar.onSettings = { [weak self] in self?.showSettings(nil) }
+        avatarObserver = NotificationCenter.default.addObserver(forName: AvatarPrefs.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.pushAvatars(profile: true)
+        }
+        pushAvatars(profile: false)
         sidebar.onPin = { [weak self] chat in
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
@@ -1291,6 +1314,7 @@ extension ChatWindow: NSMenuItemValidation {
             self.workspaceTicks += 1
             if self.workspaceTicks % 2 == 0 { self.refreshSessions() }
             if self.workspaceTicks % 3 == 0 { self.refreshStatus() }
+            if self.workspaceTicks % 10 == 0 { self.pushProjectFiles() }
         }
     }
 
@@ -1320,7 +1344,61 @@ extension ChatWindow: NSMenuItemValidation {
         shownChat = chat
         sidebar.select(chat)
         markSeen()
+        pushProjectFiles()
         statusBar.update(status: statusBar.status, mode: prefs.mode, chat: chat, project: projectOfShownChat())
+    }
+
+    /// The avatars as the chat page draws them (loader.js "Avatars"): Arc's beside its answers.
+    fileprivate func avatarScript() -> String {
+        let prefs = AvatarPrefs()
+        let arc = avatarDataURL(AvatarArt.arc(prefs.arc, side: 96)) ?? ""
+        let person = avatarDataURL(AvatarArt.person(prefs, side: 96)) ?? ""
+        return "window.__earendelAvatars={arc:'\(jsString(arc))',person:'\(jsString(person))'};" +
+            "try{window.dispatchEvent(new Event('earendel-avatars'))}catch(e){}"
+    }
+
+    /// Sends the avatars to the page; after a change in Impostazioni also saves the person's as
+    /// their Open WebUI profile image (its own route), a second after the last change.
+    fileprivate func pushAvatars(profile: Bool) {
+        webView?.evaluateJavaScript(avatarScript())
+        guard profile else { return }
+        profileSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveProfileImage() }
+        profileSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    private func saveProfileImage() {
+        guard !client.token.isEmpty, let image = avatarDataURL(AvatarArt.person(AvatarPrefs(), side: 256), side: 256) else { return }
+        client.request("GET", "/api/v1/auths/") { [weak self] code, value in
+            guard let self, code == 200, let name = value?["name"] as? String else { return }
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/api/v1/auths/update/profile")!)
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(self.client.token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: ["name": name, "profile_image_url": image])
+            URLSession.shared.dataTask(with: request) { _, _, _ in }.resume()
+        }
+    }
+
+    /// The shown chat's project files for the composer's @ references (loader.js), from the host
+    /// (`GET /earendel/chat-files`, ai/at-references): the same project the turn will read the
+    /// references from. None for a chat without a delivered project.
+    fileprivate func pushProjectFiles() {
+        guard let view = webView else { return }
+        guard let chat = shownChat, !client.token.isEmpty else {
+            view.evaluateJavaScript("window.__earendelProjectFiles=null;")
+            return
+        }
+        let query = chat.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? chat
+        client.request("GET", "/earendel/chat-files?chat=" + query) { [weak self] code, value in
+            guard let self, self.shownChat == chat else { return }
+            let files = code == 200 ? (value?["files"] as? [String] ?? []) : []
+            let project = value?["project"] as? String ?? ""
+            let payload: [String: Any] = ["chat": chat, "project": project, "files": files]
+            guard let data = try? JSONSerialization.data(withJSONObject: payload), let json = String(data: data, encoding: .utf8) else { return }
+            self.webView?.evaluateJavaScript("window.__earendelProjectFiles=\(json);")
+        }
     }
 
     private func markSeen() {
@@ -1441,6 +1519,8 @@ extension ChatWindow: NSMenuItemValidation {
     /// Client-side navigation: Open WebUI's router takes a click on a same-origin link.
     private func navigate(to path: String) {
         capabilities.hide()
+        memory.hide()
+        terminal.hide()
         pages.reveal(nil)
         let source = "(function(p){var a=document.createElement('a');a.href=p;a.style.display='none';" +
             "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})('\(path)')"
@@ -1514,6 +1594,7 @@ extension ChatWindow: NSMenuItemValidation {
           style.textContent = '\(webSidebarCSS(nativeSidebar: native))';
           (document.head || document.documentElement).appendChild(style);
         })();
+        \(avatarScript())
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }

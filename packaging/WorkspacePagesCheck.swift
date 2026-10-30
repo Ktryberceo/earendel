@@ -19,6 +19,8 @@ enum WorkspacePagesCheck {
         let sidebar = SessionsSidebarView(frame: .zero)
         let capabilities = CapabilitiesPresenter()
         let routines = RoutinesController()
+        let memory = MemoryPresenter()
+        let terminal = TerminalPresenter()
         let artifacts: ArtifactsPageView
         let window: NSWindow
 
@@ -43,6 +45,8 @@ enum WorkspacePagesCheck {
                 .artifacts: { [artifacts] in artifacts.isHidden = false },
                 .capabilities: { [capabilities, chat] in capabilities.show(over: chat) },
                 .routines: { [routines, root, chat] in attachRoutinesPage(routines.view, root: root, over: chat); routines.view.isHidden = false },
+                .memory: { [memory, chat] in memory.show(over: chat) },
+                .terminal: { [terminal, chat] in terminal.show(over: chat, token: "") },
             ]
         }
 
@@ -55,6 +59,8 @@ enum WorkspacePagesCheck {
                 if v === artifacts { return .artifacts }
                 if v === capabilities.view { return .capabilities }
                 if v === routines.view { return .routines }
+                if v === memory.view { return .memory }
+                if v === terminal.view { return .terminal }
                 if v === chat { return nil }
                 view = v.superview
             }
@@ -83,6 +89,8 @@ enum WorkspacePagesCheck {
         pages.register(.artifacts) { w.artifacts }
         pages.register(.capabilities) { w.capabilities.view }
         pages.register(.routines) { w.routines.view }
+        pages.register(.memory) { w.memory.view }
+        pages.register(.terminal) { w.terminal.view }
         var agents = 0
         pages.connect(w.sidebar, show: w.show, agents: { agents += 1 })
         w.sidebar.onNew = { pages.reveal(nil) }
@@ -90,12 +98,16 @@ enum WorkspacePagesCheck {
             (w.sidebar.artifactsRow, .artifacts), (w.sidebar.capabilitiesRow, .capabilities), (w.sidebar.routinesRow, .routines),
             (w.sidebar.capabilitiesRow, .capabilities), (w.sidebar.artifactsRow, .artifacts), (w.sidebar.routinesRow, .routines),
             (w.sidebar.artifactsRow, .artifacts), (w.sidebar.capabilitiesRow, .capabilities),
+            (w.sidebar.memoryRow, .memory), (w.sidebar.terminalRow, .terminal), (w.sidebar.capabilitiesRow, .capabilities),
+            (w.sidebar.terminalRow, .terminal), (w.sidebar.routinesRow, .routines), (w.sidebar.memoryRow, .memory),
+            (w.sidebar.artifactsRow, .artifacts), (w.sidebar.capabilitiesRow, .capabilities),
         ]
         for (row, page) in rows {
             press(row)
             expect(w.onTop() == page, "\(row.title.stringValue) shows its page: on top is \(String(describing: w.onTop()))")
             expect(pages.shown == page, "shown \(String(describing: pages.shown))")
-            let visible = [(WorkspacePages.Page.artifacts, w.artifacts as NSView), (.capabilities, w.capabilities.view), (.routines, w.routines.view)]
+            let visible = [(WorkspacePages.Page.artifacts, w.artifacts as NSView), (.capabilities, w.capabilities.view), (.routines, w.routines.view),
+                           (.memory, w.memory.view), (.terminal, w.terminal.view)]
                 .filter { $0.1.superview != nil && !$0.1.isHidden }.map(\.0)
             expect(visible == [page], "one page at a time: \(visible)")
         }
