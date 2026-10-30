@@ -1,0 +1,229 @@
+//! `cloud.json` in Earendel's support folder: whether cloud models may be used at all, which
+//! providers and models, their prices and the daily budget. A missing or damaged file means the
+//! defaults, and the defaults are **off** (design docs/design/cloud-models.md §5 rule 1).
+//!
+//! Prices are the providers' own, in US dollars per million tokens, because that is how they bill.
+//! Anthropic's come from Anthropic's model table of 2026-10-06 (Claude Opus 5.5 $4 / $20, Claude
+//! Sonnet 5.5 $2 / $10, Claude Haiku 5.5 $0.10 / $0.50 up to 100K prompt tokens); OpenAI ships with
+//! no model, the person adds the ones they use with their prices. A model without both prices is
+//! never called, so the budget always holds.
+
+use super::Provider;
+use serde_json::{json, Map, Value};
+use std::path::Path;
+
+pub const FILE: &str = "cloud.json";
+/// The default daily budget in dollars.
+pub const DEFAULT_BUDGET_USD: f64 = 2.0;
+/// The most the budget can be set to (a typo of 2000 instead of 20 is refused).
+pub const MAX_BUDGET_USD: f64 = 500.0;
+/// The local model a refused or failed cloud request falls back to: Light is installed first.
+pub const DEFAULT_FALLBACK: &str = "qwen3.5:9b";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelPrice {
+    pub id: String,
+    pub label: String,
+    pub input_per_mtok: Option<f64>,
+    pub output_per_mtok: Option<f64>,
+}
+
+impl ModelPrice {
+    pub fn new(id: &str, label: &str, input: Option<f64>, output: Option<f64>) -> ModelPrice {
+        ModelPrice { id: id.into(), label: label.into(), input_per_mtok: input, output_per_mtok: output }
+    }
+
+    /// Both prices known: the only models the gate calls.
+    pub fn priced(&self) -> bool {
+        self.input_per_mtok.is_some() && self.output_per_mtok.is_some()
+    }
+
+    /// Dollars for this many tokens.
+    pub fn cost(&self, input_tokens: u64, output_tokens: u64) -> f64 {
+        (input_tokens as f64 * self.input_per_mtok.unwrap_or(0.0) + output_tokens as f64 * self.output_per_mtok.unwrap_or(0.0)) / 1e6
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"id": self.id, "label": self.label, "input_per_mtok": self.input_per_mtok, "output_per_mtok": self.output_per_mtok})
+    }
+
+    fn from_json(v: &Value) -> Result<ModelPrice, String> {
+        let id = v["id"].as_str().unwrap_or("").trim().to_string();
+        if !model_id_ok(&id) {
+            return Err(format!("nome di modello non valido: {id:?}"));
+        }
+        let label = v["label"].as_str().map(str::trim).filter(|l| !l.is_empty() && l.chars().count() <= 60).unwrap_or(&id).to_string();
+        let price = |k: &str| -> Result<Option<f64>, String> {
+            match &v[k] {
+                Value::Null => Ok(None),
+                p => match p.as_f64() {
+                    Some(n) if n.is_finite() && (0.0..=1000.0).contains(&n) => Ok(Some(n)),
+                    _ => Err(format!("prezzo non valido per {id}")),
+                },
+            }
+        };
+        Ok(ModelPrice { input_per_mtok: price("input_per_mtok")?, output_per_mtok: price("output_per_mtok")?, id, label })
+    }
+}
+
+/// Provider model ids: letters, digits and `.-_:`; no slash (the slash separates the name parts).
+pub fn model_id_ok(id: &str) -> bool {
+    (1..=80).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderConfig {
+    pub enabled: bool,
+    pub base_url: String,
+    pub models: Vec<ModelPrice>,
+}
+
+impl ProviderConfig {
+    pub fn model(&self, id: &str) -> Option<&ModelPrice> {
+        self.models.iter().find(|m| m.id == id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloudConfig {
+    pub enabled: bool,
+    pub daily_budget_usd: f64,
+    pub fallback_model: String,
+    pub anthropic: ProviderConfig,
+    pub openai: ProviderConfig,
+}
+
+impl Default for CloudConfig {
+    fn default() -> CloudConfig {
+        CloudConfig {
+            enabled: false,
+            daily_budget_usd: DEFAULT_BUDGET_USD,
+            fallback_model: DEFAULT_FALLBACK.into(),
+            anthropic: ProviderConfig {
+                enabled: false,
+                base_url: Provider::Anthropic.default_base().into(),
+                models: vec![
+                    ModelPrice::new("claude-sonnet-5-5", "Claude Sonnet 5.5", Some(2.0), Some(10.0)),
+                    ModelPrice::new("claude-opus-5-5", "Claude Opus 5.5", Some(4.0), Some(20.0)),
+                    ModelPrice::new("claude-haiku-5-5", "Claude Haiku 5.5", Some(0.10), Some(0.50)),
+                ],
+            },
+            openai: ProviderConfig { enabled: false, base_url: Provider::OpenAI.default_base().into(), models: vec![] },
+        }
+    }
+}
+
+/// `https://` anywhere, plain `http://` only on this Mac (the tests' fake providers).
+pub fn base_url_ok(url: &str) -> bool {
+    let url = url.trim();
+    if url.contains(char::is_whitespace) || url.contains('@') || url.contains('?') || url.contains('#') {
+        return false;
+    }
+    if let Some(rest) = url.strip_prefix("https://") {
+        return !rest.is_empty();
+    }
+    match url.strip_prefix("http://") {
+        Some(rest) => {
+            let host = rest.split('/').next().unwrap_or("");
+            let name = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
+            matches!(name, "127.0.0.1" | "localhost" | "[::1]")
+        }
+        None => false,
+    }
+}
+
+impl CloudConfig {
+    pub fn provider(&self, p: Provider) -> &ProviderConfig {
+        match p {
+            Provider::Anthropic => &self.anthropic,
+            Provider::OpenAI => &self.openai,
+        }
+    }
+
+    fn provider_mut(&mut self, p: Provider) -> &mut ProviderConfig {
+        match p {
+            Provider::Anthropic => &mut self.anthropic,
+            Provider::OpenAI => &mut self.openai,
+        }
+    }
+
+    /// The file, or the defaults when it is missing or damaged.
+    pub fn read(path: &Path) -> CloudConfig {
+        let Ok(text) = std::fs::read_to_string(path) else { return CloudConfig::default() };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { return CloudConfig::default() };
+        CloudConfig::default().merged(&v).unwrap_or_default()
+    }
+
+    /// Written whole (temporary file, then rename), readable only by this account.
+    pub fn write(&self, path: &Path) -> std::io::Result<()> {
+        super::write_private(path, format!("{:#}\n", self.to_json()).as_bytes())
+    }
+
+    pub fn to_json(&self) -> Value {
+        let p = |c: &ProviderConfig| json!({"enabled": c.enabled, "base_url": c.base_url, "models": c.models.iter().map(ModelPrice::to_json).collect::<Vec<_>>()});
+        json!({
+            "enabled": self.enabled,
+            "daily_budget_usd": self.daily_budget_usd,
+            "fallback_model": self.fallback_model,
+            "anthropic": p(&self.anthropic),
+            "openai": p(&self.openai),
+        })
+    }
+
+    /// This configuration with the fields `v` gives replaced; anything invalid refuses the whole
+    /// change (nothing is half applied).
+    pub fn merged(&self, v: &Value) -> Result<CloudConfig, String> {
+        let Value::Object(o) = v else { return Err("la configurazione deve essere un oggetto".into()) };
+        let mut c = self.clone();
+        if let Some(e) = o.get("enabled") {
+            c.enabled = e.as_bool().ok_or("enabled deve essere vero o falso")?;
+        }
+        if let Some(b) = o.get("daily_budget_usd") {
+            let n = b.as_f64().filter(|n| n.is_finite() && (0.0..=MAX_BUDGET_USD).contains(n));
+            c.daily_budget_usd = n.ok_or_else(|| format!("il budget va da 0 a {MAX_BUDGET_USD} dollari"))?;
+        }
+        if let Some(f) = o.get("fallback_model") {
+            let name = f.as_str().unwrap_or("").trim();
+            if name.is_empty() || name.starts_with("cloud/") || name.len() > 80 {
+                return Err("il modello di riserva deve essere un modello locale".into());
+            }
+            c.fallback_model = name.to_string();
+        }
+        for p in [Provider::Anthropic, Provider::OpenAI] {
+            if let Some(pv) = o.get(p.id()) {
+                merge_provider(c.provider_mut(p), pv)?;
+            }
+        }
+        Ok(c)
+    }
+}
+
+fn merge_provider(c: &mut ProviderConfig, v: &Value) -> Result<(), String> {
+    let o: &Map<String, Value> = v.as_object().ok_or("un fornitore deve essere un oggetto")?;
+    if let Some(e) = o.get("enabled") {
+        c.enabled = e.as_bool().ok_or("enabled deve essere vero o falso")?;
+    }
+    if let Some(u) = o.get("base_url") {
+        let url = u.as_str().unwrap_or("").trim().trim_end_matches('/');
+        if !base_url_ok(url) {
+            return Err("l'indirizzo del fornitore deve iniziare con https://".into());
+        }
+        c.base_url = url.to_string();
+    }
+    if let Some(m) = o.get("models") {
+        let list = m.as_array().ok_or("models deve essere un elenco")?;
+        if list.len() > 20 {
+            return Err("al massimo 20 modelli per fornitore".into());
+        }
+        let mut models: Vec<ModelPrice> = Vec::new();
+        for item in list {
+            let model = ModelPrice::from_json(item)?;
+            if models.iter().any(|x| x.id == model.id) {
+                return Err(format!("modello ripetuto: {}", model.id));
+            }
+            models.push(model);
+        }
+        c.models = models;
+    }
+    Ok(())
+}

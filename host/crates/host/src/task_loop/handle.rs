@@ -478,6 +478,45 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(code, &text(&value))).await?;
         return Ok(());
     }
+    if crate::cloud_gate::is_route(&route) {
+        // Impostazioni → Modelli cloud and the status bar's model choice: the signed-in person,
+        // from the app (no web page: the same refusal as Capacità).
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        let request = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
+        };
+        if let Some(reason) = crate::capabilities::refusal(&request) {
+            writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
+            return Ok(());
+        }
+        let auth = auth_from(&headers);
+        let Some(user) = caller(host, &auth).await? else {
+            writer.write(&reply_json(403, "{}")).await?;
+            return Ok(());
+        };
+        // A chat's choice is saved only for a chat Open WebUI shows this caller.
+        if method == "POST" && route == crate::cloud_gate::CHAT {
+            let id = view::loads_bytes(&body).ok().and_then(|v| v.get("chat_id").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+            if id != crate::cloud_gate::NEW_CHAT {
+                let visible = crate::cloud_gate::chat_id_ok(&id)
+                    && host.exchange("GET", &format!("/api/v1/chats/{}", web::quote(&id)), &auth, None, 3.0).await?.status == 200;
+                if !visible {
+                    writer.write(&reply_json(404, &text(&json!({"reason": "chat_not_found"})))).await?;
+                    return Ok(());
+                }
+            }
+        }
+        let account = crate::cloud_gate::account_key(&user);
+        let (method, route) = (method.to_string(), route.to_string());
+        let (code, value) = tokio::task::spawn_blocking(move || crate::cloud_gate::answer(&account, &method, &route, &body))
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        writer.write(&reply_json(code, &text(&value))).await?;
+        return Ok(());
+    }
     if route == crate::personal_memory::ROUTE || route.starts_with("/earendel/memory/") {
         // The native app's Memoria page (personal_memory.rs): the signed-in person only, as Capacità.
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };

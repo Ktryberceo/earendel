@@ -15,8 +15,11 @@
 //! - [`supervisor`]: start, health, restart after a crash, clean shutdown.
 //! - [`translate`] and [`facade`]: Ollama's API over llama-server's OpenAI-compatible one.
 //! - [`slots`]: a chat's cache saved after each answer and restored for its next question.
+//! - [`cloud`]: the cloud gate, `cloud/<provider>/<model>` names answered by Anthropic or OpenAI
+//!   when the person turned them on, with the key in the Keychain and a daily budget.
 
 pub mod catalog;
+pub mod cloud;
 pub mod downloads;
 pub mod facade;
 pub mod gguf;

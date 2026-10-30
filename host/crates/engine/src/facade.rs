@@ -58,6 +58,8 @@ pub struct FacadeConfig {
     pub retry_after: Duration,
     /// An answer the facade bounds (the caller set no `num_predict`) stops after this long.
     pub answer_time_limit: Duration,
+    /// The cloud gate (`cloud/<provider>/<model>` names); `None` answers every such name locally.
+    pub cloud: Option<Arc<crate::cloud::Cloud>>,
 }
 
 impl FacadeConfig {
@@ -82,6 +84,7 @@ impl FacadeConfig {
             // 15 minutes: the longest real answer took about 2 (8,000 tokens at 60 tokens/s), and
             // Medium's 8-10 tokens/s fills the token bound in about 30, past the chat's own timeout.
             answer_time_limit: Duration::from_secs(900),
+            cloud: None,
         }
     }
 }
@@ -467,6 +470,14 @@ fn tags(inner: &Inner) -> Response {
             models.push(tag_of(inner, &alias, &r));
         }
     }
+    // Cloud models only when they are on, their provider has a key and they have prices.
+    if let Some(cloud) = &inner.cfg.cloud {
+        for (name, label, provider) in cloud.usable_models() {
+            models.push(json!({"name": name, "model": name, "modified_at": translate::now_rfc3339(), "size": 0, "digest": "",
+                "details": {"parent_model": "", "format": "cloud", "family": provider.id(), "families": [provider.id()],
+                            "parameter_size": "", "quantization_level": "", "label": label}}));
+        }
+    }
     Response::json(200, &json!({"models": models}))
 }
 
@@ -506,6 +517,13 @@ fn ps(inner: &Inner) -> Response {
 
 fn show(inner: &Inner, body: &Value) -> Response {
     let name = body["model"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
+    if let (Some(cloud), Some((provider, _))) = (&inner.cfg.cloud, crate::cloud::parse_name(name)) {
+        if cloud.usable_models().iter().any(|(n, _, _)| n == name) {
+            return Response::json(200, &json!({"modelfile": "", "parameters": "", "template": "", "license": "",
+                "details": {"parent_model": "", "format": "cloud", "family": provider.id(), "families": [provider.id()], "parameter_size": "", "quantization_level": ""},
+                "model_info": {}, "capabilities": ["completion", "tools", "vision"], "modified_at": translate::now_rfc3339()}));
+        }
+    }
     let r = match model(inner, name) {
         Ok(r) => r,
         Err(resp) => return resp,
@@ -587,7 +605,34 @@ fn upstream_error(status: u16, body: &[u8]) -> Response {
 }
 
 /// `/api/chat` and `/api/generate`.
+/// A cloud model's request goes through the cloud gate; when the gate may not or could not send
+/// it, the configured local model answers instead and its answer starts by saying why. Every other
+/// request is the local engine's.
 fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>) -> Response {
+    let name = body["model"].as_str().unwrap_or("").to_string();
+    if !name.starts_with(crate::cloud::PREFIX) {
+        return complete_local(inner, body, mode, peer, None);
+    }
+    let started = match &inner.cfg.cloud {
+        Some(cloud) => cloud.start(&name, &body, mode),
+        None => Err("i modelli cloud non sono disponibili in questo motore".to_string()),
+    };
+    match started {
+        Ok(response) => response,
+        Err(why) => {
+            let local = inner.cfg.cloud.as_ref().map(|c| c.fallback_model()).unwrap_or_else(|| crate::cloud::config::DEFAULT_FALLBACK.to_string());
+            let role = inner.cfg.catalog.find(&local).map(|e| e.role.label()).unwrap_or("il modello locale");
+            eprintln!("[earendel-engine] cloud: {name} answered locally by {local}: {why}");
+            let mut body = body;
+            body["model"] = json!(local);
+            let note = format!("_Cloud non usato: {why}. Risponde {role}, sul Mac: niente esce dal Mac._\n\n");
+            complete_local(inner, body, mode, peer, Some(note))
+        }
+    }
+}
+
+/// The local engine's answer; `extra` is Earendel's own line put before it.
+fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, extra: Option<String>) -> Response {
     let name = body["model"].as_str().unwrap_or("").to_string();
     let mut note: Option<String> = None;
     let r = match model(inner, &name) {
@@ -608,6 +653,9 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
         },
     };
     let stand_in_for_pending = note.is_some();
+    if let Some(x) = extra {
+        note = Some(format!("{x}{}", note.unwrap_or_default()));
+    }
     // A JSON answer must parse: no note in it.
     if !body["format"].is_null() {
         note = None;
@@ -1244,6 +1292,21 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/earendel/slots") => {
             let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(e.slots.max(1)))).collect();
             Response::json(200, &json!({"models": models}))
+        }
+        ("GET", "/earendel/cloud") => match &inner.cfg.cloud {
+            Some(c) => Response::json(200, &c.status()),
+            None => Response::json(200, &json!({"enabled": false, "available": false})),
+        },
+        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") => {
+            let Some(cloud) = &inner.cfg.cloud else { return Response::error(404, "cloud gate not available") };
+            if !cloud.admin(req.header(crate::cloud::ADMIN_HEADER)) {
+                return Response::error(403, "forbidden: Earendel's settings only");
+            }
+            let changed = if req.path().ends_with("/key") { cloud.set_key(&body) } else { cloud.set_config(&body) };
+            match changed {
+                Ok(status) => Response::json(200, &status),
+                Err(e) => Response::error(400, &e),
+            }
         }
         ("POST", "/earendel/downloads/pause") | ("POST", "/earendel/downloads/resume") => {
             inner.cfg.downloads.set_paused(req.path().ends_with("/pause"));

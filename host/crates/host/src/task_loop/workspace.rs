@@ -148,6 +148,21 @@ pub fn with_downloads(mut payload: Value, downloads: Option<&Value>) -> Value {
     payload
 }
 
+/// Adds the cloud gate (`GET /earendel/cloud` on the model port, with the chats' choices) to the
+/// bar: `cloud` as the engine gives it, and while a request is out, "Dati in uscita dal Mac" first
+/// in `activity` (design docs/design/cloud-models.md §5 rule 2: a visible notice whenever data
+/// leaves the Mac).
+pub fn with_cloud(mut payload: Value, cloud: Option<&Value>) -> Value {
+    let Some(c) = cloud.filter(|c| c.get("providers").is_some()) else { return payload };
+    if c["active"].as_u64().unwrap_or(0) > 0 {
+        let activity = payload["activity"].as_str().unwrap_or("").to_string();
+        let text = "Dati in uscita dal Mac verso il cloud";
+        payload["activity"] = json!(if activity.is_empty() { text.to_string() } else { format!("{text} \u{b7} {activity}") });
+    }
+    payload["cloud"] = c.clone();
+    payload
+}
+
 // ---------------------------------------------------------------------------------------------
 // Sessions
 
@@ -497,15 +512,19 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
     let reply = |code: i64, value: Value| reply_json(code, &text(&value));
     if method == "GET" && route == STATUS {
         let h = host.clone();
-        let (resident, heavy, downloads) = tokio::task::spawn_blocking(move || {
-            (h.services.heavy.resident(), h.services.heavy.status(false).unwrap_or(Value::Null), h.services.heavy.downloads())
+        // The account folder's name is the account key (`account` above): each person sees only
+        // their own chats' cloud choices.
+        let key = account.file_name().and_then(|n| n.to_str()).map(str::to_string);
+        let (resident, heavy, downloads, cloud) = tokio::task::spawn_blocking(move || {
+            (h.services.heavy.resident(), h.services.heavy.status(false).unwrap_or(Value::Null), h.services.heavy.downloads(), h.services.heavy.cloud(key.as_deref()))
         })
         .await
         .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;
         let turns = status_turns(host, &auth, monotonic());
         // With the embedded engine its downloads say what Heavy is doing (no second line).
         let heavy = if downloads.is_some() { json!({}) } else { heavy };
-        return writer.write(&reply(200, with_downloads(status_payload(resident.as_deref(), &heavy, &turns), downloads.as_ref()))).await;
+        let payload = with_downloads(status_payload(resident.as_deref(), &heavy, &turns), downloads.as_ref());
+        return writer.write(&reply(200, with_cloud(payload, cloud.as_ref()))).await;
     }
     if route == AGENTS || route.starts_with("/earendel/agents/") {
         return agents_route(host, &account, &auth, method, route, writer).await;
@@ -613,6 +632,21 @@ mod tests {
 
     fn turn(chat: &str, model: &str) -> Value {
         json!({"chat_id": chat, "model": model, "elapsed_ms": 1200})
+    }
+
+    #[test]
+    fn the_bar_carries_the_cloud_gate_and_says_when_data_leaves() {
+        let names = vec!["qwen3.5:9b".to_string()];
+        let base = status_payload(Some(names.as_slice()), &json!({}), &[]);
+        assert!(with_cloud(base.clone(), None).get("cloud").is_none(), "no gate: nothing about the cloud");
+        let idle = json!({"enabled": true, "active": 0, "providers": {}, "today": {"spent_usd": 0.12}, "daily_budget_usd": 2.0});
+        let got = with_cloud(base.clone(), Some(&idle));
+        assert_eq!(got["cloud"]["today"]["spent_usd"], 0.12);
+        assert_eq!(got["activity"], "", "quiet while nothing leaves");
+        let mut out = idle.clone();
+        out["active"] = json!(1);
+        let got = with_cloud(base, Some(&out));
+        assert!(got["activity"].as_str().unwrap().starts_with("Dati in uscita dal Mac"));
     }
 
     #[test]

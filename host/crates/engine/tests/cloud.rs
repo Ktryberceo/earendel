@@ -1,0 +1,582 @@
+//! The cloud gate end to end (design docs/design/cloud-models.md): a client speaking Ollama's
+//! API to the facade, the facade speaking to fake Anthropic and OpenAI servers on loopback and to
+//! a fake llama-server router for the local fallback. No real provider, no real key, no network.
+
+mod common;
+
+use common::{scratch, FakeOllama};
+use earendel_engine::catalog::{Catalog, Entry, Role};
+use earendel_engine::cloud::{config::CloudConfig, keys::MemoryKeys, Cloud, Provider};
+use earendel_engine::facade::{Facade, FacadeConfig};
+use earendel_engine::store::Store;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const FAKE_KEY: &str = "sk-ant-test-0000000000000000000000000000";
+const FAKE_OPENAI_KEY: &str = "sk-test-openai-11111111111111111111111111";
+
+/// One request a fake server received: method, path, headers (lower-case names), raw body.
+#[derive(Clone, Debug)]
+struct Seen {
+    method: String,
+    path: String,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+impl Seen {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+/// What a fake answers.
+#[derive(Clone)]
+enum Reply {
+    /// `text/event-stream`, chunked; each item is one whole SSE event block.
+    Sse(Vec<String>),
+    /// A status with a JSON body and extra headers.
+    Status(u16, Value, Vec<(String, String)>),
+    /// Close the connection without answering.
+    Hang,
+}
+
+type Log = Arc<Mutex<Vec<Seen>>>;
+
+/// An HTTP/1.1 server on loopback that records each request and answers with `reply(request)`.
+fn fake(reply: impl Fn(&Seen) -> Reply + Send + Sync + 'static) -> (u16, Log) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log: Log = Arc::new(Mutex::new(vec![]));
+    let seen = log.clone();
+    let reply = Arc::new(reply);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let (seen, reply) = (seen.clone(), reply.clone());
+            std::thread::spawn(move || serve(stream, &seen, &*reply));
+        }
+    });
+    (port, log)
+}
+
+fn serve(mut stream: TcpStream, log: &Log, reply: &(dyn Fn(&Seen) -> Reply + Send + Sync)) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() {
+        return;
+    }
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("").to_string();
+    let mut headers = BTreeMap::new();
+    loop {
+        let mut h = String::new();
+        reader.read_line(&mut h).unwrap();
+        if h.trim().is_empty() {
+            break;
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    let length: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let seen = Seen { method, path, headers, body };
+    log.lock().unwrap().push(seen.clone());
+    match reply(&seen) {
+        Reply::Sse(events) => {
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nrequest-id: req_fake_1\r\nx-request-id: req_fake_1\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+            for e in events {
+                let chunk = format!("{e}\n\n");
+                // One event over two chunks: the gate must not assume chunk = event.
+                let (a, b) = chunk.split_at(chunk.len() / 2);
+                for piece in [a, b] {
+                    write!(stream, "{:x}\r\n{piece}\r\n", piece.len()).unwrap();
+                }
+                stream.flush().unwrap();
+            }
+            write!(stream, "0\r\n\r\n").unwrap();
+        }
+        Reply::Status(code, v, extra) => {
+            let b = v.to_string();
+            let mut head = format!("HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", b.len());
+            for (k, v) in extra {
+                head.push_str(&format!("{k}: {v}\r\n"));
+            }
+            write!(stream, "{head}\r\n{b}").unwrap();
+        }
+        Reply::Hang => {}
+    }
+}
+
+fn sse(event: &str, data: Value) -> String {
+    format!("event: {event}\ndata: {data}")
+}
+
+/// A Claude answer with text, then one tool call whose input arrives in two pieces.
+fn anthropic_answer() -> Vec<String> {
+    vec![
+        sse("message_start", json!({"type": "message_start", "message": {"id": "msg_1", "usage": {"input_tokens": 1000, "output_tokens": 1}}})),
+        sse("ping", json!({"type": "ping"})),
+        sse("content_block_start", json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})),
+        sse("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Ciao "}})),
+        sse("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Giuseppe"}})),
+        sse("content_block_stop", json!({"type": "content_block_stop", "index": 0})),
+        sse("content_block_start", json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_9", "name": "finish", "input": {}}})),
+        sse("content_block_delta", json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"ok\": "}})),
+        sse("content_block_delta", json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "true}"}})),
+        sse("content_block_stop", json!({"type": "content_block_stop", "index": 1})),
+        sse("message_delta", json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 500}})),
+        sse("message_stop", json!({"type": "message_stop"})),
+    ]
+}
+
+fn openai_answer() -> Vec<String> {
+    let data = |v: Value| format!("data: {v}");
+    vec![
+        data(json!({"choices": [{"index": 0, "delta": {"role": "assistant", "content": "Ciao"}}]})),
+        data(json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_a", "type": "function", "function": {"name": "finish", "arguments": "{\"ok\":"}}]}}]})),
+        data(json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": " true}"}}]}}]})),
+        data(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})),
+        data(json!({"choices": [], "usage": {"prompt_tokens": 2000, "completion_tokens": 100}})),
+        "data: [DONE]".to_string(),
+    ]
+}
+
+/// The local router: every chat is answered "Locale" (the fallback's answer).
+fn fake_router() -> (u16, Log) {
+    let loaded = Arc::new(Mutex::new(vec!["qwen3.5-9b".to_string()]));
+    fake(move |s| match (s.method.as_str(), s.path.as_str()) {
+        ("GET", "/models") => {
+            let data: Vec<Value> = loaded.lock().unwrap().iter().map(|m| json!({"id": m, "status": {"value": "loaded"}})).collect();
+            Reply::Status(200, json!({"data": data}), vec![])
+        }
+        ("POST", "/models/load") => Reply::Status(200, json!({"success": true}), vec![]),
+        ("POST", "/v1/chat/completions") if s.json()["stream"] == false => Reply::Status(
+            200,
+            json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "Locale"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}}),
+            vec![],
+        ),
+        ("POST", "/v1/chat/completions") => Reply::Sse(vec![
+            format!("data: {}", json!({"choices": [{"index": 0, "delta": {"content": "Locale"}}]})),
+            format!("data: {}", json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})),
+            "data: [DONE]".to_string(),
+        ]),
+        _ => Reply::Status(404, json!({"error": "nope"}), vec![]),
+    })
+}
+
+struct World {
+    port: u16,
+    dir: PathBuf,
+    router: Log,
+    cloud: Arc<Cloud>,
+    _facade: Facade,
+}
+
+const ADMIN: &str = "admin-token-for-tests-0123456789abcdef";
+
+/// The facade with Light installed, the cloud gate configured by `cfg` (None: no cloud.json at
+/// all) and keys in memory.
+fn world(cfg: Option<CloudConfig>, keys: &[(Provider, &str)]) -> World {
+    let dir = scratch("cloud");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", None, json!({"temperature": 1}));
+    let catalog = Catalog::new(vec![Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q4_K_M", &light.manifest)]);
+    let (router_port, router) = fake_router();
+    let support = dir.join("support");
+    std::fs::create_dir_all(&support).unwrap();
+    if let Some(c) = &cfg {
+        c.write(&support.join(earendel_engine::cloud::config::FILE)).unwrap();
+    }
+    let memory = MemoryKeys::default();
+    for (p, k) in keys {
+        earendel_engine::cloud::keys::KeyStore::set(&memory, *p, k).unwrap();
+    }
+    let cloud = Arc::new(Cloud::new(&support, Box::new(memory), ADMIN.to_string()));
+    let mut fc = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router_port);
+    fc.listen_port = 0;
+    fc.registry = String::new();
+    fc.reaper_interval = Duration::from_millis(100);
+    fc.cloud = Some(cloud.clone());
+    let facade = Facade::start(fc).unwrap();
+    World { port: facade.port(), dir: support, router, cloud, _facade: facade }
+}
+
+/// Cloud on, Anthropic at `base` (a fake on loopback), budget `budget` dollars a day.
+fn anthropic_on(base: &str, budget: f64) -> CloudConfig {
+    let mut c = CloudConfig::default();
+    c.enabled = true;
+    c.daily_budget_usd = budget;
+    c.anthropic.enabled = true;
+    c.anthropic.base_url = base.to_string();
+    c
+}
+
+fn request(port: u16, method: &str, path: &str, body: Option<Value>, headers: &[(&str, &str)]) -> (u16, Vec<u8>) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let b = body.map(|b| b.to_string()).unwrap_or_default();
+    let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+    write!(s, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).unwrap();
+    let mut raw = vec![];
+    s.read_to_end(&mut raw).unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let status: u16 = text.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let split = text.find("\r\n\r\n").unwrap();
+    let head = text[..split].to_ascii_lowercase();
+    let mut rest = raw[split + 4..].to_vec();
+    if head.contains("transfer-encoding: chunked") {
+        let mut out = vec![];
+        let mut i = 0;
+        loop {
+            let end = rest[i..].windows(2).position(|w| w == b"\r\n").unwrap() + i;
+            let size = usize::from_str_radix(std::str::from_utf8(&rest[i..end]).unwrap().trim(), 16).unwrap();
+            if size == 0 {
+                break;
+            }
+            out.extend_from_slice(&rest[end + 2..end + 2 + size]);
+            i = end + 2 + size + 2;
+        }
+        rest = out;
+    }
+    (status, rest)
+}
+
+fn lines(body: &[u8]) -> Vec<Value> {
+    String::from_utf8_lossy(body).lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+fn text_of(frames: &[Value]) -> String {
+    frames.iter().filter_map(|f| f["message"]["content"].as_str()).collect()
+}
+
+fn chat(model: &str) -> Value {
+    json!({"model": model, "messages": [
+        {"role": "system", "content": "Sei Arc."},
+        {"role": "user", "content": "Ciao"},
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "look", "arguments": {"q": "x"}}}]},
+        {"role": "tool", "content": "trovato"},
+        {"role": "user", "content": "e poi?", "images": ["iVBORw0KGgo="]},
+    ], "tools": [{"type": "function", "function": {"name": "finish", "description": "End", "parameters": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}}],
+       "options": {"temperature": 0.2, "top_k": 20, "num_ctx": 65536}})
+}
+
+const SONNET: &str = "cloud/anthropic/claude-sonnet-5-5";
+
+fn every_file(dir: &std::path::Path) -> Vec<u8> {
+    let mut all = vec![];
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let p = entry.unwrap().path();
+        if p.is_file() {
+            all.extend(std::fs::read(&p).unwrap());
+        }
+    }
+    all
+}
+
+fn contains(hay: &[u8], needle: &str) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+#[test]
+fn off_by_default_lists_no_cloud_model_and_answers_locally_without_calling_out() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let mut c = anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0);
+    c.enabled = false;
+    for cfg in [None, Some(c)] {
+        let w = world(cfg, &[(Provider::Anthropic, FAKE_KEY)]);
+        let (_, body) = request(w.port, "GET", "/api/tags", None, &[]);
+        let tags: Value = serde_json::from_slice(&body).unwrap();
+        assert!(tags["models"].as_array().unwrap().iter().all(|m| !m["name"].as_str().unwrap().starts_with("cloud/")), "{tags}");
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+        assert_eq!(status, 200);
+        let text = text_of(&lines(&body));
+        assert!(text.contains("Locale"), "the local model answers: {text}");
+        assert!(text.contains("sul Mac"), "and says the answer stayed on the Mac: {text}");
+        let (_, status) = request(w.port, "GET", "/earendel/cloud", None, &[]);
+        let status: Value = serde_json::from_slice(&status).unwrap();
+        assert_eq!(status["enabled"], false);
+    }
+    assert!(calls.lock().unwrap().is_empty(), "nothing left the Mac");
+}
+
+#[test]
+fn anthropic_stream_becomes_ollama_frames_with_the_notice_first() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let (_, body) = request(w.port, "GET", "/api/tags", None, &[]);
+    let tags: Value = serde_json::from_slice(&body).unwrap();
+    let names: Vec<&str> = tags["models"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&SONNET), "{names:?}");
+    assert!(names.contains(&"qwen3.5:9b"));
+
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let frames = lines(&body);
+    let first = frames[0]["message"]["content"].as_str().unwrap();
+    assert!(first.contains("Anthropic") && first.contains("uscita dal Mac"), "the notice comes first: {first}");
+    assert!(text_of(&frames).ends_with("Ciao Giuseppe"), "{}", text_of(&frames));
+    let call = frames.iter().find(|f| f["message"].get("tool_calls").is_some()).unwrap();
+    assert_eq!(call["message"]["tool_calls"][0]["function"]["name"], "finish");
+    assert_eq!(call["message"]["tool_calls"][0]["function"]["arguments"], json!({"ok": true}), "object arguments, as Ollama");
+    let done = frames.last().unwrap();
+    assert_eq!(done["done"], true);
+    assert_eq!(done["prompt_eval_count"], 1000);
+    assert_eq!(done["eval_count"], 500);
+
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let sent = &calls[0];
+    assert_eq!((sent.method.as_str(), sent.path.as_str()), ("POST", "/v1/messages"));
+    assert_eq!(sent.headers["x-api-key"], FAKE_KEY);
+    assert_eq!(sent.headers["anthropic-version"], "2026-10-21");
+    assert!(!sent.headers.contains_key("authorization"));
+    let b = sent.json();
+    assert_eq!(b["model"], "claude-sonnet-5-5");
+    assert_eq!(b["stream"], true);
+    assert_eq!(b["system"], "Sei Arc.", "system messages are hoisted");
+    for gone in ["temperature", "top_p", "top_k", "options", "thinking", "keep_alive"] {
+        assert!(b.get(gone).is_none(), "{gone} is never sent on 2026-10-21: {b}");
+    }
+    assert!(b["max_tokens"].as_i64().unwrap() > 0);
+    assert_eq!(b["tools"][0], json!({"name": "finish", "description": "End", "input_schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}));
+    let m = b["messages"].as_array().unwrap();
+    assert_eq!(m[0], json!({"role": "user", "content": [{"type": "text", "text": "Ciao"}]}));
+    assert_eq!(m[1]["role"], "assistant");
+    let tool_use = &m[1]["content"][0];
+    assert_eq!(tool_use["type"], "tool_use");
+    assert_eq!(tool_use["input"], json!({"q": "x"}));
+    let result = &m[2]["content"][0];
+    assert_eq!(result["type"], "tool_result");
+    assert_eq!(result["tool_use_id"], tool_use["id"], "the result answers the call");
+    assert_eq!(result["content"], "trovato");
+    // The next user text joins the tool result's user message (roles alternate).
+    assert_eq!(m.len(), 3);
+    let image = m[2]["content"].as_array().unwrap().iter().find(|c| c["type"] == "image").unwrap();
+    assert_eq!(image["source"], json!({"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}));
+    assert!(w.router.lock().unwrap().iter().all(|s| s.path != "/v1/chat/completions"), "the local model did not answer");
+}
+
+#[test]
+fn openai_stream_with_bearer_key_and_tool_call_ids() {
+    let (provider, calls) = fake(|_| Reply::Sse(openai_answer()));
+    let mut c = CloudConfig::default();
+    c.enabled = true;
+    c.openai.enabled = true;
+    c.openai.base_url = format!("http://127.0.0.1:{provider}");
+    c.openai.models = vec![earendel_engine::cloud::config::ModelPrice::new("gpt-test", "GPT test", Some(1.0), Some(4.0))];
+    let w = world(Some(c), &[(Provider::OpenAI, FAKE_OPENAI_KEY)]);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/openai/gpt-test")), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let frames = lines(&body);
+    assert!(text_of(&frames).ends_with("Ciao"));
+    let call = frames.iter().find(|f| f["message"].get("tool_calls").is_some()).unwrap();
+    assert_eq!(call["message"]["tool_calls"][0]["function"]["arguments"], json!({"ok": true}));
+    let calls = calls.lock().unwrap();
+    let sent = &calls[0];
+    assert_eq!(sent.path, "/v1/chat/completions");
+    assert_eq!(sent.headers["authorization"], format!("Bearer {FAKE_OPENAI_KEY}"));
+    let b = sent.json();
+    assert_eq!(b["model"], "gpt-test");
+    assert_eq!(b["stream_options"], json!({"include_usage": true}));
+    assert!(b["max_completion_tokens"].as_i64().unwrap() > 0);
+    for gone in ["max_tokens", "temperature", "top_k", "chat_template_kwargs", "cache_prompt", "thinking_budget_tokens", "id_slot"] {
+        assert!(b.get(gone).is_none(), "{gone}: {b}");
+    }
+    let m = b["messages"].as_array().unwrap();
+    let id = m[2]["tool_calls"][0]["id"].as_str().unwrap();
+    assert_eq!(m[3]["tool_call_id"], id);
+    assert!(m.iter().all(|x| x.get("reasoning_content").is_none()));
+    // 2000 in at $1/M and 100 out at $4/M.
+    let usage: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/cloud", None, &[]).1).unwrap();
+    assert!((usage["today"]["spent_usd"].as_f64().unwrap() - 0.0024).abs() < 1e-9, "{usage}");
+}
+
+#[test]
+fn whole_answer_when_the_caller_does_not_stream() {
+    let (provider, _) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let mut body = chat(SONNET);
+    body["stream"] = json!(false);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(body), &[]);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["done"], true);
+    let content = v["message"]["content"].as_str().unwrap();
+    assert!(content.contains("uscita dal Mac") && content.ends_with("Ciao Giuseppe"), "{content}");
+    assert_eq!(v["message"]["tool_calls"][0]["function"]["arguments"], json!({"ok": true}));
+}
+
+#[test]
+fn a_json_answer_carries_no_notice_and_asks_for_the_schema() {
+    let (provider, calls) = fake(|_| {
+        Reply::Sse(vec![
+            sse("message_start", json!({"type": "message_start", "message": {"id": "m", "usage": {"input_tokens": 5}}})),
+            sse("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "{\"a\": 1}"}})),
+            sse("message_delta", json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 3}})),
+            sse("message_stop", json!({"type": "message_stop"})),
+        ])
+    });
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let schema = json!({"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]});
+    let (_, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": SONNET, "stream": false, "format": schema, "messages": [{"role": "user", "content": "x"}]})), &[]);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(v["message"]["content"].as_str().unwrap()).unwrap(), json!({"a": 1}), "parses as JSON");
+    let sent = calls.lock().unwrap()[0].json();
+    assert_eq!(sent["output_config"]["format"], json!({"type": "json_schema", "schema": schema}));
+}
+
+#[test]
+fn provider_failures_fall_back_to_the_local_model_once_and_say_why() {
+    let cases: Vec<(Reply, &str)> = vec![
+        (Reply::Status(503, json!({"type": "error", "error": {"type": "overloaded_error", "message": "x"}}), vec![]), "non è disponibile"),
+        (Reply::Status(429, json!({"type": "error", "error": {"type": "rate_limit_error", "message": "x"}}), vec![("retry-after".into(), "30".into())]), "troppe richieste"),
+        (Reply::Status(401, json!({"type": "error", "error": {"type": "authentication_error", "message": "x"}}), vec![]), "chiave"),
+        (Reply::Hang, "non ha risposto"),
+    ];
+    for (reply, why) in cases {
+        let (provider, calls) = fake(move |_| reply.clone());
+        let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+        assert_eq!(status, 200);
+        let text = text_of(&lines(&body));
+        assert!(text.contains("Locale"), "{why}: {text}");
+        assert!(text.contains(why), "the note says why ({why}): {text}");
+        assert_eq!(calls.lock().unwrap().len(), 1, "one try, no retry loop");
+        assert_eq!(w.router.lock().unwrap().iter().filter(|s| s.path == "/v1/chat/completions").count(), 1, "one local answer");
+    }
+    // Nothing listens: a connection refused falls back too.
+    let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{free}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    assert!(text_of(&lines(&body)).contains("Locale"));
+}
+
+#[test]
+fn without_a_key_the_model_is_not_listed_and_the_answer_stays_local() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[]);
+    let (_, body) = request(w.port, "GET", "/api/tags", None, &[]);
+    assert!(!String::from_utf8_lossy(&body).contains("cloud/"));
+    let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    let text = text_of(&lines(&body));
+    assert!(text.contains("Locale") && text.contains("chiave"), "{text}");
+    assert!(calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_daily_budget_stops_the_next_call_before_it_leaves() {
+    // 1000 in at $2/M + 500 out at $10/M = $0.007 for Sonnet 5.5; the budget is one cent.
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 0.01)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    assert!(text_of(&lines(&body)).contains("Ciao Giuseppe"));
+    // The answer's bound was lowered to what one cent pays for at $10/M (under 1,000 tokens).
+    let first = calls.lock().unwrap()[0].json();
+    let bound = first["max_tokens"].as_u64().unwrap();
+    assert!((256..1000).contains(&bound), "{bound}");
+    let status: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/cloud", None, &[]).1).unwrap();
+    assert!((status["today"]["spent_usd"].as_f64().unwrap() - 0.007).abs() < 1e-9, "{status}");
+    assert_eq!(status["today"]["calls"], 1);
+    assert_eq!(status["today"]["reserved_usd"].as_f64(), Some(0.0), "nothing held once the call ended");
+    assert_eq!(status["daily_budget_usd"].as_f64(), Some(0.01));
+    // Second call: 0.3 cents left minus the prompt pays for fewer than 256 answer tokens: refused.
+    let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    let text = text_of(&lines(&body));
+    assert!(text.contains("Locale") && text.contains("budget"), "{text}");
+    assert_eq!(calls.lock().unwrap().len(), 1, "the second request never left");
+}
+
+#[test]
+fn every_call_writes_one_egress_record_without_content_or_key() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    let log = std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap();
+    let records: Vec<Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(records.len(), 1);
+    let r = &records[0];
+    assert_eq!(r["provider"], "anthropic");
+    assert_eq!(r["model"], "claude-sonnet-5-5");
+    assert_eq!(r["outcome"], "ok");
+    assert_eq!(r["request_id"], "req_fake_1");
+    assert_eq!(r["bytes_out"].as_u64().unwrap() as usize, calls.lock().unwrap()[0].body.len(), "the bytes that left");
+    assert_eq!(r["input_tokens"], 1000);
+    assert_eq!(r["output_tokens"], 500);
+    let all = every_file(&w.dir);
+    assert!(!contains(&all, FAKE_KEY), "the key is in no file of the support folder");
+    assert!(!contains(&all, "Ciao Giuseppe") && !contains(&all, "e poi?"), "no content is kept");
+    let status = request(w.port, "GET", "/earendel/cloud", None, &[]).1;
+    assert!(!contains(&status, FAKE_KEY));
+}
+
+#[test]
+fn settings_and_keys_change_only_with_the_admin_token() {
+    let (provider, _) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(None, &[]);
+    let set = json!({"provider": "anthropic", "key": FAKE_KEY});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/key", Some(set.clone()), &[]).0, 403);
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/key", Some(set.clone()), &[("X-Earendel-Admin", "wrong")]).0, 403);
+    let (status, body) = request(w.port, "POST", "/earendel/cloud/key", Some(set), &[("X-Earendel-Admin", ADMIN)]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert!(!contains(&body, FAKE_KEY), "a key is never echoed");
+    let st: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(st["providers"]["anthropic"]["has_key"], true);
+    assert_eq!(earendel_engine::cloud::keys::KeyStore::get(w.cloud.keys(), Provider::Anthropic).as_deref(), Some(FAKE_KEY));
+
+    let short = json!({"provider": "anthropic", "key": "abc"});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/key", Some(short), &[("X-Earendel-Admin", ADMIN)]).0, 400);
+
+    let cfg = json!({"enabled": true, "daily_budget_usd": 3.5, "anthropic": {"enabled": true, "base_url": format!("http://127.0.0.1:{provider}")}});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(cfg.clone()), &[]).0, 403);
+    let (status, body) = request(w.port, "POST", "/earendel/cloud/config", Some(cfg), &[("X-Earendel-Admin", ADMIN)]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let st: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(st["enabled"], true);
+    assert_eq!(st["daily_budget_usd"].as_f64(), Some(3.5));
+    let (_, tags) = request(w.port, "GET", "/api/tags", None, &[]);
+    assert!(String::from_utf8_lossy(&tags).contains(SONNET));
+
+    // A remote base URL must be https.
+    let bad = json!({"anthropic": {"base_url": "http://example.com"}});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(bad), &[("X-Earendel-Admin", ADMIN)]).0, 400);
+
+    let remove = json!({"provider": "anthropic", "remove": true});
+    let (status, body) = request(w.port, "POST", "/earendel/cloud/key", Some(remove), &[("X-Earendel-Admin", ADMIN)]);
+    assert_eq!(status, 200);
+    let st: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(st["providers"]["anthropic"]["has_key"], false);
+    assert!(earendel_engine::cloud::keys::KeyStore::get(w.cloud.keys(), Provider::Anthropic).is_none());
+}
+
+#[test]
+fn the_admin_token_file_is_private_and_stable() {
+    let dir = scratch("cloud-admin");
+    let a = earendel_engine::cloud::admin_token(&dir).unwrap();
+    let b = earendel_engine::cloud::admin_token(&dir).unwrap();
+    assert_eq!(a, b);
+    assert!(a.len() >= 64 && a.chars().all(|c| c.is_ascii_hexdigit()));
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(dir.join(earendel_engine::cloud::ADMIN_FILE)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+}
+
+/// Touches the login keychain: run by hand on the Mac (`cargo test -p earendel-engine -- --ignored keychain`).
+#[test]
+#[ignore]
+fn keychain_round_trip() {
+    use earendel_engine::cloud::keys::{KeyStore, Keychain};
+    let k = Keychain::with_service("it.formray.earendel.cloud.test");
+    k.set(Provider::OpenAI, FAKE_OPENAI_KEY).unwrap();
+    assert_eq!(k.get(Provider::OpenAI).as_deref(), Some(FAKE_OPENAI_KEY));
+    k.delete(Provider::OpenAI).unwrap();
+    assert!(k.get(Provider::OpenAI).is_none());
+}
