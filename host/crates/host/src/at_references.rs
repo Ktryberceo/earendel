@@ -43,8 +43,9 @@ impl Reference {
 }
 
 /// The `@` tokens of a message, in order and once each: `@` at the start or after a space or an
-/// opening bracket, then a path up to the next space (`@"a b.txt"` for one with spaces), without the
-/// punctuation that ends a sentence. `a@b.it` is not a token.
+/// opening bracket, then a path up to the next space, without the punctuation that ends a sentence.
+/// A path with spaces is in backticks, as the picker writes it (`` @`a b.txt` ``), or in double
+/// quotes. `a@b.it` is not a token.
 pub fn tokens(message: &str) -> Vec<String> {
     let chars: Vec<char> = message.chars().collect();
     let mut found: Vec<String> = Vec::new();
@@ -55,8 +56,9 @@ pub fn tokens(message: &str) -> Vec<String> {
             i += 1;
             continue;
         }
-        let (token, next) = if chars.get(i + 1) == Some(&'"') {
-            match chars[i + 2..].iter().position(|c| *c == '"') {
+        let quote = chars.get(i + 1).copied().filter(|c| *c == '`' || *c == '"');
+        let (token, next) = if let Some(quote) = quote {
+            match chars[i + 2..].iter().position(|c| *c == quote) {
                 Some(end) => (chars[i + 2..i + 2 + end].iter().collect::<String>(), i + 3 + end),
                 None => (String::new(), i + 1),
             }
@@ -317,6 +319,7 @@ mod tests {
     fn tokens_are_the_paths_the_picker_writes() {
         assert_eq!(tokens("Guarda @src/main.rs e @README.md, poi dimmi."), vec!["src/main.rs", "README.md"]);
         assert_eq!(tokens("@\"dati prova.csv\" ha errori?"), vec!["dati prova.csv"]);
+        assert_eq!(tokens("Apri @`dati prova.csv` e @src/main.rs "), vec!["dati prova.csv", "src/main.rs"], "the picker's backticks");
         assert_eq!(tokens("(vedi @src/lib.rs)"), vec!["src/lib.rs"]);
         assert_eq!(tokens("scrivimi a persona@example.com"), Vec::<String>::new(), "an address is not a token");
         assert_eq!(tokens("@a.txt @a.txt @"), vec!["a.txt"], "once each, a lone @ is nothing");
