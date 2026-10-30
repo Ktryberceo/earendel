@@ -16,8 +16,9 @@ use std::path::PathBuf;
 
 /// `CHAT_MODELS`
 pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding"];
-/// `HOLD_SECONDS`
-pub const HOLD_SECONDS: f64 = 60.0;
+/// `HOLD_SECONDS`: how often `hold` checks the app; two misses end it (~10 s after Quit, as the
+/// host and the engine).
+pub const HOLD_SECONDS: f64 = 5.0;
 
 /// `TOUCH_PROMPT`: the readiness question `touch` asks.
 pub const TOUCH_PROMPT: &str = "What is the capital of France? Answer with one word.";
@@ -760,5 +761,11 @@ mod tests {
         let sys = Fixed(b"", r#"{"models": [{"name": "a"}, {"name": ""}, {"x": 1}, {"name": 2}]}"#);
         let r = Resident { cfg: cfg(), sys: &sys, over: &over };
         assert_eq!(r.loaded_names().unwrap(), vec![json!("a"), json!(2)]);
+    }
+
+    #[test]
+    fn the_monitor_checks_the_app_every_five_seconds() {
+        // Live check 2026-10-30: at 60 s the monitor outlived Quit by more than half a minute.
+        assert_eq!(HOLD_SECONDS, 5.0);
     }
 }
