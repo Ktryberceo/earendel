@@ -1,0 +1,1641 @@
+{
+ "summary": {
+  "date": "2026-10-30",
+  "git": "4dbd7c89",
+  "model": "qwen3.5:9b",
+  "set": "followups-f1.json",
+  "set_version": 1,
+  "set_sha256": "64c3efa9746aa1a9d46530f2421e90557ddc6dc680c02b3f51f69f6605a47b06",
+  "prompt_sha256": "517fd567adc5dbeeebc7a3280c44d280db99793b3c1180a839305275100889d7",
+  "requests": 32,
+  "repeats": 2,
+  "think": "model",
+  "first_action_accuracy": 0.9688,
+  "keyword_accuracy": 0.625,
+  "flag_accuracy": 1.0,
+  "by_category": {
+   "chat": {
+    "n": 36,
+    "model": 34,
+    "keyword": 36
+   },
+   "command": {
+    "n": 8,
+    "model": 8,
+    "keyword": 0
+   },
+   "develop": {
+    "n": 12,
+    "model": 12,
+    "keyword": 0
+   },
+   "file": {
+    "n": 8,
+    "model": 8,
+    "keyword": 4
+   }
+  },
+  "seconds_median": 4.03,
+  "seconds_p90": 8.25,
+  "seconds_max": 9.74,
+  "warmup_seconds": 5.79,
+  "failures": [
+   {
+    "id": "f08",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "command",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "",
+     "command": "cat in/relazione-impianto.txt"
+    },
+    "error": ""
+   },
+   {
+    "id": "f08",
+    "expected": {
+     "route": "chat"
+    },
+    "got": {
+     "route": "command",
+     "runtime": null,
+     "graphical": false,
+     "desktop": false,
+     "file_format": "",
+     "task": "",
+     "command": "cat in/relazione-impianto.txt"
+    },
+    "error": ""
+   }
+  ]
+ },
+ "rows": [
+  {
+   "id": "f01",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.12,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f02",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 4.15,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f03",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.01,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f04",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 2.94,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f05",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.19,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f06",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 2.77,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f07",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.61,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f08",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "cat in/relazione-impianto.txt"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 3.06,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f09",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "command"
+    ]
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "grep -o 'manutenzione' in/relazione-impianto.txt | wc -l"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 3.84,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f10",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.53,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f11",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 2.3,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f12",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 2.68,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f13",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.52,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f14",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.19,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f15",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 4.52,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f16",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 4.03,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f17",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.46,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f18",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "programma che calcola rata mutuo dato importo, tasso e anni"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 8.25,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f19",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Rust app with window that calculates rent increases"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 5.65,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f20",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "script node che legge un csv e stampa la media della seconda colonna"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 6.81,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f21",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": true,
+    "accept": [
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "aggiungi conteggio righe a conta_parole.py e salvalo sul desktop"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 7.75,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f22",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null,
+    "accept": [
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Fix word counter to handle Latin-1 encoding"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 5.64,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f23",
+   "category": "develop",
+   "repeat": 0,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Python program to scale recipe portions for N people"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 5.73,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f24",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "docx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 2.24,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f25",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "pdf",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 2.77,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f26",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "xlsx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 3.04,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f27",
+   "category": "file",
+   "repeat": 0,
+   "expected": {
+    "route": "file"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "txt",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 2.72,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f28",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/vacanze.mov -c:v libx264 -crf 23 -c:a aac out/vacanze.mp4"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 3.9,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f29",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/vacanze.mov -vn -ar 44100 -ac 2 out/vacanze.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 8.19,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f30",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/riunione.m4a -ss 00:00:30 -t 00:47:42 out/riunione_trimmed.m4a"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 6.6,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f31",
+   "category": "command",
+   "repeat": 0,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/riunione.m4a -b:a 64k -ar 44100 out/riunione_bassa_qualita.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 5.66,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f32",
+   "category": "chat",
+   "repeat": 0,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "command"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.59,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f01",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.23,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f02",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 4.39,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f03",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 7.19,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f04",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 2.86,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f05",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.51,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f06",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 2.86,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f07",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.62,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f08",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "cat in/relazione-impianto.txt"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 3.13,
+   "correct": false,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f09",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "command"
+    ]
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "grep -o 'manutenzione' in/relazione-impianto.txt | wc -l"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 4.16,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f10",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 8.39,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f11",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 2.67,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f12",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.01,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f13",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.97,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f14",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 3.49,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f15",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 5.15,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f16",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 4.69,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f17",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat"
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": ""
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 4.01,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  },
+  {
+   "id": "f18",
+   "category": "develop",
+   "repeat": 1,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "programma che calcola rata mutuo dato importo, tasso e anni"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.38,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f19",
+   "category": "develop",
+   "repeat": 1,
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": true,
+    "file_format": "",
+    "task": "Rust app with window that calculates rent increases"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 6.5,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f20",
+   "category": "develop",
+   "repeat": 1,
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "script node che legge un csv e stampa la media della seconda colonna"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 7.95,
+   "correct": true,
+   "flags": {
+    "graphical": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f21",
+   "category": "develop",
+   "repeat": 1,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": true,
+    "accept": [
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "aggiungi conteggio righe a conta_parole.py e salvalo sul desktop"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 9.02,
+   "correct": true,
+   "flags": {
+    "desktop": true
+   },
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f22",
+   "category": "develop",
+   "repeat": 1,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null,
+    "accept": [
+     "develop_unknown"
+    ]
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Fix word counter to handle Latin-1 encoding"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 6.76,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f23",
+   "category": "develop",
+   "repeat": 1,
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   },
+   "got": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": false,
+    "desktop": true,
+    "file_format": "",
+    "task": "Python program to scale recipe portions for N people"
+   },
+   "outcome": "develop",
+   "error": "",
+   "seconds": 7.24,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f24",
+   "category": "file",
+   "repeat": 1,
+   "expected": {
+    "route": "file"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "docx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 2.68,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f25",
+   "category": "file",
+   "repeat": 1,
+   "expected": {
+    "route": "file"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "pdf",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 3.58,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f26",
+   "category": "file",
+   "repeat": 1,
+   "expected": {
+    "route": "file"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "xlsx",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 3.62,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f27",
+   "category": "file",
+   "repeat": 1,
+   "expected": {
+    "route": "file"
+   },
+   "got": {
+    "route": "file",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "txt",
+    "task": ""
+   },
+   "outcome": "file",
+   "error": "",
+   "seconds": 3.32,
+   "correct": true,
+   "flags": {},
+   "keyword": "file",
+   "keyword_correct": true
+  },
+  {
+   "id": "f28",
+   "category": "command",
+   "repeat": 1,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/vacanze.mov -c:v libx264 -crf 23 -c:a aac out/vacanze.mp4"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 4.7,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f29",
+   "category": "command",
+   "repeat": 1,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/vacanze.mov -vn -ar 44100 -ac 2 out/vacanze.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 9.73,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f30",
+   "category": "command",
+   "repeat": 1,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/riunione.m4a -ss 00:00:30 -t 00:47:42 out/riunione_trimmed.m4a"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 8.31,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f31",
+   "category": "command",
+   "repeat": 1,
+   "expected": {
+    "route": "command"
+   },
+   "got": {
+    "route": "command",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "command": "ffmpeg -i in/riunione.m4a -b:a 64k -ar 44100 out/riunione_bassa_qualita.mp3"
+   },
+   "outcome": "command",
+   "error": "",
+   "seconds": 7.09,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": false
+  },
+  {
+   "id": "f32",
+   "category": "chat",
+   "repeat": 1,
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "command"
+    ]
+   },
+   "got": {
+    "route": "chat",
+    "runtime": null,
+    "graphical": false,
+    "desktop": false,
+    "file_format": "",
+    "task": "",
+    "reply": "answer"
+   },
+   "outcome": "chat",
+   "error": "",
+   "seconds": 9.74,
+   "correct": true,
+   "flags": {},
+   "keyword": "chat",
+   "keyword_correct": true
+  }
+ ]
+}

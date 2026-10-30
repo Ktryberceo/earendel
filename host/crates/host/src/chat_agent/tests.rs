@@ -292,3 +292,32 @@ fn chat_agent_a_small_text_file_is_read_in_the_chat_whole() {
     read_small_text_in_chat(&mut action, &big);
     assert_eq!(action["route"], json!("command"), "larger files keep the exact command");
 }
+
+/// Live final6 (2026-10-30): on a long document's follow-up the router took 9.4 s of 17.5 s to the
+/// first word. bench/routing/followups-f1 on Light, 32 x 2: thinking 96.9 % (median 4.0 s), without
+/// 93.8 % (1.7 s); the only extra error was a correction of a delivered project (f22) answered in
+/// the chat. A follow-up in a chat without a project therefore routes without thinking.
+#[test]
+fn a_follow_up_in_a_chat_without_a_project_routes_without_thinking() {
+    let light = json!("qwen3.5:9b");
+    let routes = Routes::new();
+    let first = json!({"messages": [{"role": "user", "content": "che differenza c'è tra mutuo fisso e variabile?"}]});
+    assert!(router_thinks(&light, &first, None, &routes).unwrap(), "a first message thinks");
+    let follow = json!({"messages": [{"role": "user", "content": "che differenza c'è tra mutuo fisso e variabile?"},
+                                     {"role": "assistant", "content": "Il fisso resta uguale."},
+                                     {"role": "user", "content": "e quale conviene adesso?"}]});
+    assert!(!router_thinks(&light, &follow, None, &routes).unwrap(), "a chat follow-up does not");
+    assert!(!router_thinks(&json!("qwen3.8:27b"), &first, None, &routes).unwrap(), "Medium never thinks to route");
+    // A chat with a project keeps thinking: corrections must reach the project (f22).
+    let mut delivered = follow.clone();
+    delivered[DELIVERED_KEY] = json!({"files": ["scadenza.py"]});
+    assert!(router_thinks(&light, &delivered, None, &routes).unwrap());
+    let mut remembered = Routes::new();
+    remembered.remember("mi scrivi un programma python che conta le parole?", json!({"route": "develop", "runtime": "python"}));
+    let project = json!({"messages": [{"role": "user", "content": "mi scrivi un programma python che conta le parole?"},
+                                      {"role": "assistant", "content": "Fatto."},
+                                      {"role": "user", "content": "non funziona con i file in latin-1, sistemalo"}]});
+    assert!(router_thinks(&light, &project, None, &remembered).unwrap());
+    // The payload follows it.
+    assert_eq!(payload(&json!([]), &light, false, &json!(false)).unwrap()["think"], json!(false));
+}

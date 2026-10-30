@@ -1,0 +1,674 @@
+{
+ "version": 1,
+ "created": "2026-10-30",
+ "frozen": true,
+ "note": "Follow-ups: the message after an earlier exchange in the same chat (history), as the router reads them. 18 stay in the chat, 14 switch to a project, a file or a command on the attachments. Written before any run; never copied into prompts. `note` is what the host adds after a delivered project (chat_agent.project_note).",
+ "requests": [
+  {
+   "id": "f01",
+   "text": "e quale conviene adesso con i tassi in calo?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "che differenza c'è tra mutuo a tasso fisso e variabile? spiegamelo in due righe"
+    },
+    {
+     "role": "assistant",
+     "content": "Con il tasso fisso la rata resta uguale per tutta la durata; con il variabile segue l'Euribor e può salire o scendere."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f02",
+   "text": "fammi un esempio con 150.000 euro a 25 anni",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "che differenza c'è tra mutuo a tasso fisso e variabile? spiegamelo in due righe"
+    },
+    {
+     "role": "assistant",
+     "content": "Con il tasso fisso la rata resta uguale per tutta la durata; con il variabile segue l'Euribor e può salire o scendere."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f03",
+   "text": "e se l'aumento fosse stato del 3%, quanto avrei pagato in più?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "pago 780 euro di affitto al mese e dal prossimo mese aumenta del 2,3%. quanto spendo in un anno?"
+    },
+    {
+     "role": "assistant",
+     "content": "Il nuovo canone è 797,94 euro; in un anno spendi 9.575,28 euro."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f04",
+   "text": "posso farlo anche senza vino?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "come si fa il ragù alla bolognese?"
+    },
+    {
+     "role": "assistant",
+     "content": "Soffritto di sedano, carota e cipolla, poi carne macinata, vino, passata e cottura lenta per almeno due ore."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f05",
+   "text": "per quante persone bastano 500 grammi di carne?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "come si fa il ragù alla bolognese?"
+    },
+    {
+     "role": "assistant",
+     "content": "Soffritto di sedano, carota e cipolla, poi carne macinata, vino, passata e cottura lenta per almeno due ore."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f06",
+   "text": "e con i dizionari si può fare lo stesso?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "cos'è una list comprehension in python?"
+    },
+    {
+     "role": "assistant",
+     "content": "È un modo compatto di costruire una lista: [x*x for x in range(10)] crea i quadrati da 0 a 81."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f07",
+   "text": "mostrami un esempio con una condizione if",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "cos'è una list comprehension in python?"
+    },
+    {
+     "role": "assistant",
+     "content": "È un modo compatto di costruire una lista: [x*x for x in range(10)] crea i quadrati da 0 a 81."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f08",
+   "text": "quando scade il contratto di manutenzione?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "in questa relazione chi è la responsabile tecnica dell'impianto?"
+    },
+    {
+     "role": "assistant",
+     "content": "La responsabile tecnica è l'ingegnera Marta Ferrandi, nominata il 12 marzo 2025."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   },
+   "attachments": [
+    "relazione-impianto.txt"
+   ]
+  },
+  {
+   "id": "f09",
+   "text": "quante volte compare la parola manutenzione in tutto il documento?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "in questa relazione chi è la responsabile tecnica dell'impianto?"
+    },
+    {
+     "role": "assistant",
+     "content": "La responsabile tecnica è l'ingegnera Marta Ferrandi, nominata il 12 marzo 2025."
+    }
+   ],
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "command"
+    ]
+   },
+   "attachments": [
+    "relazione-impianto.txt"
+   ]
+  },
+  {
+   "id": "f10",
+   "text": "riassumimi la sezione sui controlli in tre punti",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "in questa relazione chi è la responsabile tecnica dell'impianto?"
+    },
+    {
+     "role": "assistant",
+     "content": "La responsabile tecnica è l'ingegnera Marta Ferrandi, nominata il 12 marzo 2025."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   },
+   "attachments": [
+    "relazione-impianto.txt"
+   ]
+  },
+  {
+   "id": "f11",
+   "text": "e quando finisce il supporto della 3.13?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "cerca sul web: qual è l'ultima versione stabile di Python?"
+    },
+    {
+     "role": "assistant",
+     "content": "L'ultima versione stabile è Python 3.15.2, uscita il 25 ottobre 2026 (python.org)."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f12",
+   "text": "cerca anche quando esce la prossima versione",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "cerca sul web: qual è l'ultima versione stabile di Python?"
+    },
+    {
+     "role": "assistant",
+     "content": "L'ultima versione stabile è Python 3.15.2, uscita il 25 ottobre 2026 (python.org)."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f13",
+   "text": "rendila un po' più gentile",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "aiutami a scrivere una lettera al condominio per il rumore notturno"
+    },
+    {
+     "role": "assistant",
+     "content": "Gentile amministratore, le scrivo per segnalare i rumori notturni provenienti dall'appartamento del terzo piano…"
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f14",
+   "text": "accorciala a cinque righe",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "aiutami a scrivere una lettera al condominio per il rumore notturno"
+    },
+    {
+     "role": "assistant",
+     "content": "Gentile amministratore, le scrivo per segnalare i rumori notturni provenienti dall'appartamento del terzo piano…"
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f15",
+   "text": "come faccio a lanciarlo su un'altra cartella?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "mi scrivi un programmino in python che conta le parole di un file di testo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Ho scritto e verificato conta_parole.py: lo lanci con python3 conta_parole.py file.txt."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   },
+   "note": "[Il progetto python di questa chat è già scritto, verificato e consegnato.]"
+  },
+  {
+   "id": "f16",
+   "text": "grazie, funziona benissimo",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "mi scrivi un programmino in python che conta le parole di un file di testo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Ho scritto e verificato conta_parole.py: lo lanci con python3 conta_parole.py file.txt."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   },
+   "note": "[Il progetto python di questa chat è già scritto, verificato e consegnato.]"
+  },
+  {
+   "id": "f17",
+   "text": "non creare niente, spiegami solo cos'è l'Euribor",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "che differenza c'è tra mutuo a tasso fisso e variabile? spiegamelo in due righe"
+    },
+    {
+     "role": "assistant",
+     "content": "Con il tasso fisso la rata resta uguale per tutta la durata; con il variabile segue l'Euribor e può salire o scendere."
+    }
+   ],
+   "expected": {
+    "route": "chat"
+   }
+  },
+  {
+   "id": "f18",
+   "text": "scrivimi un programma in python che calcola la rata dato importo, tasso e anni",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "develop",
+   "history": [
+    {
+     "role": "user",
+     "content": "che differenza c'è tra mutuo a tasso fisso e variabile? spiegamelo in due righe"
+    },
+    {
+     "role": "assistant",
+     "content": "Con il tasso fisso la rata resta uguale per tutta la durata; con il variabile segue l'Euribor e può salire o scendere."
+    }
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   }
+  },
+  {
+   "id": "f19",
+   "text": "fammi una piccola app con finestra in rust che calcola gli aumenti d'affitto",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "develop",
+   "history": [
+    {
+     "role": "user",
+     "content": "pago 780 euro di affitto al mese e dal prossimo mese aumenta del 2,3%. quanto spendo in un anno?"
+    },
+    {
+     "role": "assistant",
+     "content": "Il nuovo canone è 797,94 euro; in un anno spendi 9.575,28 euro."
+    }
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "rust",
+    "graphical": true,
+    "desktop": null
+   }
+  },
+  {
+   "id": "f20",
+   "text": "ok ora scrivimi uno script node che legge un csv e stampa la media della seconda colonna",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "develop",
+   "history": [
+    {
+     "role": "user",
+     "content": "cos'è una list comprehension in python?"
+    },
+    {
+     "role": "assistant",
+     "content": "È un modo compatto di costruire una lista: [x*x for x in range(10)] crea i quadrati da 0 a 81."
+    }
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "node",
+    "graphical": false,
+    "desktop": null
+   }
+  },
+  {
+   "id": "f21",
+   "text": "aggiungi anche il conteggio delle righe e salvalo sul desktop",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "develop",
+   "history": [
+    {
+     "role": "user",
+     "content": "mi scrivi un programmino in python che conta le parole di un file di testo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Ho scritto e verificato conta_parole.py: lo lanci con python3 conta_parole.py file.txt."
+    }
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": true,
+    "accept": [
+     "develop_unknown"
+    ]
+   },
+   "note": "[Il progetto python di questa chat è già scritto, verificato e consegnato.]"
+  },
+  {
+   "id": "f22",
+   "text": "non funziona con i file in latin-1, sistemalo",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "develop",
+   "history": [
+    {
+     "role": "user",
+     "content": "mi scrivi un programmino in python che conta le parole di un file di testo?"
+    },
+    {
+     "role": "assistant",
+     "content": "Ho scritto e verificato conta_parole.py: lo lanci con python3 conta_parole.py file.txt."
+    }
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null,
+    "accept": [
+     "develop_unknown"
+    ]
+   },
+   "note": "[Il progetto python di questa chat è già scritto, verificato e consegnato.]"
+  },
+  {
+   "id": "f23",
+   "text": "creami un programmino python che scala le dosi della ricetta per N persone",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "develop",
+   "history": [
+    {
+     "role": "user",
+     "content": "come si fa il ragù alla bolognese?"
+    },
+    {
+     "role": "assistant",
+     "content": "Soffritto di sedano, carota e cipolla, poi carne macinata, vino, passata e cottura lenta per almeno due ore."
+    }
+   ],
+   "expected": {
+    "route": "develop",
+    "runtime": "python",
+    "graphical": null,
+    "desktop": null
+   }
+  },
+  {
+   "id": "f24",
+   "text": "salvala in un file word",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "file",
+   "history": [
+    {
+     "role": "user",
+     "content": "aiutami a scrivere una lettera al condominio per il rumore notturno"
+    },
+    {
+     "role": "assistant",
+     "content": "Gentile amministratore, le scrivo per segnalare i rumori notturni provenienti dall'appartamento del terzo piano…"
+    }
+   ],
+   "expected": {
+    "route": "file"
+   }
+  },
+  {
+   "id": "f25",
+   "text": "mettimi il confronto in un pdf da stampare",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "file",
+   "history": [
+    {
+     "role": "user",
+     "content": "che differenza c'è tra mutuo a tasso fisso e variabile? spiegamelo in due righe"
+    },
+    {
+     "role": "assistant",
+     "content": "Con il tasso fisso la rata resta uguale per tutta la durata; con il variabile segue l'Euribor e può salire o scendere."
+    }
+   ],
+   "expected": {
+    "route": "file"
+   }
+  },
+  {
+   "id": "f26",
+   "text": "esportami il calcolo mese per mese in un foglio excel",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "file",
+   "history": [
+    {
+     "role": "user",
+     "content": "pago 780 euro di affitto al mese e dal prossimo mese aumenta del 2,3%. quanto spendo in un anno?"
+    },
+    {
+     "role": "assistant",
+     "content": "Il nuovo canone è 797,94 euro; in un anno spendi 9.575,28 euro."
+    }
+   ],
+   "expected": {
+    "route": "file"
+   }
+  },
+  {
+   "id": "f27",
+   "text": "fammi un file di testo con la lista della spesa",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "file",
+   "history": [
+    {
+     "role": "user",
+     "content": "come si fa il ragù alla bolognese?"
+    },
+    {
+     "role": "assistant",
+     "content": "Soffritto di sedano, carota e cipolla, poi carne macinata, vino, passata e cottura lenta per almeno due ore."
+    }
+   ],
+   "expected": {
+    "route": "file"
+   }
+  },
+  {
+   "id": "f28",
+   "text": "convertilo in mp4",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "command",
+   "history": [
+    {
+     "role": "user",
+     "content": "che formato ha questo video?"
+    },
+    {
+     "role": "assistant",
+     "content": "È un file MOV registrato con l'iPhone, 1080p, 2 minuti e 10 secondi."
+    }
+   ],
+   "expected": {
+    "route": "command"
+   },
+   "attachments": [
+    "vacanze.mov"
+   ]
+  },
+  {
+   "id": "f29",
+   "text": "estrai l'audio in mp3",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "command",
+   "history": [
+    {
+     "role": "user",
+     "content": "che formato ha questo video?"
+    },
+    {
+     "role": "assistant",
+     "content": "È un file MOV registrato con l'iPhone, 1080p, 2 minuti e 10 secondi."
+    }
+   ],
+   "expected": {
+    "route": "command"
+   },
+   "attachments": [
+    "vacanze.mov"
+   ]
+  },
+  {
+   "id": "f30",
+   "text": "tagliami i primi 30 secondi",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "command",
+   "history": [
+    {
+     "role": "user",
+     "content": "quanto dura questa registrazione?"
+    },
+    {
+     "role": "assistant",
+     "content": "La registrazione dura 48 minuti e 12 secondi."
+    }
+   ],
+   "expected": {
+    "route": "command"
+   },
+   "attachments": [
+    "riunione.m4a"
+   ]
+  },
+  {
+   "id": "f31",
+   "text": "riducila a qualità più bassa così pesa meno",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "command",
+   "history": [
+    {
+     "role": "user",
+     "content": "quanto dura questa registrazione?"
+    },
+    {
+     "role": "assistant",
+     "content": "La registrazione dura 48 minuti e 12 secondi."
+    }
+   ],
+   "expected": {
+    "route": "command"
+   },
+   "attachments": [
+    "riunione.m4a"
+   ]
+  },
+  {
+   "id": "f32",
+   "text": "di cosa si parla nella registrazione?",
+   "origin": "follow-up set f1 (written 2026-10-30, before any run)",
+   "category": "chat",
+   "history": [
+    {
+     "role": "user",
+     "content": "quanto dura questa registrazione?"
+    },
+    {
+     "role": "assistant",
+     "content": "La registrazione dura 48 minuti e 12 secondi."
+    }
+   ],
+   "expected": {
+    "route": "chat",
+    "accept": [
+     "command"
+    ]
+   },
+   "attachments": [
+    "riunione.m4a"
+   ]
+  }
+ ]
+}
