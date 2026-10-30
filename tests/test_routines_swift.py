@@ -1,0 +1,62 @@
+"""The Routine page (packaging/RoutinesView.swift): reading the host's routines, the Italian
+wording, AA contrast in light and dark with the logo's colours only, and the layout of the list,
+the empty state and the editor. RoutinesCheck.swift lays it out in a window that is never shown;
+set EARENDEL_ROUTINES_RENDER to a directory to also get the PNGs. No app launch, no model, no
+network. The host side is tested in host/crates/host/src/routines/."""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGING = ROOT / 'packaging'
+TARGET = ['-target', 'arm64-apple-macosx13.0']
+
+
+@unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
+class RoutinesPage(unittest.TestCase):
+    def test_list_editor_empty_state_and_contrast(self):
+        sources = [str(PACKAGING / name) for name in
+                   ('Palette.swift', 'SidebarControls.swift', 'RoutinesView.swift', 'RoutinesCheck.swift')]
+        render = os.environ.get('EARENDEL_ROUTINES_RENDER')
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'routines-check'
+            built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
+                                    '-framework', 'Cocoa', '-framework', 'WebKit'],
+                                   capture_output=True, text=True, timeout=600)
+            self.assertEqual(built.returncode, 0, built.stderr[-4000:])
+            ran = subprocess.run([str(binary), *([render] if render else [])], capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.strip(), 'PASS')
+
+
+class RoutinesWiring(unittest.TestCase):
+    def test_the_build_the_sidebar_and_the_window_use_the_page(self):
+        sources = re.findall(r'^\s+(packaging/\w+\.swift) \\$', (ROOT / 'scripts/build-mac-app.sh').read_text(), re.M)
+        self.assertIn('packaging/RoutinesView.swift', sources)
+        self.assertNotIn('packaging/RoutinesCheck.swift', sources)  # its own @main
+        views = (PACKAGING / 'WorkspaceViews.swift').read_text()
+        self.assertIn('SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])', views)
+        # The row sits right under the new-chat row.
+        self.assertIn('routinesRow.topAnchor.constraint(equalTo: newRow.bottomAnchor', views)
+        window = (PACKAGING / 'EarendelWindow.swift').read_text()
+        self.assertIn('sidebar.onRoutines = ', window)
+        self.assertIn('startRoutines(token: session?.token ?? "")', window)
+        # Opening a chat leaves the page.
+        self.assertRegex(window, r'private func navigate\(to path: String\) \{\n\s+routines\.view\.isHidden = true')
+
+    def test_runs_open_in_an_unseen_page_with_the_windows_scripts_and_report_back(self):
+        page = (PACKAGING / 'RoutinesView.swift').read_text()
+        window = (PACKAGING / 'EarendelWindow.swift').read_text()
+        for route in ('"/claim"', '"/started"', '"/failed"'):
+            self.assertIn(route, page)
+        self.assertIn('URLQueryItem(name: "q", value: text)', page)
+        self.assertIn('addUserScript(startupScript(session: LocalSession(token: token', window)
+        self.assertIn('view.alphaValue = 0', window)
+
+
+if __name__ == '__main__':
+    unittest.main()
