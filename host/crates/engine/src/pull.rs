@@ -10,6 +10,7 @@ use earendel_setup::http::{urlopen, Request};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const ACCEPT: &str = "application/vnd.docker.distribution.manifest.v2+json";
 
@@ -28,7 +29,7 @@ fn unreachable(url: &str, why: &str) -> String {
     format!("{host} non raggiungibile ({why}). Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati.")
 }
 
-fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, progress: &mut dyn FnMut(Value)) -> Result<(), String> {
+fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
     let status = format!("pulling {}", &l.hex[..12]);
     let digest = format!("sha256:{}", l.hex);
     if store.blob(&l.hex, Some(l.size)).is_ok() {
@@ -56,6 +57,9 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
             have = 0;
         }
     }
+    if stop.load(Ordering::SeqCst) {
+        return Err(PAUSED.into());
+    }
     let url = format!("{registry}/v2/library/{}/blobs/{digest}", e.repo);
     let mut resp = fetch(&url, (have > 0).then_some(have))?;
     let mut out = if have > 0 && resp.status == 206 {
@@ -68,6 +72,11 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
     .map_err(|err| err.to_string())?;
     let mut last = 0u64;
     loop {
+        if stop.load(Ordering::SeqCst) {
+            // The partial file stays: the next attempt resumes from it with Range.
+            out.sync_all().map_err(|err| err.to_string())?;
+            return Err(PAUSED.into());
+        }
         let chunk = resp.read(1 << 20).map_err(|err| unreachable(&url, &err.message))?;
         if chunk.is_empty() {
             break;
@@ -99,6 +108,14 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
 /// Downloads what is missing of `e` from `registry` (`https://registry.ollama.ai`).
 /// `registry` empty: downloads are off, only models already on disk succeed.
 pub fn pull(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(Value)) -> Result<(), String> {
+    pull_until(e, store, registry, progress, &AtomicBool::new(false))
+}
+
+/// The error of a download stopped by `stop` (pause): its partial files are kept.
+pub const PAUSED: &str = "download in pausa";
+
+/// [`pull`] that stops between chunks once `stop` is set, keeping what it downloaded.
+pub fn pull_until(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
     progress(json!({"status": "pulling manifest"}));
     if store.resolve(e).is_ok() {
         progress(json!({"status": "verifying sha256 digest"}));
@@ -124,7 +141,7 @@ pub fn pull(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(V
         progress(json!({"status": format!("pulling {}", &l.hex[..12]), "digest": format!("sha256:{}", l.hex), "total": l.size, "completed": have}));
     }
     for l in &layers {
-        layer(store, registry, e, l, progress)?;
+        layer(store, registry, e, l, progress, stop)?;
     }
     progress(json!({"status": "verifying sha256 digest"}));
     progress(json!({"status": "writing manifest"}));

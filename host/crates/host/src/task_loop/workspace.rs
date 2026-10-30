@@ -27,6 +27,9 @@ use std::sync::Arc;
 
 pub const STATUS: &str = "/earendel/status";
 pub const SESSIONS: &str = "/earendel/sessions";
+/// `POST`: pause or resume the embedded engine's background model downloads.
+pub const DOWNLOADS_PAUSE: &str = "/earendel/downloads/pause";
+pub const DOWNLOADS_RESUME: &str = "/earendel/downloads/resume";
 
 /// Receipts read per listing, newest first (an account had 58 after a month of daily use).
 const RECEIPTS_READ: usize = 400;
@@ -34,7 +37,7 @@ const RECEIPT_BYTES: u64 = 1024 * 1024;
 const SEEN_FILE: &str = ".earendel-sessions.json";
 
 pub fn is_workspace_route(route: &str) -> bool {
-    route == STATUS || route == SESSIONS || route.starts_with("/earendel/sessions/")
+    route == STATUS || route == SESSIONS || route.starts_with("/earendel/sessions/") || route == DOWNLOADS_PAUSE || route == DOWNLOADS_RESUME
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -464,6 +467,16 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         let heavy = if downloads.is_some() { json!({}) } else { heavy };
         return writer.write(&reply(200, with_downloads(status_payload(resident.as_deref(), &heavy, &turns), downloads.as_ref()))).await;
     }
+    if method == "POST" && (route == DOWNLOADS_PAUSE || route == DOWNLOADS_RESUME) {
+        let h = host.clone();
+        let pause = route == DOWNLOADS_PAUSE;
+        let answer = tokio::task::spawn_blocking(move || h.services.heavy.pause_downloads(pause)).await.map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;
+        return writer.write(&match answer {
+            Some(v) => reply(200, v),
+            None => reply(404, json!({"reason": "engine_unavailable"})),
+        })
+        .await;
+    }
     if method == "GET" && route == SESSIONS {
         let rows = chats(host, &auth).await?;
         let working = working_chats(host);
@@ -736,5 +749,6 @@ mod tests {
         assert!(is_workspace_route("/earendel/status"));
         assert!(is_workspace_route("/earendel/sessions/abc/stack"));
         assert!(!is_workspace_route("/earendel/statusx"));
+        assert!(is_workspace_route("/earendel/downloads/pause") && is_workspace_route("/earendel/downloads/resume"));
     }
 }

@@ -745,22 +745,32 @@ fn models_changed(inner: &Inner) {
 }
 
 /// Downloads `e` under its lock, keeping its state for `/earendel/downloads`.
-fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value)) -> Result<(), String> {
+fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
     let lock = inner.cfg.downloads.lock_for(&e.name);
     let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
     if inner.cfg.store.resolve(e).is_err() {
         inner.cfg.downloads.set_state(&e.name, State::Downloading);
     }
     let d = inner.cfg.downloads.clone();
-    let result = crate::pull::pull(e, &inner.cfg.store, &inner.cfg.registry, &mut |ev| {
-        d.on_event(&e.name, &ev);
-        progress(ev);
-    });
+    let result = crate::pull::pull_until(
+        e,
+        &inner.cfg.store,
+        &inner.cfg.registry,
+        &mut |ev| {
+            // A late event after a pause must not turn the model back to "downloading".
+            if !(stop.load(Ordering::SeqCst) && d.paused()) {
+                d.on_event(&e.name, &ev);
+            }
+            progress(ev);
+        },
+        stop,
+    );
     match &result {
         Ok(()) => {
             inner.cfg.downloads.set_state(&e.name, State::Downloaded);
             models_changed(inner);
         }
+        Err(err) if err == crate::pull::PAUSED => inner.cfg.downloads.set_state(&e.name, State::Paused),
         Err(err) => inner.cfg.downloads.fail(&e.name, err),
     }
     result
@@ -773,7 +783,7 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
     };
     let inner = inner.clone();
     if body["stream"] == false {
-        return match pull_tracked(&inner, &entry, &mut |_| {}) {
+        return match pull_tracked(&inner, &entry, &mut |_| {}, &AtomicBool::new(false)) {
             Ok(()) => Response::json(200, &json!({"status": "success"})),
             Err(e) => Response::error(500, &e),
         };
@@ -790,13 +800,18 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
                 std::thread::sleep(Duration::from_millis(500));
             }
             let mut send_err = None;
-            let result = pull_tracked(&inner, &entry, &mut |ev| {
-                if send_err.is_none() {
-                    if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
-                        send_err = Some(e);
+            let result = pull_tracked(
+                &inner,
+                &entry,
+                &mut |ev| {
+                    if send_err.is_none() {
+                        if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
+                            send_err = Some(e);
+                        }
                     }
-                }
-            });
+                },
+                &AtomicBool::new(false),
+            );
             if let Some(e) = send_err {
                 return Err(e);
             }
@@ -825,7 +840,11 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             if inner.cfg.store.resolve(e).is_ok() {
                 break;
             }
-            match pull_tracked(inner, e, &mut |_| {}) {
+            if inner.cfg.downloads.paused() {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
                 Ok(()) => {
                     if inner.cfg.warm_after_download.contains(&e.name) {
                         let id = e.router_id();
@@ -837,6 +856,7 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
                     }
                     break;
                 }
+                Err(err) if err == crate::pull::PAUSED => {}
                 Err(err) => {
                     eprintln!("[earendel-engine] background download of {} failed: {err}", e.name);
                     let until = Instant::now() + inner.cfg.retry_after;
@@ -880,7 +900,8 @@ fn downloads_status(inner: &Inner) -> Response {
             row
         })
         .collect();
-    Response::json(200, &json!({"downloads_on": on, "active": inner.cfg.downloads.active(), "models": models}))
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+    Response::json(200, &json!({"downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models}))
 }
 
 /// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id.
@@ -1032,6 +1053,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         }
         ("GET", "/earendel/engine") => engine_status(inner),
         ("GET", "/earendel/downloads") => downloads_status(inner),
+        ("POST", "/earendel/downloads/pause") | ("POST", "/earendel/downloads/resume") => {
+            inner.cfg.downloads.set_paused(req.path().ends_with("/pause"));
+            Response::json(200, &json!({"paused": inner.cfg.downloads.paused()}))
+        }
         (_, p) if p.starts_with("/v1/") => passthrough(inner, &req),
         (_, p) if p.starts_with("/api/") => Response::error(501, &format!("{p} is not served by Earendel's embedded engine")),
         _ => Response::error(404, "not found"),

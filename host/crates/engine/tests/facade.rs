@@ -604,3 +604,21 @@ fn download_status_lists_every_model_for_the_bar() {
     assert_eq!(m("qwen3-vl:8b")["state"], "queued");
     assert_eq!(m("qwen3-vl:8b")["label"], "Immagini");
 }
+
+#[test]
+fn background_downloads_can_be_paused_and_resumed() {
+    let (port, _seen, _f, d) = world_pending();
+    let (status, body) = request(port, "POST", "/earendel/downloads/pause", Some(json!({})));
+    assert_eq!(status, 200);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["paused"], true);
+    assert!(d.paused());
+    let (_, body) = request(port, "GET", "/earendel/downloads", None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["paused"], true);
+    assert!(v["updated_at"].as_f64().unwrap() > 1.7e9);
+    let heavy = v["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3.6:35b-coding").cloned().unwrap();
+    assert_eq!(heavy["state"], "paused", "the model that was downloading shows paused");
+    let (_, body) = request(port, "POST", "/earendel/downloads/resume", Some(json!({})));
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["paused"], false);
+    assert!(!d.paused());
+}

@@ -5,6 +5,7 @@
 
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,8 @@ use std::time::{Duration, Instant};
 pub enum State {
     Queued,
     Downloading,
+    /// Stopped by the person; its partial files are kept.
+    Paused,
     Failed,
     Downloaded,
 }
@@ -21,6 +24,7 @@ impl State {
         match self {
             State::Queued => "queued",
             State::Downloading => "downloading",
+            State::Paused => "paused",
             State::Failed => "failed",
             State::Downloaded => "downloaded",
         }
@@ -73,6 +77,8 @@ impl Progress {
 pub struct Downloads {
     map: Mutex<BTreeMap<String, Progress>>,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Background downloads stop between chunks while set (startup's Light never pauses).
+    pub pause: AtomicBool,
 }
 
 impl Downloads {
@@ -136,6 +142,24 @@ impl Downloads {
             p.speed_bps = if secs > 0.0 { p.done.saturating_sub(d0) as f64 / secs } else { 0.0 };
             p.eta_s = (p.speed_bps > 0.0).then(|| p.total.saturating_sub(p.done) as f64 / p.speed_bps);
         });
+    }
+
+    pub fn paused(&self) -> bool {
+        self.pause.load(Ordering::SeqCst)
+    }
+
+    /// Pause: the download running in the background stops at its next chunk.
+    pub fn set_paused(&self, paused: bool) {
+        self.pause.store(paused, Ordering::SeqCst);
+        if paused {
+            let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+            for p in map.values_mut().filter(|p| p.state == State::Downloading) {
+                p.state = State::Paused;
+                p.speed_bps = 0.0;
+                p.eta_s = None;
+                p.samples.clear();
+            }
+        }
     }
 
     /// The model being downloaded now, if any.
