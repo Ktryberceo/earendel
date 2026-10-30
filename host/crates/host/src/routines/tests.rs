@@ -328,3 +328,162 @@ fn a_queued_run_survives_a_restart_and_starts_once() {
     restarted.tick(&mut routines, rome(2026, 10, 30, 11, 1));
     assert_eq!(names(&fresh).len(), 1);
 }
+
+#[test]
+fn absurd_times_in_a_damaged_file_are_refused_not_computed() {
+    let good = routine("a", Schedule::EveryHours { hours: 1 }, rome(2026, 10, 30, 8, 0)).to_json();
+    for (key, value) in [("created", json!(i64::MAX)), ("created", json!(-5)), ("next_run", json!(i64::MAX - 10))] {
+        let mut bad = good.clone();
+        bad[key] = value;
+        assert!(Routine::from_json(&bad).is_err(), "{key}");
+    }
+    let mut bad = good.clone();
+    bad["pending"] = json!({"due": i64::MIN, "manual": false});
+    assert!(Routine::from_json(&bad).is_err());
+}
+
+// ---- service: owner-scoped files, the app's claim, outcomes from the host's job record ----
+
+mod service_flow {
+    use super::super::service::{run_text, HostView, Service, CLAIM_WAIT, QUIET, START_WAIT};
+    use super::*;
+
+    const OWNER: &str = "0123456789abcdef01234567";
+    const OTHER: &str = "fedcba9876543210fedcba98";
+    const PROJECT: &str = "progetto-aaaaaaaaaaaa";
+
+    struct Root(std::path::PathBuf);
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn setup(tag: &str) -> (Root, Service<Rome>) {
+        let root = std::env::temp_dir().join(format!("earendel-routine-svc-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(OWNER).join(PROJECT)).unwrap();
+        std::fs::create_dir_all(root.join(OTHER).join("progetto-bbbbbbbbbbbb")).unwrap();
+        (Root(root.clone()), Service::new(root, Rome))
+    }
+
+    fn idle() -> HostView {
+        HostView { busy: false, finished: vec![], working_chats: vec![] }
+    }
+
+    fn create(svc: &Service<Rome>, text: &str, now: i64) -> String {
+        let made = svc
+            .create(OWNER, &json!({"name": "Test notturni", "request": "esegui i test e correggi", "project_id": PROJECT, "schedule_text": text}), now)
+            .unwrap();
+        made["routine"]["id"].as_str().unwrap().to_string()
+    }
+
+    fn last(svc: &Service<Rome>) -> Value {
+        svc.list(OWNER).unwrap()["routines"][0]["last_run"].clone()
+    }
+
+    #[test]
+    fn a_due_run_is_claimed_by_its_owner_opened_as_a_chat_and_labelled_by_the_job() {
+        let (root, svc) = setup("flow");
+        let id = create(&svc, "ogni giorno alle 9", rome(2026, 10, 30, 8, 0));
+        assert!(root.0.join(OWNER).join(PROJECT).join(store::FILE).is_file());
+        let nine = rome(2026, 10, 30, 9, 0);
+        svc.tick(&HostView { busy: true, ..idle() }, nine);
+        assert_eq!(svc.claim(OWNER, nine).unwrap()["run"], Value::Null, "a model job runs: nothing to start");
+        svc.tick(&idle(), nine + 30);
+        assert_eq!(svc.claim(OTHER, nine + 31).unwrap()["run"], Value::Null, "another account never gets it");
+        let run = svc.claim(OWNER, nine + 32).unwrap()["run"].clone();
+        assert_eq!(run["routine_id"], id.as_str());
+        assert_eq!(run["late"], false);
+        let text = run["text"].as_str().unwrap();
+        assert!(text.starts_with("esegui i test e correggi") && text.contains(PROJECT), "{text}");
+        assert_eq!(svc.claim(OWNER, nine + 33).unwrap()["run"], Value::Null, "claimed once");
+        let token = run["token"].as_str().unwrap();
+        svc.started(OWNER, &json!({"token": token, "chat_id": "chat-1"}), nine + 40, 7).unwrap();
+        assert_eq!(svc.list(OWNER).unwrap()["running"], id.as_str());
+        assert_eq!(last(&svc)["session_id"], "chat-1");
+        // An older job of the same chat (seq ≤ floor) is not this run's end.
+        svc.tick(&HostView { finished: vec![(7, "chat-1".into(), "failed".into())], working_chats: vec!["chat-1".into()], ..idle() }, nine + 100);
+        assert_eq!(last(&svc)["outcome"], "running");
+        svc.tick(&HostView { finished: vec![(8, "chat-1".into(), "reserved".into())], ..idle() }, nine + 900);
+        assert_eq!(last(&svc)["outcome"], "reserved");
+        assert_eq!(svc.list(OWNER).unwrap()["running"], Value::Null);
+    }
+
+    #[test]
+    fn a_run_that_the_app_never_claims_or_opens_is_recorded_and_the_queue_moves_on() {
+        let (_root, svc) = setup("stale");
+        create(&svc, "ogni ora", rome(2026, 10, 30, 8, 0));
+        let nine = rome(2026, 10, 30, 9, 0);
+        svc.tick(&idle(), nine);
+        svc.tick(&idle(), nine + CLAIM_WAIT + 1);
+        assert_eq!(last(&svc)["outcome"], "not_started");
+        assert_eq!(last(&svc)["detail"], "app_not_open");
+        svc.tick(&idle(), rome(2026, 10, 30, 10, 0));
+        assert!(svc.claim(OWNER, rome(2026, 10, 30, 10, 0)).unwrap()["run"].is_object());
+        svc.tick(&idle(), rome(2026, 10, 30, 10, 0) + START_WAIT + 1);
+        assert_eq!(last(&svc)["detail"], "app_could_not_start");
+    }
+
+    #[test]
+    fn a_request_answered_in_the_chat_path_ends_when_its_chat_goes_quiet() {
+        let (_root, svc) = setup("quiet");
+        let id = create(&svc, "ogni giorno alle 9", rome(2026, 10, 30, 8, 0));
+        svc.run_now(OWNER, &json!({"id": id}), rome(2026, 10, 30, 8, 1)).unwrap();
+        let t = rome(2026, 10, 30, 8, 2);
+        svc.tick(&idle(), t);
+        let run = svc.claim(OWNER, t).unwrap()["run"].clone();
+        svc.started(OWNER, &json!({"token": run["token"], "chat_id": "chat-9"}), t + 5, 0).unwrap();
+        svc.tick(&HostView { working_chats: vec!["chat-9".into()], ..idle() }, t + 30);
+        svc.tick(&idle(), t + 60);
+        svc.tick(&idle(), t + 60 + QUIET - 1);
+        assert_eq!(last(&svc)["outcome"], "running");
+        svc.tick(&idle(), t + 60 + QUIET);
+        assert_eq!(last(&svc)["outcome"], "answered");
+        assert_eq!(last(&svc)["manual"], true);
+    }
+
+    #[test]
+    fn edits_pause_and_delete_belong_to_the_owner_and_are_validated() {
+        let (_root, svc) = setup("edit");
+        let now = rome(2026, 10, 30, 8, 0);
+        let id = create(&svc, "nei giorni feriali alle 8:30", now);
+        assert_eq!(svc.edit(OTHER, &json!({"id": id, "name": "x"}), now).unwrap_err().1, "routine_missing");
+        let edited = svc.edit(OWNER, &json!({"id": id, "name": "Controllo", "schedule": {"kind": "weekly", "weekday": 0, "time": "10:00"}}), now).unwrap();
+        assert_eq!(edited["routine"]["schedule_text"], "Ogni lunedì alle 10:00");
+        assert_eq!(edited["routine"]["next_run"], rome(2026, 11, 2, 10, 0));
+        assert_eq!(svc.edit(OWNER, &json!({"id": id, "project_id": "progetto-cccccccccccc"}), now).unwrap_err().1, "routine_project_fixed");
+        assert_eq!(svc.edit(OWNER, &json!({"id": id, "name": "  "}), now).unwrap_err().1, "invalid_routine_name");
+        let paused = svc.pause(OWNER, &json!({"id": id, "paused": true}), now).unwrap();
+        assert_eq!(paused["routine"]["enabled"], false);
+        assert_eq!(paused["routine"]["next_run"], Value::Null);
+        assert_eq!(svc.pause(OWNER, &json!({"id": id, "paused": false}), now).unwrap()["routine"]["enabled"], true);
+        for (body, reason) in [
+            (json!({"name": "a", "request": "b", "project_id": "../x", "schedule_text": "ogni ora"}), "invalid_project"),
+            (json!({"name": "a", "request": "b", "project_id": "progetto-cccccccccccc", "schedule_text": "ogni ora"}), "project_missing"),
+            (json!({"name": "a", "request": "b", "project_id": PROJECT, "schedule_text": "quando vuoi"}), "schedule_unclear"),
+        ] {
+            assert_eq!(svc.create(OWNER, &body, now).unwrap_err().1, reason);
+        }
+        assert_eq!(svc.delete(OTHER, &json!({"id": id})).unwrap_err().1, "routine_missing");
+        svc.delete(OWNER, &json!({"id": id})).unwrap();
+        assert_eq!(svc.list(OWNER).unwrap()["routines"], json!([]));
+    }
+
+    #[test]
+    fn parse_previews_a_phrase_for_the_editor() {
+        let (_root, svc) = setup("parse");
+        let preview = svc.parse(&json!({"schedule_text": "ogni venerdì alle 18"}), rome(2026, 10, 30, 12, 0)).unwrap();
+        assert_eq!(preview["schedule_text"], "Ogni venerdì alle 18:00");
+        assert_eq!(preview["next_run"], rome(2026, 10, 30, 18, 0));
+        assert_eq!(svc.parse(&json!({"schedule_text": "ogni giorno"}), 0).unwrap_err().1, "schedule_time_missing");
+    }
+
+    #[test]
+    fn the_text_sent_names_the_project_so_it_takes_the_project_path() {
+        let mut r = routine("a", Schedule::EveryHours { hours: 2 }, 0);
+        r.project = PROJECT.into();
+        let text = run_text(&r);
+        assert!(crate::chat_agent::names_existing_project(&text, &|id| id == PROJECT), "{text}");
+    }
+}

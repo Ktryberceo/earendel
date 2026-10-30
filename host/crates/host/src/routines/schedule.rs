@@ -169,7 +169,7 @@ impl Schedule {
         let (minute, days_ok): (u32, fn(u32, u32) -> bool) = match *self {
             Schedule::EveryHours { hours } => {
                 let step = i64::from(hours) * 3600;
-                return if t < anchor { anchor } else { anchor + ((t - anchor) / step + 1) * step };
+                return if t < anchor { anchor } else { anchor.saturating_add(((t - anchor) / step + 1).saturating_mul(step)) };
             }
             Schedule::Daily { minute } => (minute, |_, _| true),
             Schedule::Weekdays { minute } => (minute, |day, _| day < 5),
@@ -185,7 +185,8 @@ impl Schedule {
                 }
             }
         }
-        unreachable!("every schedule has a day within nine")
+        // Every schedule has a day within nine; a day later keeps the scheduler alive regardless.
+        t.saturating_add(86400)
     }
 }
 

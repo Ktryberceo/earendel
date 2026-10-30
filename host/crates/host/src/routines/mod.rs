@@ -2,7 +2,9 @@
 //! person's request takes (so the same checks and labels), one at a time behind any model job.
 //! Stored per project in `.earendel/routines.json`; the scheduler is driven by `tick`.
 
+pub mod http;
 pub mod schedule;
+pub mod service;
 pub mod store;
 
 use schedule::{Schedule, Zone};
@@ -10,6 +12,16 @@ use serde_json::{json, Value};
 
 /// A run that starts more than this long after its time is shown "in ritardo".
 pub const GRACE: i64 = 300;
+/// Times outside 1970..3000 are refused when read: no schedule arithmetic can overflow.
+pub const LATEST: i64 = 32_503_680_000;
+
+fn time(value: &Value, what: &str) -> Result<Option<i64>, String> {
+    match value {
+        Value::Null => Ok(None),
+        v => v.as_i64().filter(|t| (0..=LATEST).contains(t)).map(Some).ok_or_else(|| format!("routine: {what} out of range")),
+    }
+}
+
 /// Runs kept per routine.
 pub const HISTORY: usize = 20;
 
@@ -19,6 +31,8 @@ pub enum Outcome {
     Verified,
     /// Delivered with reservations ("Consegnato con riserve").
     Reserved,
+    /// Answered in the chat path (no project job).
+    Answered,
     Failed,
     Stopped,
     NotStarted,
@@ -30,6 +44,7 @@ impl Outcome {
             Outcome::Running => "running",
             Outcome::Verified => "verified",
             Outcome::Reserved => "reserved",
+            Outcome::Answered => "answered",
             Outcome::Failed => "failed",
             Outcome::Stopped => "stopped",
             Outcome::NotStarted => "not_started",
@@ -37,7 +52,7 @@ impl Outcome {
     }
 
     pub fn parse(text: &str) -> Option<Outcome> {
-        [Outcome::Running, Outcome::Verified, Outcome::Reserved, Outcome::Failed, Outcome::Stopped, Outcome::NotStarted]
+        [Outcome::Running, Outcome::Verified, Outcome::Reserved, Outcome::Answered, Outcome::Failed, Outcome::Stopped, Outcome::NotStarted]
             .into_iter()
             .find(|o| o.as_str() == text)
     }
@@ -135,11 +150,17 @@ impl Routine {
 
     /// The run of `session` ended with `outcome`. False when no run of this routine has it.
     pub fn finish(&mut self, session: &str, outcome: Outcome, at: i64) -> bool {
+        self.finish_with(session, outcome, None, at)
+    }
+
+    /// [`Routine::finish`] with a short reason ("app_not_open", "timeout").
+    pub fn finish_with(&mut self, session: &str, outcome: Outcome, detail: Option<&str>, at: i64) -> bool {
         let mut found = false;
         for run in self.history.iter_mut().chain(self.last_run.iter_mut()) {
             if run.session.as_deref() == Some(session) && run.outcome == Outcome::Running {
                 run.outcome = outcome;
                 run.finished = Some(at);
+                run.detail = detail.map(str::to_string);
                 found = true;
             }
         }
@@ -176,14 +197,14 @@ impl Routine {
             project: text("project_id")?,
             schedule: Schedule::from_json(&value["schedule"]).map_err(str::to_string)?,
             enabled: value["enabled"].as_bool().unwrap_or(true),
-            created: value["created"].as_i64().ok_or("routine without created")?,
-            next_run: value["next_run"].as_i64(),
+            created: time(&value["created"], "created")?.ok_or("routine without created")?,
+            next_run: time(&value["next_run"], "next_run")?,
             last_run: match &value["last_run"] {
                 Value::Null => None,
                 run => Some(run_from_json(run)?),
             },
             history: value["history"].as_array().map(|a| a.iter().map(run_from_json).collect()).transpose()?.unwrap_or_default(),
-            pending: value["pending"]["due"].as_i64().map(|due| Pending { due, manual: value["pending"]["manual"].as_bool().unwrap_or(false) }),
+            pending: time(&value["pending"]["due"], "pending")?.map(|due| Pending { due, manual: value["pending"]["manual"].as_bool().unwrap_or(false) }),
         })
     }
 }
@@ -197,13 +218,13 @@ fn run_json(run: &Run) -> Value {
 
 fn run_from_json(value: &Value) -> Result<Run, String> {
     Ok(Run {
-        due: value["due"].as_i64().ok_or("run without due")?,
-        started: value["started"].as_i64().ok_or("run without started")?,
+        due: time(&value["due"], "due")?.ok_or("run without due")?,
+        started: time(&value["started"], "started")?.ok_or("run without started")?,
         manual: value["manual"].as_bool().unwrap_or(false),
         late: value["late"].as_bool().unwrap_or(false),
         session: value["session_id"].as_str().map(str::to_string),
         outcome: value["outcome"].as_str().and_then(Outcome::parse).ok_or("run without outcome")?,
-        finished: value["finished"].as_i64(),
+        finished: time(&value["finished"], "finished")?,
         detail: value["detail"].as_str().map(str::to_string),
     })
 }

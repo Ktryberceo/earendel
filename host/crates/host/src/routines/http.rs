@@ -1,0 +1,154 @@
+//! `/earendel/routines*` on 47321 and the scheduler's tick inside `earendel-host`.
+//!
+//! Every route needs the person's Open WebUI login (the same check as `/earendel/jobs`); a
+//! routine is found only among that account's projects.
+
+use super::schedule::System;
+use super::service::{owner_of, root_dir, HostView, Service};
+use crate::task_loop::http::reply_json;
+use crate::task_loop::state::{lock, turn_busy, Host};
+use crate::task_loop::view::{auth_from, loads_bytes, Headers};
+use crate::task_loop::{Fail, Res};
+use serde_json::{json, Value};
+use std::sync::{Arc, OnceLock};
+
+/// How often the scheduler looks at the clock and the host.
+pub const TICK_SECONDS: u64 = 15;
+const BODY_LIMIT: usize = 16 * 1024;
+
+pub fn shared() -> &'static Service<System> {
+    static SERVICE: OnceLock<Service<System>> = OnceLock::new();
+    SERVICE.get_or_init(|| Service::new(root_dir(), System))
+}
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// What the tick needs from the host's state.
+pub fn view(host: &Host) -> HostView {
+    let active = host.active_values();
+    let working: Vec<_> = active.iter().filter(|t| turn_busy(Some(t))).collect();
+    let finished = lock(&host.last).jobs.iter().map(|j| (j.seq, j.chat_id.clone(), j.result.to_string())).collect();
+    HostView {
+        busy: !working.is_empty(),
+        finished,
+        working_chats: working.iter().map(|t| t.str("chat_id")).filter(|c| !c.is_empty()).collect(),
+    }
+}
+
+/// The scheduler loop: started next to the host's other maintenance loops.
+pub fn spawn(host: Arc<Host>) -> tokio::task::JoinHandle<()> {
+    tokio::task::spawn_local(async move {
+        loop {
+            let view = view(&host);
+            let _ = tokio::task::spawn_blocking(move || shared().tick(&view, now())).await;
+            tokio::time::sleep(std::time::Duration::from_secs(TICK_SECONDS)).await;
+        }
+    })
+}
+
+async fn user_of(host: &Host, headers: &Headers) -> Res<Option<String>> {
+    let ex = host.exchange("GET", "/api/v1/auths/", &auth_from(headers), None, 3.0).await?;
+    if ex.status != 200 {
+        return Ok(None);
+    }
+    let value = loads_bytes(&ex.payload).unwrap_or(Value::Null);
+    Ok(value.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string))
+}
+
+fn reply(code: u16, value: &Value) -> Vec<u8> {
+    reply_json(i64::from(code), &serde_json::to_string(value).unwrap_or_else(|_| "{}".into()))
+}
+
+/// One request on `/earendel/routines*`: the whole reply, status line included.
+pub async fn answer(host: &Arc<Host>, method: &str, route: &str, headers: &Headers, body: &[u8]) -> Res<Vec<u8>> {
+    answer_with(shared(), host, method, route, headers, body).await
+}
+
+pub async fn answer_with(svc: &'static Service<System>, host: &Arc<Host>, method: &str, route: &str, headers: &Headers, body: &[u8]) -> Res<Vec<u8>> {
+    let Some(user) = user_of(host, headers).await? else { return Ok(reply(403, &json!({}))) };
+    let owner = owner_of(&user);
+    let body: Value = if method == "POST" {
+        if body.len() > BODY_LIMIT {
+            return Ok(reply(400, &json!({"reason": "invalid_routine_request"})));
+        }
+        match serde_json::from_slice::<Value>(if body.is_empty() { b"{}" } else { body }) {
+            Ok(v) if v.is_object() => v,
+            _ => return Ok(reply(400, &json!({"reason": "invalid_routine_request"}))),
+        }
+    } else {
+        json!({})
+    };
+    let (method, route) = (method.to_string(), route.to_string());
+    let seq_floor = lock(&host.last).job_seq;
+    let outcome = tokio::task::spawn_blocking(move || {
+        let t = now();
+        match (method.as_str(), route.as_str()) {
+            ("GET", "/earendel/routines") => Some(svc.list(&owner)),
+            ("POST", "/earendel/routines/parse") => Some(svc.parse(&body, t)),
+            ("POST", "/earendel/routines/create") => Some(svc.create(&owner, &body, t)),
+            ("POST", "/earendel/routines/edit") => Some(svc.edit(&owner, &body, t)),
+            ("POST", "/earendel/routines/pause") => Some(svc.pause(&owner, &body, t)),
+            ("POST", "/earendel/routines/delete") => Some(svc.delete(&owner, &body)),
+            ("POST", "/earendel/routines/run") => Some(svc.run_now(&owner, &body, t)),
+            ("POST", "/earendel/routines/claim") => Some(svc.claim(&owner, t)),
+            ("POST", "/earendel/routines/started") => Some(svc.started(&owner, &body, t, seq_floor)),
+            ("POST", "/earendel/routines/failed") => Some(svc.failed(&owner, &body, t)),
+            _ => None,
+        }
+    })
+    .await
+    .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+    Ok(match outcome {
+        None => reply(404, &json!({})),
+        Some(Ok(value)) => reply(200, &value),
+        Some(Err((code, reason))) => reply(code, &json!({"reason": reason})),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task_loop::testing::{host_with, ok, quiet_services, run, scratch};
+
+    fn status(reply: &[u8]) -> (u16, Value) {
+        let text = String::from_utf8_lossy(reply);
+        let code = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+        let body = text.split("\r\n\r\n").nth(1).unwrap_or("{}");
+        (code, serde_json::from_str(body).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn routes_need_the_login_and_reach_only_that_accounts_projects() {
+        let dir = scratch("routines-http");
+        let root = dir.join("Projects");
+        let owner = owner_of("user-1");
+        std::fs::create_dir_all(root.join(&owner).join("progetto-aaaaaaaaaaaa")).unwrap();
+        let svc: &'static Service<System> = Box::leak(Box::new(Service::new(root, System)));
+        let (host, _calls) = host_with(&dir, quiet_services(), Box::new(|call| {
+            let signed = call.headers.get("authorization").is_some_and(|v| v == "Bearer good");
+            if signed { ok(200, br#"{"id":"user-1"}"#) } else { ok(401, b"{}") }
+        }));
+        let mut good = Headers::new();
+        good.insert("authorization".into(), "Bearer good".into());
+        let bad = Headers::new();
+        let create = br#"{"name":"Notte","request":"esegui i test","project_id":"progetto-aaaaaaaaaaaa","schedule_text":"ogni giorno alle 3"}"#;
+        run(&host, async {
+            let (code, _) = status(&answer_with(svc, &host, "GET", "/earendel/routines", &bad, b"").await.unwrap());
+            assert_eq!(code, 403);
+            let (code, made) = status(&answer_with(svc, &host, "POST", "/earendel/routines/create", &good, create).await.unwrap());
+            assert_eq!(code, 200, "{made}");
+            assert_eq!(made["routine"]["schedule_text"], "Ogni giorno alle 03:00");
+            let (_, listed) = status(&answer_with(svc, &host, "GET", "/earendel/routines", &good, b"").await.unwrap());
+            assert_eq!(listed["routines"].as_array().map(Vec::len), Some(1));
+            let (code, refused) = status(&answer_with(svc, &host, "POST", "/earendel/routines/create", &good, b"[1]").await.unwrap());
+            assert_eq!((code, refused["reason"].as_str()), (400, Some("invalid_routine_request")));
+            let (code, _) = status(&answer_with(svc, &host, "POST", "/earendel/routines/nothing", &good, b"{}").await.unwrap());
+            assert_eq!(code, 404);
+            let (code, claim) = status(&answer_with(svc, &host, "POST", "/earendel/routines/claim", &good, b"").await.unwrap());
+            assert_eq!((code, claim["run"].clone()), (200, Value::Null));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
