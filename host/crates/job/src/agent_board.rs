@@ -68,6 +68,7 @@ pub fn role_text(kind: &str) -> &'static str {
         "explore" => "Esplorazione",
         "diagnose" => "Diagnosi",
         "experiment" => "Esperimento",
+        "build" => "Costruzione",
         _ => "Aiuto",
     }
 }
@@ -380,6 +381,7 @@ mod tests {
         assert_eq!(tree["last_step"]["text"], "read_file \u{b7} main.py", "the job's own step stays");
         assert_eq!(tree["agents"][0]["last_step"]["seq"], 5);
         assert_eq!((tree["agents"][0]["status"].clone(), tree["agents"][0]["role_text"].clone()), (json!("working"), json!("Esplorazione")));
+        assert_eq!(role_text("build"), "Costruzione");
         agent.close(Ok(&json!({"ok": true, "result": "In main.py, riga 3."})));
         board.step("write_file", &json!({"path": "main.py", "content": "x"}), Some(6));
         let tree = board.snapshot(monotonic());
