@@ -2938,7 +2938,7 @@ impl Job {
             .map(|(path, lines)| (path.rsplit('/').next().unwrap_or(&path).to_string(), lines))
             .collect();
         let request = py::str_of(py::idx(&contract, "request")?);
-        let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, &today());
+        let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, h.today.as_deref());
         let generator = CheckerGenerator {
             job: self, h, messages, schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
             limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
