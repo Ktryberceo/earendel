@@ -479,11 +479,16 @@ fn the_daily_budget_stops_the_next_call_before_it_leaves() {
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 0.01)), &[(Provider::Anthropic, FAKE_KEY)]);
     let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
     assert!(text_of(&lines(&body)).contains("Ciao Giuseppe"));
+    // The answer's bound was lowered to what one cent pays for at $10/M (under 1,000 tokens).
+    let first = calls.lock().unwrap()[0].json();
+    let bound = first["max_tokens"].as_u64().unwrap();
+    assert!((256..1000).contains(&bound), "{bound}");
     let status: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/cloud", None, &[]).1).unwrap();
     assert!((status["today"]["spent_usd"].as_f64().unwrap() - 0.007).abs() < 1e-9, "{status}");
     assert_eq!(status["today"]["calls"], 1);
+    assert_eq!(status["today"]["reserved_usd"].as_f64(), Some(0.0), "nothing held once the call ended");
     assert_eq!(status["daily_budget_usd"].as_f64(), Some(0.01));
-    // Second call: 0.007 + 0.007 would pass the cent (the estimate counts the last call's size).
+    // Second call: 0.3 cents left minus the prompt pays for fewer than 256 answer tokens: refused.
     let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
     let text = text_of(&lines(&body));
     assert!(text.contains("Locale") && text.contains("budget"), "{text}");

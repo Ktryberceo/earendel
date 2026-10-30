@@ -156,6 +156,7 @@ struct Ended {
     request_id: String,
     outcome: &'static str,
     started: Instant,
+    reservation: usage::Reservation,
 }
 
 impl Cloud {
@@ -273,9 +274,7 @@ impl Cloud {
 
     fn finish(&self, e: Ended) {
         let cost = e.price.cost(e.input_tokens, e.output_tokens);
-        if e.outcome != "failed_before_answer" {
-            self.usage.add(cost, e.input_tokens, e.output_tokens);
-        }
+        self.usage.settle(e.reservation, cost, e.input_tokens, e.output_tokens, e.outcome != "failed_before_answer");
         self.egress.append(&egress::Record {
             provider: e.provider.id().into(),
             model: e.price.id.clone(),
@@ -309,12 +308,24 @@ impl Cloud {
         }
         let price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| format!("{model_id} non ha un prezzo nelle Impostazioni"))?;
         let key = self.keys.get(provider).ok_or_else(|| format!("manca la chiave di {}", provider.label()))?;
-        self.usage.admit(cfg.daily_budget_usd)?;
-        let payload = match provider {
+        let mut payload = match provider {
             Provider::Anthropic => anthropic::request(body, &model_id),
             Provider::OpenAI => openai::request(body, &model_id),
         }
         .map_err(|e| format!("richiesta non convertibile ({e})"))?;
+        // The budget: the prompt at one token per 3 bytes (more than providers count for text) and
+        // the answer's whole bound are reserved before anything leaves; the bound is lowered to
+        // what the budget left pays for (usage.rs).
+        let bound_key = match provider {
+            Provider::Anthropic => "max_tokens",
+            Provider::OpenAI => "max_completion_tokens",
+        };
+        let wanted = payload[bound_key].as_u64().unwrap_or(translate::DEFAULT_OUTPUT_TOKENS as u64);
+        let prompt_tokens = (payload.to_string().len() / 3) as u64;
+        let input_usd = price.cost(prompt_tokens, 0);
+        let per_token = price.output_per_mtok.unwrap_or(0.0) / 1e6;
+        let reservation = self.usage.reserve(cfg.daily_budget_usd, input_usd, per_token, wanted)?;
+        payload[bound_key] = json!(reservation.max_tokens);
         let bytes = payload.to_string().into_bytes();
         let base = pc.base_url.trim_end_matches('/');
         let mut headers = vec![("Content-Type".to_string(), "application/json".to_string()), ("Accept".to_string(), "text/event-stream".to_string()),
@@ -335,7 +346,7 @@ impl Cloud {
         self.active.fetch_add(1, Ordering::SeqCst);
         let out_guard = Out(self.clone());
         let mut ended = Ended { provider, price: price.clone(), bytes_out: bytes.len() as u64, bytes_in: 0, input_tokens: 0, output_tokens: 0,
-                                request_id: String::new(), outcome: "failed_before_answer", started };
+                                request_id: String::new(), outcome: "failed_before_answer", started, reservation };
         let mut up = match net::urlopen(&request) {
             Ok(r) => r,
             Err(e) => {

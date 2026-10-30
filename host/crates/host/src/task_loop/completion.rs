@@ -43,13 +43,22 @@ pub fn prepare_completion(host: &Host, raw: &[u8]) -> Res<Vec<u8>> {
     dumps_utf8(&body)
 }
 
-/// The chat's cloud choice applied to `raw` (`cloud-chats.json`): (request, names a cloud model).
-fn cloud_choice(raw: Vec<u8>) -> Res<(Vec<u8>, bool)> {
+/// The chat's cloud choice applied to `raw` (the caller's own `cloud-chats/<account>.json`):
+/// (request, names a cloud model). The sign-in is looked up only when some choice exists.
+async fn cloud_choice(host: &Host, raw: Vec<u8>, headers: &Headers) -> Res<(Vec<u8>, bool)> {
+    let dir = crate::cloud_gate::support_dir();
+    if !crate::cloud_gate::any_choices(&dir) {
+        return Ok((raw, false));
+    }
     let Ok(mut body) = loads_utf8(&raw) else { return Ok((raw, false)) };
     if !is_dict(&body) {
         return Ok((raw, false));
     }
-    let choices = crate::cloud_gate::load_choices(&crate::cloud_gate::support_dir());
+    let auth = auth_from(headers);
+    let ex = host.exchange("GET", "/api/v1/auths/", &auth, None, 3.0).await?;
+    let user = if ex.status == 200 { loads_bytes(&ex.payload).ok().and_then(|v| get(&v, "id").as_str().map(str::to_string)) } else { None };
+    let Some(user) = user.filter(|u| !u.is_empty()) else { return Ok((raw, false)) };
+    let choices = crate::cloud_gate::load_choices(&dir, &crate::cloud_gate::account_key(&user));
     if choices.is_empty() || !crate::cloud_gate::choose_model(&mut body, &choices) {
         return Ok((raw, false));
     }
@@ -630,7 +639,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     let raw = prepare_completion(host, &raw)?;
     // The person chose a cloud model for this chat: the request names it, and the engine's cloud
     // gate answers (or falls back to the local model and says why). Projects and skills never.
-    let (raw, cloud_turn) = if skill { (raw, false) } else { cloud_choice(raw)? };
+    let (raw, cloud_turn) = if skill { (raw, false) } else { cloud_choice(host, raw, headers).await? };
     if !trace.validation_run() && !skill && !cloud_turn {
         pin_chat_model(host, &raw);
     }

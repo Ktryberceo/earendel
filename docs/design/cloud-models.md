@@ -349,8 +349,15 @@ Choices made while building, with reasons:
   written to a file, a log, the egress record or a reply.
 - **Budget in dollars.** The providers bill in dollars; converting would add an exchange rate
   that is not verified. The app shows "Oggi 0,12 $ di 2,00 $".
-- **The budget's estimate is today's largest call.** A call's cost is known only at its end, so a
-  call is refused when what is spent plus the largest call so far would pass the budget.
+- **The budget reserves before anything leaves.** A call's cost is known only at its end, so the
+  gate reserves the prompt's estimated cost (one token per 3 bytes) plus the answer's whole bound,
+  under one lock with the calls already in flight. The bound is lowered to what the remaining
+  budget pays for, and a call is refused below 256 answer tokens. At the end the reservation
+  becomes the real cost. Concurrent calls cannot together pass the budget (security review,
+  2026-10-30).
+- **Choices are per account.** `cloud-chats/<account>.json`: the account key is the one the
+  Projects folder uses. A choice is saved only for a chat Open WebUI shows the caller, and each
+  person reads only their own (security review, 2026-10-30).
 - **Choice per chat, local unless chosen.** The status bar's chip opens a menu: "Sul Mac" or each
   usable cloud model. The host rewrites only plain chat turns. Developer jobs, skills and
   commands are dispatched before that and stay local until per-project consent (§5 rule 3) exists.

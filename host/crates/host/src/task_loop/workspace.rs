@@ -512,8 +512,11 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
     let reply = |code: i64, value: Value| reply_json(code, &text(&value));
     if method == "GET" && route == STATUS {
         let h = host.clone();
+        // The account folder's name is the account key (`account` above): each person sees only
+        // their own chats' cloud choices.
+        let key = account.file_name().and_then(|n| n.to_str()).map(str::to_string);
         let (resident, heavy, downloads, cloud) = tokio::task::spawn_blocking(move || {
-            (h.services.heavy.resident(), h.services.heavy.status(false).unwrap_or(Value::Null), h.services.heavy.downloads(), h.services.heavy.cloud())
+            (h.services.heavy.resident(), h.services.heavy.status(false).unwrap_or(Value::Null), h.services.heavy.downloads(), h.services.heavy.cloud(key.as_deref()))
         })
         .await
         .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;

@@ -2,8 +2,11 @@
 //! the keys, the budget and the egress record, lives in the model engine (`earendel-engine`,
 //! `cloud` module); the host only:
 //!
-//! - remembers, per chat, whether the person chose a cloud model for it (`cloud-chats.json`; the
-//!   chat's next request then names that model; no entry means the chat's own local model);
+//! - remembers, per account and per chat, whether the person chose a cloud model for it
+//!   (`cloud-chats/<account>.json`, the account as the Projects folder names it; the chat's next
+//!   request then names that model; no entry means the chat's own local model). A choice is saved
+//!   only for a chat Open WebUI shows the caller (checked by the route), and each account reads
+//!   and writes only its own file;
 //! - passes the app's Settings changes to the engine with the engine's admin token (the app never
 //!   sees that token, the engine never sees the person's sign-in);
 //! - puts the gate's state in the status bar (`GET /earendel/status` → `cloud`).
@@ -22,7 +25,7 @@ pub const ROUTE: &str = "/earendel/cloud";
 pub const CONFIG: &str = "/earendel/cloud/config";
 pub const KEY: &str = "/earendel/cloud/key";
 pub const CHAT: &str = "/earendel/cloud/chat";
-pub const CHOICES_FILE: &str = "cloud-chats.json";
+pub const CHOICES_DIR: &str = "cloud-chats";
 /// The key for the chat the native app has not created yet (its first turn has no chat id).
 pub const NEW_CHAT: &str = "new";
 /// The engine's admin token file (the engine makes it, see `earendel_engine::cloud::ADMIN_FILE`).
@@ -39,6 +42,25 @@ pub fn support_dir() -> PathBuf {
         Ok(d) if !d.is_empty() => PathBuf::from(d),
         _ => PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel"),
     }
+}
+
+/// The account's key: the first 24 hex digits of SHA-256 of the Open WebUI user id (as
+/// `workspace::account` names the Projects folder).
+pub fn account_key(user_id: &str) -> String {
+    pycompat::text::sha256_hex(user_id.as_bytes())[..24].to_string()
+}
+
+pub fn account_ok(account: &str) -> bool {
+    account.len() == 24 && account.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+}
+
+fn choices_path(dir: &Path, account: &str) -> Option<PathBuf> {
+    account_ok(account).then(|| dir.join(CHOICES_DIR).join(format!("{account}.json")))
+}
+
+/// True when some account has chosen a cloud model for some chat (no sign-in lookup otherwise).
+pub fn any_choices(dir: &Path) -> bool {
+    !refused(dir) && std::fs::read_dir(dir.join(CHOICES_DIR)).map(|mut d| d.next().is_some()).unwrap_or(false)
 }
 
 /// A chat id as Open WebUI makes them (or [`NEW_CHAT`]).
@@ -60,25 +82,27 @@ fn refused(dir: &Path) -> bool {
     crate::resident_model::io::test_isolation() && crate::resident_model::io::in_real_support(dir)
 }
 
-pub fn load_choices(dir: &Path) -> BTreeMap<String, String> {
+pub fn load_choices(dir: &Path, account: &str) -> BTreeMap<String, String> {
     if refused(dir) {
         return BTreeMap::new();
     }
-    let Ok(text) = std::fs::read_to_string(dir.join(CHOICES_FILE)) else { return BTreeMap::new() };
+    let Some(path) = choices_path(dir, account) else { return BTreeMap::new() };
+    let Ok(text) = std::fs::read_to_string(path) else { return BTreeMap::new() };
     let Ok(Value::Object(o)) = serde_json::from_str::<Value>(&text) else { return BTreeMap::new() };
     o.into_iter()
         .filter_map(|(k, v)| v.as_str().filter(|n| chat_id_ok(&k) && cloud_name_ok(n)).map(|n| (k.clone(), n.to_string())))
         .collect()
 }
 
-fn save_choices(dir: &Path, map: &BTreeMap<String, String>) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+fn save_choices(dir: &Path, account: &str, map: &BTreeMap<String, String>) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if refused(dir) {
         return Err(std::io::Error::other("test isolation: the real support folder"));
     }
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join(CHOICES_FILE);
-    let tmp = dir.join(format!(".{CHOICES_FILE}.{}.tmp", std::process::id()));
+    let path = choices_path(dir, account).ok_or_else(|| std::io::Error::other("invalid account"))?;
+    let folder = dir.join(CHOICES_DIR);
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
+    let tmp = folder.join(format!(".{account}.{}.tmp", std::process::id()));
     let text = serde_json::to_string(&map.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<Map<String, Value>>())?;
     {
         let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
@@ -160,38 +184,42 @@ pub fn engine_call(port: u16, method: &str, path: &str, body: Option<&Value>, ad
     Some((status, serde_json::from_slice(&rest).unwrap_or(Value::Null)))
 }
 
-/// The gate's state for the status bar, with the chats' choices; `None` when the engine has no
-/// gate (Ollama) or does not answer.
-pub fn bar_state() -> Option<Value> {
+/// The gate's state for the status bar, with this account's choices; `None` when the engine has
+/// no gate (Ollama) or does not answer.
+pub fn bar_state(account: Option<&str>) -> Option<Value> {
     let (status, mut v) = engine_call(engine_port()?, "GET", ROUTE, None, None)?;
     if status != 200 || !v.is_object() || v.get("providers").is_none() {
         return None;
     }
-    v["chats"] = json!(load_choices(&support_dir()));
+    v["chats"] = json!(account.map(|a| load_choices(&support_dir(), a)).unwrap_or_default());
     Some(v)
 }
 
-/// `/earendel/cloud…` for the signed-in person (the caller checked the sign-in):
+/// `/earendel/cloud…` for the signed-in person whose account key is `account` (the caller checked
+/// the sign-in and, for `POST /earendel/cloud/chat`, that Open WebUI shows them the chat):
 /// `GET /earendel/cloud`, `POST /earendel/cloud/config`, `POST /earendel/cloud/key`,
 /// `GET|POST /earendel/cloud/chat`.
-pub fn answer(method: &str, route: &str, body: &[u8]) -> (i64, Value) {
-    answer_in(&support_dir(), engine_port(), method, route, body)
+pub fn answer(account: &str, method: &str, route: &str, body: &[u8]) -> (i64, Value) {
+    answer_in(&support_dir(), engine_port(), account, method, route, body)
 }
 
 /// [`answer`] with the support folder and engine port given (tests pass scratch ones).
-pub fn answer_in(dir: &Path, port: Option<u16>, method: &str, route: &str, body: &[u8]) -> (i64, Value) {
+pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, route: &str, body: &[u8]) -> (i64, Value) {
+    if !account_ok(account) {
+        return (403, json!({"reason": "authentication_required"}));
+    }
     let parsed: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(Value::Null) };
     if method == "POST" && !parsed.is_object() {
         return (400, json!({"reason": "invalid_json"}));
     }
     match (method, route) {
-        ("GET", CHAT) => (200, json!({"chats": load_choices(dir)})),
+        ("GET", CHAT) => (200, json!({"chats": load_choices(dir, account)})),
         ("POST", CHAT) => {
             let id = parsed["chat_id"].as_str().unwrap_or("");
             if !chat_id_ok(id) {
                 return (400, json!({"reason": "invalid_chat_id"}));
             }
-            let mut choices = load_choices(dir);
+            let mut choices = load_choices(dir, account);
             match &parsed["model"] {
                 Value::Null => {
                     choices.remove(id);
@@ -208,7 +236,7 @@ pub fn answer_in(dir: &Path, port: Option<u16>, method: &str, route: &str, body:
             if id != NEW_CHAT && parsed["from_new"] == json!(true) {
                 choices.remove(NEW_CHAT);
             }
-            match save_choices(dir, &choices) {
+            match save_choices(dir, account, &choices) {
                 Ok(()) => (200, json!({"chats": choices})),
                 Err(e) => (500, json!({"reason": "not_saved", "detail": e.to_string()})),
             }
@@ -226,7 +254,7 @@ pub fn answer_in(dir: &Path, port: Option<u16>, method: &str, route: &str, body:
             match engine_call(port, method, route, (method == "POST").then_some(&parsed), admin.as_deref()) {
                 Some((status, mut v)) => {
                     if status == 200 && v.is_object() {
-                        v["chats"] = json!(load_choices(dir));
+                        v["chats"] = json!(load_choices(dir, account));
                     }
                     (status as i64, v)
                 }
@@ -268,7 +296,8 @@ mod tests {
     #[test]
     fn choices_are_saved_private_validated_and_moved_from_the_new_chat() {
         let dir = scratch("choices");
-        let post = |b: Value| answer_in(&dir, None, "POST", CHAT, b.to_string().as_bytes());
+        let me = account_key("user-1");
+        let post = |b: Value| answer_in(&dir, None, &me, "POST", CHAT, b.to_string().as_bytes());
         assert_eq!(post(json!({"chat_id": "new", "model": "cloud/anthropic/claude-opus-5-5"})).0, 200);
         let (code, v) = post(json!({"chat_id": "c-42", "model": "cloud/anthropic/claude-opus-5-5", "from_new": true}));
         assert_eq!(code, 200);
@@ -279,13 +308,29 @@ mod tests {
         let (_, v) = post(json!({"chat_id": "c-42", "model": null}));
         assert_eq!(v["chats"], json!({}), "back to local");
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(dir.join(CHOICES_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(choices_path(&dir, &me).unwrap()).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(dir.join(CHOICES_DIR)).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn each_account_sees_and_changes_only_its_own_choices() {
+        let dir = scratch("accounts");
+        let (a, b) = (account_key("user-a"), account_key("user-b"));
+        assert_ne!(a, b);
+        let (code, _) = answer_in(&dir, None, &a, "POST", CHAT, br#"{"chat_id": "new", "model": "cloud/anthropic/claude-opus-5-5"}"#);
+        assert_eq!(code, 200);
+        assert_eq!(answer_in(&dir, None, &b, "GET", CHAT, b"").1["chats"], json!({}), "B does not see A's choice");
+        assert_eq!(load_choices(&dir, &b), BTreeMap::new(), "B's first chat stays on the Mac");
+        assert_eq!(load_choices(&dir, &a).get(NEW_CHAT).map(String::as_str), Some("cloud/anthropic/claude-opus-5-5"));
+        assert_eq!(answer_in(&dir, None, "../x", "GET", CHAT, b"").0, 403, "no account, no file");
+        assert!(any_choices(&dir));
     }
 
     #[test]
     fn settings_need_the_engine_and_its_token() {
         let dir = scratch("settings");
-        assert_eq!(answer_in(&dir, None, "GET", ROUTE, b"").0, 404);
+        let me = account_key("user-1");
+        assert_eq!(answer_in(&dir, None, &me, "GET", ROUTE, b"").0, 404);
         // An engine that answers 200 and records the admin header it got.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -301,17 +346,17 @@ mod tests {
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             }
         });
-        let (code, _) = answer_in(&dir, Some(port), "POST", CONFIG, br#"{"enabled": true}"#);
+        let (code, _) = answer_in(&dir, Some(port), &me, "POST", CONFIG, br#"{"enabled": true}"#);
         assert_eq!(code, 503, "no admin token yet: nothing is sent");
         let token = "ab".repeat(32);
         std::fs::write(dir.join(ADMIN_FILE), format!("{token}\n")).unwrap();
-        let (code, v) = answer_in(&dir, Some(port), "POST", CONFIG, br#"{"enabled": true}"#);
+        let (code, v) = answer_in(&dir, Some(port), &me, "POST", CONFIG, br#"{"enabled": true}"#);
         assert_eq!(code, 200, "{v}");
         assert_eq!(v["chats"], json!({}));
         let sent = seen.lock().unwrap().clone();
         assert!(sent.starts_with("POST /earendel/cloud/config "), "{sent}");
         assert!(sent.contains(&format!("X-Earendel-Admin: {token}")));
-        let (code, _) = answer_in(&dir, Some(port), "GET", ROUTE, b"");
+        let (code, _) = answer_in(&dir, Some(port), &me, "GET", ROUTE, b"");
         assert_eq!(code, 200);
         assert!(!seen.lock().unwrap().contains("X-Earendel-Admin"), "reads carry no token");
     }
