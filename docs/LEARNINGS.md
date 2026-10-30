@@ -159,6 +159,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-30 — A route the handler serves is not reachable until the route list names it.**
+  `developer_sessions::control::handle_control` answers 404 for any path missing from `ROUTES` before
+  `routes()` runs, so the recipe routes added on 2026-10-29 were dead in the app while their session
+  tests (which call the methods directly) passed. Test the dispatch, not only the method:
+  `route_list_tests::every_handled_route_is_listed` now reads the handler's own source.
+- **2026-10-30 — Scheduled work must not need a stored login.** A job is a chat completion carrying
+  the person's Open WebUI token; keeping that token in the host to start routines would be credential
+  handling. The host decides when a run may start and the signed-in app claims it and sends it like a
+  person (unseen web view, same page scripts). Endpoints that let the app do this take a Bearer header
+  only and refuse any request with Origin or a non-`none` Sec-Fetch-Site: with cookies accepted, any web
+  page could have created a routine (automated review, fixed before merge).
+
 - **2026-10-30 — What looks like a double job can be a double construction.** The live test showed two
   journals for one request, 30 ms apart. The chat sent once: `owned.rs` builds the job once to validate
   it (`admit`) and again to run it (`run_owned_body`), and `construct_job` opened the journal. Side
