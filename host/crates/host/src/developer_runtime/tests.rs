@@ -661,7 +661,7 @@ fn the_delivery_says_which_helpers_really_worked() {
                 json!({"phase": "delegate", "kind": "diagnose", "ok": false, "reason": "stopped_by_person"}),
                 json!({"phase": "delegate", "kind": "experiment", "ok": false, "reason": "subagent_timeout"})];
     let used = super::with_helpers("Fatto.", "uno strumento", &rows);
-    assert_eq!(used, "Fatto.\n\nAiutanti: 3, uno alla volta: esplorazione (riuscita), diagnosi (fermata da te), esperimento (non riuscito).");
+    assert_eq!(used, "Fatto.\n\nAiutanti: 3, uno alla volta: esplorazione (riuscita), controllo (fermato da te), esperimento (non riuscito).");
 }
 
 /// Builder parts (2026-10-30): what each built, its check, whether it was merged, and whether

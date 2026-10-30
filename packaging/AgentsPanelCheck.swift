@@ -40,7 +40,7 @@ enum AgentsPanelCheck {
         job["agents"] = [
             row("a1", "Esplorazione", "working", "Al lavoro", goal: "Trova dove si legge il file CSV e come si separano le colonne.",
                 ms: 48_000, step: "read_file · spese.py", stoppable: true),
-            row("a2", "Diagnosi", "working", "Al lavoro", goal: "Perché il test del totale fallisce con le virgole decimali?",
+            row("a2", "Controllo", "working", "Al lavoro", goal: "Perché il test del totale fallisce con le virgole decimali?",
                 ms: 21_000, step: "run_command · python3 -m unittest", stoppable: true),
         ]
         return ["active": true, "jobs": [job], "empty_text": "Nessun agente al lavoro"]
@@ -52,7 +52,7 @@ enum AgentsPanelCheck {
         job["agents"] = [
             row("a1", "Esplorazione", "done", "Fatto", goal: "Trova dove si legge il file CSV e come si separano le colonne.",
                 ms: 61_000, step: "read_file · spese.py", summary: "In spese.py, riga 12: csv.reader con delimiter=';'.", stoppable: false),
-            row("a2", "Diagnosi", "stopped", "Fermato", goal: "Perché il test del totale fallisce con le virgole decimali?",
+            row("a2", "Controllo", "stopped", "Fermato", goal: "Perché il test del totale fallisce con le virgole decimali?",
                 ms: 33_000, step: "run_command · python3 -m unittest", summary: "Fermato dalla persona", stoppable: false),
         ]
         return ["active": true, "jobs": [job], "empty_text": "Nessun agente al lavoro"]
@@ -102,7 +102,7 @@ enum AgentsPanelCheck {
         expect(view.rowViews.count == 3 && view.rowViews.map(\.child) == [false, true, true], "job then its two subagents")
         expect(view.rowViews.allSatisfy { $0.stopButton != nil }, "Ferma on every running row")
         let second = view.rowViews[2]
-        expect(second.stopButton?.accessibilityLabel() == "Ferma Diagnosi", "Stop named for VoiceOver")
+        expect(second.stopButton?.accessibilityLabel() == "Ferma Controllo", "Stop named for VoiceOver")
         expect(second.frame.minX == view.rowViews[0].frame.minX && second.frame.width == view.rowViews[0].frame.width, "rows share the width")
         let column = second.convert(second.bounds, to: view)
         expect(column.maxX <= view.bounds.width, "row inside the window")
