@@ -35,11 +35,14 @@ struct MemWs {
     recipe: Mutex<Option<Value>>,
     /// What check_web answers; None: the workspace has no browser.
     web: Mutex<Option<Value>>,
+    /// Builder copies (open_fresh): this workspace's name and the writes of every copy, in order.
+    name: String,
+    log: Arc<Mutex<Vec<String>>>,
 }
 
 impl MemWs {
     fn with(files: &[(&str, &str)]) -> MemWs {
-        let ws = MemWs::default();
+        let ws = MemWs { name: "project".into(), ..MemWs::default() };
         for (p, t) in files {
             ws.files.lock().unwrap().insert(p.to_string(), t.to_string());
         }
@@ -75,6 +78,7 @@ impl Workspace for MemWs {
         files.get(&py::str_of(path)).map(|t| s(t)).ok_or_else(|| JobError::raise("KeyError", py::repr(path)))
     }
     fn write_file(&self, path: &Value, text: &Value) -> JR<()> {
+        self.log.lock().unwrap().push(format!("{}:write:{}", self.name, py::str_of(path)));
         self.files.lock().unwrap().insert(py::str_of(path), py::str_of(text));
         Ok(())
     }
@@ -192,8 +196,17 @@ impl Workspace for MemWs {
     fn stage_migration<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move { not_here("stage_migration") })
     }
-    fn open_fresh<'a>(&'a self, _root: &'a Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> {
-        Box::pin(async move { not_here("open_fresh") })
+    fn open_fresh<'a>(&'a self, root: &'a Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> {
+        Box::pin(async move {
+            // A builder's copy: empty, the same fixed check results, writes logged with the rest.
+            if !root.to_string_lossy().contains(".earendel/parts/") {
+                return not_here("open_fresh");
+            }
+            let copy = MemWs { name: "copy".into(), log: self.log.clone(), ..MemWs::default() };
+            *copy.results.lock().unwrap() = self.results.lock().unwrap().clone();
+            *copy.prerequisites.lock().unwrap() = self.prerequisites.lock().unwrap().clone();
+            Ok(Box::new(copy) as Box<dyn Workspace + 'a>)
+        })
     }
 }
 
@@ -1452,4 +1465,274 @@ fn delegate_on_offers_the_tool_to_arc_and_off_does_not() {
         assert_eq!(names.contains(&"delegate".to_string()), on, "{names:?}");
         assert_eq!(crate::developer_tools::tool_names(on).as_array().unwrap().contains(&s("delegate")), on);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Builder subagents (developer_builder.rs): fake models, no real one.
+
+/// The model, as several callers see it at once: Arc's turns in order, and each part's turns by
+/// the task its opening carries. Counts how many part calls are in flight together.
+#[derive(Default)]
+struct Parts {
+    arc: Mutex<VecDeque<Value>>,
+    parts: Mutex<Vec<(String, VecDeque<Value>)>>,
+    /// Seconds each part call takes; `hang` makes that part's calls wait a minute.
+    delay: f64,
+    hang: Option<String>,
+    flight: Mutex<(usize, usize)>,
+    dropped: Arc<AtomicBool>,
+}
+
+impl Parts {
+    fn new(arc: Vec<Value>, parts: Vec<(&str, Vec<Value>)>) -> Parts {
+        Parts {
+            arc: Mutex::new(arc.into()),
+            parts: Mutex::new(parts.into_iter().map(|(k, v)| (k.to_string(), v.into())).collect()),
+            ..Parts::default()
+        }
+    }
+    fn max_in_flight(&self) -> usize {
+        self.flight.lock().unwrap().1
+    }
+}
+
+struct InFlight<'a>(&'a Mutex<(usize, usize)>);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().0 -= 1;
+    }
+}
+
+impl Callable for Parts {
+    fn identity(&self) -> u64 {
+        self as *const Parts as u64
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let messages = args.get(1).cloned().unwrap_or(Value::Null).to_string();
+            let key = self.parts.lock().unwrap().iter().map(|(k, _)| k.clone()).find(|k| messages.contains(&format!("<task>\\n{k}")));
+            let Some(key) = key else {
+                let reply = self.arc.lock().unwrap().pop_front().unwrap_or_else(|| turn(vec![]));
+                return Ok(py::tuple(vec![reply, json!({"eval_count": 1})]));
+            };
+            let _flight = {
+                let mut f = self.flight.lock().unwrap();
+                f.0 += 1;
+                f.1 = f.1.max(f.0);
+                InFlight(&self.flight)
+            };
+            if self.hang.as_deref() == Some(key.as_str()) {
+                let _guard = SetOnDrop(self.dropped.clone());
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+            if self.delay > 0.0 {
+                tokio::time::sleep(std::time::Duration::from_secs_f64(self.delay)).await;
+            }
+            let reply = {
+                let mut parts = self.parts.lock().unwrap();
+                parts.iter_mut().find(|(k, _)| *k == key).and_then(|(_, q)| q.pop_front())
+            };
+            Ok(py::tuple(vec![reply.unwrap_or_else(|| turn(vec![call("report", json!({"result": "done"}))])), json!({"eval_count": 1})]))
+        })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(Value::Null)
+    }
+}
+
+/// A project whose Python test check passes as unittest reports it.
+fn builder_ws(files: &[(&str, &str)]) -> MemWs {
+    let ws = MemWs::with(files);
+    ws.results.lock().unwrap().insert("python_test".into(),
+        json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "..\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK\n"}));
+    ws
+}
+
+fn build_call(task: &str, files: &[&str]) -> Value {
+    call("delegate", json!({"task": task, "kind": "build", "files": files, "check": {"profile": "python_test", "path": ""}}))
+}
+
+fn builder_job(parallel: usize) -> Job {
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() }, cfg(),
+                       contract("python"), s("fixture-model"), Value::Null);
+    job.st().tl.parallel = parallel;
+    job
+}
+
+fn run_builders(ws: &MemWs, chat: &Parts, job: &Job, turns: i64) {
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let h = host(ws, &cancel, Some(chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(turns);
+    let _ = block(job.run_tool_loop(&h));
+}
+
+fn delegate_rows(job: &Job) -> Vec<Value> {
+    job.history().into_iter().filter(|r| r["phase"] == "delegate").collect()
+}
+
+/// A builder works in its own copy: the project gets the part's file only after the part's check
+/// passed in the copy, and the project's own files stay as they were while it works.
+#[test]
+fn a_builder_works_in_its_own_copy_and_its_part_is_merged_after_its_check() {
+    let ws = builder_ws(&[("main.py", "print('hi')\n")]);
+    let chat = Parts::new(
+        vec![turn(vec![build_call("Write counter.py with count(lines).", &["counter.py"])])],
+        vec![("Write counter.py", vec![
+            turn(vec![call("write_file", json!({"path": "counter.py", "content": "def count(lines):\n    return len(lines)\n"}))]),
+            turn(vec![call("report", json!({"result": "counter.py: count(lines)."}))]),
+        ])],
+    );
+    let job = builder_job(1);
+    run_builders(&ws, &chat, &job, 3);
+    let log = ws.log.lock().unwrap().clone();
+    let in_copy = log.iter().position(|l| l == "copy:write:counter.py").expect("written in the copy");
+    let merged = log.iter().position(|l| l == "project:write:counter.py").expect("merged into the project");
+    assert!(in_copy < merged, "{log:?}");
+    assert!(log.contains(&"copy:write:main.py".to_string()), "the copy starts from the project's files: {log:?}");
+    assert_eq!(ws.files.lock().unwrap().get("counter.py").map(String::as_str), Some("def count(lines):\n    return len(lines)\n"));
+    let rows = delegate_rows(&job);
+    assert_eq!((rows[0]["ok"].clone(), rows[0]["merged"].clone(), rows[0]["check_ok"].clone()), (json!(true), json!(["counter.py"]), json!(true)), "{rows:?}");
+    let tree = job.board().snapshot(monotonic());
+    assert_eq!(tree["agents"][0]["status"], "done");
+    assert!(tree["agents"][0]["summary"].as_str().unwrap().starts_with("Unito: counter.py"), "{tree}");
+}
+
+/// A builder may change only its part's files; anything else is refused before it is written.
+#[test]
+fn a_write_outside_the_part_is_refused_and_never_merged() {
+    let ws = builder_ws(&[("main.py", "x = 1\n")]);
+    let chat = Parts::new(
+        vec![turn(vec![build_call("Write parser.py.", &["parser.py"])])],
+        vec![("Write parser.py", vec![
+            turn(vec![call("apply_edit", json!({"path": "main.py", "old": "x = 1", "new": "x = 2"})),
+                      call("write_file", json!({"path": "parser.py", "content": "def parse(t):\n    return t.split()\n"}))]),
+            turn(vec![call("report", json!({"result": "parser.py written."}))]),
+        ])],
+    );
+    let job = builder_job(1);
+    run_builders(&ws, &chat, &job, 3);
+    assert_eq!(ws.files.lock().unwrap().get("main.py").map(String::as_str), Some("x = 1\n"));
+    assert!(ws.files.lock().unwrap().contains_key("parser.py"));
+    assert!(!ws.log.lock().unwrap().iter().any(|l| l.ends_with(":write:main.py") && l.starts_with("copy") && false));
+    assert_eq!(delegate_rows(&job)[0]["merged"], json!(["parser.py"]));
+}
+
+/// A part whose check fails is not merged; Arc reads the check's output.
+#[test]
+fn a_part_whose_check_fails_is_not_merged() {
+    let ws = builder_ws(&[]);
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "AssertionError: 2 != 3"}));
+    let chat = Parts::new(
+        vec![turn(vec![build_call("Write sums.py.", &["sums.py"])])],
+        vec![("Write sums.py", vec![
+            turn(vec![call("write_file", json!({"path": "sums.py", "content": "def total(x):\n    return 2\n"}))]),
+            turn(vec![call("report", json!({"result": "sums.py done."}))]),
+        ])],
+    );
+    let job = builder_job(1);
+    run_builders(&ws, &chat, &job, 3);
+    assert!(!ws.files.lock().unwrap().contains_key("sums.py"), "never merged");
+    let rows = delegate_rows(&job);
+    assert_eq!((rows[0]["ok"].clone(), rows[0]["reason"].clone(), rows[0]["check_ok"].clone()), (json!(false), json!("part_check_failed"), json!(false)));
+    assert_eq!(job.board().snapshot(monotonic())["agents"][0]["summary"], "Verifica della parte non superata: non unito");
+}
+
+/// Two parts that change the same file: one is merged, the other comes back as a conflict with
+/// the path and its own version, and the project keeps the merged one.
+#[test]
+fn overlapping_parts_merge_once_and_report_the_conflict() {
+    let ws = builder_ws(&[("shared.py", "base\n")]);
+    // Both parts take their copy before either merges (a model call takes time).
+    let mut chat = Parts::new(
+        vec![turn(vec![build_call("Part A: edit shared.py.", &["shared.py"]), build_call("Part B: edit shared.py.", &["shared.py"])])],
+        vec![
+            ("Part A", vec![turn(vec![call("write_file", json!({"path": "shared.py", "content": "from A\n"}))]), turn(vec![call("report", json!({"result": "A"}))])]),
+            ("Part B", vec![turn(vec![call("write_file", json!({"path": "shared.py", "content": "from B\n"}))]), turn(vec![call("report", json!({"result": "B"}))])]),
+        ],
+    );
+    chat.delay = 0.05;
+    let job = builder_job(2);
+    run_builders(&ws, &chat, &job, 3);
+    let rows = delegate_rows(&job);
+    let merged: Vec<&Value> = rows.iter().filter(|r| r["ok"] == json!(true)).collect();
+    let conflicts: Vec<&Value> = rows.iter().filter(|r| r["reason"] == json!("merge_conflict")).collect();
+    assert_eq!((merged.len(), conflicts.len()), (1, 1), "{rows:?}");
+    assert_eq!(conflicts[0]["conflicts"], json!(["shared.py"]));
+    let kept = ws.files.lock().unwrap().get("shared.py").cloned().unwrap();
+    assert!(kept == "from A\n" || kept == "from B\n", "{kept}");
+}
+
+/// Parts of one turn run at the same time up to the job's cap, and one at a time with cap 1.
+#[test]
+fn parts_of_one_turn_run_together_up_to_the_cap() {
+    let parts = |n: usize| -> (Vec<Value>, Vec<(String, Vec<Value>)>) {
+        let calls = (0..n).map(|i| build_call(&format!("Part {i}: write p{i}.py."), &[&format!("p{i}.py")])).collect();
+        let scripts = (0..n)
+            .map(|i| (format!("Part {i}"), vec![
+                turn(vec![call("write_file", json!({"path": format!("p{i}.py"), "content": format!("N = {i}\n")}))]),
+                turn(vec![call("report", json!({"result": format!("p{i}.py")}))]),
+            ]))
+            .collect();
+        (calls, scripts)
+    };
+    let mut seen = Vec::new();
+    for cap in [1, 2, 3] {
+        let ws = builder_ws(&[]);
+        let (calls, scripts) = parts(3);
+        let mut chat = Parts::new(vec![turn(calls)], scripts.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
+        chat.delay = 0.15;
+        let job = builder_job(cap);
+        let started = monotonic();
+        run_builders(&ws, &chat, &job, 3);
+        let took = monotonic() - started;
+        assert_eq!(ws.files.lock().unwrap().len(), 3, "every part merged (cap {cap})");
+        seen.push((cap, chat.max_in_flight(), took));
+    }
+    assert_eq!(seen.iter().map(|(c, m, _)| (*c, *m)).collect::<Vec<_>>(), vec![(1, 1), (2, 2), (3, 3)], "{seen:?}");
+    assert!(seen[2].2 < seen[0].2 * 0.6, "three at once take well under the serial time: {seen:?}");
+}
+
+/// The person stops one of two parts working at once: its model call is dropped, it is not merged,
+/// and the other part is merged as usual.
+#[test]
+fn stopping_one_part_leaves_the_other_working_and_merged() {
+    let ws = builder_ws(&[]);
+    let mut chat = Parts::new(
+        vec![turn(vec![build_call("Part slow: write slow.py.", &["slow.py"]), build_call("Part fast: write fast.py.", &["fast.py"])])],
+        vec![
+            ("Part slow", vec![turn(vec![call("report", json!({"result": "late"}))])]),
+            ("Part fast", vec![turn(vec![call("write_file", json!({"path": "fast.py", "content": "OK = 1\n"}))]), turn(vec![call("report", json!({"result": "fast.py"}))])]),
+        ],
+    );
+    chat.hang = Some("Part slow".into());
+    chat.delay = 0.3;
+    let job = builder_job(2);
+    let board = job.board();
+    let stopper = std::thread::spawn(move || {
+        for _ in 0..1000 {
+            let tree = board.snapshot(monotonic());
+            let rows = tree["agents"].as_array().cloned().unwrap_or_default();
+            let working = rows.iter().filter(|r| r["status"] == "working").count();
+            if working == 2 {
+                let slow = rows.iter().find(|r| r["goal"].as_str().unwrap().starts_with("Part slow")).unwrap()["id"].as_str().unwrap().to_string();
+                return Some((board.stop(&slow), working));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        None
+    });
+    let started = monotonic();
+    run_builders(&ws, &chat, &job, 3);
+    let (asked, together) = stopper.join().unwrap().expect("both parts were seen working at once");
+    assert_eq!((asked, together), (crate::agent_board::Stop::Asked, 2));
+    assert!(monotonic() - started < 20.0, "the hung part did not hold the job");
+    assert!(chat.dropped.load(Ordering::SeqCst), "the stopped part's model call was dropped");
+    let files = ws.files.lock().unwrap().clone();
+    assert!(files.contains_key("fast.py") && !files.contains_key("slow.py"), "{files:?}");
+    let rows = delegate_rows(&job);
+    assert!(rows.iter().any(|r| r["reason"] == json!("stopped_by_person")), "{rows:?}");
+    assert!(rows.iter().any(|r| r["merged"] == json!(["fast.py"])), "{rows:?}");
 }

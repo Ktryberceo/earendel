@@ -133,7 +133,9 @@ struct Inner {
     job: Row,
     agents: Vec<Row>,
     /// The subagent that is working now: the tool loop's calls are its steps.
-    active: Option<String>,
+    /// The subagents working now. While any works, the tool loop's calls are theirs: each records
+    /// its own steps ([`Agent::step`]), since several builders can work at the same time.
+    active: Vec<String>,
 }
 
 /// One job's live tree.
@@ -144,7 +146,7 @@ pub struct Board {
 
 impl Default for Board {
     fn default() -> Board {
-        Board { inner: Mutex::new(Inner { root: None, chat_id: None, job: Row::new(new_id("j"), "", "", "", Status::Queued), agents: Vec::new(), active: None }) }
+        Board { inner: Mutex::new(Inner { root: None, chat_id: None, job: Row::new(new_id("j"), "", "", "", Status::Queued), agents: Vec::new(), active: Vec::new() }) }
     }
 }
 
@@ -179,6 +181,23 @@ impl Agent {
         }
         self.wake.notified().await;
     }
+    /// A tool call of this subagent starts.
+    pub fn step(&self, tool: &str, arguments: &Value, seq: Option<u64>) {
+        let step = step_of(tool, arguments, seq);
+        let mut b = self.board.lock();
+        if let Some(row) = b.agents.iter_mut().find(|r| r.id == self.id) {
+            row.last_step = step;
+        }
+    }
+
+    /// What this subagent's part became (a builder: merged files and its check), for the panel.
+    pub fn outcome(&self, line: &str) {
+        let mut b = self.board.lock();
+        if let Some(row) = b.agents.iter_mut().find(|r| r.id == self.id) {
+            row.summary = text::head(text::strip(line), SUMMARY_CHARS).to_string();
+        }
+    }
+
     /// The subagent is now talking to the model.
     pub fn working(&self) {
         let mut b = self.board.lock();
@@ -191,9 +210,7 @@ impl Agent {
     /// The subagent ended with `outcome` (what Arc receives) or an error.
     pub fn close(&self, outcome: Result<&Value, &str>) {
         let mut b = self.board.lock();
-        if b.active.as_deref() == Some(self.id.as_str()) {
-            b.active = None;
-        }
+        b.active.retain(|id| id != &self.id);
         let Some(row) = b.agents.iter_mut().find(|r| r.id == self.id) else { return };
         let (status, summary) = match outcome {
             Ok(v) if v.get("ok") == Some(&json!(true)) => (Status::Done, v.get("result").and_then(Value::as_str).unwrap_or("").to_string()),
@@ -256,13 +273,13 @@ impl Board {
             row.status = if row.stop_asked { Status::Stopped } else { Status::Failed };
             row.ended = ended;
         }
-        b.active = None;
+        b.active.clear();
     }
 
     /// What the job says it is doing now (its live step line).
     pub fn note(&self, line: &str) {
         let mut b = self.lock();
-        if b.active.is_none() && !line.trim().is_empty() {
+        if b.active.is_empty() && !line.trim().is_empty() {
             b.job.summary = text::head(text::strip(line), SUMMARY_CHARS).to_string();
         }
     }
@@ -271,13 +288,8 @@ impl Board {
     pub fn step(&self, tool: &str, arguments: &Value, seq: Option<u64>) {
         let step = step_of(tool, arguments, seq);
         let mut b = self.lock();
-        match b.active.clone() {
-            Some(id) => {
-                if let Some(row) = b.agents.iter_mut().find(|r| r.id == id) {
-                    row.last_step = step;
-                }
-            }
-            None => b.job.last_step = step,
+        if b.active.is_empty() {
+            b.job.last_step = step;
         }
     }
 
@@ -286,7 +298,7 @@ impl Board {
         let row = Row::new(new_id("a"), kind, task, model, Status::Queued);
         let agent = Agent { id: row.id.clone(), board: self.clone(), wake: row.wake.clone() };
         let mut b = self.lock();
-        b.active = Some(row.id.clone());
+        b.active.push(row.id.clone());
         b.agents.push(row);
         agent
     }
@@ -363,6 +375,7 @@ mod tests {
         assert_eq!(tree["agents"][0]["status"], "queued");
         agent.working();
         board.step("list_files", &json!({}), Some(5));
+        agent.step("list_files", &json!({}), Some(5));
         let tree = board.snapshot(monotonic());
         assert_eq!(tree["last_step"]["text"], "read_file \u{b7} main.py", "the job's own step stays");
         assert_eq!(tree["agents"][0]["last_step"]["seq"], 5);

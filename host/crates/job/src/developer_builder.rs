@@ -1,0 +1,339 @@
+//! Builder subagents (2026-10-30, founder: "subagents build parts of the work, in parallel where
+//! the machine allows"). Rust only; the Python host is frozen.
+//!
+//! Arc defines a part with `delegate(task, kind="build", files, check)`: what to build, the files
+//! the part may create or change, and the check that proves it. The builder works in its own copy
+//! of the project (`.earendel/parts/<id>/`, a fresh workspace with its own sandbox), with the
+//! subagent loop of developer_subagent.rs and a larger budget. When it reports, the host runs the
+//! part's check in that copy; only a passing part is merged back, and only when none of its files
+//! changed in the project since the copy was taken. Otherwise Arc gets a clear refusal:
+//! `part_check_failed` with the check's output, or `merge_conflict` with the paths. The copy is
+//! removed either way.
+//!
+//! Several build calls in one turn run at the same time, up to the job's `parallel` cap, which the
+//! host sets from the engine's free slots and memory ([`run_bounded`], tool_loop.rs).
+
+use crate::developer_job::{Host, Job};
+use crate::developer_subagent::{refusal, Subagent};
+use crate::jobs_host::{JobError, Workspace, JR};
+use crate::jobs_py::{self as py, dict, get, s};
+use pycompat::text;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::task::Poll;
+
+pub const BUILD_TURNS: i64 = 24;
+/// A builder reads and writes a part's code: twice an explorer's conversation.
+pub const BUILD_CONTEXT_BYTES: usize = 160 * 1024;
+/// Wall clock per part: two dozen turns of the dense Medium model (~8-10 tokens/s, M1.15).
+pub const BUILD_WALL_S: f64 = 1800.0;
+pub const PARTS_DIR: &str = ".earendel/parts";
+pub const MAX_PART_FILES: usize = 20;
+const CHECK_EXCERPT: usize = 1500;
+
+/// One part as Arc defined it.
+#[derive(Debug, Clone)]
+pub struct Part {
+    /// Files (exact paths) or folders (ending in `/`) the part may create, change or delete.
+    pub files: Vec<String>,
+    /// `{"profile", "path"}` for run_check, or `{"command"}` for run_command.
+    pub check: Value,
+}
+
+impl Part {
+    /// The part from the delegate call's arguments, or the refusal Arc reads.
+    pub fn of(arguments: &Value) -> Result<Part, Value> {
+        // A model may send the list or the object as JSON text.
+        let decoded = |key: &str| match get(arguments, key) {
+            Value::String(t) if t.trim_start().starts_with(['[', '{']) => serde_json::from_str(t).unwrap_or_else(|_| get(arguments, key).clone()),
+            other => other.clone(),
+        };
+        let (files, check) = (decoded("files"), decoded("check"));
+        let files: Vec<String> = match &files {
+            Value::Array(list) => list.iter().filter_map(Value::as_str).map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect(),
+            Value::String(one) => one.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect(),
+            _ => Vec::new(),
+        };
+        if files.is_empty() {
+            return Err(refusal("part_files_required", vec![("detail", s("A build part lists the files it may create or change, e.g. [\"parser.py\", \"tests/test_parser.py\"]."))]));
+        }
+        if files.len() > MAX_PART_FILES {
+            return Err(refusal("part_too_large", vec![("limit", json!(MAX_PART_FILES))]));
+        }
+        if let Some(bad) = files.iter().find(|p| p.starts_with('/') || p.split('/').any(|c| c == ".." || c == ".earendel" || c == "build")) {
+            return Err(refusal("part_path_not_allowed", vec![("path", s(bad))]));
+        }
+        let check = match &check {
+            Value::Object(m) if m.get("profile").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) => {
+                json!({"profile": m["profile"], "path": m.get("path").cloned().unwrap_or(json!(""))})
+            }
+            Value::Object(m) if m.get("command").and_then(Value::as_str).is_some_and(|c| !c.trim().is_empty()) => json!({"command": m["command"]}),
+            Value::String(command) if !command.trim().is_empty() => json!({"command": command}),
+            _ => {
+                return Err(refusal(
+                    "part_check_required",
+                    vec![("detail", s("A build part names the check that proves it: {\"profile\": \"python_test\", \"path\": \"\"} or {\"command\": \"python3 -m unittest\"}."))],
+                ))
+            }
+        };
+        Ok(Part { files, check })
+    }
+
+    pub fn allows(&self, path: &str) -> bool {
+        self.files.iter().any(|f| if f.ends_with('/') { path.starts_with(f.as_str()) } else { f == path })
+    }
+
+    /// What the builder reads about its part.
+    pub fn opening(&self) -> String {
+        format!(
+            "<part>\nfiles you may create or change: {}\ncheck the host runs before merging: {}\n</part>",
+            self.files.join(", "),
+            py::dumps_utf8(&self.check).unwrap_or_default()
+        )
+    }
+
+    /// A write outside the part never reaches the copy.
+    pub fn refuse_outside(&self, tool: &str, arguments: &Value) -> Option<Value> {
+        if !["write_file", "apply_edit", "delete_file"].contains(&tool) {
+            return None;
+        }
+        let path = get(arguments, "path").as_str().unwrap_or("");
+        (!self.allows(path)).then(|| refusal("outside_part", vec![("path", s(path)), ("files", json!(self.files))]))
+    }
+
+    /// The tool call that runs the check, and its arguments.
+    fn call(&self) -> (&'static str, Value) {
+        match self.check.get("command") {
+            Some(command) => ("run_command", json!({"command": command})),
+            None => ("run_check", json!({"profile": self.check["profile"], "path": self.check["path"]})),
+        }
+    }
+}
+
+/// `files` of a workspace: path to content.
+fn snapshot(ws: &dyn Workspace) -> JR<BTreeMap<String, Value>> {
+    let mut out = BTreeMap::new();
+    for row in py::list(&ws.list_files()?) {
+        let path = py::idx(row, "path")?.clone();
+        out.insert(py::str_of(&path), ws.read_file(&path)?);
+    }
+    Ok(out)
+}
+
+/// The same collaborators on another workspace.
+fn on<'b>(h: &'b Host<'b>, workspace: &'b dyn Workspace) -> Host<'b> {
+    Host {
+        workspace,
+        cancel: h.cancel,
+        generator: h.generator,
+        reviewer: h.reviewer,
+        chat: h.chat,
+        notify: h.notify,
+        briefer: h.briefer,
+        progress_observer: h.progress_observer,
+        live_sink: h.live_sink,
+        acceptance_generate: h.acceptance_generate,
+        contract_generate: h.contract_generate,
+        judge_generate: h.judge_generate,
+        vision: h.vision,
+        review_v2_generate: h.review_v2_generate,
+        overrides: h.overrides.clone(),
+        engine_probe: h.engine_probe,
+        thinking_supported: h.thinking_supported,
+        chat_turn_module: h.chat_turn_module,
+        chat_turn_default: h.chat_turn_default,
+        transport: h.transport,
+        web: h.web,
+        today: h.today.clone(),
+    }
+}
+
+fn excerpt(result: &Value) -> String {
+    let joined = format!("{}\n{}", py::str_of(get(result, "stdout")), py::str_of(get(result, "stderr")));
+    let joined = joined.trim();
+    let chars: Vec<char> = joined.chars().collect();
+    chars[chars.len().saturating_sub(CHECK_EXCERPT)..].iter().collect()
+}
+
+/// Build one part: copy, work, check, merge. The result is what Arc reads.
+pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64) -> JR<Value> {
+    let Some(root) = h.workspace.root()? else { return Ok(refusal("builder_unavailable", vec![])) };
+    let model = py::str_of(&job.st().model);
+    let agent = job.board().open("build", &task, &model);
+    let copy_root = PathBuf::from(&root).join(PARTS_DIR).join(&agent.id);
+    job.live(h, "step", &format!("Affido una parte ({}): {}", part.files.join(", "), text::head(&task, 100)));
+    let outcome = build_in_copy(job, h, &task, &part, turn, &agent, &copy_root).await;
+    // The copy is the host's own scratch: removed whatever happened (only under .earendel/parts).
+    if copy_root.starts_with(Path::new(&root).join(PARTS_DIR)) {
+        let _ = std::fs::remove_dir_all(&copy_root);
+    }
+    let (mut result, turns) = match outcome {
+        Ok(pair) => pair,
+        Err(error) => {
+            agent.close(Err(error.message()));
+            return Err(error);
+        }
+    };
+    agent.close(Ok(&result));
+    let merged = get(&result, "merged").clone();
+    let check_ok = get(get(&result, "check"), "ok").clone();
+    agent.outcome(&match (result.get("ok") == Some(&json!(true)), merged.as_array()) {
+        (true, Some(paths)) => format!(
+            "Unito: {} \u{b7} verifica superata",
+            paths.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        ),
+        _ => match result.get("reason").and_then(Value::as_str) {
+            Some("part_check_failed") => "Verifica della parte non superata: non unito".to_string(),
+            Some("merge_conflict") => "In conflitto con il progetto: non unito".to_string(),
+            Some(crate::agent_board::STOPPED_REASON) => "Fermato dalla persona".to_string(),
+            Some(other) => other.to_string(),
+            None => String::new(),
+        },
+    });
+    let mut row = dict(vec![
+        ("step", json!(turn)),
+        ("phase", s("delegate")),
+        ("kind", s("build")),
+        ("turns", json!(turns)),
+        ("ok", get(&result, "ok").clone()),
+        ("files", json!(part.files)),
+    ]);
+    for key in ["reason", "budget_reached", "merged", "conflicts"] {
+        if py::has(&result, key) {
+            py::set(&mut row, key, result[key].clone());
+        }
+    }
+    if !check_ok.is_null() {
+        py::set(&mut row, "check_ok", check_ok);
+    }
+    job.history_push(row);
+    py::set(&mut result, "kind", s("build"));
+    py::set(&mut result, "turns", json!(turns));
+    Ok(result)
+}
+
+async fn build_in_copy(
+    job: &Job,
+    h: &Host<'_>,
+    task: &str,
+    part: &Part,
+    turn: i64,
+    agent: &crate::agent_board::Agent,
+    copy_root: &Path,
+) -> JR<(Value, i64)> {
+    let base = snapshot(h.workspace)?;
+    let copy = match h.workspace.open_fresh(copy_root).await {
+        Ok(copy) => copy,
+        Err(error) => return Ok((unavailable(&error), 0)),
+    };
+    for (path, content) in &base {
+        copy.write_file(&s(path), content)?;
+    }
+    let child = on(h, copy.as_ref());
+    let mut run = Subagent::new(job, &child, task.to_string(), "build", turn, agent.clone()).with_part(part.clone());
+    let report = run.work().await?;
+    let turns = run.turns;
+    if report.get("ok") != Some(&json!(true)) {
+        return Ok((report, turns));
+    }
+    // The part's own check, in the copy, before anything reaches the project.
+    let (name, arguments) = part.call();
+    agent.step(name, &arguments, job.journal().map(|j| j.last_seq() + 1));
+    let (checked, _) = job.call_tool(&child, name, &arguments, turn).await?;
+    let checked = checked.unwrap_or(Value::Null);
+    let check_ok = checked.get("ok") == Some(&json!(true));
+    let check = json!({"call": name, "arguments": arguments, "ok": check_ok, "exit_code": get(&checked, "exit_code")});
+    let now = snapshot(copy.as_ref())?;
+    let mut changed: Vec<String> = now.iter().filter(|(p, c)| base.get(*p) != Some(c)).map(|(p, _)| p.clone()).collect();
+    changed.extend(base.keys().filter(|p| !now.contains_key(*p)).cloned());
+    changed.sort();
+    if !check_ok {
+        let mut out = refusal("part_check_failed", vec![("check", check), ("output", s(&excerpt(&checked))), ("changed", json!(changed))]);
+        py::set(&mut out, "result", get(&report, "result").clone());
+        return Ok((out, turns));
+    }
+    if let Some(outside) = changed.iter().find(|p| !part.allows(p)) {
+        return Ok((refusal("outside_part", vec![("path", s(outside)), ("files", json!(part.files))]), turns));
+    }
+    // Merge: only files nobody changed in the project since the copy was taken.
+    let current = snapshot(h.workspace)?;
+    let conflicts: Vec<&String> = changed.iter().filter(|p| current.get(*p) != base.get(*p)).collect();
+    if !conflicts.is_empty() {
+        let mut out = refusal(
+            "merge_conflict",
+            vec![
+                ("conflicts", json!(conflicts)),
+                ("detail", s("These files changed in the project while the part was built: read them and merge the part's version yourself.")),
+                ("check", check),
+            ],
+        );
+        let theirs: serde_json::Map<String, Value> =
+            conflicts.iter().filter_map(|p| now.get(*p).map(|c| (p.to_string(), json!(text::head(&py::str_of(c), 4000))))).collect();
+        py::set(&mut out, "part_version", Value::Object(theirs));
+        py::set(&mut out, "result", get(&report, "result").clone());
+        return Ok((out, turns));
+    }
+    for path in &changed {
+        match now.get(path) {
+            Some(content) => h.workspace.write_file(&s(path), content)?,
+            None => {
+                h.workspace.delete_file(&s(path))?;
+            }
+        }
+    }
+    job.current_review(h)?;
+    let mut out = report;
+    py::set(&mut out, "merged", json!(changed));
+    py::set(&mut out, "check", check);
+    Ok((out, turns))
+}
+
+/// Run `futures` with at most `cap` at a time, results in their order. The job's runtime has one
+/// thread: the futures interleave while they wait on the model or on a sandbox run.
+pub async fn run_bounded<'a, T: 'a>(futures: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>, cap: usize) -> Vec<T> {
+    let gate = std::rc::Rc::new(tokio::sync::Semaphore::new(cap.max(1)));
+    let gated: Vec<Pin<Box<dyn Future<Output = T> + 'a>>> = futures
+        .into_iter()
+        .map(|future| {
+            let gate = gate.clone();
+            Box::pin(async move {
+                let _permit = gate.acquire().await;
+                future.await
+            }) as Pin<Box<dyn Future<Output = T> + 'a>>
+        })
+        .collect();
+    join_all(gated).await
+}
+
+async fn join_all<'a, T: 'a>(futures: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>) -> Vec<T> {
+    let mut pending: Vec<Option<Pin<Box<dyn Future<Output = T> + 'a>>>> = futures.into_iter().map(Some).collect();
+    let mut done: Vec<Option<T>> = pending.iter().map(|_| None).collect();
+    std::future::poll_fn(move |cx| {
+        let mut waiting = false;
+        for (slot, out) in pending.iter_mut().zip(done.iter_mut()) {
+            if let Some(future) = slot.as_mut() {
+                match future.as_mut().poll(cx) {
+                    Poll::Ready(value) => {
+                        *out = Some(value);
+                        *slot = None;
+                    }
+                    Poll::Pending => waiting = true,
+                }
+            }
+        }
+        if waiting {
+            Poll::Pending
+        } else {
+            Poll::Ready(done.iter_mut().map(|v| v.take().expect("each future finished once")).collect())
+        }
+    })
+    .await
+}
+
+/// A workspace that cannot open a copy (the bridge's Python one) refuses the part.
+fn unavailable(error: &JobError) -> Value {
+    refusal("builder_unavailable", vec![("detail", s(text::head(error.message(), 300)))])
+}

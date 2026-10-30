@@ -98,6 +98,9 @@ pub struct ToolState {
     pub diagnose_over_budget: HashMap<String, i64>,
     /// `_delegations`: delegate calls this job made (developer_subagent).
     pub delegations: i64,
+    /// Builder parts that may run at the same time (developer_builder.rs); the host sets it from
+    /// the engine's free slots and memory. 0 or 1: one at a time.
+    pub parallel: usize,
 }
 
 /// `json.dumps(arguments, sort_keys=True, ensure_ascii=False)`.
@@ -1178,7 +1181,9 @@ impl Job {
                 py::set(&mut arguments, "page", s(&page.to_string()));
             }
         }
-        if !py::plain_dict(&arguments).expect("dict").iter().all(|(k, v)| k == "steps" || py::is_str(v)) {
+        // A build part's files (a list) and check (an object) are structured (developer_builder.rs).
+        let structured = |k: &str| k == "steps" || (name == "delegate" && (k == "files" || k == "check"));
+        if !py::plain_dict(&arguments).expect("dict").iter().all(|(k, v)| structured(k) || py::is_str(v)) {
             return Err(JobError::value("arguments_must_be_strings"));
         }
         Ok(arguments)
@@ -1334,6 +1339,36 @@ impl Job {
         rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| py::str_of(&a.1).cmp(&py::str_of(&b.1))));
         let value = Value::Array(rows.into_iter().map(|(p, h)| json!([p, h])).collect());
         Ok(py::sha256_hex(py::dumps_default(&value)?.as_bytes()))
+    }
+
+    /// The build parts of one turn (two or more `delegate` calls with kind build, before any
+    /// finish), run together up to `parallel` at a time; the turn then uses their results in order.
+    async fn build_parts_together(&self, h: &Host<'_>, calls: &[Value], max_calls: usize, turn: i64) -> HashMap<usize, JR<(Value, Option<Value>)>> {
+        let mut parts = Vec::new();
+        for (index, call) in calls.iter().enumerate().take(max_calls) {
+            let function = get(call, "function");
+            let name = get(function, "name").as_str().unwrap_or("");
+            if name == "finish" {
+                break;
+            }
+            if name != "delegate" || !self.a().delegate {
+                continue;
+            }
+            let raw = if py::has(function, "arguments") { get(function, "arguments").clone() } else { json!({}) };
+            if let Ok(arguments) = self.tool_arguments(name, &raw) {
+                if get(&arguments, "kind").as_str() == Some("build") {
+                    parts.push((index, arguments));
+                }
+            }
+        }
+        if parts.len() < 2 {
+            return HashMap::new();
+        }
+        let cap = self.st().tl.parallel.max(1);
+        let futures: Vec<Fut<'_, JR<(Value, Option<Value>)>>> =
+            parts.iter().map(|(_, arguments)| self.guarded_call(h, "delegate", arguments, turn)).map(|f| Box::pin(f) as Fut<'_, _>).collect();
+        let results = crate::developer_builder::run_bounded(futures, cap).await;
+        parts.into_iter().map(|(index, _)| index).zip(results).collect()
     }
 
     /// Loop breaker (2026-10-20): 13 of 15 unfinished runs repeated one call, or toggled two
@@ -3397,6 +3432,8 @@ impl Job {
             let mut pairs = vec![(full, Some(elided))];
             let mut final_: Option<Value> = None;
             let cfg = self.tcfg();
+            // Two or more build parts in one turn work at the same time (developer_builder.rs).
+            let mut ready = self.build_parts_together(h, &calls, cfg.max_calls_per_turn, turn).await;
             for (index, call) in calls.iter().enumerate() {
                 let function = get(call, "function").clone();
                 let name = get(&function, "name").as_str().unwrap_or("").to_string();
@@ -3418,7 +3455,10 @@ impl Job {
                         }
                         Err(error) => return Err(error),
                         Ok(arguments) => {
-                            let (result, f) = self.guarded_call(h, &name, &arguments, turn).await?;
+                            let (result, f) = match ready.remove(&index) {
+                                Some(done) => done?,
+                                None => self.guarded_call(h, &name, &arguments, turn).await?,
+                            };
                             final_ = f;
                             result
                         }

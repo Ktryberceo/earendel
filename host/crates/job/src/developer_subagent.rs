@@ -17,10 +17,13 @@ use pycompat::text;
 use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 
-pub const KINDS: [(&str, &[&str]); 3] = [
+pub const KINDS: [(&str, &[&str]); 4] = [
     ("explore", &["list_files", "read_file", "read_skill"]),
     ("diagnose", &["list_files", "read_file", "read_skill", "run_check", "run_command"]),
     ("experiment", &["list_files", "read_file", "read_skill", "run_check", "run_command", "write_file", "apply_edit"]),
+    // Rust only (2026-10-30, founder): a builder owns one part, in its own copy of the project;
+    // its changes are kept when the part's check passes (developer_builder.rs).
+    ("build", &["list_files", "read_file", "read_skill", "run_check", "run_command", "write_file", "apply_edit", "delete_file"]),
 ];
 pub const MAX_TURNS: i64 = 10;
 pub const MAX_CALLS_PER_TURN: usize = 4;
@@ -34,12 +37,13 @@ pub const THINK_BUDGET_BYTES: i64 = 8 * 1024;
 /// Wall clock per delegation: ten reasoning turns of the dense Medium model (~8-10 tokens/s, M1.15).
 pub const WALL_LIMIT_S: f64 = 900.0;
 /// `ARGUMENTS`: (required, optional) of the delegate call.
-pub const ARGUMENTS: (&[&str], &[&str]) = (&["task"], &["kind"]);
+pub const ARGUMENTS: (&[&str], &[&str]) = (&["task"], &["kind", "files", "check"]);
 
-pub const RULES: [(&str, &str); 3] = [
+pub const RULES: [(&str, &str); 4] = [
     ("explore", "You only read: you cannot change files or run programs."),
     ("diagnose", "You can read, run checks and run commands; commands write only in build/. You cannot change source files."),
     ("experiment", "You can write and edit files and run them to test an idea. Every file you change is restored when you report: report what you learned, not the code."),
+    ("build", "You build one part of the project in your own copy of it: write the code of your part, only in the files listed in <part>, run its check yourself, and report what you built. When the part's check passes, your files are merged into the project."),
 ];
 pub const INSTRUCTION: &str = include_str!("jobs_texts/subagent_instruction.txt");
 
@@ -93,7 +97,7 @@ fn size(messages: &[Value]) -> JR<usize> {
     Ok(py::dumps_utf8(&Value::Array(messages.to_vec()))?.len())
 }
 
-fn refusal(reason: &str, detail: Vec<(&str, Value)>) -> Value {
+pub(crate) fn refusal(reason: &str, detail: Vec<(&str, Value)>) -> Value {
     let mut out = dict(vec![("ok", json!(false)), ("reason", s(reason))]);
     for (k, v) in detail {
         py::set(&mut out, k, v);
@@ -126,6 +130,13 @@ pub async fn delegate(job: &Job, h: &Host<'_>, arguments: &Value, turn: i64) -> 
     if delegations > DELEGATIONS_PER_JOB {
         return Ok(refusal("delegation_limit", vec![("limit", json!(DELEGATIONS_PER_JOB))]));
     }
+    if kind == "build" {
+        let part = match crate::developer_builder::Part::of(arguments) {
+            Ok(part) => part,
+            Err(refused) => return Ok(refused),
+        };
+        return crate::developer_builder::build(job, h, task, part, turn).await;
+    }
     // The Agenti panel lists the subagent from here (agent_board.rs); the person may stop it.
     let model = py::str_of(&job.st().model);
     let agent = job.board().open(&kind, &task, &model);
@@ -141,7 +152,7 @@ pub async fn delegate(job: &Job, h: &Host<'_>, arguments: &Value, turn: i64) -> 
     } else {
         None
     };
-    let mut run = Subagent { job, h, task, kind: kind.clone(), parent_turn: turn, turns: 0, agent: agent.clone() };
+    let mut run = Subagent::new(job, h, task, &kind, turn, agent.clone());
     let outcome = run.work().await;
     match &outcome {
         Ok(value) => agent.close(Ok(value)),
@@ -255,14 +266,16 @@ impl Generator for SubagentGenerator<'_> {
     }
 }
 
-struct Subagent<'a> {
+pub(crate) struct Subagent<'a> {
     job: &'a Job,
     h: &'a Host<'a>,
     task: String,
     kind: String,
     parent_turn: i64,
-    turns: i64,
+    pub(crate) turns: i64,
     agent: crate::agent_board::Agent,
+    /// A builder's part: the files it may change and its check, shown in its opening.
+    part: Option<crate::developer_builder::Part>,
 }
 
 /// What Arc receives when the person stopped the subagent from the Agenti panel.
@@ -271,9 +284,26 @@ fn stopped(job: &Job, h: &Host<'_>) -> Value {
     refusal(crate::agent_board::STOPPED_REASON, vec![("detail", s(crate::agent_board::STOPPED_DETAIL))])
 }
 
-impl Subagent<'_> {
+impl<'a> Subagent<'a> {
+    pub(crate) fn new(job: &'a Job, h: &'a Host<'a>, task: String, kind: &str, parent_turn: i64, agent: crate::agent_board::Agent) -> Subagent<'a> {
+        Subagent { job, h, task, kind: kind.to_string(), parent_turn, turns: 0, agent, part: None }
+    }
+
+    pub(crate) fn with_part(mut self, part: crate::developer_builder::Part) -> Subagent<'a> {
+        self.part = Some(part);
+        self
+    }
+
     fn allowed(&self) -> &'static [&'static str] {
         allowed(&self.kind)
+    }
+
+    /// Turns, conversation bytes and wall clock: a builder writes a part, so it gets more.
+    fn budget(&self) -> (i64, usize, f64) {
+        match self.part {
+            Some(_) => (crate::developer_builder::BUILD_TURNS, crate::developer_builder::BUILD_CONTEXT_BYTES, crate::developer_builder::BUILD_WALL_S),
+            None => (MAX_TURNS, CONTEXT_BYTES, WALL_LIMIT_S),
+        }
     }
 
     fn tools(&self) -> Value {
@@ -291,7 +321,7 @@ impl Subagent<'_> {
         let system = INSTRUCTION
             .replace("{rule}", rule(&self.kind))
             .replace("{calls}", &MAX_CALLS_PER_TURN.to_string())
-            .replace("{turns}", &MAX_TURNS.to_string())
+            .replace("{turns}", &self.budget().0.to_string())
             .replace("{chars}", &RESULT_CHARS.to_string());
         let mut files = Vec::new();
         for row in py::list(&self.h.workspace.list_files()?) {
@@ -302,6 +332,9 @@ impl Subagent<'_> {
             format!("<task>\n{}\n</task>", self.task),
             format!("<files>\n{}\n</files>", if files.is_empty() { "(none)" } else { &files }),
         ];
+        if let Some(part) = &self.part {
+            parts.push(part.opening());
+        }
         if self.allowed().contains(&"run_command") && self.h.workspace.has("commands") {
             let commands = self.h.workspace.commands()?;
             let commands = get(&commands, "commands");
@@ -315,7 +348,7 @@ impl Subagent<'_> {
         Ok(vec![dict(vec![("role", s("system")), ("content", s(&system))]), dict(vec![("role", s("user")), ("content", s(&parts.join("\n")))])])
     }
 
-    async fn work(&mut self) -> JR<Value> {
+    pub(crate) async fn work(&mut self) -> JR<Value> {
         let job = self.job;
         let h = self.h;
         let mut messages = self.opening()?;
@@ -325,17 +358,18 @@ impl Subagent<'_> {
             None => json!(h.transport.thinking_supported(&model).await?),
         };
         let started = monotonic();
+        let (max_turns, context_bytes, wall_s) = self.budget();
         let mut budget: Option<&str> = None;
         loop {
             if self.agent.stop_asked() {
                 return Ok(stopped(job, h));
             }
             if budget.is_none() {
-                if self.turns >= MAX_TURNS {
+                if self.turns >= max_turns {
                     budget = Some("turns");
-                } else if size(&messages)? > CONTEXT_BYTES {
+                } else if size(&messages)? > context_bytes {
                     budget = Some("context");
-                } else if monotonic() - started > WALL_LIMIT_S {
+                } else if monotonic() - started > wall_s {
                     budget = Some("time");
                 }
                 if let Some(reached) = budget {
@@ -445,6 +479,13 @@ impl Subagent<'_> {
             Err(error) if error.is("ValueError") => return Ok(refusal(error.message(), vec![])),
             Err(error) => return Err(error),
         };
+        if let Some(part) = &self.part {
+            if let Some(refused) = part.refuse_outside(&name, &arguments) {
+                return Ok(refused);
+            }
+        }
+        // Every subagent records its own steps: several may work at once (agent_board.rs).
+        self.agent.step(&name, &arguments, self.job.journal().map(|j| j.last_seq() + 1));
         let (result, _) = self.job.call_tool(self.h, &name, &arguments, self.parent_turn).await?;
         self.job.live(self.h, "step", &format!("  aiuto · {name}"));
         Ok(result.unwrap_or(Value::Null))
@@ -494,8 +535,10 @@ mod tests {
     #[test]
     fn the_tool_says_it_is_the_helpers_a_person_asks_for() {
         let description = tool()["function"]["description"].as_str().unwrap();
-        assert!(description.contains("When the person asks for helpers or subagents"), "{description}");
-        assert!(description.contains("you write the code yourself"), "{description}");
+        // Since builders (2026-10-30, founder): the helpers build parts, several in one turn at once.
+        assert!(description.contains("the person asks for helpers or subagents"), "{description}");
+        assert!(description.contains("call delegate once per part in the same turn"), "{description}");
+        assert!(description.contains("merges the files into the project when the check passes"), "{description}");
     }
 
     #[test]

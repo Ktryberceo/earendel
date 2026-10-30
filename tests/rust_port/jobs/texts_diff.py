@@ -58,11 +58,24 @@ def main():
         'TOOL', 'REPORT')}
     expected['SUBAGENT']['KINDS'] = {k: list(v) for k, v in subagent.KINDS.items()}
     expected['SUBAGENT']['ARGUMENTS'] = [list(part) for part in subagent.ARGUMENTS]
-    # Rust-only (final6 live test, 2026-10-30): the tool says it is the helpers a person asks for.
+    # Rust-only (2026-10-30, founder): builder subagents (kind build, developer_builder.rs) own a
+    # part in their own copy; several parts of one turn run at once. Pinned byte for byte.
+    expected['SUBAGENT']['KINDS']['build'] = ['list_files', 'read_file', 'read_skill', 'run_check', 'run_command',
+                                             'write_file', 'apply_edit', 'delete_file']
+    expected['SUBAGENT']['RULES'] = dict(expected['SUBAGENT']['RULES'], build=(
+        'You build one part of the project in your own copy of it: write the code of your part, only in the files '
+        'listed in <part>, run its check yourself, and report what you built. When the part\'s check passes, your '
+        'files are merged into the project.'))
+    expected['SUBAGENT']['ARGUMENTS'] = [['task'], ['kind', 'files', 'check']]
+    expected['TOOL_ARGUMENTS']['delegate'] = [['task'], ['kind', 'files', 'check']]
     expected['SUBAGENT']['TOOL'] = json.loads(json.dumps(expected['SUBAGENT']['TOOL']))
-    expected['SUBAGENT']['TOOL']['function']['description'] += (
-        ' When the person asks for helpers or subagents, these are they: give each part that a helper can do '
-        '(find, check, try) to delegate, one call per part; you write the code yourself.')
+    tool = expected['SUBAGENT']['TOOL']['function']
+    tool['description'] = "Hand work to a helper with a fresh, empty context, so your own context stays small. kind build: the helper builds one part of the project (a module, a file set, a test suite) in its own copy: it may change only the files you list, the host runs the part's check, and merges the files into the project when the check passes (a part whose files changed meanwhile comes back as merge_conflict). When the request has parts that do not depend on each other, or the person asks for helpers or subagents, define each part (goal, files, check) and call delegate once per part in the same turn: those parts are built at the same time. kind explore: it reads files and reports what is where; diagnose: it may also run checks and commands to find the cause of a failure; experiment: it may also write files and run them to test an idea, and everything it changed is undone afterwards. A helper cannot finish the job or ask the person. Write the task so it stands alone: the helper knows nothing of the request or of your work. You integrate the parts and finish."
+    properties = tool['parameters']['properties']
+    properties['task']['description'] = 'The goal and what the answer or the part must contain, standing alone.'
+    properties['kind'] = {'type': 'string', 'enum': ['explore', 'diagnose', 'experiment', 'build'], 'description': 'explore (default), diagnose, experiment or build.'}
+    properties['files'] = {'type': 'array', 'items': {'type': 'string'}, 'description': 'build only: the files the part may create or change (a folder ends with /).'}
+    properties['check'] = {'type': 'object', 'properties': {'profile': {'type': 'string'}, 'path': {'type': 'string'}, 'command': {'type': 'string'}}, 'description': 'build only: how the host checks the part before merging: {"profile": "python_test", "path": ""} or {"command": "python3 -m unittest tests/test_parser.py"}.'}
     expected['TOOL_PROFILES'] = list(tools.TOOL_PROFILES)
     import developer_workspace
     expected['COMMAND_TOOLS'] = list(developer_workspace.COMMAND_TOOLS)
