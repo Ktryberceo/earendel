@@ -10,8 +10,8 @@
 //!
 //! The state is measured, never assumed: toolchains are looked up where the sandbox looks for
 //! them, the vision model in Ollama's list, dictation as `chat_server::whisper_model` decides it.
-//! A switch exists only where a setting already exists and turning it off is safe: today only
-//! `skill_learning` in developer-settings.json. Web search has none: it stays on, and
+//! A switch exists only where a setting already exists and turning it off is safe: today
+//! `skill_learning` and `delegate` (subagents, on by default) in developer-settings.json. Web search has none: it stays on, and
 //! `EARENDEL_WEB=off` (an environment variable for tests) is shown, not offered.
 
 use serde_json::{json, Map, Value};
@@ -47,6 +47,7 @@ pub enum Check {
     Dictation,
     WriteDiagnostics,
     SkillLearning,
+    Delegate,
     /// Not in the Rust host yet: the reason.
     NotYet(&'static str),
 }
@@ -97,11 +98,12 @@ pub const ENTRIES: &[Entry] = &[
     Entry { job: &["finish"], ..entry("finish", Group::Memory, "Chiudere e ricordare", "Chiude il lavoro con un riepilogo e una nota per la memoria del progetto.") },
     Entry { chat: &["reply"], ..entry("reply", Group::Agents, "Rispondere", "Risponde in conversazione o fa una domanda quando la richiesta non è chiara.") },
     Entry { job: &["update_plan"], ..entry("update_plan", Group::Agents, "Piano dei passi", "Tiene aggiornata la lista dei passi del lavoro.") },
-    Entry { job: &["delegate"], check: Check::NotYet("sotto-agenti non ancora nel motore Rust"), ..entry("delegate", Group::Agents, "Sotto-agenti", "Affida a un agente separato una parte del lavoro da esplorare o provare.") },
+    Entry { job: &["delegate"], check: Check::Delegate, ..entry("delegate", Group::Agents, "Sotto-agenti", "Affida a un agente separato una parte del lavoro da esplorare o provare.") },
 ];
 
-/// The ids whose switch writes a setting.
-pub const SWITCHES: [&str; 1] = ["skill_learning"];
+/// The ids whose switch writes a setting, and the key it writes in developer-settings.json
+/// (absent: on; `false`: off).
+pub const SWITCHES: [&str; 2] = ["skill_learning", "delegate"];
 
 /// What the state depends on, read from the Mac (production) or given (tests).
 pub struct Probe {
@@ -171,6 +173,7 @@ fn evaluate(entry: &Entry, probe: &Probe) -> (Value, Option<String>) {
             let forced = (probe.env)("EARENDEL_SKILL_LEARNING").map(|v| v.trim() == "0").unwrap_or(false);
             (state(!forced && skill_learning_setting(&probe.settings)), None)
         }
+        Check::Delegate => (state(crate::developer_settings::delegate_at(&probe.settings)), None),
         Check::NotYet(reason) => unavailable(reason),
     }
 }
@@ -232,9 +235,9 @@ pub fn set_switch(probe: &Probe, id: &str, on: bool) -> Result<Value, (i64, &'st
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
     if on {
-        settings.remove("skill_learning");
+        settings.remove(id);
     } else {
-        settings.insert("skill_learning".into(), json!(false));
+        settings.insert(id.into(), json!(false));
     }
     write_settings(&probe.settings, &settings).map_err(|_| (500, "write_failed"))?;
     Ok(tool(entry, probe))
@@ -403,7 +406,8 @@ mod tests {
         assert_eq!(find(&payload, "toolchain_rust")["state"], "active");
         assert_eq!(find(&payload, "vision")["reason"], "modello qwen3-vl:8b non installato");
         assert_eq!(find(&payload, "dictation")["state"], "unavailable");
-        assert_eq!(find(&payload, "delegate")["state"], "unavailable");
+        assert_eq!((find(&payload, "delegate")["state"].as_str(), find(&payload, "delegate")["switch"].as_bool()), (Some("active"), Some(true)),
+                   "subagents are on by default and can be turned off");
         assert_eq!(payload["models"], json!([{"name": "qwen3-embedding:4b", "context": null}, {"name": "qwen3.5:9b", "context": 262144}]));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -449,9 +453,34 @@ mod tests {
         assert_eq!(set_switch(&p, "skill_learning", true).unwrap()["state"], "active");
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(saved, json!({"engine": "plan"}));
-        for id in ["write_diagnostics", "delegate", "nothing"] {
+        for id in ["write_diagnostics", "web_search", "nothing"] {
             assert_eq!(set_switch(&p, id, false), Err((404, "no_switch")), "{id}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Subagents (2026-10-30, final5 live test: never used because nothing turned them on): on by
+    /// default, off only with `"delegate": false`, which the switch writes and the job reads.
+    #[test]
+    fn the_subagents_switch_is_on_by_default_and_persists() {
+        let dir = scratch("delegate");
+        let p = probe(&dir);
+        let file = dir.join("developer-settings.json");
+        assert!(crate::developer_settings::delegate_at(&file), "no settings file: on");
+        std::fs::write(&file, r#"{"engine": "tools", "skill_learning": false}"#).unwrap();
+        let (code, row) = answer(&p, "POST", "/earendel/capabilities/delegate", br#"{"on": false}"#);
+        assert_eq!((code, row["state"].as_str(), row["switch"].as_bool()), (200, Some("off"), Some(true)));
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved, json!({"engine": "tools", "skill_learning": false, "delegate": false}), "the other settings stay");
+        assert!(!crate::developer_settings::delegate_at(&file));
+        assert_eq!(find(&payload(&p), "delegate")["state"], "off", "the page reads it back");
+        assert_eq!(find(&payload(&p), "web_search")["state"], "active", "web search stays on");
+        assert_eq!(set_switch(&p, "delegate", true).unwrap()["state"], "active");
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved, json!({"engine": "tools", "skill_learning": false}));
+        assert!(crate::developer_settings::delegate_at(&file));
+        std::fs::write(&file, "not json").unwrap();
+        assert!(crate::developer_settings::delegate_at(&file), "a damaged file means the default");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

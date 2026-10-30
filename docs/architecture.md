@@ -174,8 +174,9 @@ terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` al
    capabilities, CPU/memory/process limits; same result shape plus `backend: docker`. `build/app`
    (a macOS binary from the host's `rust_build`) and `run_check` stay in the sandbox. One-time setup:
    `scripts/setup-docker-toolchain.sh` (Debian 13: Python 3.13, Node 20, GCC 14, make, binutils).
-   **Subagents** (2026-10-26, off by default) — `developer_subagent.py`: with `delegate` on (bench
-   `--delegate`) Arc may call `delegate(task, kind)`; a subagent on the same model gets a fresh short
+   **Subagents** (2026-10-26; on by default in the Rust host's developer jobs since 2026-10-30, off in
+   the bench and the Python host) — `developer_subagent.py` / `.rs`: with `delegate` on (bench `--delegate`;
+   the app: Capacità → Sotto-agenti, `"delegate": false` in developer-settings.json turns it off) Arc may call `delegate(task, kind)`; a subagent on the same model gets a fresh short
    context (its own instruction, the task, the file list), a restricted tool set (explore: read only;
    diagnose: plus checks and commands; experiment: plus writes, every changed source restored
    afterwards), at most 10 turns, a 64 KB context and 15 minutes, and returns at most 2000 characters.

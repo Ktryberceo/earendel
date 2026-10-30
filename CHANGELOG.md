@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Subagents on by default for the Rust host's developer jobs: Arc is offered `delegate`; Capacità →
+  "Sotto-agenti" turns it off (`"delegate": false` in developer-settings.json). Web search stays on.
+  The bench and the Python host keep it off.
+
 ### Agenti panel: Arc's subagents, live, each with Ferma
 
 - `GET /earendel/agents` and `POST /earendel/agents/{id}/stop` on the Rust host: the running job
