@@ -29,6 +29,11 @@ fn value_path(p: &std::path::Path) -> String {
     s
 }
 
+/// The fewest image tokens a Qwen-VL projector gets (all pinned projectors are Qwen-VL): llama.cpp
+/// b11960 reads a lower minimum from the GGUF and warns that grounding needs 1024
+/// (tools/mtmd/clip.cpp); with the lower one small printed text in a picture came out invented.
+pub const IMAGE_MIN_TOKENS: u32 = 1024;
+
 pub fn preset_ini(models: &[Resolved]) -> String {
     let mut out = String::from("version = 1\n\n[*]\n");
     for line in [
@@ -50,7 +55,7 @@ pub fn preset_ini(models: &[Resolved]) -> String {
         let e = &r.entry;
         let _ = write!(out, "\n; {} ({}), {}\n[{}]\nmodel = {}\n", e.name, e.role.as_str(), r.origin.as_str(), e.router_id(), value_path(&r.model));
         if let Some(p) = &r.projector {
-            let _ = writeln!(out, "mmproj = {}", value_path(p));
+            let _ = writeln!(out, "mmproj = {}\nimage-min-tokens = {IMAGE_MIN_TOKENS}", value_path(p));
         }
         let _ = writeln!(out, "ctx-size = {}", e.ctx);
         if let Some(t) = &e.kv_cache {
