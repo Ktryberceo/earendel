@@ -1,0 +1,218 @@
+//! The Artifacts page's data: what verified jobs left in their project folders, read from the
+//! host's receipts, never from chat text, and never through a link.
+
+use super::artifacts::*;
+use super::services::{Sink, Writer};
+use super::testing::{host_with, ok, quiet_services, run, scratch};
+use super::view::Headers;
+use serde_json::{json, Value};
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+fn account(dir: &Path) -> PathBuf {
+    let account = dir.join("Projects").join(&pycompat::text::sha256_hex(b"user-1")[..24]);
+    std::fs::create_dir_all(account.join(".earendel-jobs")).unwrap();
+    account
+}
+
+fn receipt(account: &Path, name: &str, value: Value) {
+    std::fs::write(account.join(".earendel-jobs").join(format!("{name}.json")), value.to_string()).unwrap();
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// Two delivered projects (one verified, one with reservations), one failed job, and the files
+/// a person never asked for: host folders, the browser check's screenshot, build caches, links.
+fn fixture(dir: &Path) -> PathBuf {
+    let account = account(dir);
+    receipt(&account, "a1", json!({"chat_id": "c1", "state": "verified_build", "workspace_slug": "progetto-aaa",
+        "labelled_verified": true, "acceptance": {"state": "observed_pass", "reason": null, "checks": 2, "ran": 2}}));
+    receipt(&account, "b1", json!({"chat_id": "c2", "state": "verified_build", "workspace_slug": "progetto-bbb", "desktop_saved": true,
+        "labelled_verified": false, "acceptance": {"state": "reserved", "reason": "no_contract", "checks": 0, "ran": 0}}));
+    receipt(&account, "b1-evidence", json!({"chat_id": "c2", "state": "verified_build", "workspace_slug": "progetto-zzz"}));
+    receipt(&account, "f1", json!({"chat_id": "c3", "state": "failed", "workspace_slug": "progetto-fff"}));
+    let a = account.join("progetto-aaa");
+    write(&a.join("main.py"), b"print('ciao')\n");
+    write(&a.join("index.html"), b"<!doctype html><title>Pagina</title><h1>Ciao</h1>");
+    write(&a.join("note.md"), b"# Note\n");
+    write(&a.join("src/lib.rs"), b"pub fn f() {}\n");
+    write(&a.join("build/grafico.png"), b"\x89PNG\r\n\x1a\nxxxx");
+    write(&a.join("build/report.pdf"), b"%PDF-1.4\n");
+    write(&a.join("build/web-check/screenshot.png"), b"\x89PNG\r\n\x1a\n");
+    write(&a.join(".earendel/ARC.md"), b"host notes");
+    write(&a.join("target/debug/x"), b"cache");
+    write(&a.join("node_modules/m/index.js"), b"cache");
+    symlink("/etc/hosts", a.join("hosts.txt")).unwrap();
+    symlink("/etc", a.join("etc")).unwrap();
+    let b = account.join("progetto-bbb");
+    write(&b.join("build/app"), b"\xcf\xfa\xed\xfe binary");
+    std::fs::set_permissions(b.join("build/app"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write(&b.join("build/Demo.app/Contents/MacOS/Demo"), b"exe");
+    write(&b.join("build/Demo.app/Contents/Info.plist"), b"<plist/>");
+    write(&account.join("progetto-fff/main.py"), b"broken\n");
+    write(&account.join("progetto-zzz/main.py"), b"evidence only\n");
+    account
+}
+
+fn by_name<'a>(rows: &'a [Value], name: &str) -> &'a Value {
+    rows.iter().find(|r| r["name"] == json!(name)).unwrap_or_else(|| panic!("{name} missing: {rows:?}"))
+}
+
+#[test]
+fn verified_jobs_list_their_files_with_kind_size_session_and_the_hosts_label() {
+    let dir = scratch("artifacts-list").canonicalize().unwrap();
+    let account = fixture(&dir);
+    let rows = list(&account);
+    let names: Vec<&str> = rows.iter().filter_map(|r| r["name"].as_str()).collect();
+    for hidden in ["ARC.md", "screenshot.png", "x", "index.js", "hosts.txt", "Info.plist", "Demo"] {
+        assert!(!names.contains(&hidden), "{hidden} listed: {names:?}");
+    }
+    assert!(rows.iter().all(|r| r["project"] != json!("progetto-fff") && r["project"] != json!("progetto-zzz")), "{rows:?}");
+
+    let kinds: Vec<(&str, &str)> = ["main.py", "index.html", "note.md", "lib.rs", "grafico.png", "report.pdf", "app", "Demo.app"]
+        .iter()
+        .map(|n| (*n, by_name(&rows, n)["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(kinds, [("main.py", "program"), ("index.html", "web"), ("note.md", "document"), ("lib.rs", "file"),
+                       ("grafico.png", "image"), ("report.pdf", "document"), ("app", "program"), ("Demo.app", "program")]);
+    let previews: Vec<Value> = ["main.py", "index.html", "grafico.png", "report.pdf", "app", "Demo.app"].iter().map(|n| by_name(&rows, n)["preview"].clone()).collect();
+    assert_eq!(previews, [json!("text"), json!("html"), json!("image"), json!("pdf"), Value::Null, Value::Null]);
+
+    let page = by_name(&rows, "index.html");
+    assert_eq!(page["size"], json!(49));
+    assert_eq!(page["relative"], json!("index.html"));
+    assert_eq!(page["chat_id"], json!("c1"));
+    assert_eq!(page["project"], json!("progetto-aaa"));
+    assert_eq!(page["path"], json!(account.join("progetto-aaa/index.html").to_string_lossy()));
+    assert!(page["modified"].as_f64().unwrap() > 0.0);
+    assert_eq!(page["verification"]["verified"], json!(true));
+    assert_eq!(page["verification"]["label"], json!("Verificato"));
+    assert_eq!(by_name(&rows, "grafico.png")["relative"], json!("build/grafico.png"));
+    assert_eq!(by_name(&rows, "Demo.app")["size"], json!(11), "a bundle's size is its files'");
+
+    let app = by_name(&rows, "app");
+    assert_eq!(app["verification"]["verified"], json!(false));
+    assert_eq!(app["verification"]["label"], json!("Con riserve"));
+    assert_eq!(app["verification"]["detail"], json!(earendel_job::developer_checker::reservation(&json!({"reason": "no_contract"}))));
+    assert_eq!((app["desktop_saved"].clone(), by_name(&rows, "Demo.app")["desktop_saved"].clone()), (json!(false), json!(true)),
+               "the host's Desktop copy is of the packaged bundle");
+    // Stable ids, unique across projects; nothing else names a file.
+    let mut ids: Vec<&str> = rows.iter().filter_map(|r| r["id"].as_str()).collect();
+    assert!(ids.iter().all(|id| id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit())));
+    assert_eq!(list(&account).iter().map(|r| r["id"].clone()).collect::<Vec<_>>(), rows.iter().map(|r| r["id"].clone()).collect::<Vec<_>>());
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), rows.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_project_folder_reached_through_a_link_lists_nothing() {
+    let dir = scratch("artifacts-link").canonicalize().unwrap();
+    let account = account(&dir);
+    let outside = dir.join("outside");
+    write(&outside.join("secret.txt"), b"not Arc's");
+    symlink(&outside, account.join("progetto-lnk")).unwrap();
+    receipt(&account, "l1", json!({"chat_id": "c1", "state": "verified_build", "workspace_slug": "progetto-lnk"}));
+    receipt(&account, "l2", json!({"chat_id": "c1", "state": "verified_build", "workspace_slug": "../outside"}));
+    assert_eq!(list(&account), Vec::<Value>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn content_and_the_desktop_copy_read_the_listed_file_without_links_and_never_overwrite() {
+    let dir = scratch("artifacts-copy").canonicalize().unwrap();
+    let account = fixture(&dir);
+    let desktop = dir.join("Desktop");
+    std::fs::create_dir_all(&desktop).unwrap();
+    let rows = list(&account);
+    let id = |name: &str| by_name(&rows, name)["id"].as_str().unwrap().to_string();
+
+    let (bytes, kind) = content(&account, &id("index.html")).unwrap();
+    assert_eq!((bytes.as_slice(), kind), (&b"<!doctype html><title>Pagina</title><h1>Ciao</h1>"[..], "text/html; charset=utf-8"));
+    assert_eq!(content(&account, &id("grafico.png")).unwrap().1, "image/png");
+    assert_eq!(content(&account, &id("Demo.app")).err(), Some("not_previewable"));
+    assert_eq!(content(&account, "0".repeat(32).as_str()).err(), Some("not_found"));
+
+    // A file swapped for a link after the listing is refused, not followed.
+    let note = account.join("progetto-aaa/note.md");
+    let note_id = id("note.md");
+    std::fs::remove_file(&note).unwrap();
+    symlink("/etc/hosts", &note).unwrap();
+    assert_eq!(content(&account, &note_id).err(), Some("not_found"));
+    assert_eq!(copy_to_desktop(&account, &note_id, &desktop).err(), Some("not_found"));
+
+    let first = copy_to_desktop(&account, &id("main.py"), &desktop).unwrap();
+    let second = copy_to_desktop(&account, &id("main.py"), &desktop).unwrap();
+    assert_eq!((first.file_name().unwrap(), second.file_name().unwrap()), ("main.py".as_ref(), "main 2.py".as_ref()));
+    assert_eq!(std::fs::read(&second).unwrap(), b"print('ciao')\n");
+    let bundle = copy_to_desktop(&account, &id("Demo.app"), &desktop).unwrap();
+    assert_eq!(std::fs::read(bundle.join("Contents/MacOS/Demo")).unwrap(), b"exe");
+    let app = copy_to_desktop(&account, &id("app"), &desktop).unwrap();
+    assert_eq!(std::fs::metadata(&app).unwrap().permissions().mode() & 0o111, 0o111, "a program stays executable");
+
+    // A bundle with a link inside is not copied at all.
+    symlink("/etc", account.join("progetto-bbb/build/Demo.app/Contents/Resources")).unwrap();
+    assert_eq!(copy_to_desktop(&account, &id("Demo.app"), &desktop).err(), Some("unsafe_bundle"));
+    assert!(!desktop.join("Demo 2.app").exists(), "nothing half-copied stays on the Desktop");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn ask(host: &std::sync::Arc<super::state::Host>, projects: &Path, desktop: &Path, method: &str, route: &str) -> (i64, String, Vec<u8>) {
+    let headers: Headers = [("authorization".to_string(), json!("Bearer t"))].into_iter().collect();
+    let writer = Writer::buffer();
+    run(host, handle_in(host, projects, desktop, method, route, &headers, &writer)).unwrap();
+    let raw = match &*writer.inner().try_lock().unwrap() {
+        Sink::Buffer(bytes) => bytes.clone(),
+        _ => unreachable!(),
+    };
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&raw[..split]).to_string();
+    let code = head[9..12].parse().unwrap();
+    let kind = head.lines().find_map(|l| l.strip_prefix("Content-Type: ")).unwrap_or("").to_string();
+    (code, kind, raw[split + 4..].to_vec())
+}
+
+#[test]
+fn the_routes_serve_the_signed_in_accounts_artifacts_with_chat_titles() {
+    let dir = scratch("artifacts-routes").canonicalize().unwrap();
+    let signed_in = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let flag = signed_in.clone();
+    let (host, _calls) = host_with(&dir, quiet_services(), Box::new(move |call| match call.path.as_str() {
+        "/api/v1/auths/" if flag.load(std::sync::atomic::Ordering::SeqCst) => ok(200, br#"{"id": "user-1"}"#),
+        "/api/v1/auths/" => ok(401, b"{}"),
+        "/api/v1/chats/?page=1&include_folders=true" => ok(200, br#"[{"id": "c1", "title": "Pagina di saluto", "updated_at": 100}]"#),
+        "/api/v1/chats/pinned" => ok(200, b"[]"),
+        _ => ok(404, b"{}"),
+    }));
+    fixture(&dir);
+    let (projects, desktop) = (dir.join("Projects"), dir.join("Desktop"));
+    std::fs::create_dir_all(&desktop).unwrap();
+    assert!(is_route(ARTIFACTS) && is_route("/earendel/artifacts/abc/content") && !is_route("/earendel/artifactsx"));
+
+    let (code, _, body) = ask(&host, &projects, &desktop, "GET", ARTIFACTS);
+    assert_eq!(code, 200);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    let rows = body["artifacts"].as_array().unwrap().clone();
+    let page = by_name(&rows, "index.html");
+    assert_eq!(page["chat_title"], json!("Pagina di saluto"));
+    assert_eq!(by_name(&rows, "app")["chat_title"], Value::Null, "a chat Open WebUI no longer shows keeps its project only");
+    let id = page["id"].as_str().unwrap();
+
+    let (code, kind, bytes) = ask(&host, &projects, &desktop, "GET", &format!("/earendel/artifacts/{id}/content"));
+    assert_eq!((code, kind.as_str()), (200, "text/html; charset=utf-8"));
+    assert!(bytes.starts_with(b"<!doctype html>"));
+    let (code, _, body) = ask(&host, &projects, &desktop, "POST", &format!("/earendel/artifacts/{id}/desktop"));
+    assert_eq!(code, 200);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body, json!({"saved": true, "name": "index.html", "path": desktop.join("index.html").to_string_lossy()}));
+    assert_eq!(ask(&host, &projects, &desktop, "GET", "/earendel/artifacts/zz/content").0, 404);
+    assert_eq!(ask(&host, &projects, &desktop, "GET", &format!("/earendel/artifacts/{id}/other")).0, 404);
+
+    signed_in.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(ask(&host, &projects, &desktop, "GET", ARTIFACTS).0, 403, "only the local account sees its artifacts");
+    let _ = std::fs::remove_dir_all(&dir);
+}
