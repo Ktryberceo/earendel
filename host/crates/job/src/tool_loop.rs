@@ -2319,11 +2319,13 @@ impl Job {
             let outcome = async {
                 let (value, metrics) = py::unpack2(self.generation(h, &generator, json!([])).await?)?;
                 let spec = acc::validate_spec(&value).map_err(JobError::from)?;
-                Ok::<_, JobError>((value, metrics, spec))
+                // Only outputs the request itself states are compared literally (live test, final5).
+                let (spec, dropped) = if spec.is_null() { (spec, Vec::new()) } else { acc::stated_examples(&spec, py::idx(&contract, "request")?) };
+                Ok::<_, JobError>((value, metrics, spec, dropped))
             }
             .await;
             match outcome {
-                Ok((value, metrics, spec)) => {
+                Ok((value, metrics, spec, dropped)) => {
                     self.tl(|t| t.acceptance_spec = spec.clone());
                     let examples = get(&value, "examples");
                     let listed = |v: &Value| -> JR<Value> {
@@ -2351,6 +2353,7 @@ impl Job {
                         ("command", command),
                         ("example_args", Value::Array(example_args)),
                         ("spec_examples", spec_examples(&value)?),
+                        ("examples_not_stated", json!(dropped.len())),
                     ]));
                 }
                 Err(error) if error.is("ValueError") || error.is("OSError") => {
@@ -2407,8 +2410,8 @@ impl Job {
                 t.acceptance_blocks
             });
             if blocks > self.tcfg().acceptance_blocks_per_job {
-                let joined: Vec<String> = failures.iter().map(py::str_of).collect();
-                let concern = format!("Prova sugli esempi della richiesta non superata: {}", text::head(&joined.join("; "), 900));
+                // What the person reads with the delivery: plain Italian, not the host's English.
+                let concern = acc::acceptance_concern(&failures);
                 self.tl(|t| t.review_concerns = s(&concern));
                 self.history_push(dict(vec![
                     ("step", json!(turn)),

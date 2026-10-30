@@ -1084,3 +1084,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 - **2026-10-16 — Tests:** most suites run from `tests/` (`python3 -m unittest discover -s . -p
   'test_*.py'`); `test_developer_data` and the `.cjs` Node tests run from the repository root.
   `scripts/check.sh` (M0.3) will wrap all of it.
+
+## 2026-10-30 — The acceptance spec invents outputs; compare only what the request states
+
+Live test on final5 (journals b5635843 and 1e849f71, `scadenza.py`): the spec model, which reads
+only the request, wrote `2026-12-25` → «Mancano 0 giorni alla data specificata.» although the
+request gives no output, and on the correction kept the example with an empty output. The host
+compared them literally: 4 and 6 blocks, about 14 minutes, a correct program delivered "con riserve"
+with the host's English failure line in the person's chat. Fix (`developer_acceptance::stated_examples`):
+an example counts only when every line of its output is written in the request (quotes and spacing
+aside); an empty output never counts; the oracle then stays unvalidated, information only. Separate
+cause, not fixed here: request 10's checker expected the CSV row «file_utf8.txt,2,2» (the right
+content of riepilogo.csv) on stdout, where the program printed a summary and exited 1; and the
+correction's checker contract tested «Manca 1 giorno» on 2025-12-26, a past date. Both are
+contract inputs or channels, not invented literals.
+

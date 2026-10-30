@@ -868,6 +868,11 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 
 ## [Unreleased]
 
+- Acceptance by execution compares literally only outputs the request itself states: a spec example
+  whose output is not written in the request, or is empty, is dropped (live test on final5: a made-up
+  «Mancano 0 giorni…» and, after a correction, an empty output blocked a correct `scadenza.py` up to
+  six times and ended "con riserve"). The reservation the person reads is now plain Italian.
+
 - Artifacts page in the native app (sidebar row "Artefatti"): programs, files, images, documents and
   web pages from jobs the host delivered (`verified_build` receipts, never chat text), with kind,
   size, date, project and link back to the chat, the host's verification label, tabs by kind,
