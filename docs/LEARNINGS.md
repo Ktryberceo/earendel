@@ -159,6 +159,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-30 — A whole-answer request cannot notice its caller leaving while it waits for the head.**
+  Task 28804 (Heavy, `/api/chat`, `stream: false`, one image, no options) generated 78,117 tokens over
+  38 minutes after its caller's 1800 s timeout: no `num_predict` meant no bound, and the facade sat in
+  `read_all()` on an upstream that sends no head until the answer is done, so it never saw the caller go.
+  Now: a default bound (16,384 tokens, thinking 12,288, 15 minutes) when the caller sets none, and a
+  watch that closes the upstream socket the moment the caller's socket closes, started right after the
+  request is sent (not after the head arrives). Largest real answer in the engine log: about 8,000 tokens.
+
 - **2026-10-30 — A route the handler serves is not reachable until the route list names it.**
   `developer_sessions::control::handle_control` answers 404 for any path missing from `ROUTES` before
   `routes()` runs, so the recipe routes added on 2026-10-29 were dead in the app while their session

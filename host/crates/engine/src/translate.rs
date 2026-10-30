@@ -77,6 +77,43 @@ fn text_of(v: &Value) -> String {
     }
 }
 
+/// Every answer is bounded (2026-10-30, task 28804: Heavy generated 78,000 tokens for 38 minutes
+/// on a chat request that set none). Without a caller's bound: twice the longest real answer in the
+/// engine log (about 8,000 tokens, thinking included), about 8 minutes at Heavy's 33 tokens/s at long
+/// context. A caller's own bound is kept up to the ceiling.
+pub const DEFAULT_OUTPUT_TOKENS: i64 = 16_384;
+pub const MAX_OUTPUT_TOKENS: i64 = 32_768;
+/// The thinking's share of the default bound, so a thinking model still answers.
+pub const DEFAULT_THINKING_TOKENS: i64 = 12_288;
+/// What a bounded answer says when it was cut.
+pub const CUT_NOTE: &str = "Risposta interrotta: troppo lunga.";
+
+/// The caller's own output bound (`num_predict` > 0), from its options or the model's params.
+fn caller_bound(body: &Value, defaults: &Map<String, Value>) -> Option<i64> {
+    let options = body["options"].as_object();
+    let predict = options.and_then(|o| o.get("num_predict")).or_else(|| defaults.get("num_predict"));
+    predict.and_then(Value::as_f64).filter(|n| *n >= 1.0).map(|n| n.min(MAX_OUTPUT_TOKENS as f64) as i64)
+}
+
+/// True when the facade, not the caller, bounds this answer (then a cut answer says so).
+pub fn default_cap(body: &Value, defaults: &Map<String, Value>) -> bool {
+    caller_bound(body, defaults).is_none()
+}
+
+/// An OpenAI-style request passed through: bounded like the Ollama ones. True when the facade set
+/// the bound (the caller gave none).
+pub fn bound_openai(v: &mut Value) -> bool {
+    let keys = ["max_tokens", "max_completion_tokens", "n_predict"];
+    let given = keys.iter().filter_map(|k| v[*k].as_f64()).find(|n| *n >= 1.0);
+    for k in keys {
+        if let Some(map) = v.as_object_mut() {
+            map.remove(k);
+        }
+    }
+    v["max_tokens"] = json!(given.map_or(DEFAULT_OUTPUT_TOKENS, |n| n.min(MAX_OUTPUT_TOKENS as f64) as i64));
+    given.is_none()
+}
+
 /// Ollama's options merged over the model's params, as OpenAI fields.
 fn sampling(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Value>) -> Result<(), String> {
     let options = match &body["options"] {
@@ -97,10 +134,15 @@ fn sampling(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, V
             out.insert(key.into(), v.clone());
         }
     }
-    let predict = options.get("num_predict").or_else(|| defaults.get("num_predict"));
-    if let Some(n) = predict.and_then(Value::as_f64) {
-        if n >= 0.0 {
-            out.insert("max_tokens".into(), json!(n as i64));
+    match caller_bound(body, defaults) {
+        Some(n) => {
+            out.insert("max_tokens".into(), json!(n));
+        }
+        None => {
+            out.insert("max_tokens".into(), json!(DEFAULT_OUTPUT_TOKENS));
+            if body["think"] != json!(false) && !out.contains_key("thinking_budget_tokens") {
+                out.insert("thinking_budget_tokens".into(), json!(DEFAULT_THINKING_TOKENS));
+            }
         }
     }
     Ok(())
@@ -402,6 +444,16 @@ impl Stream {
             }
         }
         out
+    }
+
+    /// The answer stopped at its bound (llama-server's "length").
+    pub fn cut(&self) -> bool {
+        self.finish.as_deref() == Some("length")
+    }
+
+    /// The facade ended the answer itself (its time limit): it reads as cut.
+    pub fn mark_cut(&mut self) {
+        self.finish = Some("length".into());
     }
 
     fn done_reason(&self) -> &str {

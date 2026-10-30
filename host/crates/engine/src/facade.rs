@@ -56,6 +56,8 @@ pub struct FacadeConfig {
     pub warm_after_download: Vec<String>,
     /// Wait after a failed background download before trying it again.
     pub retry_after: Duration,
+    /// An answer the facade bounds (the caller set no `num_predict`) stops after this long.
+    pub answer_time_limit: Duration,
 }
 
 impl FacadeConfig {
@@ -77,6 +79,9 @@ impl FacadeConfig {
             background: Vec::new(),
             warm_after_download: Vec::new(),
             retry_after: Duration::from_secs(60),
+            // 15 minutes: the longest real answer took about 2 (8,000 tokens at 60 tokens/s), and
+            // Medium's 8-10 tokens/s fills the token bound in about 30, past the chat's own timeout.
+            answer_time_limit: Duration::from_secs(900),
         }
     }
 }
@@ -208,6 +213,17 @@ pub fn keep_alive(v: &Value) -> Option<Option<Duration>> {
 }
 
 const MAX_KEEP_S: f64 = 10.0 * 365.0 * 86_400.0;
+
+/// [`router_call`] without reading the response: the caller watches the request first.
+fn router_send(inner: &Inner, method: &str, target: &str, body: Option<&[u8]>) -> std::io::Result<http::Sent> {
+    let until = Instant::now() + inner.cfg.router_wait;
+    loop {
+        match http::send(inner.cfg.router_port, method, target, body, None) {
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused && Instant::now() < until => std::thread::sleep(Duration::from_millis(250)),
+            other => return other,
+        }
+    }
+}
 
 /// One request to the router; "connection refused" (not listening yet) is retried until
 /// `router_wait` has passed.
@@ -531,7 +547,7 @@ fn upstream_error(status: u16, body: &[u8]) -> Response {
 }
 
 /// `/api/chat` and `/api/generate`.
-fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
+fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>) -> Response {
     let name = body["model"].as_str().unwrap_or("").to_string();
     let mut note: Option<String> = None;
     let r = match model(inner, &name) {
@@ -599,6 +615,10 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         Err(e) => return Response::error(400, &e),
     };
     let streaming = request["stream"] == true;
+    // Bounded by the facade (no bound of the caller's): a cut answer says so, and a time limit holds.
+    let bounded_here = translate::default_cap(&body, &r.params);
+    let say_cut = bounded_here && body["format"].is_null();
+    let limit = bounded_here.then_some(inner.cfg.answer_time_limit);
     let guard = InFlight::new(inner, &id, &body["keep_alive"]);
     // The chat this request continues; its saved slot is restored if the model holds another one.
     let chat = match (&inner.cfg.slots, mode) {
@@ -610,7 +630,29 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
             eprintln!("[earendel-engine] {what}");
         }
     }
-    let mut up = match router_call(inner, "POST", "/v1/chat/completions", Some(request.to_string().as_bytes()), None) {
+    let sent = match router_send(inner, "POST", "/v1/chat/completions", Some(request.to_string().as_bytes())) {
+        Ok(s) => s,
+        Err(e) => return Response::error(500, &format!("llama-server: {e}")),
+    };
+    // The caller leaving (or the time limit) closes the upstream request: llama-server stops. It
+    // watches from the moment the request is sent: a whole answer has no head until it is done.
+    let watch = match sent.socket() {
+        Ok(socket) => Some(http::Watch::start(peer, socket, limit)),
+        Err(_) => None,
+    };
+    let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
+    let response = sent.response();
+    match ended(&watch) {
+        http::Ended::CallerGone => return Response::error(499, "the caller went away"),
+        http::Ended::TimeLimit if !streaming => {
+            drop(guard);
+            let mut answer = text_frame(&name, mode, CUT_TEXT.trim_start(), true);
+            answer["done_reason"] = json!("length");
+            return Response::json(200, &answer);
+        }
+        _ => {}
+    }
+    let mut up = match response {
         Ok(u) => u,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
     };
@@ -620,7 +662,19 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         return upstream_error(status, &b);
     }
     if !streaming {
-        let b = match up.read_all() {
+        let read = up.read_all();
+        match ended(&watch) {
+            http::Ended::CallerGone => return Response::error(499, "the caller went away"),
+            http::Ended::TimeLimit => {
+                drop(guard);
+                let mut answer = text_frame(&name, mode, CUT_TEXT.trim_start(), true);
+                answer["done_reason"] = json!("length");
+                return Response::json(200, &answer);
+            }
+            http::Ended::Running => {}
+        }
+        drop(watch);
+        let b = match read {
             Ok(b) => b,
             Err(e) => return Response::error(500, &e.to_string()),
         };
@@ -632,7 +686,12 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         let mut s = Stream::new(&name, mode);
         s.push(&v);
         save_slot(&inner.cfg, &id, &chat, prompt_tokens(&v));
+        let cut = s.cut();
         let mut answer = s.response();
+        if cut && say_cut {
+            let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
+            *field = json!(format!("{}{CUT_TEXT}", field.as_str().unwrap_or("")));
+        }
         if let Some(n) = &note {
             let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
             *field = json!(format!("{n}{}", field.as_str().unwrap_or("")));
@@ -651,7 +710,16 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
             }
             let mut prompt = 0;
             loop {
-                let line = match up.line() {
+                let read = up.line();
+                match ended(&watch) {
+                    http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
+                    http::Ended::TimeLimit => {
+                        s.mark_cut();
+                        break;
+                    }
+                    http::Ended::Running => {}
+                }
+                let line = match read {
                     Ok(Some(l)) => l,
                     Ok(None) => break,
                     Err(e) => {
@@ -672,6 +740,10 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
                     out.send(format!("{f}\n").as_bytes())?;
                 }
             }
+            drop(watch);
+            if s.cut() && say_cut {
+                out.send(format!("{}\n", text_frame(&name, mode, CUT_TEXT, false)).as_bytes())?;
+            }
             out.send(format!("{}\n", s.finish()).as_bytes())?;
             // After the last frame: the caller has the answer while the slot is written.
             save_slot(&inner.cfg, &id, &chat, prompt);
@@ -679,6 +751,9 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         }),
     )
 }
+
+/// Appended to an answer the facade's bound or time limit cut.
+const CUT_TEXT: &str = "\n\n_Risposta interrotta: troppo lunga._";
 
 /// One Ollama frame carrying `text` from Earendel itself.
 fn text_frame(name: &str, mode: Mode, text: &str, done: bool) -> Value {
@@ -913,6 +988,8 @@ fn downloads_status(inner: &Inner) -> Response {
 
 /// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id.
 fn passthrough(inner: &Inner, req: &Request) -> Response {
+    let generates = req.method == "POST" && matches!(req.path(), "/v1/chat/completions" | "/v1/completions");
+    let mut limit = None;
     if req.method == "GET" && req.path() == "/v1/models" {
         let data: Vec<Value> = inner
             .cfg
@@ -933,6 +1010,9 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
                     let rid = r.entry.router_id();
                     v["model"] = json!(rid);
                     id = Some(rid);
+                    if generates && translate::bound_openai(&mut v) {
+                        limit = Some(inner.cfg.answer_time_limit);
+                    }
                     body = v.to_string().into_bytes();
                 }
                 Err(resp) => return resp,
@@ -940,7 +1020,13 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
         }
     }
     let guard = id.as_ref().map(|i| InFlight::new(inner, i, &Value::Null));
-    let mut up = match router_call(inner, &req.method, &req.target, (!body.is_empty()).then_some(&body[..]), None) {
+    let sent = match router_send(inner, &req.method, &req.target, (!body.is_empty()).then_some(&body[..])) {
+        Ok(s) => s,
+        Err(e) => return Response::error(500, &format!("llama-server: {e}")),
+    };
+    // A generation ends when its caller leaves (and, bounded here, at the time limit).
+    let watch = if generates { sent.socket().ok().map(|socket| http::Watch::start(req.peer.clone(), socket, limit)) } else { None };
+    let mut up = match sent.response() {
         Ok(u) => u,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
     };
@@ -948,6 +1034,7 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
     let status = up.status;
     if !ctype.contains("event-stream") {
         let b = up.read_all().unwrap_or_default();
+        drop(watch);
         drop(guard);
         return Response::raw(status, &ctype, b);
     }
@@ -955,6 +1042,7 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
     let mut resp = Response::stream(
         &ctype,
         Box::new(move |out| {
+            let _watch = watch;
             let mut buf = vec![0u8; 16 * 1024];
             loop {
                 let n = up.read(&mut buf)?;
@@ -1039,8 +1127,8 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/api/tags") => tags(inner),
         ("GET", "/api/ps") => ps(inner),
         ("POST", "/api/show") => show(inner, &body),
-        ("POST", "/api/chat") => complete(inner, body, Mode::Chat),
-        ("POST", "/api/generate") => complete(inner, body, Mode::Generate),
+        ("POST", "/api/chat") => complete(inner, body, Mode::Chat, req.peer.clone()),
+        ("POST", "/api/generate") => complete(inner, body, Mode::Generate, req.peer.clone()),
         ("POST", "/api/embed") => embed(inner, &body, false),
         ("POST", "/api/embeddings") => embed(inner, &body, true),
         ("POST", "/api/pull") => pull(inner, &body),

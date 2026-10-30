@@ -17,6 +17,70 @@ pub struct Request {
     pub target: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// The caller's connection, to notice when it goes away.
+    pub peer: Option<Arc<TcpStream>>,
+}
+
+/// Whether the caller closed its connection (a peek that reads the end of the stream).
+pub fn gone(peer: &TcpStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut b = [0u8; 1];
+    // SAFETY: a one-byte peek into a buffer we own; the descriptor stays open while borrowed.
+    let n = unsafe { libc::recv(peer.as_raw_fd(), b.as_mut_ptr().cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+    if n == 0 {
+        return true;
+    }
+    n < 0 && !matches!(io::Error::last_os_error().raw_os_error(), Some(libc::EAGAIN) | Some(libc::EINTR))
+}
+
+/// Why a [`Watch`] ended the upstream request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Running,
+    CallerGone,
+    TimeLimit,
+}
+
+/// Closes an upstream request as soon as its caller goes away or its time limit passes, so
+/// llama-server stops generating and frees the slot. Stops watching when dropped.
+pub struct Watch {
+    stop: Arc<AtomicBool>,
+    ended: Arc<std::sync::Mutex<Ended>>,
+}
+
+impl Watch {
+    pub fn start(peer: Option<Arc<TcpStream>>, upstream: TcpStream, limit: Option<Duration>) -> Watch {
+        let stop = Arc::new(AtomicBool::new(false));
+        let ended = Arc::new(std::sync::Mutex::new(Ended::Running));
+        let (s, e) = (stop.clone(), ended.clone());
+        let started = std::time::Instant::now();
+        std::thread::spawn(move || {
+            while !s.load(Ordering::SeqCst) {
+                let why = if peer.as_deref().is_some_and(gone) {
+                    Ended::CallerGone
+                } else if limit.is_some_and(|l| started.elapsed() >= l) {
+                    Ended::TimeLimit
+                } else {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                };
+                *e.lock().unwrap_or_else(|p| p.into_inner()) = why;
+                let _ = upstream.shutdown(Shutdown::Both);
+                break;
+            }
+        });
+        Watch { stop, ended }
+    }
+
+    pub fn ended(&self) -> Ended {
+        *self.ended.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
 }
 
 impl Request {
@@ -221,7 +285,7 @@ pub fn read_request(stream: &TcpStream) -> io::Result<Option<Request>> {
     if body.len() > MAX_BODY {
         return Err(io::Error::other("request body too large"));
     }
-    Ok(Some(Request { method, target, headers, body }))
+    Ok(Some(Request { method, target, headers, body, peer: stream.try_clone().ok().map(Arc::new) }))
 }
 
 pub fn write_response(stream: &mut TcpStream, resp: Response) -> io::Result<()> {
@@ -272,9 +336,15 @@ pub struct Upstream {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     body: BufReader<BodyReader<BufReader<TcpStream>>>,
+    socket: TcpStream,
 }
 
 impl Upstream {
+    /// A handle on the connection that can close it from another thread ([`Watch`]).
+    pub fn socket(&self) -> io::Result<TcpStream> {
+        self.socket.try_clone()
+    }
+
     pub fn header(&self, name: &str) -> Option<&str> {
         header(&self.headers, name)
     }
@@ -303,8 +373,29 @@ impl Upstream {
     }
 }
 
-/// One request to `127.0.0.1:port`. `timeout` bounds connecting and each read.
-pub fn call(port: u16, method: &str, target: &str, body: Option<&[u8]>, timeout: Option<Duration>) -> io::Result<Upstream> {
+/// A request sent to `127.0.0.1:port` whose response is not read yet: its socket can be
+/// watched while the server works (a non-streamed answer sends no head until it is done).
+pub struct Sent {
+    reader: BufReader<TcpStream>,
+    socket: TcpStream,
+}
+
+impl Sent {
+    pub fn socket(&self) -> io::Result<TcpStream> {
+        self.socket.try_clone()
+    }
+
+    pub fn response(self) -> io::Result<Upstream> {
+        let mut r = self.reader;
+        let (first, headers) = read_head(&mut r)?.ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "no response"))?;
+        let status = first.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or_else(|| io::Error::other(format!("bad status line {first:?}")))?;
+        let reader = BodyReader::new(r, &headers, false);
+        Ok(Upstream { status, headers, body: BufReader::new(reader), socket: self.socket })
+    }
+}
+
+/// Connects and sends one request. `timeout` bounds connecting and each read.
+pub fn send(port: u16, method: &str, target: &str, body: Option<&[u8]>, timeout: Option<Duration>) -> io::Result<Sent> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = match timeout {
         Some(t) => TcpStream::connect_timeout(&addr, t)?,
@@ -317,9 +408,11 @@ pub fn call(port: u16, method: &str, target: &str, body: Option<&[u8]>, timeout:
     write!(s, "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{ctype}Content-Length: {}\r\nConnection: close\r\n\r\n", b.len())?;
     s.write_all(b)?;
     s.flush()?;
-    let mut r = BufReader::new(s);
-    let (first, headers) = read_head(&mut r)?.ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "no response"))?;
-    let status = first.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or_else(|| io::Error::other(format!("bad status line {first:?}")))?;
-    let reader = BodyReader::new(r, &headers, false);
-    Ok(Upstream { status, headers, body: BufReader::new(reader) })
+    let socket = s.try_clone()?;
+    Ok(Sent { reader: BufReader::new(s), socket })
+}
+
+/// One request to `127.0.0.1:port`. `timeout` bounds connecting and each read.
+pub fn call(port: u16, method: &str, target: &str, body: Option<&[u8]>, timeout: Option<Duration>) -> io::Result<Upstream> {
+    send(port, method, target, body, timeout)?.response()
 }
