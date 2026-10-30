@@ -474,21 +474,21 @@ fn without_a_key_the_model_is_not_listed_and_the_answer_stays_local() {
 
 #[test]
 fn the_daily_budget_stops_the_next_call_before_it_leaves() {
-    // 1000 in at $2/M + 500 out at $10/M = $0.007 for Sonnet 5.5; the budget is one cent.
+    // 1000 in at $2/M + 500 out at $10/M = $0.007 for Sonnet 5.5; the budget is 0.9 cents.
     let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
-    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 0.01)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 0.009)), &[(Provider::Anthropic, FAKE_KEY)]);
     let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
     assert!(text_of(&lines(&body)).contains("Ciao Giuseppe"));
-    // The answer's bound was lowered to what one cent pays for at $10/M (under 1,000 tokens).
+    // The answer's bound was lowered to what 0.9 cents pay for at $10/M (under 900 tokens).
     let first = calls.lock().unwrap()[0].json();
     let bound = first["max_tokens"].as_u64().unwrap();
-    assert!((256..1000).contains(&bound), "{bound}");
+    assert!((256..900).contains(&bound), "{bound}");
     let status: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/cloud", None, &[]).1).unwrap();
     assert!((status["today"]["spent_usd"].as_f64().unwrap() - 0.007).abs() < 1e-9, "{status}");
     assert_eq!(status["today"]["calls"], 1);
     assert_eq!(status["today"]["reserved_usd"].as_f64(), Some(0.0), "nothing held once the call ended");
-    assert_eq!(status["daily_budget_usd"].as_f64(), Some(0.01));
-    // Second call: 0.3 cents left minus the prompt pays for fewer than 256 answer tokens: refused.
+    assert_eq!(status["daily_budget_usd"].as_f64(), Some(0.009));
+    // Second call: 0.2 cents left minus the prompt pays for fewer than 200 answer tokens: refused.
     let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
     let text = text_of(&lines(&body));
     assert!(text.contains("Locale") && text.contains("budget"), "{text}");

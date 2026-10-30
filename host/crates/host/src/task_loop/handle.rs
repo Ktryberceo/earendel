@@ -455,13 +455,13 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         // Impostazioni → Modelli cloud and the status bar's model choice: the signed-in person,
         // from the app (no web page: the same refusal as Capacità).
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
-        let caller = crate::web_search::Caller {
+        let request = crate::web_search::Caller {
             host: header(&headers, "host").to_string(),
             origin: header(&headers, "origin").to_string(),
             fetch_site: header(&headers, "sec-fetch-site").to_string(),
             authorization: header(&headers, "authorization").to_string(),
         };
-        if let Some(reason) = crate::capabilities::refusal(&caller) {
+        if let Some(reason) = crate::capabilities::refusal(&request) {
             writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
             return Ok(());
         }

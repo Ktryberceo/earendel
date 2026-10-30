@@ -160,8 +160,9 @@ pub fn engine_call(port: u16, method: &str, path: &str, body: Option<&Value>, ad
         head.push_str(&format!("X-Earendel-Admin: {token}\r\n"));
     }
     head.push_str("\r\n");
+    // One write: a peer that answers after its first read must not leave the body unread.
+    head.push_str(&payload);
     s.write_all(head.as_bytes()).ok()?;
-    s.write_all(payload.as_bytes()).ok()?;
     let mut raw = vec![];
     s.take(4 << 20).read_to_end(&mut raw).ok()?;
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
@@ -339,9 +340,22 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming().take(2) {
                 let mut stream = stream.unwrap();
+                // The whole request (head and body), so closing never resets an unread body.
+                let mut got = vec![];
                 let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap();
-                *log.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).to_string();
+                loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).to_string();
+                    let Some(end) = text.find("\r\n\r\n") else {
+                        if n == 0 { break } else { continue }
+                    };
+                    let length = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                    if n == 0 || got.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+                *log.lock().unwrap() = String::from_utf8_lossy(&got).to_string();
                 let body = r#"{"enabled":true,"providers":{}}"#;
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             }
