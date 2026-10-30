@@ -1067,7 +1067,8 @@ fn write_one(ctx: &Ctx, host: &mut dyn Host, model: &Value, item: &Py, hand_writ
     let mut read: Vec<(Py, Py)> = Vec::new();
     for (name, path) in promoted(ctx)? {
         if contains(item.getitem("skills_read")?, &Py::Str(name.clone()))? {
-            read.push((Py::Str(name), Py::Str(read_text(&path)?)));
+            // A skill from a source reaches the writer as the reference Arc reads, not as rules.
+            read.push((Py::Str(name), Py::Str(sources::as_reference(&path, read_text(&path)?))));
         }
     }
     let read = Py::Dict(read);
@@ -1081,6 +1082,13 @@ fn write_one(ctx: &Ctx, host: &mut dyn Host, model: &Value, item: &Py, hand_writ
     let request = Py::List(set_of(item.getitem("request_hashes")?)?);
     let mut bench = bench_from(ctx);
     let (skill, reason) = validate(ctx, &draft, &request, &read, &hand, None, &mut bench)?;
+    // A patch would carry a source skill's text into a draft without its source or approval.
+    if let Some(found) = skill.as_ref().filter(|s| s.action == "patch") {
+        let target = promoted(ctx)?.into_iter().find(|(n, _)| *n == found.name).map(|(_, p)| p);
+        if target.is_some_and(|p| sources::is_reference(&p)) {
+            return Ok((None, "patch_of_source_skill"));
+        }
+    }
     // A source is a document the person chose, not a run the host verified: no commands from it.
     if let Some(found) = skill.as_ref().filter(|_| sources::is_source(item).unwrap_or(false)) {
         if [&found.body, &found.description, &found.why, &found.name].iter().any(|t| sources::directive(t)) {
@@ -1309,7 +1317,12 @@ pub fn promote(ctx: &Ctx, name: &Py, passes_with: &Py, passes_without: &Py, runs
     ]);
     meta.setitem("bench", bench)?;
     // A skill from a source needs the person's approval too (sources::approve).
-    if matches!(meta.get("source", Py::None)?, Py::Str(_)) && !matches!(meta.get("approved", Py::None)?, Py::Str(_)) {
+    // The approval is of this text: a draft rewritten after it is not approved.
+    let approved_text = match meta.get("approved_sha256", Py::None)? {
+        Py::Str(digest) => digest == text::sha256_hex(read_text(&source)?.as_bytes()),
+        _ => false,
+    };
+    if matches!(meta.get("source", Py::None)?, Py::Str(_)) && !(matches!(meta.get("approved", Py::None)?, Py::Str(_)) && approved_text) {
         meta.setitem("status", Py::s("awaiting_approval"))?;
         write(&meta_path, &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
         return Ok(false);

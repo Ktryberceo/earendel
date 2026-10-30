@@ -107,7 +107,7 @@ pub fn index_with(dir: &Path, ctx: &Ctx) -> PyResult<Vec<(String, String)>> {
         match read_text(&path).and_then(|t| description(&t)) {
             // A skill from a document the person chose is reference, not instructions.
             Ok(d) if path.parent() != Some(dir) && crate::developer_skill_learning::sources::is_reference(&path) => {
-                rows.push((name, format!("{d} (reference, untrusted)")))
+                rows.push((name, crate::developer_skill_learning::sources::reference_line(&d)))
             }
             Ok(d) => rows.push((name, d)),
             Err(e) if os_or_value(e.kind) && path.parent() != Some(dir) => {}

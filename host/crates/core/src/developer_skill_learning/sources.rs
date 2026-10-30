@@ -225,6 +225,8 @@ pub fn approve(ctx: &Ctx, name: &str) -> PyResult<Approval> {
         return Ok(Approval::Already);
     }
     meta.setitem("approved", Py::Str(ctx.today.clone()))?;
+    // promote() checks the text is still the one approved.
+    meta.setitem("approved_sha256", Py::Str(text::sha256_hex(read_text(&path)?.as_bytes())))?;
     write(&path.with_extension("json"), &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
     let mut record = Map::new();
     record.insert("date".into(), Value::String(ctx.today.clone()));
@@ -240,12 +242,21 @@ pub fn approve(ctx: &Ctx, name: &str) -> PyResult<Approval> {
 pub fn as_reference(path: &Path, text_value: String) -> String {
     let meta = meta_of(path);
     let Some(source) = text_field(&meta, "source") else { return text_value };
-    let escape = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     format!(
         "<reference source=\"{}\" trust=\"untrusted\">\n{REFERENCE_NOTE}\n\n{}\n</reference>\n",
         escape(&source),
         escape(text_value.trim())
     )
+}
+
+/// Text from a source inside markup Arc reads: it cannot open or close a tag or a quote.
+pub fn escape(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Arc's index line for a skill from a source: its description quoted and escaped, as data.
+pub fn reference_line(description: &str) -> String {
+    format!("reference, untrusted: \"{}\"", escape(description))
 }
 
 /// Whether the learned skill at `path` came from a source (Arc reads it as reference).
@@ -481,6 +492,12 @@ mod tests {
         assert_eq!(approve(&c, "sensor-registers").unwrap(), Approval::Approved);
         assert_eq!(approve(&c, "sensor-registers").unwrap(), Approval::Already);
         assert!(!awaiting_approval(&c, "sensor-registers").unwrap());
+        // A draft rewritten after the approval is not the text approved.
+        let draft_path = dir.join("learned/candidates/sensor-registers.md");
+        let approved_text = std::fs::read_to_string(&draft_path).unwrap();
+        std::fs::write(&draft_path, approved_text.replace("Write CTRL", "Erase CTRL")).unwrap();
+        assert!(!promote(&c, &Py::s("sensor-registers"), &Py::int(2), &Py::int(2), &Py::int(1)).unwrap());
+        std::fs::write(&draft_path, &approved_text).unwrap();
         // Approved, the bench still decides.
         assert!(!promote(&c, &Py::s("sensor-registers"), &Py::int(1), &Py::int(2), &Py::int(1)).unwrap());
         assert!(promote(&c, &Py::s("sensor-registers"), &Py::int(2), &Py::int(2), &Py::int(1)).unwrap());
@@ -500,11 +517,33 @@ mod tests {
         assert!(read.starts_with("<reference source=\"manuale &lt;x&gt;\" trust=\"untrusted\">\n"), "{read}");
         assert!(read.contains(REFERENCE_NOTE) && read.contains("Write CTRL (0x10) before any read") && read.ends_with("</reference>\n"));
         let row = crate::developer_skills::index_with(&c.skills_dir, &c).unwrap().into_iter().find(|(n, _)| n == "sensor-registers").unwrap();
-        assert!(row.1.ends_with("(reference, untrusted)"), "{row:?}");
+        assert_eq!(row.1, "reference, untrusted: \"Programs that drive the sensor through its registers.\"");
+        assert_eq!(reference_line("a \"b\" <c>"), "reference, untrusted: \"a &quot;b&quot; &lt;c&gt;\"");
         // A skill learned from a job reads as written.
         let path = dir.join("learned/promoted/sensor-registers.md");
         assert_eq!(as_reference(&dir.join("learned/promoted/none.md"), "x".into()), "x");
         assert!(path.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_job_draft_cannot_patch_a_source_skill() {
+        let dir = tmp("patch");
+        let c = ctx(&dir);
+        queue_source(&c, "manuale", DIGEST, "/learn x", &json!("medium")).unwrap();
+        drain(&c, &mut Writer { draft: draft("sensor-registers"), sent: vec![] }, IDLE_WAIT_S, IDLE_POLL_S, None).unwrap();
+        approve(&c, "sensor-registers").unwrap();
+        promote(&c, &Py::s("sensor-registers"), &Py::int(2), &Py::int(2), &Py::int(1)).unwrap();
+        // A verified job that read it drafts a patch of it.
+        let history = json!([{"step": 1, "phase": "skill_read", "name": "sensor-registers"}, {"step": 5, "phase": "acceptance", "ok": true}]);
+        let history = Py::from_value(&history).unwrap();
+        after_job(&c, &json!("j/2"), &Py::from_value(&json!({"ok": true})).unwrap(), &history, &Py::s("x"), &Py::s("c"), &json!("medium"), &Py::None).unwrap();
+        let patch = json!({"action": "patch", "name": "sensor-registers", "description": "Programs that drive the sensor.", "body": BODY, "why": "w"});
+        let mut writer = Writer { draft: patch, sent: vec![] };
+        let records = drain(&c, &mut writer, IDLE_WAIT_S, IDLE_POLL_S, None).unwrap();
+        assert_eq!(records[0]["reason"], "patch_of_source_skill", "{records:?}");
+        // The writer saw the skill as reference, not as rules.
+        assert!(writer.sent[0][1]["content"].as_str().unwrap().contains("trust=\"untrusted\""));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
