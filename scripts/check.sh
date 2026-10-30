@@ -84,24 +84,13 @@ done
 if command -v rustc >/dev/null 2>&1; then
   run rust-sdk "$LOG_DIR" bash -c "rustc --edition=2021 --test -o sdk-tests '$PWD/scripts/developer-support/earendel_macos.rs' && ./sdk-tests"
 fi
-# Rust host (the app's task module since 0.3.0): the workspace's tests, then the fast differentials
-# under the interpreter the app ships (D6), when a built app is found. EARENDEL_APP_PYTHON overrides it.
+# Rust host (the app's task module since 0.3.0): the workspace's tests. The Python-vs-Rust
+# differentials in tests/rust_port are history, not a gate (Giuseppe 2026-10-30): the Rust host is
+# verified by its own tests, the targeted tests and live use of the app.
 if [ -f host/Cargo.toml ] && ! command -v cargo >/dev/null 2>&1; then
   echo "FAIL  rust-host  (cargo not found: the app's host cannot be tested)"; FAILED=1
 elif [ -f host/Cargo.toml ]; then
   # Failures of the parallel run are retried alone and named (tests/rust_port/cargo_tests.py).
   run rust-host . "$PYTHON" -B tests/rust_port/cargo_tests.py
-  APP_PYTHON="${EARENDEL_APP_PYTHON:-}"
-  if [ -z "$APP_PYTHON" ]; then
-    MAIN_CHECKOUT="$(cd "$(git rev-parse --git-common-dir 2>/dev/null || echo .git)/.." && pwd)"
-    APP_PYTHON="$(ls -d output/dist-*/Earendel.app/Contents/Resources/python/bin/python3 \
-      "$MAIN_CHECKOUT"/output/dist-*/Earendel.app/Contents/Resources/python/bin/python3 2>/dev/null | sort -V | tail -1)"
-  fi
-  if [ -x "$APP_PYTHON" ]; then
-    (cd host && cargo build --release -q -p earendel-core-bridge) >/dev/null 2>&1
-    run rust-differentials . bash tests/rust_port/fast_differentials.sh "$APP_PYTHON" "$PWD/host/target/release/earendel-core-bridge"
-  else
-    echo "SKIP  rust-differentials  (no app interpreter; set EARENDEL_APP_PYTHON)"
-  fi
 fi
 exit "$FAILED"

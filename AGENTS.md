@@ -28,7 +28,8 @@ Bench results decide everything in between.
    non-inference work, or wait for it in the background — never run two model jobs at once,
    because timings and memory become meaningless.
 5. Run `scripts/check.sh` (Python, Node and the Rust host). If it is red on `main`, making it
-   green is your task.
+   green is your task. The Rust host is verified by its own tests, targeted tests and live use of
+   the app; it is never compared with the frozen Python host (founder decision 2026-10-30).
 
 ## 2. Choosing what to do (never idle)
 
@@ -142,10 +143,10 @@ release builds; cleaning artifacts your own sessions created.
 | [bench/](bench/) | Arc Bench: tasks, hidden verifiers, results |
 | `host/` | Rust host (cargo workspace): `earendel-host` serves 47321, `earendel-migrate` runs data migrations; tests via `cargo test --workspace` (in `check.sh`) |
 | `scripts/` | Setup, build/release scripts, and the **frozen** Python host (`task_loop.py` and its modules): rollback only, change only for security or rollback fixes, with a message to the Rust lead |
-| [docs/rust-migration/](docs/rust-migration/) | How the host was ported: state, syncs, test classes, parity evidence |
+| [docs/rust-migration/](docs/rust-migration/) | How the host was ported (history): state, syncs, test classes, the parity evidence of the switch |
 | [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md) | Switch and rollback procedure |
 | `packaging/` | Native macOS app (Swift) and web loader |
-| `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` holds the differentials and shims that run the Python tests against Rust |
+| `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` keeps the Rust test runner (`cargo_tests.py`) and, as history only, the Python-vs-Rust differentials and shims: not a gate, not run |
 | [docs/releases/](docs/releases/) | Release notes per version |
 | [docs/archive/](docs/archive/) | Superseded process and evidence, read-only history |
 
@@ -165,5 +166,5 @@ release builds; cleaning artifacts your own sessions created.
   `cargo build --release --locked` (or takes it from `EARENDEL_HOST_BIN_DIR`) and signs
   `earendel-host` and `earendel-migrate` with hardened runtime.
 - Checks need Rust (`cargo`), Python ≥ 3.11 and Node ≥ 22; `check.sh` fails if `cargo` is missing.
-  `rust-differentials` needs a built app's interpreter (`output/dist-*/Earendel.app` or
-  `EARENDEL_APP_PYTHON`); without it the line says SKIP, which is not a pass on switch or release day.
+  Gates are the Rust tests, the targeted tests and live use of the app; the Python host is only the
+  rollback, never a reference to match (founder decision 2026-10-30).
