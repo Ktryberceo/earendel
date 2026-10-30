@@ -2,7 +2,8 @@ import Cocoa
 
 /// The sidebar's own controls (work window, design §3.2): the "Nuova conversazione" row with its
 /// shortcut as keycaps, the search field and the colours they share. Rows are 36 pt like a
-/// regular macOS list row, icons sit in one 20 pt box, focus and selection are petrol.
+/// regular macOS list row, icons sit in one 20 pt box; focus and selection come from the logo's
+/// Ice (Palette.swift).
 enum SidebarPalette {
     /// The quiet fills: hover, pressed, the search field at rest.
     static let hover = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.05) }
@@ -11,9 +12,9 @@ enum SidebarPalette {
     static let fieldEdge = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10) }
     /// Placeholder and icons: AA (≥ 4.5:1) on the sidebar in both appearances (SidebarCheck.swift).
     static let quiet = EarendelPalette.dynamic(light: 0x5a5550, dark: 0xb8b2ac)
-    /// The selected conversation: a soft petrol wash.
+    /// The selected conversation: a soft wash of the logo's Ice.
     static let selection = NSColor(name: nil) { appearance in
-        EarendelPalette.petrol.resolved(for: appearance).withAlphaComponent(appearance.isDark ? 0.22 : 0.13)
+        EarendelPalette.ice.withAlphaComponent(appearance.isDark ? 0.16 : 0.62)
     }
     /// The rule after a section label.
     static let rule = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.09) }
@@ -179,7 +180,7 @@ final class SidebarSearchText: NSTextField {
 }
 
 /// Search: a quiet 32 pt field with the magnifier set apart from the text, a clear button while
-/// there is text, and a petrol ring while it has focus. Escape clears it.
+/// there is text, and an accent ring while it has focus. Escape clears it.
 final class SidebarSearchField: NSView, NSTextFieldDelegate {
     let icon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage())
     let text = SidebarSearchText(string: "")
@@ -242,7 +243,7 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
         SidebarPalette.field.setFill()
         shape.fill()
         shape.lineWidth = focused ? 2 : 1
-        (focused ? EarendelPalette.petrol : SidebarPalette.fieldEdge).setStroke()
+        (focused ? EarendelPalette.accent : SidebarPalette.fieldEdge).setStroke()
         shape.stroke()
     }
 
@@ -268,5 +269,33 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
     @objc func clearSearch(_ sender: Any?) {
         stringValue = ""
         onChange?("")
+    }
+}
+
+/// The button beside the traffic lights that hides and shows the sessions column (⌃⌘S, Vista >
+/// Nascondi/Mostra barra laterale). The one control allowed in the title bar (WindowChromeCheck).
+final class SidebarToggleButton: NSButton {
+    var shown = true { didSet { describe() } }
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+        symbolConfiguration = .init(pointSize: 14, weight: .regular)
+        imagePosition = .imageOnly
+        isBordered = false
+        contentTintColor = SidebarPalette.quiet
+        setButtonType(.momentaryChange)
+        describe()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    static func title(shown: Bool) -> String { shown ? "Nascondi barra laterale" : "Mostra barra laterale" }
+
+    private func describe() {
+        let title = Self.title(shown: shown)
+        toolTip = "\(title) (⌃⌘S)"
+        setAccessibilityLabel(title)
     }
 }

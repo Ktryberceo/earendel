@@ -2,7 +2,8 @@
 WorkspaceViews.swift): the "Nuova conversazione" row with its shortcut as keycaps, a search field as
 tall as a regular control with an AA placeholder and a petrol focus ring, section labels followed by
 a rule, a soft selected row. SidebarCheck.swift lays it out in a window that is never shown; set
-EARENDEL_SIDEBAR_RENDER to a directory to also get sidebar-light.png and sidebar-dark.png. No app
+EARENDEL_SIDEBAR_RENDER to a directory to also get the sidebar and the work window, light and dark,
+with the column expanded and collapsed. No app
 launch, no model, no network."""
 import os
 import re
@@ -45,7 +46,27 @@ class SidebarWiring(unittest.TestCase):
         self.assertIn('SidebarSearchField(placeholder: "Cerca…")', views)
         self.assertNotIn('NSSearchField()', views)
         # Wide enough for "Nuova conversazione" beside its keycaps (SidebarCheck checks the fit at 260).
-        self.assertIn('sessionsShown ? 260 : 0', (PACKAGING / 'EarendelWindow.swift').read_text())
+        self.assertIn('static let sidebarWidth: CGFloat = 260', views)
+
+    def test_the_column_collapses_the_macos_way(self):
+        # sidebar.left beside the traffic lights and ⌃⌘S under Vista, titled Nascondi/Mostra barra
+        # laterale; animated unless reduced motion; the state survives a relaunch in UserDefaults.
+        # The geometry (toggle in the bar, chat at full width) is in WindowChromeCheck.swift.
+        window = (PACKAGING / 'EarendelWindow.swift').read_text()
+        controls = (PACKAGING / 'SidebarControls.swift').read_text()
+        self.assertIn('"sidebar.left"', controls)
+        self.assertIn('"Nascondi barra laterale" : "Mostra barra laterale"', controls)
+        self.assertRegex(window, r'SidebarToggleButton\.title\(shown: true\), action: #selector\(ChatWindow\.toggleSessions\(_:\)\), '
+                                 r'keyEquivalent: "s"\)\.keyEquivalentModifierMask = \[\.command, \.control\]')
+        self.assertIn('menuItem.title = SidebarToggleButton.title(shown: sessionsShown)', window)
+        self.assertIn('layout.toggle.action = #selector(toggleSessions(_:))', window)
+        self.assertIn('layout.alignToggle(in: window)', window)
+        toggle = window[window.index('@objc func toggleSessions'):]
+        toggle = toggle[:toggle.index('\n    }\n')]
+        self.assertIn('UserDefaults.standard.set(!hidden, forKey: "EarendelSessionsHidden")', toggle)
+        self.assertIn('applyLayout(animated: true)', toggle)
+        self.assertIn('!UserDefaults.standard.bool(forKey: "EarendelSessionsHidden")', window)
+        self.assertIn('animated: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion', window)
 
 
 if __name__ == '__main__':

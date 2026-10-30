@@ -162,7 +162,7 @@ private func installMenus() {
     view.addItem(withTitle: "Semplice", action: #selector(ChatWindow.useSimpleView(_:)), keyEquivalent: "1").target = target
     view.addItem(withTitle: "Avanzata", action: #selector(ChatWindow.useAdvancedView(_:)), keyEquivalent: "2").target = target
     view.addItem(NSMenuItem.separator())
-    view.addItem(withTitle: "Conversazioni", action: #selector(ChatWindow.toggleSessions(_:)), keyEquivalent: "s").keyEquivalentModifierMask = [.command, .control]
+    view.addItem(withTitle: SidebarToggleButton.title(shown: true), action: #selector(ChatWindow.toggleSessions(_:)), keyEquivalent: "s").keyEquivalentModifierMask = [.command, .control]
     view.items.last?.target = target
     view.addItem(withTitle: "File e revisione", action: #selector(ChatWindow.toggleRightColumn(_:)), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .option]
     view.items.last?.target = target
@@ -250,7 +250,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let sidebar = SessionsSidebarView(frame: .zero)
     private let statusBar = StatusBarView(frame: .zero)
     private let rightColumn = RightColumnView(frame: .zero)
-    private var sidebarWidth: NSLayoutConstraint?
+    private var workspaceLayout: WorkspaceLayout?
     private var rightWidth: NSLayoutConstraint?
     private var workspaceTimer: Timer?
     private var workspaceTicks = 0
@@ -638,9 +638,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         view.allowsBackForwardNavigationGestures = false
         let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: view, right: rightColumn, status: statusBar)
         chatAtEdge = layout.chatAtEdge
-        self.sidebarWidth = layout.sidebarWidth
+        workspaceLayout = layout
+        layout.toggle.target = self
+        layout.toggle.action = #selector(toggleSessions(_:))
         self.rightWidth = layout.rightWidth
         window.contentView = root
+        layout.alignToggle(in: window)
         webView = view
         startWorkspace(view)
         // Fetch the local entry page so its versioned input assets cannot stay
@@ -1265,11 +1268,12 @@ extension ChatWindow: NSMenuItemValidation {
     private var sessionsShown: Bool { !prefs.webSidebar && !UserDefaults.standard.bool(forKey: "EarendelSessionsHidden") }
 
     /// Widths follow the mode; nothing in the host depends on it (design §3.7).
-    fileprivate func applyLayout() {
+    fileprivate func applyLayout(animated: Bool = false) {
         let mode = prefs.mode
         sidebar.mode = mode
-        sidebar.isHidden = !sessionsShown
-        sidebarWidth?.constant = sessionsShown ? 260 : 0
+        workspaceLayout?.showSidebar(sessionsShown, sidebar,
+                                     animated: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        workspaceLayout?.toggle.isHidden = prefs.webSidebar
         let right = mode == .advanced && prefs.rightColumnOpen
         rightColumn.isHidden = !right
         rightWidth?.constant = right ? 320 : 0
@@ -1436,7 +1440,7 @@ extension ChatWindow: NSMenuItemValidation {
     @objc func toggleSessions(_ sender: Any?) {
         let hidden = UserDefaults.standard.bool(forKey: "EarendelSessionsHidden")
         UserDefaults.standard.set(!hidden, forKey: "EarendelSessionsHidden")
-        applyLayout()
+        applyLayout(animated: true)
         refreshSessions()
     }
 
@@ -1493,7 +1497,7 @@ extension ChatWindow: NSMenuItemValidation {
             menuItem.state = prefs.mode == .advanced && prefs.rightColumnOpen ? .on : .off
             return webView != nil && prefs.mode == .advanced
         case #selector(toggleSessions(_:)):
-            menuItem.state = sessionsShown ? .on : .off
+            menuItem.title = SidebarToggleButton.title(shown: sessionsShown)
             return webView != nil && !prefs.webSidebar
         case #selector(toggleWebSidebar(_:)):
             menuItem.state = prefs.webSidebar ? .on : .off

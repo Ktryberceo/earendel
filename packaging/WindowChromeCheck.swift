@@ -67,6 +67,14 @@ enum WindowChromeCheck {
         for view in descendants(content) where !view.isHiddenOrHasHiddenAncestor && view.frame.height > 0 && view.frame.width > 0 {
             guard view is NSControl || view is NSSearchField else { continue }
             let frame = inWindow(view)
+            // The sidebar toggle is the one control meant for the bar: inside it, clear of the lights.
+            if view is SidebarToggleButton {
+                let frame = view.superview!.convert(view.alignmentRect(forFrame: view.frame), to: nil)
+                expect(frame.minY >= safeTop - 0.5 && frame.maxY <= full.maxY + 0.5, "\(name): the sidebar toggle sits in the bar: \(frame)")
+                expect(!lights.contains { $0.intersects(frame) } && frame.minX >= (lights.map(\.maxX).max() ?? 0) + 4,
+                       "\(name): the sidebar toggle is clear of the traffic lights: \(frame) \(lights)")
+                continue
+            }
             expect(frame.maxY <= safeTop + 0.5, "\(name): \(type(of: view)) \"\((view as? NSTextField)?.stringValue ?? "")\" sits in the title bar: \(frame)")
             expect(!lights.contains { $0.intersects(frame) }, "\(name): \(type(of: view)) overlaps the traffic lights")
         }
@@ -93,16 +101,41 @@ enum WindowChromeCheck {
         let right = RightColumnView(frame: .zero)
         let status = StatusBarView(frame: .zero)
         let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: chat, right: right, status: status)
-        layout.sidebarWidth.constant = 260
+        layout.showSidebar(true, sidebar, animated: false)
         layout.rightWidth.constant = 300
         let workWindow = window(root)
+        layout.alignToggle(in: workWindow)
+        root.layoutSubtreeIfNeeded()
         chrome(workWindow, root, "work")
+        // The sidebar toggle: sidebar.left beside the traffic lights, reached by a click, ⌃⌘S in its help.
+        let toggle = layout.toggle
+        expect(toggle.toolTip == "Nascondi barra laterale (⌃⌘S)" && toggle.accessibilityLabel() == "Nascondi barra laterale", "toggle help: \(toggle.toolTip ?? "")")
+        let toggleCenter = NSPoint(x: inWindow(toggle).midX, y: inWindow(toggle).midY)
+        expect(root.hitTest(root.convert(toggleCenter, from: nil)) === toggle, "a click on the toggle reaches it, not the drag strip")
+        var toggled = 0
+        let counter = ActionCounter { toggled += 1 }
+        toggle.target = counter
+        toggle.action = #selector(ActionCounter.fire(_:))
+        toggle.performClick(nil)
+        expect(toggled == 1, "the toggle sends its action")
+        // Collapsed: the chat takes the whole width, the toggle stays, the column is hidden.
+        let chatExpanded = inWindow(chat)
+        layout.showSidebar(false, sidebar, animated: false)
+        root.layoutSubtreeIfNeeded()
+        expect(inWindow(chat).minX == 0 && inWindow(chat).width == chatExpanded.width + 260 && sidebar.isHidden,
+               "collapsed: the chat uses the full width: \(inWindow(chat)) was \(chatExpanded)")
+        expect(!toggle.isHidden && toggle.toolTip == "Mostra barra laterale (⌃⌘S)", "collapsed: the toggle offers to show it")
+        chrome(workWindow, root, "work, sidebar collapsed")
+        expect(!trafficLights(workWindow).contains { $0.intersects(inWindow(chat)) }, "collapsed: the chat page is clear of the traffic lights")
+        layout.showSidebar(true, sidebar, animated: false)
+        root.layoutSubtreeIfNeeded()
+        expect(inWindow(chat) == chatExpanded && !sidebar.isHidden && inWindow(sidebar).width == 260, "expanded again: \(inWindow(sidebar))")
         let safeTop = workWindow.contentLayoutRect.maxY
         expect(abs(inWindow(chat).maxY - safeTop) < 0.5, "work: the chat page starts below the bar: \(inWindow(chat))")
         expect(abs(inWindow(sidebar).maxY - root.bounds.maxY) < 0.5 && abs(inWindow(right).maxY - root.bounds.maxY) < 0.5,
                "work: sidebar and right column run to the top edge")
         // Simple view: no sidebar, so the chat is the leftmost column under the traffic lights.
-        layout.sidebarWidth.constant = 0
+        layout.showSidebar(false, sidebar, animated: false)
         layout.rightWidth.constant = 0
         root.layoutSubtreeIfNeeded()
         chrome(workWindow, root, "work, simple view")
@@ -145,4 +178,11 @@ enum WindowChromeCheck {
         withExtendedLifetime((developer, verification)) {}
         print("PASS")
     }
+}
+
+/// A target for checking that a control sends its action.
+final class ActionCounter: NSObject {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+    @objc func fire(_ sender: Any?) { body() }
 }

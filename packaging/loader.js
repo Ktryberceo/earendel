@@ -320,8 +320,8 @@
     button.setAttribute("aria-pressed", active ? "true" : "false");
     button.title = active ? "Disattiva: Arc torna a scegliere il percorso" : "Attiva: i messaggi avviano il lavoro sul progetto";
     button.style.cssText = [
-      "border:1px solid " + (active ? "#9a5530" : "currentColor"),
-      "background:" + (active ? "#9a5530" : "transparent"),
+      "border:1px solid " + (active ? "#1f5f7a" : "currentColor"),
+      "background:" + (active ? "#1f5f7a" : "transparent"),
       "color:" + (active ? "#fff" : "inherit"),
       "border-radius:999px",
       "padding:3px 10px",
@@ -375,9 +375,9 @@
     css.id = "earendel-stack-style";
     css.textContent = [
       "[id^='message-'] button[aria-expanded='true'] + div{max-height:min(45vh,32rem);overflow-y:auto;overscroll-behavior:contain}",
-      "#earendel-stack{--fg:#1d1d1f;--muted:rgba(60,60,67,.62);--line:rgba(0,0,0,.09);--surface:rgba(246,246,248,.92);--ok:#248a3d;--bad:#d70015;--accent:#9a5530;",
+      "#earendel-stack{--fg:#1d1d1f;--muted:rgba(60,60,67,.62);--line:rgba(0,0,0,.09);--surface:rgba(246,246,248,.92);--ok:#248a3d;--bad:#d70015;--accent:#1f5f7a;",
       "margin:0 6px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--fg);font:14px/1.4 system-ui,sans-serif;overflow:hidden}",
-      "html.dark #earendel-stack{--fg:#f2f2f7;--muted:rgba(235,235,245,.6);--line:rgba(255,255,255,.1);--surface:rgba(28,28,30,.92);--ok:#30d158;--bad:#ff453a;--accent:#dba480}",
+      "html.dark #earendel-stack{--fg:#f2f2f7;--muted:rgba(235,235,245,.6);--line:rgba(255,255,255,.1);--surface:rgba(28,28,30,.92);--ok:#30d158;--bad:#ff453a;--accent:#c7e6f3}",
       "#earendel-stack .ridge{display:block;width:100%;height:12px;border:0;padding:0;background:transparent;cursor:pointer}",
       "#earendel-stack .ridge::after{content:'';display:block;width:36px;height:3px;margin:4px auto 0;border-radius:2px;background:var(--line)}",
       "#earendel-stack .section{padding:2px 14px 8px}",
