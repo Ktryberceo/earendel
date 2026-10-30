@@ -594,11 +594,12 @@ final class SessionsSidebarView: NSView {
         if let avatarObserver { NotificationCenter.default.removeObserver(avatarObserver) }
     }
 
-    /// Arc's avatar on Agenti (its job and helpers), the person's on Impostazioni.
+    /// Arc's avatar on Agenti (its job and helpers), the person's on Impostazioni. Only the image
+    /// changes: the row keeps its 20 pt icon box and symbol configuration (SidebarCheck), which an
+    /// avatar, not a template image, ignores.
     func showAvatars() {
         for (row, image) in [(agentsRow, AvatarArt.arc(avatars.arc, side: 20)), (settingsRow, AvatarArt.person(avatars, side: 20))] {
-            row.icon.symbolConfiguration = nil
-            row.icon.contentTintColor = nil
+            image.isTemplate = false
             row.icon.image = image
         }
         agentsRow.icon.setAccessibilityLabel("Avatar di Arc")

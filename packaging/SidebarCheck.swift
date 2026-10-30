@@ -85,7 +85,7 @@ enum SidebarCheck {
         new.showPressed(false)
 
         // The places under it: same size, same icon box, 2 pt apart, quieter than the primary action.
-        let places = [sidebar.agentsRow, sidebar.artifactsRow, sidebar.capabilitiesRow, sidebar.routinesRow]
+        let places = [sidebar.agentsRow, sidebar.artifactsRow, sidebar.capabilitiesRow, sidebar.routinesRow, sidebar.memoryRow, sidebar.terminalRow]
         let column = [new] + places
         expect(new.prominent && places.allSatisfy { !$0.prominent }, "one primary action")
         expect(column.allSatisfy { $0.frame.height == 36 && $0.frame.width == new.frame.width }, "same row size")
@@ -96,6 +96,13 @@ enum SidebarCheck {
         expect(gaps.allSatisfy { $0 == 2 }, "rows 2 pt apart: \(gaps)")
         expect(frame(places.last!, in: sidebar).minY - frame(sidebar.search, in: sidebar).maxY == 8, "8 pt before the search")
         expect(places.allSatisfy { $0.title.font?.fontDescriptor.symbolicTraits.contains(.bold) == false && $0.keycaps.isEmpty }, "places: regular, no keycaps")
+        // Arc's avatar on Agenti, the person's on Impostazioni at the bottom: images, in the same box.
+        for row in [sidebar.agentsRow, sidebar.settingsRow] {
+            expect(row.icon.image?.isTemplate == false && row.icon.image?.size == NSSize(width: 20, height: 20), "\(row.title.stringValue) shows an avatar")
+        }
+        let settings = sidebar.settingsRow
+        expect(settings.frame.height == 36 && settings.icon.alignmentRect(forFrame: settings.icon.frame).size == NSSize(width: 20, height: 20)
+               && frame(settings, in: sidebar).minY == 8, "Impostazioni at the bottom, a row like the others: \(frame(settings, in: sidebar))")
         for (name, appearance) in [("light", NSAppearance(named: .aqua)!), ("dark", NSAppearance(named: .darkAqua)!)] {
             let icon = SidebarPalette.quiet.resolved(for: appearance)
             for value in name == "light" ? [0xffffff, 0xececee, 0xdcdcde] : [0x171717, 0x262626, 0x323234] {
