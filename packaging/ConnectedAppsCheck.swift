@@ -24,6 +24,25 @@ enum ConnectedAppsCheck {
         expect(prompt.title == "«Zed» vuole usare Arc", "title names the client")
         expect(prompt.detail.contains("permesso"), "an editor's edits need permission")
         expect(clientPrompt(PendingClient(id: "a1", name: "Cursor", kind: "mcp")).detail.contains("revocarla"), "an app can be revoked")
+        // Impostazioni › App collegate: approved clients with dates, then the pending requests.
+        let all = json(#"{"clients": [{"id": "t1", "name": "test", "kind": "mcp", "created": 1793000000, "approved": 1793000100, "last_used": null}, {"id": "z2", "name": "Zed", "kind": "acp", "created": 1793000000, "approved": 1793000200, "last_used": 1793086600}, {"id": "p3", "name": "Cursor", "kind": "mcp", "created": 1793090000, "approved": null, "code": "ABC123"}]}"#)
+        let lists = connectedClients(all)
+        expect(lists?.approved.map(\.id) == ["z2", "t1"], "approved, most recently used first: \(String(describing: lists?.approved.map(\.id)))")
+        expect(lists?.pending.map(\.id) == ["p3"], "pending apart")
+        expect(connectedClients(json(#"{"clients": []}"#))?.approved.isEmpty == true, "an empty list is a list")
+        expect(connectedClients(json(#"{"reason": "x"}"#)) == nil && connectedClients(nil) == nil, "no list")
+        let rome = TimeZone(identifier: "Europe/Rome")!
+        let now = Date(timeIntervalSince1970: 1793090000)
+        let zed = clientRow(lists!.approved[0], now: now, zone: rome)
+        expect(zed.title == "Zed · editor (ACP)", "kind in words: \(zed.title)")
+        expect(zed.detail.contains("Collegata il ") && zed.detail.contains("ultimo uso "), "dates shown: \(zed.detail)")
+        let unused = clientRow(lists!.approved[1], now: now, zone: rome)
+        expect(unused.title == "test · app (MCP)" && unused.detail.hasSuffix("mai usata"), "never used: \(unused.detail)")
+        let waitingRow = clientRow(lists!.pending[0], now: now, zone: rome)
+        expect(waitingRow.detail.hasPrefix("In attesa") && waitingRow.detail.contains("ABC123"), "pending shows its code: \(waitingRow.detail)")
+        let revoke = revokePrompt(lists!.approved[0])
+        expect(revoke.title == "Revocare «Zed»?" && revoke.detail.contains("nuovo permesso"), "revoke explains what follows")
+        expect(connectedAppsEmpty.contains("earendel-host mcp"), "the empty list says how to connect one")
         print("ok")
     }
 }

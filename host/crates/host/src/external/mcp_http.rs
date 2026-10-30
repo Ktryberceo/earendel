@@ -82,7 +82,7 @@ pub fn respond(server: &Server, approvals: &dyn Approvals, req: &Request, arc: b
     };
     match approvals.approved(&token) {
         Ok(true) => {}
-        Ok(false) => return json_reply(401, &json!({"error": "this client is not approved: approve it in Earendel › Impostazioni › App collegate"})),
+        Ok(false) => return json_reply(401, &json!({"error": "this client is not approved: approve it in Earendel, menu Earendel › App collegate"})),
         Err(e) => return json_reply(503, &json!({"error": e})),
     }
     if !req.header("content-type").unwrap_or("").starts_with("application/json") {
@@ -176,33 +176,42 @@ pub fn pair(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let api = HostApi { addr, token: String::new() };
-    let (token, code) = match api.send("POST", "/earendel/clients/request", Body::Json(json!({"name": name, "kind": "mcp"})), Duration::from_secs(10)) {
-        Ok(r) => {
-            let v = r.json();
-            (v.get("token").and_then(Value::as_str).map(str::to_string), v.get("code").and_then(Value::as_str).unwrap_or("").to_string())
-        }
+    // The token is saved where `earendel-host mcp --name <name>` reads it, so a stdio client
+    // configured with that name uses this pairing instead of asking again.
+    let host = |token: &str| -> Box<dyn super::backend::Host> { Box::new(HostApi { addr, token: token.to_string() }) };
+    let token = match super::backend::token_from(&super::backend::token_file(&super::support_dir(), &name), &name, "mcp", &host) {
+        Ok(t) => t,
         Err(e) => {
             eprintln!("{e}");
             return 1;
         }
     };
-    let Some(token) = token else {
-        eprintln!("Earendel did not give a token");
-        return 1;
-    };
+    let code = super::clients::pairing_code(&token);
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "/Applications/Earendel.app/Contents/Resources/earendel-host".into());
     println!("{token}");
+    eprintln!("{}", snippets(&exe, &name, &token));
     eprintln!("Approva \"{name}\" in Earendel quando lo chiede, se il codice è {code}; attendo…");
     let approvals = HostApprovals { addr };
     for _ in 0..300 {
         if approvals.approved(&token).unwrap_or(false) {
-            eprintln!("Approvato. Usa il token qui sopra come Authorization: Bearer <token>.");
+            eprintln!("Approvato.");
             return 0;
         }
         std::thread::sleep(Duration::from_secs(2));
     }
     eprintln!("Non ancora approvato: il token funzionerà quando lo approvi.");
     3
+}
+
+/// What `mcp pair` prints: the client's configuration with this pairing, stdio and HTTP.
+pub fn snippets(exe: &str, name: &str, token: &str) -> String {
+    let stdio = json!({"mcpServers": {"earendel": {"command": exe, "args": ["mcp", "--name", name]}}});
+    let http = json!({"mcpServers": {"earendel": {"url": "http://127.0.0.1:47330/mcp", "headers": {"Authorization": format!("Bearer {token}")}}}});
+    format!(
+        "Configurazione stdio (il token è già salvato per \"{name}\"):\n{}\n\nOppure HTTP (con `{exe} mcp --http 127.0.0.1:47330` avviato):\n{}",
+        serde_json::to_string_pretty(&stdio).unwrap_or_default(),
+        serde_json::to_string_pretty(&http).unwrap_or_default()
+    )
 }
 
 #[cfg(test)]
@@ -281,5 +290,15 @@ mod tests {
         assert!(origin_ok(None));
         assert!(origin_ok(Some("http://127.0.0.1:3000")) && origin_ok(Some("http://[::1]:80")) && origin_ok(Some("http://localhost")));
         assert!(!origin_ok(Some("http://localhost.evil.com")) && !origin_ok(Some("http://127.0.0.1.nip.io")) && !origin_ok(Some("null")));
+    }
+
+    #[test]
+    fn pair_prints_a_stdio_config_that_finds_the_saved_token() {
+        let text = snippets("/A/earendel-host", "Claude Desktop", "erc_x");
+        let stdio: Value = serde_json::from_str(text.split("\n\n").next().unwrap().split_once('\n').unwrap().1).unwrap();
+        assert_eq!(stdio["mcpServers"]["earendel"]["args"], json!(["mcp", "--name", "Claude Desktop"]));
+        assert_eq!(stdio["mcpServers"]["earendel"]["command"], json!("/A/earendel-host"));
+        assert!(!text.split("\n\n").next().unwrap().contains("erc_x"), "stdio reads the saved token; it is not pasted");
+        assert!(text.contains("\"Authorization\": \"Bearer erc_x\""), "{text}");
     }
 }

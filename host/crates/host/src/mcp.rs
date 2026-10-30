@@ -512,6 +512,8 @@ pub struct Server {
     pub connect: Option<Connect>,
     arc: Mutex<Option<Arc<crate::external::mcp_tools::ArcTools>>>,
     client: Mutex<String>,
+    /// The client name was given on the command line (`--name`): `initialize` does not change it.
+    named: bool,
 }
 
 fn result(ident: &Value, result: Value) -> Value {
@@ -520,11 +522,18 @@ fn result(ident: &Value, result: Value) -> Value {
 
 impl Server {
     pub fn new(builds: Builds) -> Server {
-        Server { builds, connect: None, arc: Mutex::new(None), client: Mutex::new("MCP client".into()) }
+        Server { builds, connect: None, arc: Mutex::new(None), client: Mutex::new("MCP client".into()), named: false }
     }
 
     pub fn with_connect(mut self, connect: Connect) -> Server {
         self.connect = Some(connect);
+        self
+    }
+
+    /// Pairs under `name` (the one given to `mcp pair --name`), whatever the client calls itself.
+    pub fn named(mut self, name: String) -> Server {
+        self.client = Mutex::new(name);
+        self.named = true;
         self
     }
 
@@ -572,7 +581,7 @@ impl Server {
         let response = match method.as_str() {
             Some("initialize") => {
                 let params = dict_get(message, "params").ok().cloned().unwrap_or(Value::Null);
-                if let Some(name) = params.pointer("/clientInfo/name").and_then(Value::as_str).and_then(crate::external::clients::clean_name) {
+                if let Some(name) = params.pointer("/clientInfo/name").and_then(Value::as_str).and_then(crate::external::clients::clean_name).filter(|_| !self.named) {
                     *self.client.lock().unwrap_or_else(|e| e.into_inner()) = name;
                 }
                 if arc.is_none() && self.connect.is_some() {
@@ -877,7 +886,9 @@ impl Runner for CommandRunner {
 // ---------------------------------------------------------------------------------------------
 // Process
 
-/// `earendel-host mcp [--root DIR] [--http 127.0.0.1:PORT] [--builds-only]`. `--root` is the
+/// `earendel-host mcp [--root DIR] [--http 127.0.0.1:PORT] [--builds-only] [--name NAME]`.
+/// `--name` pairs under that name (the token `mcp pair --name NAME` saved) instead of the name the
+/// client gives in `initialize`. `--root` is the
 /// folder the build folders go in (instead of `EARENDEL_PROJECTS_DIR/mcp`); `--http` serves
 /// streamable HTTP on that loopback address instead of stdio; `--builds-only` leaves out the
 /// Arc tools (no pairing with the app).
@@ -885,12 +896,20 @@ pub fn main_with(args: &[String]) -> i32 {
     let mut root = None;
     let mut http = None;
     let mut arc = true;
+    let mut name = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--root" => root = rest.next().cloned(),
             "--http" => http = rest.next().cloned(),
             "--builds-only" => arc = false,
+            "--name" => match rest.next().and_then(|n| crate::external::clients::clean_name(n)) {
+                Some(n) => name = Some(n),
+                None => {
+                    eprintln!("earendel-host mcp: --name needs a client name");
+                    return 2;
+                }
+            },
             other => {
                 eprintln!("earendel-host mcp: unknown argument {other}");
                 return 2;
@@ -912,6 +931,9 @@ pub fn main_with(args: &[String]) -> i32 {
         Err(_) => Arc::new(JobRunner),
     };
     let mut server = Server::new(Builds::new(runner, root.as_deref(), None));
+    if let Some(name) = name {
+        server = server.named(name);
+    }
     if let Some(addr) = http {
         return crate::external::mcp_http::main(server, &addr, arc);
     }
@@ -1115,6 +1137,21 @@ mod tests {
         let refused = call("list_artifacts");
         assert_eq!(refused["result"]["isError"], json!(true));
         assert!(refused["result"]["content"][0]["text"].as_str().unwrap().contains("Approva questo collegamento"));
+    }
+
+    #[test]
+    fn a_named_server_pairs_under_the_name_from_mcp_pair() {
+        use crate::external::backend::fake::FakeHost;
+        let named = Arc::new(Mutex::new(String::new()));
+        let n = named.clone();
+        let server = Server::new(Builds::new(Fake::new(Ok(json!({"ok": true})), false), Some("/tmp/x"), Some("m")))
+            .with_connect(Box::new(move |client: &str| {
+                *n.lock().unwrap() = client.to_string();
+                Ok(crate::external::mcp_tools::ArcTools::new(Arc::new(FakeHost::new(vec![]))))
+            }))
+            .named("Cursor".into());
+        server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "cursor-vscode"}}}));
+        assert_eq!(*named.lock().unwrap(), "Cursor", "the saved pairing, not a second request under the client's own name");
     }
 
     #[test]

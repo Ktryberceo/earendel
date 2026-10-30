@@ -120,6 +120,8 @@ private func installMenus() {
                     action: #selector(ChatWindow.openCloudSettings(_:)), keyEquivalent: "").target = ChatWindow.current
     appMenu.addItem(withTitle: italian ? "Progetti locali…" : "Local projects…",
                    action: #selector(ChatWindow.openProjects(_:)), keyEquivalent: "").target = ChatWindow.current
+    appMenu.addItem(withTitle: italian ? "App collegate…" : "Connected apps…",
+                   action: #selector(ChatWindow.openConnectedApps(_:)), keyEquivalent: "").target = ChatWindow.current
     let engineItem = NSMenuItem(title: italian ? "Usa il motore di sviluppo precedente" : "Use the previous development engine",
                                 action: #selector(ChatWindow.toggleDeveloperEngine(_:)), keyEquivalent: "")
     engineItem.target = ChatWindow.current
@@ -293,6 +295,14 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     @objc func showSettings(_ sender: Any?) {
         settings.show()
+    }
+
+    /// Impostazioni › App collegate: approved MCP apps and ACP editors, revoke, pending requests.
+    @objc func openConnectedApps(_ sender: Any?) {
+        Task {
+            let session = await localSession()
+            await MainActor.run { ConnectedAppsWindow.show(token: session?.token ?? "") }
+        }
     }
 
     @objc func openProjects(_ sender: Any?) {
@@ -1363,6 +1373,7 @@ extension ChatWindow: NSMenuItemValidation {
             .connectors: { [weak self] in if let self, let chat = self.webView { self.connectors.show(over: chat) } },
         ], agents: { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } })
         sidebar.onSettings = { [weak self] in self?.showSettings(nil) }
+        settings.onConnectedApps = { [weak self] in ConnectedAppsWindow.show(token: self?.client.token ?? "") }
         avatarObserver = NotificationCenter.default.addObserver(forName: AvatarPrefs.changed, object: nil, queue: .main) { [weak self] _ in
             self?.pushAvatars(profile: true)
         }

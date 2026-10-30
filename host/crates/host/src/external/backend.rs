@@ -106,34 +106,44 @@ pub fn token_file(support: &Path, client_name: &str) -> PathBuf {
 }
 
 /// The token for `client_name`: `EARENDEL_CLIENT_TOKEN`, the saved one, or a new request to the
-/// host (saved for next time; it works once the person approves it in the app).
+/// host (saved for next time; it works once the person approves it in the app). `mcp pair` and the
+/// stdio server share it, so a client paired by hand is found by name.
 pub fn token_for(host_addr: SocketAddr, support: &Path, client_name: &str, kind: &str) -> Result<String, String> {
     if let Ok(token) = std::env::var("EARENDEL_CLIENT_TOKEN") {
         return Ok(token.trim().to_string());
     }
-    let file = token_file(support, client_name);
-    if let Ok(saved) = std::fs::read_to_string(&file) {
+    let host = |token: &str| -> Box<dyn Host> { Box::new(HostApi { addr: host_addr, token: token.to_string() }) };
+    token_from(&token_file(support, client_name), client_name, kind, &host)
+}
+
+/// `token_for` with the host for a token given (`""`: no token, to ask for one).
+pub fn token_from(file: &Path, client_name: &str, kind: &str, host: &dyn Fn(&str) -> Box<dyn Host>) -> Result<String, String> {
+    if let Ok(saved) = std::fs::read_to_string(file) {
         let saved = saved.trim().to_string();
         // A revoked token, or a request dropped while it waited, is replaced by a new request.
-        let known = HostApi { addr: host_addr, token: saved.clone() }.send("GET", "/earendel/clients/self", Body::None, Duration::from_secs(5)).map(|r| r.status != 401);
+        let known = host(&saved).send("GET", "/earendel/clients/self", Body::None, Duration::from_secs(5)).map(|r| r.status != 401);
         match known {
             Ok(true) if !saved.is_empty() => return Ok(saved),
             Err(e) => return Err(e),
             _ => {
-                let _ = std::fs::remove_file(&file);
+                let _ = std::fs::remove_file(file);
             }
         }
     }
-    let api = HostApi { addr: host_addr, token: String::new() };
-    let reply = api.send("POST", "/earendel/clients/request", Body::Json(json!({"name": client_name, "kind": kind})), Duration::from_secs(10))?;
+    let reply = host("").send("POST", "/earendel/clients/request", Body::Json(json!({"name": client_name, "kind": kind})), Duration::from_secs(10))?;
     let token = reply.json().get("token").and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("pairing refused ({})", reply.status))?;
+    save_token(file, &token)?;
+    Ok(token)
+}
+
+/// Writes `token` to `file`, readable by this user only.
+pub fn save_token(file: &Path, token: &str) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     use std::os::unix::fs::OpenOptionsExt;
-    let mut out = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&file).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut out, token.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(token)
+    let mut out = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut out, token.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -183,6 +193,7 @@ pub mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn multipart_has_one_file_field_and_a_safe_name() {
@@ -197,6 +208,53 @@ mod tests {
         let support = Path::new("/s");
         assert_eq!(token_file(support, "Claude Desktop"), Path::new("/s/external-clients/claude-desktop.token"));
         assert_eq!(token_file(support, "///"), Path::new("/s/external-clients/client.token"));
+    }
+
+    /// Hosts per token: "" asks for a token and gets `erc_new`, a known token is approved, any
+    /// other is unknown (revoked). Counts the requests for a new token.
+    fn pairing_hosts(known: &'static str, asked: Arc<std::sync::atomic::AtomicUsize>) -> impl Fn(&str) -> Box<dyn Host> {
+        use fake::{reply, rule, FakeHost};
+        move |token: &str| -> Box<dyn Host> {
+            let (token, asked) = (token.to_string(), asked.clone());
+            Box::new(FakeHost::new(vec![rule(move |m, p, _| match (m, p) {
+                ("POST", "/earendel/clients/request") => {
+                    asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Some(reply(201, json!({"client_id": "c1", "code": "ABC123", "token": "erc_new"})))
+                }
+                ("GET", "/earendel/clients/self") if token == known || token == "erc_new" => Some(reply(200, json!({"state": "approved"}))),
+                ("GET", "/earendel/clients/self") => Some(reply(401, json!({"state": "unknown"}))),
+                _ => None,
+            })]))
+        }
+    }
+
+    #[test]
+    fn a_client_paired_by_hand_is_found_by_its_name_without_a_second_request() {
+        let support = std::env::temp_dir().join(format!("earendel-pair-{}", crate::resident_model::io::uuid4_hex()));
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hosts = pairing_hosts("erc_new", asked.clone());
+        // `mcp pair --name Cursor`, then the stdio server started with the same name.
+        let paired = token_from(&token_file(&support, "Cursor"), "Cursor", "mcp", &hosts).unwrap();
+        let stdio = token_from(&token_file(&support, "cursor"), "cursor", "mcp", &hosts).unwrap();
+        assert_eq!((paired.as_str(), stdio.as_str()), ("erc_new", "erc_new"));
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "one pairing request, not two");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(token_file(&support, "Cursor")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&support);
+    }
+
+    #[test]
+    fn a_revoked_saved_token_is_replaced_by_a_new_request() {
+        let support = std::env::temp_dir().join(format!("earendel-pair-{}", crate::resident_model::io::uuid4_hex()));
+        let file = token_file(&support, "Zed");
+        save_token(&file, "erc_revoked").unwrap();
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let token = token_from(&file, "Zed", "acp", &pairing_hosts("erc_other", asked.clone())).unwrap();
+        assert_eq!(token, "erc_new");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "erc_new");
+        let _ = std::fs::remove_dir_all(&support);
     }
 
     #[test]
