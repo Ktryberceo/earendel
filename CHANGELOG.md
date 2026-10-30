@@ -53,6 +53,16 @@
   `GET /earendel/running` (login and window required): the chats where this window and account have a
   job running.
 
+### Chat chrome (live test on final5)
+
+- The chat header is solid in the page colour; messages no longer scroll under the title, and a hairline appears
+  once they do. The strip under the title bar takes the page colour (#ffffff / #171717, `chat.css` and
+  `EarendelPalette.page`), so no grey-blue band shows at the top of the window.
+- "Tempo trascorso" counts from the moment the message reaches Arc, not from the end of routing (Rust host:
+  `Host::sent_set` / `sent_take`).
+- The + menu and the chat page read in Italian: `loader.js` translates the 150 strings Open WebUI 0.11.4's it-IT
+  file leaves empty in the chat component ("Attach Notes" is now "Allega note").
+
 ### Sidebar
 
 - Nuova sessione, Agenti, Artefatti, Capacità and Routine form one column of 36 pt rows, 2 pt apart and 8 pt above the search.

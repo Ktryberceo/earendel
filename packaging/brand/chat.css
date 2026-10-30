@@ -20,3 +20,14 @@ html.dark { --earendel-accent: #c7e6f3; --earendel-fill: #c7e6f3; --earendel-on-
 a { color: var(--earendel-accent); }
 /* Every text one point larger, as in the native views. */
 html { font-size: 17px; }
+/* The page colour, the same as the native strip above the chat (EarendelPalette.page), so the top
+   of the window shows no band (live test on final5). */
+:root { --earendel-page: #ffffff; }
+html.dark { --earendel-page: #171717; }
+html, body { background-color: var(--earendel-page); }
+/* The chat header is solid: messages no longer scroll under the title (Open WebUI draws a fading
+   gradient and pulls the messages 3 rem up under it). loader.js adds the hairline once they scroll. */
+nav.sticky.top-0.z-30 { background-color: var(--earendel-page) !important; margin-bottom: 0 !important; }
+nav.sticky.top-0.z-30 #navbar-bg-gradient-to-b { display: none !important; }
+nav.sticky.top-0.z-30.earendel-scrolled { box-shadow: 0 1px 0 rgba(0, 0, 0, .09); }
+html.dark nav.sticky.top-0.z-30.earendel-scrolled { box-shadow: 0 1px 0 rgba(255, 255, 255, .1); }

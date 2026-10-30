@@ -284,9 +284,12 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         || fc::text_export(&body).is_some_and(|v| truthy(&v));
     if !auth_from(headers).is_empty() && !exact {
         let key = host.routing_key(&message_id);
+        // The clock starts when the message arrives, before the route is chosen (live test, final5).
+        let sent = monotonic();
+        host.sent_set(&message_id, sent);
         host.routing_set(
             key.clone(),
-            json!({"kind": "routing", "phase": "instradamento", "started_at": pycompat::json::float(monotonic()),
+            json!({"kind": "routing", "phase": "instradamento", "started_at": pycompat::json::float(sent),
                    "limit_s": crate::chat_agent::agent_timeout_s().trunc() as i64, "chat_id": chat_id,
                    "auth": Value::Object(auth_from(headers))}),
         );

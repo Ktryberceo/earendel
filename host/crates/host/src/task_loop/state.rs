@@ -475,10 +475,15 @@ impl Exchanger for TcpExchanger {
     }
 }
 
+const SENT_KEEP: usize = 64;
+
 /// The task module.
 pub struct Host {
     active: Mutex<Vec<(String, TurnRef)>>,
     routing: Mutex<Vec<(RouteKey, Value)>>,
+    /// When each recent message reached the host (route_entry), so its turn's clock counts from the
+    /// send and not from the end of routing. Bounded: the newest `SENT_KEEP`.
+    sent: Mutex<Vec<(String, f64)>>,
     next_object: AtomicU64,
     pub last: Mutex<Last>,
     pub routes: Mutex<Routes>,
@@ -506,6 +511,7 @@ impl Host {
         Arc::new(Host {
             active: Mutex::new(Vec::new()),
             routing: Mutex::new(Vec::new()),
+            sent: Mutex::new(Vec::new()),
             next_object: AtomicU64::new(1),
             last: Mutex::new(Last::default()),
             routes: Mutex::new(Routes::new()),
@@ -593,6 +599,23 @@ impl Host {
         if let Some(at) = routing.iter().position(|(k, _)| k == key) {
             routing.remove(at);
         }
+    }
+    /// Remember when `message_id` was sent (the first time the host saw it).
+    pub fn sent_set(&self, message_id: &str, at: f64) {
+        if message_id.is_empty() {
+            return;
+        }
+        let mut sent = lock(&self.sent);
+        sent.retain(|(id, _)| id != message_id);
+        sent.push((message_id.to_string(), at));
+        let excess = sent.len().saturating_sub(SENT_KEEP);
+        sent.drain(..excess);
+    }
+    /// The send time of `message_id`, once: the turn takes it over.
+    pub fn sent_take(&self, message_id: &str) -> Option<f64> {
+        let mut sent = lock(&self.sent);
+        let at = sent.iter().position(|(id, _)| id == message_id)?;
+        Some(sent.remove(at).1)
     }
     pub fn routing_items(&self) -> Vec<(RouteKey, Value)> {
         lock(&self.routing).clone()
