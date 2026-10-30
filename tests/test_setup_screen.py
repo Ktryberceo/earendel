@@ -43,6 +43,22 @@ class SetupScreenSwift(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(ran.stdout.strip(), 'PASS')
 
+    def test_the_column_never_overlaps(self):
+        # Logo, wordmark, tagline, steps, download and bottom bar at the minimum, default and
+        # full-screen sizes, and with a long error and the details open (SetupLayoutCheck.swift).
+        sources = [str(PACKAGING / name) for name in
+                   ('WindowChrome.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift',
+                    'SetupLayoutCheck.swift')]
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'setup-layout-check'
+            built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
+                                    '-framework', 'Cocoa', '-framework', 'Metal', '-framework', 'MetalKit'],
+                                   capture_output=True, text=True, timeout=600)
+            self.assertEqual(built.returncode, 0, built.stderr[-4000:])
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.strip(), 'PASS')
+
     def test_the_window_has_no_visible_title_bar(self):
         # Setup and work window: content under the traffic lights, text and controls below the bar,
         # the bar area drags the window (packaging/WindowChromeCheck.swift).

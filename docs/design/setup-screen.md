@@ -47,6 +47,16 @@ follows the system setting (zoom or minimise). The work window uses the same chr
 run to the top with their controls below the bar, and the chat page and the file preview start below it
 (`layoutWorkspace` in `WorkspaceViews.swift`). `WindowChromeCheck.swift` checks both windows.
 
+## Column layout
+
+The column (identity, steps beside the download, bottom bar) sits in a transparent scroll view below the title bar. Vertical
+stacks use `.fill`, so spacing is exact rather than a minimum; the steps keep 29 pt between rows and never spread out. The
+column's width preference is below the window's own size priority (490 < 500), so it never resizes the window. A window
+shorter than the column scrolls; nothing is squeezed. `SetupLayoutCheck.swift` lays the screen out at 760 × 650,
+1100 × 760 and 1728 × 1117, and with a long error and the details open. It fails on any overlap between logo, wordmark,
+tagline, the five steps, the download and the bottom bar, on ambiguous layout, and on spacing that differs from the
+snapshot. `SetupLayoutCheck <dir>` writes a PNG of each case.
+
 ## Download data
 
 The data comes from the stdout of `earendel-setup prepare-models` (embedded engine, commit 076f2a52), as `EARENDEL_MODEL {json}`

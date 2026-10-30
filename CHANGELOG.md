@@ -4,6 +4,10 @@
 
 ### First-start screen (design EAR-131-UX01)
 
+- Fixed: the logo and the tagline could be drawn over the first steps. The steps column had an ambiguous height and
+  the stacks only set minimum spacing, and a window shorter than the column broke required constraints. The column now
+  has exact spacing (14 / 60 / 29 / 52 pt, top padding clamp(58, 9.5 % of the height, 120)), its width never resizes
+  the window, and a short window scrolls the column below the title bar instead of squeezing it.
 - The window has no visible title bar. The sky runs to the top edge behind the traffic lights, which stay visible and
   usable, and the top area drags the window. Text and controls start below the bar. The work window does the same: the
   sidebar and the right column run to the top, and the chat page and the file preview start below the bar.

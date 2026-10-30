@@ -35,6 +35,19 @@ final class SetupView: NSView {
     let reduce = NSButton(checkboxWithTitle: "Movimento ridotto", target: nil, action: nil)
     let motionStatus = NSTextField(labelWithString: "")
     private(set) var dragArea: TitlebarDragArea!
+    // The column's blocks, top to bottom; the layout check reads their frames.
+    let symbol = NSImageView()
+    let wordmark = NSTextField(labelWithString: "earendel")
+    private(set) var tagline: NSTextField!
+    private(set) var stepsList: NSStackView!
+    private(set) var download: NSStackView!
+    private(set) var bottomBar: NSStackView!
+    var stepRows: [NSView] { rows }
+    /// The column scrolls inside the area below the title bar when the window is too short for
+    /// it, so its blocks never overlap at any window size or text size.
+    let scroll = NSScrollView()
+    private let page = SetupPage()
+    private var topPadding: NSLayoutConstraint!
     private var lines: [String] = []
     private var reportURL: URL?
     private var failed = false
@@ -54,22 +67,22 @@ final class SetupView: NSView {
         let art = stack([artName, artMood], spacing: 3, alignment: .trailing)
         renderer.font = .systemFont(ofSize: 9); renderer.textColor = Self.soft
 
-        let symbol = NSImageView()
         if let resource = Bundle.main.resourceURL {
             symbol.image = NSImage(contentsOf: resource.appendingPathComponent("SetupSymbol.png"))
         }
         symbol.imageScaling = .scaleProportionallyUpOrDown
         fix(symbol, width: 44, height: 44)
-        let wordmark = NSTextField(labelWithString: "earendel")
         wordmark.attributedStringValue = NSAttributedString(string: "earendel", attributes: [
             .font: NSFont.systemFont(ofSize: 31, weight: .medium), .kern: -1.3, .foregroundColor: NSColor(white: 0.96, alpha: 1)])
-        let tagline = label("Il tuo spazio AI, su questo Mac.", size: 14,
+        tagline = label("Il tuo spazio AI, su questo Mac.", size: 14,
                             color: NSColor(srgbRed: 0xb7 / 255.0, green: 0xc8 / 255.0, blue: 0xd7 / 255.0, alpha: 1))
         let brand = stack([symbol, wordmark], spacing: 13, horizontal: true)
         let identity = stack([brand, tagline], spacing: 14)
 
         let steps = NSStackView()
+        stepsList = steps
         steps.orientation = .vertical; steps.alignment = .leading; steps.spacing = 29
+        steps.distribution = .fill
         for step in state.steps {
             let row = SetupStepRow(title: step.title)
             rows.append(row); steps.addArrangedSubview(row)
@@ -96,10 +109,10 @@ final class SetupView: NSView {
         meter.widthAnchor.constraint(equalTo: progressArea.widthAnchor).isActive = true
         time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular); time.textColor = Self.muted
         hint.font = .systemFont(ofSize: 12); hint.textColor = Self.muted
-        hint.widthAnchor.constraint(lessThanOrEqualToConstant: 520).isActive = true
         quiet(retry); retry.target = self; retry.action = #selector(retryPressed); retry.keyEquivalent = "\r"
         quiet(report); report.target = self; report.action = #selector(showReport)
         let buttons = stack([retry, report], spacing: 10, horizontal: true)
+        for button in [retry, report] { button.setContentHuggingPriority(.defaultHigh, for: .horizontal) }
         disclosure.target = self; disclosure.action = #selector(toggleDetails)
         disclosure.bezelStyle = .inline; disclosure.font = .systemFont(ofSize: 12)
         disclosure.contentTintColor = NSColor(srgbRed: 0xc0 / 255.0, green: 0xd2 / 255.0, blue: 0xe1 / 255.0, alpha: 1)
@@ -112,7 +125,7 @@ final class SetupView: NSView {
         logScroll.drawsBackground = false
         logScroll.heightAnchor.constraint(equalToConstant: 140).isActive = true
 
-        let download = stack([eyebrow, headline, amount, progressArea, time, hint, buttons, disclosure, logScroll], spacing: 0)
+        download = stack([eyebrow, headline, amount, progressArea, time, hint, buttons, disclosure, logScroll], spacing: 0)
         download.setCustomSpacing(22, after: eyebrow)
         download.setCustomSpacing(20, after: headline)
         download.setCustomSpacing(25, after: amount)
@@ -125,6 +138,14 @@ final class SetupView: NSView {
             view.widthAnchor.constraint(equalTo: download.widthAnchor).isActive = true
         }
         let main = stack([steps, download], spacing: 45, horizontal: true, alignment: .top)
+        // The snapshot's .hint: max-width 520, otherwise the column's width.
+        hint.widthAnchor.constraint(lessThanOrEqualToConstant: 520).isActive = true
+        let hintWidth = hint.widthAnchor.constraint(equalTo: download.widthAnchor)
+        hintWidth.priority = NSLayoutConstraint.Priority(490)  // below the window's own size (500)
+        hintWidth.isActive = true
+        disclosure.setContentHuggingPriority(.required, for: .horizontal)
+        // The snapshot's grid: 190 pt of steps, 45 pt gap, the download takes the rest.
+        download.widthAnchor.constraint(equalTo: main.widthAnchor, constant: -(190 + 45)).isActive = true
 
         // Bottom: Sfondo [Nebulosa | Polvere stellare] … [Pausa sfondo] [ ] Movimento ridotto
         let legend = label("Sfondo", size: 11, color: Self.soft)
@@ -148,6 +169,7 @@ final class SetupView: NSView {
         motionStatus.textColor = NSColor(srgbRed: 0xbd / 255.0, green: 0xda / 255.0, blue: 0xdf / 255.0, alpha: 1)
         motionStatus.setAccessibilityRole(.staticText)
         let bottom = stack([controls, privacy, motionStatus], spacing: 18)
+        bottomBar = bottom
         bottom.setCustomSpacing(9, after: privacy)
         controls.widthAnchor.constraint(equalTo: bottom.widthAnchor).isActive = true
 
@@ -156,23 +178,52 @@ final class SetupView: NSView {
         content.setCustomSpacing(52, after: main)
         main.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
         bottom.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        for view in [art, renderer, content] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
+        // Each block is exactly as tall as its content: the steps never spread out or slide under
+        // the brand, and a short window scrolls instead of squeezing the column.
+        for view in [identity, main, download!, bottom, content] {
+            view.setHuggingPriority(.defaultLow, for: .horizontal)
         }
-        let width = content.widthAnchor.constraint(equalTo: widthAnchor, constant: -96)
-        width.priority = .defaultHigh
-        let top = content.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 72)
-        top.priority = .defaultHigh
+        content.translatesAutoresizingMaskIntoConstraints = false
+        page.translatesAutoresizingMaskIntoConstraints = false
+        page.addSubview(content)
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.contentView.drawsBackground = false
+        scroll.documentView = page
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        // The captions scroll with the column, so the column never slides under them.
+        for view in [art, renderer] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            page.addSubview(view)
+        }
+        // The snapshot's .content: max-width 1140, side padding 48, top padding clamp(58px, 9.5vh, 120px), bottom 35.
+        let width = content.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -96)
+        width.priority = NSLayoutConstraint.Priority(490)  // never resizes the window (its size holds at 500)
+        topPadding = content.topAnchor.constraint(equalTo: page.topAnchor, constant: 58)
+        let clip = scroll.contentView
+        // As tall as the window, taller only when the column needs it (then it scrolls).
+        let fitsWindow = page.heightAnchor.constraint(equalTo: clip.heightAnchor)
+        fitsWindow.priority = .defaultLow
         NSLayoutConstraint.activate([
             backdrop.leadingAnchor.constraint(equalTo: leadingAnchor), backdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
             backdrop.topAnchor.constraint(equalTo: topAnchor), backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
-            art.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -35), art.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 30),
-            renderer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28), renderer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-            content.centerXAnchor.constraint(equalTo: centerXAnchor), width,
+            scroll.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            page.leadingAnchor.constraint(equalTo: clip.leadingAnchor), page.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            page.topAnchor.constraint(equalTo: clip.topAnchor),
+            page.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
+            fitsWindow,
+            art.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -35), art.topAnchor.constraint(equalTo: page.topAnchor, constant: 30),
+            renderer.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -28), renderer.bottomAnchor.constraint(equalTo: page.bottomAnchor, constant: -12),
+            content.centerXAnchor.constraint(equalTo: page.centerXAnchor), width,
             content.widthAnchor.constraint(lessThanOrEqualToConstant: 1140),
-            top, content.topAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.topAnchor, constant: 40),
-            content.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -35),
+            content.widthAnchor.constraint(lessThanOrEqualTo: page.widthAnchor, constant: -96),
+            topPadding,
+            content.bottomAnchor.constraint(lessThanOrEqualTo: page.bottomAnchor, constant: -35),
+            renderer.topAnchor.constraint(greaterThanOrEqualTo: content.bottomAnchor, constant: 8),
         ])
         // The sky runs under the transparent title bar; text starts below it (WindowChrome).
         dragArea = WindowChrome.addDragArea(to: self)
@@ -184,6 +235,13 @@ final class SetupView: NSView {
         reset()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        // clamp(58px, 9.5vh, 120px), the snapshot's top padding.
+        let padding = min(120, max(58, (bounds.height * 0.095).rounded()))
+        if topPadding.constant != padding { topPadding.constant = padding }
+        super.layout()
+    }
 
     // MARK: Setup events (the same calls the window made on the earlier screen)
 
@@ -330,6 +388,8 @@ final class SetupView: NSView {
         stack.orientation = horizontal ? .horizontal : .vertical
         stack.alignment = alignment ?? (horizontal ? .centerY : .leading)
         stack.spacing = spacing
+        // Exact spacing: the default gravity areas only set a minimum, so a column could spread out.
+        if !horizontal { stack.distribution = .fill }
         return stack
     }
     private func fix(_ view: NSView, width: CGFloat, height: CGFloat? = nil) {
@@ -340,6 +400,11 @@ final class SetupView: NSView {
         button.bezelStyle = .rounded
         button.font = .systemFont(ofSize: 11)
     }
+}
+
+/// The scrolling page: flipped, so a column shorter than the window sits at the top.
+private final class SetupPage: NSView {
+    override var isFlipped: Bool { true }
 }
 
 /// One step: the approved 15 pt mark (filled with a tick when done, a ring when current, hollow
