@@ -349,10 +349,15 @@
 
 // Italian for the chat. Open WebUI 0.11.4's it-IT file leaves these strings empty, so the page
 // showed them in English ("Attach Notes" in the + menu, live test on final5). They come from the
-// chat page's own component (composer, + menu, header, message actions); exact matches only, and
+// chat page's own component (composer, + menu, header, message actions), plus Earendel's own words
+// where Open WebUI's differ; exact matches only, and
 // {{name}} stands for a value. Text, title, aria-label and placeholder are translated in place.
 (function () {
   var IT = {
+    // Earendel calls a conversation a session, as the sidebar does: Open WebUI's own Italian
+    // "Nuova chat" (header, shortcut list) reads "Nuova sessione" too.
+    "Nuova chat": "Nuova sessione",
+    "New Chat": "Nuova sessione",
     "Access prohibited": "Accesso negato",
     "Add Terminal": "Aggiungi terminale",
     "Add to favorites": "Aggiungi ai preferiti",
@@ -431,7 +436,7 @@
     "More Options": "Altre opzioni",
     "Moved {{name}}": "{{name}} spostato",
     "New File": "Nuovo file",
-    "New chat": "Nuova chat",
+    "New chat": "Nuova sessione",
     "Next page": "Pagina successiva",
     "Next version": "Versione successiva",
     "No Terminal connection configured.": "Nessun terminale collegato.",
