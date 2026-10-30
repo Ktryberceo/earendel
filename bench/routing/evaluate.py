@@ -13,6 +13,7 @@ model job is active (AGENTS.md section 1).
 """
 import argparse
 import datetime
+import re
 import hashlib
 import json
 from pathlib import Path
@@ -33,11 +34,27 @@ def outcome(got):
     return got['route']
 
 
+RUST_COMMANDS = ROOT / 'host/crates/host/src/chat_commands.rs'
+# The Rust host's note and the attachments it reads whole (chat_commands.rs; the Python host is frozen).
+WHOLE_TEXT_NOTE = re.search(r'pub const WHOLE_TEXT_NOTE: &str = "(.*)";', RUST_COMMANDS.read_text()).group(1)
+TEXT_SUFFIXES = tuple(re.findall(r'"(\.\w+)"', re.search(r'const PREVIEW_SUFFIXES[^=]*= \[(.*)\];', RUST_COMMANDS.read_text()).group(1)))
+WHOLE_TEXT = False
+
+
+def whole_text(item):
+    """With --whole-text: every attachment is a text file, as the host sees a small one (<= 4 KiB)."""
+    names = item.get('attachments', [])
+    return WHOLE_TEXT and bool(names) and all(n.lower().endswith(TEXT_SUFFIXES) for n in names)
+
+
 def message(item):
     """The user message as the app shows it to the agent, attachment names included."""
     import chat_commands
     files = [{'type': 'file', 'id': f'eval-{i}', 'name': name} for i, name in enumerate(item.get('attachments', []))]
-    notes = [n for n in (item.get('note', ''), chat_commands.attachment_note({'files': files})) if n]
+    attached = chat_commands.attachment_note({'files': files})
+    if attached and whole_text(item):
+        attached += '\n' + WHOLE_TEXT_NOTE
+    notes = [n for n in (item.get('note', ''), attached) if n]
     return '\n\n'.join([item['text'], *notes])
 
 
@@ -47,8 +64,9 @@ def messages(item):
 
 
 def decide(item, model, think):
-    """`think`: 'model' as the app chooses (think_for), 'off' without thinking."""
-    if think == 'off':
+    """`think`: 'model' as the app chooses (think_for), 'off' without thinking, 'host' off where the
+    Rust host's router_thinks turns it off (a follow-up, or small text files read whole)."""
+    if think == 'off' or (think == 'host' and (item.get('history') or whole_text(item))):
         return chat_agent._first_action(messages(item), model, False, 300, chat_agent._stream, False)
     return chat_agent.first_action(messages(item), model=model, timeout=300)
 
@@ -80,8 +98,11 @@ def main():
     parser.add_argument('--only', default='')
     parser.add_argument('--set', default=str(Path(__file__).with_name('requests.json')))
     parser.add_argument('--output', default=str(Path(__file__).with_name('results')))
-    parser.add_argument('--think', choices=['model', 'off'], default='model')
+    parser.add_argument('--think', choices=['model', 'off', 'host'], default='model')
+    parser.add_argument('--whole-text', action='store_true', help='text attachments carry the whole-text note')
     args = parser.parse_args()
+    global WHOLE_TEXT
+    WHOLE_TEXT = args.whole_text
     data_bytes = Path(args.set).read_bytes()
     data = json.loads(data_bytes)
     chosen = [i for i in data['requests'] if not args.only or i['id'] in args.only.split(',')]
@@ -127,7 +148,7 @@ def main():
         'set': Path(args.set).name, 'set_version': data.get('version'),
         'set_sha256': hashlib.sha256(data_bytes).hexdigest(),
         'prompt_sha256': hashlib.sha256((chat_agent.SYSTEM + json.dumps([chat_agent.START_PROJECT, chat_agent.CREATE_FILE, chat_agent.RUN_COMMAND, chat_agent.REPLY])).encode()).hexdigest(),
-        'requests': len(chosen), 'repeats': args.repeat, 'think': args.think,
+        'requests': len(chosen), 'repeats': args.repeat, 'think': args.think, 'whole_text': args.whole_text,
         'first_action_accuracy': round(sum(r['correct'] for r in rows) / n, 4),
         'keyword_accuracy': round(sum(r['keyword_correct'] for r in rows) / n, 4),
         'flag_accuracy': round(sum(flag_rows) / len(flag_rows), 4) if flag_rows else None,
@@ -139,7 +160,7 @@ def main():
     }
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
-    name = f"{summary['date']}-{Path(args.set).stem}-{args.model.replace(':', '_')}-{git}{'-subset' if args.only else ''}{'-think-off' if args.think == 'off' else ''}.json"
+    name = f"{summary['date']}-{Path(args.set).stem}-{args.model.replace(':', '_')}-{git}{'-subset' if args.only else ''}{'' if args.think == 'model' else '-think-' + args.think}{'-whole-text' if args.whole_text else ''}.json"
     (out / name).write_text(json.dumps({'summary': summary, 'rows': rows}, ensure_ascii=False, indent=1) + '\n')
     print(json.dumps({k: v for k, v in summary.items() if k != 'failures'}, indent=1))
     for failure in summary['failures']:

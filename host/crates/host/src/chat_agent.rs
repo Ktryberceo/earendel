@@ -331,13 +331,19 @@ pub fn first_action_with(
         }
         other => return other,
     };
-    first_action_once(messages, model, project_mode, left, stream, &json!(false))
+    let mut action = first_action_once(messages, model, project_mode, left, stream, &json!(false))?;
+    if let Value::Object(map) = &mut action {
+        map.insert("think_retried".into(), json!(true));
+    }
+    Ok(action)
 }
 
-/// Whether the router thinks before this turn's first action. A follow-up in a chat without a
-/// project does not: on a long document it was 9.4 s of 17.5 s to the first word (live final6),
-/// and on bench/routing/followups-f1 (Light, 32 x 2) thinking changed the choice only for a
-/// correction of a delivered project, which keeps thinking here.
+/// Whether the router thinks before this turn's first action. A chat with a project always does:
+/// on bench/routing/followups-f1 (Light, 32 x 2) thinking changed the choice only for a correction
+/// of a delivered project. Otherwise it does not on a follow-up (on a long document it was 9.4 s of
+/// 17.5 s to the first word, live final6), nor when every attachment is small text the chat reads
+/// whole: a command that only reads it is never run, and routing a 241-byte CSV took 12-15 s
+/// (live final7).
 pub fn router_thinks(model: &Value, body: &Value, history: Option<&Value>, routes: &Routes) -> Result<bool, Raise> {
     if !think_for(model) {
         return Ok(false);
@@ -348,11 +354,8 @@ pub fn router_thinks(model: &Value, body: &Value, history: Option<&Value>, route
         None => body_messages(body)?,
     };
     let follow_up = earlier.iter().any(|m| get(m, "role").as_str() == Some("assistant"));
-    if !follow_up {
-        return Ok(true);
-    }
     let project = !project_note(body, &current, history, routes)?.is_empty() || !crate::chat_commands::delivered_note(body)?.is_empty();
-    Ok(project)
+    Ok(project || (!follow_up && !whole_text_in_chat(body)))
 }
 
 /// The request body of one attempt (`payload` in `_first_action`).
