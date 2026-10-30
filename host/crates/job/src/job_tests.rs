@@ -1736,3 +1736,21 @@ fn stopping_one_part_leaves_the_other_working_and_merged() {
     assert!(rows.iter().any(|r| r["reason"] == json!("stopped_by_person")), "{rows:?}");
     assert!(rows.iter().any(|r| r["merged"] == json!(["fast.py"])), "{rows:?}");
 }
+
+/// With delegate on, Arc's opening carries the general teamwork rule; off, the opening is unchanged.
+#[test]
+fn the_teamwork_rule_is_in_the_opening_only_when_arc_may_delegate() {
+    for on in [true, false] {
+        let ws = builder_ws(&[]);
+        let cancel = Flag::default();
+        let chat = Script::new(vec![turn(vec![])]);
+        let reviewer = Script::new(vec![]);
+        let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+        let job = if on { builder_job(1) } else { tool_job(contract("python")) };
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let _ = block(job.run_tool_loop(&h));
+        let opening = chat.seen.lock().unwrap()[0].to_string();
+        assert_eq!(opening.contains("<teamwork>"), on);
+    }
+}

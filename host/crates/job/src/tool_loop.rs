@@ -1029,6 +1029,10 @@ impl Job {
         if let Some(today) = &h.today {
             parts.push(today.clone());
         }
+        if self.a().delegate {
+            // Builder subagents (2026-10-30, founder): a general rule, never a task's content.
+            parts.push(TEAMWORK.to_string());
+        }
         let helper = self.st().tl.data_helper.clone();
         if helper.as_str() == Some("leggi_dati.js") {
             parts.push("<helpers>leggi_dati.js is in the project, prepared by the host and tested on real exports: use it to read the person's files instead of writing your own parsing. loadTable(path)->[header,rows] detects the delimiter and the header; findColumn(header, word, ...) matches names by meaning (\"date\" also finds Data, Timestamp, Giorno; also groups amount, name, description, category, duration); parseDate(text)->Date|null (local time), parseTime(text)->{hour,minute,second}|null, parseDuration(text)->seconds|null (1:07:05, 33:42, 1h05, 45 = minutes; two parts like 7:30 are minutes:seconds unless you pass parseDuration(text, 'hours') for hours worked or opening times), parseNumber(text)->number|null (decimal commas, thousands, currency; null for a time or a date). Import it: const {loadTable, findColumn, parseDate, parseTime, parseDuration, parseNumber} = require('./leggi_dati');</helpers>".to_string());
@@ -3641,6 +3645,9 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
     }
     names
 }
+
+/// What Arc reads when it may delegate (Rust only; the delegate tool says how).
+pub const TEAMWORK: &str = "<teamwork>When the request has parts that do not depend on each other, or the person asks for helpers or subagents: give each part to delegate with kind build (its files and its check), all in the same turn so they are built at the same time; then integrate them, run the checks and finish. Small or tightly coupled work you do yourself.</teamwork>";
 
 /// `date.today().isoformat()` (local time).
 fn today() -> String {
