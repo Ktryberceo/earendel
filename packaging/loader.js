@@ -593,6 +593,9 @@
 // post its status line to (11.5 s with a cold model). The page draws the same routing line in the
 // answer's box from the send, until the chat exists and the host's line, counting from the same
 // moment, takes over. Messages in an existing chat are left to the host.
+// It sits where Open WebUI 0.11 draws the host's line (final7: it was left of Arc's logo): in the
+// answer's text column, under the name, as the first child of ".chat-assistant > div", in the same
+// type as StatusItem.svelte, so the handover does not move it.
 (function () {
   var ROUTING = "Arc legge la richiesta e sceglie cosa fare.";  // handle.rs, phase "instradamento"
   var HANDOVER_MS = 2500;
@@ -634,13 +637,22 @@
         delete pending[id];
         return;
       }
-      if (!box) return;
-      if (!item.line || !item.line.isConnected) {
+      var chat = box && box.getElementsByClassName("chat-assistant")[0];
+      var slot = chat && chat.firstElementChild;
+      if (!slot) return;
+      if (slot.getElementsByClassName("status-description").length) {  // the host's line is there
+        if (item.line) item.line.remove();
+        delete pending[id];
+        return;
+      }
+      if (!item.line || item.line.parentElement !== slot) {
+        if (item.line) item.line.remove();
         item.line = document.createElement("div");
         item.line.setAttribute("data-earendel-first", "1");
         item.line.setAttribute("role", "status");
-        item.line.style.cssText = "font-size:14px;opacity:.7;margin:2px 0 6px";
-        box.insertBefore(item.line, box.firstChild);
+        item.line.className = "shimmer text-gray-500 dark:text-gray-500 line-clamp-1";
+        item.line.style.cssText = "font-size:0.9375rem;padding:0.125rem 0";
+        slot.insertBefore(item.line, slot.firstChild);
       }
       item.line.textContent = ROUTING + " · Tempo trascorso " + clock(now - item.sent);
     });

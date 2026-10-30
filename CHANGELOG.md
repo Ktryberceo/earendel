@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The time shown for a new session's first message sits where the host's status line appears, under
+  Arc's name, in the same type, and gives way to it in place; it was left of Arc's logo (final7).
 - A request that asks for helpers no longer becomes a requirement of the program (brief rule); `delegate`
   says it is the helpers a person asks for; the delivery says from the job's record which helpers worked,
   or "Aiutanti: nessuno" when the request asked for them and none ran.
