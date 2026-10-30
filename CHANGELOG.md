@@ -97,6 +97,9 @@
 
 ### Chat chrome (live test on final5)
 
+- The first message of a new session shows "Tempo trascorso" from the send (final6 retest: nothing for ~9 s).
+  The host routes a message before Open WebUI creates the chat, so it had no chat to post its line to;
+  `loader.js` now draws the same routing line in the answer's box until the host's line takes over.
 - The chat header is solid in the page colour; messages no longer scroll under the title, and a hairline appears
   once they do. The strip under the title bar takes the page colour (#ffffff / #171717, `chat.css` and
   `EarendelPalette.page`), so no grey-blue band shows at the top of the window.
