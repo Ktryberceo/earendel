@@ -30,6 +30,7 @@
 
 pub mod adapters;
 pub mod app;
+pub mod artifacts;
 pub mod check;
 pub mod completion;
 pub mod handle;
@@ -47,6 +48,8 @@ pub mod workspace;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod artifacts_tests;
 
 pub use state::Host;
 

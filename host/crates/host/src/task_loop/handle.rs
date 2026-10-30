@@ -443,6 +443,9 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
         return Ok(());
     }
+    if super::artifacts::is_route(&route) {
+        return super::artifacts::handle(host, &method, &route, &headers, writer).await;
+    }
     if super::workspace::is_workspace_route(&route) {
         return super::workspace::handle(host, &method, &route, &headers, writer).await;
     }

@@ -426,7 +426,7 @@ fn chat_id_ok(id: &str) -> bool {
 }
 
 /// The signed-in account's folder under Projects (`sha256(user id)[:24]`), as the job records use.
-async fn account(host: &Host, auth: &Headers, projects: &Path) -> Res<Option<PathBuf>> {
+pub(super) async fn account(host: &Host, auth: &Headers, projects: &Path) -> Res<Option<PathBuf>> {
     let ex = host.exchange("GET", "/api/v1/auths/", auth, None, 3.0).await?;
     if ex.status != 200 {
         return Ok(None);
@@ -436,7 +436,7 @@ async fn account(host: &Host, auth: &Headers, projects: &Path) -> Res<Option<Pat
     Ok(Some(projects.join(&pycompat::text::sha256_hex(id.as_bytes())[..24])))
 }
 
-async fn chats(host: &Host, auth: &Headers) -> Res<Vec<Value>> {
+pub(super) async fn chats(host: &Host, auth: &Headers) -> Res<Vec<Value>> {
     let list = |raw: &[u8]| view::loads_bytes(raw).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let ex = host.exchange("GET", "/api/v1/chats/?page=1&include_folders=true", auth, None, 5.0).await?;
     let mut rows = if ex.status == 200 { list(&ex.payload) } else { Vec::new() };
