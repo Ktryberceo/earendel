@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Engine and chat logs keep earlier runs
+
+- `llama-server.log` keeps up to five earlier runs (`.1` to `.5`, about 50 MB in all, the previous run
+  always): a start moves the current log aside, a crash restart within one run does not. The chat's
+  `open-webui.log` follows the same rule when it passes 10 MB, instead of keeping a single `.1`. These
+  logs are never written through a link.
+
 - Subagents on by default for the Rust host's developer jobs: Arc is offered `delegate`; Capacità →
   "Sotto-agenti" turns it off (`"delegate": false` in developer-settings.json). Web search stays on.
   The bench and the Python host keep it off.

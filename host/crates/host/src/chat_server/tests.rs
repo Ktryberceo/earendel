@@ -477,3 +477,27 @@ fn the_proxy_answers_503_with_the_message_instead_of_another_programs_chat() {
     // A host that does not run the chat (Docker) never refuses.
     assert_eq!(upstream_refusal(), None);
 }
+
+#[test]
+fn a_large_chat_log_keeps_several_previous_runs_and_never_follows_a_link() {
+    let temp = Temp::new();
+    let log = temp.0.join("chat.log");
+    for n in 0..3 {
+        std::fs::write(&log, format!("run {n} ").repeat((LOG_LIMIT as usize) / 6 + 1)).unwrap();
+        rotate(&log);
+    }
+    // Before: one .1 only, overwritten at each rotation; now the earlier runs stay too.
+    assert!(std::fs::read_to_string(temp.0.join("chat.log.1")).unwrap().starts_with("run 2"));
+    assert!(std::fs::read_to_string(temp.0.join("chat.log.2")).unwrap().starts_with("run 1"));
+    // A small log stays where it is.
+    std::fs::write(&log, "short").unwrap();
+    rotate(&log);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "short");
+    // A link in place of the log is not written through.
+    std::fs::remove_file(&log).unwrap();
+    let outside = temp.0.join("outside.txt");
+    std::fs::write(&outside, "keep").unwrap();
+    std::os::unix::fs::symlink(&outside, &log).unwrap();
+    note(&log, "hello");
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
+}

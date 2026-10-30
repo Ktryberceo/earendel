@@ -18,6 +18,8 @@ path = "src/bin/earendel-engine.rs"
 [dependencies]
 # HTTPS model downloads from the pinned registry (rustls, see earendel-setup's http module).
 earendel-setup = { path = "../setup" }
+# log_rotation: the previous runs' llama-server.log is kept (already linked through earendel-setup).
+earendel-host = { path = "../host" }
 serde_json.workspace = true
 sha2.workspace = true
 libc.workspace = true

@@ -159,6 +159,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-30 — The engine log was appended, not overwritten; the gap was elsewhere.** Asked to stop
+  `llama-server.log` being overwritten at a restart, the file on disk (born 01:57, 5,971 lines, 64 child
+  starts, per-request `n_tokens` lines) showed the supervisor appends. What did lose runs: `open-webui.log`
+  kept one `.1`, replaced at each rotation, and every log grew without bound. Both writers also followed a
+  link in place of the log (a test wrote through one). Now `log_rotation` keeps five runs within ~50 MB
+  and opens logs with `O_NOFOLLOW`. Read the file before fixing the reported cause.
+
 - **2026-10-30 — A route the handler serves is not reachable until the route list names it.**
   `developer_sessions::control::handle_control` answers 404 for any path missing from `ROUTES` before
   `routes()` runs, so the recipe routes added on 2026-10-29 were dead in the app while their session

@@ -161,3 +161,34 @@ fn an_unrelated_process_in_a_stale_pidfile_is_left_alone() {
     other.kill().unwrap();
     other.wait().unwrap();
 }
+
+#[test]
+fn a_start_keeps_the_previous_runs_log_and_a_crash_restart_does_not_rotate() {
+    let dir = scratch("sup-keep");
+    let s = spec(&dir, "crash_once");
+    let log = s.log.clone();
+    std::fs::write(&log, "previous run: image tokens 1024\n").unwrap();
+    let sup = Supervisor::start(s);
+    assert!(wait_until(Duration::from_secs(20), || sup.status().restarts >= 1 && sup.status().state == State::Ready), "{:?}", sup.status());
+    sup.stop();
+    let previous = dir.join("llama-server.log.1");
+    assert_eq!(std::fs::read_to_string(&previous).unwrap(), "previous run: image tokens 1024\n");
+    // The crash and its restart stay in this run's log, next to each other.
+    assert!(std::fs::read_to_string(&log).unwrap().contains("restarting"));
+    assert!(!dir.join("llama-server.log.2").exists());
+}
+
+#[test]
+fn a_link_in_place_of_the_log_is_never_written_through() {
+    let dir = scratch("sup-link");
+    let outside = dir.join("outside.txt");
+    std::fs::write(&outside, "not the engine's").unwrap();
+    let s = spec(&dir, "");
+    std::os::unix::fs::symlink(&outside, &s.log).unwrap();
+    let log = s.log.clone();
+    let sup = Supervisor::start(s);
+    assert!(sup.wait_ready(Duration::from_secs(20)), "{:?}", sup.status());
+    sup.stop();
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "not the engine's");
+    assert!(std::fs::symlink_metadata(&log).unwrap().file_type().is_file(), "a fresh log replaced the link");
+}
