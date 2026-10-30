@@ -34,6 +34,9 @@ test('the + menu and the chat chrome read in Italian', () => {
   assert.equal(it.say('Delete Piano.md'), 'Elimina Piano.md');
   assert.equal(it.say('Deleted 2 of 5 items'), 'Eliminati 2 elementi su 5');
   assert.equal(it.say('Attach Files'), null, 'strings Open WebUI already translates are left to it');
+  assert.equal(it.say('Nuova chat'), 'Nuova sessione', 'the header says session, like the sidebar');
+  assert.equal(it.say('New chat'), 'Nuova sessione');
+  assert.equal(it.say('Nuova sessione'), null, 'no loop on the translated text');
   const label = textNode('Attach Notes');
   const button = element({'aria-label': 'Scroll to bottom', title: 'Ask for approval'}, [label]);
   it.translate(element({}, [button]));

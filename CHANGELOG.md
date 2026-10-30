@@ -61,7 +61,7 @@
 - "Tempo trascorso" counts from the moment the message reaches Arc, not from the end of routing (Rust host:
   `Host::sent_set` / `sent_take`).
 - The + menu and the chat page read in Italian: `loader.js` translates the 150 strings Open WebUI 0.11.4's it-IT
-  file leaves empty in the chat component ("Attach Notes" is now "Allega note").
+  file leaves empty in the chat component ("Attach Notes" is now "Allega note"); the header's "Nuova chat" reads "Nuova sessione", as in the sidebar.
 
 ### Sidebar
 
