@@ -57,7 +57,11 @@ pub fn preset_ini(models: &[Resolved]) -> String {
         if let Some(p) = &r.projector {
             let _ = writeln!(out, "mmproj = {}\nimage-min-tokens = {IMAGE_MIN_TOKENS}", value_path(p));
         }
-        let _ = writeln!(out, "ctx-size = {}", e.ctx);
+        // llama-server splits ctx-size across its slots: each slot keeps the full context.
+        if e.slots > 1 {
+            let _ = writeln!(out, "parallel = {}", e.slots);
+        }
+        let _ = writeln!(out, "ctx-size = {}", u64::from(e.ctx) * u64::from(e.slots.max(1)));
         if let Some(t) = &e.kv_cache {
             // A quantized V cache needs flash attention, which `auto` turns on with Metal.
             let _ = writeln!(out, "cache-type-k = {t}\ncache-type-v = {t}");

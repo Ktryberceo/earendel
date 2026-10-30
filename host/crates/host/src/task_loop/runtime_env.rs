@@ -699,11 +699,14 @@ impl NativeEnv {
         let (cfg, tools_cfg) = configs(&self.0.host.scripts);
         let prepared = kwargs.get("prepared_support").cloned().unwrap_or(Value::Null);
         let fields = class.kind.tool_loop.then(|| json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request")}));
+        let model_name = earendel_job::jobs_py::str_of(&model);
         let job = choice.construct(cfg, contract, model, prepared);
         job.st().tl.cfg = tools_cfg;
         if let Ok(settings) = crate::developer_settings::current_path() {
             configure_job(&job, &settings);
         }
+        // Builder parts at once: as many as the engine's slots for this model (1 with Ollama).
+        job.st().tl.parallel = engine_slots(&model_name);
         if let Some(fields) = fields {
             // Opened by run_job: the job built only to validate the request leaves no journal.
             job.defer_journal(fields);
@@ -1540,6 +1543,24 @@ fn configure_job(job: &Job, settings: &std::path::Path) {
     }
 }
 
+/// How many requests the engine serves at once for `model` (`GET /earendel/slots` on the model
+/// port); 1 when it does not say (Ollama, an older engine, no answer within a second).
+fn engine_slots(model: &str) -> usize {
+    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/slots"), 1.0);
+    let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok();
+    slots_in(reply.as_deref(), model)
+}
+
+/// The slots `model` has in the engine's reply, between 1 and 4.
+fn slots_in(reply: Option<&[u8]>, model: &str) -> usize {
+    reply
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .and_then(|v| v["models"][model].as_u64())
+        .map(|n| n.clamp(1, 4) as usize)
+        .unwrap_or(1)
+}
+
 /// `Trace` and `Turn` re-exported for the tests of this module.
 pub type TraceAlias = Trace;
 pub type TurnAlias = Turn;
@@ -1547,6 +1568,17 @@ pub type TurnAlias = Turn;
 #[cfg(test)]
 mod delegate_tests {
     use super::configure_job;
+
+    #[test]
+    fn builder_parts_at_once_follow_the_engines_slots_for_the_jobs_model() {
+        let reply = br#"{"models": {"qwen3.6:35b-coding": 2, "qwen3.5:9b": 1, "big": 9}}"#;
+        assert_eq!(super::slots_in(Some(reply), "qwen3.6:35b-coding"), 2);
+        assert_eq!(super::slots_in(Some(reply), "qwen3.5:9b"), 1);
+        assert_eq!(super::slots_in(Some(reply), "big"), 4, "never more than four");
+        assert_eq!(super::slots_in(Some(reply), "absent"), 1);
+        assert_eq!(super::slots_in(Some(b"404 page"), "qwen3.6:35b-coding"), 1, "Ollama: one at a time");
+        assert_eq!(super::slots_in(None, "qwen3.6:35b-coding"), 1);
+    }
     use earendel_job::developer_job::{ClassAttrs, Job, Kind};
     use serde_json::{json, Value};
 

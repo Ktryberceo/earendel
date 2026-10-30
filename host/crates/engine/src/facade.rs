@@ -114,6 +114,12 @@ impl Facade {
         let listener = TcpListener::bind(("127.0.0.1", cfg.listen_port))?;
         let port = listener.local_addr()?.port();
         let interval = cfg.reaper_interval;
+        // The slot cache knows how many slots each chat model has (`parallel` in the preset).
+        if let Some(cache) = &cfg.slots {
+            for e in &cfg.catalog.entries {
+                cache.set_slots(&e.router_id(), e.slots.max(1) as usize);
+            }
+        }
         let inner = Arc::new(Inner { cfg, reloads: Mutex::new(HashMap::new()), keep: Mutex::new(HashMap::new()), meta: Mutex::new(HashMap::new()) });
         let stop = Arc::new(AtomicBool::new(false));
         let handler_inner = inner.clone();
@@ -656,14 +662,24 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
     let guard = InFlight::new(inner, &id, &body["keep_alive"]);
     // The chat this request continues; its saved slot is restored if the model holds another one.
     let chat = match (&inner.cfg.slots, mode) {
-        (Some(c), Mode::Chat) => slots::prefix_key(&id, &request).map(|k| (c.clone(), k)),
+        (Some(c), Mode::Chat) => slots::prefix_key(&id, &request).map(|k| {
+            let lease = c.acquire(inner.cfg.router_port, &id, &k);
+            if let Some(what) = &lease.note {
+                eprintln!("[earendel-engine] {what}");
+            }
+            (c.clone(), lease)
+        }),
         _ => None,
     };
-    if let Some((c, key)) = &chat {
-        if let Some(what) = c.before(inner.cfg.router_port, &id, key) {
-            eprintln!("[earendel-engine] {what}");
+    // With more than one slot the request goes to the slot it took (llama-server's `id_slot`).
+    let mut request = request;
+    if let Some((c, lease)) = &chat {
+        if let (Some(slot), true) = (lease.slot, c.slots(&id) > 1) {
+            request["id_slot"] = json!(slot);
         }
     }
+    // A request that ends before an answer leaves its slot free (the guard runs on every return).
+    let mut slot_guard = SlotGuard(chat.clone(), id.clone());
     let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
     let payload = request.to_string();
     let mut revived = false;
@@ -733,6 +749,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
         let mut s = Stream::new(&name, mode);
         s.push(&v);
         save_slot(&inner.cfg, &id, &chat, prompt_tokens(&v));
+        slot_guard.disarm();
         let cut = s.cut();
         let mut answer = s.response();
         if cut && say_cut {
@@ -751,6 +768,8 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
         "application/x-ndjson",
         Box::new(move |out| {
             let _guard = InFlight::new(&inner, &id, &body["keep_alive"]);
+            // The slot stays taken while the answer streams; freed here on every way out.
+            let mut slot_guard = slot_guard;
             let mut s = Stream::new(&name, mode);
             if let Some(n) = &note {
                 out.send(format!("{}\n", text_frame(&name, mode, n, false)).as_bytes())?;
@@ -794,6 +813,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
             out.send(format!("{}\n", s.finish()).as_bytes())?;
             // After the last frame: the caller has the answer while the slot is written.
             save_slot(&inner.cfg, &id, &chat, prompt);
+            slot_guard.disarm();
             Ok(())
         }),
     )
@@ -833,10 +853,29 @@ fn prompt_tokens(v: &Value) -> i64 {
     }
 }
 
-fn save_slot(cfg: &FacadeConfig, id: &str, chat: &Option<(Arc<SlotCache>, String)>, prompt: i64) {
-    if let Some((c, key)) = chat {
-        if let Some(what) = c.after(cfg.router_port, id, key, prompt) {
+fn save_slot(cfg: &FacadeConfig, id: &str, chat: &Option<(Arc<SlotCache>, slots::Lease)>, prompt: i64) {
+    if let Some((c, lease)) = chat {
+        if let Some(what) = c.release(cfg.router_port, id, lease, prompt) {
             eprintln!("[earendel-engine] {what}");
+        }
+    }
+}
+
+/// Frees a request's slot when it ends without an answer (an error, the caller leaving). After
+/// `save_slot` the slot is already free; freeing it again changes nothing but what it is known to
+/// hold, so the guard is disarmed there.
+struct SlotGuard(Option<(Arc<SlotCache>, slots::Lease)>, String);
+
+impl SlotGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        if let Some((c, lease)) = &self.0 {
+            c.abandon(&self.1, lease);
         }
     }
 }
@@ -1202,6 +1241,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         }
         ("GET", "/earendel/engine") => engine_status(inner),
         ("GET", "/earendel/downloads") => downloads_status(inner),
+        ("GET", "/earendel/slots") => {
+            let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(e.slots.max(1)))).collect();
+            Response::json(200, &json!({"models": models}))
+        }
         ("POST", "/earendel/downloads/pause") | ("POST", "/earendel/downloads/resume") => {
             inner.cfg.downloads.set_paused(req.path().ends_with("/pause"));
             Response::json(200, &json!({"paused": inner.cfg.downloads.paused()}))

@@ -16,6 +16,13 @@ pub enum Role {
     Embedding,
 }
 
+/// Slots per chat model from `EARENDEL_ENGINE_SLOTS` (`heavy=2,light=3`): the measurement's and the
+/// founder's override. Without it every model has one slot, until the memory measured on the Mac
+/// for 256K per slot says more fit (docs/LEARNINGS.md).
+pub fn slots_from(spec: &str, role: Role) -> Option<u32> {
+    spec.split(',').filter_map(|pair| pair.split_once('=')).find(|(r, _)| r.trim() == role.as_str()).and_then(|(_, n)| n.trim().parse().ok()).filter(|n| (1..=4).contains(n))
+}
+
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -69,6 +76,9 @@ pub struct Entry {
     pub embedding: bool,
     /// `--cache-type-k/v` (`q8_0`, …); `None` is llama-server's f16.
     pub kv_cache: Option<String>,
+    /// Requests the model serves at the same time (`parallel`), each with the full `ctx`
+    /// (builder subagents, 2026-10-30). 1 unless memory measured on the Mac allows more.
+    pub slots: u32,
 }
 
 impl Entry {
@@ -84,6 +94,7 @@ impl Entry {
             needs_projector: role == Role::Vision,
             embedding: role == Role::Embedding,
             kv_cache: None,
+            slots: 1,
         }
     }
 

@@ -46,6 +46,11 @@ fn catalog(s: &Settings) -> Catalog {
             e.ctx = *ctx;
         }
         e.kv_cache = s.kv_cache_for(&e.name, e.embedding);
+        if let Some(n) = std::env::var("EARENDEL_ENGINE_SLOTS").ok().and_then(|v| earendel_engine::catalog::slots_from(&v, e.role)) {
+            if !e.embedding {
+                e.slots = n;
+            }
+        }
     }
     c
 }

@@ -71,3 +71,13 @@ fn defaults_keep_heavy_light_and_embedding_loaded_and_download_what_is_missing()
     assert_eq!(s.keep_alive_default(), Some(std::time::Duration::from_secs(300)));
     assert!(!s.allow_pull);
 }
+
+#[test]
+fn slots_come_from_the_override_and_stay_between_one_and_four() {
+    use earendel_engine::catalog::{slots_from, Role};
+    assert_eq!(slots_from("heavy=2,light=3", Role::Heavy), Some(2));
+    assert_eq!(slots_from("heavy=2, light = 3", Role::Light), Some(3));
+    assert_eq!(slots_from("heavy=2", Role::Medium), None);
+    assert_eq!(slots_from("heavy=9", Role::Heavy), None);
+    assert_eq!(slots_from("heavy=x", Role::Heavy), None);
+}
