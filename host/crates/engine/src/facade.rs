@@ -9,6 +9,7 @@
 //! the least recently used model when a new one does not fit.
 
 use crate::catalog::{Catalog, Entry, Role};
+use crate::downloads::{Downloads, State};
 use crate::http::{self, Request, Response};
 use crate::slots::{self, SlotCache};
 use crate::store::{Resolved, Store};
@@ -47,6 +48,14 @@ pub struct FacadeConfig {
     pub on_models_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Chats' slots saved after each answer and restored for their next question (`slots`).
     pub slots: Option<Arc<SlotCache>>,
+    /// Each model's download state, shared with startup's `/api/pull`.
+    pub downloads: Arc<Downloads>,
+    /// Models downloaded in the background, in this order, when missing (needs `registry`).
+    pub background: Vec<String>,
+    /// Loaded (kept) as soon as their background download ends: Heavy.
+    pub warm_after_download: Vec<String>,
+    /// Wait after a failed background download before trying it again.
+    pub retry_after: Duration,
 }
 
 impl FacadeConfig {
@@ -64,6 +73,10 @@ impl FacadeConfig {
             status: None,
             on_models_changed: None,
             slots: None,
+            downloads: Downloads::new(),
+            background: Vec::new(),
+            warm_after_download: Vec::new(),
+            retry_after: Duration::from_secs(60),
         }
     }
 }
@@ -107,7 +120,13 @@ impl Facade {
                 reap(&reaper_inner);
             }
         })?;
-        Ok(Facade { port, stop, threads: vec![server, reaper] })
+        let mut threads = vec![server, reaper];
+        if !inner.cfg.background.is_empty() && !inner.cfg.registry.is_empty() {
+            let s = stop.clone();
+            let bg_inner = inner.clone();
+            threads.push(std::thread::Builder::new().name("background downloads".into()).spawn(move || background(&bg_inner, &s))?);
+        }
+        Ok(Facade { port, stop, threads })
     }
 
     pub fn port(&self) -> u16 {
@@ -320,6 +339,45 @@ fn model(inner: &Inner, name: &str) -> Result<Resolved, Response> {
     inner.cfg.store.resolve(e).map_err(|_| not_found(name))
 }
 
+/// A pinned model not on disk yet that downloads will bring (downloads on).
+fn pending<'a>(inner: &'a Inner, name: &str) -> Option<&'a Entry> {
+    if inner.cfg.registry.is_empty() {
+        return None;
+    }
+    inner.cfg.store.canonical(name, &inner.cfg.catalog).filter(|e| inner.cfg.store.resolve(e).is_err())
+}
+
+/// "si sta ancora scaricando (45 %, circa 12 min)", "è in coda per il download", …
+fn waiting_text(inner: &Inner, e: &Entry) -> String {
+    match inner.cfg.downloads.get(&e.name) {
+        Some(p) if p.state == State::Downloading => {
+            let mut t = String::from("si sta ancora scaricando");
+            if let Some(pct) = p.percent() {
+                t.push_str(&format!(" ({:.0} %", pct.floor()));
+                if let Some(eta) = p.eta_s {
+                    t.push_str(&format!(", circa {} min", ((eta / 60.0).ceil() as u64).max(1)));
+                }
+                t.push(')');
+            }
+            t
+        }
+        Some(p) if p.state == State::Failed => "non si è ancora scaricato: riprovo tra poco".to_string(),
+        _ => "è in coda per il download".to_string(),
+    }
+}
+
+/// The chat model that answers while `e` downloads: Medium if it is on disk, else Light.
+fn stand_in<'a>(inner: &'a Inner, e: &Entry) -> Option<Resolved> {
+    if !e.role.chat() {
+        return None;
+    }
+    [Role::Medium, Role::Light]
+        .into_iter()
+        .filter(|r| *r != e.role)
+        .filter_map(|r| inner.cfg.catalog.entries.iter().find(|x| x.role == r))
+        .find_map(|x| inner.cfg.store.resolve(x).ok())
+}
+
 fn metadata(inner: &Inner, r: &Resolved) -> Option<Map<String, Value>> {
     let mut cache = inner.meta.lock().unwrap_or_else(|e| e.into_inner());
     cache.entry(r.model.clone()).or_insert_with(|| crate::gguf::metadata(&r.model).ok()).clone()
@@ -364,6 +422,14 @@ fn tags(inner: &Inner) -> Response {
     for e in &inner.cfg.catalog.entries {
         if let Ok(r) = inner.cfg.store.resolve(e) {
             models.push(tag_of(inner, &e.name, &r));
+        }
+    }
+    // Listed so callers can choose them now (answered by a stand-in until ready); "pending"
+    // tells setup that the files are not there yet.
+    for e in &inner.cfg.catalog.entries {
+        if pending(inner, &e.name).is_some() {
+            models.push(json!({"name": e.name, "model": e.name, "modified_at": translate::now_rfc3339(), "size": 0, "digest": e.manifest_digest,
+                "details": {"parent_model": "", "format": "pending", "family": "", "families": [], "parameter_size": "", "quantization_level": ""}}));
         }
     }
     for (alias, target) in inner.cfg.store.aliases() {
@@ -461,10 +527,29 @@ fn upstream_error(status: u16, body: &[u8]) -> Response {
 /// `/api/chat` and `/api/generate`.
 fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
     let name = body["model"].as_str().unwrap_or("").to_string();
+    let mut note: Option<String> = None;
     let r = match model(inner, &name) {
         Ok(r) => r,
-        Err(resp) => return resp,
+        Err(resp) => match pending(inner, &name).cloned() {
+            None => return resp,
+            Some(e) if e.role == Role::Vision => {
+                let text = format!("Non posso ancora guardare le immagini: il modello {} {}. Riprova appena il download è finito.", e.role.label(), waiting_text(inner, &e));
+                return text_answer(&name, mode, &body, &text);
+            }
+            Some(e) => match stand_in(inner, &e) {
+                Some(r) => {
+                    note = Some(format!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
+                    r
+                }
+                None => return Response::error(503, &format!("{} {} e nessun altro modello di chat è ancora pronto.", e.role.label(), waiting_text(inner, &e))),
+            },
+        },
     };
+    let stand_in_for_pending = note.is_some();
+    // A JSON answer must parse: no note in it.
+    if !body["format"].is_null() {
+        note = None;
+    }
     if r.entry.embedding {
         return Response::error(400, &format!("\"{name}\" does not support {}", if mode == Mode::Chat { "chat" } else { "generate" }));
     }
@@ -477,8 +562,11 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         // A preload, or with keep_alive 0 an unload (Ollama's own conventions).
         let unloading = matches!(keep_alive(&body["keep_alive"]), Some(Some(d)) if d.is_zero());
         let reason = if unloading {
-            inner.keep.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-            unload(inner, &id);
+            // Unloading a model still downloading never unloads its stand-in.
+            if !stand_in_for_pending {
+                inner.keep.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                unload(inner, &id);
+            }
             "unload"
         } else {
             let guard = InFlight::new(inner, &id, &body["keep_alive"]);
@@ -538,7 +626,12 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         let mut s = Stream::new(&name, mode);
         s.push(&v);
         save_slot(&inner.cfg, &id, &chat, prompt_tokens(&v));
-        return Response::json(200, &s.response());
+        let mut answer = s.response();
+        if let Some(n) = &note {
+            let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
+            *field = json!(format!("{n}{}", field.as_str().unwrap_or("")));
+        }
+        return Response::json(200, &answer);
     }
     let inner = inner.clone();
     drop(guard);
@@ -547,6 +640,9 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
         Box::new(move |out| {
             let _guard = InFlight::new(&inner, &id, &body["keep_alive"]);
             let mut s = Stream::new(&name, mode);
+            if let Some(n) = &note {
+                out.send(format!("{}\n", text_frame(&name, mode, n, false)).as_bytes())?;
+            }
             let mut prompt = 0;
             loop {
                 let line = match up.line() {
@@ -578,6 +674,28 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode) -> Response {
     )
 }
 
+/// One Ollama frame carrying `text` from Earendel itself.
+fn text_frame(name: &str, mode: Mode, text: &str, done: bool) -> Value {
+    let mut f = json!({"model": name, "created_at": translate::now_rfc3339(), "done": done});
+    match mode {
+        Mode::Chat => f["message"] = json!({"role": "assistant", "content": text}),
+        Mode::Generate => f["response"] = json!(text),
+    }
+    if done {
+        f["done_reason"] = json!("stop");
+    }
+    f
+}
+
+/// A whole answer written by Earendel (no model runs), streamed or not as asked.
+fn text_answer(name: &str, mode: Mode, body: &Value, text: &str) -> Response {
+    if body["stream"] == false {
+        return Response::json(200, &text_frame(name, mode, text, true));
+    }
+    let frames = format!("{}\n{}\n", text_frame(name, mode, text, false), text_frame(name, mode, "", true));
+    Response::raw(200, "application/x-ndjson", frames.into_bytes())
+}
+
 /// The whole prompt of an answer: tokens processed plus tokens taken from the cache.
 fn prompt_tokens(v: &Value) -> i64 {
     let t = &v["timings"];
@@ -599,7 +717,10 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     let name = body["model"].as_str().unwrap_or("");
     let r = match model(inner, name) {
         Ok(r) => r,
-        Err(resp) => return resp,
+        Err(resp) => match pending(inner, name) {
+            Some(e) => return Response::error(503, &format!("Il modello {} {}: la ricerca nei documenti non è ancora disponibile.", e.role.label(), waiting_text(inner, e))),
+            None => return resp,
+        },
     };
     let id = r.entry.router_id();
     let request = match translate::embed_request(body, &id) {
@@ -623,6 +744,28 @@ fn models_changed(inner: &Inner) {
     }
 }
 
+/// Downloads `e` under its lock, keeping its state for `/earendel/downloads`.
+fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value)) -> Result<(), String> {
+    let lock = inner.cfg.downloads.lock_for(&e.name);
+    let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
+    if inner.cfg.store.resolve(e).is_err() {
+        inner.cfg.downloads.set_state(&e.name, State::Downloading);
+    }
+    let d = inner.cfg.downloads.clone();
+    let result = crate::pull::pull(e, &inner.cfg.store, &inner.cfg.registry, &mut |ev| {
+        d.on_event(&e.name, &ev);
+        progress(ev);
+    });
+    match &result {
+        Ok(()) => {
+            inner.cfg.downloads.set_state(&e.name, State::Downloaded);
+            models_changed(inner);
+        }
+        Err(err) => inner.cfg.downloads.fail(&e.name, err),
+    }
+    result
+}
+
 fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
     let name = body["model"].as_str().or_else(|| body["name"].as_str()).unwrap_or("").to_string();
     let Some(entry) = inner.cfg.store.canonical(&name, &inner.cfg.catalog).cloned() else {
@@ -630,11 +773,7 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
     };
     let inner = inner.clone();
     if body["stream"] == false {
-        let result = crate::pull::pull(&entry, &inner.cfg.store, &inner.cfg.registry, &mut |_| {});
-        if result.is_ok() {
-            models_changed(&inner);
-        }
-        return match result {
+        return match pull_tracked(&inner, &entry, &mut |_| {}) {
             Ok(()) => Response::json(200, &json!({"status": "success"})),
             Err(e) => Response::error(500, &e),
         };
@@ -642,8 +781,16 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
     Response::stream(
         "application/x-ndjson",
         Box::new(move |out| {
+            // The background downloads may hold this model: show their progress until they end.
+            let lock = inner.cfg.downloads.lock_for(&entry.name);
+            while lock.try_lock().is_err() {
+                if let Some(p) = inner.cfg.downloads.get(&entry.name).filter(|p| p.total > 0) {
+                    out.send(format!("{}\n", json!({"status": format!("pulling {}", entry.name), "digest": format!("download:{}", entry.name), "total": p.total, "completed": p.done})).as_bytes())?;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
             let mut send_err = None;
-            let result = crate::pull::pull(&entry, &inner.cfg.store, &inner.cfg.registry, &mut |ev| {
+            let result = pull_tracked(&inner, &entry, &mut |ev| {
                 if send_err.is_none() {
                     if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
                         send_err = Some(e);
@@ -654,14 +801,86 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
                 return Err(e);
             }
             match result {
-                Ok(()) => {
-                    models_changed(&inner);
-                    Ok(())
-                }
+                Ok(()) => Ok(()),
                 Err(e) => out.send(format!("{}\n", json!({"error": e})).as_bytes()),
             }
         }),
     )
+}
+
+/// The models of `cfg.background` that are missing, one after the other; a failed one is tried
+/// again after `retry_after`. Heavy is loaded as soon as it is on disk.
+fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
+    let entries: Vec<Entry> = inner.cfg.background.iter().filter_map(|n| inner.cfg.catalog.find(n).cloned()).collect();
+    for e in &entries {
+        if inner.cfg.store.resolve(e).is_err() && inner.cfg.downloads.get(&e.name).is_none() {
+            inner.cfg.downloads.set_state(&e.name, State::Queued);
+        }
+    }
+    for e in &entries {
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            if inner.cfg.store.resolve(e).is_ok() {
+                break;
+            }
+            match pull_tracked(inner, e, &mut |_| {}) {
+                Ok(()) => {
+                    if inner.cfg.warm_after_download.contains(&e.name) {
+                        let id = e.router_id();
+                        let guard = InFlight::new(inner, &id, &json!(-1));
+                        if let Err(err) = load(inner, &id) {
+                            eprintln!("[earendel-engine] {} downloaded, not loaded: {err}", e.name);
+                        }
+                        drop(guard);
+                    }
+                    break;
+                }
+                Err(err) => {
+                    eprintln!("[earendel-engine] background download of {} failed: {err}", e.name);
+                    let until = Instant::now() + inner.cfg.retry_after;
+                    while Instant::now() < until && !stop.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `GET /earendel/downloads`: every pinned model's state for the setup screen and the bar.
+fn downloads_status(inner: &Inner) -> Response {
+    let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
+    let on = !inner.cfg.registry.is_empty();
+    let models: Vec<Value> = inner
+        .cfg
+        .catalog
+        .entries
+        .iter()
+        .map(|e| {
+            let on_disk = inner.cfg.store.resolve(e).ok();
+            let mut p = inner.cfg.downloads.get(&e.name);
+            let mut row = match (&on_disk, &mut p) {
+                (Some(r), _) => {
+                    let mut v = json!({"name": e.name, "label": e.role.label(), "role": e.role.as_str(), "done_bytes": r.size, "total_bytes": r.size,
+                        "percent": 100.0, "speed_bps": 0, "eta_s": null, "error": null});
+                    v["state"] = json!(if loaded.contains(&e.router_id()) { "loaded" } else { "downloaded" });
+                    v
+                }
+                (None, Some(p)) => p.to_json(&e.name, e.role.label(), e.role.as_str()),
+                (None, None) => {
+                    let mut v = json!({"name": e.name, "label": e.role.label(), "role": e.role.as_str(), "done_bytes": 0, "total_bytes": null,
+                        "percent": null, "speed_bps": 0, "eta_s": null, "error": null});
+                    v["state"] = json!(if on { "queued" } else { "missing" });
+                    v
+                }
+            };
+            row["usable"] = json!(on_disk.is_some());
+            row
+        })
+        .collect();
+    Response::json(200, &json!({"downloads_on": on, "active": inner.cfg.downloads.active(), "models": models}))
 }
 
 /// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id.
@@ -812,6 +1031,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             }
         }
         ("GET", "/earendel/engine") => engine_status(inner),
+        ("GET", "/earendel/downloads") => downloads_status(inner),
         (_, p) if p.starts_with("/v1/") => passthrough(inner, &req),
         (_, p) if p.starts_with("/api/") => Response::error(501, &format!("{p} is not served by Earendel's embedded engine")),
         _ => Response::error(404, "not found"),

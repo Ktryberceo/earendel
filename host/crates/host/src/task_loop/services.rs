@@ -179,6 +179,10 @@ pub trait HeavyStatus: Send + Sync {
     fn resident(&self) -> Option<Vec<String>> {
         None
     }
+    /// The embedded engine's `GET /earendel/downloads`; `None` with Ollama or no answer.
+    fn downloads(&self) -> Option<Value> {
+        None
+    }
 }
 
 /// `chat_agent.route_request(body, project_mode, history)` (in a thread).
@@ -251,6 +255,15 @@ impl HeavyStatus for NativeHeavy {
     fn resident(&self) -> Option<Vec<String>> {
         let names = NativeHeavy::with(|h| h.resident.loaded_names()).ok()?;
         Some(names.iter().map(earendel_core::py::py_str).collect())
+    }
+    fn downloads(&self) -> Option<Value> {
+        NativeHeavy::with(|h| {
+            let request = crate::resident_model::io::HttpRequest::get(format!("{}/earendel/downloads", h.resident.cfg.ollama_url), 2.0);
+            let raw = h.resident.sys.urlopen(&request)?;
+            Ok(serde_json::from_slice::<Value>(&raw).ok())
+        })
+        .ok()
+        .flatten()
     }
 }
 

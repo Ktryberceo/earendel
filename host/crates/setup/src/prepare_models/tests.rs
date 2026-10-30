@@ -614,49 +614,74 @@ fn test_process_interruption_releases_lock_and_retry_reuses_partial() {
     assert_eq!(state.lock().unwrap().1, 2);
 }
 
-/// The embedded engine downloads what is missing at first start (through its own `/api/pull`,
-/// pinned and checked by SHA-256), Light first, then warms Heavy and then Light.
-fn run_embedded(pull: PullFn, after: &[&str], loaded: &[&str]) -> (Fake, PyResult<()>) {
+/// Progressive start with the embedded engine (EAR-132): startup downloads only Light, loads it
+/// (and Heavy if already on disk) and opens the window; the engine downloads the rest in the
+/// background. `after` is the inventory after the pulls: names with their format, "pending" for a
+/// model the engine lists while it downloads.
+fn run_embedded(pull: PullFn, after: &[(&str, &str)], loaded: &[&str]) -> (Fake, PyResult<()>) {
     let mut fake = Fake::new(&closed_url());
     fake.embedded = true;
     fake.pull_override = Some(pull);
-    let gguf = |names: &[&str]| -> Models { names.iter().map(|m| (Val::Str(m.to_string()), Val::Str("gguf".into()))).collect() };
     // The pulls are replaced, so startup reads the inventory once, after them.
-    *fake.installed.borrow_mut() = vec![Ok(gguf(after))].into();
+    *fake.installed.borrow_mut() = vec![Ok(models(after))].into();
     fake.loaded = Some(loaded.iter().map(|m| Val::Str(m.to_string())).collect());
     let result = fake.prepare();
     (fake, result)
 }
 
-const ALL: [&str; 5] = [LIGHT, HEAVY, "qwen3-embedding:4b", "qwen3-vl:8b", MEDIUM];
-
 #[test]
-fn test_embedded_engine_first_start_downloads_every_model_then_warms_heavy_and_light() {
-    let (fake, result) = run_embedded(Box::new(|_| Ok(())), &ALL, &[HEAVY, LIGHT]);
+fn test_embedded_engine_first_start_waits_only_for_light() {
+    let (fake, result) = run_embedded(Box::new(|_| Ok(())), &[(LIGHT, "gguf"), (HEAVY, "pending"), (MEDIUM, "pending")], &[LIGHT]);
     result.unwrap();
-    assert_eq!(*fake.pull_calls.borrow(), ALL.to_vec(), "Light first, Heavy next, then the rest of the menu");
-    assert_eq!(*fake.warm_calls.borrow(), vec![HEAVY, LIGHT]);
-    assert_eq!(*fake.touch_calls.borrow(), vec![HEAVY, LIGHT]);
+    assert_eq!(*fake.pull_calls.borrow(), vec![LIGHT], "the others download in the engine, in the background");
+    assert_eq!(*fake.warm_calls.borrow(), vec![LIGHT]);
     let reports = fake.reports.borrow();
-    assert_eq!(reports.last().unwrap().0, "ready");
-    assert_eq!(reports.last().unwrap().1, "Arc Heavy e Arc Light pronti.");
+    let last = reports.last().unwrap();
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Light pronto."));
+    assert!(last.2.contains("in background") && last.2.contains("Arc Heavy"), "{last:?}");
 }
 
 #[test]
-fn test_embedded_engine_failed_download_stops_startup_with_its_reason() {
-    let pull: PullFn = Box::new(|m| if m == "qwen3-vl:8b" { Err(PyExc::new("RuntimeError", "Download di Immagini non riuscito: nessuna connessione")) } else { Ok(()) });
-    let (fake, result) = run_embedded(pull, &ALL, &[]);
+fn test_embedded_engine_with_heavy_on_disk_warms_heavy_and_light() {
+    let (fake, result) = run_embedded(Box::new(|_| Ok(())), &[(LIGHT, "gguf"), (HEAVY, "gguf")], &[HEAVY, LIGHT]);
+    result.unwrap();
+    assert_eq!(*fake.warm_calls.borrow(), vec![HEAVY, LIGHT]);
+    assert_eq!(fake.reports.borrow().last().unwrap().1, "Arc Heavy e Arc Light pronti.");
+}
+
+#[test]
+fn test_embedded_engine_failed_light_download_stops_startup_with_its_reason() {
+    let pull: PullFn = Box::new(|_| Err(PyExc::new("RuntimeError", "Download di Arc Light non riuscito: nessuna connessione")));
+    let (fake, result) = run_embedded(pull, &[], &[]);
     let error = result.unwrap_err();
-    assert!(error.message.contains("Immagini") && error.message.contains("connessione"), "{}", error.message);
-    assert!(fake.warm_calls.borrow().is_empty(), "nothing is warmed before every model is on disk");
+    assert!(error.message.contains("Arc Light") && error.message.contains("connessione"), "{}", error.message);
+    assert!(fake.warm_calls.borrow().is_empty());
 }
 
 #[test]
 fn test_embedded_engine_light_still_missing_after_download_is_a_failure() {
-    let (fake, result) = run_embedded(Box::new(|_| Ok(())), &[HEAVY], &[]);
+    let (fake, result) = run_embedded(Box::new(|_| Ok(())), &[(LIGHT, "pending")], &[]);
     let error = result.unwrap_err();
     assert!(error.message.contains("Arc Light"), "{}", error.message);
     assert!(fake.warm_calls.borrow().is_empty());
+}
+
+#[test]
+fn test_a_model_listed_while_it_downloads_is_pulled_never_deleted() {
+    // The engine lists a model still downloading with format "pending": not MLX weights to
+    // replace, so no /api/delete (the engine refuses deleting a pinned name).
+    let server = FakeServer::start(|seen, stream| {
+        if seen.path == "/api/pull" {
+            respond(stream, 200, b"{\"status\":\"success\"}\n");
+        } else {
+            respond(stream, 200, b"");
+        }
+    });
+    let mut fake = Fake::new(&server.url);
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "pending")])), Ok(models(&[(LIGHT, "gguf")]))].into();
+    fake.disk = Some(100_000_000_000);
+    fake.pull(LIGHT).unwrap();
+    assert!(server.requests().iter().all(|r| r.method != "DELETE" || r.json()["model"] != LIGHT), "{:?}", server.requests().iter().map(|r| r.path.clone()).collect::<Vec<_>>());
 }
 
 #[test]

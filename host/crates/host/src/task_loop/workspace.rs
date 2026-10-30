@@ -109,6 +109,35 @@ pub fn status_payload(resident: Option<&[String]>, heavy: &Value, turns: &[Value
     })
 }
 
+/// Adds the embedded engine's downloads (`GET /earendel/downloads` on the model port; `None`
+/// with Ollama) to the bar: `downloads` as the engine gives it, and in `activity` the model
+/// being downloaded, its percentage, the time left and who answers meanwhile.
+pub fn with_downloads(mut payload: Value, downloads: Option<&Value>) -> Value {
+    let Some(d) = downloads.filter(|d| d.get("models").is_some_and(Value::is_array)) else { return payload };
+    let models = d["models"].as_array().cloned().unwrap_or_default();
+    let row = |name: &str| models.iter().find(|m| m["name"] == name).cloned();
+    if let Some(active) = d["active"].as_str().and_then(row) {
+        let mut text = format!("Scarico {}", active["label"].as_str().unwrap_or(""));
+        if let Some(p) = active["percent"].as_f64() {
+            text.push_str(&format!(" \u{b7} {}%", p.floor() as i64));
+        }
+        if let Some(eta) = active["eta_s"].as_f64() {
+            text.push_str(&format!(" \u{b7} circa {} min", ((eta / 60.0).ceil() as i64).max(1)));
+        }
+        let heavy_usable = models.iter().any(|m| m["role"] == "heavy" && m["usable"] == json!(true));
+        if !heavy_usable {
+            let stand_in = ["medium", "light"].iter().find_map(|r| models.iter().find(|m| m["role"] == *r && m["usable"] == json!(true)));
+            if let Some(m) = stand_in {
+                text.push_str(&format!(" \u{b7} intanto risponde {}", m["label"].as_str().unwrap_or("")));
+            }
+        }
+        let activity = payload["activity"].as_str().unwrap_or("").to_string();
+        payload["activity"] = json!(if activity.is_empty() { text } else { format!("{activity} \u{b7} {text}") });
+    }
+    payload["downloads"] = d.clone();
+    payload
+}
+
 // ---------------------------------------------------------------------------------------------
 // Sessions
 
@@ -425,11 +454,15 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
     let reply = |code: i64, value: Value| reply_json(code, &text(&value));
     if method == "GET" && route == STATUS {
         let h = host.clone();
-        let (resident, heavy) = tokio::task::spawn_blocking(move || (h.services.heavy.resident(), h.services.heavy.status(false).unwrap_or(Value::Null)))
-            .await
-            .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;
+        let (resident, heavy, downloads) = tokio::task::spawn_blocking(move || {
+            (h.services.heavy.resident(), h.services.heavy.status(false).unwrap_or(Value::Null), h.services.heavy.downloads())
+        })
+        .await
+        .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;
         let turns = status_turns(host, &auth, monotonic());
-        return writer.write(&reply(200, status_payload(resident.as_deref(), &heavy, &turns))).await;
+        // With the embedded engine its downloads say what Heavy is doing (no second line).
+        let heavy = if downloads.is_some() { json!({}) } else { heavy };
+        return writer.write(&reply(200, with_downloads(status_payload(resident.as_deref(), &heavy, &turns), downloads.as_ref()))).await;
     }
     if method == "GET" && route == SESSIONS {
         let rows = chats(host, &auth).await?;
@@ -476,6 +509,22 @@ mod tests {
 
     fn turn(chat: &str, model: &str) -> Value {
         json!({"chat_id": chat, "model": model, "elapsed_ms": 1200})
+    }
+
+    #[test]
+    fn the_bar_carries_the_engines_downloads_and_says_who_answers_meanwhile() {
+        // The embedded engine's GET /earendel/downloads, passed through for the bar.
+        let downloads = json!({"downloads_on": true, "active": "qwen3.6:35b-coding", "models": [
+            {"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "done_bytes": 6550000000u64, "total_bytes": 6550000000u64, "percent": 100.0, "speed_bps": 0, "eta_s": null, "error": null},
+            {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "downloading", "usable": false, "done_bytes": 10180000000u64, "total_bytes": 22620000000u64, "percent": 45.0, "speed_bps": 41000000, "eta_s": 303, "error": null},
+            {"name": "qwen3-vl:8b", "label": "Immagini", "role": "vision", "state": "queued", "usable": false, "done_bytes": 0, "total_bytes": null, "percent": null, "speed_bps": 0, "eta_s": null, "error": null}]});
+        let names = vec!["qwen3.5:9b".to_string()];
+        let got = with_downloads(status_payload(Some(&names), &json!({}), &[]), Some(&downloads));
+        assert_eq!(got["downloads"], downloads);
+        assert_eq!(got["activity"], "Scarico Arc Heavy \u{b7} 45% \u{b7} circa 6 min \u{b7} intanto risponde Arc Light");
+        // Ollama, or an engine that does not answer: no downloads field, the bar as before.
+        let plain = status_payload(Some(&names), &json!({}), &[]);
+        assert_eq!(with_downloads(plain.clone(), None), plain);
     }
 
     #[test]

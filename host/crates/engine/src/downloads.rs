@@ -1,0 +1,145 @@
+//! What each pinned model's download is doing, for the setup screen and the work window's bar
+//! (`GET /earendel/downloads`): the whole model's bytes, speed and time left, and its state.
+//! Startup's `/api/pull` and the background downloads share one lock per model, so a model is
+//! never downloaded twice at once.
+
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Queued,
+    Downloading,
+    Failed,
+    Downloaded,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Queued => "queued",
+            State::Downloading => "downloading",
+            State::Failed => "failed",
+            State::Downloaded => "downloaded",
+        }
+    }
+}
+
+/// Speed over the last few seconds of samples.
+const SPEED_WINDOW: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Clone)]
+pub struct Progress {
+    pub state: State,
+    /// Bytes of the whole model (all layers), as far as announced.
+    pub done: u64,
+    pub total: u64,
+    pub speed_bps: f64,
+    pub eta_s: Option<f64>,
+    pub error: Option<String>,
+    layers: BTreeMap<String, (u64, u64)>,
+    samples: VecDeque<(Instant, u64)>,
+}
+
+impl Progress {
+    fn new(state: State) -> Progress {
+        Progress { state, done: 0, total: 0, speed_bps: 0.0, eta_s: None, error: None, layers: BTreeMap::new(), samples: VecDeque::new() }
+    }
+
+    pub fn percent(&self) -> Option<f64> {
+        (self.total > 0).then(|| (100.0 * self.done as f64 / self.total as f64).min(100.0))
+    }
+
+    /// One row of `/earendel/downloads` (bytes, bytes per second, seconds).
+    pub fn to_json(&self, name: &str, label: &str, role: &str) -> Value {
+        json!({
+            "name": name,
+            "label": label,
+            "role": role,
+            "state": self.state.as_str(),
+            "done_bytes": self.done,
+            "total_bytes": (self.total > 0).then_some(self.total),
+            "percent": self.percent(),
+            "speed_bps": self.speed_bps.round(),
+            "eta_s": self.eta_s.map(f64::round),
+            "error": self.error,
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Downloads {
+    map: Mutex<BTreeMap<String, Progress>>,
+    locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl Downloads {
+    pub fn new() -> Arc<Downloads> {
+        Arc::new(Downloads::default())
+    }
+
+    fn with<T>(&self, name: &str, f: impl FnOnce(&mut Progress) -> T) -> T {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        f(map.entry(name.to_string()).or_insert_with(|| Progress::new(State::Queued)))
+    }
+
+    /// The lock a download of `name` holds while it runs.
+    pub fn lock_for(&self, name: &str) -> Arc<Mutex<()>> {
+        self.locks.lock().unwrap_or_else(|e| e.into_inner()).entry(name.to_string()).or_default().clone()
+    }
+
+    pub fn set_state(&self, name: &str, state: State) {
+        self.with(name, |p| {
+            p.state = state;
+            if state != State::Failed {
+                p.error = None;
+            }
+            if state != State::Downloading {
+                p.speed_bps = 0.0;
+                p.eta_s = None;
+                p.samples.clear();
+            }
+        });
+    }
+
+    pub fn fail(&self, name: &str, error: &str) {
+        self.set_state(name, State::Failed);
+        self.with(name, |p| p.error = Some(error.to_string()));
+    }
+
+    pub fn get(&self, name: &str) -> Option<Progress> {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned()
+    }
+
+    pub fn on_event(&self, name: &str, ev: &Value) {
+        self.on_event_at(name, ev, Instant::now());
+    }
+
+    /// One of `/api/pull`'s events (`digest`, `total`, `completed` per layer).
+    pub fn on_event_at(&self, name: &str, ev: &Value, now: Instant) {
+        let (Some(digest), Some(total)) = (ev["digest"].as_str(), ev["total"].as_u64()) else { return };
+        let completed = ev["completed"].as_u64().unwrap_or(0);
+        self.with(name, |p| {
+            p.state = State::Downloading;
+            p.error = None;
+            p.layers.insert(digest.to_string(), (completed, total));
+            p.done = p.layers.values().map(|l| l.0).sum();
+            p.total = p.layers.values().map(|l| l.1).sum();
+            p.samples.push_back((now, p.done));
+            while p.samples.len() > 2 && p.samples.front().is_some_and(|(t, _)| now.duration_since(*t) > SPEED_WINDOW) {
+                p.samples.pop_front();
+            }
+            let (t0, d0) = *p.samples.front().unwrap_or(&(now, p.done));
+            let secs = now.duration_since(t0).as_secs_f64();
+            p.speed_bps = if secs > 0.0 { p.done.saturating_sub(d0) as f64 / secs } else { 0.0 };
+            p.eta_s = (p.speed_bps > 0.0).then(|| p.total.saturating_sub(p.done) as f64 / p.speed_bps);
+        });
+    }
+
+    /// The model being downloaded now, if any.
+    pub fn active(&self) -> Option<String> {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, p)| p.state == State::Downloading).map(|(n, _)| n.clone())
+    }
+}

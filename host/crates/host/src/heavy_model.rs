@@ -74,6 +74,11 @@ fn key_value(k: &str) -> Value {
     }
 }
 
+/// An `/api/tags` item the embedded engine lists while the model is still downloading.
+pub fn pending_item(item: &Value) -> bool {
+    item["details"]["format"] == "pending"
+}
+
 fn inventory_get<'v>(inventory: &'v Inventory, model: &str) -> Option<&'v Val> {
     inventory.iter().rev().find(|(k, _)| py_eq(k, &json!(model))).map(|(_, v)| v)
 }
@@ -280,6 +285,12 @@ impl Heavy<'_> {
             let item = inventory_get(&inventory, &self.model).filter(|v| !v.is_none()).cloned();
             result.insert("installed".into(), json!(item.is_some()));
             match item {
+                Some(item) if item.truthy() && pending_item(&io::val_to_value(&item)) => {
+                    // The embedded engine lists Heavy while it downloads it in the background: a
+                    // chat may choose it (a stand-in answers), but it is not installed yet.
+                    result.insert("state".into(), json!("downloading"));
+                    result.insert("pending".into(), json!(true));
+                }
                 Some(item) if item.truthy() => {
                     let size = io::val_get(&item, "size")?.map(io::val_to_value).unwrap_or(Value::Null);
                     result.insert("state".into(), json!("installed"));
@@ -469,6 +480,13 @@ mod tests {
         }
         let sys = Manifest(r#"{"config": {"size": true}, "layers": [{"size": 1}]}"#);
         assert_eq!(heavy(&sys, &over).download_metadata().unwrap()["download_bytes"], json!(2));
+    }
+
+    #[test]
+    fn a_heavy_listed_while_it_downloads_is_not_installed() {
+        assert!(pending_item(&json!({"name": MODEL, "details": {"format": "pending"}})));
+        assert!(!pending_item(&json!({"name": MODEL, "details": {"format": "gguf"}})));
+        assert!(!pending_item(&json!({"name": MODEL})));
     }
 
     /// Answers the engine's /api/version; any registry request fails the test.

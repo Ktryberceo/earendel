@@ -10,12 +10,14 @@
 //! - [`store`]: GGUF files resolved by digest, Earendel's own store first, then Ollama's
 //!   (read-only).
 //! - [`pull`]: missing models downloaded from the pinned registry, SHA-256 checked.
+//! - [`downloads`]: each model's download state (bytes, speed, time left) and lock.
 //! - [`preset`]: the router's model presets and command line.
 //! - [`supervisor`]: start, health, restart after a crash, clean shutdown.
 //! - [`translate`] and [`facade`]: Ollama's API over llama-server's OpenAI-compatible one.
 //! - [`slots`]: a chat's cache saved after each answer and restored for its next question.
 
 pub mod catalog;
+pub mod downloads;
 pub mod facade;
 pub mod gguf;
 pub mod http;
