@@ -209,8 +209,9 @@ terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` al
    `/guide` lists the learned skills (in use, drafts, archived), `/guide NOME` shows one in full,
    and `/dimentica NOME` deletes one at the person's request. The commands run only for a JSON
    request from no other site whose login opens the chat it names. The source is untrusted: the
-   instruction says so, its digest cannot close its `<source>` tag, and a draft from it with shell
-   commands or tool directives is refused (`source_directive`).
+   instruction says so, every angle bracket in its digest is escaped, and a draft from it with a
+   code fence, a shell prompt line or a command name as a word (after removing invisible
+   characters) is refused (`source_directive`).
    **Routines** (2026-10-30, Rust host) — `host/crates/host/src/routines/`: per project
    `.earendel/routines.json`; `schedule.rs` parses phrases and computes the next run in local wall
    time (`localtime_r`; a rule-based Europe/Rome zone for tests); `Scheduler::tick` queues due runs
